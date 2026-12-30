@@ -65,6 +65,9 @@ const started = async (kept: Kept) => {
               metas.set(String(id), { ...args[1], agenda: args[0].agenda });
               return id;
             };
+          // The owner said "Ask me first" on the topic: every plan of it is theirs.
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
+          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => {
               const meta = metas.get(id);
@@ -529,5 +532,32 @@ describe('an item the Board raised before', () => {
     await passes(w);
     expect(question === undefined ? 'none' : (await w.asks.view('board').show(question.id))?.state).toBe('open');
     await w.host.stop();
+  });
+});
+
+describe('a task nobody works on, as the Warden asks for them', () => {
+  const named = async (w: World) => {
+    // No look of the Board between: its words would start the ferret again.
+    await w.host.clock.advance(6 * MINUTE);
+    return (await w.board().orphanedCards()).cards.map(card => card.id as string);
+  };
+
+  test('one at work whose ferret ended is named; one whose plan waits for a yes is not, for there is nothing to work on yet', async () => {
+    const atWork = await world();
+    await atWork.put({ kind: 'make', stage: 'work', triage: triage() });
+    await atWork.store.write(
+      atWork.id as never,
+      async current => ({ task: { ...current, assignee: FERRET } as never, result: undefined }) as never,
+    );
+    stopped(atWork, FERRET, 'nova', { kind: 'warden' });
+    expect(await named(atWork)).toEqual([atWork.id]);
+    await atWork.host.stop();
+    for (const sends of [sendsPlan, sendsDesign]) {
+      const w = await world();
+      await sends(w);
+      stopped(w, FERRET, 'nova', { kind: 'warden' });
+      expect(await named(w)).toEqual([]);
+      await w.host.stop();
+    }
   });
 });

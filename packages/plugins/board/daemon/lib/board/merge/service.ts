@@ -354,7 +354,13 @@ export class TaskMerges {
     return false;
   }
 
-  /** Whether plans of this task come to the owner because of a task that was joined into it, or into one above it. */
+  /** What a join kept is judged by the rules of now: an older one kept it for every plan that came to the owner by default. */
+  private async stillAsks(old: TaskId, into: TaskId): Promise<boolean> {
+    const [one, other] = [await this.ports.store.get(old), await this.ports.store.get(into)];
+    return one === undefined || other === undefined || (await this.ports.asks(one, other));
+  }
+
+  /** Whether the yes to this task is the owner's because of a task that was joined into it, or into one above it. */
   async asksAlong(task: Task): Promise<boolean> {
     const seen = new Set<TaskId>();
     for (let at: Task | undefined = task; at !== undefined && !seen.has(at.id); ) {
@@ -362,7 +368,7 @@ export class TaskMerges {
       const waits: TaskId[] = [at.id];
       for (let each = waits.shift(); each !== undefined; each = waits.shift())
         for (const record of await this.ports.records.into(each)) {
-          if (record.asks) return true;
+          if (record.asks && (await this.stillAsks(record.old, record.into))) return true;
           if (!seen.has(record.old)) waits.push(record.old);
           seen.add(record.old);
         }

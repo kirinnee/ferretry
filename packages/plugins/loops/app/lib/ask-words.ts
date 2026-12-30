@@ -1,5 +1,5 @@
 /**
- * THE WORDS OF LOOPS' TWO OWNER CARDS (`ask:loops`): plain values in, plain strings out, so the cards only draw them.
+ * THE WORDS OF LOOPS' OWNER CARDS (`ask:loops`): plain values in, plain strings out, so the cards only draw them.
  * What a command shows as (hidden characters made visible), how often and how long in words, what wakes a watch, and the
  * daemon's refusal as one sentence.
  */
@@ -121,12 +121,6 @@ export const folderOf = (row: WatchRow): string | undefined => {
 const statusOf = (failure: unknown): number | undefined => {
   const status = (failure as { readonly status?: unknown } | null)?.status;
   return typeof status === 'number' ? status : undefined;
-};
-
-/** True when the daemon ANSWERED with a refusal (4xx): the write is known not to have happened. No answer or a 5xx is not known. */
-export const knownNotSent = (failure: unknown): boolean => {
-  const status = statusOf(failure);
-  return status !== undefined && status >= 400 && status < 500;
 };
 
 /**

@@ -59,8 +59,17 @@ describe.each([
   it('is not rung by the plan itself, nor after a restart, nor when it is written again', async () => {
     const before = await pushes(daemon);
     const wish = ['--kind', 'feature', '--assignee', 'f1', '--ask-source', 'https://example.test/chat/1'];
+    // About money, so the yes is the owner's.
     const made = await fy('owner', [
-      ...['task', 'new', '--title', 'Warm the porch lamp', '--ask', 'Please warm the porch lamp.', '--json'],
+      ...[
+        'task',
+        'new',
+        '--title',
+        'Charge guests for the lamp',
+        '--ask',
+        'Please charge guests for the lamp.',
+        '--json',
+      ],
       ...wish,
     ]);
     const { id } = (made.json as { task: { id: string } }).task;

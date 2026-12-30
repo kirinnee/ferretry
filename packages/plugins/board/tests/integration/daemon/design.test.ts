@@ -45,6 +45,7 @@ const through = (view: AsksApiV2): AsksApiV2 =>
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
         const member = Reflect.get(target, property) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -231,14 +232,16 @@ describe('a design over the wire', () => {
     },
   );
 
-  test('"Not now" puts the task aside', async () => {
+  test('"Not now" moves nothing: the task stays where it stands, and nothing on it waits for the owner', async () => {
     const world = await boot({ through });
     const id = await inDiscovery(world);
     await hand(world, id, { start: START });
     const ask = item(world, id, 1);
     await world.ownerAnswer(ask.id, 'not-now');
     await deliver(world, ask.id);
-    expect((await world.store.get(id as never))?.work?.stage).toBe('parked');
+    const task = await world.store.get(id as never);
+    expect(task?.work?.stage).toBe('discovery');
+    expect(task?.worldBlocks?.every(block => block.freedAt !== undefined)).toBe(true);
   });
 
   test('a ferret does not approve, and does not move the task past a design that waits', async () => {

@@ -148,14 +148,14 @@ it('the ferret closes the item that shows a plan: the answer of that very comman
   const closed = await daemon.fy('f1', ['agenda', 'done', item?.id ?? '', '--reason', 'said elsewhere']);
   expect([closed.code, closed.out + closed.err]).toEqual([0, expect.any(String)]);
   expect(closed.out).toContain(
-    `the spec of &${id} still waits for the owner's yes, and no open item of yours shows it now`,
+    `the spec of &${id} has no yes yet, and no open item of yours shows it to the owner now`,
   );
   // On an item again: nothing is missing, so closing another one says nothing.
   expect(await said(add('Moon calendar', [...gotIt(), links(id)]))).toEqual([0, expect.any(String)]);
   expect(await said(add('Oak seats', gotIt()))).toEqual([0, expect.any(String)]);
   const seats = (await fresh()).find(row => row.title === 'Oak seats');
   const other = await daemon.fy('f1', ['agenda', 'done', seats?.id ?? '', '--reason', 'said elsewhere']);
-  expect([other.code, other.out.includes('still waits')]).toEqual([0, false]);
+  expect([other.code, other.out.includes('has no yes yet')]).toEqual([0, false]);
 });
 
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {

@@ -1,17 +1,18 @@
 /**
- * THE OWNER ITEMS RECONCILE (Loops' side of "he approves a watch and frees a stopped loop on the agenda").
+ * THE OWNER ITEMS RECONCILE (Loops' side of "he approves a watch on the agenda").
  *
- * THE RULE: the WATCH or the TASK is the truth; the agenda item is its picture. This class never decides anything for the owner and
+ * THE RULE: the WATCH is the truth; the agenda item is its picture. This class never decides anything for the owner and
  * applies no answer: the item carries Loops' own buttons (the `ask:loops` renderer), which call the ordinary routes, so who may
  * approve, unlock, passkey, grants and audit are exactly today's.
  *
  *  - RAISE, once per key (a raise key names its item for life, so a repeat and a dismissed item are never asked again): a watch that is
- *    active and not approved (`loops.watch:<task>:<digest>`), and a tripped run whose task still holds that run's `loops.trip:` hold
- *    (`loops.held:<task>:g<n>:<round>`).
- *  - CLOSE an open item when it is no longer true (approved, stopped, a new digest, the hold lifted, answered, dropped). The lead (and a
+ *    active and not approved (`loops.watch:<task>:<digest>`).
+ *  - CLOSE an open item when it is no longer true (approved, stopped, a new digest). The lead (and a
  *    watch's creator) is told FIRST under a fixed send id and the item closes AFTER: the open item is the marker, so a crash between the
  *    two sends no second message. A lead that could not be told for a reason other than being gone keeps the item open for the next pass.
- *  - OLD ITEMS: an open item under the old plain key `loops.trip:` is closed (`superseded`); the hold still standing gets the new key.
+ *  - OLD ITEMS: an open question of an earlier build about a stopped loop. That build told the lead to wait for the answer, so the lead is
+ *    told FIRST that nobody is asked any more, and the item closes AFTER (`superseded`). With no live lead there (one that ended is not started for it) it stays until the owner puts it away. One of a kind that
+ *    Loops raises no more (`GONE_ASK_PREFIXES`) is closed: a watch that runs stands on its task, and what waits for a lead is said to a ferret (`words.ts`).
  *
  * It runs at boot, after a watch starts, is approved or stops, and every 15 seconds. One pass at a time; a failed pass is retried by
  * the next one and never throws.
@@ -20,27 +21,18 @@ import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@f
 import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
-import type { MovedBy } from './texts.ts';
 import {
-  aloneAskKey,
-  ALONE_ASK_PREFIX,
-  heldAskKey,
-  HELD_ASK_PREFIX,
+  GONE_ASK_PREFIXES,
   loopsAskCardOf,
+  HELD_ASK_PREFIX,
   OLD_TRIP_ASK_PREFIX,
   WATCH_ASK_PREFIX,
   watchAskKey,
 } from '../../../contract/index.ts';
 import {
-  aloneOverWords,
-  aloneItemContext,
-  aloneItemTitle,
-  aloneItemWhy,
-  heldClosedMessages,
-  heldItemContext,
-  heldItemTitle,
-  heldItemWhy,
   refusedAnswerWords,
+  stopAskAnsweredWords,
+  stopAskOverWords,
   watchClosedWords,
   watchChangedWords,
   watchEndedWithTaskWords,
@@ -65,31 +57,19 @@ export interface WatchFacts {
   /** The lead started it for itself and nobody said yes (point 176). */
   readonly alone: boolean;
   readonly generation: number;
-  readonly command: string;
   /** The check reads a pull request on GitHub through Ferretry's account, not a command on this machine. */
   readonly github: boolean;
-  readonly everySec: number;
-  readonly until: string | undefined;
 }
 
-export interface TrippedRun {
-  readonly task: string;
-  readonly generation: number;
-  readonly lead: string;
-}
-
-export interface HoldFacts {
+/** What an item says of the task it is about. */
+interface TaskAbout {
   readonly stage: string | undefined;
-  /** The reason of the task's newest stage move or drop: what the owner's answer wrote (`more rounds: <his words>`). */
-  readonly lastReason?: string | undefined;
-  readonly lastBy?: MovedBy | undefined;
-  /** The task's owner ferret (the one that may write a new spec), when its owner is a ferret. */
-  readonly owner?: string | undefined;
+  /** The ferret that leads it. */
+  readonly lead?: string | undefined;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
   /** What the task's ferret wrote it is for. */
   readonly purpose?: string | undefined;
-  readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
 export interface ItemsDeps {
@@ -99,27 +79,23 @@ export interface ItemsDeps {
     waiting(): Promise<readonly WatchFacts[]>;
     /** One watch, or `undefined` when the task has none. */
     read(task: string): Promise<WatchFacts | undefined>;
-    /** The active watches started alone that stand approved now. */
-    startedAlone(): Promise<readonly WatchFacts[]>;
     /** A waiting watch starts by itself when the rules of a start without a yes hold: `true` when it did. */
     startAlone(task: string): Promise<boolean>;
     /** A person dismissed the question of this waiting watch: a start without a yes stays closed to it. */
     turnedAway(task: string): Promise<void>;
   };
-  readonly runs: {
-    /** The tripped runs, newest first (bounded). */
-    tripped(): Promise<readonly TrippedRun[]>;
-    leadOf(task: string): Promise<string | undefined>;
-  };
-  readonly board: { hold(task: string): Promise<HoldFacts | undefined> };
+  readonly board: { about(task: string): Promise<TaskAbout | undefined> };
   /** Tells a ferret once per `sendId`; `false` when it could not be delivered now. */
   readonly tell: (ferret: string, sendId: string, message: string) => Promise<boolean>;
   readonly leadStanding: (ferret: string) => Promise<LeadStanding>;
-  /** Whether loops are switched on: off, an item of a stopped loop is neither raised nor settled, and stands as it is until they are on again. */
-  readonly loopsOn?: () => boolean;
+  /** Whether that ferret's session lives now: a message to one that ended would start it. */
+  readonly leadAlive: (ferret: string) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
+/** `loops.trip:F12:g2:3`, `loops.held:F12:g2:3`: the task and the start of its loop. */
+const OLD_STOP_KEY = new RegExp(`^loops\\.(?:trip|held):(${TASK_ID_BODY}):(g[1-9][0-9]*):`, 'u');
+const OVER: ReadonlySet<string> = new Set(['done', 'dropped', 'superseded']);
 const OPEN = ['open'] as const;
 const ANY_STATE = ['open', 'answered', 'dismissed', 'archived'] as const;
 /** The most items one find pass reads of one kind; a longer list is read on the next passes as these close. */
@@ -127,7 +103,6 @@ const PAGE = 100;
 /** How many times one digest is asked about at most (it returns only when its folder does). */
 const MAX_ASKED = 20;
 const MAX_PAGES = 20;
-const HOLD_KEY = new RegExp(`^loops\\.trip:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 const requestIdOf = (what: string, key: string): string =>
   `loops.${what}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
@@ -168,8 +143,6 @@ export class OwnerItems {
     // Each part on its own: one that fails (a store that is down) never keeps the others from being looked at.
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
-    if (this.deps.loopsOn?.() === false) return;
-    await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
   }
 
   // ── a generic answer is refused ─────────────────────────────────────────────────────────────────────────────────────────
@@ -184,14 +157,12 @@ export class OwnerItems {
     this.#registeredOn = asks;
     asks.registerSource({
       apply: async applying => {
+        if (OLD_STOP_KEY.test(applying.raiseKey ?? '')) return { refused: stopAskAnsweredWords() };
         const typed = applying.answer.text;
         let sentTo: string | undefined;
         const card = loopsAskCardOf(applying.raiseKey);
         if (typed !== undefined && card !== undefined) {
-          const lead =
-            card.kind === 'watch'
-              ? (await this.deps.watches.read(card.task))?.lead
-              : await this.deps.runs.leadOf(card.task);
+          const lead = (await this.deps.watches.read(card.task))?.lead;
           if (lead !== undefined) {
             const told = await this.deps.tell(
               lead,
@@ -209,10 +180,27 @@ export class OwnerItems {
   // ── old items ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async closeOld(asks: ItemsAsks): Promise<void> {
-    for (const row of await this.openRows(asks, OLD_TRIP_ASK_PREFIX))
-      await this.each('an old item could not be closed', row.id, () =>
-        this.close(asks, row, { reason: 'superseded' }, 'closed-old'),
-      );
+    for (const prefix of [OLD_TRIP_ASK_PREFIX, HELD_ASK_PREFIX])
+      for (const row of await this.openRows(asks, prefix))
+        await this.each('an old item could not be closed', row.id, async () => {
+          const [, task, generation] = OLD_STOP_KEY.exec((await asks.show(row.id))?.raiseKey ?? '') ?? [];
+          if (task !== undefined && !(await this.leadHeard(task, `loops.stop-over:${task}:${generation ?? ''}`)))
+            return;
+          await this.close(asks, row, { reason: 'superseded' }, 'closed-old');
+        });
+    for (const prefix of GONE_ASK_PREFIXES)
+      for (const row of await this.openRows(asks, prefix))
+        await this.each('an old item could not be closed', row.id, () =>
+          this.close(asks, row, { reason: 'superseded' }, 'closed-old'),
+        );
+  }
+
+  /** Tells the lead of a stopped loop's task that the question is over. `false` while no lead is there to hear it (one that ended is not started for this); a task that is over needs none. */
+  private async leadHeard(task: string, sendId: string): Promise<boolean> {
+    const about = await this.deps.board.about(task);
+    if (about === undefined || OVER.has(about.stage ?? '')) return true;
+    if (about.lead === undefined || (await this.deps.leadAlive(about.lead)) !== 'alive') return false;
+    return await this.deps.tell(about.lead, `${sendId}:${about.lead}`, stopAskOverWords(task));
   }
 
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,7 +232,7 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
-            const task = await this.deps.board.hold(watch.task);
+            const task = await this.deps.board.about(watch.task);
             await asks.raise(
               {
                 kind: 'reply',
@@ -262,7 +250,6 @@ export class OwnerItems {
         }
       });
     }
-    await this.aloneItems(asks);
     for (const row of await this.openRows(asks, WATCH_ASK_PREFIX)) {
       await this.each('a watch item could not be settled', row.id, async () => {
         const full = await asks.show(row.id);
@@ -288,7 +275,7 @@ export class OwnerItems {
               : 'superseded';
         // A watch that ended with its task says why on the item and tells NOBODY: every message costs a ferret a turn, and the task is over.
         if (now !== undefined && now.state === 'stopped') {
-          const stage = (await this.deps.board.hold(card.task))?.stage;
+          const stage = (await this.deps.board.about(card.task))?.stage;
           if (stage === 'dropped' || stage === 'done' || stage === 'superseded')
             return await this.close(
               asks,
@@ -327,116 +314,6 @@ export class OwnerItems {
         return true;
       }
       if (known === 'none' || time >= MAX_ASKED) return false;
-    }
-  }
-
-  /**
-   * THE QUIET LINE (point 176): one notice per start of a watch its ferret started for itself, with Stop on its card. It asks nothing. It closes when that
-   * start is over (stopped, ended, or the yes was taken back and the owner is asked instead).
-   */
-  private async aloneItems(asks: ItemsAsks): Promise<void> {
-    const alone = await this.deps.watches.startedAlone();
-    for (const watch of alone) {
-      await this.each('a watch notice could not be raised', watch.task, async () => {
-        const key = aloneAskKey(watch.task, watch.generation);
-        if ((await this.known(asks, key)) !== 'none') return;
-        const task = await this.deps.board.hold(watch.task);
-        await asks.raise(
-          {
-            kind: 'notice',
-            title: aloneItemTitle(task?.title),
-            why: aloneItemWhy(),
-            context: aloneItemContext({ everySec: watch.everySec, until: watch.until, github: watch.github }),
-            urgency: 0,
-            about: { kind: 'task', ref: watch.task },
-            raisedBy: 'daemon',
-          } satisfies RaiseInput,
-          { requestId: requestIdOf('raise', key), raiseKey: key },
-        );
-      });
-    }
-    const still = new Set(alone.map(watch => aloneAskKey(watch.task, watch.generation)));
-    for (const row of await this.openRows(asks, ALONE_ASK_PREFIX)) {
-      await this.each('a watch notice could not be settled', row.id, async () => {
-        const full = await asks.show(row.id);
-        if (full?.raiseKey === undefined || still.has(full.raiseKey)) return;
-        const card = loopsAskCardOf(full.raiseKey);
-        const now = card?.kind === 'alone' ? await this.deps.watches.read(card.task) : undefined;
-        await this.close(
-          asks,
-          row,
-          { reason: 'withdrawn', note: now?.state === 'stopped' ? aloneOverWords() : undefined },
-          'closed-watch',
-        );
-      });
-    }
-  }
-
-  // ── stopped loops ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
-  private async heldItems(asks: ItemsAsks): Promise<void> {
-    for (const run of await this.deps.runs.tripped()) {
-      await this.each('a stopped-loop item could not be raised', run.task, async () => {
-        const board = await this.deps.board.hold(run.task);
-        const hold = board?.stage === 'stalled' || board?.stage === 'parked' ? board.hold : undefined;
-        const parts = hold === undefined ? null : HOLD_KEY.exec(hold.ask);
-        if (hold === undefined || parts === null || Number(parts[2]) !== run.generation) return;
-        const round = Number(parts[3]);
-        const key = heldAskKey(run.task, run.generation, round);
-        if ((await this.known(asks, key)) !== 'none') return;
-        const facts = { round, words: hold.words, taskTitle: board?.title };
-        await asks.raise(
-          {
-            kind: 'reply',
-            title: heldItemTitle(facts),
-            why: heldItemWhy(facts),
-            context: heldItemContext(facts),
-            urgency: 2,
-            about: { kind: 'task', ref: run.task },
-            raisedBy: 'daemon',
-          } satisfies RaiseInput,
-          { requestId: requestIdOf('raise', key), raiseKey: key },
-        );
-      });
-    }
-    // An open item is judged by ITS OWN key against what the Board holds now, never by whether a list of runs was long enough.
-    for (const row of await this.openRows(asks, HELD_ASK_PREFIX)) {
-      await this.each('a stopped-loop item could not be settled', row.id, async () => {
-        const full = await asks.show(row.id);
-        const card = loopsAskCardOf(full?.raiseKey);
-        if (full === undefined || card?.kind !== 'held') return;
-        const board = await this.deps.board.hold(card.task);
-        const standing = board?.hold?.ask === card.hold;
-        if (standing && (board?.stage === 'stalled' || board?.stage === 'parked')) return;
-        // Another trip holds the task now (a different key): this item is superseded by that one's, with nothing to tell.
-        if (board?.hold !== undefined && !standing)
-          return await this.close(asks, row, { reason: 'superseded' }, 'closed-held');
-        // Otherwise it ended: freed, parked for a new spec, dropped (by the route or by a typed command, whatever is left of the hold).
-        const holder = await this.deps.runs.leadOf(card.task);
-        const messages =
-          holder === undefined
-            ? []
-            : heldClosedMessages({
-                task: card.task,
-                stage: board?.stage,
-                reason: board?.lastReason,
-                by: board?.lastBy,
-                holder,
-                ownerFerret: board?.owner,
-              });
-        let allTold = true;
-        for (const message of messages)
-          if (
-            !(await this.tellAll(
-              [message.to],
-              `loops.held-closed:${card.task}:g${String(card.generation)}:${String(card.round)}`,
-              message.text,
-            ))
-          )
-            allTold = false;
-        if (!allTold) return;
-        await this.close(asks, row, { reason: 'withdrawn' }, 'closed-held');
-      });
     }
   }
 

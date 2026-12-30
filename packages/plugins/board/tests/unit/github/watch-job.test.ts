@@ -41,12 +41,8 @@ interface RigOptions {
   readonly random?: () => number;
   /** Runs as each tick reads the board. */
   readonly onTick?: () => void;
-  /** How the ferret an alert goes to takes messages; absent is unreadable. */
-  readonly mode?: 'auto' | 'interactive';
   /** What `gh` answers a poll with. */
   readonly ghAnswer?: string;
-  /** Makes the board read that surfaces a withheld alert fail. */
-  readonly surfaceFails?: boolean;
 }
 
 /** The watch as `build()` makes it, over the kernel's driven clock; each tick is seen as the watcher's board read. */
@@ -57,8 +53,6 @@ const rig = (options: RigOptions = {}) => {
   const ticks: number[] = [];
   const hold: { until?: Promise<void> } = {};
   const warnings: string[] = [];
-  const sent: { ferret: string; message: string }[] = [];
-  const withheld: string[] = [];
   const projects = { projects: async () => [{ id: PROJECT, name: 'Ferretry', path: '/p' }] as never };
   const copies = {
     repositoryOf: async (path: string) => (path === '/p' ? REPO : null),
@@ -68,27 +62,6 @@ const rig = (options: RigOptions = {}) => {
   const now = () => clock.now() as string;
   const pulls = pullWorld({ now, began: '2026-01-01T00:00:00.000Z' });
   const watch = githubWatchJob({
-    alerts: {
-      mode: async () => options.mode,
-      send: async (ferret, message) => {
-        sent.push({ ferret, message });
-      },
-      remind: async (ferret, message) => {
-        sent.push({ ferret, message });
-      },
-      withdraw: async () => undefined,
-      withheld: async (ferret, message) => {
-        withheld.push(`${ferret}: ${message}`);
-      },
-    },
-    surface: {
-      around: async id => {
-        if (options.surfaceFails === true) throw new Error('the board is unreadable');
-        return await service.snapshotAround(id);
-      },
-      note: async () => undefined,
-      machineId: () => 'm',
-    },
     pulls: pulls.looks,
     refiler: {
       board: service,
@@ -140,8 +113,6 @@ const rig = (options: RigOptions = {}) => {
     sleeps,
     nextSleep,
     warnings,
-    sent,
-    withheld,
     notices: pulls.notices,
   };
 };
@@ -286,21 +257,10 @@ describe('the GitHub watch job: what is true, and the other alerts', () => {
 
   it('should send nobody an alert for a merge: what is true goes to the look', async () => {
     const green = answer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) } });
-    const subject = rig({ cards: [atWork], ghAnswer: green, mode: 'auto' });
+    const subject = rig({ cards: [atWork], ghAnswer: green });
 
     await subject.watch.watcher.tick();
 
-    should(subject.sent).be.empty();
     should(subject.notices.states).deepEqual(['&F1 merged']);
-  });
-
-  it('should hold an alert back from an interactive ferret, and warn when the board cannot show it', async () => {
-    const subject = rig({ cards: [atWork], mode: 'interactive', surfaceFails: true });
-
-    await subject.watch.alerts.send('lead', 'the task is stale', 'F1' as never);
-
-    should(subject.sent).be.empty();
-    should(subject.withheld).have.length(1);
-    should(subject.warnings.some(warning => warning.includes('could not surface a withheld alert on'))).be.true();
   });
 });

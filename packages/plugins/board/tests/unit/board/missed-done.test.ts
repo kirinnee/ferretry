@@ -83,10 +83,9 @@ describe('whether the Board missed a done', () => {
     );
     // The same words of a ferret are no wait of the planner.
     expect(missed(story(CREATED, CLAIMED, note('10:00', nova, `${SLOT_WAIT_PREFIX}full`), done), waits)).toBe(false);
-    // It is kept already, it waits for the owner, or its yes: nothing a done alone ends.
+    // It is kept already, or it waits for its yes: nothing a done alone ends.
     for (const work of [
       { doneSignalledAt: FINISH },
-      { ownerHold: { by: 'rounds', ask: 'A1', since: FINISH, words: 'stuck' } },
       { resumeTo: 'spec' },
       { triage: { ...quick.triage, quick: undefined } },
       { kind: 'watch' },

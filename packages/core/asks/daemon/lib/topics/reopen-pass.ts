@@ -547,6 +547,8 @@ export async function reopenPass(
   most = PAGE,
   /** The daemon's: once a whole look finds nothing opened, handed, later or waiting, it is `quiet` and the pass rests until the daemon starts again. */
   rest?: { quiet: boolean; startedAt?: number },
+  /** How many items one read gives; a full page asks for the next. */
+  page = PAGE,
 ): Promise<number> {
   if (rest?.quiet === true) return 0;
   const now = Date.parse(ctx.deps.clock.now());
@@ -561,7 +563,7 @@ export async function reopenPass(
     let opened = false;
     let later = false;
     for (let after = 0; changed < most; ) {
-      const due = await ctx.deps.store.rows<{ id: number }>(planJoinedMarks(after, PAGE));
+      const due = await ctx.deps.store.rows<{ id: number }>(planJoinedMarks(after, page));
       for (const { id } of due) {
         if (changed >= most) break;
         try {
@@ -575,7 +577,7 @@ export async function reopenPass(
           failed('the joined item', id, error);
         }
       }
-      if (due.length < PAGE) break;
+      if (due.length < page) break;
       after = (due.at(-1) as { id: number }).id;
     }
     return { opened, later };
@@ -589,7 +591,7 @@ export async function reopenPass(
     }
   }
   for (let after = 0; changed < most; ) {
-    const tied = await ctx.deps.store.rows<{ id: number }>(planTied(after, PAGE));
+    const tied = await ctx.deps.store.rows<{ id: number }>(planTied(after, page));
     for (const { id } of tied) {
       if (changed >= most) break;
       try {
@@ -601,7 +603,7 @@ export async function reopenPass(
         failed('the tied item', id, error);
       }
     }
-    if (tied.length < PAGE) break;
+    if (tied.length < page) break;
     after = (tied.at(-1) as { id: number }).id;
   }
   // A look that opened nothing, waited for nothing and failed on nothing has seen it all: there is nothing more to do until the next start.

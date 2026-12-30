@@ -10,6 +10,7 @@ import {
   deriveActivities,
   isWorking,
   LivenessActivityDeriver,
+  nearestLiveLead,
   presenceOf,
   type FerretRoster,
   strongSignalAt,
@@ -379,5 +380,35 @@ describe('the liveness activity deriver', () => {
     should(sessions.reads).equal(1);
     should(activity.get('F1')?.activity).equal('stale');
     should(activity.get('F2')?.activity).equal('idle');
+  });
+});
+
+/** Ferrets by name, running or ended, each under its lead. */
+const alive = (id: string, lead?: string) => liveSession(id, lead === undefined ? {} : { lead });
+const ended = (id: string, lead?: string) =>
+  liveSession(id, { status: 'stopped', ...(lead === undefined ? {} : { lead }) });
+/** `lead` (alive) > `child` (ended) > `grandchild` (ended). */
+const chain = rosterOf([alive('lead'), ended('child', 'lead'), ended('grandchild', 'child')]);
+
+describe('the live lead above an ended ferret', () => {
+  it('should skip an ended lead and walk up to the lead above it', () => {
+    should(nearestLiveLead(chain, 'grandchild')).equal('lead');
+  });
+
+  it('should be nobody when the lead above is missing, the chain loops or every one has ended', () => {
+    const loop = rosterOf([ended('a', 'b'), ended('b', 'a')]);
+    should(nearestLiveLead(loop, 'a')).be.null();
+    should(nearestLiveLead(chain, 'lead')).be.null();
+    should(nearestLiveLead(rosterOf([ended('lone')]), 'lone')).be.null();
+  });
+
+  it('should stop walking past the lineage depth cap', () => {
+    // Arrange — ended ferrets one longer than any cap, with a live lead beyond them
+    const sessions = Array.from({ length: 200 }, (_, depth) =>
+      ended(`s${depth}`, depth === 199 ? 'live' : `s${depth + 1}`),
+    );
+
+    // Act / Assert
+    should(nearestLiveLead(rosterOf([alive('live'), ...sessions]), 's0')).be.null();
   });
 });

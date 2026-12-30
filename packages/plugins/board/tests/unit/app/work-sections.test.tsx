@@ -257,7 +257,7 @@ describe('the owner’s yes on a spec', () => {
     const lead = await open(specTask(), {
       specState: async () => specState({ state: 'waiting-lead', approver: 'lead', canApprove: false }) as never,
     });
-    expect(lead.querySelector('[data-section="spec"]')?.textContent).toContain('waiting for the lead’s yes');
+    expect(lead.querySelector('[data-section="spec"]')?.textContent).toContain('waiting for a yes: its ferret decides');
     expect(approveButtons(lead)).toEqual([]);
     await view?.unmount();
     const helper = await open(specTask(), { specState: async () => specState({ canApprove: false }) as never });

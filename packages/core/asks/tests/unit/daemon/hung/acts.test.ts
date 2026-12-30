@@ -503,7 +503,9 @@ describe('three specs on one item', () => {
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
     const [lost, ...more] = await rig.service().onNoItem(waited);
     expect([lost?.thing, more]).toEqual(['F1', []]);
-    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(shownNoMore(lost as HungAct)).toStartWith(
+      'the spec of &F1 has no yes yet, and no open item of yours shows it to the owner now.',
+    );
     expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {

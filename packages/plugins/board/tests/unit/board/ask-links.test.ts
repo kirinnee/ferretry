@@ -292,6 +292,27 @@ describe('Who a question waits on: the badge and the page list read the mark', (
     should(got.get('F1')).deepEqual({ open: [], ownerWaits: true });
   });
 
+  it('does not call a plan or a design waiting while its yes is the lead’s to give, and still counts what the lead asks about it', async () => {
+    const yes = [
+      { kind: 'decision', on: null, freedBy: 'spec-approval', since: '2026-10-01T00:00:00.000Z', note: 'his yes' },
+    ];
+    const at = (id: string, work: object, over: object = {}) => boardTask({ id, work, ...over } as never);
+    const cards = [
+      at('F1', { kind: 'make', stage: 'spec' }),
+      at('F2', { kind: 'make', stage: 'discovery' }),
+      at('F3', { kind: 'find-out', stage: 'work' }),
+      at('F4', { kind: 'make', stage: 'spec' }, { worldBlocks: yes }),
+      at('F5', { kind: 'make', stage: 'work' }),
+    ];
+    const program = cards.map(({ id }, at) => ask('', `A${String(at + 1)}`, id, { mark: 'owner', program: true }));
+    const waits = async (...more: OpenTaskAsk[]) => {
+      const got = await links(new FakeAsks([...program, ...more])).asksFor(cards);
+      return [...got].flatMap(([id, entry]) => (entry.ownerWaits ? [id as string] : []));
+    };
+    should(await waits()).deepEqual(['F4', 'F5']);
+    should(await waits(ask('f', 'A9', 'F1', { mark: 'owner' }))).deepEqual(['F1', 'F4', 'F5']);
+  });
+
   it('keeps the old read (no mark) as the owner’s', async () => {
     const got = await found(ask('f', 'A1', 'F1'));
     should(got.get('F1')).deepEqual({ open: [{ ferret: 'f', id: 'A1' }], ownerWaits: true });

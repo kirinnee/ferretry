@@ -1,6 +1,6 @@
 /**
- * THE FACTS THE ITEM PAGE DECIDES ITS WAYS BY, as the REAL Asks store keeps them: the line about automatic moves and the Request about sign-ins that end
- * soon are raised by Logins' own services through the view a part of the program is handed, and what is read back is what `waysOf`
+ * THE FACTS THE ITEM PAGE DECIDES ITS WAYS BY, as the REAL Asks store keeps them: the Request about sign-ins that end
+ * soon is raised by Logins' own services through the view a part of the program is handed, and what is read back is what `waysOf`
  * (`agenda/app/features/agenda/ask-renderers.tsx`, its own rows) is told: the raiser, who raised it, the exact key (none for the Request) and the
  * Request's problem key. The rows of `waysOf` hold the same words, so if a raise ever changes one of them, this file says so while the page's rows stay green.
  * Made-up logins only.
@@ -43,28 +43,39 @@ afterAll(async () => await host.stop());
 const MIN = 60_000;
 const EMPTY: NoticesState = { format: 1, raised: {}, tokenReminded: {}, subscriptionReminded: {} };
 
-test('the line about automatic moves is raised by Logins, as the program, under the exact key', async () => {
+test('the lines an older build raised once about automatic moves are closed by a pass, and nothing like them is raised again', async () => {
   const port = host.provided(AsksPortV2, part);
+  const keys = ['logins.moves-allowed', 'logins.moves-jobs', 'logins.moves-stop-jobs'];
+  // As the older build raised them: the program's own notice under each exact key, standing.
+  for (const key of keys)
+    await port.raise(
+      {
+        kind: 'notice',
+        title: 'An old line',
+        why: 'Nothing to do.',
+        urgency: 1,
+        about: { kind: 'machine' },
+        raisedBy: 'daemon',
+      },
+      { requestId: `old.${key}`, raiseKey: key as never, mode: 'standing' },
+    );
+  expect((await port.find({ keyPrefix: 'logins.moves-', state: ['open'] })).rows).toHaveLength(3);
   const notices = new LoginNotices({
     asks: () => port,
     reader: {
       rows: async () => [
-        { id: 'home', place: 'claude-code anthropic ', signInCounter: 1, moves: 'unset' },
-        { id: 'work', place: 'claude-code anthropic ', signInCounter: 1, moves: 'unset' },
+        { id: 'home', signInCounter: 1 },
+        { id: 'work', signInCounter: 1 },
       ],
     },
     memory: { read: async () => EMPTY, write: async () => undefined },
     nowMs: () => host.clock.nowMs(),
     warn: () => undefined,
   });
-  expect((await notices.reconcile()).raised).toBe(1);
-  const [line] = (await port.find({ keyPrefix: 'logins.moves-allowed', state: ['open'] })).rows;
-  const shown = await port.show(line?.id as never);
-  expect({ raiser: shown?.raiser, raisedBy: shown?.raisedBy, raiseKey: shown?.raiseKey }).toEqual({
-    raiser: 'logins',
-    raisedBy: 'daemon',
-    raiseKey: 'logins.moves-allowed',
-  });
+  expect(await notices.reconcile()).toEqual({ raised: 0, closed: 3, reminded: 0 });
+  expect((await port.find({ keyPrefix: 'logins.moves-', state: ['open'] })).rows).toHaveLength(0);
+  expect(await notices.reconcile()).toEqual({ raised: 0, closed: 0, reminded: 0 });
+  expect((await port.find({ keyPrefix: 'logins.moves-', state: ['open'] })).rows).toHaveLength(0);
 });
 
 test('the sign-in asked for ahead of time is raised by Logins, as the program, with no key, and its problem key says which Request it is', async () => {
