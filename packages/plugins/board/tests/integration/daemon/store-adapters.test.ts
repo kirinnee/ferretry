@@ -8,6 +8,7 @@ import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { HeldLines } from '../../../daemon/adapters/store/held-lines.ts';
 import { LeadNewsStore } from '../../../daemon/adapters/store/lead-news.ts';
+import { PullsStore } from '../../../daemon/adapters/store/pulls.ts';
 import { KernelLoopDecisions } from '../../../daemon/adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from '../../../daemon/adapters/store/review-marks.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
@@ -247,6 +248,57 @@ describe('the lines that wait for a lead', () => {
     expect(await kept.lines()).toEqual([]);
     await kept.keep([line(1)]);
     expect(folder.raw(NEWS as never)).toBe('{ not json');
+  });
+});
+
+describe('what the look at the pull requests keeps', () => {
+  const PULLS = file('pulls');
+  const NOW_MS = Date.parse('2026-12-29T07:00:00.000Z');
+  const store = (folder: MemoryStateFolder) => new PullsStore(folder.port([PULLS]), PULLS as never, () => NOW_MS);
+
+  test('is written only where something changed, and read again after a start', async () => {
+    const folder = new MemoryStateFolder();
+    const kept = store(folder);
+    expect((await kept.read()).began).toBeUndefined();
+    await kept.update(before => before);
+    expect(folder.raw(PULLS as never)).toBeUndefined();
+    await kept.update(before => ({ ...before, began: '2026-12-29T07:00:00.000Z', owed: ['F1' as never] }));
+    expect(await store(folder).read()).toMatchObject({ began: '2026-12-29T07:00:00.000Z', owed: ['F1'] });
+  });
+
+  test('a damaged file is not written over: the run goes on from memory, and looks since a day ago', async () => {
+    const folder = new MemoryStateFolder();
+    folder.plant(PULLS as never, '{ not json');
+    const kept = store(folder);
+    await kept.update(before => ({ ...before, owed: ['F2' as never] }));
+    expect(await kept.read()).toMatchObject({ began: '2026-12-28T07:00:00.000Z', owed: ['F2'], waiting: [] });
+    await kept.update(before => ({ ...before, owed: [] }));
+    expect((await kept.read()).owed).toEqual([]);
+    expect(folder.raw(PULLS as never)).toBe('{ not json');
+  });
+
+  test('a disk that does not answer is no damaged file: this look ends, and the next one reads what is kept', async () => {
+    const folder = new MemoryStateFolder();
+    await store(folder).update(before => ({ ...before, began: '2026-12-29T01:00:00.000Z' }));
+    const port = folder.port([PULLS]);
+    const disk = { answers: false };
+    const kept = new PullsStore(
+      {
+        ...port,
+        // As the kernel's port: what can not be read now reads as an absent file, and a write says why it was not made.
+        read: async (...given: Parameters<StatePort['read']>) =>
+          disk.answers ? await port.read(...given) : { ok: true, value: undefined },
+        update: async (...given: Parameters<StatePort['update']>) =>
+          disk.answers
+            ? await port.update(...given)
+            : { ok: false, error: { file: 'pulls.json', reason: 'io', sentence: 'the disk does not answer' } },
+      } as unknown as StatePort,
+      PULLS as never,
+      () => NOW_MS,
+    );
+    expect(kept.read()).rejects.toThrow('the disk does not answer');
+    disk.answers = true;
+    expect((await kept.read()).began).toBe('2026-12-29T01:00:00.000Z');
   });
 });
 
