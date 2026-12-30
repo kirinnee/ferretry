@@ -17,7 +17,6 @@ import { githubReader } from './github-reader.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
-import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
 import { leadAliveOf, leadModeOf } from './lead-state.ts';
 import { ProbeRunner } from './probes.ts';
@@ -103,7 +102,7 @@ export function buildWatches(input: {
   };
   const github = githubReader({ pulls: input.pulls, board: input.board });
   // The probe runner asks the timer (built below) before every launch: a late reference, set once the timer exists.
-  let stillApproved: (approved: ApprovedWatch, folder: string) => Promise<boolean> = async () => false;
+  let stillApproved: (...asked: Parameters<WatchTimer['stillApproved']>) => ReturnType<WatchTimer['stillApproved']> = async () => false;
   const runner = new ProbeRunner({
     confirm: (approved, folder) => stillApproved(approved, folder),
     spawn: kernel.spawn,
@@ -111,6 +110,7 @@ export function buildWatches(input: {
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
     place: async (ferret, command) => (await input.placement()?.place(ferret, command)) ?? ok(command),
     work: ferret => kernel.roots.root('work', { ferret }),
+    web: kernel.publicWeb,
     github,
   });
   const folderOf = (lead: FerretId): string | undefined => {

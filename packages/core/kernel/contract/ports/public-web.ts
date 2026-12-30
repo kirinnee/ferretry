@@ -1,5 +1,5 @@
-/** Only Registry may opt into credential-free reads from arbitrary public HTTPS origins. */
-export const PUBLIC_WEB_PLUGINS = ['registry'] as const;
+/** Only these may opt into credential-free reads from arbitrary public HTTPS origins: Registry, and Loops for a page a ferret watches with no yes. */
+export const PUBLIC_WEB_PLUGINS = ['registry', 'loops'] as const;
 
 export interface PublicWebLimits {
   /** Payload and decoded limit, shared across hops; all HTTP plaintext is bounded by this + maxHeaderBytes. Maximum 8 MiB. */
