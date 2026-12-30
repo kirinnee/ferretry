@@ -334,7 +334,7 @@ export async function committed<T>(
 }
 
 /** An answer a restart left half way is settled with who asked first, and one on its way is waited for: the owner's press comes before the join. */
-const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
+export const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
   await ctx.deps.asks.exclusive(idText(id), async () => undefined);
 
 // ─── the tab ──────────────────────────────────────────────────────────────────────────────────────────────────
