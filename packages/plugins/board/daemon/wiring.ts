@@ -599,7 +599,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     found: unreadTasks,
     act: async (id, action, requestId) => await service.act(id, action, { kind: 'daemon' }, requestId),
   });
-  const oldItems = new OldItems({ asks, get: async id => await store.get(id), put: unread.put, warn: diagnostics.warn });
+  const oldItems = new OldItems({
+    asks,
+    get: async id => await store.get(id),
+    put: unread.put,
+    warn: diagnostics.warn,
+  });
   const leadLines = leadLinesWiring({
     ...{ kernel, door, unread },
     designs: designStore,
@@ -624,6 +629,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ kernel, ferrets, parents, store, serial, diagnostics, helpers, messages },
     file: defs.pullNotices,
     asks,
+    hand: async word => await door.hand('pull-notices', word),
+    leave: unread.put,
     takeWithin: () => kernel.config.file(defs.config)?.notices.takeWithin ?? DEFAULT_PULL_TIMES.takeWithin,
     conversation: needs.conversation,
   });
@@ -705,12 +712,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
     await tellOutcome(ferret, message, key, about);
   };
-  // A plan or a design that no item of its ferret shows: the ferret hears it once more, then the owner has a plain notice.
+  // A plan or a design that no item of its ferret shows: it goes along the one road, and stands on the task when nobody did it.
   const notShown = notShownWiring({
-    ...{ asks, above, ferrets, note, warn: diagnostics.warn },
+    ...{ asks, above, ferrets, warn: diagnostics.warn },
     // That the ferret was told is a note of the story, and a plain read brings the newest five alone.
     get: async id => await store.get(id, { tail: 100 }),
-    tell: async (ferret, text, key, task) => await tellFerret(ferret, text, key, { task, start: false }),
+    road: async words => await door.look('not-shown', words),
+    leave: unread.put,
     nowMs: () => kernel.clock.nowMs(),
   });
   // Two tasks about one thing become one, and can be parted again.

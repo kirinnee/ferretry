@@ -110,10 +110,9 @@ export interface NoticesPorts {
   /** Which of these pull requests an open item of this ferret names already; `undefined`: nobody can tell now. */
   readonly namedBy: (ferret: string, pulls: readonly NamedPull[]) => Promise<ReadonlySet<string> | undefined>;
   /**
-   * Keeps exactly these items before the owner, and closes every other one of these; `isEarly`: but the one for what nobody took. `false`: it was refused, and is
-   * tried again.
+   * Puts what is left for the owner on its tasks (`left-words.ts`), each line once. `false`: some of it did not go through, and is tried again.
    */
-  readonly items: (items: readonly OwnerItem[], isEarly: boolean) => Promise<boolean>;
+  readonly items: (items: readonly OwnerItem[]) => Promise<boolean>;
   readonly mintSendId: () => string;
   readonly now: () => string;
   readonly bin: string;
@@ -137,7 +136,6 @@ const lastOf = (notice: PullNotice): NoticeTold | undefined => notice.told.at(-1
 const RANK: Readonly<Record<NoticeStep, number>> = { first: 0, again: 1, lead: 2, owner: 3 };
 
 export class Notices implements PullNotices {
-  private readonly startedMs: number;
   /** When the Warden last asked; a daemon that has just started gives it the time to come. */
   private askedMs: number;
   /** What the owner's items say now, by the beat that wrote them. */
@@ -148,8 +146,7 @@ export class Notices implements PullNotices {
   private readonly onTheWay = new Map<string, Promise<void>>();
 
   constructor(private readonly ports: NoticesPorts) {
-    this.startedMs = Date.parse(ports.now());
-    this.askedMs = this.startedMs;
+    this.askedMs = Date.parse(ports.now());
   }
 
   /** The way up, as the Warden sees it. */
@@ -197,9 +194,7 @@ export class Notices implements PullNotices {
       const steps = isAlone ? (await this.overdue(file)).filter(each => !isFresh.has(each.notice.n)) : [];
       await this.tell(fresh, [...steps, ...this.withNobody(waiting, hearers)]);
     }
-    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: its item stays as it stands.
-    const isEarly = !isAlone && this.askedMs === this.startedMs;
-    await this.keepItems(isAlone ? await this.left() : [], isEarly);
+    await this.keepItems(isAlone ? await this.left() : []);
   }
 
   /** The notices of this ferret, and of those below it; a person sees them all. */
@@ -427,7 +422,7 @@ export class Notices implements PullNotices {
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
-  private async keepItems(left: readonly OwnerLine[], isEarly: boolean): Promise<void> {
+  private async keepItems(left: readonly OwnerLine[]): Promise<void> {
     const merges = (await this.ports.read()).open.filter(isOwners);
     const hearers = await this.hearersOf(merges);
     // While nobody can tell whose they are, the items stay as they stand.
@@ -453,8 +448,8 @@ export class Notices implements PullNotices {
     }
     this.named = looked;
     if (left.length > 0) items.push({ about: 'nobody', lines: left });
-    const say = JSON.stringify([items, isEarly]);
-    if (say !== this.itemsSay && (await this.ports.items(items, isEarly))) this.itemsSay = say;
+    const say = JSON.stringify(items);
+    if (say !== this.itemsSay && (await this.ports.items(items))) this.itemsSay = say;
   }
 
   /** What this ferret's own items name. They are read whole for it, so the same question is asked once a minute. */
