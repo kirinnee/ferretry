@@ -2,7 +2,7 @@
  * ONE QUESTION THAT IS AN AGENDA OBJECT, AND HOW TO ANSWER IT, drawn by the core while Agenda is off: the yes to a plan, a result to read. The
  * reason it is asked and what a yes brings (it can spend money, it changes stored data) stand open, the rest is folded; a result to
  * read is never folded, and neither is the text a yes is FOR: where the owner decides about a task (the Board's yes to a plan) the whole text stands
- * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner’s words with it; a risky yes carries its word itself, so a press is enough.
+ * open, and in the chat's small scrolling view the yes stands as on any card, with a line that leads to the whole text on the task's page. A choice takes the owner’s words with it; a risky yes carries its word itself, so a press is enough.
  * It holds no copy: the list reads again after an answer and the card goes with it.
  */
 import { AddressesStay, ShownWhole, WorkProse } from '@ferretry/app';
@@ -64,10 +64,11 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const isToRead = action.type === 'got-it';
   // The owner DECIDES about a task (a choice about a task, from no ferret): the text of the plan is what the yes is for, so it stands open.
   const decides = action.type === 'choice' && agenda.links.tasks.length > 0 && question.read.lead === undefined;
-  // ONE RULE: where the text a yes is for does not stand whole beside the answers, the card offers NO press (the core cannot tell which press is the yes): only the sentence and the way.
+  // Where the text a yes is for is read on another page (a design), the card offers NO press (the core cannot tell which press is the yes): only the sentence and the way.
   const elsewhere = decides && question.textElsewhere === true;
   const tooLong = decides && pinned && !isShort(rest);
-  const held = elsewhere || tooLong;
+  // A long text in the chat's small view holds nothing back: Approve stands there as on any card, and a line leads to the whole text.
+  const held = elsewhere;
   // Every text of the card is looked at once it stands there (`ShownWhole`): a press waits for all of them, and a link that hides its address is shown as code.
   const [looked, setLooked] = useState<Readonly<Record<string, boolean>>>({});
   const looks = (key: string) => (whole: boolean) =>
@@ -165,14 +166,17 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
             <WorkProse docKey={`question:${id}:rest`} text={rest} />
           </details>
         )}
+        {tooLong && !held ? (
+          <p className={LINE} data-question-long="">
+            This text is long: open the task to read all of it.
+          </p>
+        ) : null}
         {!held ? null : (
           <p className={LINE} data-question-no-yes="">
-            {elsewhere
-              ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. ' +
-                (onTask
-                  ? 'Open its Design tab to read it and say yes there.'
-                  : 'Open the task to read it and say yes there.')
-              : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
+            {'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. ' +
+              (onTask
+                ? 'Open its Design tab to read it and say yes there.'
+                : 'Open the task to read it and say yes there.')}
           </p>
         )}
         {pinned && !held && action.type === 'choice'

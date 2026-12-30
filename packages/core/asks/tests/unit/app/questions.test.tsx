@@ -378,27 +378,34 @@ describe('what a task asks, with Agenda off', () => {
     expect(plain.textContent).toContain('It stands alone.');
   });
 
-  it('in the chat a plan too long to be read whole beside the answers offers no yes there, and says where to say it', async () => {
+  it('in the chat a plan with a long text keeps both answers, the press counts, and a line leads to the whole text', async () => {
     const w = await board();
     await w.ask('Approve the plan', 'F12', PLAN);
     const { call } = w.client;
+    let sent: unknown;
     // This made-up board names no ferrets of a task: the chat is handed what the task asks.
-    w.client.call = (async (route, init) =>
-      route !== 'GET /v1/questions'
+    w.client.call = (async (route, init) => {
+      if (route.startsWith('POST')) {
+        sent = init?.body;
+        return {} as never;
+      }
+      return route !== 'GET /v1/questions'
         ? await call(route, init)
-        : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
+        : await call(route, { ...init, query: { task: 'F12' } });
+    }) as typeof call;
     const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
     const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
-    // The core cannot tell which press is the yes: NO press, no box for words, only the sentence and the way.
-    expect(foot.querySelectorAll('button')).toHaveLength(0);
-    expect(root.querySelector('textarea')).toBeNull();
+    expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Approve', 'Change']);
     expect(root.querySelector('details'), 'the text is not folded').toBeNull();
     expect(root.textContent).toContain('Five.');
-    expect(must(root.querySelector('[data-question-no-yes]'), 'the sentence').textContent).toContain('no yes here');
+    expect(root.querySelector('[data-question-no-yes]')).toBeNull();
+    expect(must(root.querySelector('[data-question-long]'), 'the way').textContent).toContain('open the task');
     expect(root.textContent).toContain('About &F12');
+    await press(root, 'Approve');
+    expect(sent).toMatchObject({ reply: { type: 'choice', choice: 'approve' } });
   });
 
-  it('an item whose harmless press is the recommended one gets no press at all in the chat, and both on the task page', async () => {
+  it('an item whose harmless press is the recommended one keeps both its answers, in the chat and on the task page', async () => {
     const w = await board();
     const REVIEW: AgendaAction = {
       type: 'choice',
@@ -416,8 +423,10 @@ describe('what a task asks, with Agenda off', () => {
         ? await call(route, init)
         : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
     const chat = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
-    expect(chat.querySelectorAll('[data-question] button')).toHaveLength(0);
-    expect(chat.querySelector('[data-question-no-yes]')).not.toBeNull();
+    expect([...chat.querySelectorAll('[data-question-foot] button')].map(each => each.textContent?.trim())).toEqual(
+      expect.arrayContaining(['Accept without a review', 'Leave it open']),
+    );
+    expect(chat.querySelector('[data-question-no-yes]')).toBeNull();
     await mounted?.unmount();
     const page = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect([...page.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(
