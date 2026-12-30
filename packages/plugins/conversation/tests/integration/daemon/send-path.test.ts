@@ -730,13 +730,17 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
       expect(ferrets.files).toEqual([{ sendId, payload: words }]);
       expect(ferrets.queued.map(entry => entry.text)).toEqual([pointer]);
       await api().send(F1, { kind: 'owner' }, { message: words, sendId });
-      await advance(130_000, 5_000);
       expect(ferrets.queued).toHaveLength(1);
 
       ferrets.transcript = [userEntry(pointer)];
       await advance(3_000);
       expect(await stored(sendId)).toMatchObject({ fate: 'delivered', path: 'native-file' });
+      // The queue looks again each minute at what it holds; the ferret comes to rest.
+      ferrets.busy = false;
+      await advance(130_000, 5_000);
       expect(ferrets.queued).toHaveLength(1);
+      expect(ferrets.typed).toEqual([]);
+      expect(ferrets.documents).toEqual([]);
       await host.stop();
     }
   });

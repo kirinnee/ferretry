@@ -1277,15 +1277,21 @@ describe('ruling #45 BG-051 / BG-053: Conversation writes a send’s turn docume
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0007.md']);
   });
 
-  test('BG-053 FerretTurns.writeQueued refuses an id outside the grammar and writes nothing (the row names the file; none is invented)', async () => {
+  test('BG-053 FerretTurns.writeQueued writes inside channel/ and nowhere else, whatever the id: each its own file under a safe name', async () => {
     const w = await world();
     const id = await started(w);
     const turns = (await w.service.turns(id as never))!;
 
-    for (const sendId of ['../../escape', 'Send-Upper', '', 'a'.repeat(129)])
-      await expect(turns.writeQueued!(sendId, 'FIXTURE words')).rejects.toThrow('queued-message grammar');
+    const before = (await readdir(w.folderOf(id))).sort();
+    const ids = ['../../escape', '..', '/etc/x', 'Send-Upper', 'send-upper', '', 'a'.repeat(129)];
+    const files: string[] = [];
+    for (const sendId of ids) files.push(await turns.writeQueued!(sendId, `FIXTURE words of ${sendId}`));
 
-    await expect(readdir(`${w.folderOf(id)}/channel`)).rejects.toThrow();
+    const channel = `${w.folderOf(id)}/channel`;
+    for (const file of files) expect(file.slice(channel.length)).toMatch(/^\/queued-[a-z0-9_-]{1,128}\.md$/u);
+    expect((await readdir(channel)).sort()).toEqual(files.map(file => file.slice(channel.length + 1)).sort());
+    expect(new Set(files).size).toBe(ids.length);
+    expect((await readdir(w.folderOf(id))).sort()).toEqual([...new Set([...before, 'channel'])].sort());
   });
 
   test('D-22 FerretTurns.readQueued reads back what writeQueued filed, and nothing for an unfiled or out-of-grammar id', async () => {
