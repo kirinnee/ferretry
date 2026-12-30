@@ -4,6 +4,7 @@
  * "See the request" stands in the place of the yes and leads to the first line. No always stands. A short command whole in sight wakes as it always did.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { SurePresses, STOOD_STILL, forgetStoodPress } from '@ferretry/app';
 import {
   ensureDom,
@@ -51,7 +52,7 @@ type Part = 'first' | 'end';
 let sights: ((part: Part, inSight: boolean) => void)[] = [];
 let scrolled: string[] = [];
 const realObserver = globalThis.IntersectionObserver;
-const realScroll = Element.prototype.scrollIntoView;
+let putScrollBack: (() => void) | undefined;
 
 const fakeObserver = class {
   #part: Part | undefined;
@@ -99,6 +100,7 @@ beforeEach(() => {
   STOOD_STILL.ms = 500;
   forgetStoodPress();
   globalThis.IntersectionObserver = fakeObserver as unknown as typeof IntersectionObserver;
+  putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
   Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
     scrolled.push(
       this.hasAttribute('data-permission-first') ? 'first' : (this.getAttribute('data-test-name') ?? 'other'),
@@ -109,7 +111,8 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   globalThis.IntersectionObserver = realObserver;
-  Element.prototype.scrollIntoView = realScroll;
+  putScrollBack?.();
+  putScrollBack = undefined;
   clock.restore();
 });
 

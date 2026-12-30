@@ -3,6 +3,7 @@
  * sight; until then the held Approve says "See the request" and leads to the first line. Another text begins anew. Made-up words only.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { STOOD_STILL, forgetStoodPress } from '@ferretry/app';
 import {
   ensureDom,
@@ -26,7 +27,7 @@ let mounted: Mounted | undefined;
 let sights: ((part: Part, inSight: boolean) => void)[] = [];
 let scrolled: string[] = [];
 const realObserver = globalThis.IntersectionObserver;
-const realScroll = Element.prototype.scrollIntoView;
+let putScrollBack: (() => void) | undefined;
 
 const fakeObserver = class {
   #part: Part | undefined;
@@ -73,6 +74,7 @@ beforeEach(() => {
   STOOD_STILL.ms = 500;
   forgetStoodPress();
   globalThis.IntersectionObserver = fakeObserver as unknown as typeof IntersectionObserver;
+  putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
   Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
     scrolled.push(this.hasAttribute('data-plan-copy-first') ? 'first' : 'end');
   };
@@ -81,7 +83,8 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
   globalThis.IntersectionObserver = realObserver;
-  Element.prototype.scrollIntoView = realScroll;
+  putScrollBack?.();
+  putScrollBack = undefined;
   clock.restore();
 });
 
