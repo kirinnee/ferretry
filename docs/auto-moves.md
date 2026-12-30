@@ -71,7 +71,8 @@ cache across a change of the mark.
 
 A move by itself still stops for everything an approved move stops for: something of the owner's open on the ferret, a
 background job the Warden may not or could not stop (it waits `waitMinutes`, 5, for such jobs to end by themselves and moves at once if they do; then it
-stops them, moves the ferret and tells it how to start them again; a move you approved waits a fixed 60 minutes from your click instead and stops none), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
+stops them, moves the ferret and tells it how to start them again; a move you approved waits a fixed 60 minutes from your click instead and stops none; a Claude
+that stands at its own question about the limit counts as resting when its transcript ends on that limit, and under any other question nothing is stopped), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 

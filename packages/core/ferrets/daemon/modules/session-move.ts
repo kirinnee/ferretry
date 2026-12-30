@@ -23,6 +23,8 @@ import { type LoginMoveNeeds, moveToLogin } from './move-login.ts';
 import { type RestartContext, type RestartNeeds, restartInPlace } from './restart-in-place.ts';
 import type { SessionDirectorySubsystem } from '../lib/session/directory/subsystem.ts';
 import { type SessionId, tryParseSessionId } from '../lib/session-id.ts';
+import { asksAboutLimit, limitCutTurn, turnFactsOf } from '../lib/session/observer/turn.ts';
+import type { TranscriptEvent } from '../lib/session/peers/transcript.ts';
 
 /**
  * Moving a live ferret onto another login of its harness (or restarting it where it is): `POST /v1/ferrets/:ferretId/move`,
@@ -76,6 +78,7 @@ export interface SessionMoveNeeds {
   // ─── other plugins' pieces (unbound until their owner lands) ───
   /** Conversation: the session's own transcript tail. */
   readonly transcripts: MoveTranscriptTail;
+  readonly turnRecords?: SessionMoveParts['turnRecords'];
   /** Terminals: the registered pane's identity. */
   readonly paneIdentity: SessionMoveParts['paneIdentity'];
   readonly modelPickedAt?: SessionMoveParts['modelPickedAt'];
@@ -116,6 +119,8 @@ interface SessionMoveParts {
    * no locatable transcript degrades to exactly the previous behaviour rather than to a guess.
    */
   readonly transcripts: MoveTranscriptTail;
+  /** The end of the ferret's transcript as the turn watch reads it, or `undefined` when it cannot be read; unbound, no limit is ever proved. */
+  readonly turnRecords?: (id: SessionId) => Promise<readonly TranscriptEvent[] | undefined>;
   /** The registered pane's identity (pane id, pid, process start), or nothing when none can be read. */
   readonly paneIdentity: (id: SessionId) => Promise<string | undefined>;
   /**
@@ -173,6 +178,10 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     // got is not "free". An agent nothing runs (gone) is not in anybody's way.
     const asked = harness === undefined ? await parts.agentState?.(id).catch(() => 'unanswered' as const) : undefined;
     const agent = asked === 'busy' || asked === 'unanswered' ? asked : undefined;
+    // Read for a ferret at that question alone, and read now: a turn that began since stands at the end of its transcript.
+    const records = asksAboutLimit(state) ? await parts.turnRecords?.(id).catch(() => undefined) : undefined;
+    const cutByLimit =
+      records !== undefined && limitCutTurn(turnFactsOf(state), records, Date.parse(parts.clock.now()));
     return await parts.preflight.inspect(
       {
         sessionId: id,
@@ -180,6 +189,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
         pane: parts.pane(id),
         status: state.status,
         ...(state.turnState === undefined ? {} : { turnState: state.turnState }),
+        ...(cutByLimit ? { cutByLimit } : {}),
         ...(state.permissionRequest === undefined ? {} : { awaitingPermission: true }),
         turn: state.turn,
         // The state document's own record of the tool calls this session has open: ABSENT is unknown, never "none".
@@ -396,6 +406,7 @@ export const sessionMoveModule: SessionMoveModule = {
       reports: new StateMoveReportStore(state),
       clock,
       transcripts: needs.transcripts,
+      ...(needs.turnRecords === undefined ? {} : { turnRecords: needs.turnRecords }),
       paneIdentity: needs.paneIdentity,
       ...(needs.agentState === undefined ? {} : { agentState: needs.agentState }),
       ...(needs.modelPickedAt === undefined ? {} : { modelPickedAt: needs.modelPickedAt }),
