@@ -27,12 +27,21 @@ export interface RepositoryPoll {
   readonly numbers: readonly number[];
   readonly branches: readonly string[];
   readonly releases: boolean;
+  /** The numbers whose newest reviews and comments somebody follows. */
+  readonly talk?: readonly number[];
 }
 
 const PR_FIELDS =
-  'number url state isDraft createdAt mergedAt mergeCommit { oid } headRefName baseRefName headRefOid ' +
+  'number url state isDraft createdAt mergedAt mergeCommit { oid } headRefName baseRefName headRefOid reviewDecision mergeable ' +
   'commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } ' +
   `files(first: ${PR_FILES_READ}) { totalCount nodes { path } }`;
+
+/** How many of the newest reviews and comments of a followed pull request are read. */
+const TALK_READ = 10;
+/** Who and when, never what: the words of a review or a comment are other people's, and nothing here carries them. */
+const TALK_FIELDS =
+  `reviews(last: ${TALK_READ}) { nodes { id submittedAt author { login } } } ` +
+  `comments(last: ${TALK_READ}) { nodes { id createdAt author { login } } }`;
 
 /** The `gh` arguments of one repository's poll, or `null` for a repository name that is not `owner/name`. */
 export const pollArguments = (poll: RepositoryPoll): readonly string[] | null => {
@@ -44,6 +53,9 @@ export const pollArguments = (poll: RepositoryPoll): readonly string[] | null =>
   const fields = [
     'defaultBranchRef { name }',
     ...numbers.slice(0, MAX_PRS_PER_QUERY).map(number => `p${number}: pullRequest(number: ${number}) { ...pr }`),
+    ...(poll.talk ?? [])
+      .filter(number => numbers.includes(number))
+      .map(number => `t${number}: pullRequest(number: ${number}) { ${TALK_FIELDS} }`),
     ...branches.map(
       (_, index) =>
         `b${index}: pullRequests(headRefName: $b${index}, first: ${PRS_PER_BRANCH}, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ...pr } }`,
@@ -93,8 +105,21 @@ export interface RepositoryAnswer {
   readonly prs: ReadonlyMap<number, PolledPr>;
   /** The PRs opened from each asked branch, newest first. The default branch is never listed. */
   readonly branches: ReadonlyMap<string, readonly PolledPr[]>;
+  /** Who reviewed or commented on a followed pull request, and when, by its number. */
+  readonly talk: ReadonlyMap<number, PullTalk>;
   /** Non-draft, non-prerelease `v*` releases, newest first; `null` when they were not asked for. */
   readonly releases: readonly PolledRelease[] | null;
+}
+
+/** One review or comment: that it is there, never what it says. */
+export interface TalkEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly by: string;
+}
+export interface PullTalk {
+  readonly reviews: readonly TalkEntry[];
+  readonly comments: readonly TalkEntry[];
 }
 
 const InstantString = z.iso.datetime({ offset: true });
@@ -123,6 +148,9 @@ const PrNodeSchema = z.object({
     .nullable()
     .optional()
     .catch(undefined),
+  /** What reviews come to, and whether it merges into its base; a value GitHub adds later reads as not said. */
+  reviewDecision: z.string().nullable().optional().catch(undefined),
+  mergeable: z.string().nullable().optional().catch(undefined),
   commits: z
     .object({
       nodes: z.array(
@@ -204,11 +232,40 @@ const polledPr = (node: unknown, repo: string, defaultBranch: string | undefined
             ...(defaultBranch === undefined ? {} : { intoDefault: pr.baseRefName === defaultBranch }),
           }),
       ...(changes === undefined ? {} : { changes }),
+      ...(pr.reviewDecision === undefined ? {} : { changesAsked: pr.reviewDecision === 'CHANGES_REQUESTED' }),
+      ...(pr.mergeable === 'CONFLICTING' || pr.mergeable === 'MERGEABLE'
+        ? { conflict: pr.mergeable === 'CONFLICTING' }
+        : {}),
       ...(head === undefined ? {} : { headSha: head }),
       mergedAt: merged ? pr.mergedAt : null,
       mergeSha: merged ? (pr.mergeCommit?.oid ?? null) : null,
     },
   };
+};
+
+/** A GitHub login, and nothing else that could be read as a sentence. */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?$/u;
+const TalkNodeSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/u),
+  submittedAt: InstantString.nullable().optional(),
+  createdAt: InstantString.nullable().optional(),
+  author: z.object({ login: z.string() }).nullable().optional(),
+});
+const talkNodes = (value: unknown): readonly TalkEntry[] => {
+  const nodes = z.object({ nodes: z.array(z.unknown()) }).safeParse(value);
+  if (!nodes.success) return [];
+  return nodes.data.nodes.flatMap(node => {
+    const read = TalkNodeSchema.safeParse(node);
+    // A review nobody has sent yet has no hour.
+    const at = read.success ? (read.data.submittedAt ?? read.data.createdAt) : undefined;
+    if (!read.success || at === undefined || at === null) return [];
+    const login = read.data.author?.login ?? '';
+    return [{ id: read.data.id, at, by: LOGIN.test(login) ? login : 'somebody' }];
+  });
+};
+const talkOf = (value: unknown): PullTalk | null => {
+  const read = z.object({ reviews: z.unknown(), comments: z.unknown() }).safeParse(value);
+  return read.success ? { reviews: talkNodes(read.data.reviews), comments: talkNodes(read.data.comments) } : null;
 };
 
 const releasesOf = (value: unknown): readonly PolledRelease[] => {
@@ -244,6 +301,11 @@ export const parseRepositoryAnswer = (stdout: string, poll: RepositoryPoll): Rep
     const pr = polledPr(repository[`p${number}`], poll.repo, defaultBranch);
     if (pr !== null && pr.number === number) prs.set(number, pr);
   }
+  const talk = new Map<number, PullTalk>();
+  for (const number of poll.talk ?? []) {
+    const read = talkOf(repository[`t${number}`]);
+    if (read !== null) talk.set(number, read);
+  }
   const branches = new Map<string, readonly PolledPr[]>();
   [...new Set(poll.branches)].slice(0, MAX_BRANCHES_PER_QUERY).forEach((branch, index) => {
     if (defaultBranch === branch) return;
@@ -254,5 +316,5 @@ export const parseRepositoryAnswer = (stdout: string, poll: RepositoryPoll): Rep
       .filter((pr): pr is PolledPr => pr !== null && pr.headRefName === branch);
     branches.set(branch, found);
   });
-  return { prs, branches, releases: poll.releases ? releasesOf(repository.releases) : null };
+  return { prs, branches, talk, releases: poll.releases ? releasesOf(repository.releases) : null };
 };
