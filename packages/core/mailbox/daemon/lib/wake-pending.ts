@@ -29,6 +29,8 @@ interface Row {
   readonly passive?: boolean | undefined;
   readonly attemptAt?: string | undefined;
   readonly fateAt?: string | undefined;
+  readonly from?: string | undefined;
+  readonly senderKind?: string | undefined;
   readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
 }
 
@@ -42,6 +44,13 @@ const isOwnQuestion = (row: Row): boolean => row.sendId.startsWith('over:');
  */
 const fromFerretry = (row: Row): boolean =>
   isOwnQuestion(row) || (row.by?.kind === 'ferretry' && row.by.feature === 'Warden');
+
+/**
+ * The owner's own words: typed to the ferret, or handed on by a part of Ferretry in the owner's name (an answer on the agenda, a
+ * word on the board: `by.kind` is `owner`). Never a ferret's message and never one Ferretry wrote itself.
+ */
+const isOwners = (row: Pick<Row, 'from' | 'by'> & { readonly senderKind?: string | undefined }): boolean =>
+  row.from === undefined && (row.by === undefined ? (row.senderKind ?? 'human') === 'human' : row.by.kind === 'owner');
 
 /**
  * A row that was typed into the pane, as far as its fate says (a proof may be missing or late, so an unproven one counts too).
@@ -75,7 +84,17 @@ export async function pendingFor(parts: () => MailboxParts, ferret: FerretId): P
     const typed = sends.filter(wasTyped);
     const lastHandedAt = newest(typed.filter(row => !isOwnQuestion(row)).map(typedAt));
     const lastWorkAt = newest(typed.filter(row => !fromFerretry(row)).map(typedAt));
+    const ownSends = sends.filter(isOwners);
+    const ownQueued = queued.filter(({ from, by, sender }) => isOwners({ from, by, senderKind: sender }));
+    const lastAt = newest([
+      ...ownSends.map(row => Date.parse(row.acceptedAt)),
+      ...ownQueued.map(message => Date.parse(message.enqueuedAt)),
+    ]);
     return {
+      owner: {
+        waits: ownQueued.some(waitsInQueue) || ownSends.some(stillToType),
+        ...(lastAt === undefined ? {} : { lastAt }),
+      },
       pending: queued.some(waitsInQueue) || sends.some(stillToType) ? 'some' : 'none',
       ...(lastHandedAt === undefined ? {} : { lastHandedAt }),
       ...(lastWorkAt === undefined ? {} : { lastWorkAt }),

@@ -108,9 +108,11 @@ class FakeTerminal implements SignalTerminal {
     this.calls.push('snapshot');
   }
 
-  async stop(_id: SessionId, reason: string): Promise<void> {
+  async stop(_id: SessionId, reason: string, _end: string, stands?: () => Promise<boolean>): Promise<boolean> {
+    if (stands !== undefined && !(await stands())) return false;
     this.calls.push('stop');
     this.reasons.push(reason);
+    return true;
   }
 }
 
@@ -207,10 +209,29 @@ describe('a session signalling that it is done', () => {
       should(terminal.calls).be.empty();
     });
 
+  it('should write and stop nothing when a kept done no longer stands at the last moment', async () => {
+    const { service, completed, repository, artifacts, terminal } = parts();
+    should(await service.finish(ID, 'built', 'completion', async () => false)).be.false();
+    should(completed).be.empty();
+    should(repository.transitions).be.empty();
+    should(artifacts.calls).be.empty();
+    should(terminal.calls).be.empty();
+  });
+
+  it('should retire the session on a kept done that stands, evidence before the pane, with its reason', async () => {
+    const { service, repository, artifacts, terminal } = parts();
+    should(await service.finish(ID, 'built', 'why it ends now', async () => true)).be.true();
+    should(artifacts.calls.length).be.above(0);
+    should(terminal.calls).deepEqual(['snapshot', 'stop']);
+    should(terminal.reasons).deepEqual(['why it ends now']);
+    should(repository.events).deepEqual(['session.completed']);
+  });
+
   it('should preserve an independent stop that lands while completion evidence is being written', async () => {
     const { service, completed, repository, terminal } = parts();
     terminal.stop = async () => {
       await repository.transition(ID, { event: 'session.waiting_cleared', status: 'stopped' });
+      return true;
     };
     await service.signal({ id: ID, kind: 'done' });
     should(completed).be.empty();

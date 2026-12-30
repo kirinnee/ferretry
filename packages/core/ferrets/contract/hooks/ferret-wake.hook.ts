@@ -35,6 +35,11 @@ export interface PendingFacts {
   readonly pending: 'none' | 'some' | 'unknown';
   readonly lastHandedAt?: Instant;
   readonly lastWorkAt?: Instant;
+  /**
+   * The owner's own messages alone: whether one is still to be typed, and when they last wrote one (accepted, whatever became
+   * of it). Absent: not known (the queue or the ledger could not be read in full), never "none".
+   */
+  readonly owner?: { readonly waits: boolean; readonly lastAt?: Instant };
 }
 
 /** The Mailbox's side of a wake: hand it a message and it owns delivery, retry and the receipt. */

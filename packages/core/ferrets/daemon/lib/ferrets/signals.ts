@@ -60,7 +60,13 @@ export class FerretSignals implements SessionSignalSubsystem {
       if (error instanceof SignalRefused) throw new SessionSignalError('refused', error.message);
       throw error;
     }
-    const view = await this.directory.view(ferret);
+    return await this.view(reference);
+  }
+
+  /** The ferret as everyone reads it now. */
+  async view(reference: string): Promise<FerretSignalView> {
+    const ferret = this.directory.resolve(reference);
+    const view = ferret === undefined ? undefined : await this.directory.view(ferret);
     if (view === undefined) throw new SessionSignalError('not_found', `no ferret ${reference}`);
     return view;
   }

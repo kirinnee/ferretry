@@ -19,6 +19,7 @@ import { readScreen } from '../lib/over/screen.ts';
 import { askedStore } from '../lib/over/asked-store.ts';
 import { OverService } from '../lib/over/service.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+import type { ScreenFact } from '../lib/over/judge.ts';
 
 /** The binary's name as the instructions every ferret reads spell it (the same constant the other Ferrets features carry). */
 const BINARY = 'fy';
@@ -35,6 +36,19 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const serial = new KeyedSerialExecutor();
   const asId = (ferret: string): FerretId => ferret as FerretId;
   const askedFile = askedStore(kernel.state);
+  const screenOf = async (ferret: FerretId): Promise<ScreenFact> =>
+    await readScreen({
+      pane: async () => {
+        const seen = await (await service.harness(ferret))?.observe?.();
+        return seen?.ok === true ? seen.value : undefined;
+      },
+      prompt: async () => await service.prompt(ferret),
+      questionOpen: async () => {
+        const found = hooks.provider(QuestionOpen, QUESTION_OPEN_KEY);
+        return found === 'unavailable' ? false : await found.isOpen(ferret);
+      },
+    });
+  f.late.screenOf = screenOf;
   const over = new OverService({
     nowMs: () => kernel.clock.nowMs(),
     binary: BINARY,
@@ -61,18 +75,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       if (waiting === undefined) return 'nothing';
       return isOpenWait(waiting, registry.get(asId(ferret))?.parent) ? 'open' : 'bound';
     },
-    screen: async ferret =>
-      await readScreen({
-        pane: async () => {
-          const seen = await (await service.harness(asId(ferret)))?.observe?.();
-          return seen?.ok === true ? seen.value : undefined;
-        },
-        prompt: async () => await service.prompt(asId(ferret)),
-        questionOpen: async () => {
-          const found = hooks.provider(QuestionOpen, QUESTION_OPEN_KEY);
-          return found === 'unavailable' ? false : await found.isOpen(asId(ferret));
-        },
-      }),
+    screen: async ferret => await screenOf(asId(ferret)),
     pending: async ferret => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
       if (found === 'unavailable') return { pending: 'unknown' as const };

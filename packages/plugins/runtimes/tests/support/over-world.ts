@@ -31,6 +31,8 @@ interface Seen {
 /** The scripted model: it knows a ferret by the words it was started with, and remembers what each one was told. */
 export class ScriptedModel {
   readonly modes = new Map<string, Mode>();
+  /** What one ferret answers, by the test that owns it; `undefined` leaves the answer to its mode. */
+  readonly scripts = new Map<string, (kind: string) => Reply | undefined | Promise<Reply | undefined>>();
   readonly #held = Promise.withResolvers<void>();
   readonly #seen: Seen[] = [];
   readonly #prompts = new Map<string, string>();
@@ -73,6 +75,8 @@ export class ScriptedModel {
     const mode = this.modes.get(tag) ?? 'plain';
     // No model answers at once: the harness's report that a turn began is sent beside the turn, and an answer of 0 ms could overtake it.
     await Bun.sleep(1_000);
+    const scripted = await this.scripts.get(tag)?.(kind);
+    if (scripted !== undefined) return scripted;
     if (kind === 'question' && mode === 'hold') await this.#held.promise;
     if (kind === 'question' && mode === 'done') return { run: 'fy signal done "x"' };
     if (kind === 'question' && mode === 'asks') return { say: NEEDS_LEAD };

@@ -70,10 +70,17 @@ export class SignalSessionController {
         ? waitingNote(answer)
         : kind === 'working' && answer.working !== undefined
           ? `working recorded until ${answer.working.until} — you are not parked; the Warden will not nudge you before then`
-          : `${kind} signal recorded`,
+          : kind === 'done' && answer.state !== undefined && answer.state !== 'stopped'
+            ? DONE_TAKEN
+            : `${kind} signal recorded`,
     ]);
   }
 }
+
+/** A ferret's own done: it goes on until its turn is over, so it can still read what its commands answered. */
+const DONE_TAKEN =
+  'done taken: you are stopped when this turn is over, with whatever you still run. Read first what your commands answered: ' +
+  'what was refused there is not done. Put it right and say done again. A message from the owner takes the done back.';
 
 function optionalText(value: string | undefined): string | undefined {
   const trimmed = value?.trim();

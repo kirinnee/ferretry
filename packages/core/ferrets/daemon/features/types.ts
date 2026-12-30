@@ -69,6 +69,14 @@ export interface LateBindings {
   forgetReplyDraft?: (ferret: FerretId) => void;
   /** The over-without-done judge's inputs: a turn's end, a sign a turn began (the over-without-done feature). */
   over?: Pick<import('../lib/over/service.ts').OverService, 'turnEnded' | 'turnBegan'>;
+  /** The dones kept until their turn is over (the done-said feature). */
+  doneSaid?: Pick<import('../lib/done-said/service.ts').DoneSaidService, 'keep' | 'takeBack' | 'turnEnded'>;
+  /** Retires a ferret whose kept done still stands when it is asked inside the ferret's queue (the signals feature). */
+  finishDone?: import('../lib/done-said/service.ts').DoneSaidPorts['finish'];
+  /** Shows on the ferret that its done stands, or takes that away (the signals feature). */
+  showDone?: (ferret: FerretId, stands: boolean) => Promise<void>;
+  /** What a ferret's pane shows now, for a look that ends or asks something (the over-without-done feature). */
+  screenOf?: (ferret: FerretId) => Promise<import('../lib/over/judge.ts').ScreenFact>;
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */

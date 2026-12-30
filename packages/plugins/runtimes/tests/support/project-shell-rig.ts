@@ -97,7 +97,7 @@ export interface ProjectShellRig {
    * recorded for it, and is absent when the signal ended no ferret (`SIGNAL_RC` and `SIGNAL_OUT` then say what the pane's `fy` answered).
    */
   probed(id: string): Promise<Record<string, string>>;
-  /** Whether the pane's program ran on after its `fy signal done`: it is given two seconds to write its next line. */
+  /** Whether the pane's program ran on after its `fy signal done`: its next line is there, or comes within two seconds. */
   wentOn(id: string): Promise<boolean>;
   stop(): Promise<void>;
 }
@@ -133,8 +133,8 @@ tools="$(sed -n 's/.*"command": *"\\([^"]*\\)".*/\\1/p' "$cfg" 2>/dev/null | hea
   echo "NAMES=$(env | cut -d= -f1 | sort | tr '\\n' ' ')"
 } >"$out.tmp" 2>&1
 mv "$out.tmp" "$out"
-# The signal ends the ferret with every program below its pane, this one too, before the answer comes: that it landed stands in the
-# daemon's record. The file is written when the signal did NOT end the ferret, or when a program went on after it (\`wentOn\`).
+# The ferret's own done is answered at once and carried out when the pane is at rest: that it landed stands in the daemon's record. The
+# file holds the answer, and that it is written shows that a program went on after the done (\`wentOn\`).
 setsid sh -c 'r="$(timeout 20 fy signal done probe 2>&1)"; rc=$?; { echo "SIGNAL_RC=$rc"; echo "SIGNAL_OUT=$(printf %s "$r" | head -1)"; } >"$0.sig.tmp"; mv "$0.sig.tmp" "$0.sig"' "$out" </dev/null >/dev/null 2>&1 &
 exec ${real} "$@"
 `,
@@ -232,7 +232,9 @@ exec ${real} "$@"
         const signal = await readFile(path.join(probes, `${id}.sig`), 'utf8').catch(() => undefined);
         const result = (await daemon.call('GET', `/v1/ferrets/${id}/result`)).json;
         const done = result?.finished === true ? String(result.summary ?? '').trim() : undefined;
-        if (text !== undefined && (signal !== undefined || done !== undefined))
+        // A done that was taken is carried out once the pane is at rest: its answer alone says nothing about the end yet.
+        const refused = signal !== undefined && !signal.includes('SIGNAL_OUT=done taken');
+        if (text !== undefined && (refused || done !== undefined))
           return Object.fromEntries([
             ...`${text}\n${signal ?? ''}`
               .split('\n')

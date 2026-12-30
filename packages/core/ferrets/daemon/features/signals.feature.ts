@@ -27,7 +27,13 @@ import { sessionSignalRoutes } from '../lib/runtime/mounts/session-signal.ts';
 import { defaultSessionMonitorSettings } from '../lib/session/monitor/index.ts';
 import { SessionSignalService } from '../lib/session/signal/service.ts';
 import { buildMonitor, MONITOR_RECORD_NAME, MONITOR_TICK_JOB } from '../modules/monitor.ts';
+import { tryParseSessionId } from '../lib/session-id.ts';
+import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
+
+/** What a ferret's row says while its done waits for its turn to end; the time is the last limit of `lib/done-said/service.ts`. */
+const DONE_STANDS_FOR = '10m';
+const DONE_STANDS_WHY = 'it said done and ends when this turn is over';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, registry, service, sessionStore, sessionFiles, ready, storeLoaded, appendHistory } = f;
@@ -68,8 +74,18 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     history: appendHistory,
     // `signal done` is the ferret ending on its own word (`completed`); a failure by `signal help` is a plain `stopped`.
-    stop: async (ferret, reason, end) =>
-      await service.stop(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret }),
+    stop: async (ferret, reason, end, stands) => {
+      if (stands === undefined) {
+        await service.stop(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret });
+        return true;
+      }
+      // A done whose turn is over: the look and the stop in ONE hold of the queue every message is typed on.
+      return await service.exclusive(ferret, async () => {
+        if (!(await stands())) return false;
+        await service.stopHeld(ferret, 'polite', reason, { kind: end }, { kind: 'ferret', id: ferret });
+        return true;
+      });
+    },
   };
   const signalRepository = new FerretSignalRepository(signalHost);
   const signalService = new SessionSignalService({
@@ -82,9 +98,36 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     completed: (id, message) =>
       f.hooks.observe(FerretDone, { ferret: id as unknown as FerretId, ...(message === undefined ? {} : { message }) }),
   });
-  const signalRoutes = sessionSignalRoutes(
-    new FerretSignals(signalService, { resolve: resolveFerret, view: async ferret => await service.get(ferret) }),
-  );
+  const ferretSignals = new FerretSignals(signalService, {
+    resolve: resolveFerret,
+    view: async ferret => await service.get(ferret),
+  });
+  const signalRoutes = sessionSignalRoutes(ferretSignals);
+  // What a ferret says about ITSELF: its done waits for its turn to end, and any other word takes a done back.
+  const ownSignalRoutes = sessionSignalRoutes({
+    signal: async (reference, request) => {
+      const ferret = resolveFerret(reference);
+      if (ferret !== undefined && request.kind === 'done' && (await f.late.doneSaid?.keep(ferret, request.message)))
+        return await ferretSignals.view(reference);
+      const said = await ferretSignals.signal(reference, request);
+      if (ferret !== undefined && request.kind !== 'done')
+        await f.late.doneSaid?.takeBack(ferret, `it said ${request.kind} after it`);
+      return said;
+    },
+  });
+  f.late.showDone = async (ferret, stands) => {
+    const id = tryParseSessionId(ferret);
+    if (id !== undefined)
+      await signalService.signal({
+        id,
+        kind: 'working',
+        ...(stands ? { for: DONE_STANDS_FOR, why: DONE_STANDS_WHY } : {}),
+      });
+  };
+  f.late.finishDone = async (ferret, message, reason, stands) => {
+    const id = tryParseSessionId(ferret);
+    return id !== undefined && (await signalService.finish(id, message, reason, stands));
+  };
   // The declared-wait monitor: a wait that ends wakes its ferret. The loop's own record sits in Ferrets' state, a
   // ferret's heartbeat in its own session folder; the tick is one job at the loop's own cadence.
   const monitor = buildMonitor({
@@ -120,8 +163,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   // A ferret signals for itself and its helpers; a person for any ferret (the same rule as stop, resume and rename).
   const signals = {
     'POST /v1/ferrets/:ferretId/signal': async (call: CallContext): Promise<ApiResponse> => {
-      mayAct(call, await pathFerret(call));
-      return await signalRoutes['POST /v1/ferrets/:ferretId/signal'](call);
+      const ferret = await pathFerret(call);
+      mayAct(call, ferret);
+      const routes = callerFerret(call) === ferret ? ownSignalRoutes : signalRoutes;
+      return await routes['POST /v1/ferrets/:ferretId/signal'](call);
     },
   };
 
