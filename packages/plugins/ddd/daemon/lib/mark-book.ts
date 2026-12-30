@@ -33,7 +33,7 @@ export class MarkBook {
     return (await this.marks()).get(id);
   }
 
-  /** What a topic with no mark of its own shows: the contexts its tasks stand in, the first ones. Its tasks' crossings are their own. */
+  /** What a topic with no mark of its own shows: the contexts its tasks stand in, the first ones, and every crossing of theirs. */
   async ofTopic(topic: string): Promise<Mark | undefined> {
     const marks = await this.marks();
     const own = marks.get(topic);
@@ -52,10 +52,13 @@ export class MarkBook {
   }
 }
 
-/** Several marks as one: their contexts once each, no crossing. */
+/** Several marks as one: their contexts once each, the first ones, and every crossing once: none may go unsaid where the owner reads it. */
 export function together(marks: readonly Mark[]): Mark | undefined {
   const contexts = new Map(marks.flatMap(mark => mark.contexts).map(context => [context.name.toLowerCase(), context]));
+  const crossings = new Map(
+    marks.flatMap(mark => mark.crossings).map(each => [JSON.stringify([each.context, each.why]), each]),
+  );
   return contexts.size === 0
     ? undefined
-    : { contexts: [...contexts.values()].slice(0, CONTEXT_LIMITS.perThing), crossings: [] };
+    : { contexts: [...contexts.values()].slice(0, CONTEXT_LIMITS.perThing), crossings: [...crossings.values()] };
 }

@@ -59,7 +59,7 @@
 .fy-chat-answers__content {
   display: flow-root;
 }
-.fy-chat-answers__stays {
+.fy-chat-answers__goes {
   margin: 0;
   padding: 0 4px;
   color: var(--muted);

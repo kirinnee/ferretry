@@ -144,6 +144,8 @@ export interface AskReply {
   readonly formChanges?: number | undefined;
   /** What the item's own fields hold ({@link FormFields}): the arrow sends them with the words, also with an empty box. */
   readonly fields?: FormFields | undefined;
+  /** What the empty box says in grey while its Send answers the item, in place of its own line. */
+  readonly says?: string | undefined;
   /** Told whether the box can take words now, at first and on every change. */
   readonly onUsable?: ((usable: boolean) => void) | undefined;
   /** Told the words in the box, at first and on every change. */
@@ -877,11 +879,13 @@ export function SessionChatPage({
                             placeholder:
                               ask?.closed === true
                                 ? `Reply to ${agentName}…`
-                                : ask?.fields !== undefined && forForm
-                                  ? 'Add words, or just send'
-                                  : ask?.answersGoTo === undefined
-                                    ? 'Answer this item'
-                                    : 'Or say what you want instead',
+                                : ask?.says !== undefined && forForm
+                                  ? ask.says
+                                  : ask?.fields !== undefined && forForm
+                                    ? 'Add words, or just send'
+                                    : ask?.answersGoTo === undefined
+                                      ? 'Answer this item'
+                                      : 'Or say what you want instead',
                             answering: ask?.topic ?? 'this item',
                           }
                         : { placeholder: `Reply to ${agentName}…` }

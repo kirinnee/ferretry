@@ -59,6 +59,7 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
       conversation: () => undefined,
       placement: () => undefined,
       runtimes: () => undefined,
+      places: () => undefined,
     });
   };
   const run = (state: string, branch: string | undefined) =>

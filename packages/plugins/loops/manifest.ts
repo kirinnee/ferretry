@@ -1,3 +1,4 @@
+import { PlacesPort } from '@ferretry/core-asks/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
@@ -54,6 +55,8 @@ export default definePlugin({
     placement: PlacementPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
+    /** What other plugins tell a reviewer of a task (docs/places.md). */
+    places: PlacesPort,
   },
   /** The loops half, built only when the `rounds` plugin asks for it. */
   provides: { half: RoundsHalfPort },

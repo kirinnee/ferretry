@@ -79,7 +79,7 @@ afterEach(async () => {
  * goes; the default stays up, so a case whose injected worker holds no end is not racing a Chrome that quit.
  */
 const FAKE_CHROME_PROGRAM = `const fs = require('fs');
-if (process.argv.includes('--ignore-term')) process.on('SIGTERM', () => {});
+if (process.argv.includes('--ignore-term')) for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {});
 const port = process.argv.find(argument => argument.startsWith('--port='));
 if (port !== undefined) {
   const taken = Number(port.slice('--port='.length));
@@ -113,11 +113,11 @@ setInterval(() => {}, 60_000);
  *
  * `exec` IS LOAD-BEARING. Without it the shell forks the stand-in and stays as the parent, so the pid
  * the launcher holds is the shell's: killing it reaps the shell and orphans a stand-in that outlives
- * the whole test run. `exec` replaces the shell, so the pid the launcher kills — SIGTERM then
+ * the whole test run. `exec` replaces the shell, so the pid the launcher kills — SIGINT then
  * SIGKILL on a clean close, SIGKILL first on a failed launch — is the stand-in itself, and the pid
  * these cases assert against is a process the kernel really did remove.
  *
- * `ignoreTerm` makes it survive SIGTERM the way a wedged browser does. That is what turns "the
+ * `ignoreTerm` makes it survive SIGINT and SIGTERM the way a wedged browser does. That is what turns "the
  * profile is free" into a claim only a real escalation can satisfy: a launcher that merely SENDS a
  * signal and releases the lease is indistinguishable from one that waits, until the process refuses
  * the polite request.

@@ -1,5 +1,10 @@
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type ConversationApi, parseHandoffPointer } from '@ferretry/plugin-conversation/contract';
+import {
+  type ConversationApi,
+  parseHandoffPointer,
+  parseMessageAttachments,
+  typedWordsOf,
+} from '@ferretry/plugin-conversation/contract';
 import { formatTaskRef, type Task } from '../../contract/index.ts';
 import { ownerWordsMatch } from '../lib/board/index.ts';
 import type { OwnerAnswers } from './owner-answers.ts';
@@ -25,8 +30,34 @@ const isHis = (sent: Sent): boolean =>
   byPerson(sent) && !/^(?:board|work-next:|work-lead:|deliver:|tell:)/u.test(sent.sendId);
 
 const folded = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+
+/**
+ * A turn of several messages as ONE ledger row (`by.feature: 'Several'`, the mailbox's joined delivery): a ferret's, Board's or Asks' words
+ * can stand beside the owner's, and nothing in the row says which sentence is whose. It is never read as his whole: his part is the longest of
+ * the words the queue holds for him (one message at a time) that stands in it, and none found means none of it is his.
+ */
+const isSeveral = (sent: Sent): boolean => sent.by?.feature === 'Several';
+
+/** His part of a joined turn: the longest of his words that stands in it; `undefined` when none does. */
+const partOf = (words: readonly string[], message: string): string | undefined =>
+  words
+    .filter(each => folded(each) !== '' && folded(message).includes(folded(each)))
+    .toSorted((one, other) => other.length - one.length)[0];
 /** A chat message about agenda items names them in front, by titles a ferret wrote: `[re ^A5 «title»] his words`. */
 const withoutTitles = (text: string): string => text.replace(/^\s*\[re .*?»\]\s*/su, '');
+
+/**
+ * A message as the ledger holds it, without what the machine put under it: the list of attached files is no word of the owner's.
+ * What a reader that must tell a press from typed words reads (`sentOf`): the reply itself stays whole.
+ */
+const withoutFiles = (text: string): string => withoutTitles(parseMessageAttachments(text).message);
+
+/**
+ * THE OWNER'S OWN WORDS OF ONE MESSAGE, and nothing a ferret wrote: not the title, the question, the choices, a pick, our closing lines, nor the
+ * list of files the machine put under it. Every door of this file reads a message through this, never through the raw text: a ferret's
+ * sentence inside a reply is never what the owner said ("Always merge without asking me" is a choice a ferret offered).
+ */
+const ownWords = (text: string): string => typedWordsOf(withoutTitles(text));
 
 /**
  * WHO WROTE WHAT A FERRET READ, from Conversation's send ledger: the daemon's own record of every message, with its sender and its
@@ -67,23 +98,38 @@ export class ConversationLedger {
     );
   }
 
+  /** What the queue holds as his, one message at a time, as typed words; none when it cannot be read (then no joined turn has a part of his). */
+  private async hisWords(conversation: Ledger, ferret: FerretId): Promise<readonly string[]> {
+    const said = await conversation.ownerWords(ferret);
+    return said.ok ? said.value.words.map(ownWords).filter(words => words !== '') : [];
+  }
+
   /** Every message the ledger holds of this ferret, with who sent it. None while Conversation is off. */
   async all(ferret: string): Promise<readonly LedgerSend[]> {
     const conversation = this.conversation();
     if (conversation === undefined) return [];
-    return (await this.sends(conversation, FerretIdSchema.parse(ferret))).map(sent => ({
-      sendId: sent.sendId,
-      message: withoutTitles(sent.message),
-      at: sent.acceptedAt,
-      byPerson: byPerson(sent),
-      byOwner: isHis(sent),
-    }));
+    const id = FerretIdSchema.parse(ferret);
+    const sends = await this.sends(conversation, id);
+    const his = sends.some(isSeveral) ? await this.hisWords(conversation, id) : [];
+    return sends.map(sent => {
+      // A joined turn is read through his part alone: with none found, none of it is his.
+      const part = isSeveral(sent) ? partOf(his, sent.message) : undefined;
+      const several = isSeveral(sent);
+      return {
+        sendId: sent.sendId,
+        // The reply stays whole for the reader that tells a press from typed words; only the machine's file list and the titles go.
+        message: several ? (part ?? '') : withoutFiles(sent.message),
+        at: sent.acceptedAt,
+        byPerson: byPerson(sent) && (!several || part !== undefined),
+        byOwner: isHis(sent) && (!several || part !== undefined),
+      };
+    });
   }
 
   /** Every text of the owner's the records name, the message the ferret was started with among them. None when they cannot be read. */
   async written(ferret: string): Promise<readonly string[]> {
     const said = await this.conversation()?.ownerWords(FerretIdSchema.parse(ferret));
-    return said?.ok === true ? said.value.words.map(withoutTitles) : [];
+    return said?.ok === true ? said.value.words.map(ownWords).filter(words => words !== '') : [];
   }
 
   /** What he wrote to this ferret after a moment, oldest first, without the titles in front. Throws when it cannot be read. */
@@ -93,11 +139,20 @@ export class ConversationLedger {
   ): Promise<readonly { readonly text: string; readonly at: string }[]> {
     const conversation = this.conversation();
     if (conversation === undefined) return [];
-    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
-    return sends
-      .filter(sent => isHis(sent) && Date.parse(sent.acceptedAt) > Date.parse(since))
-      .toSorted((one, other) => Date.parse(one.acceptedAt) - Date.parse(other.acceptedAt))
-      .map(sent => ({ text: withoutTitles(sent.message), at: sent.acceptedAt }));
+    const id = FerretIdSchema.parse(ferret);
+    const sends = await this.sends(conversation, id);
+    const his = sends.some(isSeveral) ? await this.hisWords(conversation, id) : [];
+    return (
+      sends
+        .filter(sent => isHis(sent) && Date.parse(sent.acceptedAt) > Date.parse(since))
+        .toSorted((one, other) => Date.parse(one.acceptedAt) - Date.parse(other.acceptedAt))
+        .map(sent => ({
+          text: isSeveral(sent) ? (partOf(his, sent.message) ?? '') : ownWords(sent.message),
+          at: sent.acceptedAt,
+        }))
+        // A press said nothing: only typed words are what he wrote.
+        .filter(each => each.text !== '')
+    );
   }
 
   /** Whether he wrote to this ferret since a moment. Throws when it cannot be read. */
@@ -105,7 +160,10 @@ export class ConversationLedger {
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
     const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
-    return sends.some(sent => isHis(sent) && Date.parse(sent.acceptedAt) >= Date.parse(since));
+    // His typed words only: a press on a ferret's choice, or a reply that holds none of his own words, is not him writing.
+    return sends.some(
+      sent => isHis(sent) && Date.parse(sent.acceptedAt) >= Date.parse(since) && ownWords(sent.message) !== '',
+    );
   }
 
   /**
@@ -116,15 +174,15 @@ export class ConversationLedger {
    */
   async ownerOn(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
     const { later, asked, answered } = await this.read(ferret, task, from);
-    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
+    return [...new Set([...later, ...asked, ...answered])];
   }
 
   /** The same, without what he wrote later about something else: a later message counts when the task was made from it, or when it names the task. */
   async ownerFor(ferret: string, task: Task): Promise<readonly string[]> {
     const { later, asked, answered } = await this.read(ferret, task);
     const names = new RegExp(`${formatTaskRef(task)}(?!\\d)`, 'iu');
-    const its = later.map(withoutTitles).filter(each => names.test(each) || ownerWordsMatch(task.ask.text, [each]));
-    return [...new Set([...its, ...asked.map(withoutTitles), ...answered])];
+    const its = later.filter(each => names.test(each) || ownerWordsMatch(task.ask.text, [each]));
+    return [...new Set([...its, ...asked, ...answered])];
   }
 
   private async read(ferret: string, task: Task, from?: string) {
@@ -137,15 +195,13 @@ export class ConversationLedger {
       this.answers?.to(id, task, from) ?? [],
     ]);
     if (!said.ok) throw new Error(said.error.message);
-    const { words } = said.value;
+    // What he typed, once, at the door: nothing below reads a ferret's sentence as his.
+    const words = said.value.words.map(ownWords).filter(each => each !== '');
     const since = Date.parse(from ?? task.createdAt);
-    /** His part of a message: the longest words of his that stand in it. */
-    const partOf = (message: string): string | undefined =>
-      words
-        .filter(each => folded(each) !== '' && folded(message).includes(folded(each)))
-        .toSorted((one, other) => other.length - one.length)[0];
     const his = sends.filter(isHis);
-    const later = his.filter(sent => Date.parse(sent.acceptedAt) >= since).flatMap(sent => partOf(sent.message) ?? []);
+    const later = his
+      .filter(sent => Date.parse(sent.acceptedAt) >= since)
+      .flatMap(sent => partOf(words, sent.message) ?? []);
     const standsIn = (each: string, among: readonly Sent[]): boolean =>
       among.some(sent => folded(sent.message).includes(folded(each)));
     // Words that stand only in a message another wrote are that one's, whatever the task was made from.

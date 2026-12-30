@@ -5,8 +5,18 @@ import { rowState } from '../../lib/row-state.ts';
 import type { RowMenuDoor } from './row-menu.tsx';
 
 /** Where the row stands, as a badge in words. */
-export function RowStateBadge({ row, from }: { readonly row: AskRow; readonly from: string | undefined }) {
-  const { words, tone } = rowState(row, from);
+export function RowStateBadge({
+  row,
+  from,
+  waitsFor,
+}: {
+  readonly row: AskRow;
+  readonly from: string | undefined;
+  /** What a row that is put off waits for beside its last time, in words. */
+  readonly waitsFor?: string | undefined;
+}) {
+  const { words: plain, tone } = rowState(row, from);
+  const words = waitsFor === undefined ? plain : `Later, until ${waitsFor}`;
   return (
     <span className="kt-badge fy-ask-row__state" data-row-state="" data-tone={tone}>
       {words}
