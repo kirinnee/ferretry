@@ -1294,7 +1294,19 @@ export default definePlugin({
             flag: '--freed-by <event>',
             help: 'what frees it: approved | built | proven | done | released | merged, or your own',
           },
-          { flag: '--nudge <date>', help: 'when to nudge the lead if it is still open (an ISO instant)' },
+          { flag: '--nudge <date>', help: 'when its lead is told that it is still open (an ISO instant)' },
+        ],
+      }),
+      verb('task snooze', {
+        summary: 'put a task aside until a time: its lead is told when it has come',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'why', help: 'why it waits', variadic: true, optional: true },
+        ],
+        options: [
+          { flag: '--until <date>', help: 'when it comes back (an ISO instant)' },
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('task unblock', {
