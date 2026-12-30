@@ -2542,10 +2542,7 @@ export class WardenAutoMoveService {
         return owner
           ? await this.holdAndTell(subject, memory, nowMs, reason, detail, cause)
           : await this.holdAndLead(subject, memory, nowMs, reason, detail, cause);
-      const held = this.hold(subject, memory, nowMs, reason, detail);
-      if (owner && held.action !== undefined && subject.trigger !== 'login_ended')
-        await this.tell(subject, subject.id + ' could not be moved', detail, undefined, { kind: 'failed' });
-      return { ...held, failure: cause };
+      return { ...this.hold(subject, memory, nowMs, reason, detail), failure: cause };
     };
     /** The hold and the live gate, read now: the answer to give when the move is not to be made, or the gate that lets it through. */
     const decide = async (): Promise<
