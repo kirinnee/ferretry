@@ -25,6 +25,8 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   switch (`daemon/lib/notices/moves-allowed.ts` in Logins). Automatic moves to and from those logins begin **one hour after that notice stands**; until then the Warden asks. A
   notice that could not be written lets nothing move and is tried again every five minutes. A login with a written `true` moves at once. Until this was the default,
   switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
+- **With the Agenda switched off no page shows that notice**, so it does not stand and no hour begins: the Warden goes on asking about those logins, and only the ones with a
+  written `true` move by themselves. Once the Agenda is on, the notice comes with the next look and its hour runs from then. Switched off after the notice stood, the hour goes on.
 - **A computer set up fresh has no hour:** the first look of the Logins plugin found no login, and that was PROVED (the files were read, none stood in the folder, a broken or held
   one counted, and none was ever in effect). In doubt the hour runs.
 - The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
