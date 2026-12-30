@@ -147,7 +147,10 @@ describe('the owner stop sticks, through the routes', () => {
     await h.request('POST', `/v1/ferrets/${id}/signal`, { ...as(id), body: { kind: 'done', message: 'shipped' } });
     await h.settle();
 
-    // Assert
+    // Assert: the done waits for the turn, whose end the harness reports.
+    expect(await causesOf(h, id)).toEqual(['start:owner']);
+    await h.request('POST', '/v1/ferrets/hook-event', { ...as(id), body: { kind: 'turn-done' } });
+    await h.settle();
     expect(await causesOf(h, id)).toEqual(['start:owner', `stop:ferret:${id}`]);
   });
 

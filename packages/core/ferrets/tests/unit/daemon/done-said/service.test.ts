@@ -18,6 +18,7 @@ function world() {
   const w = {
     now: 0,
     live: { launch: 1, idle: false } as DoneFerret | undefined,
+    watched: true,
     clearAt: 0,
     screen: undefined as ScreenFact | undefined,
     mail: QUIET as PendingFacts,
@@ -37,6 +38,7 @@ function world() {
       w.now += ms;
     },
     live: () => w.live,
+    watched: () => w.watched,
     everyLive: () => (w.live === undefined ? [] : ['kid']),
     read: async () => w.file,
     write: async (_ferret, said) => {
@@ -242,13 +244,17 @@ describe('the daemon starts again in between', () => {
 });
 
 describe('when something fails', () => {
-  test('a done that cannot be kept, or of a ferret that is not live, is not kept: the caller ends it at once', async () => {
+  test('a done that cannot be written, or of a ferret with no pane or not live, is not kept: the caller ends it at once', async () => {
     const { w, start } = world();
     w.writes = 'fail';
     expect(await start().keep('kid', undefined)).toBe(false);
     expect(w.warned.length).toBe(1);
+    w.watched = false;
+    expect(await start().keep('kid', undefined)).toBe(false);
+    w.watched = true;
     w.live = undefined;
     expect(await start().keep('kid', undefined)).toBe(false);
+    expect(w.warned.length).toBe(1);
   });
 
   test('a stop that fails is said and tried again half a minute later, not at each round', async () => {

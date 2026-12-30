@@ -23,6 +23,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         ? undefined
         : { launch: held.launchCount ?? 0, idle: held.state === 'idle' };
     },
+    watched: ferret =>
+      registry.get(asId(ferret))?.handle !== undefined && f.runnerOf(asId(ferret))?.observe !== undefined,
     everyLive: () =>
       registry
         .list()
@@ -41,7 +43,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     screen: async ferret => (await f.late.screenOf?.(asId(ferret))) ?? 'unknown',
     pending: async ferret => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
-      if (found === 'unavailable') return { pending: 'unknown' };
+      // Nobody delivers messages here, so none can wait.
+      if (found === 'unavailable') return { pending: 'none', owner: { waits: false } };
       return await found.pendingFor(asId(ferret)).catch(() => ({ pending: 'unknown' as const }));
     },
     finish: async (ferret, message, reason, stands) =>

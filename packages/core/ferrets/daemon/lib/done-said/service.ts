@@ -23,6 +23,8 @@ export interface DoneSaidPorts {
   nowMs(): number;
   sleep(ms: number): Promise<void>;
   live(ferret: string): DoneFerret | undefined;
+  /** Whether it has a pane that can be looked at. Without one no turn's end is ever seen, so there is nothing to wait for. */
+  watched(ferret: string): boolean;
   /** Every live ferret, for the one read of the files after a start of the daemon. */
   everyLive(): readonly string[];
   read(ferret: string): Promise<DoneSaid | undefined>;
@@ -74,11 +76,11 @@ export class DoneSaidService {
 
   constructor(private readonly ports: DoneSaidPorts) {}
 
-  /** Keeps the ferret's done; `false` when it is not live, or the done could not be written (then it ends at once, as it always did). */
+  /** Keeps the ferret's done; `false` when it is not live or not watched, or the done could not be written: the caller ends it at once. */
   async keep(ferret: string, message: string | undefined): Promise<boolean> {
     await this.#load();
     const live = this.ports.live(ferret);
-    if (live === undefined) return false;
+    if (live === undefined || !this.ports.watched(ferret)) return false;
     const before = this.#kept.get(ferret);
     const at = iso(this.ports.nowMs());
     const said: DoneSaid = {
