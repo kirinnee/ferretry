@@ -138,6 +138,8 @@ export class AsksSpecAsks implements SpecAsks {
     // the rounds that stand, so two raises at one moment meet on ONE key.
     const entry = autonomyEntry(draft.topic);
     const earlier = await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']);
+    // The same look as `raised`: a question that stands, or that ended any way but with a join, is asked no more (two plans approved at about the same time ask once).
+    if (await this.standing(earlier)) return;
     await this.raise(earlier.length === 0 ? entry : `${entry}${ROUND}${String(earlier.length + 1)}`, undefined, {
       agenda: {
         title: 'How should this topic run?',
@@ -190,7 +192,12 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async raised(entry: string): Promise<boolean> {
-    for (const row of await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])) {
+    return await this.standing(await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']));
+  }
+
+  /** Whether the rounds read stand as an asking. */
+  private async standing(rows: readonly AskRow[]): Promise<boolean> {
+    for (const row of rows) {
       if (row.state === 'open' || row.state === 'answered') return true;
       // A question a join withdrew (it was about the joined topic alone) is no asking: after an Undo the topic is asked again, as its next round.
       // One the owner answered, dismissed or closed stays the last word, and is asked no more.

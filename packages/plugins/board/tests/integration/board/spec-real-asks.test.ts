@@ -20,6 +20,7 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
+import { AsksSpecAsks } from '../../../daemon/adapters/spec-asks.ts';
 import { allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
@@ -482,6 +483,20 @@ describe('the topic’s word, through real Asks', () => {
     await wiring.service.approve(id(981), { version: 1 }, OWNER);
     // The owner's dismissal is the last word: no second round is asked.
     expect(await count()).toBe(1);
+  });
+
+  test('two plans on one topic approved at about the same time ask how the topic runs once, not as a second round', async () => {
+    const { made } = await rigged([{ id: id(99), askedBy: 'agent' }]);
+    const plans = new AsksSpecAsks(boardView());
+    const draft = { topic: { id: made.id } as never, title: 'Badges' };
+    // Both plans read "not asked yet", then each raises: the second must find the first one standing.
+    await plans.autonomy(draft);
+    await plans.autonomy(draft);
+    const word = `board.autonomy:${made.id}`;
+    const rows = await rig
+      .store()
+      .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] });
+    expect(rows).toHaveLength(1);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
