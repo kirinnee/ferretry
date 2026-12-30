@@ -39,7 +39,9 @@ const wordsOf = ({ about, lines }: OwnerItem) => {
  * standing item that says what is so now, and closes when nothing of it is left. One the owner closed comes back only when a line joins it.
  */
 export class PullNoticesAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'readAgenda'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'readAgenda' | 'standingItems'>,
+  ) {}
 
   /** `isEarly`: nobody can tell yet whether something is left that no ferret took, so that item stays. */
   async keep(items: readonly OwnerItem[], isEarly: boolean): Promise<void> {
@@ -51,9 +53,13 @@ export class PullNoticesAsks {
     for (const item of items) await this.one(item);
   }
 
-  /** The addresses of these pull requests that an open item of this ferret's own names already. */
+  /** The addresses of these pull requests that an open item of this ferret's own names already, or one that is asked with another ferret's open one. */
   async namedBy(ferret: string, pulls: readonly NamedPull[]): Promise<ReadonlySet<string>> {
-    const rows = await allRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] });
+    const open = await allRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] });
+    const standing = await Promise.all(
+      ((await this.asks.standingItems?.(ferret)) ?? []).map(async id => await this.asks.show(id)),
+    );
+    const rows = [...open, ...standing.flatMap(ask => (ask === undefined ? [] : [ask]))];
     const named = new Set<string>();
     for (const { id, about, raisedBy } of rows) {
       if (raisedBy !== 'agent') continue;

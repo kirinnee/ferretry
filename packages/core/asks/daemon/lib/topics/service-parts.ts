@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChangeMark } from '@ferretry/kernel/worker-db';
+import type { ChangeMark, Statement } from '@ferretry/kernel/worker-db';
 import {
   type AgendaRead,
   type AgendaRound,
@@ -13,7 +13,8 @@ import {
   isOwner,
 } from '../../../contract/v2/index.ts';
 import { type AskDb, idNumber, idText } from '../store/rows.ts';
-import { planAgendasOf } from './statements.ts';
+import type { JoinedAtOnce } from './nothing-made.ts';
+import { type ObjectWrite, planAgendasOf } from './statements.ts';
 
 export const MAX_MESSAGE = 2_048;
 export const reused = (requestId: string): AskRefusedError =>
@@ -111,6 +112,13 @@ export interface CreateOptions {
     /** What else is compared with it besides the writer's own items: the topic an agenda is on. Creates on it go one at a time. */
     readonly scope?: string;
   };
+  /** It is made standing with an open item of another ferret, or not at all (`same-as.ts`). A refusal is thrown before anything is written. */
+  readonly standing?: (made: { readonly id: number; readonly write: ObjectWrite; readonly at: string }) => Promise<{
+    readonly statements: readonly Statement[];
+    readonly touched: readonly number[];
+    readonly joined: JoinedAtOnce;
+    readonly tell?: (() => Promise<void>) | undefined;
+  }>;
   /** The caller already holds this ferret's create queue (an item with a new topic compares and writes both inside it): do not queue again. */
   readonly queued?: boolean;
 }
