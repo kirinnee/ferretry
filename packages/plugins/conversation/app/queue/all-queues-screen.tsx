@@ -23,6 +23,7 @@ import { useConversationClient, useConversationDaemon } from '../client.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { NO_OUTBOX, POLL_MS, QueuePageView, type QueueRowHandlers } from './queue-page.tsx';
 import { type QueueGroup, ferretRows, queueGroups } from './queue-view.ts';
+import { savingLate, wordsToBox } from './late-edit.ts';
 import { queueActions, readFerretQueuePage } from './send-queue.ts';
 import { sendRetrier } from '../chat/chat-send-actions.ts';
 
@@ -165,8 +166,12 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
 
   const handlers = useMemo<QueueRowHandlers>(
     () => ({
-      edit: async (row, text) => {
-        await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).edit({ sendId: row.id }, text);
+      edit: async (row, text, words) => {
+        await savingLate(
+          async () =>
+            await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).edit({ sendId: row.id }, text),
+          () => wordsToBox(row, words),
+        );
       },
       cancel: async row => {
         await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).cancel({ sendId: row.id });
