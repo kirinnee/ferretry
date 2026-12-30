@@ -68,7 +68,8 @@ your package manager, showing the command first (`sudo` asks for your password i
 `git` and Google Chrome are not asked for: the setup that opens next in the browser (Settings, Computer tools) brings them, and
 the last lines of the install say what is missing and the one line to run if you never open it. An update asks as it always did
 (a missing `curl` or `tmux`). If
-`~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
+`~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. On Linux it also asks
+`Keep Ferretry running after you log out? [Y/n]` when that is off. Details under
 [GitHub release](#github-release-one-line-installer).
 
 Sharing one Linux machine between several people, each with their own daemon? Follow
@@ -345,7 +346,12 @@ What it may change on your machine, and only after a yes:
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
-- `FY_INSTALL_YES=1` answers every question yes (it also brings `tmux`), for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
+- **Running after you log out (Linux).** systemd stops a user service when you log out, and starts it with the computer only if
+  lingering is on. When it is known to be off, the installer shows `sudo loginctl enable-linger <you>` and asks
+  `Keep Ferretry running after you log out? [Y/n]`, before anything is copied; `sudo` asks for your password itself. It stays on, also
+  after an uninstall, until `sudo loginctl disable-linger <you>`. After a no, without `sudo` or a terminal, with `FY_INSTALL_YES=1` and
+  with `fy update` nothing is changed and the last lines name the command. `fy setup` does not ask; `fy doctor` says while it is off.
+- `FY_INSTALL_YES=1` answers every other question yes (it also brings `tmux`), for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
 - **The recommended ones never stop the install, and are not asked for by default.** `git`, Chrome, the sign-in window and fonts are optional: only branches, worktrees and pull requests need git, and projects, the board and chat work without it. Unless `FY_INSTALL_EXTRAS=1` was given by hand the installer never asks about them; a run that is an update (Ferretry is already installed there), a Nix computer, an unknown package manager, no `sudo` and no terminal never ask either. In every such case the last lines say what is missing and, for git, offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
 - A tmux older than 3.2 (see [First run](#first-run)): an update refuses it, including the one it has just installed from an old distribution release, says so and asks for a newer tmux; a first install says so and goes on, because the setup in the app is where it is put right (no ferret can start until a newer tmux is here, and `fy doctor` shows it). The release is asked of the tmux the installer found (on `PATH`, or in `~/.nix-profile/bin` or `~/.local/bin`), not only the one on `PATH`.
