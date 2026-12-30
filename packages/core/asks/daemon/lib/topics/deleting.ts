@@ -18,6 +18,7 @@ import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closi
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { joinedIntoLive } from './joining.ts';
+import { noOthersQuestionGuard, refuseIfOthersQuestion } from './other-questions.ts';
 import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
 /** The open questions the PROGRAM raised on this topic (a plan, a design, a watch): a ferret leaves them a place, so it may not delete it. */
@@ -58,6 +59,8 @@ export async function deleteTopic(
       `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
       'invalid',
     );
+  const mine =
+    ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
   const at = ctx.deps.clock.now();
   const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
   const shutFact: ClosedFact = {
@@ -70,6 +73,7 @@ export async function deleteTopic(
     ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
   };
   const statements: Statement[] = [
+    ...(mine === undefined ? [] : [noOthersQuestionGuard(row.id, mine)]),
     {
       sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
             WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND version = ?`,
@@ -103,8 +107,10 @@ export async function deleteTopic(
     statements,
     changes: [mark(row.id)],
   });
-  if (!done.ok && done.error.kind === 'stale')
+  if (!done.ok && done.error.kind === 'stale') {
+    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
     throw new AskRefusedError(`${ref} changed while it was deleted: read it again`, 'stale');
+  }
   if (!unwrap(done).replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
   return { deleted: true };
 }
