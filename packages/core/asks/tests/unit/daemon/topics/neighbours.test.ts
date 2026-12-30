@@ -99,6 +99,34 @@ describe('the other ferrets of one project', () => {
     expect(both.indexOf(`2. ^${first} `)).toBeGreaterThan(both.indexOf(`1. ^${own} `));
   });
 
+  test('an item of another ferret that stands on no topic is not taken as one on mine', async () => {
+    let made = 0;
+    const loose = async (who: string, title: string): Promise<string> => {
+      const rest = {
+        title,
+        type: 'got-it',
+        overview: [{ label: 'Context', text: 'One thing about the shop.' }],
+        now: 'It is written down.',
+        tabs: 'not-needed',
+        after: 'Nothing more.',
+      };
+      made += 1;
+      const options = { near: true, topicsOff: true as const };
+      const written = { item: rest, newItem: { reason: 'fixture' } } as never;
+      return (await topics.createItem('asks', written, { requestId: `loose-${String(made)}`, by: who }, options)).id;
+    };
+    const shop = idOf(await topic('f-amber', 'Shop papers'));
+    const price = await loose('f-birch', 'Merge the price page');
+    await loose('f-birch', 'Garden plan');
+    // One title inside the other is the same thing only among those on one topic: these are two questions.
+    idOf(await item('f-amber', shop, 'Garden plan for the second house'));
+    // The very same words are told of all the same.
+    expect(said(await item('f-amber', shop, 'Merge the price page'))).toContain(`^${price} `);
+    // The ferret's own on no topic counts as being on this one, so the closer look stays.
+    const own = await loose('f-amber', 'Attic plan');
+    expect(said(await item('f-amber', shop, 'Attic plan for the winter months'))).toContain(`^${own} `);
+  });
+
   test('ferrets with no project are neighbours of each other, and of no ferret that has one', async () => {
     idOf(await topic('f-dune', 'Rain barrel lid'));
     expect(said(await topic('f-elm', 'Lid of the rain barrel'))).toContain('f-dune');
@@ -154,7 +182,7 @@ describe('the other ferrets of one project', () => {
       activity: () => 'unavailable',
       ferretFacts: async ferret => FACTS[ferret],
     }).ownTopics('f-amber');
-    expect(own?.topics.length).toBe(2);
+    expect(own?.topics.length).toBe(3);
     expect(own).not.toHaveProperty('others');
   });
 });

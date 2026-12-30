@@ -207,7 +207,8 @@ export async function nearOpen(
       title: row.title,
       ask: row.why,
       from: row.raiser,
-      card: row.topic_id === null ? topic : idText(row.topic_id),
+      // An own item on no topic counts as being on this one (the looser measure); another ferret's on none is on none.
+      card: row.topic_id === null ? (row.raiser === by ? topic : undefined) : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
     }));
