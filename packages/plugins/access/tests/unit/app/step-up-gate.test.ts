@@ -1112,6 +1112,70 @@ describe('a request whose caller left', () => {
     });
   });
 
+  describe('a caller that leaves from a machine that is not the one on screen', () => {
+    it('should leave the prompt of the machine on screen as it is when the only request of a queued machine leaves', async () => {
+      // Arrange
+      const { gate } = sheet();
+      const leaving = leaves();
+      void gate.require(first, 'open a terminal');
+      const queued = gate.require(second, 'open the remote browser', 'explicit', undefined, undefined, undefined, leaving.signal);
+      const before = gate.snapshot();
+
+      // Act
+      leaving.abort();
+
+      // Assert
+      should(await queued).be.false();
+      should(gate.snapshot()).eql(before);
+      should(gate.snapshot()?.daemon).equal(first);
+      // The queued machine is out of the line: once the first is answered nothing follows it.
+      gate.dismiss();
+      should(gate.snapshot()).be.null();
+    });
+
+    it('should leave the prompt of the machine on screen as it is when one of two requests of a queued machine leaves', async () => {
+      // Arrange
+      const { gate } = sheet();
+      const leaving = leaves();
+      void gate.require(first, 'open a terminal');
+      void gate.require(second, 'open the remote browser');
+      const queued = gate.require(second, 'open a terminal', 'explicit', undefined, undefined, undefined, leaving.signal);
+      const before = gate.snapshot();
+
+      // Act
+      leaving.abort();
+
+      // Assert — the screen still shows the first machine; the queued machine still waits and will name its remaining act.
+      should(await queued).be.false();
+      should(gate.snapshot()).eql(before);
+      should(gate.waitingDaemons()).eql([first.daemonId, second.daemonId]);
+      gate.dismiss();
+      should(gate.snapshot()).eql({ daemon: second, acts: ['open the remote browser'], busy: false });
+    });
+
+    it('should send the prompt back to waiting when what is left of its machine may not ask from here', async () => {
+      // Arrange — a read is held for a machine off screen; a press opens the prompt; the press leaves.
+      const { gate } = sheet();
+      gate.focus(second.daemonId);
+      const held = gate.require(first, 'open a terminal', 'background');
+      const leaving = leaves();
+      const pressed = gate.require(first, 'open the remote browser', 'explicit', undefined, undefined, undefined, leaving.signal);
+      should(gate.snapshot()?.daemon).equal(first);
+
+      // Act
+      leaving.abort();
+
+      // Assert — nothing on screen, the read still waits (listed as held), and it asks again once its machine is on screen.
+      should(await pressed).be.false();
+      should(gate.snapshot()).be.null();
+      should(gate.waitingDaemons()).eql([first.daemonId]);
+      gate.focus(first.daemonId);
+      should(gate.snapshot()).eql({ daemon: first, acts: ['open a terminal'], busy: false });
+      gate.dismiss();
+      should(await held).be.false();
+    });
+  });
+
   describe('a slow ended press, and a later press on the same machine', () => {
     /** A asked and was pressed (its options are still on the way); A's caller left; D asked and was pressed. */
     async function slowPhone() {
