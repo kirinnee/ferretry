@@ -875,6 +875,8 @@ describe('a machine that already has settings', () => {
     await settle();
     expect(patches).toEqual([]);
     expect(page.container.querySelector('[data-warden-unreadable]')).toBeNull();
+    // The words stand on the page itself after the redraw, not only in the frame's note.
+    expect(page.container.textContent).toContain('can be read again');
     await pick(page, 'jev');
     await interact(() => run.runCommit());
     expect(patches.length).toBe(1);

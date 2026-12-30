@@ -266,6 +266,8 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       // The file was fixed since the page loaded: the numbers on this page are the machine's shut ones, so nothing is sent with them.
       // The page is read anew and the person looks at their own limits, then presses Next again.
       if (loaded.unreadable && fresh.unreadable !== true) {
+        // Said on the page itself too: the page is drawn anew (the pick is gone) and the frame's note is redrawn with it.
+        setLine(FILE_READABLE_AGAIN_LINE);
         void load();
         throw new Error(FILE_READABLE_AGAIN_LINE);
       }
