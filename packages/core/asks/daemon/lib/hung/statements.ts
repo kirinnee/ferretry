@@ -17,6 +17,7 @@
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
+import { MAX_WAITING } from '../../../contract/v2/requests.ts';
 import type { Plan } from '../store/queries.ts';
 
 const OFFERED = '#offered';
@@ -438,7 +439,7 @@ export const planWaitingRequests = (ferret: string): Plan => ({
 
 /** The ferrets one Request belongs to by the same rule: whose it is, and each that waits on it. */
 export const planFerretsOfRequest = (request: number): Plan => ({
-  sql: `SELECT ${BELONGS_TO} AS ferret FROM asks WHERE id = ?1 UNION SELECT j.value FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = ?1`,
+  sql: `SELECT ${BELONGS_TO} AS ferret FROM asks WHERE id = ?1 UNION SELECT j.value FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = ?1 LIMIT ${String(MAX_WAITING + 1)}`,
   params: [request],
 });
 
