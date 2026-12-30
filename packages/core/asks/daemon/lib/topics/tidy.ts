@@ -183,12 +183,12 @@ export async function readLines(
   return { lines: (await recentFacts(ctx, limit)).slice(0, limit).map(({ row, fact }) => lineOf(row, fact, now)) };
 }
 
-/** What a ferret reads of what OTHER ferrets did to its own things: the last week, at most this many lines, then how many more. */
-const FERRET_LINES = 10;
-const FERRET_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** What a ferret reads of what OTHER ferrets did to its own things: as long as Undo lasts (a ferret stopped for weeks still finds it), at most this many lines, then how many more. */
+const FERRET_LINES = 5;
+const FERRET_WINDOW_MS = TIDY_UNDO_MS;
 
 /**
- * The lines about the things of ONE ferret that another ferret closed, deleted or joined in the last seven days (what was taken back is no fact any
+ * The lines about the things of ONE ferret that another ferret closed, deleted or joined in the last 30 days (what was taken back is no fact any
  * more, so it is not there). A ferret asks for itself or for those below it; another's, and any other caller's, is answered with nothing. The owner's
  * own acts have their own line and are not in it.
  */

@@ -329,7 +329,7 @@ describe('fy topic ls inside a ferret', () => {
       expect(r.calls.find(call => call.route === 'GET /v1/tidy')?.init?.query).toEqual({ ferret: 'f1' });
       expect(r.out[0]).toEndWith(
         [
-          'Tidied by other leads this week:',
+          'Tidied by other leads:',
           "#T9 'Shed roof' joined into #T4 by Zeus: same work",
           "^A12 'Pick a date' joined into ^A13 by Hera",
           "#T5 'Old plans' closed by Zeus: all done",

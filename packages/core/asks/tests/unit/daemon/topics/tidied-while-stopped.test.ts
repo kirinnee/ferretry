@@ -141,7 +141,7 @@ describe('what a stopped ferret is told', () => {
 describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () => {
   const read = async (ferret: string, by: string) => await topics.tidyLines({ ferret, by });
 
-  test('only what OTHER ferrets did to its own things, ten newest, the rest counted; what was taken back is gone', async () => {
+  test('only what OTHER ferrets did to its own things, five newest, the rest counted; what was taken back is gone', async () => {
     facts.zeus = stopped(73);
     facts.mara = stopped(73);
     const made: AskId[] = [];
@@ -156,8 +156,8 @@ describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () =
     now += 1000;
     await topics.closeTopic('nora', await topicOf('mara'), 'tidy');
     const first = await read('zeus', 'zeus');
-    expect(first.lines).toHaveLength(10);
-    expect(first.more).toBe(2);
+    expect(first.lines).toHaveLength(5);
+    expect(first.more).toBe(7);
     expect(first.lines.every(line => line.kind === 'closed' && line.byName === 'Name-nora')).toBe(true);
     // Newest first, and an Undo takes a line away.
     expect(first.lines[0]?.ask).toBe(made[11]);
@@ -165,14 +165,16 @@ describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () =
     expect((await read('zeus', 'zeus')).lines[0]?.ask).toBe(made[10]);
   });
 
-  test('a ferret asks for itself or those below it; another’s is answered with nothing; a week later it is empty', async () => {
+  test('a ferret asks for itself or those below it; another’s is answered with nothing; an act 20 days ago still stands, 31 days ago it is gone', async () => {
     facts.zeus = stopped(73, { parent: 'nora' });
     facts.mara = living();
     await topics.closeTopic('nora', await topicOf('zeus'), 'x');
     expect((await read('zeus', 'zeus')).lines).toHaveLength(1);
     expect((await read('zeus', 'nora')).lines).toHaveLength(1);
     expect(await read('zeus', 'mara')).toEqual({ lines: [], more: 0 });
-    now += 8 * 24 * HOUR;
+    now += 20 * 24 * HOUR;
+    expect((await read('zeus', 'zeus')).lines).toHaveLength(1);
+    now += 11 * 24 * HOUR;
     expect(await read('zeus', 'zeus')).toEqual({ lines: [], more: 0 });
   });
 });

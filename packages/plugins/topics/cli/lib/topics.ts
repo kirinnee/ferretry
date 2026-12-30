@@ -288,7 +288,7 @@ export class TopicsController {
   }
 
   /**
-   * What other ferrets closed, deleted or joined of this ferret's own things in the last week (the daemon keeps the ten newest and counts the rest):
+   * What other ferrets closed, deleted or joined of this ferret's own things in the last 30 days (the daemon keeps the five newest and counts the rest):
    * one line each, and NOTHING at all, not even a heading, when there is none or the read fails. What was taken back is not in it.
    */
   async #tidiedByOthers(ferret: string): Promise<string[]> {
@@ -309,7 +309,7 @@ export class TopicsController {
       return `${reference(line.what, line.ask)} '${line.title}' ${act} by ${line.byName}${line.why === undefined ? '' : `: ${line.why}`}`;
     });
     const more = read.data.more ?? 0;
-    return ['Tidied by other leads this week:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
+    return ['Tidied by other leads:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
   }
 
   /** `fy topic items <id> [--state S] [--before ID]`: the items on a topic, newest first; the closed ones go on by `--before`. */
