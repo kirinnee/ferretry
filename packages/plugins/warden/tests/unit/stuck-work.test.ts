@@ -241,17 +241,23 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(retried.list.map(row => row.key)).eql(['task:F1']);
   });
 
-  it('should never type into a lead the owner drives: straight to the item', () => {
+  it('should tell a lead the owner drives like any other, and list the task a period later', () => {
     // Arrange
     const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
     const memory = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(3 * PERIOD), told: 'lead' } });
+    const look = (minutes: number, from: StuckMemory) =>
+      plan({ minutes, tasks: [stale()], memory: from, fleet: [withParent('lead'), chat] });
 
     // Act
-    const due = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory, fleet: [withParent('lead'), chat] });
+    const due = look(3 * PERIOD, memory);
+    const waiting = look(4 * PERIOD - 1, told);
+    const listed = look(4 * PERIOD, told);
 
     // Assert
-    should(due.tell).be.empty();
-    should(due.list.map(row => row.key)).eql(['task:F1']);
+    should(due.tell.map(message => message.sessionId)).eql(['lead']);
+    should([due.list, waiting.tell, waiting.list, listed.tell]).eql([[], [], [], []]);
+    should(listed.list.map(row => row.key)).eql(['task:F1']);
   });
 
   it('should send a task whose ferret has ended straight up after the first hour, to its lead', () => {

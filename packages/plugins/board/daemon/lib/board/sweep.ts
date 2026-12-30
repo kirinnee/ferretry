@@ -1,8 +1,7 @@
 /**
  * THE BOARD SWEEP: the board's own tick. Owned by the board, not the Warden: it is about tasks.
  *
- * THE BOARD MOVES NOTHING BY ITSELF (one exception, the planner's: under a limit the owner set, a task at work waits for a free slot and goes
- * on by itself). A tick changes no task and reminds nobody by the clock. It reads the board once, compares it
+ * THE BOARD MOVES NOTHING BY ITSELF (the planner does under a limit the owner set, or with dispatch on: docs/board.md). A tick changes no task and reminds nobody by the clock. It reads the board once, compares it
  * with what the last tick saw ({@link SweepMemory}, a small state file that survives restarts) and says two things, each once:
  *
  * 1. **A task's lead is told that it can go ahead** once its last blocker ships: `&F20 can go ahead: &F18 merged.` A lead that rests is

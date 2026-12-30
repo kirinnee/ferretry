@@ -16,24 +16,32 @@ import { isTerminalStatus, type WardenSessionView } from './types.ts';
 const MAX_GENERATIONS = 16;
 
 /**
- * The live autonomous ferret to tell about `sessionId`: its parent, else that parent's parent when it has finished or
- * is gone from the machine's records, and so on. `undefined` when the line ends at the owner: no parent, a record
- * that is no longer held (its own parent is unknowable), an interactive ferret (the owner's own chat, where a message
- * would land in the middle of their conversation), or a loop.
+ * The nearest ferret above `sessionId` that lives: its parent, else that parent's parent when it has finished, and so on. `undefined` when the
+ * line ends at the owner: no parent, a record that is no longer held (its own parent is unknowable), or a loop.
  */
-export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): string | undefined {
+export function liveAbove(
+  sessionId: string,
+  fleet: ReadonlyMap<string, WardenSessionView>,
+): WardenSessionView | undefined {
   const seen = new Set<string>([sessionId]);
   let current = fleet.get(sessionId);
   for (let generation = 0; generation < MAX_GENERATIONS; generation += 1) {
     const parent = current?.config.parent;
     if (parent === undefined || seen.has(parent)) return undefined;
     seen.add(parent);
-    const lead = fleet.get(parent);
-    if (lead === undefined) return undefined;
-    if (!isTerminalStatus(lead.state.status)) return lead.config.mode === 'auto' ? parent : undefined;
-    current = lead;
+    current = fleet.get(parent);
+    if (current !== undefined && !isTerminalStatus(current.state.status)) return current;
   }
   return undefined;
+}
+
+/**
+ * The live AUTONOMOUS ferret to tell about `sessionId` ({@link liveAbove}). Also `undefined` when the nearest one that lives is an interactive ferret:
+ * the owner's own chat, where a notice would land in the middle of their conversation.
+ */
+export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): string | undefined {
+  const lead = liveAbove(sessionId, fleet);
+  return lead?.config.mode === 'auto' ? lead.config.id : undefined;
 }
 
 /**
