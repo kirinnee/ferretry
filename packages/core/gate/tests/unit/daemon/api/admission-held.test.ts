@@ -60,6 +60,20 @@ describe('a device held to tags', () => {
     expect(declared.size).toBeGreaterThan(900);
   });
 
+  // An item, a request and a task take a device's word for the owner's own ('device:' is the owner there). That is true only
+  // while the list has no such door: whoever opens one has to tell the two apart in that part first.
+  test('no door of the list says a word on an item, a request or a task: there every device counts as the owner', async () => {
+    const says = (key: string): boolean =>
+      /^(?:POST|PUT|PATCH|DELETE) .*\/(?:agendas?|requests|questions|answer|board)(?:\/|$)/u.test(key);
+    const declared = [...(await declaredRoutes()).keys()].filter(says);
+    expect(declared).toContain('POST /v1/agendas/:id/answer');
+    expect(declared).toContain('POST /v1/agendas/:id/promote');
+    expect(declared).toContain('POST /v1/requests/:id/end');
+    expect(declared).toContain('POST /v1/ferrets/:ferretId/answer');
+    expect(declared).toContain('POST /v1/board/tasks/:taskId/answer');
+    expect(Object.keys(HELD_ROUTES).filter(says)).toEqual([]);
+  });
+
   test('every row names what a call may carry: each path parameter, and a ferret for a ferret’s row alone', () => {
     for (const [key, row] of Object.entries(HELD_ROUTES)) {
       const parameters = [...key.matchAll(/:(\w+)/gu)].map(match => match[1]);
