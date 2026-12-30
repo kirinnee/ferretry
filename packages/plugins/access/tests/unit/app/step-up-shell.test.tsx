@@ -198,6 +198,44 @@ describe('G95 the prompt comes from the machine on screen', () => {
     }
   });
 
+  it('a step-up prompt closes by itself when the request waiting on it is aborted by its caller', async () => {
+    const { provision } = harness();
+    const view = await mount(<provision.Prompts />);
+    try {
+      const caller = new AbortController();
+      let settled: boolean | undefined;
+      await interact(
+        () =>
+          void provision.handler.confirm(ONE, STEP_UP, 'explicit', caller.signal).then(answer => {
+            settled = answer;
+          }),
+      );
+      expect(dialogs(view.container)).toHaveLength(1);
+      await interact(() => caller.abort());
+      await settle();
+      expect(dialogs(view.container)).toHaveLength(0);
+      expect(settled).toBe(false);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('an unlock wait is NOT given up with its caller: the machine stays in the list of locked machines', async () => {
+    const { provision } = harness();
+    const view = await mount(<provision.Prompts />);
+    try {
+      const caller = new AbortController();
+      await interact(() => provision.handler.focus('d3'));
+      await interact(() => void provision.handler.confirm(ONE, UNLOCK, 'background', caller.signal));
+      expect(provision.handler.locked()).toEqual(['d1']);
+      await interact(() => caller.abort());
+      await settle();
+      expect(provision.handler.locked()).toEqual(['d1']);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('G95 should tell same-named machines on one host apart in the prompt, without the loopback address', async () => {
     const { provision } = harness();
     const view = await mount(<provision.Prompts />);
