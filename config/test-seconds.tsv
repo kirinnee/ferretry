@@ -6549,6 +6549,7 @@ int	2.4	packages/cli/tests/integration/exit-now.test.ts
 int	2.7	packages/cli/tests/integration/machine-agent-control-real-daemon.test.ts
 int	5.6	packages/cli/tests/integration/machine-settings-owners-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/mcp-token-credential.test.ts
+int	15.0	packages/cli/tests/integration/own-agenda-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/plugin-host.test.ts
 int	12.7	packages/cli/tests/integration/plugin-on-real-daemon.test.ts
 int	0.1	packages/cli/tests/integration/release-script.test.ts

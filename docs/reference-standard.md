@@ -714,6 +714,12 @@ A form has one such pair per field, a pick marked only in ITS field. Only a pres
 `Nothing was answered: only a press on the item counts.` (a permission, a request, a spec, a design). Twelve choices are
 shown, then `and N more`; a pressed one beyond them is still shown.
 
+**Words written in the ferret's chat while items wait**, which are not taken for the answer of one (`aboutWaitingText`), are one reply that names them all in its
+head, each with its title, and there says what the ferret does with them: `The owner wrote about ^A5 (title), ^A6 (title) (these all wait: if the words clearly
+answer one of them, act on them and settle it; if it is not clear which, ask):`. With several, each question begins with its sign (`What you asked: ^A5: …`, and
+`^A6 (only a press on it counts): …` where that is so). Every line below the head is one that a reader of a single item knows too, so an older computer gives
+none of it back as the owner's words. The card shows the words and the titles.
+
 - **What a ferret wrote is one line each** (title, question, choice, a form's field names, a to-do's steps) and never
   nothing (`(no text)`): no line break, U+2028 or U+2029 can start a line of ours, and a line of ours starts after LF alone.
 - **The owner's words stay whole.** When their own lines could be taken for ours they stand behind one marker line,

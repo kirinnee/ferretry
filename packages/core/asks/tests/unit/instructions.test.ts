@@ -51,12 +51,13 @@ describe('the Asks instructions', () => {
   test('one thing stands in one place: look for a like one first, join two at once, and a yes is never carried over', () => {
     for (const word of [
       '## One thing, one place',
-      "**Before you open a new one, look for a like one**, also another ferret's",
-      'the same thing in other words is the same thing. It fits: rewrite that one.',
+      '**Before you open a new one, look for a like one**',
+      'the same thing in other words is the same thing. It fits: rewrite that one. What you ask is yours: look only for doubles of your own.',
       '**Two for one thing, and yours: join them at once.** All the owner wrote or answered moves over, word for word.',
       'A yes never moves: it counts for its own question.',
     ])
       expect(WRITING).toContain(word);
+    expect(WRITING).not.toContain('another ferret');
   });
 
   test('everything for the owner is rewritten from scratch, but for their own orders', () => {

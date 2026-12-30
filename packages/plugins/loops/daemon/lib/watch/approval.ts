@@ -87,21 +87,11 @@ export const approvedWatch = (row: ApprovalFacts): ApprovedWatch | undefined =>
     : undefined;
 
 /**
- * Whether a watch may START ALONE as far as its window goes: it has an end, and the end is ahead and within `days` days. A watch that runs for ever,
- * or longer, asks the owner once; one whose end has passed is over. Pure.
- */
-export const endsWithin = (spec: WatchSpec, nowMs: number, days: number): boolean => {
-  if (spec.window === 'forever') return false;
-  const until = Date.parse(spec.window.until);
-  return Number.isFinite(until) && until > nowMs && until <= nowMs + days * 24 * 60 * 60 * 1000;
-};
-
-/**
  * Whether the KIND of check may start without a yes at all. A command that names `gh` would meet the person's own GitHub client (a ferret's `gh` is Ferretry's,
  * with its own question), so it asks the owner once. Lexical on purpose and only a first line: the check also runs with a closed GitHub configuration, so a `gh` hidden
  * from this test finds no login. A `github` probe is a read through Ferretry's linked account: see `githubReader`.
  */
-export const mayStartAlone = (spec: WatchSpec): boolean =>
+const mayStartAlone = (spec: WatchSpec): boolean =>
   !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
 
 /** The one sentence a lead is given when its command names `gh` and so waits for the owner. */

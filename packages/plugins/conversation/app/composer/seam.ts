@@ -30,9 +30,10 @@ export {
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   aboutItemText,
+  aboutWaitingText,
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
-  type ReplyItem,
+  type WaitingItem,
 } from '@ferretry/core-asks/contract/v2';
 
 // ─── the daemon this half talks to ────────────────────────────────────────────────────────────────────────────────
@@ -97,16 +98,18 @@ export const referencesOf = (client: object): readonly AgendaId[] => {
 };
 
 /** The item a message is a reply to, as it stood on the screen. `needsPress`: only a press can allow what it asks, and the text says so. */
-export interface AboutItem {
-  readonly item: ReplyItem;
-  readonly needsPress?: boolean | undefined;
+export interface AboutItem extends WaitingItem {
+  /** Written in the ferret's own box while this item waited, with the others that did: the reply names them all, and answers none. Absent: written on the item. */
+  readonly others?: readonly WaitingItem[] | undefined;
 }
 
 /** What the ferret gets of a message: about an item it carries the item, its question and all its choices; else the bare signs of the items it names. */
 export const messageText = (words: string, ids: readonly AgendaId[], about: AboutItem | undefined): string =>
   about === undefined
     ? withReferences(words, ids)
-    : aboutItemText(about.item, words, about.needsPress === true ? { needsPress: true } : {});
+    : about.others !== undefined
+      ? aboutWaitingText([about, ...about.others], words)
+      : aboutItemText(about.item, words, about.needsPress === true ? { needsPress: true } : {});
 
 const ABOUT: unique symbol = Symbol('agenda-about');
 

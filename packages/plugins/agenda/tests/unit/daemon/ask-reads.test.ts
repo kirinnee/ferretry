@@ -9,6 +9,7 @@ import {
   AskQueryError,
   INPUT_LIST_SUBJECT,
   INPUT_LIST_WHY,
+  PLAIN_INPUT_SUBJECT,
   type AsksApiV2,
 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
@@ -118,6 +119,24 @@ describe('show', () => {
     expect(ask).not.toHaveProperty('context');
     expect(ask).not.toHaveProperty('recommendation');
     expect(ask).not.toHaveProperty('options');
+  });
+
+  test('a value that is not secret is called what it is, by the one title the machine writes; its other words stay covered', async () => {
+    const { store, reads } = world();
+    const ref = await store
+      .view('daemon')
+      .raise({ kind: 'input', title: PLAIN_INPUT_SUBJECT, why: SECRET_WORDS, raisedBy: 'daemon' }, key());
+    // A title that only looks like it is no such title.
+    const near = await store
+      .view('daemon')
+      .raise({ kind: 'input', title: `${PLAIN_INPUT_SUBJECT} now`, why: SECRET_WORDS, raisedBy: 'daemon' }, key());
+    const page = await reads.find({});
+    const titles = new Map(page.rows.map(row => [row.id as string, [row.title, row.summary]]));
+    expect(titles.get(ref as string)).toEqual([PLAIN_INPUT_SUBJECT, INPUT_LIST_WHY]);
+    expect(titles.get(near as string)).toEqual([INPUT_LIST_SUBJECT, INPUT_LIST_WHY]);
+    const ask = await reads.show(ref as string);
+    expect([ask.title, ask.why]).toEqual([PLAIN_INPUT_SUBJECT, INPUT_LIST_WHY]);
+    expect(JSON.stringify([page, ask])).not.toContain('PROD_DB_PASSWORD');
   });
 
   test('an ask that does not exist, and an id that is not one, are both not found', async () => {

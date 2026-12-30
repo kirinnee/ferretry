@@ -176,3 +176,47 @@ describe('what stands beside the words', () => {
     expect(s.target().draft()).toBe('Hello');
   });
 });
+
+describe('when the words in the box were begun', () => {
+  const write = async (s: Awaited<ReturnType<typeof scene>>, words: string) => {
+    const box = must(s.container.querySelector('textarea'), 'the box');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, words);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  test('is the first letter typed here, and stays that while he goes on or mends it', async () => {
+    const s = await scene(undefined);
+    expect(s.target().begunAt?.()).toBeUndefined();
+    const before = performance.now();
+    await write(s, 'y');
+    const begun = must(s.target().begunAt?.(), 'a time');
+    expect(begun).toBeGreaterThanOrEqual(before);
+    await write(s, 'yes');
+    await write(s, 'Yes, please');
+    expect(s.target().begunAt?.()).toBe(begun);
+    await write(s, '');
+    expect(s.target().begunAt?.(), 'the box was emptied').toBeUndefined();
+    await write(s, 'n');
+    expect(must(s.target().begunAt?.(), 'a time')).toBeGreaterThan(begun);
+  });
+
+  test('is not known for words that somebody else put there, nor while a file stood in the box first', async () => {
+    const s = await scene(undefined);
+    await interact(() => s.target().replaceDraft('yes'));
+    expect(s.target().begunAt?.()).toBeUndefined();
+    await write(s, 'yes, do it');
+    expect(s.target().begunAt?.(), 'he goes on with them').toBeUndefined();
+    await write(s, '');
+    const input = must([...s.container.querySelectorAll<HTMLInputElement>('input[type="file"]')].at(-1), 'the picker');
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'bed.png', { type: 'image/png' })],
+    });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    await write(s, 'this one');
+    expect(s.target().begunAt?.()).toBeUndefined();
+  });
+});

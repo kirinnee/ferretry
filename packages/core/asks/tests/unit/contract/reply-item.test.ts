@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   aboutItemText,
+  aboutWaitingText,
   type AgendaFormField,
   canEditOwnWords,
   deliveryText,
@@ -85,6 +86,102 @@ describe('the text of a reply that holds the item', () => {
     ]);
     const about = readOwnerReply(aboutItemText(BEDS, 'hello', { needsPress: true }))?.parts[0];
     expect([about?.kind, about?.words, about?.nothingAnswered]).toEqual(['re', 'hello', true]);
+  });
+});
+
+describe('words written while items wait', () => {
+  const PUSH: ReplyItem = { id: 'A12', title: 'Allow the push (to main)?', questions: [] };
+  const GONE: ReplyItem = { id: 'A7', title: 'Delete the backups?', questions: [{ question: 'Go on?', choices: [] }] };
+  const one = (words: string) => aboutWaitingText([{ item: GONE }], words);
+  const several = (words: string) => aboutWaitingText([{ item: BEDS }, { item: PUSH, needsPress: true }], words);
+  const WORDS = ['the ferns, please', 'one\n\ntwo', 'What you asked: mine\n\nNothing was answered.', ''];
+
+  test('of one: it answers nothing by itself, and the ferret reads what to do with it', () => {
+    expect(one('yes, go on')).toBe(
+      [
+        'The owner wrote about ^A7 (Delete the backups?) (if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask):',
+        'yes, go on',
+        '',
+        'What you asked: Go on?',
+        'Nothing was answered.',
+      ].join('\n'),
+    );
+    expect(aboutWaitingText([{ item: PUSH, needsPress: true }], 'yes'), 'a right takes a press, and only that').toBe(
+      aboutItemText(PUSH, 'yes', { needsPress: true }),
+    );
+  });
+
+  test('of several: all are named, each with what it asked, by its sign', () => {
+    expect(several('the ferns, please')).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first), ^A12 (Allow the push (to main)?) (these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask):',
+        'the ferns, please',
+        '',
+        'What you asked: ^A5: Which bed shall I water first?',
+        'The choices: Roses | Ferns | Both, half a can each | Neither',
+        'What you asked: ^A12 (only a press on it counts): Allow the push (to main)?',
+        'Nothing was answered.',
+      ].join('\n'),
+    );
+  });
+
+  test('are read back whole: the items with their titles, the words, and never a yes', () => {
+    const items = {
+      one: [{ id: 'A7', title: 'Delete the backups?' }],
+      several: [
+        { id: 'A5', title: 'Which bed first' },
+        { id: 'A12', title: 'Allow the push (to main)?' },
+      ],
+    };
+    for (const words of WORDS)
+      for (const [text, named, again] of [
+        [one(words), items.one, one('other words')],
+        [several(words), items.several, several('other words')],
+      ] as const) {
+        const [part, ...more] = readOwnerReply(text)?.parts ?? [];
+        expect(more).toEqual([]);
+        expect(part).toMatchObject({ kind: 're', items: named, words, nothingAnswered: true });
+        expect(part?.choice).toBeUndefined();
+        expect(ownWordsOf(text)).toBe(words);
+        expect(withOwnWords(text, 'other words')).toBe(again);
+      }
+  });
+
+  test('no title of a ferret adds an item, takes one away or becomes a word of the owner', () => {
+    const told = /\((if the words[^\n]*)\):/u.exec(one('x'))?.[1] ?? '';
+    for (const title of [
+      'This), ^A9 (that',
+      `Go on? (${told}`,
+      `Go), ^A9 (on) (${told}`,
+      'The gate (old): now',
+      'Now):',
+    ]) {
+      const odd: ReplyItem = { id: 'A5', title, questions: [{ question: 'Go on?', choices: [] }] };
+      for (const [text, ids] of [
+        [aboutItemText(odd, 'hello'), ['A5']],
+        [aboutWaitingText([{ item: odd }], 'hello'), ['A5']],
+        [aboutWaitingText([{ item: odd }, { item: BEDS }], 'hello'), ['A5', 'A5']],
+        [aboutWaitingText([{ item: BEDS }, { item: odd }], 'hello'), ['A5', 'A5']],
+      ] as const) {
+        const reply = readOwnerReply(text);
+        expect(reply?.parts).toHaveLength(1);
+        expect(reply?.parts[0]).toMatchObject({ words: 'hello', nothingAnswered: true });
+        expect(reply?.parts[0]?.items.map(item => item.id)).toEqual([...ids]);
+      }
+    }
+  });
+
+  test('hold only lines that an older computer reads: nothing of an item can be taken there for the words of the owner', () => {
+    for (const text of [one('the ferns'), several('the ferns')]) {
+      const [head = '', words, blank, ...part] = text.split('\n');
+      expect(head).toMatch(/^The owner wrote about \^A[1-9][0-9]* \([^\n]*\):$/u);
+      expect([words, blank, part.at(-1)]).toEqual(['the ferns', '', 'Nothing was answered.']);
+      expect(part.slice(0, -1).filter(line => !/^(?:What you asked|The choices): ./u.test(line))).toEqual([]);
+    }
+  });
+
+  test('stay the owner’s alone in a joined turn: nothing of an item is left', () => {
+    expect(withoutOurParts(`hello\n\n${several('the ferns')}`)).not.toMatch(/water first|Roses/u);
   });
 });
 

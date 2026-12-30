@@ -47,7 +47,7 @@ import {
   threadProblem,
   whichRequest,
 } from '../../../contract/v2/index.ts';
-import { planWaitingRequests } from '../hung/statements.ts';
+import { planFerretsOfRequest, planWaitingRequests } from '../hung/statements.ts';
 import { nearItems } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
@@ -161,12 +161,8 @@ export async function createAgenda(
               reason: parsed.newItem?.reason,
               ...(named === undefined ? {} : { scope: named }),
               sentence: async () =>
-                await itemRefusal(
-                  ctx,
-                  nearItems(
-                    { title: agenda.title, ask: agenda.premise, from: by, card: named },
-                    await nearOpen(ctx, by, named),
-                  ),
+                itemRefusal(
+                  nearItems({ title: agenda.title, ask: agenda.premise, card: named }, await nearOpen(ctx, by, named)),
                 ),
             },
           }
@@ -553,7 +549,8 @@ async function withRequestNumbers(ctx: TopicsContext, by: string, item: ItemDocu
 }
 
 /**
- * Whether an item of `by` may show each Request it names: it must BE one (the program says so, `requestMark`), and wait for this ferret or for one it started.
+ * Whether an item of `by` may show each Request it names: it must BE one (the program says so, `requestMark`), and belong to this ferret or to one it started, by the
+ * rule its chat is read with (`planFerretsOfRequest`): what stands there as its Request can stand on its item.
  * One sentence for all that may not, so nobody learns here whether another ferret's exists. What an item shows already it goes on showing.
  */
 async function requireShownRequests(
@@ -570,12 +567,19 @@ async function requireShownRequests(
       row === undefined
         ? undefined
         : requestMark({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key });
-    const ferret = row?.from_ferret ?? (row?.about_kind === 'ferret' ? row.about_ref : null);
-    const mine =
-      isOwner(by) ||
-      (ferret !== null && ferret !== undefined && (ferret === by || (await ctx.deps.isLeadOf?.(by, ferret)) === true));
-    if (mark === undefined || !mine) throw new AskRefusedError(notYourRequest(ref), 'invalid');
+    if (mark === undefined || !(isOwner(by) || (await belongsTo(ctx, by, numberOf(ref)))))
+      throw new AskRefusedError(notYourRequest(ref), 'invalid');
   }
+}
+
+/** Whether a Request belongs to `by` or to a ferret it started. */
+async function belongsTo(ctx: TopicsContext, by: string, request: number): Promise<boolean> {
+  const ferrets = (await ctx.deps.store.rows<{ ferret: string | null }>(planFerretsOfRequest(request)))
+    .map(row => row.ferret)
+    .filter(ferret => ferret !== null);
+  if (ferrets.includes(by)) return true;
+  for (const ferret of ferrets) if ((await ctx.deps.isLeadOf?.(by, ferret)) === true) return true;
+  return false;
 }
 
 /** The projection of an item, or the sentence that refuses it: every page of its topic it shows must be one the topic has (an item on none shows none: the shape refuses it), and the plain version must fit. */

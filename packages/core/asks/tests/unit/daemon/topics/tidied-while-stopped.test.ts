@@ -72,22 +72,6 @@ const topicOf = async (by: string): Promise<AskId> => {
   const topic = { title: own, premise: `About ${own}`, tabs: [] };
   return (await topics.createTopic('asks', { topic }, meta(by))).id;
 };
-const itemOf = async (by: string, on: AskId): Promise<AskId> => {
-  const item = {
-    topic: on,
-    title: `Item ${sign()} ${sign()}`,
-    type: 'choice',
-    overview: [{ label: 'Context', text: `Why: ${sign()} ${sign()}` }],
-    now: `Two plants fit the bed. ${sign()}\n\nPick the one you want.`,
-    tabs: 'not-needed',
-    options: [{ label: 'Beans' }, { label: 'Peas' }],
-    recommended: 'Beans',
-    why: 'They grow faster.',
-    after: 'Then it is bought.',
-    links: { tasks: ['F12'], artifacts: [] },
-  };
-  return (await topics.createItem('asks', { item } as never, meta(by), { near: false })).id;
-};
 const stateOf = async (id: AskId) => (await rig.store().ask(Number(id.slice(1))))?.state;
 const toZeus = () => told.filter(each => each.ferret === 'zeus');
 
@@ -112,12 +96,11 @@ describe('what a stopped ferret is told', () => {
     expect(await stateOf(left)).toBe('open');
   });
 
-  test('a join of its topic and of its item says the same words under the same send id', async () => {
+  test('a join and a close of its topics say the same words under the same send id', async () => {
     facts.zeus = stopped(73);
     const [leftTopic, minePlace] = [await topicOf('zeus'), await topicOf('nora')];
-    const [theirs, mine] = [await itemOf('zeus', await topicOf('zeus')), await itemOf('nora', minePlace)];
     await topics.joinTopics('nora', minePlace, { from: [leftTopic], why: 'one garden' });
-    await topics.joinItems('nora', mine, { from: [theirs], why: 'one garden' });
+    await topics.closeTopic('nora', await topicOf('zeus'), 'nobody leads it');
     expect(toZeus().length).toBeGreaterThan(0);
     expect(toZeus().every(line => line.text === WORDS)).toBe(true);
     expect(new Set(toZeus().map(line => line.sendId)).size).toBe(1);

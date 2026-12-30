@@ -1,0 +1,45 @@
+
+⚠ Claude Opus 4.5 retires January 22, 2027 · /model to switch
+
+❯ Water the beds.
+
+  Say it
+  ⎿  $ echo 'bed 1 gets 3 tulips' >> garden-1.txt
+     echo 'bed 2 gets 6 tulips' >> garden-2.txt
+     echo 'bed 3 gets 9 tulips' >> garden-3.txt
+     echo 'bed 4 gets 12 tulips' >> garden-4.txt
+     echo 'bed 5 gets 15 tulips' >> garden-5.txt…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Say it
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ echo 'bed 1 gets 3 tulips' >> garden-1.txt
+ │ echo 'bed 2 gets 6 tulips' >> garden-2.txt
+ │ echo 'bed 3 gets 9 tulips' >> garden-3.txt
+ │ echo 'bed 4 gets 12 tulips' >> garden-4.txt
+ │ echo 'bed 5 gets 15 tulips' >> garden-5.txt
+ │ echo 'bed 6 gets 18 tulips' >> garden-6.txt
+ │ echo 'bed 7 gets 21 tulips' >> garden-7.txt
+ │ echo 'bed 8 gets 24 tulips' >> garden-8.txt
+ │ echo 'bed 9 gets 27 tulips' >> garden-9.txt
+ │ echo 'bed 10 gets 30 tulips' >> garden-10.txt
+ │ echo 'bed 11 gets 33 tulips' >> garden-11.txt
+ │ echo 'bed 12 gets 36 tulips' >> garden-12.txt
+ │ echo 'bed 13 gets 39 tulips' >> garden-13.txt
+ │ echo 'bed 14 gets 42 tulips' >> garden-14.txt
+ │ echo 'bed 15 gets 45 tulips' >> garden-15.txt
+ │ echo 'bed 16 gets 48 tulips' >> garden-16.txt
+ │ echo 'bed 17 gets 51 tulips' >> garden-17.txt
+ │ echo 'bed 18 gets 54 tulips' >> garden-18.txt
+ │ echo 'bed 19#
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for echo 'bed 1 gets 3 tulips', echo 'bed 2 gets 6 tulips', echo 'bed 3 gets 9 tulips', echo 'bed 4 gets 12 tulips', and echo
+      'bed 5 gets 15 tulips' commands in /tmp/w67/repo
+   3. No
+
+ tab to amend · esc to cancel
