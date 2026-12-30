@@ -806,7 +806,7 @@ describe('Loops’ cards on the page', () => {
   it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = loopsAsk({
-      raiseKey: 'loops.watch:F12:' + 'a'.repeat(64),
+      raiseKey: `loops.watch:F12:${'a'.repeat(64)}`,
       why: 'A ferret asks to run a check on this machine. Nothing runs until you approve it.',
       context: 'Use the buttons on the item.\nWithout them, type `fy watch approve F12 --digest abc`',
     });
@@ -1152,7 +1152,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   it('says "Where we are" only when its words differ from the context', async () => {
     const same = {
       ...SPEC_ROUND,
-      agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
+      agenda: { ...SPEC_ROUND.agenda, whereWeAre: ` ${SPEC_ROUND.agenda.premise.toUpperCase()} ` },
     };
     const root = await open(setup(same), 'A9');
     expect(root.textContent).toContain('Context');
@@ -1946,6 +1946,13 @@ describe('a program\u2019s question on its own page and the Requests window', ()
     await mounted?.unmount();
     mounted = null;
     expect(held()).toBe(false);
+  });
+
+  it('the page of a watch that waits for a yes is its card too', async () => {
+    sight(true);
+    const watch = { type: 'yesno', raiser: 'loops', raiseKey: 'loops.watch:F12:ab12', request: 'own' };
+    const { atFirst, held } = await onScreen(watch);
+    expect([atFirst, held()]).toEqual([true, true]);
   });
 
   it('out of sight it does not, and an ordinary question never does', async () => {

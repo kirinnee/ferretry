@@ -169,6 +169,8 @@ describe('what one ferret made is asked about once', () => {
     expect(item?.input.context).toContain('`logins/a.yaml`');
     expect(item?.input.context).toContain('Made by the ferret :wren');
     expect(item?.input.request.problemKey).toBe(item?.key);
+    // The ferret that made them waits on it: its chat has the item, and an item of its own may show it.
+    expect(item?.input.waiting).toBe('f-wren');
   });
 
   test('a file that always asks (gate.yaml, accounts.yaml) is never in a list: a ferret that wrote it with others gives it a request of its own', async () => {
