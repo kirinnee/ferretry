@@ -97,6 +97,7 @@ interface World {
   readonly sent: { readonly route: string; readonly body: unknown }[];
   readonly say: (index: number, refusal?: { status: number; code: string; message: string }) => Promise<void>;
   readonly list: (...asks: AskFull[]) => void;
+  readonly changed: () => void;
 }
 /** A machine whose answer to a press waits until the row gives it. */
 const worldOf = (asks: readonly AskFull[], next: string | null = null): World => {
@@ -127,6 +128,7 @@ const worldOf = (asks: readonly AskFull[], next: string | null = null): World =>
       for (const each of rows) world.daemon.asks[each.id] = each;
       world.changed();
     },
+    changed: () => world.changed(),
   };
 };
 
@@ -624,14 +626,11 @@ describe('a device that keeps nothing', () => {
 });
 
 describe('what stands in the box', () => {
-  it('goes with the answer: a line says so before the press, and the box is empty once the answer is on this device', async () => {
+  it('goes with the answer, and the box is empty once the answer is on this device', async () => {
     const state = { draft: 'and buy bread' };
     const touched = boxOf(state);
     const world = worldOf([question()]);
     const root = await draw(world);
-    expect(root.querySelector('[data-box-goes="words"]')?.textContent).toBe(
-      'Arrow: to the chat. An answer takes this along.',
-    );
     await click(root, answer('choice-0'));
     expect(world.sent).toHaveLength(1);
     expect(noteOf(world)).toBe('and buy bread');
@@ -685,7 +684,6 @@ describe('what stands in the box', () => {
     boxOf(wait);
     let world = worldOf([question()]);
     let root = await draw(world);
-    expect(root.querySelector('[data-box-goes="more"]')).not.toBeNull();
     await click(root, answer('choice-0'));
     expect(world.sent).toEqual([]);
     expect(refusedWords(root)).toContain('A file is still on its way.');
@@ -713,27 +711,6 @@ describe('what stands in the box', () => {
     expect(state.draft).toHaveLength(2_050);
   });
 
-  it('is said as soon as something is typed, and no more when the box is empty again', async () => {
-    const state = { draft: '' };
-    boxOf(state);
-    const root = await draw(worldOf([question()]));
-    const field = root.querySelector('textarea') as HTMLTextAreaElement;
-    expect(root.querySelector('[data-box-goes]')).toBeNull();
-    state.draft = 'a';
-    await interact(() => {
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      clock.advance(1);
-    });
-    expect(root.querySelector('[data-box-goes="words"]')).not.toBeNull();
-    // Emptied by the send, without a key: the field is measured anew.
-    state.draft = '';
-    await interact(() => {
-      field.style.height = '40px';
-    });
-    await spin();
-    expect(root.querySelector('[data-box-goes]')).toBeNull();
-  });
-
   it('keeps the caret: a press on an answer takes no focus from it, and no key in the box answers', async () => {
     const world = worldOf([question()]);
     const root = await draw(world);
@@ -751,38 +728,49 @@ describe('what stands in the box', () => {
   });
 });
 
-describe('the arrow of the chat’s box', () => {
-  /** An item in its own round, with the chat's box and what it is told. */
-  const over = async (state: { draft: string; more?: boolean }, id = 1) => {
+describe('what is typed in the chat’s box', () => {
+  /** The chat with these items waiting (each an agenda item in its round, unless `rounds` says otherwise), its box and what the box is told. */
+  const over = async (
+    state: { draft: string; more?: boolean },
+    asks: readonly AskFull[] = [question(1, { type: 'agenda', options: undefined })],
+    rounds: Readonly<Record<string, unknown>> = {},
+    next: string | null = null,
+  ) => {
     boxOf(state);
-    const world = worldOf([question(id, { type: 'agenda', options: undefined })]);
-    world.table.world.daemon.agendas[`A${id}`] = roundOf({ id: `A${id}` });
+    const world = worldOf(asks, next);
+    for (const { id, type } of asks) if (type === 'agenda') world.table.world.daemon.agendas[id] = roundOf({ id });
+    Object.assign(world.table.world.daemon.agendas, rounds);
     const told: AtBox[] = [];
     const root = await draw(world, { itemAtBox: item => void told.push(item) });
+    const send = async () => {
+      await interact(() => told.at(-1)?.answer?.send());
+      await spin();
+    };
     const type = async (words: string) => {
       state.draft = words;
-      await interact(() => {
-        root.querySelector('textarea')?.dispatchEvent(new Event('input', { bubbles: true }));
-        clock.advance(1);
-      });
       await spin();
     };
-    const send = async () => {
-      await interact(() => told.at(-1)?.send());
-      await spin();
-    };
-    return { world, root, told, type, send };
+    return { world, root, told, send, type };
   };
-  const goes = (root: ParentNode) => root.querySelector('[data-box-goes]');
+  /** Whether these words are taken for the answer of the item, which then sleeps; else they go with it and it stays open. */
+  const takes = (told: readonly AtBox[], words: string): boolean => told.at(-1)?.answer?.takes(words) === true;
+  const agenda = (n: number, over: Over = {}) => question(n, { type: 'agenda', options: undefined, ...over });
+  const CHOICES = [
+    { id: 'tonight', label: 'Tonight' },
+    { id: 'monday', label: 'Monday' },
+  ];
 
-  it('is a reply to the item that stands over it: the words go to its round, once, and the box is empty', async () => {
+  it('is the reply to the one item that waits: the words go to its round, once, and the box is empty', async () => {
     const state = { draft: '' };
-    const { world, root, told, type, send } = await over(state);
-    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
-    expect(() => told.at(-1)?.send(), 'nothing to send').toThrow('Write your answer first.');
-    await type('Neither, please');
-    expect(goes(root)?.textContent).toBe('Your words go with your answer.');
-    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+    const { world, told, send } = await over(state);
+    expect(told.at(-1)).toMatchObject({
+      title: 'Tonight or Monday?',
+      about: [{ item: { id: 'A1', questions: [{ choices: CHOICES }] } }],
+    });
+    expect(told.at(-1)?.says, 'under answers that can be pressed the chat has its own words').toBeUndefined();
+    expect(() => told.at(-1)?.answer?.send(), 'nothing to send').toThrow('Write your answer first.');
+    expect([takes(told, 'Neither, please'), takes(told, 'x'.repeat(2_049))]).toEqual([true, false]);
+    state.draft = 'Neither, please';
     await send();
     expect(world.sent).toEqual([
       {
@@ -794,74 +782,146 @@ describe('the arrow of the chat’s box', () => {
     expect(told.at(-1), 'gone at the send: the box is the chat’s again').toBeUndefined();
   });
 
-  it('never takes along what stood in the box before the answers came by themselves, until the box was empty once', async () => {
-    const { root, told, type } = await over({ draft: 'about something else' }, 2);
-    expect(told.at(-1)).toBeUndefined();
-    expect(goes(root)?.textContent).toBe('Arrow: to the chat. An answer takes this along.');
-    await type('about something else, and more');
-    expect(told.at(-1)).toBeUndefined();
-    await type('');
-    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
-    await type('Monday is fine');
-    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+  it('goes with the item and answers nothing when it was begun before the item came, and no line stands over the box', async () => {
+    const state = { draft: 'yes, do it' };
+    const { root, told } = await over(state, [agenda(2)]);
+    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2', questions: [{ choices: CHOICES }] } }]);
+    expect([takes(told, 'yes, do it'), takes(told, 'yes, do it now')]).toEqual([false, false]);
+    expect(root.textContent).not.toMatch(/arrow|goes with|to the chat/iu);
+    // The box was empty in between, and he writes under the item.
+    expect(takes(told, 'Monday')).toBe(true);
   });
 
-  it('leaves a command to the chat, and words again are a reply', async () => {
-    const { root, told, type } = await over({ draft: '' }, 6);
-    await type('/compact');
-    expect(told.at(-1)).toBeUndefined();
-    expect(goes(root)?.textContent).toBe('Arrow: to the chat. An answer takes this along.');
-    await type('/home/me is full');
-    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
-  });
-
-  it('says before the press that more than an answer holds goes as a message, and gives the chat the item for it', async () => {
-    const { root, told, type } = await over({ draft: '' }, 7);
-    await type('x'.repeat(2_049));
-    expect(goes(root)?.textContent).toBe('Too long: the arrow sends it as a message.');
-    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
-    expect(told.at(-1)?.longer).toMatchObject({ than: 2_048, item: { id: 'A7', title: 'Tonight or Monday?' } });
-  });
-
-  it('knows words begun under the item when the chat was left and is opened again', async () => {
+  it('goes with the item and answers nothing when its question changed under the words', async () => {
     const state = { draft: '' };
-    const { type } = await over(state, 3);
-    await type('Half a sen');
-    await mounted?.unmount();
-    release?.();
-    const again = await over(state, 3);
-    expect(again.told.at(-1)?.title).toBe('Tonight or Monday?');
+    const { world, told } = await over(state, [agenda(3)]);
+    state.draft = 'Monday';
+    expect(takes(told, 'Monday')).toBe(true);
+    world.table.world.daemon.agendas.A3 = roundOf({ id: 'A3', etag: 'etag-2' }, { recommended: 'tonight' });
+    world.list(agenda(3, { title: 'Both days?', version: 5 }));
+    await spin();
+    expect([takes(told, 'Monday'), takes(told, 'Both')]).toEqual([false, true]);
   });
 
-  it('writes to the chat again once the answers were put away; the item stays, and stands there anew when it asks something else', async () => {
-    const { world, root, told } = await over({ draft: '' }, 4);
+  it('a file that stood in the box before the item came is no answer to it either', async () => {
+    const state = { draft: '', more: true };
+    const { told } = await over(state, [agenda(5)]);
+    expect(takes(told, 'this one')).toBe(false);
+    state.more = false;
+    expect(takes(told, 'this one')).toBe(true);
+  });
+
+  it('answers nothing while it is not known that no other item waits: a list cut short', async () => {
+    const { told } = await over({ draft: '' }, [agenda(6)], {}, 'more');
+    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A6' } }]);
+    expect(told.at(-1)?.answer).toBeUndefined();
+  });
+
+  const formRound = {
+    type: 'form',
+    fields: [{ id: 'bed', label: 'Which bed?', type: 'text' }],
+  };
+  const EACH: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['four choices', roundOf({}, { options: ['a', 'b', 'c', 'd'].map(id => ({ id, label: id })) })],
+    ['a form', { ...roundOf(), action: formRound, agenda: { ...roundOf().agenda, rounds: [{ action: formRound }] } }],
+    ['a to-do', roundOf({ page: { type: 'todo' }, action: { type: 'got-it' } })],
+  ];
+  for (const [name, round] of EACH)
+    it(`is the reply to ${name} too, which shows no buttons here`, async () => {
+      const { world, root, told, send, type } = await over({ draft: '' }, [agenda(1)], { A1: round });
+      expect(strip(root)).toBeNull();
+      expect(told.at(-1)?.says).toBe('Answer this item');
+      await type('as you like');
+      await send();
+      expect(world.sent).toMatchObject([{ body: { reply: { type: 'words', text: 'as you like' } } }]);
+    });
+
+  const HEAVY: readonly (readonly [string, AskFull, Record<string, unknown>])[] = [
+    ['its title deletes', agenda(1, { title: 'Delete the backups?' }), roundOf()],
+    ['its question deletes', agenda(1), roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } })],
+    ['an answer buys', agenda(1), roundOf({}, { options: [{ id: 'buy', label: 'Buy it' }] })],
+  ];
+  for (const [name, ask, round] of HEAVY)
+    it(`goes with the item and answers nothing by itself where ${name}: it stays open, and the ferret reads what was meant`, async () => {
+      const { told } = await over({ draft: '' }, [ask], { A1: round });
+      expect(told.at(-1)?.answer).toBeUndefined();
+      expect(told.at(-1)?.about).toHaveLength(1);
+      expect(told.at(-1)?.about[0].needsPress, 'no right: the ferret may act on clear words').toBeUndefined();
+    });
+
+  it('is one reply that names every item when several wait, each with what it asked, and answers none', async () => {
+    const { world, told } = await over({ draft: 'yes, and paint it red' }, [
+      agenda(1),
+      agenda(2, { title: 'Which colour?' }),
+      question(3, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1', title: 'Merge it?' }),
+    ]);
+    const now = told.at(-1);
+    expect(now?.answer, 'no item is answered by it, so none sleeps').toBeUndefined();
+    expect(now?.says).toBe('Answer these 3 items');
+    expect(now?.about.map(({ item, needsPress }) => [item.id, item.questions[0]?.choices.length, needsPress])).toEqual([
+      ['A1', 2, undefined],
+      ['A2', 2, undefined],
+      ['A3', 2, true],
+    ]);
+    world.list(agenda(2, { title: 'Which colour?' }));
+    await spin();
+    expect(
+      told.at(-1)?.about.map(({ item }) => item.id),
+      'one is left, and is answered',
+    ).toEqual(['A2']);
+    expect(told.at(-1)?.answer).toBeDefined();
+  });
+
+  it('is never a yes: under a Request, a right and an older kind of question it goes as words about the item, which stays open', async () => {
+    const pressed: readonly (readonly [AskFull, unknown, true | undefined])[] = [
+      [agenda(1), roundOf({ request: { yes: ['tonight'] } }), true],
+      [question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' }), undefined, true],
+      [question(1), undefined, undefined],
+    ];
+    for (const [ask, round, needsPress] of pressed) {
+      const { told } = await over({ draft: 'yes' }, [ask], round === undefined ? {} : { A1: round });
+      expect(told.at(-1)?.answer).toBeUndefined();
+      expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A1' } }]);
+      expect(told.at(-1)?.about[0].needsPress).toBe(needsPress);
+      await mounted?.unmount();
+      release?.();
+    }
+  });
+
+  it('names an item by its title until it was read', async () => {
+    const { told } = await over({ draft: '' }, [agenda(1)], { A1: undefined });
+    expect(told.at(-1)?.about).toEqual([{ item: { id: 'A1', title: 'Tonight or Monday?', questions: [] } }]);
+    expect(told.at(-1)?.answer).toBeUndefined();
+  });
+
+  it('is told once for a list that says the same again: the box is not drawn over and over', async () => {
+    const { world, told } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    const before = told.length;
+    world.list(agenda(1), agenda(2));
+    await spin();
+    expect(told.length).toBe(before);
+  });
+
+  it('is no reply to an item that ended between the typing and the press', async () => {
+    const { world, told } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    expect(told.at(-1)?.about.map(({ item }) => item.id)).toEqual(['A1', 'A2']);
+    world.table.world.daemon.asks.A1 = agenda(1, { state: 'answered', version: 6 });
+    world.changed();
+    await spin();
+    expect(told.at(-1)?.about.map(({ item }) => item.id)).toEqual(['A2']);
+  });
+
+  it('is no reply to an item that was put away; the item stays, and is replied to again when it asks something else', async () => {
+    const { world, root, told } = await over({ draft: '' }, [agenda(4)]);
     await click(root, '[data-chat-answers-away]');
     expect(strip(root)).toBeNull();
     expect(told.at(-1)).toBeUndefined();
     expect(world.sent, 'nothing is answered').toEqual([]);
     expect(root.querySelector('[data-agenda-line]'), 'the number stays').not.toBeNull();
     world.table.world.daemon.agendas.A4 = roundOf({ id: 'A4', etag: 'etag-2' }, { recommended: 'tonight' });
-    world.list(question(4, { type: 'agenda', options: undefined, version: 5 }));
+    world.list(agenda(4, { version: 5 }));
     await spin();
     expect(strip(root)).not.toBeNull();
     expect(told.at(-1)?.title).toBe('Tonight or Monday?');
-  });
-
-  it('under a round that takes a press alone it writes to the chat: words are never its yes', async () => {
-    boxOf({ draft: '' });
-    const world = worldOf([question(8, { type: 'agenda', options: undefined })]);
-    world.table.world.daemon.agendas.A8 = roundOf({ id: 'A8', request: { yes: [] } });
-    const told: AtBox[] = [];
-    const root = await draw(world, { itemAtBox: item => void told.push(item) });
-    expect(strip(root)).not.toBeNull();
-    expect(told.filter(item => item !== undefined)).toEqual([]);
-  });
-
-  it('under an older kind of question, which takes a press alone, it writes to the chat', async () => {
-    boxOf({ draft: 'and buy bread' });
-    const told: AtBox[] = [];
-    const root = await draw(worldOf([question(5)]), { itemAtBox: item => void told.push(item) });
-    expect(told.filter(item => item !== undefined)).toEqual([]);
-    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('chat');
   });
 });

@@ -385,7 +385,7 @@ export function SessionChatPage({
   // As it stands at the press: read then, so the box keeps one way of sending while the item is read anew.
   const aboutItem = useRef(ask?.about);
   aboutItem.current = ask?.about;
-  const sendForm = answerForm ?? besideBox?.send;
+  const sendForm = answerForm ?? besideBox?.answer?.send;
   const plainApi = useMemo(() => composerApi(client), [client]);
   const onSent = useCallback(() => {
     setPinSignal(signal => signal + 1);
@@ -403,19 +403,22 @@ export function SessionChatPage({
           ),
     [plainApi, askId],
   );
-  /** What is no answer under the item in sight goes as a message: a command to the agent itself (from the chat's own box), a text too long for an answer with the item. */
-  const formLeaves = (words: string): ComposerApi | undefined => {
+  /**
+   * What goes as a message although an item waits: a command, to the agent itself (from the chat's own box); what is not taken for an
+   * answer (see `ConversationItemAtBox.answer`) or goes with an interrupt, with the items it may be for.
+   */
+  const formLeaves = (words: string, interrupt = false): ComposerApi | undefined => {
     const typed = words.trim();
     if (besideBox === undefined) return ask?.most !== undefined && typed.length > ask.most ? askApi : undefined;
     if (isCommandWords(typed)) return plainApi;
-    const { longer } = besideBox;
-    return longer === undefined || typed.length <= longer.than
-      ? undefined
-      : clientAbout(
-          plainApi,
-          () => [longer.item.id],
-          () => ({ item: longer.item }),
-        );
+    const { answer, about } = besideBox;
+    if (answer !== undefined && !interrupt && answer.takes(typed)) return undefined;
+    const [first, ...others] = about;
+    return clientAbout(
+      plainApi,
+      () => about.map(({ item }) => item.id),
+      () => ({ ...first, others }),
+    );
   };
   // LIVE is not WORKING. `running` means the agent's terminal is up; whose turn it is comes from the daemon's turn
   // watcher (`state.turnState`, read through `session-activity.ts`). The pane is Terminals' to read, and the line says
@@ -823,11 +826,11 @@ export function SessionChatPage({
                         ? { harness: session.config.harness }
                         : { harness: { unreadable: session.config.harness } })}
                     {...(askId === undefined ? {} : { draftSlot: askId })}
+                    {...(sendForm === undefined && besideBox === undefined ? {} : { formLeaves })}
                     {...(sendForm !== undefined
                       ? {
                           // An item's Send answers IT, from the press itself: never a chat message, never the outbox.
                           onFormSend: sendForm,
-                          formLeaves,
                           ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                           ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                         }

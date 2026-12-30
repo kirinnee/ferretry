@@ -188,10 +188,10 @@ export interface ComposerProps {
    */
   readonly onFormSend?: (() => void) | undefined;
   /**
-   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds); `undefined`: the form's.
-   * Words sent with an interrupt are always a message, through {@link ComposerProps.api}.
+   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds, an interrupt); `undefined`:
+   * the form's, and with no form or with an interrupt {@link ComposerProps.api}.
    */
-  readonly formLeaves?: ((words: string) => ComposerApi | undefined) | undefined;
+  readonly formLeaves?: ((words: string, interrupt?: boolean) => ComposerApi | undefined) | undefined;
   /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
   readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
@@ -1039,7 +1039,8 @@ export function Composer({
   const submit = async (interrupt = false, byKey = false) => {
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
-    const asMessage = interrupt ? (worded || extras.holds ? api : undefined) : worded ? formLeaves?.(draft) : undefined;
+    const leaves = formLeaves?.(draft, interrupt);
+    const asMessage = interrupt ? (worded || extras.holds ? (leaves ?? api) : undefined) : leaves;
     const formSend = asMessage === undefined ? onFormSend : undefined;
     const via = asMessage ?? api;
     if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;

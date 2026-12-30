@@ -136,7 +136,8 @@ const discussedIn = (opener: string): string[] => {
   if (first?.kind === 're') return [...new Set(first.items.map(item => item.id))];
   // The box beside an item sends "The owner wrote about ^A5 (title):" with its words: the item was discussed as much as with `[re ^A5 …]`.
   const wrote = /^\s*The owner wrote about /u.test(opener) ? readOwnerReply(opener)?.parts[0] : undefined;
-  return wrote?.kind === 're' ? [...new Set(wrote.items.map(item => item.id))] : [];
+  // Words written while several items waited name them all: which they are for is the ferret's to find out, so none is one it must write.
+  return wrote?.kind === 're' && wrote.items.length === 1 ? wrote.items.map(item => item.id) : [];
 };
 
 /**

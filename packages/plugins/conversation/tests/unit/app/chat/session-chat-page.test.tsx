@@ -543,15 +543,17 @@ describe('SessionChatPage', () => {
     const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
     expect([box().onFormSend, box().answering]).toEqual([undefined, undefined]);
     const send = () => undefined;
-    run(() => slot().itemAtBox({ title: 'Roses or ferns?', send }));
+    const about = [{ item: { id: 'A5', title: 'Roses or ferns?', questions: [] } }];
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?', answer: { send, takes: () => true }, about }));
     expect([box().onFormSend, box().answering, box().placeholder]).toEqual([
       send,
       'Roses or ferns?',
       'Or say what you want instead',
     ]);
     expect(box().draftSlot, 'it is still the box of the chat').toBeUndefined();
-    run(() => slot().itemAtBox({ title: 'Roses or ferns?', send, says: 'Sends your 3 answers' }));
-    expect(box().placeholder).toBe('Sends your 3 answers');
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?', about, says: 'Answer this item' }));
+    expect(box().placeholder).toBe('Answer this item');
+    expect(box().onFormSend, 'words that answer nothing are a message').toBeUndefined();
     run(() => slot().itemAtBox(undefined));
     expect([box().onFormSend, box().answering]).toEqual([undefined, undefined]);
     // The box of an item answers that item: nothing above it can take it over.
@@ -561,16 +563,30 @@ describe('SessionChatPage', () => {
     expect(inItem.itemAtBox).toBeUndefined();
   });
 
-  test('under an item above it, a command goes to the chat plain and a text too long for an answer with the item', () => {
+  test('while items wait, a command goes to the chat plain, and what is no answer goes with the items', () => {
     const page = draw();
     const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
     const choices = [{ id: 'roses', label: 'Roses' }];
     const item = { id: 'A5', title: 'Roses or ferns?', questions: [{ question: 'Which first?', choices }] };
-    run(() => slot().itemAtBox({ title: item.title, send: () => undefined, longer: { than: 10, item } }));
-    const leaves = (words: string) => page.root.findByType(Composer).props.formLeaves(words);
+    const answer = { send: () => undefined, takes: (words: string) => words.length <= 10 };
+    run(() => slot().itemAtBox({ title: item.title, answer, about: [{ item }] }));
+    const leaves = (words: string, interrupt = false) =>
+      page.root.findByType(Composer).props.formLeaves(words, interrupt);
     expect(leaves('the roses')).toBeUndefined();
     expect([referencesOf(leaves('/compact')), aboutOf(leaves('/compact'))]).toEqual([[], undefined]);
-    expect([referencesOf(leaves('the roses, all')), aboutOf(leaves('the roses, all'))]).toEqual([['A5'], { item }]);
+    expect([referencesOf(leaves('the roses, all')), aboutOf(leaves('the roses, all'))]).toEqual([
+      ['A5'],
+      { item, others: [] },
+    ]);
+    expect(aboutOf(leaves('the roses', true)), 'an interrupt is a message about it').toEqual({ item, others: [] });
+    expect(aboutOf(leaves('/compact', true))).toBeUndefined();
+    // Several wait: every one of them goes along, with files alone too.
+    const other = { item: { id: 'A6', title: 'Which pot?', questions: [] }, needsPress: true };
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?, Which pot?', about: [{ item }, other] }));
+    for (const words of ['the roses', ''])
+      expect([referencesOf(leaves(words)), aboutOf(leaves(words))]).toEqual([['A5', 'A6'], { item, others: [other] }]);
+    run(() => slot().itemAtBox(undefined));
+    expect(page.root.findByType(Composer).props.formLeaves, 'nothing waits: a plain message').toBeUndefined();
     // The item's own page: a command under it is words, a long text a message about it.
     const under = draw({ ask: { id: 'A3', about: { item }, most: 10, answerForm: () => undefined } });
     const inItem = (words: string) => under.root.findByType(Composer).props.formLeaves(words);
