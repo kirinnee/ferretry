@@ -57,15 +57,10 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     reason:
       'Settings > Updates of a computer older than the app: once the press has taken the new version a fresh document is the point, as on the stop page',
   },
-  'packages/app/src/shell/behind-bar.tsx': {
-    places: 1,
-    reason:
-      'the press "Reload" where this app is older than the computer: only a new document runs the newer app; nothing loads by itself there, so a call ends only by that press',
-  },
   'packages/app/src/shell/newer-app.ts': {
     places: 1,
     reason:
-      'a machine newer than this app: a new document is the only way to run the new app, made once per app and only when a load is seen to bring it',
+      'a machine newer than this app: a new document is the only way to run the new app. Made by itself once per app and only when a load is seen to bring it, and by the press "Reload" (behind-bar.tsx) once the new app is fetched',
   },
   'packages/plugins/conversation/app/lazy-piece.tsx': {
     places: 1,
