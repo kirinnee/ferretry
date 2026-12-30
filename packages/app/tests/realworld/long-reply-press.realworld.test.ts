@@ -155,13 +155,16 @@ const TALLER = { width: 390, height: 844 };
 const pressForm = async (id: string): Promise<void> => {
   await page.setViewportSize(TALLER);
   await page.goto(itemUrl(id));
-  await page.locator('[data-agenda-form]').first().waitFor({ timeout: 60_000 });
-  await sleep(1_000);
-  console.log(
-    `FORM seen: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[data-form-field]')].map(el => ({ field: el.getAttribute('data-form-field'), html: el.outerHTML.slice(700, 1700), text: (el as HTMLElement).innerText.slice(280, 700) }))))}`,
-  );
-  for (const [q, pick] of PICKS.entries())
-    await page.locator(`[data-form-field="f${q}"]`).getByText(choiceLabel(q, pick), { exact: true }).first().click();
+  console.log();
+  for (const [q, pick] of PICKS.entries()) {
+    // Twelve choices make a drop-down: open it with a press, then press the option.
+    await page.locator(`[data-form-field="f${q}"] [role="combobox"]`).first().click();
+    await page
+      .getByRole('option', { name: choiceLabel(q, pick), exact: true })
+      .first()
+      .click();
+    await sleep(300);
+  }
   await sleep(300);
   expect(await page.locator('[data-form-count]').innerText()).toContain('3 of 3');
   await page.evaluate('window.__lr.mark()');
