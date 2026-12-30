@@ -277,39 +277,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     rounds,
     /** For the review gate: why no review can run for a task, only while the owner has the item that asks him about it. */
     owned: async (id: TaskId): Promise<NoRoundsWhy | undefined> => service.owned(id),
-    /** Before a ferret's stage move: raises what the owner has to be asked, so the refusal that follows is true. */
-    beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<void> =>
-      await service.beforeMove(id, request, caller),
-    /**
-     * A ferret said done on a task the gate keeps at work: raises what the owner has to be asked. Answers the sentence to say INSTEAD of
-     * the gate's own when that would not be true (the owner answered already, the item could not be raised), and for a case that is
-     * the owner's a key of its own for each done, so a later one is never silent; `ended` when the owner had taken the same work before and
-     * the task ended on that. Never rejects.
-     */
-    afterDone: async (
-      id: TaskId,
-    ): Promise<{ readonly words?: string; readonly key?: string; readonly ended?: true }> => {
-      const key = String(Date.parse(needs.ports.clock.now()));
-      try {
-        if (!(await service.beforeRefusal(id))) return {};
-        const task = await needs.ports.store.get(id);
-        return task === undefined || !isFinished(standsAt(task)) ? { key } : { ended: true };
-      } catch (error) {
-        return { key, words: error instanceof Error ? error.message : String(error) };
-      }
-    },
-    /** The Board is about to end a tiny task by itself: whether the owner is asked about it instead. */
-    askedInstead: async (id: TaskId): Promise<boolean> => await service.askedInstead(id),
-    tidy: async (): Promise<void> => {
-      await service.tidy();
-      // A done kept while something held the task (a pull request, another task): once that is over nothing finishes one of the four, so he is asked.
-      try {
-        for (const task of await needs.ports.store.workAt(['work']))
-          if (quickDoneOwed(task)) await service.askedInstead(task.id);
-      } catch (error) {
-        needs.warn(`whether the owner has to look at a finished task was not looked at: ${String(error)}`);
-      }
-    },
+    /** The Board asks this no more: a lead moves its task by itself. What still stands open closes. */
+    tidy: async (): Promise<void> => await service.closeAll(),
     /** An answer to one of these items; `undefined` when the entry is another's. Before it is recorded it is only checked. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const item = parseNoReviewEntry(entry);
