@@ -1,11 +1,12 @@
 /**
- * THE PASS OVER THE QUESTIONS THAT STAND WITH ANOTHER'S (`standing-items.ts`), at the start and every minute. An item is closed by many doors and an
+ * THE PASS OVER THE QUESTIONS THAT STAND WITH ANOTHER'S (`standing-items.ts`), at the start and every half minute. An item is closed by many doors and an
  * older build knows nothing of this, so no door is asked: the pass looks at what is there.
  *
  *  - What the owner said on the other and the standing ferret did not hear yet is told now, by the number of the act: never twice.
  *  - The other was closed without the owner's answer, by its ferret, a lead or the program, or it is something else now: a question that asks nothing any
  *    more, one that told and asks, a Request, one a yes hangs on: the standing question is OPEN AGAIN by itself, once, on its own topic, whatever the number of open items is.
- *    What the owner put away stays away.
+ *    What the owner put away stays away. Its tab goes off the other while that is still open, so nobody reads the question twice; a Request, or one a yes hangs
+ *    on, is not written again (its words are what the yes is given to) and keeps it.
  *  - With a chain it waits for the one it stands with directly: that one opens again, and the question goes on standing with it.
  */
 import {
@@ -21,7 +22,7 @@ import { openActsSql } from '../hung/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
-import { committed, holds, markJoined, sideOf } from './joining-items.ts';
+import { committed, holds, markJoined, sideOf, withoutTab } from './joining-items.ts';
 import { itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import { numberOf, type StoredAgenda } from './service-parts.ts';
 import {
@@ -34,7 +35,7 @@ import {
   standsOf,
   toldBeside,
 } from './standing-items.ts';
-import { type ObjectDb, planObject } from './statements.ts';
+import { type ObjectDb, planObject, rewriteObject } from './statements.ts';
 import { type TidyFact, tidyFactOf } from './tidy.ts';
 
 /** The most questions one read of a pass gives. */
@@ -160,7 +161,7 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
           outbox: toldBeside(
             [item],
             { id: on.id, ferret: end.from_ferret, name },
-            { what, text, sendId: `deliver:${act.answer_id}` },
+            { what, text, sendId: `deliver:${act.answer_id}`, at: act.at },
           ),
           result: undefined,
         };
@@ -168,19 +169,20 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
     }
     if (between) return nothing;
     // Whoever has the turn: it still asks, or tells, as mine does.
-    if (
-      end?.state === 'open' &&
-      object !== undefined &&
-      (await plainKind(store, end, object)) === (item.tells ? 'tells' : 'asks')
-    )
-      return nothing;
+    const kind = end?.state === 'open' && object !== undefined ? await plainKind(store, end, object) : undefined;
+    if (kind === (item.tells ? 'tells' : 'asks')) return nothing;
+    const there = kind !== undefined && endId === ids[0] ? await sideOf(ctx, endId) : undefined;
+    // An answer is being applied: looked at again when it stands.
+    if (typeof there?.object.answering === 'string') return nothing;
     const direct = itemKeysOf(await store.one(planItemKeys(ids[0] as number)));
     const moved = fact.moved as {
+      readonly tab?: Parameters<typeof withoutTab>[2];
       readonly was: string;
       readonly closedAt: string | null;
       readonly reason: string | null;
     };
     const other = askReference(idText(endId));
+    const off = there === undefined ? undefined : withoutTab(from, there, moved.tab).write;
     return {
       statements: [
         holds(from),
@@ -206,6 +208,17 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
           expectChanges: 1,
         },
         markJoined(id, null),
+        ...(there === undefined || off === undefined
+          ? []
+          : rewriteObject({
+              id: endId,
+              version: there.row.version,
+              write: off,
+              reopen: false,
+              at: ctx.deps.clock.now(),
+              by: ferret,
+              rests: true,
+            })),
         ...(end === undefined
           ? []
           : [
@@ -216,7 +229,7 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
               ),
             ]),
       ],
-      touched: [id],
+      touched: off === undefined ? [id] : [id, endId],
       outbox: [
         {
           effectId: `stands-back:${idText(id)}:${fact.at}`,
