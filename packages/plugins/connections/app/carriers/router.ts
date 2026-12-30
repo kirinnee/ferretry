@@ -4,7 +4,7 @@
  *
  * The shell owns the sealed session and the generated client; this owns which carrier each session's socket crosses:
  *
- * - **The walk** is the preference's order (`carrierOrder`; nothing chosen is Auto's): the daemon's own addresses of each kind in the daemon's
+ * - **The walk** is the preference's order (`carrierOrder`; the unchosen default's is `DEFAULT_ORDER`, tunnel then relay): the daemon's own addresses of each kind in the daemon's
  *   order, WebRTC through its dialer, a published tunnel, and the hosted relay last — reached only by exhaustion, and
  *   only when the daemon authored no rendezvous, so the directory never delays a direct-first attempt.
  * - **A published tunnel and the relay after it are RACED ONCE PER PAGE** (the default, and Auto): the first walk dials
@@ -78,6 +78,7 @@ import {
   type CarrierPreference,
   CARRIER_PREFERENCE_LABEL,
   carrierOrder,
+  DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
 import { ATTEMPT_LASTS_MS, type CarrierOutage, type ConnectionHealth } from '../lib/connection-health.ts';
@@ -392,10 +393,10 @@ const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe
 /** One walk's preference, and — when the preference leaves nothing to try — why. */
 interface WalkPlan {
   readonly preference: CarrierPreference;
-  /** Nothing chosen (Auto by itself): after every other way, the direct address this device paired over may carry the session. */
+  /** The unchosen default: after the relay, the direct address this device paired over may carry the session. */
   readonly fallsBackToPairedDirect: boolean;
-  /** Set when the walk reached that paired address as its LAST leg: a session on it stands in for the ways that did not carry. */
-  pairedLeg?: ConnectionMethod;
+  /** Auto's own: a page that opened on a relay moves ONCE to the tunnel or WebRTC when that answers. Auto, and nothing chosen. */
+  readonly moves: boolean;
   why?: string;
   /** The relay is on but its address could not be determined (distinct from "no relay is offered"). */
   relayUndetermined?: boolean;
@@ -611,7 +612,7 @@ interface CarrierEntry {
   lookup: TunnelLookup | undefined;
 }
 
-const orderOf = (plan: WalkPlan) => carrierOrder(plan.preference);
+const orderOf = (plan: WalkPlan) => (plan.fallsBackToPairedDirect ? DEFAULT_ORDER : carrierOrder(plan.preference));
 
 export class CarrierRouter {
   readonly #entries = new Map<string, CarrierEntry>();
@@ -852,7 +853,7 @@ export class CarrierRouter {
   #wantsBetter(daemonId: string): boolean {
     const daemon = this.#climbing.get(daemonId);
     const entry = this.#entries.get(daemonId);
-    if (daemon === undefined || entry === undefined || this.#preference(daemonId) !== 'auto') return false;
+    if (daemon === undefined || entry === undefined || !this.#moves(daemonId)) return false;
     if (entry.live.size === 0 || entry.choice?.ok !== true || entry.choice.method.kind !== 'relay') return false;
     // It has just been told to go to the tunnel, and its first session there is on its way.
     if (this.#sticky.get(daemonId)?.method.kind === 'tunnel') return false;
@@ -986,7 +987,7 @@ export class CarrierRouter {
    */
   #moveBack(daemonId: string): void {
     const entry = this.#entries.get(daemonId);
-    if (entry === undefined || this.#preference(daemonId) !== 'auto') return;
+    if (entry === undefined || !this.#moves(daemonId)) return;
     const tell = (): void => {
       if (this.#holding(daemonId, entry.generation) === undefined || this.#ascent.onWebRtc(daemonId)) return;
       for (const session of [...entry.live]) if (session.method.kind === 'webrtc') session.move();
@@ -1001,15 +1002,14 @@ export class CarrierRouter {
 
   /** The last session on a connection this page has left is over: so is the connection. A look that found it uses it, and ends it itself. */
   #letGo(daemonId: string): void {
-    if (this.#preference(daemonId) !== 'auto' || this.#ascent.onWebRtc(daemonId) || this.#ascent.looking(daemonId))
-      return;
+    if (!this.#moves(daemonId) || this.#ascent.onWebRtc(daemonId) || this.#ascent.looking(daemonId)) return;
     if (!this.#carriedByWebRtc(daemonId)) this.deps.webrtc?.release(daemonId);
   }
 
   #tellRelayed(daemonId: string, entry: CarrierEntry): void {
     if (this.#holding(daemonId, entry.generation) === undefined) return;
     const better = this.#webRtcStands(daemonId) || this.#sticky.get(daemonId)?.method.kind === 'tunnel';
-    if (!better || this.#preference(daemonId) !== 'auto') return;
+    if (!better || !this.#moves(daemonId)) return;
     for (const session of [...entry.live]) if (session.method.kind === 'relay') session.move();
   }
 
@@ -1209,8 +1209,18 @@ export class CarrierRouter {
     const preference = this.#preference(daemonId);
     return {
       preference,
-      fallsBackToPairedDirect: preference === 'auto' && this.deps.chosen?.(daemonId) === false,
+      fallsBackToPairedDirect: preference === 'relay' && this.deps.chosen?.(daemonId) === false,
+      moves: this.#moves(daemonId),
     };
+  }
+
+  /**
+   * Whether this machine's page may move off a relay once (Auto's ascent, §15): Auto chosen, or NOTHING chosen. Nothing chosen
+   * opens exactly as it always did (the tunnel raced against the relay, the paired direct address last), so a first drawing is
+   * no slower; only the move afterwards is Auto's.
+   */
+  #moves(daemonId: string): boolean {
+    return this.#preference(daemonId) === 'auto' || this.deps.chosen?.(daemonId) === false;
   }
 
   /**
@@ -1445,7 +1455,7 @@ export class CarrierRouter {
     // sticky winner's to decide, not the last choice's.
     const said = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
     // Auto never waits for WebRTC: it is dialled only while it stands. Once it fell, the relay it moved off is dialled at once.
-    const auto = plan.preference === 'auto';
+    const auto = plan.moves;
     const stands = auto && this.#webRtcStands(daemon.daemon);
     const remembered = auto && (said === undefined || said.kind === 'webrtc') ? (entry.ground ?? undefined) : said;
     const winner = raceable && remembered !== undefined && racesAgainstTheRelay(remembered) ? undefined : remembered;
@@ -1523,11 +1533,7 @@ export class CarrierRouter {
     // The unchosen default, and the relay carried nothing: the direct address this device paired over (that exact one;
     // nothing discovered, published later or guessed) is the last leg. A device with no such address gets no leg.
     const paired = plan.fallsBackToPairedDirect ? pairedDirect(daemon) : undefined;
-    // Auto's own direct leg may be that very address and has been tried by now: it is not dialled a second time.
-    if (paired !== undefined && !authored.some(method => sameCarrier(method, paired))) {
-      plan.pairedLeg = paired;
-      yield this.#leg(daemon, paired, plan);
-    }
+    if (paired !== undefined) yield this.#leg(daemon, paired, plan);
   }
 
   /**
@@ -1844,7 +1850,7 @@ export class CarrierRouter {
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
         // address could not be read (the directory failed) IS a fallback, and says so with its own line.
         const noRelayOffered = plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true;
-        const standsIn = plan.pairedLeg !== undefined && sameCarrier(method, plan.pairedLeg) && !noRelayOffered;
+        const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const answered = choiceFor([...passed, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
         // The first race on the page decides, and every later walk shows what it decided (the walks waiting on it go on).
@@ -1868,7 +1874,7 @@ export class CarrierRouter {
         accepted = session;
         entry.live.add(session);
         // Auto's page left the relay, or WebRTC fell: this session is the first on what the connection is from now on.
-        const was = plan.preference === 'auto' && entry.choice?.ok === true ? entry.choice.method.kind : undefined;
+        const was = plan.moves && entry.choice?.ok === true ? entry.choice.method.kind : undefined;
         const moved =
           was === 'relay'
             ? method.kind === 'webrtc' ||
@@ -1894,7 +1900,7 @@ export class CarrierRouter {
           const kept = entry.choice?.ok === true ? entry.choice.method : undefined;
           this.#newEra(daemon, won ?? kept ?? method);
         }
-        if (plan.preference === 'auto' && method.kind === 'relay') {
+        if (plan.moves && method.kind === 'relay') {
           this.#climbing.set(daemonId, daemon);
           this.#ascent.consider(daemonId);
         }

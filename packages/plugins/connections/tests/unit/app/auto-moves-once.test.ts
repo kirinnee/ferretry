@@ -32,11 +32,13 @@ async function page(
     readonly offers?: () => Promise<Response>;
     /** How long the relay's last ping took. */
     readonly relayMs?: number;
+    /** Nothing chosen for the machine (the default), or `relay`: Relay only, chosen by hand. Absent: Auto, chosen. */
+    readonly setting?: 'nothing chosen' | 'relay only';
   } = {},
 ) {
   const clock = { at: 1_000 };
   const screen = { seen: true };
-  const chosen: { preference: CarrierPreference } = { preference: 'auto' };
+  const chosen: { preference: CarrierPreference } = { preference: options.setting === undefined ? 'auto' : 'relay' };
   const hosts: Record<string, ScriptedHost> = {
     [DIRECT_HOST]: { kind: 'dead' },
     [RELAY_HOST]: { kind: 'carries', carrier: 'relay', pongs: true },
@@ -77,6 +79,8 @@ async function page(
     (_fx, network, timers) => {
       holder.script = scriptedDialer(network, timers, 'needs-introducer');
       return {
+        // A store tells a machine nobody chose for from a Relay only chosen by hand (`chosen`); absent, every preference counts as chosen.
+        ...(options.setting === 'nothing chosen' ? { chosen: () => false } : {}),
         now: () => clock.at,
         seen: () => screen.seen,
         ...(options.relayMs === undefined
@@ -150,6 +154,33 @@ async function page(
     },
   };
 }
+
+describe('nothing chosen is Auto: it opens as it always did and then moves once', () => {
+  test('a machine nobody chose for is carried by the relay first, then by WebRTC, and the relay is let go', async () => {
+    const p = await page({ setting: 'nothing chosen' });
+    expect(await p.ask()).toBe(200);
+    await settle();
+    for (let i = 0; i < 2; i += 1) expect(await p.ask()).toBe(200);
+
+    expect(carriedOver(p.r.fx)).toEqual(['/v1/projects relay', '/v1/projects webrtc', '/v1/projects webrtc']);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect([p.held(RELAY_HOST), p.dialled(RELAY_HOST)]).toEqual([0, 1]);
+    p.r.fx.layer.close();
+  });
+
+  test('a Relay only chosen by hand never moves, whatever answers: nothing is offered and the relay keeps carrying', async () => {
+    const p = await page({ setting: 'relay only' });
+    expect(await p.ask()).toBe(200);
+    await settle();
+    await p.passes(LOOK_AGAIN_MS[0]);
+    for (let i = 0; i < 2; i += 1) expect(await p.ask()).toBe(200);
+
+    expect(carriedOver(p.r.fx)).toEqual(['/v1/projects relay', '/v1/projects relay', '/v1/projects relay']);
+    expect(p.names).toEqual(['relay']);
+    expect(p.offers()).toBe(0);
+    p.r.fx.layer.close();
+  });
+});
 
 describe('Auto opens on the relay and moves to WebRTC once', () => {
   test('nobody waits for WebRTC: the first request is answered over the relay, the next ones over WebRTC, and the relay is let go', async () => {

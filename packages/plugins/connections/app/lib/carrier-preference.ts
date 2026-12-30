@@ -1,8 +1,7 @@
 /**
- * This browser’s per-machine carrier preference. Absent means NOTHING WAS CHOSEN, and nothing chosen is Auto (§15): the
- * page opens on what answers first and moves once to a better way. Because nobody chose, the direct address the device
- * paired over is the walk's last leg. A saved `relay` is "Relay only", a choice, and stays strict — absent and saved
- * `relay` are different stored facts.
+ * This browser’s per-machine carrier preference. Absent means the DEFAULT: the tunnel when the machine published one,
+ * then the relay, then — because nobody chose it — the direct address the device paired over (§15); and from a relay it
+ * moves once, as Auto does, to the tunnel or WebRTC. A saved `relay` is "Relay only", a choice, and stays strict.
  */
 
 type DaemonId = string;
@@ -16,7 +15,7 @@ export type CarrierPreference = 'auto' | 'direct' | 'webrtc' | 'tunnel' | 'relay
 /** The four carriers a walk can try. */
 export type CarrierKind = 'direct' | 'webrtc' | 'tunnel' | 'relay';
 
-export const DEFAULT_CARRIER_PREFERENCE: CarrierPreference = 'auto';
+export const DEFAULT_CARRIER_PREFERENCE: CarrierPreference = 'relay';
 
 /** Every preference, in the order a selector offers them. */
 export const CARRIER_PREFERENCES: readonly CarrierPreference[] = ['auto', 'direct', 'webrtc', 'tunnel', 'relay'];
@@ -31,9 +30,10 @@ export const CARRIER_PREFERENCE_LABEL: Readonly<Record<CarrierPreference, string
 };
 
 /**
- * What a selector offers: the preferences a person can choose, and the DEFAULT — nothing chosen. The default IS Auto,
- * and last uses the direct address the device paired over; "Relay only" is a choice and never tries the tunnel, WebRTC
- * or the paired address.
+ * What a selector offers: the preferences a person can choose, and the DEFAULT — nothing chosen. Nothing chosen is Auto
+ * (§15): it opens on the tunnel raced against the relay, uses the direct address the device paired over last, and then
+ * moves ONCE to the tunnel or WebRTC when that answers. "Relay only" is a choice and never tries the tunnel, WebRTC or the
+ * paired address; it is a stored fact the default is not.
  */
 export type CarrierSetting = CarrierPreference | 'default';
 
@@ -60,6 +60,12 @@ const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'tunnel', 'relay'];
  */
 export const carrierOrder = (preference: CarrierPreference): readonly CarrierKind[] =>
   preference === 'auto' ? AUTO_ORDER : [preference];
+
+/**
+ * The unchosen default's walk (§15): the tunnel, tried only when the machine published one (it is never asked for), then
+ * the relay. The address the device paired over comes after both, and is the walk's own last leg, not a kind here.
+ */
+export const DEFAULT_ORDER: readonly CarrierKind[] = ['tunnel', 'relay'];
 
 /** One of the known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
 export const parseCarrierPreference = (raw: unknown): CarrierPreference | undefined =>
