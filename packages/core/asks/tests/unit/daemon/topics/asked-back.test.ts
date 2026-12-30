@@ -70,7 +70,8 @@ const itemOf = async (title: string): Promise<string> => {
       title,
       type: 'choice',
       about: 'Why it matters.',
-      where: 'Where it stands.',
+      context: 'We are choosing a stove for the workshop and the two on the list differ in size.',
+      where: 'Two shops have both of them, and the older one went out of stock this week.',
       need: 'Which one?',
       options: [
         { label: 'Small one', detail: 'It costs less.' },

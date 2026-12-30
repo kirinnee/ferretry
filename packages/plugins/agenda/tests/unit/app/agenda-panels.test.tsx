@@ -335,7 +335,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       row(7, { title: 'Water runs', from: 'ferret-1', waiting: 'ferret' }),
       row(8, { title: 'Put off', from: 'ferret-1', waiting: 'snoozed', snoozedUntil: '2026-12-10T17:00:00.000Z' }),
       row(9, { title: 'For you to know', from: 'ferret-1', type: 'notice' }),
-      row(10, { title: 'It wrote back', from: 'ferret-1', type: 'agenda', waiting: 'ferret' }),
+      row(10, { title: 'It wrote back', from: 'ferret-1', type: 'agenda', waiting: 'ferret', gotIt: 'first' }),
       row(11, { title: 'Now, please', from: 'ferret-1', urgency: 3, at: '2026-12-09T11:00:00.000Z' }),
     ]);
     // The number is what needs the owner; a new answer is a dot on it and in the spoken name, never lost.

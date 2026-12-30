@@ -3,6 +3,7 @@ import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
+import { questionBackLine } from './hung.ts';
 import { askedLines, fencedWords, lineOf } from './reply-part.ts';
 import type { ReplyItem } from './reply-item.ts';
 
@@ -54,12 +55,7 @@ export function deliveryText(
   );
   if (item === undefined) return text;
   // A question back on an item does not end it: the ferret answers ON the item, which leaves its question and options as they are.
-  const how =
-    answer.effect === 'needs-info'
-      ? [
-          `To answer: fy agenda reply ${ref} "<your answer>" (the question and its options stay as they are). If their words settle it, finish the item as you would: fy agenda done ${ref}.`,
-        ]
-      : [];
+  const how = answer.effect === 'needs-info' ? [questionBackLine(ref)] : [];
   const valuesOfField = (id: string): readonly string[] => {
     // A field may be named like an Object property (`constructor`): only the form's own values count.
     const value = answer.values !== undefined && Object.hasOwn(answer.values, id) ? answer.values[id] : undefined;
@@ -72,7 +68,7 @@ export function deliveryText(
   );
   return added.length + how.length === 0
     ? text
-    : [text, '', ...added, ...(added.length > 0 && how.length > 0 ? [''] : []), ...how].join('\n');
+    : [text, ...(added.length > 0 ? [''] : []), ...added, ...how].join('\n');
 }
 
 function told(

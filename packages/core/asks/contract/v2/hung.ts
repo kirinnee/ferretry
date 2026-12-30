@@ -81,8 +81,18 @@ const ENDS = [
 export const nothingPressed = (waiting: number, end: string = ENDS[0]): string =>
   `${NOTHING_PRESSED} ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. ${end}`;
 
-/** Whether a WHOLE line is what `nothingPressed` writes for some number of waiting yeses: the same words begun and gone on otherwise are the person's. */
+/**
+ * What the ferret is told, under his words, when they ask something back: the item stays as it is, and the answer goes ON it. The machine's own last line,
+ * like the one above, so every reader that cuts that line off cuts this one too.
+ */
+export const questionBackLine = (ref: string): string =>
+  `Ferretry: this is a question back, so the item stays open. To answer on it: fy agenda reply ${ref} "<your answer>" (its question and options stay as they are). If their words settle it, finish the item as you would: fy agenda done ${ref}.`;
+
+/** Whether a WHOLE line is what `nothingPressed` or `questionBackLine` writes: the same words begun and gone on otherwise are the person's. */
 export const isNothingPressedLine = (line: string): boolean => {
+  const back =
+    /^Ferretry: this is a question back, so the item stays open\. To answer on it: fy agenda reply (\S+) /u.exec(line);
+  if (back !== null) return line === questionBackLine(back[1] as string);
   const found =
     /^Ferretry: these words pressed no button\. (?:One yes still waits|([1-9][0-9]*) yeses still wait)/u.exec(line);
   if (found === null) return false;
