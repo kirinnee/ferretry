@@ -32,5 +32,9 @@ export const TidyLineSchema = z.looseObject({
   undoneAt: z.string().optional(),
 });
 export type TidyLineView = z.infer<typeof TidyLineSchema>;
-export const TidyLinesSchema = z.looseObject({ lines: z.array(TidyLineSchema) });
+export const TidyLinesSchema = z.looseObject({
+  lines: z.array(TidyLineSchema),
+  /** Only on a read for one ferret (`?ferret=`): how many more lines than were sent there are. */
+  more: z.number().int().nonnegative().optional(),
+});
 export type TidyLinesView = z.infer<typeof TidyLinesSchema>;
