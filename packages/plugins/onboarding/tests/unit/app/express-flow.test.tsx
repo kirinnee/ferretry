@@ -478,6 +478,32 @@ describe('Express, as the person meets it', () => {
     }
   });
 
+  it('a plan: Sign in pressed while the look for the saved login is still out starts nothing beside it', async () => {
+    const world = planWorld();
+    const look = gate();
+    const slow = routed(world.client as never, async (route, next) => {
+      if (route === 'GET /v1/logins') await look.open;
+      return next();
+    });
+    try {
+      cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: slow });
+      await press('[data-express-sign-in]');
+      await turns();
+      expect(place().at).toBe('plan');
+      look.release();
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect(world.starts).toEqual([]);
+      expect([...world.machine.logins]).toEqual(['claude']);
+      expect(sessionStorage.getItem(TRIES)).toBeNull();
+    } finally {
+      look.release();
+      world.restore();
+    }
+  });
+
   it('a plan: loaded anew, the page looks again by itself after three seconds; Back before that takes it away', async () => {
     for (const leaves of [false, true]) {
       const world = planWorld();
