@@ -5,7 +5,20 @@ import { settled, visualScene } from '@ferretry/app/testing/browser';
 setDefaultTimeout(180_000);
 const scene = visualScene({ entry: 'fixtures/reply-card-scene.tsx', from: import.meta.dir, shots: 'REPLY_CARD' });
 
-const STATES = ['pressed', 'words', 'both', 'many', 'nomatch', 'nothing', 'form', 'burst', 'old', 'long'] as const;
+const STATES = [
+  'pressed',
+  'words',
+  'both',
+  'many',
+  'nomatch',
+  'nothing',
+  'form',
+  'burst',
+  'old',
+  'long',
+  'wrote',
+  'twenty',
+] as const;
 
 describe('the reply card in the chat', () => {
   for (const width of [320, 390, 1280])

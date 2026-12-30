@@ -71,8 +71,10 @@ const ACT_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** The header's words for one reply. */
-const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act'>): string =>
-  (part.act === undefined ? undefined : ACT_LABEL[part.act]) ?? KIND_LABEL[part.kind];
+const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act' | 'nothingAnswered'>): string =>
+  part.nothingAnswered === true
+    ? 'Wrote about'
+    : ((part.act === undefined ? undefined : ACT_LABEL[part.act]) ?? KIND_LABEL[part.kind]);
 
 /** The `^A6` chip: the reference grammar's own token, so it is proved and opened like every other reference. */
 function ReferenceChip({ id, reference = '^' }: { readonly id: string; readonly reference?: '^' | '&' }) {
@@ -96,11 +98,20 @@ function AskedBlock({ asked }: { readonly asked: AskedQuestion }) {
           {shown.map((choice, at) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the choices are a fixed reading of one text, in its order
             <li data-picked={choice.picked === true ? '' : undefined} key={at}>
+              {/* The mark stands where a list has its bullet: a small dot, and the pressed one has its tick in the dot's place. */}
+              <span aria-hidden="true" className="fy-agenda-msg-mark">
+                {choice.picked === true ? (
+                  <Check size={12} strokeWidth={2.5} />
+                ) : (
+                  <span className="fy-agenda-msg-dot" />
+                )}
+              </span>
               <span className="fy-agenda-msg-choice">{choice.label}</span>
               {choice.picked === true ? (
-                <span className="fy-agenda-msg-picked">
-                  <Check aria-hidden="true" size={12} strokeWidth={2.5} /> Picked
-                </span>
+                <>
+                  {' '}
+                  <span className="fy-agenda-msg-picked">Picked</span>
+                </>
               ) : null}
             </li>
           ))}
@@ -147,6 +158,11 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
   const titles = part.items
     .map(item => item.title ?? titleOf(item.id))
     .filter((title): title is string => title !== undefined && title !== '');
+  const namedBelow =
+    part.choice !== undefined &&
+    (part.asked ?? []).some(asked =>
+      asked.choices.some(choice => choice.picked === true && choice.label === part.choice),
+    );
   return (
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
       {/* THE ONE ROW: what, the title, the number. The chat's time and ticks end it (chat.css). */}
@@ -157,7 +173,8 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
           <>
             {/* The choice's own label is the "what"; the kind stays for a screen reader. */}
             <span className="fy-agenda-msg-kind sr-only">{replyLabel(part)}</span>
-            <span className="fy-agenda-msg-option">
+            {/* When the choices below name it too, a long label is held to two lines here: the whole of it stands in the list. */}
+            <span className="fy-agenda-msg-option" data-clamp={namedBelow ? '' : undefined}>
               <Check aria-hidden="true" size={14} strokeWidth={2.5} />
               <span>{part.choice}</span>
             </span>

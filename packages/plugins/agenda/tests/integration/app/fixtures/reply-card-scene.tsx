@@ -8,6 +8,8 @@
  *   ?state=form      a form with two questions            ?state=burst   two replies in one message
  *   ?state=old       an old message: no question, no choices
  *   ?state=long      long choices, one pressed
+ *   ?state=wrote     words about an item with choices that answer nothing ("Wrote about")
+ *   ?state=twenty    a long title, a long choice and words of twenty lines
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import type { OwnerReply, OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
@@ -91,6 +93,25 @@ const PARTS: Record<string, readonly OwnerReplyPart[]> = {
       asked: [{ question: 'Which colour?', choices: [{ label: 'Grey', picked: true }, { label: 'Sand' }] }],
     }),
   ],
+  wrote: [
+    part({
+      kind: 're',
+      words: 'Only the front row, and not before noon.',
+      asked: [asked(undefined)],
+      nothingAnswered: true,
+    }),
+  ],
+  twenty: [
+    part({
+      choice: longOnes[0] as string,
+      items: [{ id: 'A5', title: 'Which bed of the whole garden shall I water first when the can is only half full' }],
+      words: Array.from(
+        { length: 20 },
+        (_, at) => `Line ${at + 1}: the front row first, then whatever is driest.`,
+      ).join('\n'),
+      asked: [asked(longOnes[0], longOnes)],
+    }),
+  ],
   old: [part({ choice: 'Ferns', words: 'but only the front row' })],
   long: [part({ choice: longOnes[1] as string, asked: [asked(longOnes[1], longOnes)] })],
 };
@@ -103,8 +124,11 @@ createRoot(document.getElementById('root') as HTMLElement).render(
   <main style={{ padding: 12 }}>
     <article className="fy-message fy-message-user" data-transcript-kind="user">
       <OwnerReplyCards reply={reply} text={text} titleOf={() => undefined} />
-      <div className="fy-receipt-line" data-side="own">
-        <span>9:12 PM</span>
+      {/* The chat's own foot (conversation's MessageFooter, markup for markup): a quiet time on a button, never a bare span. */}
+      <div className="fy-receipt-line" data-message-footer="" data-side="own">
+        <button aria-label="Sent 9:12 PM" className="fy-receipt" type="button">
+          <time aria-hidden="true">9:12 PM</time>
+        </button>
       </div>
     </article>
   </main>,
