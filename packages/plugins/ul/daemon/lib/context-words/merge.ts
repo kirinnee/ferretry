@@ -21,10 +21,11 @@ export function mergeWordLayers(layers: readonly WordLayer[]): readonly ContextW
       const aliases = (word.aliases ?? []).filter(alias => !taken.has(key(alias)));
       taken.add(key(word.term));
       for (const alias of aliases) taken.add(key(alias));
+      const space = word.space === undefined ? {} : { space: word.space };
       kept.push(
         aliases.length === 0
-          ? { term: word.term, meaning: word.meaning, from: word.from }
-          : { term: word.term, aliases, meaning: word.meaning, from: word.from },
+          ? { term: word.term, meaning: word.meaning, from: word.from, ...space }
+          : { term: word.term, aliases, meaning: word.meaning, from: word.from, ...space },
       );
     }
   }

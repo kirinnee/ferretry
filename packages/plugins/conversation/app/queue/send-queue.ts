@@ -437,6 +437,8 @@ export interface OutboxView {
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
+  /** An answer on an agenda item, not a message of the box: it is changed and taken back on the item, never here. */
+  readonly reply?: true;
 }
 
 /**

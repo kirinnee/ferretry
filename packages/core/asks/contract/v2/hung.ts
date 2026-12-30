@@ -68,9 +68,27 @@ export type HungAct = z.infer<typeof HungActSchema>;
 /** At most this many come with an item, the open ones first; `hungMore` says that there are more. */
 export const HUNG_ACTS_READ = 40;
 
+/** How the machine's own line under the person's words begins: written and taken off by this one sentence. */
+const NOTHING_PRESSED = 'Ferretry: these words pressed no button.';
+
 /** What the ferret is told under the person's words: they are no yes, and only its next word brings the button back. */
 export const nothingPressed = (waiting: number): string =>
-  `Ferretry: these words pressed no button. ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. After a day without a word from you it stands on the agenda by itself.`;
+  `${NOTHING_PRESSED} ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. After a day without a word from you it stands on the agenda by itself.`;
+
+/** Whether a WHOLE line is what `nothingPressed` writes for some number of waiting yeses: the same words begun and gone on otherwise are the person's. */
+export const isNothingPressedLine = (line: string): boolean => {
+  const found =
+    /^Ferretry: these words pressed no button\. (?:One yes still waits|([1-9][0-9]*) yeses still wait)/u.exec(line);
+  if (found === null) return false;
+  return line === nothingPressed(found[1] === undefined ? 1 : Number(found[1]));
+};
+
+/** The last line of a reply (of a burst: of each reply) when it is that line: it goes, and nothing else. The same words typed inside the owner's own are theirs. */
+const LAST_LINE = /\n([^\n]*)(?=$|\n\nThe owner [a-z ]+ [\^!@]A[1-9])/gu;
+
+/** A told text without that line (of a burst: without each): what the owner said, and what stands under it of the item. */
+export const withoutNothingPressed = (text: string): string =>
+  text.replace(LAST_LINE, (whole, line: string) => (isNothingPressedLine(line) ? '' : whole));
 
 export const WORDS_FIRST = 'You wrote something. Your ferret reads it first. Show the button to press it now.';
 export const PRESS_FIRST = 'A question still waits on this item: say yes or no to it first, or write what you want.';

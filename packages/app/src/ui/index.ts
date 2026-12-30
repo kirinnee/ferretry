@@ -117,7 +117,15 @@ export { HELD_DECIDE_WORDS, HeldDecideLine } from './held-decide-line.tsx';
 export { WaitsForYourOk } from './waits-for-your-ok.tsx';
 export { ReadToEnd } from './read-to-end.tsx';
 export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
-export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './one-code.tsx';
+export {
+  lateWords,
+  type OneCode,
+  SignInCode,
+  type SignInCodeProps,
+  takenWords,
+  useOneCode,
+} from './one-code.tsx';
+export { SENT_VALUE_LATE_MS, SentValue, type SentValueProps } from './sent-value.tsx';
 export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';

@@ -74,6 +74,8 @@ export interface SharedDraftSyncState {
   readonly text: string;
   /** The files and places the person sees, the same way. */
   readonly items: readonly DraftItem[];
+  /** The words as the daemon last confirmed them, without this device's unanswered edits; unset when they are not known. */
+  readonly serverText?: string;
   /** The items as the daemon last confirmed them. */
   readonly serverItems: readonly DraftItem[];
   /** Unset until the first snapshot: nothing is sent before this copy knows what it is editing. */
@@ -382,6 +384,7 @@ const fromSnapshot = (
   const position: DraftPosition = { generation: snapshot.generation, epoch: snapshot.epoch, rev: snapshot.rev };
   const fresh: SharedDraftSyncState = {
     text: snapshot.text,
+    serverText: snapshot.text,
     items: snapshot.items,
     serverItems: snapshot.items,
     position,
@@ -454,6 +457,24 @@ const fromSnapshot = (
   };
 };
 
+/** The daemon's words after one of its edits, for the copy; nothing when the edit does not fit what this copy knew. */
+const serverTextAfter = (state: SharedDraftSyncState, op: TextOp): { readonly serverText?: string } =>
+  state.serverText !== undefined && textOpBaseLength(op) === state.serverText.length
+    ? { serverText: applyTextOp(state.serverText, op) }
+    : {};
+
+/**
+ * Every text the daemon's draft can stand at when this device stops now, while edits of it are still unanswered: what the
+ * daemon last confirmed, that with the edit in flight, and that with the edit waiting behind it. Nothing when all is answered.
+ */
+export const textsOnTheWay = (state: SharedDraftSyncState): readonly string[] | undefined => {
+  const { serverText, inflight, buffer } = state;
+  if (serverText === undefined || state.resyncing || (inflight === undefined && buffer === undefined)) return undefined;
+  const fits = inflight !== undefined && textOpBaseLength(inflight.op) === serverText.length;
+  const texts = [serverText, ...(fits ? [applyTextOp(serverText, inflight.op)] : []), state.text];
+  return [...new Set(texts)].filter(text => text !== '');
+};
+
 /** Somebody else's edit, as sequenced: transformed past what this device has not had answered yet. */
 const fromRemote = (
   state: SharedDraftSyncState,
@@ -475,9 +496,11 @@ const fromRemote = (
     buffer = { ...buffer, op: bufferPrime };
   }
   const serverItems = applyItems(state.serverItems, frame.applied.add, frame.applied.remove);
+  const { serverText: _serverText, ...known } = state;
   return {
     state: {
-      ...state,
+      ...known,
+      ...serverTextAfter(state, frame.applied.text),
       text: applyTextOp(state.text, remote),
       serverItems,
       items: visibleItems(serverItems, inflight, buffer),
@@ -504,13 +527,14 @@ const answered = (
 ): SharedDraftStep => {
   const position = state.position;
   if (position === undefined) return { state, send: [] };
-  const { inflight: _inflight, buffer, ...rest } = state;
+  const { inflight: _inflight, buffer, serverText, ...rest } = state;
   const serverItems = applyItems(state.serverItems, frame.applied.add, frame.applied.remove);
   // Never backwards: a repeat is answered where its first copy left the draft, which may be behind
   // what this composer has already heard since.
   const later = frame.epoch > position.epoch || (frame.epoch === position.epoch && frame.rev > position.rev);
   const settled: SharedDraftSyncState = {
     ...rest,
+    ...(later ? serverTextAfter(state, frame.applied.text) : serverText === undefined ? {} : { serverText }),
     serverItems,
     items: visibleItems(serverItems, undefined, buffer),
     position: later ? { ...position, epoch: frame.epoch, rev: frame.rev } : position,

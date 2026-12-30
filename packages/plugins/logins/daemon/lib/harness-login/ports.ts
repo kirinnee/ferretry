@@ -55,8 +55,8 @@ export type CodexSubmitDecision =
  * Delivers one checked address to Codex's own listener on THIS machine, the way the browser would have.
  *
  * The adapter fixes the host to the loopback address; this port can name only a port, a path and a
- * query, so there is no shape of call that sends the address anywhere else. It never follows a redirect
- * and never returns what Codex answered:
+ * query, so there is no shape of call that sends the address anywhere else. It opens Codex's own last page when Codex
+ * names it (Codex ends only then), follows no other redirect, and never returns what Codex answered:
  *
  * - `delivered` — Codex answered. Whether the sign-in worked is told by how the child exits.
  * - `refused` — Codex answered that it was not waiting for this (a stale `state`) and is still waiting.
