@@ -88,7 +88,7 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
 const rigged = async (): Promise<BoardDbRig> => {
-  const rig = await boardDbRig();
+  const rig = await boardDbRig(undefined, { realTime: true });
   rigs.push(rig);
   return rig;
 };
