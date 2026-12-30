@@ -65,10 +65,25 @@ const sentTo = (words: string): string[] => {
   }
 };
 
+/** The printed line is all it takes to join (the number put in, and a reason); one answer of the owner then goes to both. */
+const joinedAndAnswered = async (line: string | undefined, theirs: string, words: string): Promise<void> => {
+  const join = /Then: fy (agenda merge .+? --why) "<reason>"/u.exec(line ?? '')?.[1] ?? '';
+  await ran('fx-heron', ...join.replace('<its number>', theirs).split(' '), 'one answer settles both');
+  const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${theirs}`)).text) as { etag: string };
+  const answered = await daemon.call(
+    'POST',
+    `/v1/agendas/${theirs}/answer`,
+    { etag, reply: { type: 'choice', choice: 'first', text: words } },
+    { 'x-fy-request-id': crypto.randomUUID() },
+  );
+  expect([answered.status, answered.status === 200 ? '' : answered.text]).toEqual([200, '']);
+  expect(sentTo(words)).toEqual(['fx-gale', 'fx-heron']);
+};
+const asks = (title: string, words: string, topic = title): string =>
+  `type: choice\nnewTopic: ${topic}\ntitle: ${title}\noverview:\n  - { label: Context, text: "The shop has none now." }\nnow: "> ${words}\\n\\nThe shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: First }\n  - { label: Second }\nrecommended: First\nwhy: It is cheap.\nafter: I order it.\n`;
+
 describe('an item that was made', () => {
-  it('is told of what the other ferrets of the project have open, under its own line, joins one with the line it was given, and hears the answer to it; one of another project and --new are told of nothing', async () => {
-    const asks = (title: string, words: string): string =>
-      `type: choice\nnewTopic: ${title}\ntitle: ${title}\noverview:\n  - { label: Context, text: "The shop has none now." }\nnow: "> ${words}\\n\\nThe shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: First }\n  - { label: Second }\nrecommended: First\nwhy: It is cheap.\nafter: I order it.\n`;
+  it('is told of what the other ferrets of the project have open, under its own line, joins one with the line it was given, and hears the answer to it; one of another project is told of nothing', async () => {
     const van = await file(
       'van.yaml',
       asks('Pay of the driver', 'What does a driver earn who brings fruit to customers?'),
@@ -93,21 +108,30 @@ describe('an item that was made', () => {
       asks('Bell at the door', 'Is there a bell?').replace('newTopic: Bell at the door', 'newTopic: Entrance'),
     );
     expect(await ran('fx-cedar', 'agenda', 'add', '--file', told)).not.toContain('Open with the owner');
-    expect(
-      await ran('fx-heron', 'agenda', 'add', '--file', told, '--new', '--reason', 'it is the back door'),
-    ).not.toContain('Open with the owner');
 
-    // The printed line is all it takes: the number put in, and a reason.
-    const line = /Then: fy (agenda merge .+? --why) "<reason>"/u.exec(said.at(-1) ?? '')?.[1] ?? '';
-    await ran('fx-heron', ...line.replace('<its number>', theirs).split(' '), 'one answer settles both');
-    const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${theirs}`)).text) as { etag: string };
-    const answered = await daemon.call(
-      'POST',
-      `/v1/agendas/${theirs}/answer`,
-      { etag, reply: { type: 'choice', choice: 'first', text: 'the one with the green van' } },
-      { 'x-fy-request-id': 'driver-1' },
+    await joinedAndAnswered(said.at(-1), theirs, 'the one with the green van');
+  });
+
+  it('stopped for one like it of another ferret, it goes on as the refusal says, reads that very one first and joins it', async () => {
+    const room = await file('room.yaml', asks('Rent of the cold room', 'What is the rent of the cold room?'));
+    const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', room));
+    const like = await file(
+      'like.yaml',
+      asks('Cold room rent', 'Find out what the cold room takes a month.', 'Storage'),
     );
-    expect([answered.status, answered.status === 200 ? '' : answered.text]).toEqual([200, '']);
-    expect(sentTo('the one with the green van')).toEqual(['fx-gale', 'fx-heron']);
+    const stopped = await daemon.fy('fx-heron', ['agenda', 'add', '--file', like]);
+    expect([stopped.code === 0, stopped.err + stopped.out]).toEqual([
+      false,
+      expect.stringContaining(`with --new --reason "the same as ${theirs}"`),
+    ]);
+    const said = (await ran('fx-heron', 'agenda', 'add', '--file', like, '--new', '--reason', `the same as ${theirs}`))
+      .trimEnd()
+      .split('\n');
+    expect(said[2]).toStartWith(`${theirs} «Rent of the cold room» (fx-gale)`);
+    await joinedAndAnswered(said.at(-1), theirs, 'ask for the winter price');
+    // The owner reads the other question there, never the words with which it got past the refusal.
+    const page = (await daemon.call('GET', `/v1/agendas/${theirs}`)).text;
+    expect(page).toContain('Find out what the cold room takes a month.');
+    expect(page).not.toContain('Why this is a new item');
   });
 });

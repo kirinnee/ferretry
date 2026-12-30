@@ -1308,7 +1308,8 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 
 A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
-(`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
+(`fy send`), never a command that would be refused. For an open one of a ferret that lives it also names the way to one answer for both: add it all the same with
+`--new --reason "the same as A12"`, and join the two with the line that is then printed. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
 with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of the other ferrets of its project; an item file
 and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one with no project, one the Warden started and one whose record cannot be read are
 left out, and a saved secret in another ferret's words is masked; so is one in the title of any item a topic lists (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, the newest five titles, and that an item may go on one that fits. Notices, approvals, inputs, tasks,
@@ -1334,8 +1335,8 @@ so the maker is asked, and nothing is refused: the answer to an `add` carries `b
 maker's project that wait for the owner, a question beside questions and one that only tells (`got-it`) beside those that only tell: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
 box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
 does. What stands in it is what the join takes, asked by the join's own checks: never one about money, deleting something or going public, a plan or one a right hangs on, nor one with no room
-for another tab, and an item the join would refuse gets no list. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project, after
-`--new`, or with nothing open beside it; and a list that cannot be made leaves the item as it is.
+for another tab, and an item the join would refuse gets no list. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project,
+or with nothing open beside it. After `--new` it is told too: for a ferret that was refused for the very item it could join, that is the only way on; and a list that cannot be made leaves the item as it is.
 
 ### Headers are one short line
 

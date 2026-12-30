@@ -26,6 +26,8 @@ import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } fro
 import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { howItStands, standing } from './other-questions.ts';
+import { mayStand } from './joining-items.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -109,14 +111,34 @@ export const topicRefusal = async (
     door,
   );
 
-/** The refusal that names open items (and agendas in the old words, which keep their own verbs). */
+const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ?`;
+
+/** The open ones of another living ferret that a new item of this `type` could stand with: of its kind, and none the join refuses. */
+const withJoins = async (
+  ctx: TopicsContext,
+  verdicts: readonly NearVerdict[],
+  type: string,
+): Promise<readonly NearVerdict[]> =>
+  await Promise.all(
+    verdicts.map(async verdict => {
+      const { item, own } = verdict;
+      if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
+      const id = numberOf(item.id);
+      const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
+      const joins = (kind?.tells === 1) === (type === 'got-it') && (await mayStand(ctx, id));
+      return { ...verdict, item: { ...item, joins } };
+    }),
+  );
+
+/** The refusal that names open items (and agendas in the old words, which keep their own verbs). `type` is that of a new item file. */
 export const itemRefusal = async (
   ctx: TopicsContext,
   verdicts: readonly NearVerdict[],
   door: 'item' | 'old' = 'old',
+  type?: string,
 ): Promise<string | undefined> =>
   nearRefusal(
-    await readable(ctx, verdicts),
+    type === undefined ? await readable(ctx, verdicts) : await withJoins(ctx, await readable(ctx, verdicts), type),
     item => `^${item.id}`,
     item => (item.page === true ? 'item' : 'agenda'),
     door,

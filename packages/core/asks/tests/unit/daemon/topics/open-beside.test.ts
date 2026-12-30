@@ -53,8 +53,8 @@ const nextWord = (): string => {
   words += 1;
   return `${String.fromCodePoint(97 + (words % 26))}${String.fromCodePoint(97 + Math.floor(words / 26))}rond`;
 };
-const add = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) => {
-  const made = await call({
+const post = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) =>
+  await call({
     method: 'POST',
     path: '/v1/agendas',
     headers: { ...who, 'x-fy-request-id': requestId } as never,
@@ -88,6 +88,9 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
       ...extra,
     }),
   });
+
+const add = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) => {
+  const made = await post(who, item, extra, requestId);
   expect([item.title, made.status, made.status === 200 ? '' : JSON.stringify(made.body)]).toEqual([
     item.title,
     200,
@@ -126,12 +129,16 @@ describe('the answer to a new item', () => {
     });
   });
 
-  test('says nothing after --new, to the owner, to a ferret in no project, or when nothing else is open', async () => {
+  test('says it after --new too, and nothing to the owner, to a ferret in no project, or when nothing else is open', async () => {
     await add(agentIn('amber-yard'), { title: 'Gate that squeaks' });
     expect((await add(agentIn('birch-yard'), { title: 'Water barrel' })).beside?.count).toBe(1);
-    expect((await add(agentIn('birch-yard'), { title: 'Compost heap' }, { newItem: { reason: 'x' } })).beside).toBe(
-      undefined,
-    );
+    // A ferret that was refused for the very item it could join has no other way on than --new.
+    expect(
+      (await add(agentIn('birch-yard'), { title: 'Gate squeaks' }, { newItem: { reason: 'the same' } })).beside,
+    ).toMatchObject({
+      count: 1,
+      items: [{ title: 'Gate that squeaks' }],
+    });
     expect((await add(human, { title: 'Garden chairs' })).beside).toBeUndefined();
     expect((await add(agentIn('fern-none'), { title: 'Paint for the bench' })).beside).toBeUndefined();
     expect((await add(agentIn('elm-attic'), { title: 'Boxes on the stairs' })).beside).toBeUndefined();
@@ -163,6 +170,29 @@ describe('the answer to a new item', () => {
     expect(
       (await add(agentIn('cedar-till'), { title: 'Till with a drawer', after: 'I buy it for 300 dollars.' })).beside,
     ).toBeUndefined();
+  });
+
+  test('a refusal names the way to join only where the join takes theirs: not the other kind, not money', async () => {
+    const stopped = async (yard: string, theirs: Omit<Item, 'title'>, mine: Omit<Item, 'title'>): Promise<string> => {
+      const made = await add(agentIn(`amber-${yard}`), { ...theirs, title: 'Paint for the back fence' });
+      const refused = await post(agentIn(`birch-${yard}`), { ...mine, title: 'Paint of the back fence' });
+      expect(refused.status).toBe(400);
+      const said = JSON.stringify(refused.body);
+      expect(said).toContain(`^${made.id} «Paint for the back fence»`);
+      return said.replaceAll(made.id, 'A0');
+    };
+    const way = 'the same as A0';
+    expect(await stopped('shed', {}, {})).toContain(way);
+    expect(await stopped('barn', { tells: true }, { tells: true })).toContain(way);
+    for (const [yard, theirs, mine] of [
+      ['loft', { tells: true }, {}],
+      ['nook', {}, { tells: true }],
+      ['vault', { after: 'I pay 90 dollars for it.' }, {}],
+    ] as const) {
+      const said = await stopped(yard, theirs, mine);
+      expect(said).not.toContain(way);
+      expect(said).toContain('you cannot rewrite it. Tell them');
+    }
   });
 
   test('leaves out what the owner answered', async () => {

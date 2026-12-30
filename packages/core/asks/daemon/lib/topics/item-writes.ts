@@ -139,11 +139,9 @@ export async function createItem(
     newTopic !== undefined && near
       ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
       : await make(false);
-  // Written with --new, its ferret has looked and said why. The item stands: a list that cannot be read is left out and refuses nothing.
-  const beside =
-    near && parsed.newItem === undefined
-      ? await openBeside(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined)
-      : undefined;
+  // After --new too: it is the only way on for a ferret that was refused for the very item it could join. The item stands: a list that cannot be
+  // read is left out and refuses nothing.
+  const beside = near ? await openBeside(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined) : undefined;
   return beside === undefined ? made : { ...made, beside };
 }
 
@@ -221,6 +219,7 @@ async function itemCreatedOf(
           ctx,
           nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
           'item',
+          item.type,
         ));
       if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
@@ -285,6 +284,7 @@ async function itemCreatedOf(
                 ctx,
                 nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
                 'item',
+                item.type,
               ),
           },
         }
