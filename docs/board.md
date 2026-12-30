@@ -2530,7 +2530,8 @@ Two tasks about one thing become one: `fy task merge F8 --into F2 --why "<reason
 
 - **The old task ends as a dropped one** ("joined into &F2: why") and stays whole under its number: its history, files, spec, design and comments. **Its number leads to the end of the way**, also when `&F2` was joined on into
   `&F5`: the page opens the task that goes on, with a line and a way to read the old one itself; `fy task show F8` does the same, `--itself` reads the old one. A note, a link, a clarification and a focus given to the
-  old number go to the task that goes on. Any other act is refused and names it.
+  old number go to the task that goes on. Any other act is refused and names it, a stage, a
+  plan, a triage and a design by their own routes too, and so is a new part or a new wait that names the old number.
 - **The other task shows one entry for each** (title, brief, the owner's words and where they were said, who joined it and why). These words are not a clarification of that task. Its open pull requests, commits and documents are there
   once; one that merged or closed before is only told, so it can never build or end the other task. A branch comes along where the other task has none; else the GitHub watch looks at it for the task that goes on. A pull request
   that merges later moves that one task.
@@ -2538,11 +2539,12 @@ Two tasks about one thing become one: `fy task merge F8 --into F2 --why "<reason
   task itself waited on and the files it claimed stay behind. Everything left behind is named in the answer, always.
 - **A yes is never carried over**: not to a plan, a design or a merge. An open question about the old plan is taken back, as with any drop. When the owner's word on the old task was not "go on by yourself", plans of the
   other task (and of its parts) come to the owner while the join stands.
-- **Nobody is stopped.** A ferret that works on the old task hears one line at its next turn and may note and link on the other one; its "done" ends nothing there.
-- **Who may:** the owner any; a lead its own tasks and those of ferrets below it, on one project, never a helper. A task the owner dropped or closed is the owner's. The task of a lead that ended for good may be joined by any lead
+- **Nobody is stopped.** A ferret that works on the old task hears one line at its next turn and may note, link and focus on the other one; its "done"
+  is a note there and ends nothing. One that runs again later hears the line then, once.
+- **Who may:** the owner any; a lead its own tasks and those of ferrets below it, on one project (Unfiled is none), never a helper. A task the owner dropped or closed is the owner's. The task of a lead that ended for good may be joined by any lead
   of the project, once no ferret above it lives; an end is read from the record, and one that cannot be read is no end.
 - **Undo** (`fy task merge --undo F8`, the button on the entry, "Bring back" on the old task) is there for 30 days. The old task stands where it stood, with its plan and its yes; a question that waited is asked again once. Only
-  what is still as the join left it goes back; what somebody changed since stays, and so does everything that came to the other task after the join. After `F8` into `F2` and `F2` into `F5` the second is undone first.
+  what is still as the join left it goes back; what somebody changed since stays, and so does everything that came to the other task after the join. After `F8` into `F2` and `F2` into `F5` the second is undone first. A join the owner made is the owner's to take back.
 - **One write or none** (`adapters/store/task-write-together.ts`): every task, its history and links, the record and the request row are one mutation, each row guarded on its version. A press of the owner's in the same moment waits
   for it and is judged on what stands then.
 - **The record** (`adapters/store/merge-records.ts`) is one row of `card_links` under a key that is no task's (`joined:F8`). It is no table of its own, because an older build refuses a file with a table it does not know. That build

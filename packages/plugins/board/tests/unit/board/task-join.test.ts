@@ -487,7 +487,8 @@ describe('one write', () => {
     expect(await w.undo('F8', LEAD, {}, 'press-2')).toEqual(parted);
     // Two presses, two lines.
     expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(2);
-    expect(w.told).toHaveLength(0);
+    // Whoever joined them hears nothing of it; that the task is its own again is said once.
+    expect(w.told.map(each => each.key)).toEqual([`apart.F8.${NOW}`]);
     const lost = joinWorld([task('F8'), task('F2')]);
     await lost.join('F8', 'F2', LEAD, 'press-1');
     Object.assign(lost.store, { replayed: async () => undefined });
