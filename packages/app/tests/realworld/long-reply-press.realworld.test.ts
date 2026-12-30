@@ -230,14 +230,16 @@ const judge = (label: string, title: string, log: Sample[], pressed: number, mus
   expect(first, `${label}: a row of the press shows up`).toBeGreaterThanOrEqual(0);
   for (const [at, rows] of withTitle.entries()) {
     expect(rows.length, `${label}: one row for the press at +${(mine[at]?.t ?? 0) - pressed}ms`).toBeLessThanOrEqual(1);
-    if (at >= first) expect(rows.length, `${label}: the row never goes missing`).toBe(1);
+    // A send the machine queues is not drawn in the chat (the owner's call, waiting-fold.ts): it lives on the Queue page until it lands. Once it has landed it stays.
+    if (rows.length === 0 && withTitle.slice(0, at).some(before => before[0]?.row === 'landed'))
+      throw new Error(`${label}: the landed row went missing at +${(mine[at]?.t ?? 0) - pressed}ms`);
   }
   for (const sample of mine)
     for (const row of sample.rows)
       expect(row.pointer, `${label}: the pointer line is never what the owner sees`).toBe(false);
-  for (const rows of withTitle.slice(first))
+  for (const rows of withTitle.slice(first).filter(each => each.length > 0))
     expect((rows[0] as Row).picked, `${label}: every sample is the card with its three picks`).toBe(3);
-  const last = (withTitle.at(-1) as Row[])[0] as Row;
+  const last = withTitle.filter(each => each.length > 0).at(-1)?.[0] as Row;
   expect(mustEnd(last), `${label}: ends ${JSON.stringify(last)}`).toBe(true);
   console.log(
     `ROW ${label}: first drawn +${(mine[first]?.t ?? 0) - pressed}ms after the press; ends ${JSON.stringify(last)}`,
@@ -303,8 +305,24 @@ describe('a long form answered in the page, from the press to read: a ferret at 
     console.log(`STAND-IN FOLDER: ${JSON.stringify(await readdir(await standInDir()))}`);
     console.log(`QUEUED FILES while at work: ${JSON.stringify(await queuedFiles())}`);
     console.log(`TYPED while at work: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 110)))}`);
-    await pictures('long-press-queued');
+    // The Queue page is where a queued reply lives: its look is noted, not judged.
+    await page
+      .getByRole('tab', { name: /queue/iu })
+      .first()
+      .click({ timeout: 4_000 })
+      .catch(() => console.log('NO QUEUE TAB'));
+    await sleep(1_500);
+    console.log(`QUEUE PAGE TEXT: ${(await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 700)}`);
+    if (shots !== '')
+      await page.screenshot({ path: `${shots}/long-press-queue-page-390.png`, timeout: 8_000 }).catch(() => undefined);
+    await page
+      .getByRole('tab', { name: 'Chat', exact: true })
+      .first()
+      .click({ timeout: 4_000 })
+      .catch(() => undefined);
     await setBusy(false);
+    // The stand-in sends no Stop signal: the ferret's own reply in the transcript ends its turn.
+    world.talk?.transcript.append(['The beds are watered.']);
     await sleep(6_000);
     for (const path of ['sends', '']) {
       const look = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}${path === '' ? '' : `/${path}`}`);
