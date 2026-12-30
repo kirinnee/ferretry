@@ -370,7 +370,7 @@ describe('the topic’s word, through real Asks', () => {
     expect((await agendas()).some(each => each.key === 'board.spec:F3:v1')).toBe(false);
   });
 
-  test('a join ends the question about the joined topic’s word, the owner is asked about the topic it stands on, and after the Undo the joined topic is asked again', async () => {
+  test('a join ends the question about the joined topic’s word; after the Undo it is not asked a second time under the key it ended under, and the topic stays on "ask me every time"', async () => {
     const { made, world, wiring } = await rigged([
       { id: id(97), askedBy: 'agent' },
       { id: id(971), askedBy: 'agent' },
@@ -409,12 +409,13 @@ describe('the topic’s word, through real Asks', () => {
     );
     await wiring.service.write(id(972), { markdown: spec() }, OWNER);
     await wiring.service.approve(id(972), { version: 1 }, OWNER);
-    // An ended question is no asking: the topic is asked again, and the question stands open.
+    // An ended question is no asking, but Asks takes a raise key once: nothing new is asked, no yes is made up, and the topic keeps its safe word.
     const open = await rig.store().rows<{ id: number }>({
       sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
       params: [`board.autonomy:${made.id}`],
     });
-    expect(open).toHaveLength(1);
+    expect(open).toHaveLength(0);
+    expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
