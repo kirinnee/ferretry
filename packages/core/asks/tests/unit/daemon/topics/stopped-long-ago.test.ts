@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import type { AskId } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { human, routeDispatcher } from '../routes/support.ts';
 
 const HOUR = 3_600_000;
 const START = Date.parse('2026-12-29T09:00:00.000Z');
@@ -241,6 +243,80 @@ describe('an open question of a ferret that stopped, whoever leads the topic', (
     expect(await refusal(topics.closeTopic('nora', mine, 'x'))).toContain('ask Name-hera, who is above it');
     expect(await stateOf(question)).toBe('open');
   });
+});
+
+describe('an item the owner answered and its ferret wrote the result of', () => {
+  /** `ack`: its ferret wants the result pressed. */
+  const finished = async (by: string, on: AskId, ack = false): Promise<AskId> => {
+    const id = await itemOf(by, on);
+    const { etag } = (await topics.readAgenda(id, { existing: false })) as { readonly etag: string };
+    const body = JSON.stringify({ etag, reply: { type: 'choice', choice: 'beans' } });
+    const path = `/v1/agendas/${id}/answer`;
+    const call = routeDispatcher(topicRoutes(topics, undefined, false));
+    const sent = await call({ method: 'POST', path, headers: human as never, body });
+    expect(sent.status).toBe(200);
+    expect(await stateOf(id)).toBe('answered');
+    await topics.finishAgenda(id, 'The beans are bought.', meta(by), ack);
+    // It sleeps: an open row for ever, which asks nothing of anybody.
+    const waiting = ack ? 'owner' : 'ferret';
+    expect(await rig.store().ask(Number(id.slice(1)))).toMatchObject({ state: 'open', waiting });
+    return id;
+  };
+
+  test.each([
+    ['ended', () => ({ ended: true, project: 'garden' })],
+    ['stopped for 73 hours', () => stopped(73)],
+  ])('keeps no topic open: its ferret %s; an unanswered one beside it does, by its own number', async (_how, stands) => {
+    const left = await topicOf('zeus');
+    await finished('zeus', left);
+    facts.zeus = stands();
+    expect(await topics.closeTopic('nora', left, 'all of it is done')).toEqual({ closed: true });
+
+    facts.zeus = living();
+    const other = await topicOf('zeus');
+    await finished('zeus', other);
+    const question = await itemOf('zeus', other);
+    facts.zeus = stands();
+    expect(await refusal(topics.closeTopic('nora', other, 'x'))).toContain(`(^${question}): the owner answers it first`);
+
+    facts.zeus = living();
+    const third = await topicOf('zeus');
+    const pressed = await finished('zeus', third, true);
+    facts.zeus = stands();
+    expect(await refusal(topics.closeTopic('nora', third, 'x'))).toContain(`(^${pressed}): the owner answers it first`);
+  });
+
+  test('keeps no topic open for a lead whose topic holds one of a living ferret either', async () => {
+    const mine = await topicOf('nora');
+    facts.zeus = living();
+    const done = await finished('zeus', await topicOf('zeus'));
+    await rig.store().commit({
+      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [
+        {
+          sql: 'UPDATE ask_objects SET topic_id = ? WHERE ask_id = ?',
+          params: [Number(mine.slice(1)), Number(done.slice(1))],
+        },
+      ],
+      changes: [],
+    });
+    expect(await topics.closeTopic('nora', mine, 'all of it is done')).toEqual({ closed: true });
+  });
+});
+
+test('an item the owner asked something back on keeps its topic, and the refusal sends nobody to answer it', async () => {
+  const left = await topicOf('zeus');
+  const question = await itemOf('zeus', left);
+  await rig.store().commit({
+    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+    statements: [{ sql: "UPDATE asks SET waiting = 'ferret' WHERE id = ?", params: [Number(question.slice(1))] }],
+    changes: [],
+  });
+  facts.zeus = stopped(73);
+  const said = await refusal(topics.closeTopic('nora', left, 'x'));
+  expect(said).toContain(`holds ^${question}, where the owner asked something back and Name-zeus, who is stopped, has not`);
+  expect(said).toContain(`fy topic merge T${left.slice(1)} --into`);
+  expect(said).not.toContain('answers it first');
 });
 
 test('a question that an Undo opened again after its ferret had ended for good keeps its topic open too', async () => {
