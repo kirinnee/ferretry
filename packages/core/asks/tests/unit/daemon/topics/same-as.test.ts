@@ -411,6 +411,32 @@ describe('where the join refuses, nothing is made', () => {
     await refused(async () => await same('odo', theirs), '3 questions of other ferrets stand');
   });
 
+  test('a form or a to-do stands only with one that asks for the same; what it found may lie on a form', async () => {
+    const none = { options: undefined, recommended: undefined, why: undefined };
+    const form = (...labels: string[]) =>
+      ({ ...none, type: 'form', fields: labels.map((label, at) => ({ id: `f${String(at)}`, type: 'text', label })) }) as Shape;
+    const todo = (...steps: string[]) =>
+      ({ ...none, type: 'todo', steps: steps.map((text, at) => ({ id: `s${String(at)}`, text })) }) as Shape;
+    for (const [mine, theirs, words] of [
+      [form('Opening hours'), {}, 'yours asks the owner to fill in «Opening hours»'],
+      [form('Opening hours', 'Town'), form('Town'), 'yours asks the owner to fill in «Opening hours»'],
+      [{}, form('Town'), 'is a form to fill in and yours asks something else'],
+      [todo('Enter the key', 'Press Save'), {}, 'yours asks the owner to do «Enter the key», «Press Save»'],
+      [todo('Press Save'), form('Town'), 'yours asks the owner to do «Press Save»'],
+      [{}, todo('Press Save'), 'is a list of steps to do'],
+    ] as const) {
+      const into = await item('theo', theirs);
+      const said = await refused(async () => await same('mara', into, file({ topic: await topicOf('mara') }, mine)), words);
+      expect(said).toContain('--new --reason');
+    }
+    const asked = await item('theo', form('Town', 'opening  hours'));
+    expect((await same('mara', asked, file({ topic: await topicOf('mara') }, form('Opening hours')))).joined).toMatchObject({
+      into: asked,
+    });
+    const told = await same('ivo', asked, file({ topic: await topicOf('ivo') }, TELLS));
+    expect(told.joined).toMatchObject({ into: asked });
+  });
+
   test('one a yes hangs on: a plan it shows, or the plan of a task it names', async () => {
     const theirs = await item('theo');
     const shows = file({ topic: await topicOf('mara') }, {
