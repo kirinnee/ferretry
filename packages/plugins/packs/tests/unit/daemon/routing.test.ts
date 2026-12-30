@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { MAX_ROUTING_PROMPT_CHARS, RoutingPromptSchema } from '../../../contract/index.ts';
+import { modelVocabulary, namedModels, promptBans } from '../../../contract/mentions.ts';
 import type { Instant } from '@ferretry/std';
 import { SHIPPED_MODEL_CATALOGS } from '@ferretry/plugin-logins/contract/testing';
 import should from 'should';
@@ -65,7 +66,7 @@ describe('fleetModels', () => {
 });
 
 describe('defaultPrompt', () => {
-  it('should name the balanced tier first for everyday work (the one --auto takes first), then the strongest at its highest effort for planning with another family second, and fast for chores', () => {
+  it('should name the balanced tier first for everyday work (the one --auto takes first), then the strongest at high for planning and review with another family second, and fast for chores', () => {
     // Act
     const prompt = defaultPrompt(fleetModels(ALL, []), 'fy');
 
@@ -74,12 +75,34 @@ describe('defaultPrompt', () => {
       [
         "Pick each sub-task's model by the kind of work:",
         '- Everyday coding: sonnet, then gpt-mid.',
-        '- Planning, review and the hardest or most critical code: opus at max; for a second opinion from another family, gpt-5 at xhigh.',
+        '- Planning, review and the hardest or most critical code: opus at high, more when the owner asks for it; for a second opinion from another family, gpt-5 at xhigh.',
         '- Mechanical chores and bulk edits: haiku at low.',
         'Prefer a login with quota left. When a model is refused, take the next one named here.',
       ].join('\n'),
     );
     should(RoutingPromptSchema.safeParse(prompt).success).be.true();
+  });
+
+  it('should give each model it names the effort a start command carries, and rule none of them out', () => {
+    // Arrange
+    const models = fleetModels(ALL, []);
+    const prompt = defaultPrompt(models, 'fy');
+
+    // Act: read as `fy recommend` and `fy new --auto` read it, whose start command a ferret copies.
+    const named = namedModels(prompt, modelVocabulary(models));
+    const bans = promptBans(prompt, modelVocabulary(models));
+
+    // Assert
+    should(
+      named.map(entry => `${entry.model.id} ${entry.effort ?? '-'} ${String(entry.forbidden ?? false)}`),
+    ).deepEqual(['sonnet - false', 'gpt-mid - false', 'opus high false', 'gpt-5 xhigh false', 'haiku low false']);
+    should([bans.models, bans.families, bans.unknown, bans.askFirst, bans.askFirstFamilies]).deepEqual([
+      [],
+      [],
+      [],
+      [],
+      [],
+    ]);
   });
 
   it('should prefer a model a runtime here runs over a better-placed one nothing here runs', () => {
@@ -92,7 +115,7 @@ describe('defaultPrompt', () => {
     const prompt = defaultPrompt(fleetModels(ALL, here), 'fy');
 
     // Assert
-    should(prompt).containEql('critical code: gpt-5 at xhigh; for a second opinion from another family, opus at max.');
+    should(prompt).containEql('critical code: gpt-5 at xhigh; for a second opinion from another family, opus at high.');
   });
 
   it('should keep another family as the everyday fallback when a second Sonnet version is listed', () => {
