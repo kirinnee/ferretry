@@ -113,6 +113,11 @@ export interface LedgerSendRecord {
    * daemon's current word. Never on the wire: {@link markLedgerUnread} sets it on open rows only.
    */
   readonly unread?: LedgerUnread;
+  /**
+   * An answer on an item of which NOTHING was typed: the machine never gives one up, it sends it again under its next id. `stopped`: not before
+   * the ferret runs again. Never on the wire: `joinQueue` sets it.
+   */
+  readonly answerWaits?: 'stopped' | 'again';
   /** Where this device's outbox has this message, while it has not reached the machine's queue (`send-queue.ts`). */
   readonly outbox?: OutboxView;
   /** Where the durable queue has this message (`send-queue.ts`); absent for a message the queue never held. */

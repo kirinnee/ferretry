@@ -403,6 +403,13 @@ export const planHomeless: Plan = {
           AND EXISTS (SELECT 1 FROM asks i WHERE i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND f.raise_key IN (${shown('i.id')})) LIMIT 100`,
   params: [],
 };
+/** The open items that ask something themselves and show, in a tab, a plan that waits on them (`topics/one-press.ts`). */
+export const ASK_BESIDE: Plan = {
+  sql: `SELECT DISTINCT i.id FROM raise_keys f JOIN raise_keys o ON o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT)
+        JOIN asks i ON i.id = o.ask_id JOIN ask_objects b ON b.ask_id = i.id
+        WHERE f.raiser = '${OFFERED}' AND i.state = 'open' AND b.action = 'choice' AND instr(b.body_json, '"fromWork":"spec"') > 0 ORDER BY i.id DESC LIMIT 50`,
+  params: [],
+};
 /** The offers whose question is over: an older program answered it. */
 export const planSpentOffers: Plan = {
   sql: `SELECT f.ask_id AS id FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state <> 'open' LIMIT 100`,

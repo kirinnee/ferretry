@@ -138,8 +138,19 @@ const stuckBadge = (record: LedgerSendRecord): SendBadge => ({
   detail: `not typed since ${readAt(record.acceptedAt)}: the agent’s input box could not be read, so nothing was typed. Ferretry keeps trying; the agent’s terminal shows what is in the way`,
 });
 
+/** An answer on an item of which nothing was typed: never "failed", for it is sent again by itself. */
+const waitingAnswerBadge = (waits: NonNullable<LedgerSendRecord['answerWaits']>): SendBadge => ({
+  label: waits === 'stopped' ? 'waits, the ferret is stopped' : 'not delivered yet',
+  tone: WAITING_TONE,
+  detail:
+    waits === 'stopped'
+      ? 'the ferret is stopped, so your answer waits; it goes in by itself when the ferret runs again'
+      : 'nothing was typed yet; Ferretry sends your answer again by itself',
+});
+
 export const sendBadge = (record: LedgerSendRecord): SendBadge => {
   if (isStuckSend(record)) return stuckBadge(record);
+  if (record.answerWaits !== undefined) return waitingAnswerBadge(record.answerWaits);
   const queued = queueBadge(record);
   if (queued !== undefined) return queued;
   if (record.fate === 'delivered')
