@@ -31,7 +31,7 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
-import { AGENDA_NOTES, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
+import { AGENDA_NOTES, guestFrame, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
@@ -579,6 +579,32 @@ describe('BG-051 a direct send that today goes as a turn file writes the file an
     await host.stop();
   });
 
+  test.each(['claude', 'codex'] as const)(
+    'a guest’s message to %s is never typed: idle or busy it stands in the file with its frame, and one sentence says whose it is',
+    async harness => {
+      const message = guestFrame('Anna’s phone', '@/etc/hosts');
+      const idle = await conversation(f => f.add({ id: F1, state: 'idle', mode: 'interactive', harness }));
+      await idle.api().send(F1, { kind: 'owner' }, { message, sendId: 's-guest' });
+      expect(idle.ferrets.documents).toEqual([{ turn: 2, document: `${message}\n` }]);
+      expect(idle.ferrets.typed).toEqual([turnInstruction(idle.ferrets.turnFileOf(2), message)]);
+      expect(idle.ferrets.typed[0]).toStartWith('A guest wrote to you, not the owner.');
+      expect(await idle.row('s-guest')).toMatchObject({ path: 'turn-file', message });
+      await idle.host.stop();
+
+      const busy = await conversation(f => {
+        f.add({ id: F1, state: 'working', mode: 'interactive', harness });
+        f.busy = true;
+      });
+      await busy.api().send(F1, { kind: 'owner' }, { message, sendId: 's-guest' });
+      expect(busy.ferrets.typed).toEqual([]);
+      expect(busy.ferrets.files).toEqual([{ sendId: 's-guest', payload: message }]);
+      expect(busy.ferrets.queued.map(entry => entry.text)).toEqual([
+        queuedPayloadInstruction(busy.ferrets.fileOf('s-guest'), message),
+      ]);
+      await busy.host.stop();
+    },
+  );
+
   test('BG-051 a send the owner’s words count once: the row accounts for its own turn document', async () => {
     const { host, api } = await conversation();
     const message = long(600);
@@ -710,6 +736,29 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
     expect(ferrets.queued.map(entry => entry.text)).toEqual([queuedPayloadInstruction(ferrets.fileOf('send-q-3'))]);
     await host.stop();
   });
+
+  test.each(['failing', 'absent'] as const)(
+    'a guest’s message with a file that is %s is not typed: it waits, its sender is told why, and it goes by file later',
+    async writer => {
+      const { host, ferrets, api, advance } = await conversation(f => {
+        f.busy = true;
+        if (writer === 'absent') f.writer = 'absent';
+        else f.queueFile = 'failing';
+      });
+      const message = guestFrame('Anna’s phone', 'hello');
+      const sent = await api().send(F1, { kind: 'owner' }, { message, sendId: 's-guest-waits' });
+      expect(sent).toMatchObject({ ok: true, value: { disposition: 'queued', waitReason: 'busy' } });
+      expect(ferrets.queued).toEqual([]);
+      if (writer === 'absent') ferrets.writer = 'offered';
+      else ferrets.queueFile = 'offered';
+      await advance(65_000, 5_000);
+      expect(ferrets.typed).toEqual([]);
+      expect(ferrets.queued.map(entry => entry.text)).toEqual([
+        queuedPayloadInstruction(ferrets.fileOf('s-guest-waits'), message),
+      ]);
+      await host.stop();
+    },
+  );
 
   test('BG-053 a Ferrets with no queued-file writer leaves the file to its own queue, ledgered inline as before', async () => {
     const { host, ferrets, api, row } = await conversation(f => {

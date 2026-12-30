@@ -708,7 +708,7 @@ export class SessionSendService {
     const turn = nextTurnNumber(target, await this.ports.ledger.list(target.id));
     const turnFile = await this.ports.turns.writeTurn(target.id, turn, `${payload}\n`);
     const direct = isDirectSend(target, payload, this.settings);
-    const text = direct ? payload : turnInstruction(turnFile);
+    const text = direct ? payload : turnInstruction(turnFile, payload);
     const path: SendPath = direct ? 'direct' : 'turn-file';
     const accepted = await this.transported(target, request, sender, release, {
       path,
@@ -809,7 +809,7 @@ export class SessionSendService {
     const payloadFile = fileBacked
       ? await this.ports.turns.writeQueuedPayload(target.id, request.sendId, payload)
       : undefined;
-    const text = payloadFile === undefined ? payload : queuedPayloadInstruction(payloadFile);
+    const text = payloadFile === undefined ? payload : queuedPayloadInstruction(payloadFile, payload);
     const path: SendPath = fileBacked ? 'native-file' : 'native-inline';
     const accepted = await this.transported(target, request, sender, release, {
       path,
@@ -1451,7 +1451,7 @@ export class SessionSendService {
   private async fileForRetry(id: SessionId, sendId: string, text: string): Promise<string | undefined> {
     const file = await this.ports.turns.writeQueuedPayload(id, sendId, text).catch(() => undefined);
     if (file === undefined) return undefined;
-    const pointer = queuedPayloadInstruction(file);
+    const pointer = queuedPayloadInstruction(file, text);
     const revised = await this.ports.ledger
       .revise(id, sendId, { path: 'native-file', matchText: pointer, payloadFile: file })
       .catch(() => undefined);
