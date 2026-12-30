@@ -422,10 +422,18 @@ const changeStatement = (task: TaskId, change: DesignChange, at: string): Statem
     ...(change.words === undefined ? [] : ['$.words', change.words]),
     ...(change.to === 'approved' ? ['$.since', at] : []),
   ];
-  const body = said.length === 0 ? '' : `, body = json_set(body${', ?'.repeat(said.length)})`;
+  const { judged } = change;
+  const because = judged === undefined ? '' : `, '$.reasons', json(?)`;
+  const body =
+    said.length === 0 && judged === undefined ? '' : `, body = json_set(body${', ?'.repeat(said.length)}${because})`;
+  const whose = judged === undefined ? '' : ', approver = ?';
   return {
-    sql: `UPDATE designs SET state = ?, at = ?${body} WHERE task = ? AND version = ? AND state = ?`,
-    params: [change.to, at, ...said, task, change.version, change.from],
+    sql: `UPDATE designs SET state = ?, at = ?${body}${whose} WHERE task = ? AND version = ? AND state = ?`,
+    params: [
+      ...[change.to, at, ...said],
+      ...(judged === undefined ? [] : [JSON.stringify(judged.reasons), judged.approver]),
+      ...[task, change.version, change.from],
+    ],
     expectChanges: 1,
   };
 };

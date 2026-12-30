@@ -691,8 +691,9 @@ describe('how the Board answers (taskEndOf)', () => {
     expect(await ask(withSpec(1, false, []))).toBeUndefined();
     // the plan that stands has its yes
     expect(await ask(withSpec(2, true, [written, approvedByOwner]))).toBeUndefined();
-    // a yes from the lead or from the rule that needs none is not the owner's
-    expect(await ask(withSpec(2, false, [{ ...approvedByOwner, via: 'lead' }]))).toBeUndefined();
+    // its lead's yes counts like the owner's, the rule that needs none is nobody's
+    expect(await ask(withSpec(2, false, [{ ...approvedByOwner, via: 'lead' }]))).toBe('rests');
+    expect(await ask(withSpec(2, false, [{ ...approvedByOwner, via: 'none' }]))).toBeUndefined();
     expect(await ask({ work: { stage: 'spec' }, dropped: null, history: [] })).toBeUndefined();
   });
 
