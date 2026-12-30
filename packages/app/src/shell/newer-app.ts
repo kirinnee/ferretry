@@ -34,8 +34,11 @@ const PAGE_DEADLINE_MS = 10_000;
 const PAGE_MOST_BYTES = 1024 * 1024;
 /** Installing a release downloads it, so the worker gets longer. Its work goes on behind a look that gave up. */
 const WORKER_DEADLINE_MS = 60_000;
-/** How long a person who pressed Reload waits for the new app before the page is loaded all the same. */
-export const NEWEST_WAIT_MS = 10_000;
+/**
+ * How long a person who pressed Reload waits for the new app before the page is loaded all the same. Fetching one takes 1 s on a fast line, 6 s at
+ * 8 Mbit/s and 14 s at 1.6 Mbit/s; the worker's answer ends the wait at once.
+ */
+export const NEWEST_WAIT_MS = 25_000;
 /** A site whose page keeps changing may not keep this tab reloading; the button still works. */
 export const MOST_OWN_RELOADS = 3;
 

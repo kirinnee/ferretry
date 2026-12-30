@@ -219,8 +219,9 @@ describe('the press on Reload for the new app', () => {
     const { did, done } = pressed(async told => ({ answersUs: true, ask: message => void told.push(message.type) }), 5);
     await done;
     expect(did).toEqual(['fy-release-check', 'loaded']);
-    // A person stands before the button.
-    expect(NEWEST_WAIT_MS).toBeLessThanOrEqual(15_000);
+    // Long enough for a slow phone line (14 s measured at 1.6 Mbit/s), and a person stands before the button.
+    expect(NEWEST_WAIT_MS).toBeGreaterThanOrEqual(20_000);
+    expect(NEWEST_WAIT_MS).toBeLessThanOrEqual(30_000);
   });
 });
 
