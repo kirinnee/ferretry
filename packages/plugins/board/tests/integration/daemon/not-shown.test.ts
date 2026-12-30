@@ -82,8 +82,9 @@ const world = async (owner = LEAD) => {
     await base.jobs.get('board-sweep')?.run(new AbortController().signal);
     await base.host.settle();
   };
+  /** What the Board says goes to the lead of a helper: here `f0`. */
   const words = async () =>
-    (await talk.sends(ferretId(LEAD))).sends.map(each => each.message).filter(each => each.includes('cannot see it'));
+    (await talk.sends(ferretId('f0'))).sends.map(each => each.message).filter(each => each.includes('cannot see it'));
   const stage = async (to: string, who = 'owner') => {
     const moved = await base.host.request('POST', `/v1/board/tasks/${id}/stage`, {
       body: { stage: to, reason: 'the rain does it' },
@@ -163,8 +164,8 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('a task no ferret leads: its question needs no item', async () => {
-    const w = await world('owner');
+  test('a task a person holds: its question needs no item', async () => {
+    const w = await world('device:phone');
     expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
     await w.host.stop();
   });

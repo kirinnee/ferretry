@@ -77,6 +77,7 @@ import { readProjectHistory } from './adapters/store/project-history.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
+  ancestorsOf,
   BoardService,
   effectiveAssignee,
   HeldReady,

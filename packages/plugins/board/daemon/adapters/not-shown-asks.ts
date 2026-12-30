@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, type Task } from '../../contract/index.ts';
+import type { Task } from '../../contract/index.ts';
 import { parseDesignEntry } from '../lib/work/design-rules.ts';
 import type { NotShownPorts, YesQuestion } from '../lib/work/not-shown.ts';
 import { parseSpecEntry } from '../lib/work/spec-service.ts';
@@ -47,7 +47,6 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
     const key = boardKeyOf(`${NOTICES}${question.id}`);
     const name = wholeName(task.title, NAME_ROOM) ?? 'a task';
-    const ref = formatTaskRef(task);
     const why = runs ? 'its ferret has not shown it to you' : 'its ferret does not run';
     await this.asks.raiseAgenda(
       {
@@ -55,12 +54,12 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
           title: `A ${question.of} waits: ${clipAtWord(task.title, TITLE_TASK)}`,
           ...(task.work.topic === undefined ? {} : { topic: AskIdSchema.parse(task.work.topic.id) }),
           premise: `The ${question.of} of ${name} waits for your yes, and ${why}.`,
-          context: `Open ${ref}: the whole ${question.of} and Approve stand on its page.`,
-          whereWeAre: `Nothing happens with ${ref} until you decide.`,
+          context: `Open the task: the whole ${question.of} and Approve stand on its page.`,
+          whereWeAre: 'Nothing happens with this task until you decide.',
           rounds: [
             {
               action: { type: 'got-it' },
-              after: `Got it closes only this line. The ${question.of} goes on waiting on the page of ${ref}.`,
+              after: `Got it closes only this line. The ${question.of} goes on waiting on the task's page.`,
             },
           ],
           links: { tasks: [task.id], artifacts: [] },

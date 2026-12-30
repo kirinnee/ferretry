@@ -194,11 +194,17 @@ describe('the questions a dropped task leaves', () => {
       A3: 'board.spec:F31:v1',
       A9: 'board.design:F3:v1',
     });
-    await service(undefined).over(dropped());
+    await service(dropped()).over(dropped());
     expect(closed).toEqual([
       { id: 'A1', at: 4 },
       { id: 'A2', at: 4 },
     ]);
+  });
+
+  test('a task that went back to its plan in the moment before the close keeps its question', async () => {
+    const { service, closed } = played({ A1: 'board.spec:F3:v1' });
+    await service(boardTask({ id: 'F3' as TaskId })).over(dropped());
+    expect(closed).toEqual([]);
   });
 
   test('a task that stands, or is not there, keeps its question', async () => {
