@@ -348,6 +348,9 @@ describe('Claude Code: the permission card says only what was read', () => {
       calls,
     );
     const view = await open(<PermissionCard client={client} ferret="f1" agentName="Sam" request={REQUEST} />);
+    // The Allow comes once the request stood in sight, and counts a moment after that.
+    await interact(() => clock?.advance(1_200));
+    await settle();
     await interact(() => button(view.container, '[data-permission-option="1"]').click());
     await settle();
     expect(view.container.textContent).toContain('is still on the ferret’s screen');

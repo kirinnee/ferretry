@@ -9,6 +9,8 @@ import { ShownWhole, useWholeSeen } from '../../../shell.ts';
 export function SeenCopy({
   version,
   written,
+  known = false,
+  onSeen,
   onCopy,
   onWhole,
   children,
@@ -20,6 +22,10 @@ export function SeenCopy({
   readonly onCopy: (stands: boolean, look?: () => void) => void;
   /** The copy stands on the page whole, whether or not it was seen. */
   readonly onWhole: (whole: boolean) => void;
+  /** This very text (this version) was seen before, on this page: leaving it and coming back asks nothing again; only the way to it goes with the page. */
+  readonly known?: boolean;
+  /** The text was seen, whole. */
+  readonly onSeen?: () => void;
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -28,11 +34,19 @@ export function SeenCopy({
   const { start, end, seen, look } = useWholeSeen({ box, answers, version, wanted: true, place: 'text' });
   const told = useRef(onCopy);
   told.current = onCopy;
-  const stands = whole && seen;
+  const stands = known || (whole && seen);
+  const noted = useRef(onSeen);
+  noted.current = onSeen;
+  useEffect(() => {
+    if (whole && seen) noted.current?.();
+  }, [whole, seen]);
   useEffect(() => {
     told.current(stands, stands ? undefined : look);
   }, [stands, look]);
-  useEffect(() => () => told.current(false), []);
+  // Leaving the page takes back only the way to the text: what was seen stays seen for this version.
+  const last = useRef(stands);
+  last.current = stands;
+  useEffect(() => () => told.current(last.current), []);
   return (
     <div data-plan-copy="" ref={box}>
       <span aria-hidden="true" className="block h-px" data-plan-copy-first="" ref={start} />

@@ -467,6 +467,12 @@ export function ItemParts({
   /** The pages of a plan's own copy that stood here whole, by item and tab: the next item's plan has pages of the same names. */
   const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
   const pageKey = (id: string): string => `${read.id}:${id}`;
+  /** The pages of a plan's own copy that were seen (first line and end), by version and words: leaving the page and coming back asks nothing again. */
+  const [seenCopies, setSeenCopies] = useState<ReadonlySet<string>>(new Set());
+  const copyVersion = (copy: { readonly id: string; readonly body: string }): string =>
+    plan === undefined
+      ? copy.id
+      : `${plan.plan.task}:${plan.plan.kind}:${String(plan.plan.version)}:${copy.id}:${copy.body}`;
   const boardHere = useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT);
   const [had, setHad] = useState<{ readonly task: string; readonly documents: readonly TaskDocumentNamed[] }>();
   const onDocuments = useCallback(
@@ -710,12 +716,16 @@ export function ItemParts({
           <>
             <SeenCopy
               key={pageKey(tab.id)}
+              known={seenCopies.has(copyVersion(tab))}
+              onSeen={() =>
+                setSeenCopies(held => (held.has(copyVersion(tab)) ? held : new Set([...held, copyVersion(tab)])))
+              }
               onCopy={plan.onCopy}
               onWhole={whole => {
                 if (whole)
                   setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
               }}
-              version={`${plan.plan.task}:${plan.plan.kind}:${String(plan.plan.version)}:${tab.id}:${tab.body}`}
+              version={copyVersion(tab)}
               written={tab.body}
             >
               <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />

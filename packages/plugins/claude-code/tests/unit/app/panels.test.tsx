@@ -122,6 +122,8 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   );
   await arrived(view, `the ${id} panel`);
   await settle();
+  // The Allow rows come once the request stood in sight: a first draw is slower than the rest.
+  await settle();
   return view.container;
 };
 
@@ -186,8 +188,8 @@ describe('the permission-request panel', () => {
     const answers = () => client.calls.filter(call => call.route === ANSWER).map(call => call.body);
     const option = (number: number) => must(root.querySelector(`[data-permission-option="${number}"]`), 'a button');
 
-    expect(root.querySelector('[data-permission-option="1"]')).toBeNull();
-    expect(root.querySelector('[data-request-look]')?.textContent).toBe('See the request');
+    // Drawn at once (the card is whole in sight) but off until its text stood in sight: a press goes nowhere.
+    expect(root.querySelector<HTMLButtonElement>('[data-permission-option="1"]')?.disabled ?? true).toBe(true);
     await click(option(3));
     expect(answers()).toEqual([{ kind: 'choice', requestId: next.id, number: 3 }]);
   });

@@ -151,12 +151,13 @@ export function PermissionCard({
   return (
     <section
       aria-labelledby={headingId}
-      className="fy-prompt-card"
+      className="fy-prompt-card relative"
       data-permission-request={request.id}
       data-permission-phase={typeof phase === 'string' ? phase : 'refused'}
       ref={box}
     >
-      <span aria-hidden="true" className="block h-px" data-permission-first="" ref={start} />
+      {/* The marks take no room of their own: the card's grid would put 8 px beside each. */}
+      <span aria-hidden="true" className="absolute inset-x-0 top-0 block h-px" data-permission-first="" ref={start} />
       <p id={headingId}>
         {words.lead}
         {words.what === undefined ? null : (
@@ -176,8 +177,8 @@ export function PermissionCard({
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
       ) : null}
-      <span aria-hidden="true" className="block h-px" data-permission-end="" ref={end} />
-      <div className="fy-prompt-card__options" data-press-of={request.id} ref={row}>
+      <div className="fy-prompt-card__options relative" data-press-of={request.id} ref={row}>
+        <span aria-hidden="true" className="absolute inset-x-0 top-0 block h-px" data-permission-end="" ref={end} />
         {lets && !yesStands ? (
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal"

@@ -112,12 +112,15 @@ describe('the plan’s own copy: Approve waits for the first line and the end of
     expect(last()?.look).toBeDefined();
   });
 
-  it('only the first line, or only the end, in sight is not enough', async () => {
+  it('only the first line in sight is not enough', async () => {
     await open(copy('v1'));
     await interact(() => sees('first'));
     await wait(1_500);
     expect(last()?.stands).toBe(false);
-    await interact(() => sees('first', false));
+  });
+
+  it('only the end in sight is not enough either', async () => {
+    await open(copy('v1'));
     await interact(() => sees('end'));
     await wait(1_500);
     expect(last()?.stands).toBe(false);
@@ -190,5 +193,82 @@ describe('the held Approve in the dock says See the request and answers nothing'
     expect(button.disabled).toBe(false);
     await interact(() => button.click());
     expect(calls).toEqual(['look']);
+  });
+});
+
+describe('the plan’s Approve rests after "See the request", as every yes does', () => {
+  it('presses every 300, 500 and 900 ms after the look count none; one after a second of rest counts', async () => {
+    const calls: string[] = [];
+    const choices = (held: boolean) => [
+      held
+        ? {
+            key: 'approve',
+            label: 'Approve',
+            held: true,
+            look: () => calls.push('look'),
+            onPress: () => calls.push('approve'),
+          }
+        : { key: 'approve', label: 'Approve', allows: true, onPress: () => calls.push('approve') },
+      { key: 'no', label: 'No', tone: 'calm' as const, onPress: () => calls.push('no') },
+    ];
+    const dock = (held: boolean): ReactElement => (
+      <DockAnswers choices={choices(held)} disabled={false} pressed={null} still="A1:4:held-or-yes" />
+    );
+    const view = await open(dock(true));
+    const approve = (): HTMLButtonElement =>
+      must(document.querySelector<HTMLButtonElement>('[data-answer="approve"]'), 'Approve');
+    await wait(100);
+    await interact(() => approve().click());
+    expect(calls).toEqual(['look']);
+    // Both marks counted half a second later: the very same place now holds the yes.
+    await wait(500);
+    await view.render(dock(false));
+    for (const every of [300, 500, 900]) {
+      await wait(every);
+      await interact(() => approve().click());
+    }
+    expect(calls).toEqual(['look']);
+    await wait(1_100);
+    await interact(() => approve().click());
+    expect(calls).toEqual(['look', 'approve']);
+  });
+});
+
+describe('what was seen stays seen for that version when the page is left', () => {
+  it('tells the page it was seen, and a page that comes back as known stands at once, with no way to give', async () => {
+    let seenTold = 0;
+    const view = await open(
+      <SeenCopy
+        onCopy={(stands, look) => told.push({ stands, look })}
+        onSeen={() => {
+          seenTold += 1;
+        }}
+        onWhole={() => undefined}
+        version="v1"
+        written={TEXT}
+      >
+        <p>{TEXT}</p>
+      </SeenCopy>,
+    );
+    await interact(() => sees('first'));
+    await interact(() => sees('end'));
+    await wait(900);
+    expect(seenTold).toBeGreaterThan(0);
+    await view.render(
+      <SeenCopy
+        known
+        onCopy={(stands, look) => told.push({ stands, look })}
+        onWhole={() => undefined}
+        version="v1"
+        written={TEXT}
+      >
+        <p>{TEXT}</p>
+      </SeenCopy>,
+    );
+    expect(last()?.stands).toBe(true);
+    expect(last()?.look).toBeUndefined();
+    await view.unmount();
+    mounted = undefined;
+    expect(last()?.stands).toBe(true);
   });
 });

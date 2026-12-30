@@ -1104,7 +1104,10 @@ export function AskPage({
           ).map(choice =>
             (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
               ? { ...choice, held: true, look: choice.key === PLAN_YES ? planOn?.look : undefined }
-              : choice,
+              : // The plan's yes ALLOWS something: it counts only when it stood still where it is, and a second after any press (also the one on "See the request").
+                choice.key === PLAN_YES && planOn !== undefined
+                ? { ...choice, allows: true }
+                : choice,
           )
       : inWords !== undefined && !ownBox
         ? []
@@ -1995,7 +1998,13 @@ export function AskPage({
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
         onSoon={() => setTooSoon(times => times + 1)}
         pressed={phase.kind === 'sending' ? pressed : null}
-        still={waitsForEnd ? `${id}:${shown?.version}` : undefined}
+        still={
+          waitsForEnd
+            ? `${id}:${shown?.version}`
+            : planOn === undefined
+              ? undefined
+              : `${id}:${String(planOn.plan.version)}:${planOn.canApprove ? 'yes' : 'held'}`
+        }
       />
     </>
   );

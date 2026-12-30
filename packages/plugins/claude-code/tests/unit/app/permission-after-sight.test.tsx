@@ -136,16 +136,22 @@ describe('permission panel: no Allow until the first line and the end each stood
     expect(no(view.container)).not.toBeNull();
   });
 
-  it('only the first line in sight is not enough, and neither is only the end', async () => {
+  it('only the first line in sight is not enough', async () => {
     calls.length = 0;
     const view = await open(panel(LONG));
     await interact(() => sees('first'));
     await wait(1_500);
     expect(yes(view.container)).toBeNull();
-    await interact(() => sees('first', false));
+    expect(look(view.container)).not.toBeNull();
+  });
+
+  it('only the end in sight is not enough either (a chat that rolls to its newest card shows the end alone)', async () => {
+    calls.length = 0;
+    const view = await open(panel(LONG));
     await interact(() => sees('end'));
     await wait(1_500);
     expect(yes(view.container)).toBeNull();
+    expect(look(view.container)).not.toBeNull();
   });
 
   it('both seen, each after its own moment, bring the Allow; it counts after the half second and not before', async () => {
@@ -155,12 +161,13 @@ describe('permission panel: no Allow until the first line and the end each stood
     await wait(700);
     await interact(() => sees('first', false));
     await interact(() => sees('end'));
-    await wait(700);
+    await wait(1_300);
     const allow = must(yes(view.container), 'Allow');
     expect(look(view.container)).toBeNull();
+    // It was drawn a moment ago: a press now came too soon, and the next one rests a second after it.
     await interact(() => allow.click());
     expect(answered()).toBe(0);
-    await wait(600);
+    await wait(1_100);
     await interact(() => allow.click());
     await wait(50);
     expect(answered()).toBe(1);
@@ -201,7 +208,7 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel(LONG));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(900);
+    await wait(1_500);
     const allow = must(yes(view.container), 'Allow');
     allow.focus();
     await interact(() => {
@@ -217,7 +224,7 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel('ls'));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(700);
+    await wait(1_500);
     expect(look(view.container)).toBeNull();
     await interact(() => must(yes(view.container), 'Allow').click());
     await wait(50);
@@ -268,24 +275,18 @@ describe('permission panel: a changed text begins anew, the same text read in ag
     expect(yes(view.container)).not.toBeNull();
   });
 
-  it('a press that came too soon starts the rest anew, and after a press the next rest is one second', async () => {
+  it('a press that came too soon starts the rest anew: the next one counts only a second after it', async () => {
     calls.length = 0;
     const view = await open(panel('ls'));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(700);
-    await interact(() => must(yes(view.container), 'Allow').click());
-    await wait(50);
-    expect(answered()).toBe(1);
-    await view.render(panel('pwd', 'fedcba9876543210'));
-    await interact(() => sees('first'));
-    await interact(() => sees('end'));
-    await wait(600);
+    await wait(1_500);
+    // Pressed too soon (a press every 300 ms keeps starting the rest anew): none counts.
     await interact(() => yes(view.container)?.click());
-    expect(answered()).toBe(1);
-    await wait(500);
+    await wait(300);
     await interact(() => yes(view.container)?.click());
-    await wait(50);
-    expect(answered()).toBe(2);
+    await wait(300);
+    await interact(() => yes(view.container)?.click());
+    expect(answered()).toBe(0);
   });
 });
