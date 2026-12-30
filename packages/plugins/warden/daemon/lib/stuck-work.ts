@@ -3,8 +3,8 @@
  * ferret stays silent though Agenda nudged it. The board itself reminds nobody. Everybody above the ferret hears of it before the
  * owner does:
  *
- * 1. the task's LEAD hears, once, and the ferret itself does not: the ferret whose task it is, where that is another one that lives and does
- *    not stand above it; else the nearest one above it that lives (`leadOf`), also one the owner
+ * 1. the task's LEAD hears, once, and the ferret itself does not: the ferret whose task it is, where that is another one that lives and
+ *    neither stands above the other; else the nearest one above it that lives (`leadOf`), also one the owner
  *    drives (the mailbox types no message into a box that holds words), typed as a plain message. ONE message per lead per look, naming
  *    up to {@link MAX_NAMED_TO_LEAD} things and "and N more": a lead with thirty finished helpers gets one message. A ferret that nobody
  *    leads hears of its own tasks itself, while it lives;
@@ -354,11 +354,17 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     }
     return next === above;
   };
-  /** Who hears of a thing first: the ferret whose task it is where another one, not below it, has it; else the lead above the one that has it. */
-  const firstLead = (thing: Stuck): string | undefined =>
-    input.mayNudge && thing.owner !== thing.ferret && alive(thing.owner) && !standsAbove(thing.owner, thing.ferret)
+  /** The ferret whose task it is, where another one has it and neither stands above the other: that one leads the task from beside. */
+  const leadBeside = (thing: Stuck): string | undefined =>
+    thing.owner !== thing.ferret &&
+    alive(thing.owner) &&
+    !standsAbove(thing.owner, thing.ferret) &&
+    !standsAbove(thing.ferret, thing.owner)
       ? thing.owner
-      : leadFor(thing.ferret);
+      : undefined;
+  /** Who hears of a thing first; nobody where the owner does not let the Warden type alone. */
+  const firstLead = (thing: Stuck): string | undefined =>
+    input.mayNudge ? (leadBeside(thing) ?? leadFor(thing.ferret)) : undefined;
   /** What a ferret nobody leads hears of its own tasks. */
   const own = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   const alive = (id: string): boolean => {

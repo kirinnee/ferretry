@@ -192,6 +192,26 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(first.tell[0]?.message).containEql(': the ferret (id moss) has not moved it');
   });
 
+  it('should tell the lead above a ferret that took the task over from its helper, never the two in turn', () => {
+    // Arrange: olive owns the task, moss leads olive and has it.
+    const task = stale('F1', { owner: 'olive', assignee: 'moss' });
+    const olive = withParent('moss', { id: 'olive' });
+    const led = [olive, withParent('top', { id: 'moss' }), session({ id: 'top' })];
+    const alone = [olive, session({ id: 'moss' })];
+    const look = (minutes: number, memory: StuckMemory, fleet: StuckPlanInput['fleet']) => {
+      const seen = plan({ minutes, tasks: [task], memory, fleet });
+      return [seen.tell.map(each => each.sessionId), seen.list.map(row => row.key)];
+    };
+    const fresh = memoryOf({ 'task:F1': { since: at(0) } });
+    const told = (who: string) => memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: who } });
+
+    // Act / Assert
+    should(look(2 * PERIOD, fresh, led)).eql([['top'], []]);
+    should(look(3 * PERIOD, told('top'), led)).eql([[], ['task:F1']]);
+    should(look(2 * PERIOD, fresh, alone)).eql([['moss'], []]);
+    should(look(3 * PERIOD, told('moss'), alone)).eql([[], ['task:F1']]);
+  });
+
   it('should say nothing of a second task while its ferret is at work on the first, and tell the lead once when it has rested for the time', () => {
     // Arrange: F1 is being worked (the board does not call it stale), F2 has stood since the first look.
     const boss = session({ id: 'lead', status: 'running' });
