@@ -143,12 +143,30 @@ describe('a stop between the writing and the sending', () => {
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
     world.ms += MINUTE;
     world.isKilled = true;
-    await expect(notices.beat()).rejects.toThrow('killed');
+    await notices.beat();
+    await notices.settled();
+    expect(world.said).toEqual([]);
     expect(world.file.open[0]?.told).toHaveLength(1);
     world.isKilled = false;
     const again = make();
-    for (let times = 0; times < 3; times += 1) await again.beat();
+    for (let times = 0; times < 3; times += 1) {
+      await again.beat();
+      await again.settled();
+    }
     expect(world.said.map(each => each.sendId)).toEqual(['board-notice-1']);
+  });
+
+  it('should hold up nobody else while a ferret has to be started for its message', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'slow', F2: 'lead' });
+    const started = Promise.withResolvers<void>();
+    world.slow.set('slow', started.promise);
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')]), look({ task: 'F2' }, [seen('red')], 13)]);
+    await pass(2);
+    expect(world.said.map(each => each.to)).toEqual(['lead']);
+    world.slow.clear();
+    started.resolve();
+    await pass(1);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'slow']);
   });
 
   it('should note that a stopped ferret did not hear it', async () => {

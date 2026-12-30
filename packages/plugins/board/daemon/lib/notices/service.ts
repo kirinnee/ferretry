@@ -118,6 +118,8 @@ export class Notices implements PullNotices {
   private askedMs: number;
   /** What the owner's items say now, by the beat that wrote them. */
   private itemsSay: string | undefined;
+  /** The messages on their way, by their id. A ferret that has to be started first takes minutes, and nobody else waits for that. */
+  private readonly onTheWay = new Map<string, Promise<void>>();
 
   constructor(private readonly ports: NoticesPorts) {
     this.startedMs = Date.parse(ports.now());
@@ -162,7 +164,7 @@ export class Notices implements PullNotices {
     const waiting = file.open.filter(isWaiting);
     const isAlone = Math.abs(this.nowMs() - this.askedMs) >= WARDEN_AWAY_MS;
     if (waiting.length > 0 && this.ports.canSend()) {
-      for (const telling of await this.unsent(waiting)) await this.say(telling);
+      this.send(await this.unsent(waiting));
       const hearers = await this.hearersOf(waiting);
       const fresh = this.fresh(waiting, hearers);
       const isFresh = new Set([...fresh.values()].flat().map(each => each.n));
@@ -344,7 +346,7 @@ export class Notices implements PullNotices {
       const added = tellings.map(each => ({ to: each.to, at: this.ports.now() }));
       return this.written({ ...file, wakes: [...wakes, ...added] }, tellings, last);
     });
-    for (const telling of tellings) await this.say(telling);
+    this.send(tellings);
   }
 
   private written(
@@ -447,6 +449,22 @@ export class Notices implements PullNotices {
     const lost: Telling[] = [];
     for (const telling of recent.values()) if ((await this.fateOf(telling)).kind === 'absent') lost.push(telling);
     return lost;
+  }
+
+  /** Ends when no message is on its way any more. */
+  async settled(): Promise<void> {
+    await Promise.all(this.onTheWay.values());
+  }
+
+  /** Sends each message beside the others. One that fails is found by the next beat: nobody has a record of it, so it is sent again. */
+  private send(tellings: readonly Telling[]): void {
+    for (const telling of tellings) {
+      if (this.onTheWay.has(telling.sendId)) continue;
+      const sent = this.say(telling)
+        .catch(() => undefined)
+        .finally(() => this.onTheWay.delete(telling.sendId));
+      this.onTheWay.set(telling.sendId, sent);
+    }
   }
 
   private async say({ to, sendId, lines }: Telling): Promise<void> {

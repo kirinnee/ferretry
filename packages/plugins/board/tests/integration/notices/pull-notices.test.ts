@@ -77,6 +77,7 @@ const world = (folder = new MemoryStateFolder()) => {
   const pass = async (minutes: number): Promise<void> => {
     time.ms += minutes * 60_000;
     await notices.beat();
+    await notices.settled();
   };
   const sent = async (ferret: typeof LEAD) => (await conversation.sends(ferret)).sends.map(each => each.message);
   /** The titles of what stands open before the owner. */
@@ -98,7 +99,7 @@ describe('a pull request that waits for its lead', () => {
     expect((await first.sent(LEAD))[0]).toContain('fy notice take 1');
     const again = world(first.folder);
     expect(await again.notices.held()).toEqual(await first.notices.held());
-    await again.notices.beat();
+    await again.pass(0);
     expect(await again.sent(LEAD)).toEqual([]);
   });
 
