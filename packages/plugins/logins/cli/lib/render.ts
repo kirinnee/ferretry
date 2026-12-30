@@ -19,6 +19,7 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
+import { isResting, RESTING_WORDS } from '../../contract/resting.ts';
 import { budgetResetWords } from '../../contract/budget-words.ts';
 import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
@@ -133,7 +134,7 @@ function usedByLine(login: LoginView): string {
 }
 
 export function renderLoginRow(login: LoginView, binaryName: string, now: number): string[] {
-  const renewal = renewalWords(login.renewal, now);
+  const renewal = isResting(login) ? RESTING_WORDS : renewalWords(login.renewal, now);
   const who = [login.email, login.label].filter(Boolean).join(' · ');
   const off = disabledWords(login.disabled);
   const head = `${login.id}  ${harnessName(login.harness)}${who ? `  ${who}` : ''}  — ${off ?? login.status.label}`;

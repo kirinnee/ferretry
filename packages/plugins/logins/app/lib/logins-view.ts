@@ -100,7 +100,10 @@ export const slotBadge = (login: LoginView): string | null =>
 export const shownStatus = (login: LoginView): { readonly word: LoginStatusWord; readonly label: string } =>
   keyRefused(login)
     ? { word: 'needs_sign_in', label: 'Key refused' }
-    : { word: login.status.word, label: login.status.label };
+    : isResting(login)
+      ? // A Claude login whose short access token ran out and that holds its renewal token is resting, not due for anything.
+        { word: 'ready', label: RESTING_LABEL }
+      : { word: login.status.word, label: login.status.label };
 
 /**
  * The NAME of the secret the provider refused, when it can only be one: the login names exactly one and holds no other key. A

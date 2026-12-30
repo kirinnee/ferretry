@@ -81,6 +81,11 @@ export interface HealthReading {
   readonly lastRefreshAt?: number;
   /** When the access token expires (epoch ms), when the record says (Codex: the token's `exp`; Claude: its file's `expiresAt`). */
   readonly expiresAt?: number;
+  /**
+   * Claude: the record still holds a renewal token, so Claude Code renews the login itself the next time a ferret uses it and no
+   * person is needed (the one fact every surface reads). `true` is the only word that says so; absent or `false` is today's rule.
+   */
+  readonly renewable?: boolean;
 }
 
 /**
@@ -585,7 +590,10 @@ export class LoginHealth {
       reading.expiresAt !== undefined &&
       known.forExpiry !== reading.expiresAt &&
       (known.forExpiry !== undefined || reading.expiresAt > now);
-    const held: RenewalRecord = stale ? { ...known, last: undefined, forExpiry: undefined } : known;
+    // A Claude login with its renewal token needs nobody: a `needs_you` held for it (written before this rule, without trying
+    // anything) falls away here, on the next pass, with no clean-up.
+    const unneeded = known.last?.result === 'needs_you' && reading.renewable === true;
+    const held: RenewalRecord = stale || unneeded ? { ...known, last: undefined, forExpiry: undefined } : known;
     const nextAt = dueAt === undefined ? undefined : Math.max(dueAt, held.notBefore ?? 0);
     this.#record(login.id, { ...held, ...(nextAt === undefined ? { nextAt: undefined } : { nextAt }) });
     return dueAt;
@@ -607,6 +615,8 @@ export class LoginHealth {
       return asked === undefined || asked.timedOut || asked.value !== 0;
     };
     if (!isKind(login.harness, 'codex')) {
+      // A login that holds its renewal token is no work for a person: nothing is said, and a mark from before falls away.
+      if (reading.renewable === true) return false;
       const said = this.#renewals.get(login.id);
       if (said?.last?.result === 'needs_you' && said.forExpiry === reading.expiresAt) return false;
       if (!(await live()) && reading.expiresAt !== undefined) this.#noteNeedsYou(login.id, reading.expiresAt);
@@ -715,7 +725,8 @@ export class LoginHealth {
         } else if (reading.observation.kind === 'ended') {
           decided.answer = { outcome: 'ended' };
         } else if (!isKind(login.harness, 'codex')) {
-          this.#noteNeedsYou(id, reading.expiresAt);
+          // Nothing is tried, so nothing is recorded for a login that renews itself; the caller still hears that no quiet renewal exists.
+          if (reading.renewable !== true) this.#noteNeedsYou(id, reading.expiresAt);
           decided.answer = { outcome: 'needs_you' };
         } else {
           decided.reading = reading;
@@ -802,7 +813,8 @@ export class LoginHealth {
 
   /** Remembers a login that needs a person (not Codex) and its expiry, for asking ahead; a login with no readable expiry is forgotten. */
   #trackExpiry(login: HealthLogin, reading: HealthReading): void {
-    if (isKind(login.harness, 'codex') || reading.expiresAt === undefined) this.#expiring.delete(login.id);
+    if (isKind(login.harness, 'codex') || reading.expiresAt === undefined || reading.renewable === true)
+      this.#expiring.delete(login.id);
     else this.#expiring.set(login.id, { id: login.id, harness: login.harness, expiresAt: reading.expiresAt });
   }
 

@@ -107,8 +107,11 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
               status.word === 'needs_sign_in' || status.reason === 'credential_unreadable'
               ? ({ kind: 'unknown' } as const)
               : ({ kind: 'alive' } as const);
+        // Claude: its file still holds a renewal token (the harness renews it itself on next use). The flag only; never the token.
+        const renewable = codex === undefined && local?.shape.kind === 'tokens' ? local.shape.hasRefresh : undefined;
         return {
           observation,
+          ...(renewable === true ? { renewable } : {}),
           ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }),
           ...(expiresAt === undefined ? {} : { expiresAt }),
         };
