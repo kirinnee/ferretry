@@ -1,0 +1,284 @@
+/**
+ * TWO LOGINS OF ONE TOOL ON ONE MACHINE, whole: the REAL daemon, the REAL `fy`, a REAL terminal, and the stand-in `claude` or the REAL
+ * pinned Codex. Each login has a sign-in Ferretry keeps (made up), and what is left on it is known the ways it is in life:
+ *   - Claude hands its numbers to the status line of its own settings after an answer (`fy statusline`, really run);
+ *   - Codex writes them into its rollout, which the daemon reads every 30 seconds;
+ *   - the daemon asks the maker for the free number of ONE login. The maker is a stand-in here: every request to it is sent to a server
+ *     of the test, which counts them. (The Codex logins hold a key, for which there is nothing to ask.)
+ * Nothing waits for the Warden's own timer: {@link TwoLoginsWorld.look} is one of its rounds, asked for by the owner.
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { Limits, Reply } from './claude-turns.ts';
+import type { FreshDaemon } from './fresh-daemon.ts';
+import { eventually, OverWorld, ScriptedModel } from './over-world.ts';
+import { type ScriptedHarness, scriptedClaude, scriptedCodex } from './scripted-harness.ts';
+
+export type Tool = 'claude-code' | 'codex';
+
+/** The two logins, and the runtime on each. */
+export type LoginName = 'first' | 'second';
+const LOGINS: readonly LoginName[] = ['first', 'second'];
+const runtimeOf = (login: LoginName): string => `on-${login}`;
+
+/** One thing the model was asked: on which login, how many messages the tool held, and the newest one. */
+export interface Asked {
+  readonly ferret: string;
+  readonly login: LoginName | undefined;
+  readonly latest: string;
+  readonly called: boolean;
+}
+
+/** Decides an answer from what was asked; `undefined`: plain words that end the turn. */
+export type Script = (asked: Asked) => Promise<Reply | undefined> | Reply | undefined;
+
+/** The model of both logins: it plays the test's script and hands every answer the numbers of the login it was asked on. */
+class TwoLoginsModel extends ScriptedModel {
+  readonly asked: Asked[] = [];
+  script: Script = () => undefined;
+  /** The login a ferret is on, for the tool that does not say it. */
+  onLogin: (ferret: string) => Promise<LoginName | undefined> = async () => undefined;
+
+  constructor(private readonly used: ReadonlyMap<LoginName, number>) {
+    super();
+  }
+
+  override async answer(messages: readonly string[], called: boolean, store = '', ferret = ''): Promise<Reply> {
+    const login = LOGINS.find(each => store.split(path.sep).includes(each)) ?? (await this.onLogin(ferret));
+    const asked: Asked = { ferret, login, latest: messages.at(-1) ?? '', called };
+    this.asked.push(asked);
+    // No model answers at once: the harness's report that a turn began is sent beside the turn.
+    await Bun.sleep(300);
+    const reply = (await this.script(asked)) ?? { say: `answer ${String(this.asked.length)}` };
+    return login === undefined ? reply : { ...reply, limits: limitsAt(this.used.get(login) ?? 0) };
+  }
+}
+
+const HOUR_MS = 3_600_000;
+/** One reset for the whole run: a window is the same window at every reading. */
+const RESET_MS = Math.ceil(Date.now() / HOUR_MS) * HOUR_MS + 3 * HOUR_MS;
+const limitsAt = (percent: number): Limits => ({
+  five_hour: { used_percentage: percent, resets_at: RESET_MS / 1000 },
+  seven_day: { used_percentage: 10, resets_at: (RESET_MS + 48 * HOUR_MS) / 1000 },
+});
+
+export class TwoLoginsWorld {
+  private constructor(
+    private readonly over: OverWorld,
+    private readonly tool: Tool,
+    readonly model: TwoLoginsModel,
+    private readonly used: Map<LoginName, number>,
+    /** The logins the maker was asked about, in order. */
+    readonly makerAsked: readonly LoginName[],
+    private readonly ends: readonly (() => Promise<void>)[],
+  ) {}
+
+  static async start(tool: Tool): Promise<TwoLoginsWorld> {
+    const used = new Map<LoginName, number>(LOGINS.map(login => [login, 10]));
+    const makerAsked: LoginName[] = [];
+    const maker = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: request => {
+        const login = LOGINS.find(each => request.headers.get('authorization') === `Bearer made-up-${each}`);
+        if (login === undefined) return new Response('{}', { status: 401 });
+        makerAsked.push(login);
+        return Response.json({
+          five_hour: { utilization: used.get(login) ?? 0, resets_at: new Date(RESET_MS).toISOString() },
+          seven_day: { utilization: 10, resets_at: new Date(RESET_MS + 48 * HOUR_MS).toISOString() },
+        });
+      },
+    });
+    const model = new TwoLoginsModel(used);
+    const harness: ScriptedHarness = tool === 'codex' ? scriptedCodex(model) : scriptedClaude(model);
+    const ends = [async () => await harness.stop(), async () => await maker.stop(true)];
+    try {
+      const over = await OverWorld.start(tool, model, {
+        ...harness.options,
+        backgroundDelaySeconds: 0,
+        makerAt: `http://127.0.0.1:${String(maker.port)}`,
+      });
+      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, [
+        async () => await over.daemon.stop(),
+        ...ends,
+      ]);
+      model.onLogin = async ferret => (ferret === '' ? undefined : await world.loginOf(ferret));
+      try {
+        await world.#addLogins();
+      } catch (error) {
+        await over.daemon.stop();
+        throw error;
+      }
+      return world;
+    } catch (error) {
+      for (const end of ends) await end();
+      throw error;
+    }
+  }
+
+  get daemon(): FreshDaemon {
+    return this.over.daemon;
+  }
+
+  async stop(): Promise<void> {
+    for (const end of this.ends) await end();
+  }
+
+  /**
+   * What is used of the 5-hour window of a login from now on, in percent: the tool says it after its next answer, the maker when asked.
+   * A ferret's status line starts `fy` once in 30 seconds; its stamp is made old here, so no test waits for that.
+   */
+  async uses(login: LoginName, percent: number): Promise<void> {
+    this.used.set(login, percent);
+    for await (const stamp of new Bun.Glob('state/**/usage-stamp').scan({ cwd: this.daemon.home, absolute: true }))
+      await writeFile(stamp, '0');
+  }
+
+  async ok(method: string, route: string, body?: unknown, requestId?: string): Promise<any> {
+    const answer = await this.daemon.call(method, route, body, requestId);
+    if (answer.status >= 300)
+      throw new Error(`${method} ${route}: ${String(answer.status)} ${answer.text}\n${this.why()}`);
+    return answer.json;
+  }
+
+  async #addLogins(): Promise<void> {
+    const profile = (await this.ok('GET', '/v1/runtimes')).runtimes[0]?.profile as string;
+    for (const login of LOGINS) {
+      const added = await this.ok('POST', '/v1/logins/changes', {
+        kind: 'login.add',
+        id: login,
+        harness: this.tool,
+      });
+      await this.ok('POST', `/v1/logins/changes/${String(added.id)}/apply`, {});
+      const store = path.join(this.daemon.home, 'state/logins/credentials', login);
+      await this.#signIn(login, store);
+      // The daemon may still be writing down what it read of the login: a change previewed before that is refused, and looked at again.
+      for (let round = 0; ; round += 1) {
+        const staged = await this.ok('POST', '/v1/runtimes/proposals', {
+          change: {
+            kind: 'runtime.put',
+            name: runtimeOf(login),
+            credential: login,
+            profile,
+            create: true,
+            addAnother: true,
+          },
+        });
+        const route = `/v1/runtimes/proposals/${String(staged.id)}/apply`;
+        const answer = await this.daemon.call('POST', route, {});
+        if (answer.status < 300) break;
+        if (round === 5 || !answer.text.includes('fleet_change_stale'))
+          throw new Error(`POST ${route}: ${String(answer.status)} ${answer.text}\n${this.why()}`);
+      }
+    }
+  }
+
+  /** The made-up sign-in of a login, as the tool itself would have left it there. */
+  async #signIn(login: LoginName, store: string): Promise<void> {
+    await mkdir(path.join(store, 'sign-in'), { recursive: true, mode: 0o700 });
+    if (this.tool === 'codex')
+      await writeFile(path.join(store, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: `made-up-${login}` }), {
+        mode: 0o600,
+      });
+    else {
+      await writeFile(
+        path.join(store, '.credentials.json'),
+        JSON.stringify({
+          claudeAiOauth: {
+            accessToken: `made-up-${login}`,
+            refreshToken: `made-up-refresh-${login}`,
+            expiresAt: Date.now() + 8 * HOUR_MS,
+            scopes: ['user:inference', 'user:profile'],
+          },
+        }),
+        { mode: 0o600 },
+      );
+      await writeFile(
+        path.join(store, 'sign-in/.claude.json'),
+        JSON.stringify({
+          oauthAccount: { accountUuid: `account-${login}`, organizationUuid: `organization-${login}` },
+        }),
+        { mode: 0o600 },
+      );
+    }
+  }
+
+  /** A ferret started by a person on that login, with these words. */
+  async ferret(login: LoginName, prompt: string, more: Readonly<Record<string, unknown>> = {}): Promise<string> {
+    const started = await this.ok('POST', '/v1/ferrets', {
+      folder: this.daemon.project,
+      harness: this.tool,
+      mode: 'auto',
+      runtime: runtimeOf(login),
+      prompt,
+      ...more,
+    });
+    return started.id as string;
+  }
+
+  async read(id: string): Promise<any> {
+    return await this.ok('GET', `/v1/ferrets/${id}`);
+  }
+
+  /** The login the ferret is on now. */
+  async loginOf(id: string): Promise<LoginName | undefined> {
+    const { runtime } = await this.read(id);
+    return LOGINS.find(login => runtimeOf(login) === runtime);
+  }
+
+  async state(id: string, wanted: string): Promise<void> {
+    await this.met(`${id} is ${wanted}`, async () => (await this.read(id)).state === wanted);
+  }
+
+  async send(id: string, message: string): Promise<void> {
+    const sendId = crypto.randomUUID();
+    await this.ok('POST', `/v1/ferrets/${id}/send`, { message, sendId }, sendId);
+  }
+
+  /** What the daemon knows to be used of the 5-hour window of a login. */
+  async known(login: LoginName): Promise<number | undefined> {
+    const rows = (await this.ok('GET', '/v1/logins')).logins as { id: string; usage?: any }[];
+    return rows.find(row => row.id === login)?.usage?.fiveHour?.usedPercent as number | undefined;
+  }
+
+  /** One round of the Warden, now. */
+  async look(): Promise<any> {
+    return await this.ok('POST', '/v1/warden/run', {});
+  }
+
+  /** What the Warden wrote down of this ferret, newest first. */
+  async wardenSaid(id: string): Promise<readonly { action: string; outcome: string; detail: string }[]> {
+    const status = await this.ok('GET', '/v1/warden/status');
+    return ((status.actions ?? status.lastRun?.actions ?? []) as any[]).filter(
+      row => (row.sessionId ?? row.ferret) === id,
+    );
+  }
+
+  why(): string {
+    const asked = this.model.asked.map(
+      each => `  ${String(each.login)} ${each.latest.replaceAll(/\s+/gu, ' ').slice(0, 160)}`,
+    );
+    return `the model was asked:\n${asked.join('\n')}\nthe daemon: ${this.daemon.logs().slice(-2_000)}`;
+  }
+
+  /** Waits for it; a wait that ends without it says what the Warden did and knew. */
+  async met(what: string, is: () => boolean | Promise<boolean>): Promise<void> {
+    await eventually(what, is, () => this.why()).catch(async (error: unknown) => {
+      const status = await this.daemon.call('GET', '/v1/warden/status');
+      const logins = (await this.ok('GET', '/v1/logins')).logins as { id: string; usage?: unknown }[];
+      const log = (await readFile(path.join(this.daemon.home, 'logs/fyd.log'), 'utf8'))
+        .split('\n')
+        .filter(line => /warden|move|usage|"level":"(?:warn|error)"/u.test(line))
+        .slice(-60);
+      throw new Error(
+        [
+          String(error),
+          `the Warden: ${status.text.slice(0, 6_000)}`,
+          ...logins.map(login => `login ${login.id}: ${JSON.stringify(login).slice(0, 900)}`),
+          `the maker was asked: ${this.makerAsked.join(', ')}`,
+          ...log.map(line => line.slice(0, 500)),
+        ].join('\n'),
+      );
+    });
+  }
+}
