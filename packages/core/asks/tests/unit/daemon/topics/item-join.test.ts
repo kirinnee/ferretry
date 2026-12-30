@@ -2,7 +2,7 @@
  * JOINING AGENDA ITEMS and taking the join back, on a real `asks.sqlite`. The proof that decides: nothing the owner wrote is missing after a join and
  * after its Undo, what waits for the owner stays open, and no yes is carried to another question.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { type AskId, type ItemDocument, readOwnerReply } from '../../../../contract/v2/index.ts';
 import { titleAfterJoin } from '../../../../daemon/lib/topics/joining-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -40,6 +40,14 @@ beforeAll(async () => {
   topics = service();
 });
 afterAll(async () => await rig.dispose());
+// A ferret may have 20 open items at once: those of a test that is over make room.
+afterEach(async () => {
+  await rig.store().commit({
+    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+    statements: [{ sql: "UPDATE asks SET state = 'dismissed' WHERE kind = 'agenda' AND state = 'open'", params: [] }],
+    changes: [],
+  });
+});
 
 const meta = (by = 'host', requestId: string = crypto.randomUUID()) => ({ requestId, by });
 const num = (id: string): number => Number(id.slice(1));

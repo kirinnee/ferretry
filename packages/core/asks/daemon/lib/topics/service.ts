@@ -3,9 +3,11 @@ import {
   AgendaReplyInputSchema,
   type AgendaRaise,
   AskRefusedError,
+  type AskRef,
   InMemoryReceipts,
   isOwner,
   type RaiseMeta,
+  type RequestMeta,
 } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';

@@ -445,16 +445,11 @@ type Step = {
   readonly tab: boolean;
   readonly notes: readonly string[];
   readonly until: string;
+  readonly tell?: () => Promise<void>;
 };
 
-async function joinOne(
-  ctx: TopicsContext,
-  by: string,
-  fromId: number,
-  asked: number,
-  input: ItemJoin,
-): Promise<Step & { readonly tell?: () => Promise<void> }> {
-  return await committed(ctx, 'join-item', async () => {
+async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: number, input: ItemJoin): Promise<Step> {
+  return await committed<Step>(ctx, 'join-item', async () => {
     const intoId = await itemEnd(ctx, asked);
     const from = await sideOf(ctx, fromId);
     const into = await sideOf(ctx, intoId);

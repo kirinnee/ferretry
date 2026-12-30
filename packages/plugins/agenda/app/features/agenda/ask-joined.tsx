@@ -3,7 +3,7 @@
  * a press to it and the Undo; it stays whole under its number, and what is written here goes to the other. An item that still waits stands beside the
  * one it was joined with, and each names the other. The computer decides whether an Undo may still be done; a refusal is said here.
  */
-import { askReference } from '@ferretry/core-asks/contract/v2';
+import { type AskId, askReference } from '@ferretry/core-asks/contract/v2';
 import { useState } from 'react';
 import { failureWords } from '../../hooks/use-give-answer.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
@@ -15,7 +15,7 @@ import { itemPageOf } from '../../lib/item-page.ts';
 import { Button } from '../../shell.ts';
 
 /** The items that closed into this one and have no tab here: there was no room, so the page names them. */
-const withoutTab = (round: AgendaRound): readonly string[] => {
+const withoutTab = (round: AgendaRound): readonly AskId[] => {
   const tabs = new Set(itemPageOf(round)?.tabs.map(tab => tab.id) ?? []);
   return tabs.size === 0 ? [] : (round.joinedHere ?? []).filter(id => !tabs.has(`from-${id.toLowerCase()}`));
 };
@@ -34,7 +34,7 @@ export function AskJoined({
   /** Another act of this page is on its way. */
   readonly disabled: boolean;
   /** Opens another item; none where the page stands in a pile. */
-  readonly onOpen: ((id: string) => void) | undefined;
+  readonly onOpen: ((id: AskId) => void) | undefined;
   /** It stands on its own again: the page reads it anew. */
   readonly onBack: () => void;
 }) {
