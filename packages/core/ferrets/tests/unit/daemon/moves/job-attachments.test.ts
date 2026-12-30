@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 import should from 'should';
 import { identifyAgentJobs } from '../../../../daemon/lib/moves/agent-jobs.ts';
 import { identifyKnownProcesses } from '../../../../daemon/lib/moves/harness-provenance.ts';
@@ -110,6 +111,38 @@ describe('an attachment to a kept job, as the gate sees it', () => {
       },
     ]);
     should(items.restartsWithCli).equal(1); // the harness itself; attachments are not "restarted with the CLI"
+  });
+
+  it('should know the shell around a kept job whatever Claude and the person’s hooks put before the command, in zsh and in bash', () => {
+    const verdicts = (shellOf: (command: string) => string, command: string) => {
+      const rows = pane(row(6001, 5001, shellOf(command)), row(6002, 6001, 'fy job run --name build'));
+      const processes = inventory(rows, [{ pid: 6002, jobId: 'abc123abc123', jobName: 'build' }]);
+      return [processes.find(entry => entry.pid === 6001)?.known?.kind, gateInflight(report(processes)).proceed];
+    };
+    const zsh = (command: string) => claudeShell(command);
+    const bash = (command: string) => claudeShell(command, 'bash', '');
+    for (const shell of [zsh, bash, tool]) {
+      const quoted = shell === tool ? "'\"'\"'" : "'";
+      // The command of the job is ONE word of the call, whatever stands in it.
+      for (const kept of ['fy job attach build', `cd /w && fy job run --name build -- ${quoted}cd /w && make; ls${quoted}`])
+        should(verdicts(shell, kept)).deepEqual(['job-attachment', true]);
+      // What the shell would still do after the call is the ferret's own work.
+      for (const more of ['fy job attach build && make', `fy job run --name build -- ${quoted}make${quoted}; make install`])
+        should(verdicts(shell, more)).deepEqual([undefined, false]);
+    }
+  });
+
+  it.each([
+    ['a quote left open', "fy job run -- 'make && rm -rf out"],
+    ['a comment', "fy job attach build # it's\nmake install # it's"],
+    ['a here-document', "fy job run -- cat <<E\nit's\nE\nmake 'install'"],
+    ['a command inside', 'fy job run -- "$(cat a)" && make'],
+    ['a backtick', 'fy job run -- "`cat a`" && make'],
+    ['words with escapes', "fy job run -- $'a\\'b' && make && echo 'x'"],
+  ])('should not count a shell as only the attachment where its text cannot be read simply: %s', (_what, command) => {
+    const rows = pane(row(6001, 5001, claudeShell(command)), row(6002, 6001, 'fy job run'));
+    const processes = inventory(rows, [{ pid: 6002, jobId: 'abc123abc123', jobName: 'build' }]);
+    should(processes.find(entry => entry.pid === 6001)?.known).be.undefined();
   });
 
   it('should keep a tool shell that runs other things on its own verdict', () => {

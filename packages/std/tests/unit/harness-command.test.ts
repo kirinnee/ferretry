@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { claudeToolShellPayload, commandLabel } from '../../src/harness-command.ts';
+import { claudeCommandUnderWay, claudeToolShellPayload, commandLabel } from '../../src/harness-command.ts';
 import { isJobAttachCommand } from '../../src/harness-process.ts';
 
 /** The wrapper strings are the REAL ones the two harnesses spawn (Claude Code 2.1.317, Codex `bash -lc`). */
@@ -128,6 +128,33 @@ describe('claudeToolShellPayload', () => {
       REAL_WRAPPER('   '),
     ];
     should(cases.map(claudeToolShellPayload)).deepEqual(cases.map(() => undefined));
+  });
+});
+
+describe('claudeCommandUnderWay', () => {
+  const shell = (name: string, between: string, command: string, tail = ' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd') =>
+    `/usr/bin/${name} -c source /home/user/.claude/shell-snapshots/snapshot-${name}-ab12cd.sh 2>/dev/null || true${between} && eval '${command}'${tail}`;
+
+  it('should read the command in zsh and in bash, whatever stands before it', () => {
+    const before = ["", " && A='1'\n. '/home/user/env.sh'\n: && \\builtin setopt NO_EQUALS 2>/dev/null || true && { 'eval' 'x' || :; }"];
+    for (const name of ['zsh', 'bash'])
+      for (const between of before) {
+        should(claudeCommandUnderWay(shell(name, between, `a && eval '"'"'b'"'"'`))).equal("a && eval 'b'");
+        should(claudeCommandUnderWay(shell(name, between, 'ls', ' && pwd -P >| /tmp/claude-99ff-cwd'))).equal('ls');
+      }
+    should(claudeCommandUnderWay(REAL_WRAPPER('ls -la'))).equal('ls -la');
+  });
+
+  it('should say nothing of a shell that does more behind the command, or is not Claude’s', () => {
+    const cases = [
+      shell('zsh', '', 'ls', ' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd; rm -rf x'),
+      shell('zsh', '', 'ls', ' < /dev/null && rm -rf x && pwd -P >| /tmp/claude-99ff-cwd'),
+      shell('zsh', '', "a'; rm -rf /; echo 'b", ' < /dev/null'),
+      shell('zsh', '', '   '),
+      `timeout 5 ${shell('zsh', '', 'ls')}`,
+      "zsh -c eval 'ls' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd",
+    ];
+    should(cases.map(claudeCommandUnderWay)).deepEqual(cases.map(() => undefined));
   });
 });
 

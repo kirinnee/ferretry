@@ -1,4 +1,4 @@
-import { claudeToolShellPayload } from '@ferretry/std';
+import { claudeCommandUnderWay, claudeToolShellPayload } from '@ferretry/std';
 import {
   destructiveHeads,
   destructivePackageCommands,
@@ -63,6 +63,40 @@ function splitSegments(command: string): readonly string[] {
     .split(/\|\||&&|[|;&\n]/)
     .map(segment => segment.trim())
     .filter(Boolean);
+}
+
+/**
+ * The commands of a program as a shell counts them: what stands in quotes is a word of its command (`fy job run -- 'cd x && make'` is
+ * ONE). `undefined` where this simple reading could be wrong: a quote left open, a comment, a here-document, `$'…'`, a command inside another.
+ */
+function commandsOf(program: string): readonly string[] | undefined {
+  const parts: string[] = [];
+  let part = '';
+  let quote = '';
+  for (let at = 0; at < program.length; at++) {
+    const mark = program[at] ?? '';
+    if (quote !== "'" && mark === '\\') {
+      part += mark + (program[++at] ?? '');
+    } else if (quote !== "'" && (mark === '`' || program.startsWith('$(', at))) {
+      return undefined;
+    } else if (quote !== '') {
+      part += mark;
+      if (mark === quote) quote = '';
+    } else if (/['"]/u.test(mark)) {
+      if (part.endsWith('$')) return undefined;
+      quote = mark;
+      part += mark;
+    } else if (mark === '#' || program.startsWith('<<', at)) {
+      return undefined;
+    } else if (/[;&\n]/u.test(mark) || program.startsWith('||', at)) {
+      if (mark === '|') at++;
+      parts.push(part);
+      part = '';
+    } else {
+      part += mark;
+    }
+  }
+  return quote === '' ? [...parts, part] : undefined;
 }
 
 function tokens(segment: string): readonly string[] {
@@ -413,9 +447,9 @@ export function isMoveRequest(command: string): boolean {
   return moveVerb.every((word, index) => values[position + index] === word);
 }
 
-/** The program a shell was handed: a Claude tool shell's payload, or what follows `-c`; `undefined` for a script file. */
+/** The program a shell is running: the command in a Claude tool shell, or what follows `-c`; `undefined` for a script file. */
 function shellProgram(argv: string): string | undefined {
-  const payload = claudeToolShellPayload(argv);
+  const payload = claudeCommandUnderWay(argv);
   if (payload !== undefined) return payload;
   const values = tokens(argv.trim());
   const head = basename(unquote(values[0] ?? ''));
@@ -447,9 +481,13 @@ export function classifyAroundMoveRequest(
     return 'unknown';
   // A pipeline's stages are separate processes, each judged on its own by the gate, so a single `|` does not split here:
   // only the commands strung together with `;`, `&&`, `||`, `&` or a newline are the shell's own work.
-  const rest = program
-    .replace(harmlessRedirect, '')
-    .split(/\|\||&&|[;&\n]/)
+  const read = program.replace(harmlessRedirect, '');
+  const strung = /\|\||&&|[;&\n]/;
+  const rest = (commandsOf(read) ?? read.split(strung))
+    .map(command => command.trim())
+    .filter(command => !isCall(command))
+    // A shell inside is asked the same question whole; any other command is judged piece by piece, whatever its quotes hold.
+    .flatMap(command => (shellProgram(command) === undefined ? command.split(strung) : [command]))
     .map(segment => segment.trim())
     .filter(segment => segment !== '' && !isCall(segment));
   return rest.length === 0
