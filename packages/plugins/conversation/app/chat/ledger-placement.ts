@@ -438,6 +438,28 @@ const stillLanding = (
   );
 };
 
+/** How long a row that landed through a turn file may wait to be told whose it is. */
+const UNNAMED_ROW_MS = 3_000;
+
+/**
+ * A row that has JUST landed through a turn file, while a message of the reader's is on its way and the ledger has not said yet which turn that one
+ * became. The pointer names a turn and no send, so nobody can say yet whether this is that message: drawn now it would stand beside the message's own
+ * bubble, twice for a moment. The next ledger read says it. Bounded by the row's own age, so a row is never kept back for longer than that.
+ */
+const notNamedYet = (entry: TranscriptEntry, records: readonly LedgerSendRecord[], nowMs: number): boolean =>
+  entry.kind === 'user' &&
+  entry.handoff?.kind === 'turn' &&
+  entry.at !== undefined &&
+  Math.abs(nowMs - entry.at) < UNNAMED_ROW_MS &&
+  records.some(
+    record =>
+      travelling(record) &&
+      record.turn === undefined &&
+      record.path === undefined &&
+      isOwnSend(record) &&
+      (instant(record.acceptedAt) ?? Number.POSITIVE_INFINITY) - RECORD_CLOCK_SLACK_MS <= (entry.at ?? 0),
+  );
+
 /** A send drawn as a bubble of its own. */
 const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
   id: sendRowId(record.sendId),
@@ -529,7 +551,7 @@ export const placeLedgerRows = (
       }));
     }
     const send = worn.get(index);
-    if (send === undefined) return [entry];
+    if (send === undefined) return notNamedYet(entry, unplaced, nowMs) ? [] : [entry];
     // What could not be cut out was still read here: above the answer to it, never at the end of the conversation.
     return [{ ...entry, id: sendRowId(send.sendId), send }, ...(kept.get(index) ?? []).map(ownBubble)];
   });

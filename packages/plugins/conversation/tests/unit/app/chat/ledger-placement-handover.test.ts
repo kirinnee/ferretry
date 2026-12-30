@@ -87,6 +87,30 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     expect(confirmed[1]?.send?.fate).toBe('delivered');
   });
 
+  test('that landed through a turn file the ledger has not named yet is one row at every moment, and no other row is kept back', () => {
+    const pointer = turnFileInstruction('/s/turns/turn-008.md');
+    const lands = (at: number) => user('t', pointer, at, { handoff: parseHandoffPointer(pointer) ?? undefined });
+    const { path: _path, turn: _turn, ...own } = send();
+    const ids = (row: TranscriptEntry, record: LedgerSendRecord, now: number) =>
+      placeLedgerRows([row], [record], T0 + now).map(each => each.id);
+
+    // Nobody can say yet whose the turn is: the message's own bubble alone. Named: that row, under the same key.
+    expect(ids(lands(1_000), own, 1_100)).toEqual([sendRowId('send-1')]);
+    expect(shape(placeLedgerRows([lands(1_000)], [{ ...own, path: 'turn-file', turn: 8 }], T0 + 1_200))).toEqual([
+      { id: sendRowId('send-1'), kind: 'user', send: 'send-1' },
+    ]);
+    // It was another's after all, or the ledger is not heard of: the row is drawn, for good.
+    expect(ids(lands(1_000), { ...own, path: 'turn-file', turn: 9 }, 1_200)).toEqual(['t', sendRowId('send-1')]);
+    expect(ids(lands(1_000), own, 4_000)).toEqual(['t', sendRowId('send-1')]);
+    // Nothing of the reader's is on its way that it could be: a row from before it, one typed as it is, a ferret's, one that is there; a clock that is off.
+    expect(ids(lands(-60_000), own, -59_900)).toContain('t');
+    expect(ids(lands(1_000), { ...own, path: 'direct' }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, from: 'mv-2' }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, fate: 'delivered', fateAt: iso(900) }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), own, -300_000)).toContain('t');
+    expect(ids(user('u', 'other words', 1_000), own, 1_100)).toContain('u');
+  });
+
   test('is matched through whitespace a composer or a harness adds, and never across case', () => {
     expect(shape(placeLedgerRows([user('b', ' ship   it\n', 0)], [send()], T0))).toEqual([
       { id: sendRowId('send-1'), kind: 'user', send: 'send-1' },
