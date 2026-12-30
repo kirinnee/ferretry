@@ -525,6 +525,20 @@ describe('only a person’s stop bars a ferret', () => {
     expect(r.ran).toEqual([]);
   });
 
+  test('a row that never had a yes (waiting from before, or stopped with none) does not hold the ferret back: its start begins, through the real store', async () => {
+    const r = await rig();
+    await r.start('F1', within(), false, 0, 'self');
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    await r.service.stop(FERRET.caller, 'F1');
+    await r.start('F2', within(), false, 0, 'self');
+    await r.service.stop(FERRET.caller, 'F2');
+    expect((await r.store.get('F2'))?.state).toBe('stopped');
+    expect((await r.store.get('F2'))?.approvedBy).toBeNull();
+    await r.service.start(FERRET, 'q2', 'F2', { spec: within() });
+    expect(await standing(r, 'F2')).toEqual({ approved: true, by: 'self' });
+  });
+
   test('a person’s stop bars it, as before', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
