@@ -350,7 +350,7 @@ describe('what stays', () => {
       num(mine),
     );
     tick += 1;
-    await topics.joinItems('ferret-a', mine as AskId, { from: [told as AskId], why: 'the same subject' });
+    await topics.joinItems('lead-up', mine as AskId, { from: [told as AskId], why: 'the same subject' });
     const before = await row(mine);
     expect(await refusal(close('lead-up', mine))).toContain('said something on');
     expect(await row(mine)).toEqual(before);
