@@ -8,7 +8,9 @@ import { defineConfig } from '../../../contract/index.ts';
 import { errorResponse } from '../../../contract/http.ts';
 import { isAskedAbout } from '../../../contract/ferret-ask.ts';
 import { BLINDING, blindingFile, UNDO_WINDOW_MS } from '../../../contract/ferret-undo.ts';
+import type { ConfigReturnNote } from '../../../contract/bound.ts';
 import type { ConfigDeclaration } from '../../../host/config/claims.ts';
+import { memoryFerretAsks } from '../../../host/config/ferret-asks-state.ts';
 import { memoryFerretUndo } from '../../../host/config/ferret-undo-state.ts';
 import { ferretUndo } from '../../../host/config/ferret-undo.ts';
 import { configAccess } from '../../../host/config/routes.ts';
@@ -285,6 +287,73 @@ describe('what can blind the app goes back by itself, by the daemon', () => {
     await tick();
     expect(late.returned).toEqual([{ ask, names: ['layout.yaml'], outcome: 'returned' }]);
     late.stop();
+  });
+
+  /**
+   * The daemon ends in the middle of putting a look back, and starts again. `line`: before the security log has its line; `word`: before the word to
+   * the ferret is owed; `forgotten`: before the entry is forgotten. Whatever comes after that place never happens. The log is one file for both runs
+   * and keeps one line for an ask, as Gate does.
+   */
+  const endsBefore = async (
+    place: 'line' | 'word' | 'forgotten',
+    { meanwhile, before = LAYOUT_TEXT }: { readonly meanwhile?: string; readonly before?: string | null } = {},
+  ) => {
+    const kept = memoryFerretUndo();
+    const asks = memoryFerretAsks();
+    const lines: ConfigReturnNote[] = [];
+    const returnLine = async (note: ConfigReturnNote): Promise<void> => {
+      if (!lines.some(line => line.ask === note.ask)) lines.push(note);
+    };
+    const never = new Promise<void>(() => undefined);
+    let ending = false;
+    const at = (here: typeof place) => ending && here === place;
+    const w = await settings({
+      files: before === null ? {} : { 'layout.yaml': before },
+      store: { load: asks.load, save: async next => await (at('word') ? never : asks.save(next)) },
+      undoStore: { load: kept.load, save: async next => await (at('forgotten') ? never : kept.save(next)) },
+      returnLine: async note => await (at('line') ? never : returnLine(note)),
+    });
+    await w.set(LOOK);
+    await say(w, 'yes');
+    const ask = (await card(w)).id;
+    const already = w.told.length;
+    ending = true;
+    await w.advance(UNDO_WINDOW_MS);
+    expect((await w.read('layout.yaml')) || null).toBe(before);
+    w.stop();
+    if (meanwhile !== undefined) await w.save('layout.yaml', meanwhile);
+    const next = await world({ defs: DEFS, fs: w.fs, store: asks, undoStore: kept, nowMs: w.state.nowMs, returnLine });
+    await tick();
+    next.stop();
+    // The same key is the same message, however often it is sent.
+    const words = new Map([...w.told.slice(already), ...next.told].map(word => [word.sendId, word.text]));
+    return { ask, lines, left: await kept.load(), text: await next.read('layout.yaml'), words: [...words] };
+  };
+
+  for (const [place, name] of [
+    ['line', 'its line stands'],
+    ['word', 'the ferret is told'],
+    ['forgotten', 'the change is forgotten'],
+  ] as const)
+    test(`a daemon that ends after the file went back and before ${name}: one line, of a return, and one word`, async () => {
+      const { ask, lines, left, text, words } = await endsBefore(place);
+      expect(lines).toEqual([{ ask, names: ['layout.yaml'], outcome: 'returned' }]);
+      expect(words).toEqual([[`kernel.ferret-ask:${ask}:back`, expect.stringContaining('went back by itself')]]);
+      expect(left).toEqual({ entries: [] });
+      expect(text).toBe(LAYOUT_TEXT);
+    });
+
+  test('a look that had no file before and is taken away again counts as returned too', async () => {
+    const { ask, lines, text } = await endsBefore('line', { before: null });
+    expect(lines).toEqual([{ ask, names: ['layout.yaml'], outcome: 'returned' }]);
+    expect(text).toBeFalsy();
+  });
+
+  test('a file the person changed while that daemon was not there is not called returned', async () => {
+    const mine = '# my hand\ntheme: dusk\n';
+    const { ask, lines, text } = await endsBefore('line', { meanwhile: mine });
+    expect(lines).toEqual([{ ask, names: ['layout.yaml'], outcome: 'stayed', stayed: ['layout.yaml'] }]);
+    expect(text).toBe(mine);
   });
 
   test('Keep ends the time: the look stays', async () => {

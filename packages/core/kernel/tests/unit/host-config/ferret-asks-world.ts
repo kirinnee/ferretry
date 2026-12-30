@@ -61,6 +61,8 @@ interface Options {
   readonly store?: FerretAsksStore;
   /** What an Undo would put back: given again, a restarted daemon. */
   readonly undoStore?: FerretUndoStore;
+  /** Writes the line of a change put back by itself into the security log; absent: into `returned`. */
+  readonly returnLine?: (note: ConfigReturnNote) => Promise<void>;
   readonly fs?: ReturnType<typeof createMemoryHostFs>;
   readonly nowMs?: number;
   readonly noAsks?: true;
@@ -154,8 +156,9 @@ export async function world(options: Options = {}) {
           judged.push(input.act);
           return (options.judge ?? (() => ({ allowed: true, mayLoosen: true })))(input);
         },
-        configReturned: (note: ConfigReturnNote) => {
-          returned.push(note);
+        configReturned: async (note: ConfigReturnNote) => {
+          if (options.returnLine === undefined) returned.push(note);
+          else await options.returnLine(note);
         },
         openConfigSetAct: ({ subject }: { subject: string }) => {
           subjects.push(subject);
