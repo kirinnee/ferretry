@@ -418,6 +418,8 @@ export interface FerretsPorts {
    * with `replaceLiveTerminal`. Unbound, a move answers `plugin_unavailable`.
    */
   move?(ferret: FerretId, runtime: string, options: MoveOptions): Promise<unknown>;
+  /** The moves module's read of what a move must not change (`FerretsApi.moveKeep`). Unbound: not known. */
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /** The moves module's read of the agent's own background jobs (the Warden's, through its port). Unbound: none. */
   agentJobs?: {
     blocking(ferret: FerretId): Promise<readonly AgentJob[]>;

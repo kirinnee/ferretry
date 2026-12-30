@@ -3,7 +3,13 @@ import { windowOf } from '../../../contract/context-window.ts';
 import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
 import type { SessionConfig, SessionState } from '../protocol/session.ts';
 import { served, type ServedChoice } from './served.ts';
-import { currentLaunchEffort, type LaunchModelSource, movedModel, movedModelSource } from '../session/launch/index.ts';
+import {
+  currentLaunchEffort,
+  currentLaunchModel,
+  type LaunchModelSource,
+  movedModel,
+  movedModelSource,
+} from '../session/launch/index.ts';
 
 /**
  * WHAT A MOVE ONTO ANOTHER LOGIN OF THE SAME HARNESS RUNS ON — decided from reads alone, and pure.
@@ -33,6 +39,24 @@ type Choice = ServedChoice;
 /** The model a runtime launches with when none is named, when it is servable. */
 const defaultChoice = (catalog: RuntimeModelCatalog | undefined): Choice | undefined =>
   catalog?.choices.find(entry => entry.isDefault === true);
+
+/**
+ * The model and effort a move that changes neither has to land on (`MoveOptions.keep`): the ones on record or reported since. A ferret
+ * started with no model named, whose first turn has not been answered (its login may have been full), has neither: it runs on the one its
+ * runtime launches with. `undefined`: not known.
+ */
+export function launchToKeep(
+  config: SessionConfig,
+  state: SessionState,
+  source: RuntimeModelCatalog | undefined,
+): { readonly model: string; readonly effort?: string } | undefined {
+  const model =
+    currentLaunchModel(config, state, () => true) ??
+    (state.observedModel === undefined ? defaultChoice(source)?.value : undefined);
+  if (model === undefined) return undefined;
+  const effort = currentLaunchEffort(config, state);
+  return { model, ...(effort === undefined ? {} : { effort }) };
+}
 
 export interface LoginPlanRequest {
   readonly config: SessionConfig;
