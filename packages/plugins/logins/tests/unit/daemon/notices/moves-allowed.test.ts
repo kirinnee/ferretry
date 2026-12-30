@@ -28,7 +28,12 @@ const UNSET: JobsUnderMoves = { says: 'unset', minutes: 5 };
 const HOLD: AboutJobs = () => async () => NO;
 const STOP: AboutJobs = () => async () => UNSET;
 
-const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<boolean>, aboutJobs?: AboutJobs) => {
+const world = (
+  rows: readonly LoginNoticeRow[],
+  noLoginEver?: () => Promise<boolean>,
+  aboutJobs?: AboutJobs,
+  daemonId?: string,
+) => {
   const store = new StubAsksV2Store();
   const asks = store.view('logins');
   const held = { rows, state: EMPTY, unread: false, now: NOW };
@@ -50,6 +55,7 @@ const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<bool
         },
       },
       nowMs: () => held.now,
+      ...(daemonId === undefined ? {} : { daemonId }),
       ...(noLoginEver === undefined ? {} : { noLoginEver }),
       ...(aboutJobs === undefined ? {} : { aboutJobs }),
       warn: message => void warned.push(message),
@@ -393,5 +399,64 @@ describe('the same line where nothing is said of background jobs: they are stopp
       'five minutes',
       '20 minutes',
     ]);
+  });
+});
+
+describe('the way to the page of Settings that a line names', () => {
+  const MACHINE = 'machine-1';
+  const LOGINS = '[Settings › Logins](/d/machine-1/settings/logins/logins)';
+  const WARDEN = '[Settings › Warden](/d/machine-1/settings/warden)';
+  const BOX = '"Stop its background jobs if they are in the way"';
+
+  it('links the page of the logins in the line about moves, of the computer that says it', async () => {
+    const w = world(TWO, undefined, undefined, MACHINE);
+    await w.pass();
+    expect((await w.context())?.at(-1)).toBe(
+      `To keep a login out, for example one of a company, open it in ${LOGINS} and turn off "Allow automatic moves".`,
+    );
+  });
+
+  it('links the Warden, and not the logins, where the line speaks of the box for background jobs', async () => {
+    const hold = world(TWO, undefined, HOLD, MACHINE);
+    await hold.pass();
+    const held = (await hold.context()) ?? [];
+    expect(held.at(-1)).toBe(
+      `Background jobs still hold a move on this computer. To change that, open ${WARDEN} and tick ${BOX}.`,
+    );
+    expect(held.filter(line => line.includes(LOGINS))).toHaveLength(1);
+
+    const stop = world(TWO, undefined, STOP, MACHINE);
+    await stop.pass();
+    expect(((await stop.context()) ?? []).at(-1)).toContain(
+      `To let them hold a move, open ${WARDEN} and untick ${BOX}.`,
+    );
+  });
+
+  it('links the Warden in the lines about the jobs alone', async () => {
+    const answered = [login('home', 'set'), login('work', 'set')];
+    const hold = world(answered, undefined, HOLD, MACHINE);
+    await hold.pass();
+    expect(await hold.contextOf((await hold.jobs())[0])).toBe(`To change that, open ${WARDEN} and tick ${BOX}.`);
+    const stop = world(answered, undefined, STOP, MACHINE);
+    await stop.pass();
+    expect(await stop.contextOf((await stop.stopped())[0])).toMatch(
+      /^This begins .+\. To let them hold a move, open \[Settings › Warden\]\(\/d\/machine-1\/settings\/warden\) and untick /u,
+    );
+  });
+
+  it('puts the id of the computer in the address as one path part, and says the page in words where the id is not known', () => {
+    expect(movesAllowedWords(TWO, undefined, undefined, 'a b/c')?.context).toContain(
+      '(/d/a%20b%2Fc/settings/logins/logins)',
+    );
+    expect(movesAllowedWords(TWO)?.context).toContain('open it in Settings › Logins and turn off');
+    expect(movesAllowedWords(TWO)?.context).not.toContain('](');
+  });
+
+  it('keeps the three names the hour is counted from, and the number of each', async () => {
+    const w = world(TWO, undefined, STOP, MACHINE);
+    await w.pass();
+    expect(Object.keys(w.held.state.raised).sort()).toEqual(['moves:allowed', 'moves:jobs-stop']);
+    expect(movesFrom(w.held.state)).toBe(NOW + HOUR);
+    expect(jobsStoppedFrom(w.held.state)).toBe(NOW + HOUR);
   });
 });
