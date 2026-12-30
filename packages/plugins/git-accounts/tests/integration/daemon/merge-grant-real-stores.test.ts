@@ -441,7 +441,12 @@ describe('a task made from an item on the topic of another ferret', () => {
       clock: { now: () => new Date().toISOString() },
       publish: { changed: () => {} },
     };
-    const topics = new TopicsService({ ...deps, activity: () => 'unavailable' });
+    const topics = new TopicsService({
+      ...deps,
+      activity: () => 'unavailable',
+      // The two leads work in one project, so an item of one may stand on the topic of the other.
+      ferretFacts: async () => ({ ended: false, project: 'garden' }),
+    });
     const fields = new TopicFieldsService({ ...deps, topics });
     const by = (ferret: string) => ({ requestId: crypto.randomUUID(), by: ferret });
     const shed = await topics.createTopic(

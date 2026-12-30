@@ -14,8 +14,8 @@
         "enabled": true,
         "when": ["rate_limited", "login_ended"],
         "targets": [],
-        "forceStopBackground": false,
-        "waitMinutes": 10,
+        "forceStopBackground": true,
+        "waitMinutes": 5,
         "maxMovesPerHour": 1,
         "minHeadroomPercent": 20,
         "nearLimitPercent": 95
@@ -188,8 +188,8 @@
         "enabled": true,
         "when": ["rate_limited", "login_ended"],
         "targets": [],
-        "forceStopBackground": false,
-        "waitMinutes": 10,
+        "forceStopBackground": true,
+        "waitMinutes": 5,
         "maxMovesPerHour": 1,
         "minHeadroomPercent": 20,
         "nearLimitPercent": 95

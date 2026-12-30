@@ -230,7 +230,7 @@ export function ClosedFoot({
         <ul className="fy-topic-closed">
           {rows.map(row => (
             <li className="fy-topic-closed__item" key={row.id}>
-              <TopicRows now={now} onOpen={onOpen} rows={[row]} />
+              <TopicRows now={now} onOpen={onOpen} rows={[row]} stands="Archived" />
               <TidyWords line={closedBy.get(row.id)} />
               <Button onClick={() => onReopen(row.id)} size="sm" type="button" variant="quiet">
                 {closedBy.get(row.id)?.kind === 'joined' ? 'Undo' : 'Open again'}
