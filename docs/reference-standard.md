@@ -462,7 +462,9 @@ reference of the person's own message:
   Conversation's `conversation.keep-words` hook (the same road as "Ask a ferret about this"), the page stays open, and a line says "The quote is in
   <name>'s message box." with the name as the way to the chat. A ferret that is gone or archived, or no Conversation on the machine: the button says
   **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
-  Declared limit: the words are kept by THIS browser, so another device sees them only when this browser draws that ferret's box.
+  Declared limits: (1) the words are kept by THIS browser, so another device sees them only when this browser draws that ferret's box;
+  (2) a ferret with an open question of its own has its chat drawn UNDER that question, so the quote stands in the ferret's own box, which is
+  out of sight until the question is left — the line still names the ferret and leads to its chat.
 - **The chip above the box** says the reference and the first words of its quote, so two quotes of one thing are told apart.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
 - **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
