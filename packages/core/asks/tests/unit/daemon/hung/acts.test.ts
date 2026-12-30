@@ -145,6 +145,105 @@ describe('which question is an act, and whose word that is', () => {
   });
 });
 
+describe('one question for one plan: an item that is about the task has its yes, also without a tab for it', () => {
+  const plain = { tabs: 'not-needed' };
+  const linked = (...tasks: string[]) => ({ ...plain, links: { tasks } });
+  const named = (now: string) => ({ ...plain, now });
+  const tabsOf = async (id: AskId) =>
+    (await topics.readAgenda(id, { existing: false }))?.page?.tabs.map(tab => ('fromWork' in tab ? `${tab.fromWork} ${tab.task}` : tab.id));
+
+  test('it links the task: one row, whichever came first, with the text beside the button; what the ferret wrote stays as it is', async () => {
+    const before = await write([], linked('F1'));
+    const first = await ask('F1');
+    const second = await ask('F2');
+    const after = await write([], linked('F2'));
+    expect(await inbox()).toEqual(expect.arrayContaining([before, after]));
+    expect((await inbox()).length).toBe(2);
+    for (const [host, question, task] of [
+      [before, first, 'F1'],
+      [after, second, 'F2'],
+    ] as const) {
+      expect((await acts(host)).map(act => act.id)).toEqual([question]);
+      expect(await tabsOf(host)).toEqual([`spec ${task}`]);
+    }
+    const stored = await rig.db().read<{ body: string }>('SELECT body_json AS body FROM ask_objects WHERE ask_id = ?', [
+      Number(before.slice(1)),
+    ]);
+    expect(stored.ok && stored.value[0]?.body.includes('fromWork')).toBe(false);
+    await approve(first);
+    expect(await states(before)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('its words name the one task: the same; a word in passing is no home for a yes', async () => {
+    const host = await write([], named('You asked for a quick search. The plan of &F12 is written and waits.\n\nRead it.'));
+    const question = await ask('F12');
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+    for (const now of [
+      'Two things run now. &F3 is done, and next comes &F4.\n\nNothing for you.',
+      'The task &F34 is another one than you think of here.\n\nNothing for you.',
+      'F3 is named without its sign, so it may be anything.\n\nNothing for you.',
+    ])
+      expect(await acts(await write([], named(now)))).toEqual([]);
+    const alone = await ask('F3');
+    expect(await inbox()).toContain(alone);
+    // It links another task: that one it is about, whatever its words name.
+    expect(await acts(await write([], { ...linked('F9'), now: 'It goes the way of &F3.\n\nNothing for you.' }))).toEqual([]);
+  });
+  test('another ferret, or an item without a page, never has it', async () => {
+    const other = await write([], linked('F1'), 'f-finch');
+    const words = await write([], named('The plan of &F1 is written and waits.\n\nRead it.'), 'f-finch');
+    const question = await ask('F1');
+    expect([await acts(other), await acts(words)]).toEqual([[], []]);
+    expect(await inbox()).toContain(question);
+  });
+  test('of several the one with the tab has it, then the one about the fewest tasks, then the newest', async () => {
+    const tab = await write(['F1']);
+    await write([], linked('F1'));
+    await ask('F1');
+    expect((await acts(tab)).length).toBe(1);
+    const one = await write([], linked('F2'));
+    await write([], linked('F2', 'F3', 'F4'));
+    await ask('F2');
+    expect((await acts(one)).length).toBe(1);
+    await write([], linked('F5'));
+    const newest = await write([], linked('F5'));
+    await ask('F5');
+    expect((await acts(newest)).length).toBe(1);
+  });
+  test('an item with options of its own: a press on one answers only that one, both ways', async () => {
+    const own = {
+      ...linked('F1'),
+      type: 'choice',
+      options: [
+        { label: 'Build it', detail: 'It starts.' },
+        { label: 'No', detail: 'Nothing changes.' },
+      ],
+      recommended: 'Build it',
+      why: 'It is what you asked for.',
+    };
+    const host = await write([], own);
+    const question = await ask('F1');
+    await approve(question);
+    expect((await topics.readAgenda(host, { existing: false }))?.state).toBe('open');
+    expect(await inbox()).toContain(host);
+    const second = await write([], { ...own, links: { tasks: ['F2'] } });
+    const waits = await ask('F2');
+    const choice = (await topics.readAgenda(second, { existing: false }))?.action as { options: { id: string }[] };
+    await reply(second, { type: 'choice', choice: choice.options[0]?.id });
+    expect((await topics.readAgenda(waits, { existing: false }))?.state).toBe('open');
+  });
+  test('answered, or put off, in the moment the plan comes: the yes is never lost', async () => {
+    const answered = await write([], linked('F1'));
+    await reply(answered, { type: 'got-it' });
+    const alone = await ask('F1');
+    expect(await inbox()).toContain(alone);
+    const later = await write([], linked('F2'));
+    const hung = await ask('F2');
+    await reply(later, { type: 'words', text: 'Not this way.' });
+    expect((await topics.readAgenda(hung, { existing: false }))?.state).toBe('open');
+    expect((await states(later))[0]?.[2]).toBe('resting');
+  });
+});
+
 describe('three specs on one item', () => {
   test('one row in every list, whichever came first; each has its own key, version and answer', async () => {
     const first = await ask('F1');

@@ -23,11 +23,38 @@ const HOLDS = '#holds';
 const RESTS = '#rests';
 const SHOWS = '#shows';
 
-/** What an item shows, as offer keys: only an agenda its ferret wrote itself. `item` is SQL for its id. */
-const shown = (item: string): string =>
+/** The task in an offer key: what follows the ferret and the kind. `w` is the ledger row, `s` the item of that ferret. */
+const TASK_OF_OFFER = `substr(w.raise_key, length(s.from_ferret) + 2 + instr(substr(w.raise_key, length(s.from_ferret) + 2), '/'))`;
+
+/** What an item shows in a tab, as offer keys: only an agenda its ferret wrote itself. `item` is SQL for its id. */
+const shownInTab = (item: string): string =>
   `SELECT s.from_ferret || '/' || CASE WHEN t.type = 'object' THEN json_extract(t.value, '$.fromWork') END || '/' || CASE WHEN t.type = 'object' THEN json_extract(t.value, '$.task') END
    FROM asks s JOIN ask_objects so ON so.ask_id = s.id, json_each(CASE WHEN json_valid(so.body_json) THEN so.body_json ELSE '{}' END, '$.page.tabs') t
    WHERE s.id = ${item} AND s.kind = 'agenda' AND s.raised_by = 'agent' AND t.type = 'object' AND json_extract(CASE WHEN t.type = 'object' THEN t.value END, '$.fromWork') IS NOT NULL`;
+
+/** The body of an item its ferret wrote, as a page: `s` is its row. One without a page has no place for a button. */
+const PAGE_ITEM = `s.kind = 'agenda' AND s.raised_by = 'agent' AND json_type(CASE WHEN json_valid(so.body_json) THEN so.body_json ELSE '{}' END, '$.page') = 'object'`;
+const LINKED = `CASE WHEN json_valid(so.body_json) THEN so.body_json ELSE '{}' END, '$.links.tasks'`;
+
+/**
+ * What an item is ABOUT, as offer keys: the plan and the design of each task it links and, where it links none, those of the ONE task its words name as
+ * `&F12`. A ferret that names the task has said where the yes belongs: beside such an item a second one would ask the same thing again.
+ */
+const about = (item: string): string =>
+  `SELECT s.from_ferret || '/' || k.kind || '/' || l.value FROM asks s JOIN ask_objects so ON so.ask_id = s.id, json_each(${LINKED}) l, (SELECT 'spec' AS kind UNION ALL SELECT 'design') k
+   WHERE s.id = ${item} AND ${PAGE_ITEM} AND l.type = 'text'
+   UNION ALL
+   SELECT w.raise_key FROM asks s JOIN ask_objects so ON so.ask_id = s.id
+     JOIN raise_keys w ON w.raiser = '${OFFERED}' AND w.raise_key > s.from_ferret || '/' AND w.raise_key < s.from_ferret || '0'
+   WHERE s.id = ${item} AND ${PAGE_ITEM} AND coalesce(json_array_length(${LINKED}), 0) = 0
+     AND s.title || ' ' || so.body_json GLOB '*&' || ${TASK_OF_OFFER} || '[^0-9]*' AND replace(s.title || ' ' || so.body_json, '&' || ${TASK_OF_OFFER}, '') NOT GLOB '*&F[0-9]*'`;
+
+/** Everything an item can hold the yes to: what it shows, and what it is about. */
+const shown = (item: string): string => `${shownInTab(item)} UNION ALL ${about(item)}`;
+
+/** Which of a ferret's items has the yes, of several that could: the one with the tab, then the one about the fewest tasks, then the newest. `i` is its row. */
+const nearestFirst = (offer: string): string =>
+  `${offer} IN (${shownInTab('i.id')}) DESC, (SELECT coalesce(json_array_length(${LINKED}), 0) FROM ask_objects so WHERE so.ask_id = i.id), i.id DESC`;
 
 /** The questions an item holds: `h` is the ledger row. A range of the primary key ('0' follows '/'). */
 const held = (item: string): string =>
@@ -150,7 +177,7 @@ export const OFFERS: Plan = {
 /**
  * Puts every question that ask `id` touches where it belongs, in this order: what it held and holds no longer is let go; when it is a question that is over,
  * its item goes back to its ferret (only an item that asks nothing else) and its offer ends; then each offered question that stands nowhere goes onto
- * the newest open item of its ferret that shows its thing. `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
+ * the open item of its ferret that shows its thing, or is about its task ({@link nearestFirst}). `freed`: the open questions `id` held before this write. `overdue`: let go of them whatever it shows.
  */
 export function settleHung(id: number, freed: readonly number[], overdue = false): Statement[] {
   const list = JSON.stringify(freed);
@@ -180,7 +207,7 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
     {
       sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${ON}', CAST(placed.question AS TEXT), placed.item FROM (
               SELECT f.ask_id AS question, (SELECT i.id FROM asks i WHERE i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open'
-                AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')}) ORDER BY i.id DESC LIMIT 1) AS item
+                AND i.kind = 'agenda' AND i.raised_by = 'agent' AND (?3 = 0 OR i.id <> ?1) AND f.raise_key IN (${shown('i.id')}) ORDER BY ${nearestFirst('f.raise_key')} LIMIT 1) AS item
               FROM raise_keys f JOIN asks q ON q.id = f.ask_id
               WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT))
                 AND (f.ask_id = ?1 OR f.ask_id IN (SELECT value FROM json_each(?2)) OR f.raise_key IN (${shown('?1')}))) placed WHERE placed.item IS NOT NULL
@@ -210,9 +237,9 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
   ];
 }
 
-/** The newest open item of the offer's ferret that shows its thing: where {@link settleHung} puts it. */
+/** The open item of the offer's ferret that shows its thing: where {@link settleHung} puts it. */
 export const planShowing = (key: string): Plan => ({
-  sql: `SELECT i.id FROM asks i WHERE i.from_ferret = substr(?1, 1, instr(?1, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND ?1 IN (${shown('i.id')}) ORDER BY i.id DESC LIMIT 1`,
+  sql: `SELECT i.id FROM asks i WHERE i.from_ferret = substr(?1, 1, instr(?1, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND ?1 IN (${shown('i.id')}) ORDER BY ${nearestFirst('?1')} LIMIT 1`,
   params: [key],
 });
 

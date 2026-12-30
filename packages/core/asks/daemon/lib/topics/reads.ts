@@ -21,7 +21,7 @@ import {
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
-import { actsRead, shownRead } from '../hung/reads.ts';
+import { actsRead, shownRead, withActTabs } from '../hung/reads.ts';
 import { type HeldDb, planHeld, planItemOf, planRests, planShown, type ShownDb } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
@@ -186,7 +186,7 @@ export async function readAgenda(
       links: stored.links,
     },
     // Beside `agenda`, never inside it: a reader that knows no page drops the neighbour, and the plain `agenda` above is all it reads.
-    ...(stored.page === undefined ? {} : { page: stored.page }),
+    ...(stored.page === undefined ? {} : { page: withActTabs(stored.page, snapshot.acts.hung ?? []) }),
     action: (rounds.at(-1) as AgendaRound).action,
     ...(talk === 0 ? {} : { talk }),
     ...(wordsWith.length === 0 ? {} : { wordsWith }),
