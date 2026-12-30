@@ -203,6 +203,11 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    * person. Absent: this box takes no files.
    */
   readonly addFiles?: (files: readonly File[]) => void;
+  /**
+   * Sends what the box holds now as the message it is, by the box's own way (its row in the chat, its outbox, its looks at a send that is
+   * not sure): for a form that has given its answer and leaves the words to the box. Absent: this box does not send for another.
+   */
+  readonly sendDraft?: () => void;
 }
 
 const targets = new Map<string, ComposerQuoteTarget>();
