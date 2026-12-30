@@ -123,6 +123,7 @@ const runtime = new ShellRuntime({
   surfaces: generated.surfaces,
   daemons,
   connect: connector({ crypto, claims: registered.claims, carriers: registered.carriers, direct }),
+  wayShut: registered.wayShut,
   passkey: () => passkey.passkey,
   daemonless: { views: daemonless.views, location: () => window.location.href },
   ...browserDeviceStores(window, now), // sealed held reads, Device Sync's copy and unsaved file drafts, one store per daemon (none where IndexedDB is refused)

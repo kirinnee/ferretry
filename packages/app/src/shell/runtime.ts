@@ -35,6 +35,7 @@ import { indexSurfaces, type SurfaceEntry } from '../surfaces/registry.ts';
 import { hidesUi, withoutUi } from '../surfaces/simple-mode-ui.ts';
 import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
+import type { WayShutSource } from '../connect/way-shut.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
 import { AppHookCache, appHookProviders } from '../surfaces/app-hooks.ts';
 import type { SettingBinding } from './setting-bindings.ts';
@@ -121,6 +122,11 @@ export interface ShellRuntimeOptions {
    */
   readonly drafts?: DraftStores | null;
   readonly connect: TransportFactory;
+  /**
+   * Whether the way this device chose to reach a computer is the thing that is shut (`connect/way-shut.ts`, Connections' answer):
+   * what every "offline" line asks first. Absent, no line says anything new.
+   */
+  readonly wayShut?: WayShutSource;
   /**
    * Access's passkey provision, read per connection (`passkey/passkey.ts`): its handler is what every daemon call
    * consults on an unlock or step-up refusal, its prompts what the frame mounts. Absent, nothing asks.
@@ -211,6 +217,7 @@ export class ShellRuntime {
   readonly surfaces: readonly SurfaceEntry[];
   readonly byId: ReadonlyMap<string, SurfaceEntry>;
   readonly daemons: DaemonList;
+  readonly wayShut: WayShutSource | undefined;
   readonly #connect: TransportFactory;
   readonly #activation: () => boolean;
   readonly #now: () => number;
@@ -308,6 +315,7 @@ export class ShellRuntime {
     // A machine unpaired or revoked takes its home choice with it, even while nothing is drawing the home machine.
     options.daemons.subscribe(() => this.home.get());
     this.#connect = options.connect;
+    this.wayShut = options.wayShut;
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;
     this.#quiet = new QuietBook(this.#now, options.quietGraceMs);

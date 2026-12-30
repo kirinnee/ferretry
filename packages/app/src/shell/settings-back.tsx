@@ -110,7 +110,7 @@ export function SettingsLines({
   const machine = daemonTitle(paired);
   return (
     <>
-      {away ? <SettingsOfflineLine machine={machine} onLookAgain={retry} /> : null}
+      {away ? <SettingsOfflineLine machine={machine} daemon={paired.daemon} onLookAgain={retry} /> : null}
       {back.ask && !away ? <SettingsBackLine machine={machine} onRead={back.readAgain} /> : null}
     </>
   );

@@ -1,86 +1,62 @@
 /**
  * THE WAY OUT OF A CARRIER THIS DEVICE CANNOT REACH A MACHINE OVER.
  *
- * A device that chose one carrier ("Tunnel only", "WebRTC only", "Relay only") and cannot reach its machine over it has
- * nowhere to go: every screen of the machine is replaced by "this device cannot reach this daemon", and the preference
- * that caused it lives on a screen of the very machine it hides. The preference is this browser's own, so clearing it
- * needs no machine. This view is mounted once at the frame root (a device view), whatever screen is open, and says so
- * for each machine that is in an outage on a carrier its person narrowed to: one button, "Use the default",
- * which forgets the choice and sends nothing to the machine.
+ * A device that chose one carrier ("Tunnel only", "WebRTC only", "Relay only") and gets no answer over it has nowhere to
+ * go: every screen of the machine is replaced by "this device cannot reach this daemon", and the preference that caused
+ * it lives on a screen of the very machine it hides. The preference is this browser's own, so clearing it needs no
+ * machine. This view is mounted once at the frame root (a device view), whatever screen is open, and says so for each
+ * machine in an outage on a way its person narrowed to: one button ("Back to Relay", "Use the default"), which changes
+ * the choice and sends nothing to the machine.
+ *
+ * WHAT IS TRUE is decided once, by the {@link WayShutBook} the shell's own lines read too: over a narrowed way no answer
+ * does not say the machine is off, so the line says what this device can say and that the machine may be on. While a line
+ * of the shell says the same for the same machine this one stands down, so the press is never offered twice; after the
+ * press it shows "Trying…" and then nothing when that way gets no answer either.
  */
 
-import type { DaemonList, PairedDaemon } from '@ferretry/app';
+import type { DaemonList, PairedDaemon, WayShut } from '@ferretry/app';
+import { wayShutWords } from '@ferretry/app';
 import { createElement, useSyncExternalStore } from 'react';
-import {
-  CARRIER_PREFERENCE_LABEL,
-  type CarrierPreference,
-  type CarrierPreferenceStore,
-} from '../../lib/carrier-preference.ts';
-import type { ConnectionHealthState, DaemonConnectionHealth } from '../../lib/connection-health.ts';
+import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
 import { Button } from '../../shell/primitives.tsx';
+import type { WayShutBook } from './way-shut-book.ts';
 
-/** What the escape reads: this device's choices, and how well each machine is being reached. */
+/** What the escape reads: this device's choices (only to know when any exist), and the one fact of each machine's way. */
 export interface CarrierEscapePorts {
-  readonly preferences: Pick<CarrierPreferenceStore, 'snapshot' | 'subscribe' | 'reset' | 'set'>;
-  readonly health: Pick<DaemonConnectionHealth, 'state' | 'subscribe'>;
+  readonly preferences: Pick<CarrierPreferenceStore, 'snapshot' | 'subscribe'>;
+  readonly wayShut: Pick<WayShutBook, 'of' | 'subscribe' | 'claimed' | 'subscribeClaims'>;
 }
 
-/** Said when the escape is offered. */
-const CARRIER_ESCAPE_ACTION = 'Use the default';
-
-/** Said when the choice that is to blame is "Tunnel only": the one press goes to Relay, which this device can reach. */
-const TUNNEL_ESCAPE_ACTION = 'Back to Relay';
-
-/**
- * The choice that is to blame, if any: a preference that narrows the walk (anything but Auto) for a machine that is in
- * an outage which is not the device's own network. Auto walks every carrier, so it is never the reason nothing carries.
- */
-export const stuckPreference = (
-  chosen: CarrierPreference | undefined,
-  health: ConnectionHealthState,
-): CarrierPreference | undefined =>
-  chosen === undefined || chosen === 'auto' || health.kind !== 'reconnecting' || health.cause === 'device-offline'
-    ? undefined
-    : chosen;
-
-const noHealth: ConnectionHealthState = Object.freeze({ kind: 'unknown' });
-
 function EscapeFor({ daemon, ports }: { readonly daemon: PairedDaemon; readonly ports: CarrierEscapePorts }) {
-  const chosen = useSyncExternalStore(
-    listener => ports.preferences.subscribe(() => listener()),
-    ports.preferences.snapshot,
-    ports.preferences.snapshot,
+  const way: WayShut | undefined = useSyncExternalStore(
+    listener => ports.wayShut.subscribe(daemon.daemon, listener),
+    () => ports.wayShut.of(daemon.daemon),
+    () => undefined,
   );
-  const health = useSyncExternalStore(
-    listener => ports.health.subscribe(daemon.daemon, listener),
-    () => ports.health.state(daemon.daemon),
-    () => noHealth,
+  const claimed = useSyncExternalStore(
+    listener => ports.wayShut.subscribeClaims(listener),
+    () => ports.wayShut.claimed(daemon.daemon),
+    () => false,
   );
-  const stuck = stuckPreference(chosen[daemon.daemon], health);
-  if (stuck === undefined) return null;
-  const tunnel = stuck === 'tunnel';
+  if (way === undefined || claimed) return null;
   return (
     <div
       role="status"
       data-carrier-escape={daemon.daemon}
       className="fy-shell-line m-0 flex min-w-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-fg"
     >
-      <span className="min-w-0">
-        {tunnel
-          ? `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”. ${daemon.machine} may be off or asleep, or something on this device’s network blocks the tunnel.`
-          : `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”.`}
-      </span>
-      <Button
-        type="button"
-        variant="primary"
-        className="min-h-[44px]"
-        data-carrier-escape-action=""
-        onClick={() =>
-          tunnel ? ports.preferences.set(daemon.daemon, 'relay') : ports.preferences.reset(daemon.daemon)
-        }
-      >
-        {tunnel ? TUNNEL_ESCAPE_ACTION : CARRIER_ESCAPE_ACTION}
-      </Button>
+      <span className="min-w-0">{wayShutWords(daemon.machine, way)}</span>
+      {way.act === undefined ? null : (
+        <Button
+          type="button"
+          variant="primary"
+          className="min-h-[44px]"
+          data-carrier-escape-action=""
+          onClick={way.act.run}
+        >
+          {way.act.label}
+        </Button>
+      )}
     </div>
   );
 }

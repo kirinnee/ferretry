@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { wayShutWords } from '../connect/way-shut.ts';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import { useOptionalShell } from './context.tsx';
 import { ShellLine } from './views.tsx';
+import { useWayShut, useWayShutClaim } from './way-shut.ts';
 
 /** The one sentence a settings page says while its machine is away, whatever the page is (the shell says it, a plugin never words it again). */
 export const settingsOfflineWords = (machine: string): string =>
@@ -78,17 +80,29 @@ export function useMachineAway(daemon: string, onBack?: () => void): boolean {
  * THE ONE LINE OVER A SETTINGS PAGE WHILE ITS MACHINE IS AWAY, so a page that waits on the machine (or ends in an error of its
  * own) is never a heading alone with no word why. It leaves by itself when the machine is back; it holds nothing, so nothing
  * typed is lost. "Look again now" dials the machine now and always answers: when nothing changed it says so.
+ *
+ * WHEN THE WAY THIS DEVICE CHOSE GETS NO ANSWER (`daemon` given, Connections says so: `connect/way-shut.ts`) the machine is not
+ * said to be offline, for it may be on: the line says what this device can say, and its first press tries another way. After
+ * that press it says "Trying…" until there is an answer, and when that gets none either it says what it always said.
  */
 export function SettingsOfflineLine({
   machine,
+  daemon,
   onLookAgain,
   words = settingsOfflineWords,
+  shutTail = '',
 }: {
   readonly machine: string;
+  /** Which machine this is, so the line can ask whether only the chosen way is in trouble. */
+  readonly daemon?: string;
   readonly onLookAgain: () => void;
   /** The sentence, when the line stands where it is not a settings page (the ferret list says what it cannot read). */
   readonly words?: (machine: string) => string;
+  /** What the page adds to the way-chosen sentence about itself (the ferret list: "Its ferrets show when it answers."). */
+  readonly shutTail?: string;
 }) {
+  const way = useWayShut(daemon);
+  useWayShutClaim(daemon, way !== undefined);
   // After a press: "Looking…" for the 3 s every dial gets; only if the machine is still away then, "Looked just now: still offline."
   // for a while. A machine that is back takes the whole line away, so nothing of this is left.
   const [phase, setPhase] = useState<'idle' | 'looking' | 'still'>('idle');
@@ -108,7 +122,12 @@ export function SettingsOfflineLine({
   }, [onLookAgain, phase]);
   return (
     <div className="fy-settings-offline" data-settings-offline="">
-      <ShellLine tone="warn">{words(machine)}</ShellLine>
+      <ShellLine tone="warn">{way === undefined ? words(machine) : wayShutWords(machine, way, shutTail)}</ShellLine>
+      {way?.act === undefined ? null : (
+        <button type="button" className="kt-btn" data-variant="primary" data-way-shut-act="" onClick={way.act.run}>
+          {way.act.label}
+        </button>
+      )}
       <button
         type="button"
         className="kt-btn"
@@ -137,10 +156,13 @@ export function MachineOfflineLine({
   daemon,
   away,
   words,
+  shutTail,
 }: {
   readonly daemon: string;
   readonly away: boolean;
   readonly words?: (machine: string) => string;
+  /** What this page adds to the sentence said when only the chosen way gets no answer. */
+  readonly shutTail?: string;
 }) {
   const shell = useOptionalShell();
   const paired = shell?.runtime.daemons.get(daemon);
@@ -148,8 +170,10 @@ export function MachineOfflineLine({
   return (
     <SettingsOfflineLine
       machine={daemonTitle(paired)}
+      daemon={daemon}
       onLookAgain={() => shell.runtime.retryReads()}
       {...(words === undefined ? {} : { words })}
+      {...(shutTail === undefined ? {} : { shutTail })}
     />
   );
 }

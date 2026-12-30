@@ -1,5 +1,6 @@
 import type { AppImplementation, Manifest, PluginClient } from '@ferretry/kernel/manifest';
 import type { MemberCarriers } from './member.ts';
+import type { WayShutSource } from './way-shut.ts';
 import type { NavigateOptions } from '../router/router.tsx';
 import type { DeclaredFragment, FragmentDecl } from '../router/address.ts';
 import type { ScreenRef } from '../layout/engine.ts';
@@ -401,6 +402,8 @@ export interface ShellProvides {
   readonly introducer?: (context: Pick<AppHookContext, 'client' | 'daemon'>) => void;
   /** Connections only: the carriers a pairing walks. */
   readonly pairing?: (ports: ConnectPorts) => PairingCarriers;
+  /** Whether the way a person chose is what is shut for a computer, so no line calls it offline (Connections only; `way-shut.ts`). */
+  readonly wayShut?: (ports: ConnectPorts) => WayShutSource;
   /** Connections only: the carriers a member session walks to a publisher this browser is not paired with. */
   readonly member?: (ports: ConnectPorts) => MemberCarriers;
   /** Connections only: what the hosted relay's advertisement said (one read per document), for daemon-less screens. */
@@ -507,6 +510,7 @@ export interface RegisteredConnect {
   readonly pairing: PairingCarriers | undefined;
   readonly member: MemberCarriers | undefined;
   readonly hostedRelay: (() => Promise<HostedRelayState>) | undefined;
+  readonly wayShut: WayShutSource | undefined;
   readonly failures: readonly { readonly plugin: string; readonly reason: string }[];
 }
 
@@ -520,6 +524,7 @@ export function registeredConnect(surfaces: readonly SurfaceEntry[], ports: Conn
   let pairing: PairingCarriers | undefined;
   let member: MemberCarriers | undefined;
   let hostedRelay: (() => Promise<HostedRelayState>) | undefined;
+  let wayShut: WayShutSource | undefined;
   const carriers: CarrierDialer[] = [];
   const failures: { plugin: string; reason: string }[] = [];
   const attempt = <T>(plugin: string, build: () => T): T | undefined => {
@@ -549,13 +554,17 @@ export function registeredConnect(surfaces: readonly SurfaceEntry[], ports: Conn
     if (makeRelay !== undefined && hostedRelay === undefined && CARRIER_TAKERS.includes(entry.id)) {
       hostedRelay = attempt(entry.id, () => makeRelay(ports));
     }
+    const makeWayShut = provides.wayShut;
+    if (makeWayShut !== undefined && wayShut === undefined && CARRIER_TAKERS.includes(entry.id)) {
+      wayShut = attempt(entry.id, () => makeWayShut(ports));
+    }
     const makePairing = provides.pairing;
     if (makePairing !== undefined && pairing === undefined && CARRIER_TAKERS.includes(entry.id)) {
       pairing = attempt(entry.id, () => makePairing(ports));
     }
   }
   carriers.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  return { claims, carriers, pairing, member, hostedRelay, failures };
+  return { claims, carriers, pairing, member, hostedRelay, wayShut, failures };
 }
 
 /**

@@ -5,6 +5,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { deviceViewHarness, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { carrierEscapeView } from '../../../app/features/carrier/carrier-escape.tsx';
+import { WayShutBook } from '../../../app/features/carrier/way-shut-book.ts';
 import { CarrierPreferenceStore } from '../../../app/lib/carrier-preference.ts';
 import type { ConnectionHealthState } from '../../../app/lib/connection-health.ts';
 
@@ -56,11 +57,12 @@ for (const cause of ['unknown', 'daemon-unreachable', 'relay-unreachable'] as co
     };
     const daemons = { snapshot: () => held, subscribe: () => () => undefined };
     const { Harness } = harness;
-    const Escape = carrierEscapeView(() => ({
+    const wayShut = new WayShutBook({
       preferences,
-      health: { state: () => outage, subscribe: () => () => undefined },
+      health: { state: () => outage, subscribe: () => () => undefined, retryNow: () => undefined },
       daemons: daemons as never,
-    }));
+    });
+    const Escape = carrierEscapeView(() => ({ preferences, wayShut, daemons: daemons as never }));
     view = await mount(
       <Harness>
         <Escape />
@@ -69,12 +71,12 @@ for (const cause of ['unknown', 'daemon-unreachable', 'relay-unreachable'] as co
     const button = view.container.querySelector('[data-carrier-escape-action]');
     // "Tunnel only" is the one choice with its own words and its own way back: the one press goes to Relay.
     expect(button?.textContent).toBe('Back to Relay');
-    expect(view.container.textContent).toContain('over “Tunnel only”');
-    // Words that hold whether the machine is off or this device's network blocks the tunnel: nobody knows which at that moment.
+    // What this device can truly say: no answer over that way, and the machine may be on. Never "is shut", never "offline".
     expect(view.container.textContent).toContain(
-      'a-host may be off or asleep, or something on this device’s network blocks the tunnel',
+      'This device can’t reach a-host over “Tunnel only”. a-host may be on: try another way.',
     );
-    expect(view.container.textContent).not.toContain('says its tunnel is up');
+    expect(view.container.textContent).not.toContain('shut');
+    expect(view.container.textContent).not.toContain('offline');
     expect(preferences.preference(DAEMON)).toBe('tunnel');
     await interact(() =>
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })),

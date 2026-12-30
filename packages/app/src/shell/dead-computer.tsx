@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { type WayShut, wayShutWords } from '../connect/way-shut.ts';
 import { daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, HOME_HREF } from '../router/routes.ts';
@@ -9,6 +10,7 @@ import { Link } from './link.tsx';
 import { sinceWords } from './quiet.ts';
 import type { ShellRuntime } from './runtime.ts';
 import { useIsAwayForUpdate } from './update-away.ts';
+import { useWayShut, useWayShutClaim } from './way-shut.ts';
 import './dead-computer.css';
 
 /**
@@ -66,6 +68,10 @@ export function stateWords(state: ComputerState, now: number): string {
 export function silentLine(machine: string, since: number, now: number): string {
   return `${machine} has not answered since ${sinceWords(since, now)}.`;
 }
+
+/** What a list row says when only the way this device chose gets no answer: short, true, and never "gone". */
+export const wayShutStateWords = (way: WayShut): string =>
+  way.trying === undefined ? `No answer over “${way.choice}”. It may be on.` : `Trying ${way.trying}…`;
 
 /** What Remove says before it does anything: said once, and plain. */
 export const removeConsequence = (machine: string): string =>
@@ -134,7 +140,10 @@ function usePairHref(): string {
 }
 
 /**
- * THE THREE WAYS ON for one computer that does not answer. `again` is what Try again does (a reload on a stop page, a fresh ask on
+ * THE WAYS ON for one computer that does not answer. When only the way this device chose gets no answer (`connect/way-shut.ts`),
+ * the press that tries another way ("Back to Relay") stands FIRST, before every way that gives the computer up.
+ *
+ * (The three:) `again` is what Try again does (a reload on a stop page, a fresh ask on
  * the bar, which keeps the page); `showTry` is off where the page already carries its own main button for it.
  */
 export function DeadWays({
@@ -153,6 +162,7 @@ export function DeadWays({
   const router = useRouter();
   const pairHref = usePairHref();
   const remove = useRemoveComputer();
+  const way = useWayShut(daemon);
   const [asking, setAsking] = useState(false);
   const others = runtime.daemons.snapshot().daemons.filter(paired => paired.daemon !== daemon);
   const living = livingOther(runtime, daemon);
@@ -165,6 +175,11 @@ export function DeadWays({
   return (
     <div className="fy-dead__ways" data-dead-ways="">
       <div className="fy-dead__row">
+        {way?.act === undefined ? null : (
+          <button type="button" className="kt-btn" data-variant="primary" data-way-shut-act="" onClick={way.act.run}>
+            {way.act.label}
+          </button>
+        )}
         {showTry ? (
           <button type="button" className="kt-btn" data-dead-try="" onClick={again}>
             Try again
@@ -202,13 +217,37 @@ export function DeadComputerBar({ daemon }: { readonly daemon: string }) {
   const paired = runtime.daemons.get(daemon);
   const state = paired === undefined ? undefined : computerStateOf(runtime, daemon);
   const isUpdating = useIsAwayForUpdate(daemon);
-  if (isUpdating || paired === undefined || state === undefined || state.kind !== 'silent') return null;
+  const way = useWayShut(daemon);
+  const drawn = !isUpdating && paired !== undefined && state?.kind === 'silent';
+  useWayShutClaim(daemon, drawn && way !== undefined);
+  if (!drawn || paired === undefined || state === undefined || state.kind !== 'silent') return null;
   const machine = distinctDaemonName(paired, runtime.daemons.snapshot().daemons);
   return (
     <div className="fy-dead__bar" role="status" data-dead-bar="">
-      <p className="fy-dead__line">{silentLine(machine, state.since, Date.now())}</p>
+      <p className="fy-dead__line">
+        {way === undefined ? silentLine(machine, state.since, Date.now()) : wayShutWords(machine, way)}
+      </p>
       <DeadWays daemon={daemon} machine={machine} again={() => runtime.tryAgain(daemon)} />
     </div>
+  );
+}
+
+/** One computer's state and its press, in Settings' list: the same truth as the bar, in the row's own short words. */
+function ComputerState({ daemon, state }: { readonly daemon: string; readonly state: ComputerState }) {
+  const way = useWayShut(daemon);
+  const shut = way !== undefined && state.kind === 'silent';
+  useWayShutClaim(daemon, shut);
+  return (
+    <>
+      <span className="fy-dead__state" data-way-shut={shut ? '' : undefined}>
+        {shut ? wayShutStateWords(way) : stateWords(state, Date.now())}
+      </span>
+      {shut && way.act !== undefined ? (
+        <button type="button" className="kt-btn" data-variant="primary" data-way-shut-act="" onClick={way.act.run}>
+          {way.act.label}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -235,7 +274,7 @@ export function ComputersList() {
             <li key={paired.daemon} className="fy-dead__item" data-computer={paired.daemon} data-state={state.kind}>
               <div className="fy-dead__itemrow">
                 <span className="fy-dead__name">{daemonTitle(paired)}</span>
-                <span className="fy-dead__state">{stateWords(state, Date.now())}</span>
+                <ComputerState daemon={paired.daemon} state={state} />
                 <span className="fy-dead__itemacts">
                   <Link to={daemonHomeHref(paired.daemon)}>Open</Link>
                   <button

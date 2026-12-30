@@ -6,7 +6,9 @@ import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import { wayShutWords } from '../connect/way-shut.ts';
 import { DeadWays, silentLine } from './dead-computer.tsx';
+import { useWayShut, useWayShutClaim } from './way-shut.ts';
 import { Link } from './link.tsx';
 import {
   describeStop,
@@ -73,6 +75,9 @@ export function MachineStopPage(props: StopPageProps) {
 function StopPage({ daemon, facts, site = browserAppSite, write = browserClipboardWriter() }: StopPageProps) {
   const { runtime, views, routes } = useShell();
   useRuntimeVersion(runtime);
+  // Only the way this device chose gets no answer: the machine is not said to be gone, and the press that tries another way stands first.
+  const way = useWayShut(daemon);
+  useWayShutClaim(daemon, way !== undefined && facts.since !== undefined);
   const { navigate } = useRouter();
   const headline = useRef<HTMLHeadingElement>(null);
   const waits = waitsForNewerApp(facts);
@@ -151,7 +156,7 @@ function StopPage({ daemon, facts, site = browserAppSite, write = browserClipboa
         </button>
         {facts.since === undefined || facts.machine === undefined ? null : (
           <p className="fy-stop__since" data-stop-since="">
-            {silentLine(facts.machine, facts.since, Date.now())}
+            {way === undefined ? silentLine(facts.machine, facts.since, Date.now()) : wayShutWords(facts.machine, way)}
           </p>
         )}
         {/* THE THREE WAYS ON, on every stop of a machine this device holds: try again, another computer (a living one is offered), remove. */}

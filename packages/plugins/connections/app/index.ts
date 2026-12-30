@@ -26,6 +26,7 @@ import { ConnectionStatsLog } from './lib/connection-stats.ts';
 import { browserLinkModeStore } from './features/link-quality/browser-link-mode.ts';
 import { linkIndicatorView } from './features/link-quality/link-indicator.tsx';
 import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
+import { WayShutBook } from './features/carrier/way-shut-book.ts';
 import { pairAgainView, relayOnly } from './features/carrier/pair-again-offer.tsx';
 import { relayFallbackView } from './features/carrier/relay-fallback-notice.tsx';
 import {
@@ -260,6 +261,8 @@ export function buildConnect(
     /** The clock `health.since` was read from: the outage view measures how long ago against the same one. */
     now: ports.now,
     daemons: ports.daemons,
+    /** Whether the way this device chose is what gets no answer (one fact for the shell's lines and the escape line). */
+    wayShut: new WayShutBook({ preferences, health, daemons: ports.daemons }),
     /** Whether THIS device can open the tunnel this machine published, asked before "Tunnel only" is kept. */
     checkTunnel: async (daemonId: string): Promise<TunnelCheck> => {
       const paired = ports.daemons.get(daemonId);
@@ -601,7 +604,7 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     'carrier-escape': carrierEscapeView(() =>
       connect === undefined
         ? undefined
-        : { preferences: connect.preferences, health: connect.health, daemons: connect.daemons },
+        : { preferences: connect.preferences, wayShut: connect.wayShut, daemons: connect.daemons },
     ),
     // A machine whose plugin list cannot be read gets one stop page and none of this plugin's panels, so the same
     // "Pair again" offer for a long relay-only outage is also a device view (it stands down while the card is drawn).
@@ -623,6 +626,7 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     ),
   },
   carriers: ports => [connectFor(ports).router.dialer()],
+  wayShut: ports => connectFor(ports).wayShut,
   // The router asks a machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is paired.
   introducer: ({ daemon, client }) => connect?.introducers.attach(daemon, client),
   pairing: ports => connectFor(ports).pairing,

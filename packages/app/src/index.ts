@@ -780,4 +780,5 @@ export { ProcessedText } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 
 // ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
+export { type WayShut, type WayShutAct, type WayShutSource, wayShutWords } from './connect/way-shut.ts';
 export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';

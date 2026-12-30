@@ -7,6 +7,7 @@ import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 import { App } from '../../../src/shell/app.tsx';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
+import type { WayShut, WayShutSource } from '../../../src/connect/way-shut.ts';
 import { removeConsequence, silentLine } from '../../../src/shell/dead-computer.tsx';
 import { QuietBook } from '../../../src/shell/quiet.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
@@ -95,6 +96,8 @@ async function render(options: {
   readonly path: string;
   /** Plugin surfaces on top of the core, drawn by every computer (one with an overlay screen, for the overlay case). */
   readonly extra?: readonly SurfaceEntry[];
+  /** Connections' word on whether only the way this device chose gets no answer; absent, Connections is off. */
+  readonly wayShut?: WayShutSource;
 }) {
   const storage = memoryStore();
   const daemons = new DaemonList({ storage, now: () => NOW });
@@ -119,6 +122,7 @@ async function render(options: {
     surfaces: [...CORE, ...(options.extra ?? [])],
     daemons,
     connect: async paired => transports.get(paired.daemon),
+    ...(options.wayShut === undefined ? {} : { wayShut: options.wayShut }),
     openingGraceMs: 0,
     // The grace is the test's own: a computer silent for any time at all is "long".
     quietGraceMs: 0,
@@ -191,6 +195,114 @@ describe('every way a computer can be dead leaves the three ways on, on the page
   test('e. its version does not fit the app', async () => {
     const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: OLDER }], path: '/d/d1' });
     expectThreeWays(view, 'needs-update');
+    await view.unmount();
+  });
+});
+
+/** A source with one fixed fact, counting the lines that stand on it. */
+function fixedWay(way: WayShut | undefined) {
+  const claims = { open: 0 };
+  const held: WayShutSource = {
+    of: () => way,
+    subscribe: () => () => undefined,
+    claim: () => {
+      claims.open += 1;
+      return () => {
+        claims.open -= 1;
+      };
+    },
+  };
+  return { held, claims };
+}
+
+describe('only the way this device chose gets no answer: the machine is not called gone', () => {
+  const pressed: string[] = [];
+  const shut = (): WayShut => ({
+    choice: 'Tunnel only',
+    act: { label: 'Back to Relay', run: () => void pressed.push('relay') },
+  });
+  const row = (view: { container: HTMLElement }) => [
+    ...(view.container.querySelector('[data-dead-ways] .fy-dead__row')?.children ?? []),
+  ];
+
+  test('the stop page says what this device can say, with the press first and Remove last', async () => {
+    pressed.length = 0;
+    const way = fixedWay(shut());
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: HANGS }],
+      path: '/d/d1',
+      wayShut: way.held,
+    });
+    const since = view.container.querySelector('[data-stop-since]')?.textContent;
+    expect(since).toBe('This device can’t reach Maple over “Tunnel only”. Maple may be on: try another way.');
+    expect(since).not.toContain('has not answered');
+    const acts = row(view);
+    expect(acts[0]?.textContent).toBe('Back to Relay');
+    expect(acts.at(-1)?.textContent).toBe('Remove this computer');
+    expect(way.claims.open).toBeGreaterThan(0);
+    await interact(async () => (acts[0] as HTMLButtonElement).click());
+    expect(pressed).toEqual(['relay']);
+    await view.unmount();
+    expect(way.claims.open).toBe(0);
+  });
+
+  test('a machine that is really off (the source knows nothing of it) is said as before', async () => {
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: HANGS }],
+      path: '/d/d1',
+      wayShut: fixedWay(undefined).held,
+    });
+    expect(view.container.querySelector('[data-stop-since]')?.textContent).toBe(silentLine('Maple', NOW, Date.now()));
+    expect(row(view).map(node => node.getAttribute('data-way-shut-act'))).not.toContain('');
+    await view.unmount();
+  });
+
+  test('over a page that kept what it drew, the bar says the same and stands the press before Remove', async () => {
+    const way = fixedWay(shut());
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: { answer: ALIVE.answer, feed: false } }],
+      path: '/d/d1',
+      wayShut: way.held,
+    });
+    const bar = view.container.querySelector('[data-dead-bar]');
+    expect(bar?.querySelector('.fy-dead__line')?.textContent).toBe(
+      'This device can’t reach Maple over “Tunnel only”. Maple may be on: try another way.',
+    );
+    const acts = row(view);
+    expect(acts[0]?.textContent).toBe('Back to Relay');
+    expect(acts.at(-1)?.textContent).toBe('Remove this computer');
+    await view.unmount();
+  });
+
+  test('Settings’ list of computers says it too, beside one that is really off', async () => {
+    const way = fixedWay(shut());
+    const { view } = await render({
+      computers: [
+        { id: 'd1', name: 'Maple', behaviour: HANGS },
+        { id: 'd2', name: 'Birch', behaviour: HANGS },
+      ],
+      path: DEVICE_SETTINGS_HREF,
+      // Only Maple's way is in doubt: Birch, really off, is said as before.
+      wayShut: { ...way.held, of: id => (id === 'd1' ? shut() : undefined) },
+    });
+    const maple = view.container.querySelector('[data-computer="d1"]');
+    expect(maple?.querySelector('.fy-dead__state')?.textContent).toBe('No answer over “Tunnel only”. It may be on.');
+    expect(maple?.querySelector('[data-way-shut-act]')?.textContent).toBe('Back to Relay');
+    const birch = view.container.querySelector('[data-computer="d2"]');
+    expect(birch?.querySelector('.fy-dead__state')?.textContent).toContain('Not answering since');
+    expect(birch?.querySelector('[data-way-shut-act]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('while the new way is tried the bar says Trying and offers no second press', async () => {
+    const way = fixedWay({ choice: 'Tunnel only', trying: 'Relay' });
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: { answer: ALIVE.answer, feed: false } }],
+      path: '/d/d1',
+      wayShut: way.held,
+    });
+    expect(view.container.querySelector('[data-dead-bar] .fy-dead__line')?.textContent).toBe('Trying Relay…');
+    expect(view.container.querySelector('[data-way-shut-act]')).toBeNull();
     await view.unmount();
   });
 });
