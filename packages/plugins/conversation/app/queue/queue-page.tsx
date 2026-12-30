@@ -233,6 +233,7 @@ function QueueRowView({
     pending,
     spinner,
     error: note,
+    clearError,
   } = useBusyAction(
     async (run: () => Promise<void>) => {
       await run();
@@ -336,7 +337,7 @@ function QueueRowView({
       {row.left === true && note !== null && !editing ? (
         <div className="fy-queue-actions">
           {/* The row is here only for what it says: read, it goes. */}
-          <button className="fy-queue-action" onClick={() => void act(async () => undefined)} type="button">
+          <button className="fy-queue-action" onClick={clearError} type="button">
             OK
           </button>
         </div>
