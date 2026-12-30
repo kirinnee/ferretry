@@ -12,7 +12,14 @@ import {
   STOOD_STILL,
   viewerClock,
 } from '@ferretry/app';
-import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
+import {
+  allInSight,
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+} from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -26,24 +33,27 @@ const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 let clock: ManualClock;
 let mounted: Mounted | null = null;
 let pressed: string[] = [];
+let putBack = (): void => undefined;
 
 beforeEach(() => {
   clock = installManualClock();
   pressed = [];
   forgetStoodPress();
+  putBack = allInSight();
 });
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   await interact(() => publishRequestFeed(DAEMON, undefined));
   requestOpens.take(DAEMON);
+  putBack();
   clock.restore();
 });
 
-/** The half second a card stands before it takes a press, moved by hand. */
+/** The second a card stands before it takes a press, and the tenth in which its buttons are looked at, moved by hand. */
 const stand = (): Promise<void> =>
   interact(async () => {
-    for (let spent = 0; spent <= STOOD_STILL.ms + 40; spent += 10) {
+    for (let spent = 0; spent <= 2 * STOOD_STILL.ms + 110; spent += 10) {
       clock.advance(10);
       await new Promise<void>(resolve => setImmediate(resolve));
     }

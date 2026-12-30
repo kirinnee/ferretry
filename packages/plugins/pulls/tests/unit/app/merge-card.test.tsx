@@ -198,6 +198,9 @@ async function open(
   };
 }
 
+/** After any press, one that came too soon too, the next one waits a second. */
+const AGAIN_MS = 2 * STOOD_STILL.ms + 100;
+
 /** Puts the Merge button there on the screen; nothing else moves. */
 const moveTo = (
   w: { readonly root: HTMLElement },
@@ -259,7 +262,8 @@ describe('a merge card', () => {
     await w.still(STOOD_STILL.ms - 100);
     await w.press('Merge');
     expect(w.sent).toEqual([]);
-    await w.still(200);
+    // Who presses on starts the time anew: only one who stops for a second gets through.
+    await w.still(AGAIN_MS);
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
   });
@@ -274,7 +278,7 @@ describe('a merge card', () => {
     expect(w.sent).toEqual([]);
     // The press is not kept and not repeated, and it says so.
     expect(w.root.querySelector('[role=status]')?.textContent).toBe(TOO_SOON_WORDS);
-    await w.still();
+    await w.still(AGAIN_MS);
     expect(w.sent).toEqual([]);
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
@@ -291,7 +295,7 @@ describe('a merge card', () => {
     }
     await w.press('Merge');
     expect(w.sent).toEqual([]);
-    await w.still();
+    await w.still(AGAIN_MS);
     moveTo(w, { left: 10, top: 2 });
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
@@ -337,7 +341,7 @@ describe('a merge card', () => {
       await w.still(STOOD_STILL.ms - 100);
       await w.press('Merge');
       expect(w.sent).toEqual([]);
-      await w.still();
+      await w.still(AGAIN_MS);
       await w.press('Merge');
       expect(w.sent).toHaveLength(1);
     },
@@ -392,7 +396,7 @@ describe('a merge card', () => {
     await w.shows('Merge');
     await w.press('Merge');
     expect(w.sent).toEqual([]);
-    await w.still();
+    await w.still(AGAIN_MS);
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
   });
@@ -575,7 +579,7 @@ describe('a merge card', () => {
     await interact(() => answer());
     await settleUntil(() => !w.button('Try again').disabled, 'the card was read again', interact);
     expect(w.root.textContent).toContain(reason);
-    await w.still();
+    await w.still(AGAIN_MS);
     await w.press('Try again');
     expect(w.sent).toHaveLength(2);
   });
