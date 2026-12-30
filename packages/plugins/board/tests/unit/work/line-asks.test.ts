@@ -27,6 +27,7 @@ const words = async (
   kept: boolean,
   topic: AskRef | null = { ferret: 'lead', id: 'A7' as never },
   on = task,
+  sendId = 'board-line-1',
 ) => {
   const view = withAgendas(new StubAsksV2Store().view('board'));
   const raised: AgendaCreate['agenda'][] = [];
@@ -41,13 +42,10 @@ const words = async (
     show: ref => view.show(ref),
     close: (ref, input, meta) => view.close(ref, input, meta),
   });
-  await asks.ask(
-    on,
-    { task: task.id, version: 1, verb, line: 'You approved it.', sendId: 'board-line-1' },
-    topic,
-    stop,
-    { ferret, kept },
-  );
+  await asks.ask(on, { task: task.id, version: 1, verb, line: 'You approved it.', sendId }, topic, stop, {
+    ferret,
+    kept,
+  });
   const [agenda] = raised;
   if (agenda === undefined) throw new Error('nothing was raised');
   const { links, ...said } = agenda;
@@ -78,6 +76,26 @@ describe('the item about a stopped ferret', () => {
     const said = await words(stop, 'approve', 'Nova', true, { ferret: 'lead', id: 'A7' as never }, long);
     should(said.premise).equal('You approved the plan of its task, but Nova does not run.');
     should(said.whereWeAre).startWith('This task waits: ');
+  });
+
+  it('should say design for the answer to a design and plan for the answer to a plan', async () => {
+    const [stop] = WHY;
+    if (stop === undefined) throw new Error('no case');
+    const garden = boardTask({ id: 'F12' as never, title: 'Water the garden', owner: 'f-nova' as never });
+    const premise = async (verb: 'approve' | 'change', sendId: string): Promise<string> =>
+      (await words(stop, verb, 'Nova', true, null, garden, sendId)).premise;
+    should(await premise('change', 'design-change-F12-v1')).equal(
+      'You asked for changes to the design of “Water the garden”, but Nova does not run.',
+    );
+    should(await premise('approve', 'design-approve-F12-v1')).equal(
+      'You approved the design of “Water the garden”, but Nova does not run.',
+    );
+    should(await premise('change', 'board-line-1')).equal(
+      'You asked for changes to the plan of “Water the garden”, but Nova does not run.',
+    );
+    should(await premise('approve', 'board-line-1')).equal(
+      'You approved the plan of “Water the garden”, but Nova does not run.',
+    );
   });
 
   it('should be asked with the topic left out when the task lies on none', async () => {
