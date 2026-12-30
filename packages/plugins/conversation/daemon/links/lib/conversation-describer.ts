@@ -8,7 +8,9 @@ import type { TranscriptHarness as Harness } from '../../reader/lib/transcript/t
 import { byHarnessFamily } from '../../seams/harness-family.ts';
 import type { PacedTranscriptParser } from '../../reader/lib/transcript/sliced.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
+import type { ScrubBatch } from './conversation-index.ts';
 import { transcriptNames } from './conversation-name.ts';
+import { scrubbedLine } from './conversation-title.ts';
 import {
   HANDOFF_READ_MAX_BYTES,
   type HandoffDocuments,
@@ -87,7 +89,7 @@ interface ConversationDescriber {
    * hand-off document read where the scope allows it; `undefined` when the file cannot be read or says
    * no conversation. Read fresh: it is asked for one row at a time, just before the owner continues it.
    */
-  preview(candidate: ConversationCandidate, count?: number): Promise<ConversationPreview | undefined>;
+  preview(candidate: ConversationCandidate, count?: number, masking?: ScrubBatch): Promise<ConversationPreview | undefined>;
 }
 
 /**
@@ -300,7 +302,12 @@ export class FileConversationDescriber implements ConversationDescriber {
     return described;
   }
 
-  async preview(candidate: ConversationCandidate, count?: number): Promise<ConversationPreview | undefined> {
+  async preview(
+    candidate: ConversationCandidate,
+    count?: number,
+    /** One read of the vault's values: the lines of the preview are masked from each whole message with it, like the list's lines. */
+    masking?: ScrubBatch,
+  ): Promise<ConversationPreview | undefined> {
     const info = await this.files.info(candidate.source);
     const read = info === undefined ? undefined : await boundedTranscript(this.files, candidate.source, info.size);
     if (read === undefined) return undefined;
@@ -314,11 +321,14 @@ export class FileConversationDescriber implements ConversationDescriber {
       source: candidate.source,
       endOfInput: true,
     });
-    return {
-      id,
-      harness: candidate.harness,
-      messages: [...recentExchanges(events, await this.handoffDocuments(events), count)],
-    };
+    const documents = await this.handoffDocuments(events);
+    const messages =
+      masking === undefined
+        ? recentExchanges(events, documents, count)
+        : await masking(scrub =>
+            recentExchanges(events, documents, count, (text, max) => scrubbedLine(text, scrub, max)),
+          );
+    return { id, harness: candidate.harness, messages: [...messages] };
   }
 
   /**
