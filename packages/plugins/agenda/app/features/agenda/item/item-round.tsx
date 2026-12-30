@@ -17,7 +17,7 @@ import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../l
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
-import { actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
+import { actName, actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
 import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
 import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
@@ -195,6 +195,9 @@ function Parts({
   const daemon = runtime.connection.daemonId;
   const nameOf = useRequestNames(daemon);
   const left = (several === undefined ? 0 : actsLeft(several)) + inTabs.filter(each => each.state === 'open').length;
+  // Beside a question of the item's own, one yes that waits is said by its name and opened at once.
+  const [only] = several?.each.filter(each => each.state !== 'ended') ?? [];
+  const lone = left === 1 && read.action.type !== 'got-it' && only?.state !== 'resting' ? only : undefined;
   const openRequestTab = (request: string): void => {
     const tab = itemPageOf(read)?.tabs.find(each => each.kind === 'request' && each.request === request);
     if (tab !== undefined) onGo?.(tab.id);
@@ -268,10 +271,19 @@ function Parts({
         )
       }
       todoLeft={left}
-      underNow={
+      // The first line of "Now": an answer to the item's own question is no yes to these, so he hears of them before he gives it.
+      overNow={
         left === 0 ? null : (
-          <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
-            {`To do: ${left} to read and ${inTabs.length === 0 ? 'approve' : 'answer'}`} →
+          <button
+            className="fy-ask-need__below"
+            data-acts-to-list=""
+            onClick={() => (lone === undefined ? onGo?.(TODO_TAB) : openAct(lone))}
+            type="button"
+          >
+            {lone === undefined
+              ? `To do: ${left} to read and ${inTabs.length === 0 ? 'approve' : 'answer'}`
+              : `Also waiting for your yes: ${actName(lone)}`}{' '}
+            →
           </button>
         )
       }
