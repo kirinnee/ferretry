@@ -436,7 +436,7 @@ async function followSignIn(client: Client, first: HarnessLoginFlow, sent = fals
 export async function signInLogin(
   client: Client,
   tool: ExpressTool,
-  making: (names: Made) => void = () => undefined,
+  making: (names: { readonly login: string } | { readonly into: string }) => void = () => undefined,
 ): Promise<string> {
   const logins = await loginsOf(client);
   const waiting = logins.find(
@@ -448,7 +448,10 @@ export async function signInLogin(
   );
   const id =
     waiting?.id ?? freeName(tool === 'codex' ? 'chatgpt' : 'claude', new Set(logins.map(login => login.id)), '-');
-  if (waiting !== undefined) return id;
+  if (waiting !== undefined) {
+    making({ into: id });
+    return id;
+  }
   making({ login: id });
   await changeLogin(client, { kind: 'login.add', id, harness: tool });
   return id;

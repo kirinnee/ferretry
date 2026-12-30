@@ -9,10 +9,14 @@ import { type Client, signedIn, undo } from './express-ops.ts';
 const TrySchema = z.object({
   id: z.string(),
   login: z.string().optional(),
+  /** A login that was there before, which this try only signs in to: known by name, never taken away. */
+  into: z.string().optional(),
   secret: z.string().optional(),
   flow: z.string().optional(),
   /** The tool a sign-in is for: the page of one company never goes on with the login of another. */
   tool: z.string().optional(),
+  /** The person walked away from it. */
+  left: z.boolean().optional(),
   ferret: z.string().optional(),
   start: z.object({ requestId: z.string(), payload: z.string() }).optional(),
 });
@@ -62,20 +66,43 @@ export const leaveTry = (id: string): void => {
   running.delete(id);
 };
 
+/** Written into the try as well, for a reload forgets who left what: a try the person walked away from is never gone on with. */
+export const noteLeft = (daemon: string, id: string): void => {
+  write(
+    daemon,
+    read(daemon).map(one => (one.id === id ? { ...one, left: true } : one)),
+  );
+};
+
+/** A sign-in a reload cut off in the middle, and the login it is for. */
+export interface CutOff {
+  readonly id: string;
+  readonly login: string;
+  readonly flow: string;
+}
+
 /**
- * The login of a sign-in a reload cut off, where the machine has it already: it is KEPT, and answered so the page goes on from it. The
- * sign-in itself is ended first; the machine looks for a saved login before it ends one. Only the last try counts, and only one that was a
- * sign-in: everything else is {@link tidyUp}'s.
+ * The sign-in a reload cut off on the page of `tool`, held back from the clean-up until {@link savedBy} has looked. Never one the person
+ * left, never one of another company, never a key and never one with a first ferret: those are {@link tidyUp}'s.
  */
-export async function keepSaved(client: Client, daemon: string, tool: string): Promise<string | undefined> {
-  const cut = read(daemon).at(-1);
-  if (cut?.flow === undefined || cut.login === undefined || cut.tool !== tool) return undefined;
-  if (cut.ferret !== undefined || running.has(cut.id)) return undefined;
+export function holdCutOff(daemon: string, tool: string): CutOff | undefined {
+  const cut = read(daemon).findLast(
+    one => one.tool === tool && one.left !== true && one.ferret === undefined && !running.has(one.id),
+  );
+  const login = cut?.login ?? cut?.into;
+  if (cut?.flow === undefined || login === undefined) return undefined;
+  running.add(cut.id);
+  return { id: cut.id, login, flow: cut.flow };
+}
+
+/**
+ * The login of a cut-off sign-in, where the machine has it. The sign-in is ended first; the machine looks for a saved login before it ends
+ * one. A look that did not get through THROWS: "could not look" is not "not there", and a saved login is never taken away on it.
+ */
+export async function savedBy(client: Client, cut: CutOff): Promise<string | undefined> {
   // One the machine no longer knows has ended by itself, and any other refusal is met again when the try is taken away.
   await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: cut.flow } }).catch(() => undefined);
-  if (!(await signedIn(client, cut.login))) return undefined;
-  keepTry(daemon, cut.id);
-  return cut.login;
+  return (await signedIn(client, cut.login)) ? cut.login : undefined;
 }
 
 /**

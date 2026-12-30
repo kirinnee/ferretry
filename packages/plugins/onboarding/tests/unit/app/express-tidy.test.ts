@@ -3,13 +3,25 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom } from '@ferretry/app/testing';
 import { haveOf } from '../../../app/features/express/express-model.ts';
 import { type Client, runFor, takeKey, undo } from '../../../app/features/express/express-ops.ts';
-import { keepSaved, leaveTry, noteTry, startTry, tidyUp } from '../../../app/features/express/express-tidy.ts';
+import {
+  holdCutOff,
+  leaveTry,
+  noteLeft,
+  noteTry,
+  savedBy,
+  startTry,
+  tidyUp,
+} from '../../../app/features/express/express-tidy.ts';
 import { expressMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
 beforeEach(() => sessionStorage.clear());
 
 const deepseek = haveOf('deepseek') as NonNullable<ReturnType<typeof haveOf>>;
+const must = <T>(cut: T | undefined): T => {
+  if (cut === undefined) throw new Error('no cut-off sign-in');
+  return cut;
+};
 const kept = () => JSON.parse(sessionStorage.getItem('fy:onboarding:express:d:tries') ?? '[]') as unknown[];
 /** The machine with ONE route whose answer waits: `before` holds the request back, `after` only the answer. */
 const holding = (client: Client, held: string, when: 'before' | 'after') => {
@@ -88,38 +100,60 @@ describe('a sign-in a reload cut off', () => {
     return { client, ended, logins: fake.logins };
   };
 
-  it('keeps the login the machine has already, and asks for the end of the sign-in first', async () => {
+  it('is held back from the clean-up, and its login is found once the machine was asked to end it', async () => {
     const { client, ended, logins } = world('codex');
     noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
-    expect(await keepSaved(client, 'd', 'codex')).toBe('codex');
+    const cut = must(holdCutOff('d', 'codex'));
+    await tidyUp(client, 'd');
+    expect([[...logins], kept()]).toEqual([['codex'], [{ id: 't', login: 'codex', flow: 'f1', tool: 'codex' }]]);
+    expect(await savedBy(client, cut)).toBe('codex');
     expect(ended).toEqual([{ flowId: 'f1' }]);
+  });
+
+  it('finds it too when the machine no longer knows the sign-in, and nothing where the login is not signed in', async () => {
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
+    const cut = must(holdCutOff('d', 'codex'));
+    expect(await savedBy(world('codex', () => Promise.reject(new Error('unknown'))).client, cut)).toBe('codex');
+    expect(await savedBy(world(undefined).client, cut)).toBeUndefined();
+  });
+
+  it('throws where nobody could look: that is not the same as not there', async () => {
+    const { client } = world('codex');
+    const down: Client = {
+      call: (async (route: string, init: never) => {
+        if (route === 'GET /v1/logins') throw new Error('offline');
+        return await client.call(route as never, init);
+      }) as unknown as Client['call'],
+    };
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
+    const cut = must(holdCutOff('d', 'codex'));
+    expect(await savedBy(down, cut).catch((cause: Error) => cause.message)).toBe('offline');
+  });
+
+  it('is never one the person left, one of another company, a key, one with a first ferret or one that runs', () => {
+    expect(holdCutOff('d', 'codex')).toBeUndefined();
+    noteTry('d', { ...{ id: 't', login: 'codex', flow: 'f1', tool: 'codex' }, id: 'gone' });
+    noteLeft('d', 'gone');
+    // A name written late, after the person had left, does not bring it back.
+    noteTry('d', { id: 'gone', login: 'codex' });
+    noteTry('d', { id: 'other', login: 'claude', flow: 'f1', tool: 'claude-code' });
+    noteTry('d', { id: 'key', login: 'codex', secret: 'S' });
+    noteTry('d', { ...{ id: 't', login: 'codex', flow: 'f1', tool: 'codex' }, id: 'hello', ferret: 'x' });
+    noteTry('d', { id: 'early', login: 'codex', tool: 'codex' });
+    startTry('d', { ...{ id: 't', login: 'codex', flow: 'f1', tool: 'codex' }, id: 'now' });
+    // The newest one for this tool had no sign-in yet: nothing to go on with.
+    expect(holdCutOff('d', 'codex')).toBeUndefined();
+    leaveTry('now');
+  });
+
+  it('knows a login that was there before by name, and never takes it away', async () => {
+    const { client, logins } = world('codex');
+    noteTry('d', { id: 't', into: 'codex', flow: 'f1', tool: 'codex' });
+    const cut = must(holdCutOff('d', 'codex'));
+    expect(await savedBy(client, cut)).toBe('codex');
+    leaveTry('t');
     await tidyUp(client, 'd');
     expect([[...logins], kept()]).toEqual([['codex'], []]);
-  });
-
-  it('keeps it too when the machine no longer knows the sign-in', async () => {
-    const { client } = world('codex', () => Promise.reject(new Error('unknown')));
-    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
-    expect(await keepSaved(client, 'd', 'codex')).toBe('codex');
-  });
-
-  it('leaves everything else to the clean-up: not signed in, a key, a first ferret, another company, a try that runs, and nothing at all', async () => {
-    const none = world(undefined);
-    expect(await keepSaved(none.client, 'd', 'codex')).toBeUndefined();
-    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
-    expect(await keepSaved(none.client, 'd', 'codex')).toBeUndefined();
-    expect(kept()).toHaveLength(1);
-    const { client, ended } = world('codex');
-    noteTry('d', { id: 'key', login: 'codex', secret: 'S' });
-    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
-    noteTry('d', { id: 'hello', login: 'codex', flow: 'f1', tool: 'codex', ferret: 'x' });
-    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
-    noteTry('d', { id: 'other', login: 'claude', flow: 'f1', tool: 'claude-code' });
-    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
-    startTry('d', { id: 'now', login: 'codex', flow: 'f1', tool: 'codex' });
-    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
-    leaveTry('now');
-    expect(ended).toEqual([]);
   });
 });
 
