@@ -2,12 +2,14 @@ import { describe, it } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
 import { NodePairingCryptography } from '../../../../daemon/adapters/pairing/node-pairing-cryptography.ts';
+import { StateHeldDevices } from '../../../../daemon/adapters/pairing/state-held-devices.ts';
 import { StatePairingRepository } from '../../../../daemon/adapters/pairing/state-pairing-repository.ts';
 import type { PairingDeviceRecord } from '../../../../daemon/lib/pairing/index.ts';
 import {
   type DaemonId,
   DevicesFile,
   FULL_DEVICE_GRANTS,
+  HeldDevicesFile,
   LIMITED_DEVICE_GRANTS,
   PairingCodeSchema,
 } from '../../../../daemon/lib/wire.ts';
@@ -393,5 +395,170 @@ describe('StatePairingRepository keeps only the public half', () => {
       ['createdAt', 'daemonId', 'grants', 'id', 'lastSeenAt', 'name', 'platform', 'publicKey'].sort(),
     );
     should(written.devices[0]?.publicKey).equal(DEVICE_KEY);
+  });
+});
+
+const DEVICE_ID = 'fy_device_id_aaaaaaaaaaaaaaaaaaaaaa';
+
+/** Two stores over one folder: this build's, and one that reads `devices.json` alone, as a build before held devices does. */
+function heldFixture() {
+  const folder = new MemoryStateFolder();
+  const files = [DevicesFile, HeldDevicesFile];
+  let failing: string | undefined;
+  const store = () => {
+    const port = folder.port(files);
+    const state = {
+      ...port,
+      read: port.read.bind(port),
+      version: port.version.bind(port),
+      write: async (...args: Parameters<typeof port.write>) => {
+        if (args[0].path === failing) throw new Error('FIXTURE disk full');
+        return await port.write(...args);
+      },
+    } as typeof port;
+    return new StatePairingRepository(state, new StateHeldDevices(state));
+  };
+  const ids = (file: typeof DevicesFile | typeof HeldDevicesFile): readonly string[] =>
+    (JSON.parse(folder.raw(file) ?? '{"devices":[]}') as { devices: { id: string }[] }).devices.map(each => each.id);
+  return {
+    folder,
+    store,
+    older: () => new StatePairingRepository(folder.port([DevicesFile])),
+    free: () => ids(DevicesFile),
+    held: () => ids(HeldDevicesFile),
+    fail: (path: string | undefined) => {
+      failing = path;
+    },
+  };
+}
+const OTHER_ID = DEVICE_ID.replace(/.$/u, last => (last === '0' ? '1' : '0'));
+const holdTo = (tags: readonly string[]) => (current: PairingDeviceRecord) => ({ ...current, heldTo: tags });
+const release = ({ heldTo: _, ...current }: PairingDeviceRecord) => current;
+
+describe('a device held to tags', () => {
+  it('stands in a file of its own, comes back held, and a build that reads devices.json alone knows every device but this one', async () => {
+    const w = heldFixture();
+    const repository = w.store();
+    const { daemonId } = await repository.open(identity());
+    await repository.add(record(daemonId, DEVICE_ID));
+    await repository.add({ ...record(daemonId, DEVICE_ID), id: OTHER_ID });
+
+    await repository.change(DEVICE_ID, holdTo(['garden']));
+
+    should(w.free()).eql([OTHER_ID]);
+    should(w.held()).eql([DEVICE_ID]);
+    should(w.folder.raw(DevicesFile)).not.containEql('heldTo');
+    const again = await w.store().open(identity());
+    should(again.devices.map(each => [each.id, each.heldTo])).eql([
+      [OTHER_ID, undefined],
+      [DEVICE_ID, ['garden']],
+    ]);
+    should((await w.older().open(identity())).devices.map(each => each.id)).eql([OTHER_ID]);
+  });
+
+  it('goes back to the other file when it is let go, and is forgotten whole when it is removed', async () => {
+    const w = heldFixture();
+    const repository = w.store();
+    const { daemonId } = await repository.open(identity());
+    await repository.add({ ...record(daemonId, DEVICE_ID), heldTo: ['garden'] });
+    should([w.free(), w.held()]).eql([[], [DEVICE_ID]]);
+
+    await repository.change(DEVICE_ID, release);
+    should([w.free(), w.held()]).eql([[DEVICE_ID], []]);
+
+    await repository.change(DEVICE_ID, holdTo(['garden']));
+    should(await repository.remove(DEVICE_ID)).be.true();
+    should([w.free(), w.held()]).eql([[], []]);
+  });
+
+  it('is held whichever write of a move is lost, and a removal after it leaves no free copy behind', async () => {
+    // Held first: the write of devices.json is lost.
+    const narrowing = heldFixture();
+    const first = narrowing.store();
+    await first.add({ ...record((await first.open(identity())).daemonId, DEVICE_ID) });
+    narrowing.fail(DevicesFile.path);
+    await first.change(DEVICE_ID, holdTo(['garden']));
+    should([narrowing.free(), narrowing.held()]).eql([[DEVICE_ID], [DEVICE_ID]]);
+    should((await first.list()).map(each => each.heldTo)).eql([['garden']]);
+    narrowing.fail(undefined);
+    const restarted = narrowing.store();
+    should((await restarted.open(identity())).devices.map(each => each.heldTo)).eql([['garden']]);
+    should(await restarted.remove(DEVICE_ID)).be.true();
+    should([narrowing.free(), narrowing.held()]).eql([[], []]);
+
+    // Let go: the write of the held file is lost, the change fails, and it stays held.
+    const widening = heldFixture();
+    const second = widening.store();
+    await second.add({ ...record((await second.open(identity())).daemonId, DEVICE_ID), heldTo: ['garden'] });
+    widening.fail(HeldDevicesFile.path);
+    should(
+      await second.change(DEVICE_ID, release).then(
+        () => 'let go',
+        () => 'refused',
+      ),
+    ).equal('refused');
+    should((await second.list()).map(each => each.heldTo)).eql([['garden']]);
+    widening.fail(undefined);
+    // Its free copy is on the disk now. Unpaired, neither file keeps it: a restart must not find it free.
+    should(widening.free()).eql([DEVICE_ID]);
+    should(await second.remove(DEVICE_ID)).be.true();
+    should([widening.free(), widening.held()]).eql([[], []]);
+  });
+
+  it('that stands in both files loses its free copy at the next start, before anything is changed', async () => {
+    const w = heldFixture();
+    const repository = w.store();
+    await repository.add(record((await repository.open(identity())).daemonId, DEVICE_ID));
+    w.fail(DevicesFile.path);
+    await repository.change(DEVICE_ID, holdTo(['garden']));
+    // A start that cannot write it either still holds the device.
+    should((await w.store().open(identity())).devices.map(each => each.heldTo)).eql([['garden']]);
+    should(w.free()).eql([DEVICE_ID]);
+    w.fail(undefined);
+    await w.store().open(identity());
+    should([w.free(), w.held()]).eql([[], [DEVICE_ID]]);
+  });
+
+  it('is not taken by a store that has nowhere to keep it', async () => {
+    const { repository, document } = fixture();
+    const { daemonId } = await repository.open(identity());
+    const before = document();
+    should(
+      await repository.add({ ...record(daemonId, DEVICE_ID), heldTo: ['garden'] }).then(
+        () => 'taken',
+        () => 'refused',
+      ),
+    ).equal('refused');
+    should(document()).equal(before);
+  });
+
+  it('is shut out when its file is damaged or another machine’s, the others go on, and that file is never written over', async () => {
+    for (const text of ['{', '{"format":1,"daemonId":"{ID}","devices":[{"id":"x"}]}', 'foreign']) {
+      const w = heldFixture();
+      const repository = w.store();
+      const { daemonId } = await repository.open(identity());
+      await repository.add(record(daemonId, DEVICE_ID));
+      await repository.add({ ...record(daemonId, DEVICE_ID), id: OTHER_ID, heldTo: ['garden'] });
+      const planted =
+        text === 'foreign'
+          ? (w.folder.raw(HeldDevicesFile) ?? '').replaceAll(
+              daemonId,
+              daemonId.replace(/.$/u, end => (end === 'a' ? 'b' : 'a')),
+            )
+          : text.replace('{ID}', daemonId);
+      w.folder.plant(HeldDevicesFile, planted);
+
+      const again = w.store();
+      should((await again.open(identity())).devices.map(each => each.id)).eql([DEVICE_ID]);
+      await again.touch(DEVICE_ID, '2026-08-04T12:00:00.000Z');
+      should((await again.list())[0]?.lastSeenAt).equal('2026-08-04T12:00:00.000Z');
+      should(
+        await again.change(DEVICE_ID, holdTo(['garden'])).then(
+          () => 'held',
+          () => 'refused',
+        ),
+      ).equal('refused');
+      should(w.folder.raw(HeldDevicesFile)).equal(planted);
+    }
   });
 });

@@ -19,7 +19,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
+import { ApiError, type RouteHandler, type StatePort } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { state as kernelState } from '@ferretry/kernel/host';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -31,6 +31,8 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
+import { LIMITED_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import { deviceStanding } from '@ferretry/core-gate/contract/testing';
 import { AGENDA_NOTES, guestFrame, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
@@ -1929,6 +1931,120 @@ describe('a CLI send crosses the real send route', () => {
     expect(ferrets.typed).toEqual(['FIXTURE hello']);
     expect(await row('cli-send-1')).toMatchObject({ message: 'FIXTURE hello' });
     await host.stop();
+  });
+});
+
+describe('a guest writes through the real route: Gate names them, and their words go by file or not at all', () => {
+  const GUEST = { ...deviceStanding('guest-phone', LIMITED_DEVICE_GRANTS), guest: { device: 'Anna’s phone' } };
+  const WORDS = 'open @/etc/hosts';
+  const FRAMED = guestFrame('Anna’s phone', WORDS);
+  const HEAD = 'A guest wrote to you, not the owner.';
+  const KINDS = ['auto', 'interactive'] as const;
+
+  const world = async (mode: (typeof KINDS)[number], setup: (ferrets: SendFerrets) => void = () => undefined) => {
+    const made = await conversation(f => {
+      f.add({ id: F1, state: 'idle', mode });
+      setup(f);
+    });
+    const say = async (body: Record<string, unknown> = { message: WORDS }) => {
+      const handler = (made.built.mailbox?.routes as Readonly<Record<string, RouteHandler | undefined>> | undefined)?.[
+        'POST /v1/ferrets/:ferretId/send'
+      ];
+      if (handler === undefined) throw new Error('the mailbox half serves no send');
+      const call = callOf({ params: { ferretId: 'f1' }, body, headers: { 'x-fy-request-id': 'guest-1' } });
+      const answer = await handler({ ...call, ...GUEST }).then(
+        response => ({ status: response.status, json: JSON.parse(String(response.body)) as Record<string, unknown> }),
+        (error: unknown) => {
+          if (!(error instanceof ApiError)) throw error;
+          return { status: error.status, json: { error: error.message, code: error.code } };
+        },
+      );
+      await settle();
+      return answer;
+    };
+    /** Everything that reached the pane, typed or handed to its own queue: never the guest's words, only Ferretry's sentence. */
+    const pane = () => [...made.ferrets.typed, ...made.ferrets.queued.map(entry => entry.text)];
+    const files = () => [
+      ...made.ferrets.documents.map(each => each.document.trimEnd()),
+      ...made.ferrets.files.map(each => each.payload),
+    ];
+    return { ...made, say, pane, files };
+  };
+
+  test.each(KINDS)(
+    'to an idle %s ferret: the framed words in a file, one sentence in the pane, a guest in the log',
+    async mode => {
+      const w = await world(mode);
+      expect((await w.say()).status).toBe(200);
+      expect(w.files()).toEqual([FRAMED]);
+      expect(w.pane()).toHaveLength(1);
+      expect(w.pane()[0]).toStartWith(HEAD);
+      const row = await w.row('guest-1');
+      expect(row).toMatchObject({
+        message: FRAMED,
+        senderKind: 'daemon',
+        by: { feature: 'Guest', name: 'Anna’s phone' },
+      });
+      const words = await w.api().ownerWords(F1);
+      expect(words.ok ? words.value.words : 'unread').toEqual([]);
+      await w.host.stop();
+    },
+  );
+
+  test.each(KINDS)('to a busy %s ferret: the same, once it takes a message', async mode => {
+    const w = await world(mode, f => {
+      f.busy = true;
+    });
+    expect((await w.say()).status).toBe(200);
+    w.ferrets.busy = false;
+    await w.advance(65_000, 5_000);
+    expect(w.files()).toEqual([FRAMED]);
+    expect(w.pane().filter(text => text.startsWith(HEAD))).toHaveLength(1);
+    expect(w.pane().filter(text => !text.startsWith(HEAD))).toEqual([]);
+    await w.host.stop();
+  });
+
+  test.each(KINDS)('while the owner types to an %s ferret, nothing reaches the pane', async mode => {
+    const w = await world(mode, f => {
+      f.typing = true;
+      f.occupiedBy = 'half a sentence';
+    });
+    const answer = await w.say();
+    expect(answer).toMatchObject({ status: 200, json: { fate: 'queued' } });
+    await w.advance(10_000);
+    expect(w.pane()).toEqual([]);
+    await w.host.stop();
+  });
+
+  test.each(KINDS)(
+    'to an %s ferret with nowhere to write a file, nothing is typed, and the guest is told',
+    async mode => {
+      const w = await world(mode, f => {
+        f.writer = 'failing';
+        f.queueFile = 'failing';
+      });
+      const answer = await w.say();
+      await w.advance(10_000);
+      expect(w.pane()).toEqual([]);
+      // One waits for a file, the other refuses at once; neither ever says it arrived.
+      if (answer.status === 200) expect(answer.json()).toMatchObject({ disposition: 'queued' });
+      else expect(answer.status).toBeGreaterThanOrEqual(400);
+      await w.host.stop();
+    },
+  );
+
+  test('a stopped ferret stays stopped, a command is no message, and no other field of a send is taken', async () => {
+    const w = await world('interactive', f => {
+      f.add({ id: F1, state: 'stopped', mode: 'interactive' });
+    });
+    const said = [await w.say(), await w.say({ message: '/model opus' }), await w.say({ message: WORDS, now: true })];
+    expect(said.map(each => String(each.json.error))).toEqual([
+      expect.stringContaining('a guest’s message never revives it'),
+      expect.stringContaining('A guest cannot send a command to the agent'),
+      expect.stringContaining('a guest sends words alone, not now'),
+    ]);
+    expect([w.ferrets.resumed, w.pane(), w.files()]).toEqual([[], [], []]);
+    await w.host.stop();
   });
 });
 

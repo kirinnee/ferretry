@@ -400,6 +400,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     new KeyedSerialExecutor(),
     ferret => registry.lineage.get(ferret as FerretId)?.purge === 'done',
   );
+  // Read once now: Gate asks for them from memory (`tagsByPeople`), and every read and change after this keeps them current.
+  void ferretTags.marks();
 
   // The journal stream's source: each ferret's history.jsonl, and the append edge below.
   const eventSource = new HistoryEventSource(kernel.state, () => registry.list().map(ferret => ferret.id));
@@ -1464,6 +1466,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),
         judgeable: () => settled,
+        tagsByPeople: ferret => ferretTags.byPeople(ferret),
         ferretFor: (digest: BearerDigest) => {
           const ferret = tokens.ferretFor(digest);
           const record = ferret === undefined ? undefined : registry.get(ferret);

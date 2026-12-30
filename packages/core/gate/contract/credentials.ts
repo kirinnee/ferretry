@@ -39,6 +39,10 @@ export interface DeviceHolderStanding {
   readonly grants: CapabilityGrants;
   /** Absent = locked. */
   readonly unlockedUntil?: Instant;
+  /** The tags this device is held to: it reaches the ferrets a PERSON gave one of them, on the routes named for it. Absent: held to none. */
+  readonly heldTo?: readonly string[];
+  /** The person's own word for a device held to tags, for what its guest writes. */
+  readonly name?: string;
 }
 
 export type HolderStanding = DeviceHolderStanding | MemberHolderStanding;
@@ -194,6 +198,12 @@ export type BearerDigest = string & { readonly __bearerDigest: true };
  * Ferrets answers through this hook instead of Gate reading Ferrets' folder. Synchronous, memory-only; it never
  * returns a digest or a token.
  */
+/** A tag a person set on a ferret, and the device they set it from; no device: at the machine itself. */
+export interface PersonsTag {
+  readonly tag: string;
+  readonly device?: string;
+}
+
 export interface FerretBearerDirectory {
   /** Ferrets' durable moved-away fence; names and one refusal sentence only, never a credential. */
   mutationRefusal?(reference: string): string | undefined;
@@ -206,6 +216,11 @@ export interface FerretBearerDirectory {
    * polling pane its credential is dead. Absent means the directory is always ready.
    */
   judgeable?(): boolean;
+  /**
+   * The tags PEOPLE set on the ferret with exactly this id, never one an agent set, from memory: Gate judges without waiting.
+   * None while the tags are not read yet or cannot be read. Absent: this directory knows no tags, so no ferret carries any.
+   */
+  tagsByPeople?(ferret: string): readonly PersonsTag[];
   /** Bumps on every issue, rotation and revoke; Gate re-admits open ferret streams. */
   generation(): number;
 }
