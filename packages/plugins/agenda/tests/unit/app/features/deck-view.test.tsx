@@ -405,7 +405,7 @@ describe('the deck', () => {
     await spin();
     expect(posts(table)).toHaveLength(1);
     expect(count(root)).toBe('2 of 2');
-    expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('Answered: Blue');
+    expect(root.querySelector('[data-deck-sent] > span')?.textContent).toBe('Answered: Blue');
   });
 
   it('ONE ACT AT A TIME where nothing is kept here: while a pressed answer is on its way Skip and the arrows do nothing, and the card stays', async () => {
@@ -442,7 +442,7 @@ describe('the deck', () => {
     await settle();
     await click(root, '[data-answer="choice-0"]');
     expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A2');
-    expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('Answered: Blue');
+    expect(root.querySelector('[data-deck-sent] > span')?.textContent).toBe('Answered: Blue');
     await interact(() => gate.refuse());
     await spin();
     // The card under the thumb stays; the refused one is behind it.
