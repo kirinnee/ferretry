@@ -67,7 +67,7 @@ import { ENVIRONMENT_NAME, type ServerLauncher, TmuxServerLauncher } from './ser
 import {
   DEFAULT_TREE_END_TIMES,
   type DoomedProcess,
-  endDoomed,
+  endFromTheTop,
   nameDoomed,
   type ProcessSnapshot,
   StillRunningError,
@@ -732,8 +732,8 @@ export class TmuxRunner implements Runner {
   }
 
   /**
-   * Ends the named descendants of this pane, each with all it started, over the very steps a stop of the pane takes
-   * (`session-tree-end.ts`): SIGTERM, then SIGKILL, every one by number and start with a fresh read right before each signal, never a
+   * Ends the named descendants of this pane, each with all it started and from the top down, so that no shell goes on with the next command
+   * of its line, over the very steps a stop of the pane takes (`session-tree-end.ts`): SIGTERM, then SIGKILL, every one by number and start with a fresh read right before each signal, never a
    * protected process, another ferret's, or a program of the person's own. The proof that a target stands below THIS pane is
    * {@link signalDescendant}'s. No scope is swept: what is not below a proved target is not this call's.
    */
@@ -770,21 +770,23 @@ export class TmuxRunner implements Runner {
     /** Only a sure answer says that a process is gone: one that cannot be read still runs. */
     const runs = async (pid: number, start: string | number): Promise<boolean> => {
       try {
-        const now = (await host.startOf(pid)) ?? (await host.processOf?.(pid))?.start;
+        // One that has ended and that its parent has not read yet still has a start: it runs no more, and only the second look can tell.
+        const now = host.processOf === undefined ? await host.startOf(pid) : (await host.processOf(pid))?.start;
         return now !== undefined && String(now) === String(start);
       } catch {
         return true;
       }
     };
     const sleep = this.options.sleep ?? (async () => {});
+    const times = this.options.treeEnd ?? DEFAULT_TREE_END_TIMES;
     try {
-      await endDoomed(host, doomed, `the jobs of ${ferret}`, sleep, this.options.treeEnd, name);
+      await endFromTheTop(host, doomed, `the jobs of ${ferret}`, sleep, times, name);
     } catch (error) {
       if (error instanceof StillRunningError) leaves(error.left);
       else {
         // It broke off half way (a tree that could not be read again): each process that was named is looked at anew. One that got its
         // signal needs a moment to go, so it is given the time a step has: "still runs" is said of what then still does.
-        const { stepMs, pollMs } = this.options.treeEnd ?? DEFAULT_TREE_END_TIMES;
+        const { stepMs, pollMs } = times;
         const running = async (): Promise<readonly DoomedProcess[]> => {
           const found = await Promise.all(doomed.map(async each => ((await runs(each.pid, each.start)) ? [each] : [])));
           return found.flat();

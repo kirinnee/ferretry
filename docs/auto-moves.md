@@ -31,10 +31,14 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   one counted, and none was ever in effect). In doubt the hour runs.
 - The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
   that have no other one to swap with yet in a list of their own: the hour is one for the whole computer, and nothing is said again when a second one comes.
-- **The same line says when background jobs still hold a move**, where `warden.yaml` itself holds `forceStopBackground: false` and moving is on, and names
+- **The same line says what becomes of the background jobs in the way of a move**, one of two things and never both. Where `warden.yaml` says nothing of them they are
+  stopped, which is new to an owner who never set it: the line says after how many minutes, that the ferret is told how to start them again, and the way to the box. **Jobs are
+  stopped only from one hour after that stands**; until then they hold a move as before (`stopsJobsFrom` in the Warden, `jobsFrom` in Logins' answer). A written `true` needs no line and no
+  hour, and a computer set up fresh has none either. With the Agenda off it does not stand, so no job is stopped until it does.
+- **It says when background jobs still hold a move**, where `warden.yaml` itself holds `forceStopBackground: false` and moving is on, and names
   the box that changes it. The app of version 4 wrote the whole section when one key of it was changed, so that "no" can stand there with nobody having chosen it;
-  it is never turned for the owner. Every login answered for, or the line said before: it comes once with this alone. Logins asks the Warden for the yes or
-  no (`movesHeldByJobs` in its port); an answer that cannot be had says nothing.
+  it is never turned for the owner. Every login answered for, or the line said before: either comes once alone. Logins asks the Warden what the
+  file says (`jobsUnderMoves` in its port); an answer that cannot be had says nothing, and the next look asks again.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same

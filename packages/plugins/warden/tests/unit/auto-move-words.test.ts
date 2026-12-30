@@ -33,12 +33,68 @@ describe('a job in the words others read', () => {
     'KEY=$(echo hunter2 | tr a b) make',
     'KEY=`echo hunter2 | tr a b` make',
     '$KEY make',
+    '(TOKEN=abc/hunter2 make dev)',
+    'cd /w && (KEY=ab/hunter2 make)',
+    'KEY=$(pwd)/hunter2 make',
+    'hunter2/',
+    'hunter2=/make',
     '',
   ])('should never show a value that stands before the program: %s', command => {
     should(named(command)).equal('?');
   });
 
+  it('should show no piece of a value in any of three thousand made-up commands, and still name most programs', () => {
+    // Every value is made of these pieces, so a name that holds one was cut out of a value. A fixed seed: a red one is the same one again.
+    const PIECES = ['hunter2', 'Zq9', 'k3y', 'pa55'];
+    let seed = 20_261_230;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff;
+      return seed / 0x80000000;
+    };
+    const pick = <T>(from: readonly T[]): T => from[Math.floor(next() * from.length)] as T;
+    const value = (): string => {
+      let made = pick(PIECES);
+      while (next() < 0.6) made += pick(['', '/', '//', '+', '=', '-', '.', ':', '@', '%', '~']) + pick(PIECES);
+      return made;
+    };
+    const SPELLED: readonly ((made: string) => string)[] = [
+      made => made,
+      made => `'${made} ${value()} ${value()}'`,
+      made => `"${made} ${value()}"`,
+      made => `$(cat x)/${made}`,
+      made => `$(pwd)${made}`,
+      made => `${made}\\ ${value()}`,
+      made => `$HOME/${made}`,
+      made => `\`x\`/${made}`,
+      made => `'a'"'"'${made}'`,
+      made => `$'${made} ${value()}'`,
+      made => `\${X:-${made}}`,
+    ];
+    const variable = (): string => `${pick(['TOKEN', 'x'])}=${pick(SPELLED)(value())}`;
+    const BEFORE: readonly (() => string)[] = [
+      () => `${variable()} `,
+      () => `env ${variable()} `,
+      () => `export ${variable()}; `,
+      () => `${variable()}\n`,
+      () => `[ -n ${pick(SPELLED)(value())} ] && `,
+      () => pick(['cd /w && ', "cd '/a b'; ", '(', '{ ', '( ', 'if true; then ']),
+    ];
+    const PROGRAMS = ['make', './run.sh', '/usr/bin/node', '~/bin/tool'];
+    const shown: string[] = [];
+    let programs = 0;
+    for (let count = 0; count < 3_000; count += 1) {
+      const before = Array.from({ length: 1 + Math.floor(next() * 3) }, () => pick(BEFORE)()).join('');
+      const command = `${before}${pick(PROGRAMS)} --key ${pick(SPELLED)(value())}`;
+      const name = named(command) ?? '';
+      if (PIECES.some(piece => name.includes(piece))) shown.push(command);
+      if (PROGRAMS.some(program => program.split('/').at(-1) === name)) programs += 1;
+    }
+    should(shown).deepEqual([]);
+    should(programs).be.above(500);
+  });
+
   it('should leave a value out and still name the program', () => {
+    should(named('export KEY=ab/hunter2; make')).equal('export');
     for (const command of ['KEY=hunter2 make', "KEY='hunter2 x' make", 'KEY=hunter2\\ x make'])
       should(named(command)).equal('make');
   });

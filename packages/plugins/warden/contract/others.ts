@@ -76,12 +76,14 @@ export interface LoginFactsApi {
     /** Where each of them goes, as its file says it; `''` is its maker. One that is missing goes nobody knows where. */
     readonly addresses: Readonly<Record<string, string>>;
     readonly from?: number;
+    /** From when the Warden may stop background jobs where `warden.yaml` says nothing of them. None: not yet. */
+    readonly jobsFrom?: number;
   }>;
   /**
-   * Hand over how to ask whether the settings keep background jobs in the way of an automatic move: Logins says it in its one quiet line
+   * Hand over how to ask what the settings say of background jobs in the way of an automatic move: Logins says it in its one quiet line
    * about those moves. Absent: a Logins without it, and nothing is said.
    */
-  movesHeldByJobs?(ask: () => Promise<boolean>): void;
+  jobsUnderMoves?(ask: () => Promise<{ readonly says: 'no' | 'unset'; readonly minutes: number } | undefined>): void;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 

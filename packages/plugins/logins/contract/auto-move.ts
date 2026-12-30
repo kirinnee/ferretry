@@ -33,6 +33,20 @@ export interface AutoMoveAnswers {
    * was set up fresh. Absent: the notice does not stand (yet), so none may.
    */
   readonly from?: number;
+  /**
+   * The same for the background jobs in the way of a move, where `warden.yaml` says nothing of them: from when the Warden may stop them, one hour after
+   * the quiet notice about that. Zero on a computer that was set up fresh. Absent: the notice does not stand (yet), so none may be stopped.
+   */
+  readonly jobsFrom?: number;
+}
+
+/**
+ * What the settings say of the background jobs in the way of an automatic move, as far as the owner has to hear of it: a written `no` (they hold it),
+ * or nothing (`unset`: they are stopped after so many minutes, the default).
+ */
+export interface JobsUnderMoves {
+  readonly says: 'no' | 'unset';
+  readonly minutes: number;
 }
 
 /** The mark on a login's view: `true` when the login is allowed and its file is in effect. Absent: not allowed, or it cannot be proved. */

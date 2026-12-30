@@ -219,13 +219,13 @@ describe('registerNotices', () => {
       uses: { asks: { current: () => asks } },
     } as unknown as LoginsDaemonContext;
     const rows = ['home', 'work'].map(id => ({ id, place: 'codex openai ', moves: 'unset' as const }));
-    const { movesHeldByJobs } = registerNotices(
+    const { jobsUnderMoves } = registerNotices(
       context,
       { rows: async () => rows },
       { noLoginEver: async () => false, noticesShown: () => held.agenda },
     );
     return {
-      ...{ held, kicked, late, movesHeldByJobs },
+      ...{ held, kicked, late, jobsUnderMoves },
       look: async () => await jobs[0]?.run(new AbortController().signal),
     };
   };
@@ -234,7 +234,7 @@ describe('registerNotices', () => {
     const w = twoLogins();
     await w.look();
     expect(w.held.state.raised).toEqual({});
-    w.movesHeldByJobs(async () => true);
+    w.jobsUnderMoves(async () => ({ says: 'no', minutes: 5 }));
     expect(w.kicked).toEqual(['logins.notices']);
     await w.look();
     expect(w.held.state.raised).toEqual({ 'moves:allowed': T0, 'moves:jobs': T0 });
@@ -243,7 +243,7 @@ describe('registerNotices', () => {
   it('says nothing of background jobs either while no page shows a notice, and all of it once one does', async () => {
     const w = twoLogins();
     w.held.agenda = false;
-    w.movesHeldByJobs(async () => true);
+    w.jobsUnderMoves(async () => ({ says: 'no', minutes: 5 }));
     await w.look();
     await w.look();
     expect(w.held.state.raised).toEqual({});
@@ -259,7 +259,7 @@ describe('registerNotices', () => {
     expect(off.held.state.raised).toEqual({ 'moves:allowed': T0 });
 
     const silent = twoLogins();
-    silent.movesHeldByJobs(async () => await new Promise<boolean>(() => {}));
+    silent.jobsUnderMoves(async () => await new Promise<undefined>(() => {}));
     const look = silent.look();
     for (let turn = 0; turn < 1_000 && silent.late.length === 0; turn += 1) await Promise.resolve();
     silent.late[0]?.();

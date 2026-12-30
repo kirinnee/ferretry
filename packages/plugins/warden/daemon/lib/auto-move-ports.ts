@@ -79,6 +79,11 @@ export interface WardenAutoMovePorts {
    * {@link stopJobs} is never called.
    */
   stopsJobs?(): boolean;
+  /**
+   * From when (epoch milliseconds) jobs may be stopped: zero where the file says so in words, else an hour after the owner was told that they are.
+   * `undefined`: they were not told yet, or it cannot be known; the move is then held for the jobs. The member absent: always.
+   */
+  stopsJobsFrom?(): Promise<number | undefined>;
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
   move(
     sessionId: string,

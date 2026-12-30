@@ -3,7 +3,7 @@ import { fakeWarden, wardenConformance } from '../../contract/testing/index.ts';
 import {
   DEFAULT_WARDEN_CONFIG,
   effectiveWardenConfig,
-  jobsHoldMoves,
+  jobsUnderMoves,
   MIN_WARDEN_STALE_AFTER_MS,
   WardenAnomalyKindSchema,
   WardenConfigSchema,
@@ -243,23 +243,27 @@ describe('warden loosening (§7.2)', () => {
   });
 });
 
-describe('a "no" to stopping background jobs, as the file holds it', () => {
+describe('what the owner has to hear of background jobs, from what the file says', () => {
   /** The section as the app of version 4 wrote it whole, the day one key of it was changed. */
   const whole: WardenFile['autoMove'] = {
     ...{ enabled: true, when: ['rate_limited'], targets: [], forceStopBackground: false, waitMinutes: 10 },
     ...{ maxMovesPerHour: 1, minHeadroomPercent: 20 },
   };
 
-  test('holds a move only where it is written and moving is on; a file that says nothing holds none', () => {
-    expect(jobsHoldMoves({ autoMove: whole })).toBe(true);
-    expect(jobsHoldMoves({ autoMove: { forceStopBackground: false } })).toBe(true);
+  test('a written "no" and a file that says nothing are told apart, each with how long is waited', () => {
+    expect(jobsUnderMoves({ autoMove: whole })).toEqual({ says: 'no', minutes: 10 });
+    expect(jobsUnderMoves({ autoMove: { forceStopBackground: false } })).toEqual({ says: 'no', minutes: 5 });
+    expect(jobsUnderMoves({})).toEqual({ says: 'unset', minutes: 5 });
+    expect(jobsUnderMoves({ autoMove: { waitMinutes: 20 } })).toEqual({ says: 'unset', minutes: 20 });
+  });
+
+  test('a yes in words, and a Warden that moves nothing, leave nothing to say', () => {
     for (const file of [
-      {},
-      { autoMove: { enabled: true } },
       { autoMove: { forceStopBackground: true } },
       { autoMove: { ...whole, enabled: false } },
       { enabled: false, autoMove: whole },
+      { enabled: false },
     ] satisfies WardenFile[])
-      expect(jobsHoldMoves(file), JSON.stringify(file)).toBe(false);
+      expect(jobsUnderMoves(file), JSON.stringify(file)).toBeUndefined();
   });
 });

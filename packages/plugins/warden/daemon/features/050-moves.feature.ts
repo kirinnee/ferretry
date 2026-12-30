@@ -1,4 +1,5 @@
 import { milliseconds } from '@ferretry/std';
+import { stopsJobsInWords, WARDEN_CONFIG, type WardenFile } from '../../contract/index.ts';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
@@ -187,6 +188,11 @@ function register({
     // The same jobs, stopped by Ferrets through the ferret's own runner: by number and start, below its own pane, never a kept job or a
     // helper of the harness. An older Ferrets without it leaves the owner's setting without effect: the move is held for the jobs.
     stopsJobs: () => ferrets.stopBackgroundJobs !== undefined,
+    // Nobody set it: from an hour after the quiet notice on, which Logins says and counts (`docs/auto-moves.md`).
+    stopsJobsFrom: async () =>
+      stopsJobsInWords((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile)
+        ? 0
+        : (await host.logins?.()?.autoMoveAnswers?.())?.jobsFrom,
     stopJobs: async (sessionId, stillMay) => {
       if (ferrets.stopBackgroundJobs === undefined) throw new Error('Ferrets cannot stop background jobs');
       return await ferrets.stopBackgroundJobs(sessionId as FerretId, stillMay);

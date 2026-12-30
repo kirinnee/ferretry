@@ -1,4 +1,5 @@
 import { milliseconds, seconds } from '@ferretry/std';
+import type { JobsUnderMoves } from '../../../contract/index.ts';
 import type { LoginsDaemonContext } from '../health/index.ts';
 import { StateNoticeMemory } from './memory.ts';
 import { LoginNotices, type LoginNoticesDeps } from './service.ts';
@@ -20,16 +21,18 @@ const NOTICE_PASS_INTERVAL_MS = 5 * 60_000;
  */
 const SUBSCRIPTION_REMINDERS_ENABLED = false;
 
-/** How long the plugin that moves ferrets may take to say whether background jobs hold a move: it reads one file. */
-const JOBS_HOLD_ANSWER = seconds(5);
+type AskOfJobs = () => Promise<JobsUnderMoves | undefined>;
 
-/** Its answer, or `false` when it takes too long: a question nobody ever answers holds no notice. */
+/** How long the plugin that moves ferrets may take to say what the settings say of background jobs: it reads one file. */
+const JOBS_ANSWER = seconds(5);
+
+/** Its answer, or none when it takes too long: a question nobody ever answers holds no notice. */
 async function answerInTime(
   clock: LoginsDaemonContext['kernel']['clock'],
-  ask: () => Promise<boolean>,
-): Promise<boolean> {
-  const late = Promise.withResolvers<boolean>();
-  const cancel = clock.after(JOBS_HOLD_ANSWER, () => late.resolve(false));
+  ask: AskOfJobs,
+): Promise<JobsUnderMoves | undefined> {
+  const late = Promise.withResolvers<JobsUnderMoves | undefined>();
+  const cancel = clock.after(JOBS_ANSWER, () => late.resolve(undefined));
   try {
     return await Promise.race([ask(), late.promise]);
   } finally {
@@ -45,9 +48,9 @@ export function registerNotices(
   context: LoginsDaemonContext,
   reader: LoginNoticeReader,
   computer: Required<Pick<LoginNoticesDeps, 'noLoginEver' | 'noticesShown'>>,
-): { readonly notices: LoginNotices; readonly movesHeldByJobs: (ask: () => Promise<boolean>) => void } {
+): { readonly notices: LoginNotices; readonly jobsUnderMoves: (ask: AskOfJobs) => void } {
   const { clock, jobs, log, state } = context.kernel;
-  let jobsHold: (() => Promise<boolean>) | undefined;
+  let aboutJobs: AskOfJobs | undefined;
   const notices = new LoginNotices({
     asks: () => context.uses.asks.current(),
     reader,
@@ -56,7 +59,7 @@ export function registerNotices(
     ...computer,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
-    jobsHold: () => jobsHold,
+    aboutJobs: () => aboutJobs,
   });
   jobs.add({
     id: LOGIN_NOTICES_JOB,
@@ -68,8 +71,8 @@ export function registerNotices(
   return {
     notices,
     // The answer comes after the first pass of a start: look again now, not in five minutes.
-    movesHeldByJobs: ask => {
-      jobsHold = async () => await answerInTime(clock, ask);
+    jobsUnderMoves: ask => {
+      aboutJobs = async () => await answerInTime(clock, ask);
       jobs.kick(LOGIN_NOTICES_JOB);
     },
   };
