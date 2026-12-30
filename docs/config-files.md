@@ -1101,7 +1101,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   have "Allow automatic moves" on) **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the Warden **stops those jobs and moves the ferret**, and tells it each command with the line that starts it again
-  (`fy job run --name <name> -- '<command>'`). With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
+  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that begins one hour after a quiet notice told you so ([auto-moves.md](auto-moves.md)); written `true`, at
+  once. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
   told once with the names of the jobs, and the Warden checks again at later sweeps. The wait is read again at every sweep. A move made BEFORE the limit
   stops nothing: it waits, without a word, until the jobs have ended or the login is full. **A move you
   approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the

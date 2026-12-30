@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { endDoomed, nameDoomed } from '../../../../daemon/adapters/tmux/session-tree-end.ts';
+import { type DoomedProcess, endDoomed, endFromTheTop, nameDoomed, StillRunningError } from '../../../../daemon/adapters/tmux/session-tree-end.ts';
 import type { PaneProcessHost } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 
 /** A machine of `table` (pid → start); a signal in `immune` does nothing to that pid, any other removes it. */
@@ -168,5 +168,72 @@ describe('endDoomed', () => {
   test('any other signal failure is thrown as it is', async () => {
     const { host } = machine({ 10: 1 }, { refuse: { 10: 'EINVAL' } });
     await expect(endDoomed(host, [{ pid: 10, start: 1 }], 'fy-x', sleep, quick)).rejects.toThrow('EINVAL');
+  });
+});
+
+describe('endFromTheTop', () => {
+  /** Programs that stand one below the other (each started by the one with the number before it), and a clock that only a wait moves. */
+  const line = (depth: number, deaf: (pid: number) => readonly string[] = () => []) => {
+    const live = new Set(Array.from({ length: depth }, (_, at) => 10 + at));
+    const clock = { ms: 0 };
+    const signals: string[] = [];
+    const host: PaneProcessHost = {
+      startOf: async pid => (live.has(pid) ? pid : undefined),
+      tree: async () => ({ kind: 'read', rows: [] }),
+      signal: (pid, signal) => {
+        signals.push(`${signal}:${String(pid)}`);
+        if (!deaf(pid).includes(signal)) live.delete(pid);
+      },
+      protectedPids: async () => [],
+      processOf: async pid =>
+        live.has(pid) ? { pid, start: pid, ppid: live.has(pid - 1) ? pid - 1 : 1, scope: '' } : undefined,
+    };
+    const named = (...pids: number[]): DoomedProcess[] => pids.map(pid => ({ pid, start: pid, scope: '' }));
+    const end = async (nameAgain: () => Promise<readonly DoomedProcess[]> = async () => []) =>
+      await endFromTheTop(
+        host,
+        named(...live).reverse(),
+        'the jobs',
+        async ms => void (clock.ms += ms),
+        { stepMs: 2_000, pollMs: 50 },
+        nameAgain,
+      );
+    return { live, clock, signals, named, end };
+  };
+
+  test('signals none before the one that started it is gone, whatever order they are named in, and waits for nobody who goes', async () => {
+    const w = line(4);
+    await w.end();
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12', 'SIGTERM:13']);
+    expect([w.live.size, w.clock.ms]).toEqual([0, 0]);
+  });
+
+  test('is bounded for ten that do not hear SIGTERM: three waits in all, then SIGKILL at once', async () => {
+    const w = line(10, () => ['SIGTERM']);
+    await w.end();
+    expect(w.live.size).toBe(0);
+    expect(w.clock.ms).toBe(6_000);
+    expect(w.signals).toEqual([
+      ...[10, 11, 12].flatMap(pid => [`SIGTERM:${String(pid)}`, `SIGKILL:${String(pid)}`]),
+      ...[13, 14, 15, 16, 17, 18, 19].map(pid => `SIGKILL:${String(pid)}`),
+    ]);
+  });
+
+  test('touches nothing below one that survives SIGKILL, and names all that still run', async () => {
+    const w = line(3, pid => (pid === 11 ? ['SIGTERM', 'SIGKILL'] : []));
+    const failed = await w.end().catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(StillRunningError);
+    expect((failed as StillRunningError).left.map(({ pid }) => pid)).toEqual([11, 12]);
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGKILL:11']);
+  });
+
+  test('ends what one started after the naming too: it is looked for right before the signal', async () => {
+    const w = line(1);
+    await w.end(async () => {
+      if (w.signals.length === 0) w.live.add(11);
+      return w.named(...w.live);
+    });
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+    expect(w.live.size).toBe(0);
   });
 });

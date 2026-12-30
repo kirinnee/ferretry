@@ -238,6 +238,56 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
     30_000,
   );
 
+  const AFTER = (made: string): readonly (readonly [string, string])[] => [
+    ['one command after the other', `sleep 302; touch ${made}`],
+    ['one only when the other fails', `sleep 302 || touch ${made}`],
+    ['a shell inside the shell', `bash -c 'sleep 302; touch ${made}'; touch ${made}`],
+    ['a shell that does not hear SIGTERM', `trap "" TERM; sleep 302; touch ${made}`],
+    ['a deaf shell inside one', `bash -c 'trap "" TERM; sleep 302; touch ${made}'; touch ${made}`],
+    ['a shell that has words of its own for SIGTERM', `trap "true" TERM; sleep 302; touch ${made}`],
+  ];
+  it.skipIf(!linux).each(AFTER('MADE').map(([name], at) => [name, at] as const))(
+    'should never start the next command of a job it stops: %s',
+    async (_name, at) => {
+      for (const order of ['shell first', 'command first']) {
+        // Arrange — a real shell with work to do after the command that runs now
+        const folder = await mkdtemp(join(tmpdir(), 'fy-next-'));
+        cleanups.push(async () => await rm(folder, { recursive: true, force: true }));
+        const made = join(folder, 'made');
+        const { runner, handle, host, rootPid } = await pane(undefined, [
+          'sh',
+          '-c',
+          'bash -c "$1" & sleep 301 & wait',
+          'x',
+          AFTER(made)[at]?.[1] ?? '',
+        ]);
+        let below: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+        await waitFor(async () => {
+          const read = await host.tree(rootPid);
+          below = (read.kind === 'read' ? read.rows : []).map(row => ({ ...row, start: String(row.start) }));
+          return below.some(row => row.argv === 'sleep 302');
+        }, 'the command to run');
+        const targets = below.filter(row => row.pid !== rootPid && row.argv.includes('sleep 302'));
+        should(targets.length).be.aboveOrEqual(2);
+        if (order === 'command first') targets.reverse();
+
+        // Act
+        const left = await runner.endDescendants(
+          handle,
+          targets.map(({ pid, start }) => ({ pid, start })),
+          FERRET,
+        );
+
+        // Assert
+        should(left).deepEqual([]);
+        for (const { pid } of targets) should(await running(pid)).equal(false);
+        await Bun.sleep(150);
+        should(await Bun.file(made).exists()).equal(false);
+      }
+    },
+    30_000,
+  );
+
   for (const [name, broken] of [
     ['the tree cannot be read', async () => ({ kind: 'unavailable', reason: 'made up' }) as const],
     [
