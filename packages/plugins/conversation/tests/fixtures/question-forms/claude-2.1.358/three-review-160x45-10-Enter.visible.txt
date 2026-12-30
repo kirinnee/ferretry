@@ -1,0 +1,45 @@
+
+❯ Ask me number 5 now
+
+● Answered Claude's questions:
+  ⎿  · Which colour shall the garden gate have after the winter? → a dark red, like the old barn
+
+● Done.
+
+✻ Cogitated for 0s · done 3:33 PM
+
+❯ Ask me number 6 now
+
+● Answered Claude's questions:
+  ⎿  · Which colour shall the garden gate have after the winter? → Blue
+
+● Done.
+
+✻ Crunched for 0s · done 3:34 PM
+
+❯ Ask me number 7 now
+
+● Answered Claude's questions:
+  ⎿  · Which tools shall go into the shed? → Rake, Watering can
+
+● Done.
+
+✻ Brewed for 0s · done 3:35 PM
+
+❯ Ask me number 8 now
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Part 1 ✔   Part 2 ✔   Part 3 ✔   Submit
+
+  Part 1:  Blue
+  Part 2:  Rake, Spade
+  Part 3:  Monday
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
+

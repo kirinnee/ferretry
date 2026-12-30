@@ -63,15 +63,20 @@ const question: Question = {
 /** A recorded page with its cursor marker moved to the `cursor`th row of the last numbered run (row 1 is what was recorded). */
 function cursorAt(text: string, cursor: number): string {
   const lines = text.split('\n');
-  const row = /^[❯ ] (\d+)\. /u;
-  const first = lines.findLastIndex(line => /^[❯ ] 1\. /u.test(line));
+  const row = /^( *)[❯ ] (\d+)\. /u;
+  const first = lines.findLastIndex(line => /^ *[❯ ] 1\. /u.test(line));
   if (first < 0) return text;
   // The rows run to the rule under them; a row's description lines sit between them.
   let index = 0;
   for (let at = first; at < lines.length && !/^─{5,}/u.test(lines[at] ?? ''); at++) {
     if (!row.test(lines[at] ?? '')) continue;
-    lines[at] = (lines[at] ?? '').replace(/^[❯ ]/u, index === cursor ? '❯' : ' ');
+    lines[at] = (lines[at] ?? '').replace(/^( *)[❯ ]/u, (_, lead: string) => `${lead}${index === cursor ? '❯' : ' '}`);
     index += 1;
+  }
+  // The row after the numbered ones is Submit on a form of several answers: unnumbered, and it takes the cursor too.
+  if (cursor === index) {
+    const submit = lines.findIndex((line, at) => at > first && /^\s+Submit\s*$/u.test(line));
+    if (submit >= 0) lines[submit] = (lines[submit] ?? '').replace(/^\s+/u, '  ❯ ');
   }
   return lines.join('\n');
 }
@@ -87,6 +92,8 @@ class FormFerrets extends FakeFerrets {
   answered = false;
   /** A pane that shows the form and ignores Enter, so the answer never visibly takes. */
   stuck = false;
+  /** The pane refuses every paste, as a ferret busy for a moment does: nothing is typed. */
+  refusePaste: Error | undefined;
   /**
    * Whole recorded panes, ONE PER PAGE (the last one stays): for a tabbed form, whose pages are a recording rather than
    * something this class can compute. Enter turns the page; Up and Down move the cursor within it (the recording shows it on
@@ -99,19 +106,26 @@ class FormFerrets extends FakeFerrets {
   hideCursor = false;
   /** Text pasted on the current page: the inline row draws it where the recording shows its placeholder. */
   private typed: string | undefined;
+  /**
+   * What each capture after a paste shows of the pasted words, one entry for each capture and then the whole words for ever: `none` (the
+   * row is not redrawn yet), `half` (the start of them), or `other:<words>` (the row turned into other words).
+   */
+  redraw: readonly string[] = [];
+  private redrawn: string[] = [];
 
   private frame(): RunnerFormCapture {
     if (this.replay !== undefined) {
       const shown = this.replay[Math.min(this.page, this.replay.length - 1)];
       if (shown === undefined) throw new Error('the replay holds no pane');
       const activeWork = /esc to interrupt|\(\d+s\s*[·•]/iu.test(shown.visible);
+      const phase = this.redrawn.shift() ?? 'full';
       return {
         alive: true,
         dead: false,
         promptReady: false,
         activeWork,
-        visible: this.drawn(this.marked(shown.visible)),
-        history: this.drawn(this.marked(shown.history)),
+        visible: this.drawn(this.marked(shown.visible), phase),
+        history: this.drawn(this.marked(shown.history), phase),
       };
     }
     const visible = this.answered ? '> ' : claude(this.asks, this.rows, this.cursor);
@@ -122,11 +136,19 @@ class FormFerrets extends FakeFerrets {
     return this.hideCursor ? text.replace(/^❯( +\d+\. )/gmu, ' $1') : cursorAt(text, this.cursor);
   }
 
-  private drawn(text: string): string {
+  private drawn(text: string, phase: string): string {
     const typed = this.typed;
-    if (typed === undefined) return text;
-    const at = text.lastIndexOf('Type something.');
-    return at < 0 ? text : `${text.slice(0, at)}${typed}${text.slice(at + 'Type something.'.length)}`;
+    if (typed === undefined || phase === 'none') return text;
+    const shown =
+      phase === 'half'
+        ? typed.slice(0, Math.ceil(typed.length / 2))
+        : phase.startsWith('other:')
+          ? phase.slice(6)
+          : typed;
+    const found = [...text.matchAll(/Type something(?: else)?\.?/gu)].at(-1);
+    return found?.index === undefined
+      ? text
+      : `${text.slice(0, found.index)}${shown}${text.slice(found.index + found[0].length)}`;
   }
 
   override async harness(ferret: FerretId): Promise<FerretHarness | undefined> {
@@ -147,10 +169,14 @@ class FormFerrets extends FakeFerrets {
           return ok(undefined);
         },
         paste: async (text: string) => {
+          if (this.refusePaste !== undefined) throw this.refusePaste;
           this.pasted.push(text);
           // The inline free-form row is itself the text field: it draws what was pasted into it.
           if (this.replay === undefined) this.rows[this.cursor] = text;
-          else this.typed = text;
+          else {
+            this.typed = text;
+            this.redrawn = [...this.redraw];
+          }
           return ok(undefined);
         },
       },
@@ -534,6 +560,256 @@ describe('a drive stays bound to its own question', () => {
  * stored whole, so the form is shown and guarded, and it is answered tab by tab through the recorded Claude Code 2.1.281
  * panes of a four-question form, then cleared.
  */
+describe('own words on the form of Claude Code 2.1.358', () => {
+  const WHOLE = join(import.meta.dir, '../../fixtures/question-forms/claude-2.1.358');
+  const pane = (name: string) => ({
+    visible: readFileSync(join(WHOLE, `${name}.visible.txt`), 'utf8'),
+    history: readFileSync(join(WHOLE, `${name}.history.txt`), 'utf8'),
+  });
+  const gate: Question = {
+    ...question,
+    toolUseId: 'toolu_358',
+    header: 'Part 1',
+    text: 'Which colour shall the garden gate have after the winter?',
+    options: [{ label: 'Green' }, { label: 'Blue' }, { label: 'Leave it as it is' }],
+  };
+  const WORDS = 'a dark red, like the old barn';
+  const draw = async (redraw: readonly string[]) => {
+    const w = await world(f => {
+      f.rows = ['Green', 'Blue', 'Leave it as it is', 'Other'];
+      // The turn goes on once the answer took: the program draws its working line.
+      const working = '✻ Working… (esc to interrupt)\n';
+      f.replay = [pane('one-single-80x24-00-asked'), { visible: working, history: working }];
+      f.redraw = redraw;
+    });
+    await w.state.write(QUESTION_STATE, gate, 'f1');
+    const response = await w.answer({
+      toolUseId: gate.toolUseId,
+      labels: [],
+      answers: [{ kind: 'other', text: WORDS }],
+    });
+    return { w, response };
+  };
+
+  test('goes in once the form has drawn the pasted words, even when it drew them a moment after the paste', async () => {
+    for (const redraw of [[], ['none'], ['none', 'none', 'half', 'half']]) {
+      const { w, response } = await draw(redraw);
+      expect({ status: response.status, said: response.status === 200 ? undefined : response.json() }).toEqual({
+        status: 200,
+        said: undefined,
+      });
+      expect(w.ferrets.keys).toEqual(['Down', 'Down', 'Down', 'Enter']);
+      expect(w.ferrets.pasted).toEqual([WORDS]);
+      expect(await w.state.read(QUESTION_STATE, 'f1')).toMatchObject({ ok: true, value: undefined });
+      await w.host.stop();
+    }
+  });
+
+  test('presses nothing while the words are not drawn, and after the limit no Enter and no Escape: the form stays', async () => {
+    const { w, response } = await draw(Array.from({ length: 40 }, () => 'none'));
+    expect(response.status).toBe(409);
+    expect(response.json()).toMatchObject({
+      code: 'answer_form_unreadable',
+      error:
+        'Your answer is typed in the question, but not sent. Open the Console tab, check it, and press Enter to send it, or change it there.',
+    });
+    expect(w.ferrets.keys).toEqual(['Down', 'Down', 'Down']);
+    expect(w.ferrets.keys).not.toContain('Escape');
+    expect(await w.state.read(QUESTION_STATE, 'f1')).toMatchObject({ ok: true, value: { toolUseId: 'toolu_358' } });
+    await w.host.stop();
+  });
+
+  test('after an Enter that the form did not answer, the page says the answer MAY have been sent, never that it was not', async () => {
+    const w = await world(f => {
+      f.rows = ['Green', 'Blue', 'Leave it as it is', 'Other'];
+      f.replay = [pane('one-single-80x24-00-asked')];
+      f.stuck = true;
+    });
+    await w.state.write(QUESTION_STATE, gate, 'f1');
+    const response = await w.answer({
+      toolUseId: gate.toolUseId,
+      labels: [],
+      answers: [{ kind: 'other', text: WORDS }],
+    });
+    expect(response.status).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: 'Your answer may have been sent. Look in the Console tab before you answer again.',
+    });
+    expect(w.ferrets.keys).toContain('Enter');
+    expect(w.ferrets.keys).not.toContain('Escape');
+    await w.host.stop();
+  });
+
+  test('a paste the busy ferret refused typed nothing: the page says so, no Escape, and the same answer goes when it is free', async () => {
+    const w = await world(f => {
+      f.rows = ['Green', 'Blue', 'Leave it as it is', 'Other'];
+      f.replay = [
+        pane('one-single-80x24-00-asked'),
+        { visible: '✻ Working… (esc to interrupt)\n', history: '✻ Working… (esc to interrupt)\n' },
+      ];
+      f.refusePaste = new Error(
+        'the agent never came to a prompt: it is still working on its turn, so nothing was typed',
+      );
+    });
+    await w.state.write(QUESTION_STATE, gate, 'f1');
+    const body = { toolUseId: gate.toolUseId, labels: [], answers: [{ kind: 'other', text: WORDS }] };
+
+    const refused = await w.answer(body);
+    expect(refused.status).toBe(409);
+    expect(refused.json()).toMatchObject({
+      error: 'Nothing was typed and the question is still open. Send your answer again.',
+    });
+    expect(w.ferrets.keys).not.toContain('Enter');
+    expect(w.ferrets.keys).not.toContain('Escape');
+    expect(await w.state.read(QUESTION_STATE, 'f1')).toMatchObject({ ok: true, value: { toolUseId: 'toolu_358' } });
+
+    w.ferrets.refusePaste = undefined;
+    const again = await w.answer(body);
+    expect(again.status).toBe(200);
+    expect(w.ferrets.pasted).toEqual([WORDS]);
+    await w.host.stop();
+  });
+
+  test('says where Enter is when several answers are allowed: go to Submit first', async () => {
+    const w = await world(f => {
+      f.rows = ['Rake', 'Spade', 'Watering can', 'Other', 'Submit'];
+      const working = '✻ Working… (esc to interrupt)\n';
+      f.replay = [pane('one-multi-80x24-00-asked'), { visible: working, history: working }];
+      f.redraw = Array.from({ length: 40 }, () => 'none');
+    });
+    await w.state.write(
+      QUESTION_STATE,
+      {
+        ...question,
+        toolUseId: 'toolu_shed',
+        header: 'Part 1',
+        text: 'Which tools shall go into the shed?',
+        options: [{ label: 'Rake' }, { label: 'Spade' }, { label: 'Watering can' }],
+        multiple: true,
+      },
+      'f1',
+    );
+    const response = await w.answer({
+      toolUseId: 'toolu_shed',
+      labels: [],
+      answers: [{ kind: 'other', text: 'a small ladder' }],
+    });
+    expect(response.json()).toMatchObject({
+      error: expect.stringContaining('check it, and go to Submit and press Enter to send it'),
+    });
+    expect(w.ferrets.keys).not.toContain('Enter');
+    await w.host.stop();
+  });
+
+  const shed: Question = {
+    ...question,
+    toolUseId: 'toolu_shed',
+    header: 'Part 1',
+    text: 'Which tools shall go into the shed?',
+    options: [{ label: 'Rake' }, { label: 'Spade' }, { label: 'Watering can' }],
+    multiple: true,
+  };
+  const standing = () => pane('multi-own-words-80x24-05-lasmalll');
+  const unticked = () => {
+    const shown = standing();
+    return {
+      visible: shown.visible.replace('[✔] Rake', '[ ] Rake'),
+      history: shown.history.replace('[✔] Rake', '[ ] Rake'),
+    };
+  };
+
+  test('words stand there but another box is ticked: nothing is pressed, the person is told, and once unticked the same answer goes', async () => {
+    const w = await world(f => {
+      f.rows = ['Rake', 'Spade', 'Watering can', 'a small ladder', 'Submit'];
+      f.replay = [
+        standing(),
+        { visible: '✻ Working… (esc to interrupt)\n', history: '✻ Working… (esc to interrupt)\n' },
+      ];
+    });
+    await w.state.write(QUESTION_STATE, shed, 'f1');
+    const body = { toolUseId: shed.toolUseId, labels: [], answers: [{ kind: 'other', text: 'a small ladder' }] };
+
+    const refused = await w.answer(body);
+    expect(refused.status).toBe(409);
+    expect(refused.json()).toMatchObject({
+      code: 'answer_form_unreadable',
+      error:
+        'The boxes on the question are not as this answer needs beside the words that stand there, so nothing was sent. Open the Console tab, leave only the words ticked, then answer again.',
+    });
+    expect(w.ferrets.keys).toEqual([]);
+    expect(w.ferrets.pasted).toEqual([]);
+    expect(await w.state.read(QUESTION_STATE, 'f1')).toMatchObject({ ok: true, value: { toolUseId: 'toolu_shed' } });
+
+    // The person unticks the other box at the terminal and sends the very same answer again (the same request id).
+    w.ferrets.replay = [
+      unticked(),
+      { visible: '✻ Working… (esc to interrupt)\n', history: '✻ Working… (esc to interrupt)\n' },
+    ];
+    const again = await w.answer(body);
+    expect(again.status).toBe(200);
+    expect(w.ferrets.keys).toContain('Enter');
+    expect(w.ferrets.pasted).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('an Enter on words that already stand there may have sent them: the page says so, and no Escape is pressed', async () => {
+    const w = await world(f => {
+      f.rows = ['Rake', 'Spade', 'Watering can', 'a small ladder', 'Submit'];
+      f.replay = [unticked()];
+      f.stuck = true;
+    });
+    await w.state.write(QUESTION_STATE, shed, 'f1');
+    const response = await w.answer({
+      toolUseId: shed.toolUseId,
+      labels: [],
+      answers: [{ kind: 'other', text: 'a small ladder' }],
+    });
+    expect(response.status).toBe(409);
+    expect(response.json()).toMatchObject({
+      error: 'Your answer may have been sent. Look in the Console tab before you answer again.',
+    });
+    expect(w.ferrets.keys).toContain('Enter');
+    expect(w.ferrets.keys).not.toContain('Escape');
+    expect(w.ferrets.pasted).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('the second try with OTHER words standing types nothing and says where they are', async () => {
+    const w = await world(f => {
+      f.rows = ['Green', 'Blue', 'Leave it as it is', 'Other'];
+      f.replay = [pane('one-other-80x24-04-ladarkre')];
+    });
+    await w.state.write(QUESTION_STATE, gate, 'f1');
+    const response = await w.answer({
+      toolUseId: gate.toolUseId,
+      labels: [],
+      answers: [{ kind: 'other', text: 'a pale grey' }],
+    });
+    expect(response.status).toBe(409);
+    expect(response.json()).toMatchObject({
+      error:
+        'The question already holds other words, so this answer was not typed. Open the Console tab to send or change them.',
+    });
+    expect(w.ferrets.keys).toEqual([]);
+    expect(w.ferrets.pasted).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('refuses at once when the row turned into other words, and presses nothing more', async () => {
+    const { w, response } = await draw(['other:a pale grey']);
+    expect(response.status).toBe(409);
+    expect(response.json()).toMatchObject({
+      code: 'answer_form_unreadable',
+      error:
+        'The question shows other words than yours, so nothing was sent. Open the Console tab, look at them and correct them before you send.',
+    });
+    expect(w.ferrets.keys).toEqual(['Down', 'Down', 'Down']);
+    expect(w.ferrets.keys).not.toContain('Escape');
+    expect(await w.state.read(QUESTION_STATE, 'f1')).toMatchObject({ ok: true, value: { toolUseId: 'toolu_358' } });
+    await w.host.stop();
+  });
+});
+
 describe('a tabbed form of several questions', () => {
   const TABS = join(import.meta.dir, '../../fixtures/question-forms/claude-2.1.281-tabs4');
   // The recording is a series of reads; some are repeat reads of one page (2 and 3, 4 and 5, 6 and 7, 8 and 9 are the same page).
@@ -599,6 +875,53 @@ describe('a tabbed form of several questions', () => {
       ok: true,
       value: { toolUseId: pending.toolUseId },
     });
+    await w.host.stop();
+  });
+
+  test('own words on one tab go in once the form has drawn them, even when it drew them two looks after the paste', async () => {
+    const w = await world(f => {
+      f.replay = recorded('fresh');
+      f.redraw = ['none', 'none', 'half'];
+    });
+    await writeAskedQuestion(w.state, new KeyedSerialExecutor(), 'f1', hookPayload, ASKED_AT, question.transcript);
+    const response = await w.answer({
+      toolUseId: pending.toolUseId,
+      labels: [],
+      answers: [
+        { kind: 'selection', labels: ['Lunch only'] },
+        { kind: 'selection', labels: ['Decline'] },
+        { kind: 'other', text: 'Only if it is on Zoom' },
+        { kind: 'selection', labels: ['Maybe'] },
+      ],
+    });
+    expect(response.status).toBe(200);
+    expect(w.ferrets.pasted).toEqual(['Only if it is on Zoom']);
+    expect(w.ferrets.keys.filter(key => key === 'Escape')).toEqual([]);
+    expect(w.ferrets.keys.at(-1)).toBe('Enter');
+    await w.host.stop();
+  });
+
+  test('own words that never get drawn on a tab: no Enter after them and no Escape', async () => {
+    const w = await world(f => {
+      f.replay = recorded('fresh');
+      f.redraw = Array.from({ length: 60 }, () => 'none');
+    });
+    await writeAskedQuestion(w.state, new KeyedSerialExecutor(), 'f1', hookPayload, ASKED_AT, question.transcript);
+    const response = await w.answer({
+      toolUseId: pending.toolUseId,
+      labels: [],
+      answers: [
+        { kind: 'selection', labels: ['Lunch only'] },
+        { kind: 'selection', labels: ['Decline'] },
+        { kind: 'other', text: 'Only if it is on Zoom' },
+        { kind: 'selection', labels: ['Maybe'] },
+      ],
+    });
+    expect(response.status).toBe(409);
+    expect(w.ferrets.pasted).toEqual(['Only if it is on Zoom']);
+    expect(w.ferrets.keys.filter(key => key === 'Escape')).toEqual([]);
+    // The two picks before it were answered; after the words nothing more was pressed.
+    expect(w.ferrets.keys).toEqual(['Down', 'Down', 'Enter', 'Down', 'Enter', 'Down', 'Down']);
     await w.host.stop();
   });
 

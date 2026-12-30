@@ -255,6 +255,30 @@ export class QuestionAsks {
     }
   }
 
+  /**
+   * Says on the Agenda that the owner's words beside an answer did not reach the ferret, once per `sendId` (the id of the send that
+   * could not be made): the form took the pick, the words did not, and nothing else would tell the person who wrote them.
+   */
+  async wordsLost(ferret: string, words: string, sendId: string): Promise<void> {
+    const name = await this.#name(ferret);
+    const who = name === undefined || unclean(name) ? 'the ferret' : name;
+    const raise = {
+      kind: 'notice' as const,
+      title: clipAtWord(`Your words did not reach ${who}`, NOTICE_TITLE_LENGTH),
+      why: 'Your answer went in, but the words you wrote with it did not reach the ferret. Send them again in its chat.',
+      howToResolve: 'Send the words to the ferret again.',
+      context: clipLines(words, MAX_CONTEXT),
+      urgency: 2,
+      about: { kind: 'ferret' as const, ref: ferret },
+      from: ferret,
+      raisedBy: 'daemon' as const,
+    };
+    await this.asks.raise(raise, {
+      requestId: requestIdOf('words-lost', sendId),
+      raiseKey: `conversation.words:${sendId}`,
+    });
+  }
+
   /** That exact question is over (answered, retired by the transcript or withdrawn): its card is closed. */
   async close(ferret: string, toolUseId: string, reason: QuestionCloseReason): Promise<void> {
     await this.#closeEntry(questionEntry(ferret, toolUseId), reason);
