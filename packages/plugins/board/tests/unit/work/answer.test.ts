@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { discoveriesOf, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
-import { AGENT_ASK, boardTask, NOW } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { TOPIC, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
@@ -186,7 +186,8 @@ describe('the end of a Discovery', () => {
       polledAt: NOW,
       releasedIn: null,
     });
-    const changed = () => workWorld([discovery({ links: { prs: [pr], branch: null, commits: [], docs: [] } })]);
+    const links = { prs: [pr], branch: null, commits: [], docs: [] };
+    const changed = () => workWorld([discovery({ links })]);
     const answered = changed();
     await answered.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
     const moved = changed();
@@ -195,6 +196,11 @@ describe('the end of a Discovery', () => {
       expect(stored(world, 'F1').work.stage).toBe('done');
       expect(JSON.stringify(stored(world, 'F1').history)).toContain('a yes to the change its pull request makes');
     }
+    // A helper that only holds it is still held: it tells its lead.
+    const helped = workWorld([discovery({ assignee: 'child', links })], { helpers: DIRECTORY });
+    const move = helped.work.move(F1, { stage: 'done', reason: 'It is.' }, { kind: 'ferret', ferret: 'child' });
+    expect(await refusal(move)).toContain('&F1 is a Discovery, and a pull request hangs on it, so it changed something');
+    expect(stored(helped, 'F1').work.stage).toBe('work');
   });
 
   it('should take the words of a plain done as the answer', async () => {
