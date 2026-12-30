@@ -2200,6 +2200,7 @@ route	GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes
 route	GET /v1/ferrets/:ferretId/attachments/uploads/:uploadId
 route	GET /v1/ferrets/:ferretId/browser
 route	GET /v1/ferrets/:ferretId/browser/stream
+route	GET /v1/ferrets/:ferretId/box
 route	GET /v1/ferrets/:ferretId/causes
 route	GET /v1/ferrets/:ferretId/compact-at
 route	GET /v1/ferrets/:ferretId/context
