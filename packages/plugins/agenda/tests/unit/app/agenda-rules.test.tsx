@@ -133,6 +133,11 @@ describe('the rules of the Agenda, on an item', () => {
       expect(spec.box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
       expect(spec.button('act:yes')?.disabled, state).toBe(false);
       expect(spec.root.textContent).not.toMatch(/reads it first|Show the button/u);
+      // His message went out: the page stays on this item, with the same button.
+      await interact(() => (spec.box.props.onReplied as () => void)());
+      await spin();
+      expect(spec.root.textContent).toContain('This stays open until you answer it.');
+      expect(spec.button('act:yes')?.disabled, state).toBe(false);
       await spec.mounted.unmount();
       spec.release();
       page = undefined;

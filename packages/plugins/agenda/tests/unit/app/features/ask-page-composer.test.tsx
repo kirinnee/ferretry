@@ -1663,7 +1663,6 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.closed, 'only an answer goes on').toBe(0);
     expect(answeredNotice.snapshot()).toBeNull();
     expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
-    expect(root.querySelector<HTMLButtonElement>('[data-answer="act:yes"]')).not.toBeNull();
     expect(posts()).toEqual([]);
     expect(root.textContent).not.toMatch(/reads it first|Show the button/u);
   });
