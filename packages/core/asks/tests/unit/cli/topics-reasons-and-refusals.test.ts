@@ -49,6 +49,41 @@ function rig(file: string, reply: (route: string) => unknown = () => ({ id: 'A13
   return { calls, out, err, verb };
 }
 
+describe('agenda add --same-as: the item and its join in one act', () => {
+  const joined = { into: 'A7', undoUntil: '2027-01-29T09:00:00.000Z', notes: ['^A13 stands with ^A7 now'] };
+
+  test('the number and the reason go with the item in ONE call, and the way back is printed', async () => {
+    const t = rig(ITEM_FILE, () => ({ id: 'A13', etag: 'A13.v2', topic: 'A12', joined }));
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', 'same-as': '^A7', reason: ' one answer settles both ' })).toBe(0);
+    expect(t.calls).toMatchObject([
+      { route: 'POST /v1/agendas', body: { sameAs: { id: 'A7', why: 'one answer settles both' } } },
+    ]);
+    const said = t.out.join('\n');
+    expect(said).toContain('^A13 stands with ^A7 now');
+    expect(said).toContain('fy agenda merge --undo A13 (until Jan 29)');
+  });
+
+  test('no reason, no number, or --new beside it: refused by name, and nothing is sent', async () => {
+    const t = rig(ITEM_FILE);
+    for (const [flags, words] of [
+      [{ 'same-as': 'A7' }, '--same-as needs --reason'],
+      [{ 'same-as': 'A7', reason: '  ' }, '--same-as needs --reason'],
+      [{ 'same-as': 'the van', reason: 'r' }, '"the van" is no agenda item'],
+      [{ 'same-as': 'A7', new: true, reason: 'r' }, 'cannot go together'],
+    ] as const) {
+      expect(await t.verb('agenda add', [], { file: 'f.yaml', ...flags })).toBe(1);
+      expect(t.err.join('')).toContain(words);
+    }
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a daemon from before it made nothing, and is named', async () => {
+    const t = rig(ITEM_FILE, () => new Error('Unrecognized key: "sameAs"'));
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', 'same-as': 'A7', reason: 'r' })).toBe(1);
+    expect(t.err.join('')).toContain('nothing was made: this daemon is older');
+  });
+});
+
 describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
   const CASES = [
     { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },

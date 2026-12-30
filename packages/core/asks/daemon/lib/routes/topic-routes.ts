@@ -150,7 +150,8 @@ export function topicRoutes(
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    await contextHeld(by, body.item, true);
+    // One that stands with another ferret's is not put beside anything.
+    await contextHeld(by, body.item, body.sameAs === undefined);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     const made = await service.createItem(
