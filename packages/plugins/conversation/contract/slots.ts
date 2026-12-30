@@ -246,8 +246,13 @@ export interface ConversationItemAtBox {
    * throw the one sentence the box shows. Absent where words cannot answer: several items wait, or only a press counts.
    */
   readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
-  /** The items as they stand on the screen, one or more: words that are no answer go as a message that carries them all. */
-  readonly about: readonly [WaitingItem, ...WaitingItem[]];
+  /**
+   * The items as they stand on the screen, one or more: words that are no answer go as a message that carries them all. Absent where no
+   * item waits (the program's own question): words that are no answer are then a plain message, carrying no item.
+   */
+  readonly about?: readonly [WaitingItem, ...WaitingItem[]];
+  /** What the question's own fields hold: `filled` wakes the arrow with an empty box (the answer is complete), `empty` leaves it grey until words are typed. */
+  readonly fields?: 'empty' | 'filled';
   /** Told what stands in the box, at every change of it: what several items ask is read only once he writes. */
   readonly onWords?: (words: string) => void;
 }

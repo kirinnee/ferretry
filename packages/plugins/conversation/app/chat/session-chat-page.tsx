@@ -380,8 +380,14 @@ export function SessionChatPage({
   const answerForm = ask?.answerForm;
   // ONE BOX, ONE ARROW (the owner, 2026-12-29): with an item in sight, over the chat or as its answers right above this box, what is typed is a
   // reply to it; with none it is a plain message. Closing the item is the way to write about something else.
-  const [atBox, setAtBox] = useState<ConversationItemAtBox>();
+  // TWO THINGS MAY TELL THE BOX WHAT IT ANSWERS: an item standing above it (a panel's line) and the program's question (its open form). Each
+  // keeps its own and clears only its own; the box shows ONE, by one rule: an open question form counts first (it is what the ferret waits on and
+  // hears nothing else), else the item. A folded form takes nothing off the item.
+  const [panelBox, setPanelBox] = useState<ConversationItemAtBox>();
+  const [questionBox, setQuestionBox] = useState<ConversationItemAtBox>();
+  const atBox = questionBox ?? panelBox;
   const besideBox = askId === undefined ? atBox : undefined;
+  const [formOpen, setFormOpen] = useState(false);
   // As it stands at the press: read then, so the box keeps one way of sending while the item is read anew.
   const aboutItem = useRef(ask?.about);
   aboutItem.current = ask?.about;
@@ -414,6 +420,8 @@ export function SessionChatPage({
     if (isCommandWords(typed)) return plainApi;
     const { answer, about } = besideBox;
     if (answer !== undefined && !interrupt && answer.takes(typed)) return undefined;
+    // The program's own question names no item: words that are no answer are a plain message.
+    if (about === undefined) return plainApi;
     const [first, ...others] = about;
     return clientAbout(
       plainApi,
@@ -454,10 +462,10 @@ export function SessionChatPage({
   const pickSeq = useRef(0);
   // The press names the PENDING question's own id (the card's call id only says which card may be pressed).
   const pickChoice = useCallback(
-    (index: number, label: string) => {
+    (index: number, label: string, answers = false) => {
       if (question === null || !canControl) return;
       pickSeq.current += 1;
-      setPickRequest({ seq: pickSeq.current, toolUseId: question.toolUseId, index, label });
+      setPickRequest({ seq: pickSeq.current, toolUseId: question.toolUseId, index, label, answers });
     },
     [question, canControl],
   );
@@ -472,7 +480,14 @@ export function SessionChatPage({
   const lentPick = useMemo<QuestionPickValue | undefined>(
     () =>
       question !== null && canControl
-        ? { question, cardId, answerBelow: askId === undefined, pick: pickChoice }
+        ? {
+            question,
+            cardId,
+            answerBelow: askId === undefined,
+            answersAtOnce:
+              askId === undefined && question.questions.length === 1 && question.questions[0]?.multiSelect !== true,
+            pick: pickChoice,
+          }
         : undefined,
     [question, cardId, canControl, askId, pickChoice],
   );
@@ -494,7 +509,11 @@ export function SessionChatPage({
   // The ferret's own chat box gives way to the question's form (a typed message would not answer it). An agenda item's
   // reply box is not that box: it answers THE ITEM, through the Agenda's answer route, so a question the ferret is
   // waiting on never takes it away (the item is a card of that very question as often as not).
-  const showComposer = session.movedTo === undefined && (askId !== undefined || !(awaitingAnswer || deleted));
+  // On the ferret's own page the box STAYS under a question the form shows: its arrow answers (the form lends it through `itemAtBox`).
+  // While the question is only one line, nothing lends the box what it answers: it stays shut as it was, and opens with the form.
+  const showComposer =
+    session.movedTo === undefined &&
+    (askId !== undefined || (question !== null && canControl && !deleted && formOpen) || !(awaitingAnswer || deleted));
   // Under an item the box stays open when the ferret has ended: the person's own words start it again, once (see `ended-under-ask.tsx`), so nobody
   // has to leave the item for Resume. On the ferret's own page Resume stands in the header, and its box is shut as before.
   const endedUnderAsk = askId !== undefined && ended && canControl;
@@ -524,6 +543,7 @@ export function SessionChatPage({
   const questionApi = useMemo<QuestionAnswerApi>(() => {
     const api = questionAnswerApi(client);
     return {
+      ...api,
       answer: async (...args) => {
         const answer = await api.answer(...args);
         onRefresh?.();
@@ -705,7 +725,12 @@ export function SessionChatPage({
             <PanelSlot
               daemon={daemonId}
               props={
-                askId === undefined ? { ...aboveComposer, itemAtBox: setAtBox } : { ...aboveComposer, item: askId }
+                askId === undefined
+                  ? // While the program's own question has the box, no item is lent it: what is typed meanwhile is for the question.
+                    questionBox === undefined
+                    ? { ...aboveComposer, itemAtBox: setPanelBox }
+                    : { ...aboveComposer }
+                  : { ...aboveComposer, item: askId }
               }
               slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
               quietWhenOff
@@ -718,6 +743,7 @@ export function SessionChatPage({
                   agentName={agentName}
                   key={`${daemonId}:${ferretId}:${question.toolUseId}`}
                   label="Answer the ferret's questions"
+                  onOpenChange={setFormOpen}
                   openSignal={pickRequest?.seq}
                   topic={questionTopic(question)}
                 >
@@ -726,23 +752,14 @@ export function SessionChatPage({
                     daemon={daemonId}
                     ferretId={ferretId}
                     onAnswered={onSent}
+                    itemAtBox={setQuestionBox}
                     onPickTaken={onPickTaken}
                     pick={pickRequest}
                     question={question}
                   />
                 </QuestionDrawer>
-              ) : (
-                <QuestionForm
-                  api={questionApi}
-                  daemon={daemonId}
-                  ferretId={ferretId}
-                  key={`${daemonId}:${ferretId}:${question.toolUseId}`}
-                  onAnswered={onSent}
-                  onPickTaken={onPickTaken}
-                  pick={pickRequest}
-                  question={question}
-                />
-              )
+              ) : /* Under ANY item no form is drawn: the program's question has its own card (the same choices, its answer typed into the
+                   question), and its form stands in the ferret's chat. A second form here was a second Submit beside the item's box. */ null
             ) : awaitingAnswer ? (
               /* Status without a validated payload is damaged or incomplete evidence, never an empty question. Keep the
                recovery action visible, but do not invent options or send an unbound answer. */
@@ -832,7 +849,9 @@ export function SessionChatPage({
                       ? {
                           // An item's Send answers IT, from the press itself: never a chat message, never the outbox.
                           onFormSend: sendForm,
-                          ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
+                          ...((ask?.fields ?? besideBox?.fields) === undefined
+                            ? {}
+                            : { formFields: ask?.fields ?? besideBox?.fields }),
                           ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                         }
                       : {})}

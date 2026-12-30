@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type ComposerQuoteTarget, registerComposerQuoteTarget } from '@ferretry/app';
+import { useState } from 'react';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -140,15 +141,34 @@ const draw = async (
     covered = false,
     item = false,
     itemAtBox,
-  }: { covered?: boolean; item?: boolean; itemAtBox?: (item: AtBox | undefined) => void } = {},
+    lend,
+  }: {
+    covered?: boolean;
+    item?: boolean;
+    itemAtBox?: (item: AtBox | undefined) => void;
+    /** The chat lends its box to the items while `on`, and tells the panel through `set` when that changes. */
+    lend?: { on: boolean; set?: (turn: number) => void };
+  } = {},
 ): Promise<HTMLElement> => {
   const Panel = createAgendaLinePanel(table.runtime);
+  const Foot = () => {
+    const [, again] = useState(0);
+    if (lend !== undefined) lend.set = again;
+    return (
+      <Panel
+        {...({
+          subject: FERRET,
+          itemAtBox: lend === undefined || lend.on ? itemAtBox : undefined,
+        } as unknown as PanelProps)}
+      />
+    );
+  };
   mounted = await mountShell(
     <PageCoveredProvider value={covered}>
       <div>
         <div data-beside="" />
         <div className="fy-chat-input">
-          <Panel {...({ subject: FERRET, itemAtBox } as unknown as PanelProps)} />
+          <Foot />
           {item ? null : <div data-dock-place="chat-answers" />}
           <textarea aria-label="Message" />
           <span data-dock-place="agenda" />
@@ -757,13 +777,17 @@ describe('what is typed in the chat’s box', () => {
     asks: readonly AskFull[] = [question(1, { type: 'agenda', options: undefined })],
     rounds: Readonly<Record<string, unknown>> = {},
     next: string | null = null,
+    lend?: { on: boolean; set?: (turn: number) => void },
   ) => {
     boxOf(state);
     const world = worldOf(asks, next);
     for (const { id, type } of asks) if (type === 'agenda') world.table.world.daemon.agendas[id] = roundOf({ id });
     Object.assign(world.table.world.daemon.agendas, rounds);
     const told: AtBox[] = [];
-    const root = await draw(world, { itemAtBox: item => void told.push(item) });
+    const root = await draw(world, {
+      itemAtBox: item => void told.push(item),
+      ...(lend === undefined ? {} : { lend }),
+    });
     const send = async () => {
       await interact(() => told.at(-1)?.answer?.send());
       await spin();
@@ -837,6 +861,28 @@ describe('what is typed in the chat’s box', () => {
     await type('');
     await type('Monday');
     expect(takes(told, 'Monday')).toBe(true);
+  });
+
+  it('answers nothing when it was begun while the box was lent to something else, such as the program’s own question: the item stands here anew when it is lent again', async () => {
+    const state: { draft: string; begun?: number } = { draft: '' };
+    const lend: { on: boolean; set?: (turn: number) => void } = { on: true };
+    const { told, type, settle } = await over(state, [agenda(2)], {}, null, lend);
+    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2' } }]);
+    // The box goes to the program's question; he begins to write under it.
+    lend.on = false;
+    await interact(() => lend.set?.(1));
+    await settle();
+    await type('Monday');
+    // The question is over and the box is the item's again: the words were written for the question.
+    lend.on = true;
+    await interact(() => lend.set?.(2));
+    await settle();
+    expect(told.at(-1)?.answer).toBeDefined();
+    expect(takes(told, 'Monday'), 'begun before the item stood here anew').toBe(false);
+    // What he writes now, in an emptied box, is for the item.
+    await type('');
+    await type('Tonight');
+    expect(takes(told, 'Tonight')).toBe(true);
   });
 
   it('answers nothing when nobody knows when it was begun: words from another device, or a box that came after the item', async () => {
