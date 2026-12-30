@@ -1,7 +1,7 @@
 import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { SendRefused, type LedgerRecord, type SendLedger, type SessionId } from '../../../contract/index.ts';
 import type { RenderedWords, TypedSend, TypedTextRequest } from '../../send-request.ts';
-import { senderContext } from './sender-context.ts';
+import { daemonFlags, senderContext } from './sender-context.ts';
 
 /** The normal send door receives the original sender and already delivered files, never a new author or force flag. */
 export function retryRequest(source: LedgerRecord, sendId: string): TypedSend {
@@ -15,7 +15,7 @@ export function retryRequest(source: LedgerRecord, sendId: string): TypedSend {
     ...(source.by === undefined ? {} : { by: source.by }),
     ...(source.attachmentIds === undefined ? {} : { attachmentIds: [...source.attachmentIds] }),
     ...(source.replyExpected === undefined ? {} : { replyExpected: source.replyExpected }),
-    ...(sender === 'daemon' ? { notice: true as const } : {}),
+    ...(sender === 'daemon' ? daemonFlags(source.by) : {}),
     ...(source.by?.kind === 'ferretry' && source.by.feature === 'Warden' ? { warden: true as const } : {}),
   };
 }
