@@ -125,12 +125,14 @@ for (const viewport of VIEWPORTS)
           .catch(() => undefined);
         if (scene !== 'jev-saved') {
           expect(field, `${scene}: the key field is drawn`).not.toBeUndefined();
-          expect(field?.bottom ?? 0, `${scene}: the key field is on the first screen`).toBeLessThanOrEqual(
-            viewport.height,
+          // Whole, above the footer that stands over the bottom of the screen (the page's own Next).
+          const footerTop = await tab.$eval('[data-step-footer]', footer => footer.getBoundingClientRect().top);
+          expect(field?.bottom ?? 0, `${scene}: the key field is whole above the footer`).toBeLessThanOrEqual(
+            footerTop,
           );
         }
       }
-      if (scene === 'offer') expect(await tab.$('[data-warden-demo]'), 'the offer has no demo box').toHaveLength(0);
+      if (scene === 'offer') expect(await tab.$$('[data-warden-demo]'), 'the offer has no demo box').toHaveLength(0);
     }
     expect(problems, 'no console error').toEqual([]);
     await made.close();

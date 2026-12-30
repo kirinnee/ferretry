@@ -55,21 +55,14 @@ export function JevKeyField({ stored, keyUrl, onSave }: JevKeyFieldProps) {
 
   return (
     <div className="wd-key" data-warden-key="">
-      <p className="wd-key__lead">Jev key</p>
       <p className="wd-key__line">
         {JEV_WHERE}{' '}
         {keyUrl === undefined ? null : (
           <a href={keyUrl} target="_blank" rel="noreferrer noopener">
-            Open the quickstart
+            Quickstart
           </a>
         )}
       </p>
-      <details className="wd-key__sends" data-warden-sends="">
-        <summary>What is sent?</summary>
-        <p className="wd-key__line">
-          {JEV_SENDS} The key stays in this machine’s secret store, never in a file, and is not shown again.
-        </p>
-      </details>
       {present ? (
         <p className="wd-key__saved" data-warden-key-saved="" role="status">
           <Check size={14} aria-hidden="true" /> A key is saved.
@@ -102,6 +95,12 @@ export function JevKeyField({ stored, keyUrl, onSave }: JevKeyFieldProps) {
           </ActionButton>
         </form>
       ) : null}
+      <details className="wd-key__sends" data-warden-sends="">
+        <summary>What is sent?</summary>
+        <p className="wd-key__line">
+          {JEV_SENDS} The key stays in this machine’s secret store, never in a file, and is not shown again.
+        </p>
+      </details>
       {tooShort ? (
         <p className="wd-key__line" data-tone="warn">
           At least {MIN_SECRET_VALUE_LENGTH} characters. That looks too short to be a whole key.

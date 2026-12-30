@@ -157,9 +157,9 @@ const typeKey = async (page: Mounted, value: string): Promise<void> => {
 };
 
 const press = async (page: Mounted, label: string): Promise<void> => {
-  const button = [...page.container.querySelectorAll<HTMLButtonElement>('button')].find(each =>
-    each.textContent?.includes(label),
-  );
+  const all = [...page.container.querySelectorAll<HTMLButtonElement>('button')];
+  // The button named exactly, else the first that holds the words ("Save" is also inside "Save the key").
+  const button = all.find(each => each.textContent === label) ?? all.find(each => each.textContent?.includes(label));
   await interact(() => must(button, `the ${label} button`).click());
   await settle();
 };
@@ -317,7 +317,7 @@ describe('the Jev key on the page', () => {
     expect(page.container.querySelector('[data-warden-key-saved]')?.textContent).toContain('A key is saved');
     await interact(() => run.runCommit());
     expect(keys.length).toBe(1);
-    expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
+    expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
     expect(options).toEqual([{ nameJevKey: true }]);
   });
 
@@ -516,7 +516,7 @@ describe('a change the machine may hold for the owner', () => {
       must(page.container.querySelector<HTMLButtonElement>('[data-warden-unlock] button'), 'unlock').click(),
     );
     await settle();
-    expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
+    expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
     expect(run.events.slice(-4)).toEqual(['busy:Saving…', 'busy:null', 'done', 'next']);
   });
 });

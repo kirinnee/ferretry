@@ -50,7 +50,7 @@ export const WARDEN_CHOICES: readonly WardenChoiceCopy[] = [
 export type DailyCaps = Pick<WardenConfig['caps'], 'jevUsdPerDay' | 'investigationUsdPerDay'>;
 
 /** Whole dollars bare, the rest with cents: 2 is "$2", 0.5 is "$0.50". */
-export const dollars = (usd: number): string => (Number.isInteger(usd) ? `${usd}` : `${usd.toFixed(2)}`);
+export const dollars = (usd: number): string => `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 
 /** What the card's one sentence says: what it is for, then what it costs. The limits are the machine's (the defaults when no file says). */
 export const choiceLine = (copy: WardenChoiceCopy, caps: DailyCaps = DEFAULT_WARDEN_CONFIG.caps): string =>
