@@ -225,6 +225,8 @@ describe('a card with the Undo of a change, in a chat', () => {
   const undoCard = (): RequestCard =>
     ({
       key: 'k-undo',
+      anywhere: true,
+      version: '1',
       ask: 'A2',
       from: 'f1',
       pending: false,
