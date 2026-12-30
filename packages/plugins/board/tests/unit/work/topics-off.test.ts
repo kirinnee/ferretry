@@ -2,14 +2,13 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
 import { type UnreviewedItem, UnreviewedAsks } from '../../../daemon/adapters/unreviewed-asks.ts';
-import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
 import { type UnreviewedNeeds, unreviewedWiring } from '../../../daemon/unreviewed-wiring.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 /**
- * TOPICS OFF: WHERE THE BOARD'S OTHER QUESTIONS STAND (docs/board.md "Topics off"). Work nobody looked at, something built before the task
- * is at work, and the result of a job all choose their topic through `topicOf`: with topics off it answers none, and the item is raised.
+ * TOPICS OFF: WHERE THE BOARD'S OTHER QUESTIONS STAND (docs/board.md "Topics off"). Work nobody looked at and something built before the task
+ * is at work both choose their topic through `topicOf`: with topics off it answers none, and the item is raised.
  */
 const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 const job = (topic?: typeof TOPIC) => workTask({ stage: 'built', triage: triage(), ...(topic && { topic }) });
@@ -70,50 +69,5 @@ describe('the topic of an item about finished work', () => {
       task: { ...item('A7').task, owner: 'device:phone' as never },
     });
     should(whose).deepEqual(['f-nova', 'f-nova', undefined]);
-  });
-});
-
-describe('the result item of a job', () => {
-  it('should be raised with no topic while topics are off', async () => {
-    const at = (minute: number): string => `2026-12-24T10:0${String(minute)}:00.000Z`;
-    const actor = { kind: 'ferret', name: 'Nova', ferret: 'nova' } as const;
-    const move = (to: string, minute: number) => ({
-      type: 'staged',
-      from: null,
-      to,
-      reason: null,
-      lane: null,
-      at: at(minute),
-      actor,
-      seq: minute,
-    });
-    const done = workTask(
-      { stage: 'built', triage: triage({ size: 'tiny' }) },
-      {
-        id: 'F1' as TaskId,
-        title: 'Fix the typing mistake',
-        owner: 'nova',
-        assignee: null,
-        askedBy: 'person',
-        createdAt: at(0),
-        history: [{ type: 'triaged', at: at(0), actor, seq: 0 }, move('work', 1), move('built', 3)] as never,
-      },
-    );
-    const items: UnreviewedItem[] = [];
-    const wiring = resultWiring({
-      store: { get: async () => done, workAt: async () => [done] },
-      now: () => Date.parse('2026-12-24T10:30:00.000Z'),
-      standing: async () => ({ kind: 'none' }),
-      ferrets: { get: async () => undefined },
-      tail: async () => [],
-      find: { find: async () => ({ rows: [], nextCursor: null }) },
-      asks: { state: async () => 'none', raise: async (_entry: string, each: UnreviewedItem) => void items.push(each) },
-      topicOf: wiringWith(undefined).topicOf,
-      tell: async () => 'stopped' as const,
-      warn: () => undefined,
-    } as unknown as ResultNeeds);
-    wiring.moved('F1' as TaskId);
-    await wiring.tidy();
-    should(items.map(each => each.topic)).deepEqual([undefined]);
   });
 });

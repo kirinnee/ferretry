@@ -28,6 +28,7 @@ import {
 import { FERRET_TASK_IDS_SQL, readFerretTaskIds } from '../../../daemon/adapters/store/ferret-task-ids.ts';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { CountsReader, FindReader, MAX_BATCHES } from '../../../daemon/find/index.ts';
+import { UnreadTasks } from '../../../daemon/adapters/store/unread-tasks.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { boardTask, PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -46,6 +47,7 @@ const open = async (): Promise<{ rig: BoardDbRig; find: FindReader; service: Boa
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),
+    unread: async lane => await new UnreadTasks(rig.db).in(lane),
   });
   const counts = new CountsReader({
     store: rig.store,

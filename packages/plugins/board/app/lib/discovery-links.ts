@@ -3,23 +3,34 @@
  * those is open the wish is not over, so no list and no page says a plain "Done" of it. The daemon counts them (`goesOn`): some may be tasks this
  * reader cannot see. And a Discovery may end while its design still waits for the owner: their yes counts all the same, so that is what is said first. Pure.
  */
-import { formatTaskRef, openNonCardBlocks, type TaskView } from '../../contract/index.ts';
+import {
+  formatTaskRef,
+  IDLE,
+  openNonCardBlocks,
+  type TaskView,
+  unreadOf,
+  workLaneOf,
+} from '../../contract/index.ts';
 
 type Ended = Pick<TaskView, 'goesOn' | 'work'> & Partial<Pick<TaskView, 'worldBlocks' | 'dropped' | 'badges'>>;
 
 /** What the daemon writes on the open block of a design that waits (`withDesignBlock`; a row holds the two together). */
 const DESIGN_YES = 'design-approval';
 
-/** Whether a task is done and a question on it is open for the owner now: its design waits for their yes, or its ferret asks them to look, or something else. */
+/** Whether a task is over and something on it waits for the owner now: its design for their yes, its ferret for a look, or something for them to read (that one at any end of it). */
 export const doneAndAsks = (task: Ended): boolean =>
-  task.work.stage === 'done' && (task.dropped ?? null) === null && task.badges?.includes('needs-you') === true;
+  (task.work.stage === 'done' || (workLaneOf(task.work.stage, IDLE) === 'done' && unreadOf(task) !== undefined)) &&
+  (task.dropped ?? null) === null &&
+  task.badges?.includes('needs-you') === true;
 
 /** "Goes on in &F13", "Goes on in 2 tasks", or what still waits for the owner; `null` when nothing of it is open. */
 export const goesOnWords = (task: Ended): string | null => {
   if (doneAndAsks(task))
     return openNonCardBlocks(task).some(block => block.freedBy === DESIGN_YES)
       ? 'Done, its design still waits for your yes'
-      : 'Done, something on it waits for you';
+      : unreadOf(task) === undefined
+        ? 'Done, something on it waits for you'
+        : 'Ended, with something for you to read';
   const { goesOn, work } = task;
   if (goesOn === undefined || goesOn.open === 0) return null;
   const [only, ...more] = work.next ?? [];
