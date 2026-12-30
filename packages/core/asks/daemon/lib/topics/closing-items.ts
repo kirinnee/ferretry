@@ -72,7 +72,7 @@ async function askedBack(ctx: TopicsContext, id: number): Promise<boolean> {
 
 /**
  * Whether the owner wrote a line on the item after ITS FERRET last wrote it: words nobody has read back to them. The time is the newest version the
- * ferret itself wrote, or its own line to them (`fy agenda reply`): a join writes the item it goes into anew too (by the one who joined), and
+ * ferret itself wrote, or its own line to them: a join writes the item it goes into anew too (by the one who joined), and
  * that is no answer.
  */
 async function wroteLine(ctx: TopicsContext, id: number): Promise<boolean> {
