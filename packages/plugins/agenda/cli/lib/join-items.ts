@@ -67,7 +67,7 @@ export class JoinItemsController {
       [
         ...(done.joined.length === 0 ? [] : [`${names(done.joined)} joined into ${askReference(done.into)}`]),
         ...(done.open.length === 0 ? [] : [`${names(done.open)} and ${askReference(done.into)} name each other now`]),
-        ...(done.joined.length + done.open.length === 0 ? [`nothing to join: ${names(done.already)}`] : []),
+        ...(done.joined.length + done.open.length === 0 ? [done.notes.length === 0 ? `nothing to join: ${names(done.already)}` : 'nothing to join'] : []),
         ...done.notes,
         ...[...done.joined, ...done.open].map(
           id => `take it back with: fy agenda merge --undo ${id} (until ${day(done.undoUntil)})`,
