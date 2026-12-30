@@ -10,6 +10,7 @@ import type { FencedPath } from '../../../contract/bound.ts';
 import type { OwnFolder, ProcessesPort, RootHandle } from '../../../contract/ports.ts';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
 import {
+  isProgram,
   matchableVariables,
   NO_PROCESS_TABLE,
   type OwnFolderSpellings,
@@ -360,5 +361,101 @@ describe('processes: the real host’s own-root check', () => {
     await expect(declared.usersOf('CODEX_HOME', { root: otherHandle, path: f.at('homes/codex-a') })).rejects.toThrow(
       'own roots',
     );
+  });
+});
+
+describe('processes: which programs work in a folder', () => {
+  const LAUNCHER = folder('/home/owner/.ferretry/fleet/bin/work');
+  const ask = async (processes: readonly TestProcess[], named: readonly string[] = ['codex']) =>
+    await port(processes).port.programsOn('CODEX_HOME', HOME, { named, launcher: LAUNCHER });
+
+  test('the program itself is said, and what it started and left behind is not', async () => {
+    const environment = { CODEX_HOME: `${HOME_DIR}/` };
+    const found = await ask([
+      { ...TUI, environment, openForSeconds: 10_800 },
+      { pid: 4301, commandLine: 'tmux new-session -d -s dev', environment },
+      { pid: 4302, commandLine: 'node /srv/dev-server.js', environment },
+      { pid: 4303, commandLine: 'codex', environment: { CODEX_HOME: '/home/owner/.codex' } },
+      { pid: 4304, commandLine: 'codex', environment: {} },
+      STRANGER,
+    ]);
+    expect(found).toEqual({ running: [{ pid: 4300, openForSeconds: 10_800 }], starting: [], hidden: [] });
+  });
+
+  test('a launch file counts by its command line, whatever it carries; a program nobody can read is hidden, any other is nothing', async () => {
+    const found = await ask([
+      { pid: 4400, commandLine: `/bin/bash ${LAUNCHER.path} --search` },
+      { pid: 4401, commandLine: 'codex --search', hidden: true },
+      { pid: 4402, commandLine: '/usr/lib/systemd/systemd --user', hidden: true },
+      { pid: 4403, commandLine: '(sd-pam)', hidden: true },
+    ]);
+    expect(found).toEqual({ running: [], starting: [{ pid: 4400 }], hidden: [{ pid: 4401 }] });
+  });
+
+  test('no list, no answer; a read that fails is a program nobody can read', async () => {
+    const table = testProcessTable({ processes: [TUI], listable: false });
+    const permission = { environment: ['CODEX_HOME'] };
+    const asked = { named: ['codex'], launcher: LAUNCHER };
+    const at = (over: object) => processesPortFor('runtimes', permission, fakeSpellings, { ...table, ...over });
+    expect(await at({}).programsOn('CODEX_HOME', HOME, asked)).toBeUndefined();
+    const fails = async () => await Promise.reject(new Error('not now'));
+    expect(await at({ list: fails }).programsOn('CODEX_HOME', HOME, asked)).toBeUndefined();
+    const list = async () => [{ pid: 4300, words: ['codex'] }];
+    const none = { running: [], starting: [] };
+    expect(await at({ list, folderIn: fails }).programsOn('CODEX_HOME', HOME, asked)).toEqual({
+      ...none,
+      hidden: [{ pid: 4300 }],
+    });
+    expect(
+      await processesPortFor('runtimes', permission, fakeSpellings, {
+        ...NO_PROCESS_TABLE,
+        list,
+      }).programsOn('CODEX_HOME', HOME, asked),
+    ).toEqual({ ...none, hidden: [{ pid: 4300 }] });
+    expect(await NO_PROCESS_TABLE.list()).toBeUndefined();
+  });
+
+  test('only a listed variable, a folder of its own and plain names', async () => {
+    const { port: own } = port([TUI]);
+    const asked = { named: ['codex'], launcher: LAUNCHER };
+    await expect(own.programsOn('OPENAI_API_KEY', HOME, asked)).rejects.toThrow('may match only');
+    await expect(own.programsOn('CODEX_HOME', folder(HOME_DIR, strangerRoot), asked)).rejects.toThrow('own roots');
+    for (const named of [[], ['a b'], ['/bin/sh'], ['x']])
+      await expect(own.programsOn('CODEX_HOME', HOME, { ...asked, named })).rejects.toThrow('one plain name');
+  });
+
+  test.each([
+    [['claude', '--model', 'one'], true],
+    [['/home/a/.local/share/claude/versions/2.1.358'], true],
+    [['/nix/store/abc-claude-code-2.1.353/bin/.claude-wrapped'], true],
+    [['node', '--max-old-space-size=1', '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'], true],
+    [['-zsh', 'claude'], true],
+    [['bun1.4', '/opt/claude.js'], true],
+    [['/opt/claude-2.1.358'], true],
+    [['/nix/store/abc-claude-code/bin/.claude-unwrapped'], true],
+    [['/nix/store/abc-claude-code/bin/.claude-wrapped_'], true],
+    [['node', '/app/node_modules/@anthropic-ai/claude-agent-sdk/cli.js'], true],
+    [['/opt/claude-linux-x64'], true],
+    [['/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe'], true],
+    [['/home/a/.claude/local/node_modules/.bin/claude'], true],
+    [['node', '/home/a/.claude/plugins/claude-mem/worker.js'], false],
+    [['node', '/home/a/.claude/server.js'], false],
+    [['/home/a b/.local/bin/claude'], true],
+    [['/bin/sh', '-c', '/opt/claude --one'], false],
+    [['/bin/sh', '-c', 'exec /opt/claude'], false],
+    [['/opt/claude-mem'], false],
+    [['/opt/.claude-mem'], false],
+    [['/opt/claude/bin/claude-code-mode-host'], false],
+    [['/opt/claude/tools/esbuild'], false],
+    [['node', '/opt/claude/server.js'], false],
+    [['node', '/opt/app/2.1.358'], false],
+    [['bun', '/opt/my-claude/index.ts'], false],
+    [['/bin/zsh', '-c', 'source /home/a/.claude/shell-snapshots/one.sh && npm run dev'], false],
+    [['/home/a/claude-projects/app/node_modules/.bin/esbuild'], false],
+    [['vim', 'claude.md'], false],
+    [['node', 'server.js', '--one', '--two', 'claude'], false],
+    [[], false],
+  ])('%j is Claude Code: %p', (words, is) => {
+    expect(isProgram(words, ['claude'])).toBe(is);
   });
 });

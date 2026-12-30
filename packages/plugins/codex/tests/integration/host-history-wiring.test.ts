@@ -129,7 +129,11 @@ async function world(yaml: string | undefined) {
       sleep: async () => undefined,
     },
   } as unknown as KernelPorts;
-  const half = daemon.build?.({ manifest, kernel, uses: { runtimes: { current: () => undefined } } } as never);
+  const half = daemon.build?.({
+    manifest,
+    kernel,
+    uses: { runtimes: { current: () => undefined }, logins: { current: () => undefined } },
+  } as never);
   if (half === undefined) throw new Error('missing daemon half');
   const harness = half.hooks['harnesses:codex'] as Harness;
   const pool = (...parts: string[]) => join(home, 'state', 'codex', 'history-pool', ...parts);

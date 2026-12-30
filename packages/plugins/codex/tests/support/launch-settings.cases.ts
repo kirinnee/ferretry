@@ -450,6 +450,49 @@ export function launchSettingsCases(): void {
         expect(await plain.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
       });
 
+      test('a ferret on a login of its own is compared on that login, not on its runtime’s', async () => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const items = new Map([['work', { settings: { openai_base_url: 'https://gateway.example' } }]]);
+        const asked: unknown[] = [];
+        let known = true;
+        const harness = over({ value: 'auto' }, port, items, new Map(), undefined, {
+          loginStanding: async who => (
+            asked.push(who), { place: who.login === 'own' ? ('signed-in' as const) : ('open' as const) }
+          ),
+          loginProvider: async login => (login === 'own' ? codexLoginProvider(template()) : undefined),
+          loginOf: async () => (known ? { login: 'own' } : undefined),
+        });
+        for (const runtime of ['rt', undefined]) {
+          asked.length = 0;
+          await harness.start({ ...spec, runtime, login: 'own' } as unknown as LaunchSpec, runner, {} as never);
+          expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+          expect(new Set(asked.map(who => JSON.stringify(who)))).toEqual(
+            new Set([JSON.stringify({ login: 'own', runtime })]),
+          );
+          // Ferrets knows the login: the record keeps the form it always had, so a build from before reads it too.
+          const record = await port.read(CODEX_LAUNCH_SETTINGS, FERRET);
+          expect(record.ok && Object.keys(record.value ?? {})).not.toContain('login');
+        }
+        // Nobody says which login it is on: unknown, never "changed".
+        known = false;
+        expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'unknown' });
+      });
+
+      test('nothing is started where nobody can tell what the login is and an address waits on it; without one it starts', async () => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const at = (settings: object) =>
+          over({ value: 'auto' }, port, new Map([['work', { settings }]]) as never, new Map(), undefined, {
+            loginStanding: async () => ({ place: 'unclear' as const, login: 'own' }),
+          });
+        const own = { ...spec, runtime: 'rt', login: 'own' } as unknown as LaunchSpec;
+        await expect(
+          at({ openai_base_url: 'https://gateway.example' }).start(own, runner, {} as never),
+        ).rejects.toThrow('Ferretry cannot tell what login "own" is signed in with');
+        const plain = at({ model: 'one' });
+        await plain.start(own, runner, {} as never);
+        expect(await plain.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+      });
+
       test('a launch with no runtime records no provider, so a later look has nothing to disagree with (never "relaunch needed" for ever)', async () => {
         const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
         // Logins can only be asked by a runtime for a launch that names no login: with none, the answer is none, as in production.

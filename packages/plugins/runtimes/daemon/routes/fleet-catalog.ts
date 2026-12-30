@@ -49,6 +49,8 @@ import {
   ProposalApplyRequestSchema,
   type RuntimeCatalog,
   RuntimeCatalogSchema,
+  RuntimeSettledSchema,
+  RuntimeSettleRequestSchema,
   WITH_NAMES,
 } from '../../contract/index.ts';
 import {
@@ -64,7 +66,7 @@ import { CONFIG_WRITE_UNAVAILABLE } from '../lib/service/ports.ts';
 /** The machine, its components, profiles and runtimes, and every change to them. */
 export type FleetCatalogSubsystem = Pick<
   FleetCatalogService,
-  'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply'
+  'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'settle' | 'propose' | 'read' | 'apply'
 >;
 
 /** The largest change body: a component's text and its fields, with room for the envelope. */
@@ -139,6 +141,11 @@ export function fleetCatalogRoutes(subsystem: FleetCatalogSubsystem, log?: Log) 
         const catalog = await subsystem.runtimes();
         return queryValue(call.request, 'names') === WITH_NAMES.names ? catalog : withoutNames(catalog);
       }),
+    // A launch file asks before it starts its tool. It writes only what the configuration already says (`service/settle.ts`).
+    'POST /v1/runtimes/settle': async call => {
+      const { name, pid } = await parseBody(call.request, RuntimeSettleRequestSchema);
+      return await answer(RuntimeSettledSchema, () => subsystem.settle(name, pid));
+    },
     'POST /v1/runtimes/proposals': async call => {
       const request = await parseBody(call.request, AccountChangeRequestSchema, { maxBytes: MAX_CHANGE_BODY_BYTES });
       // Staging a clone describes it for THIS caller: a settings document the caller may not write is refused now.

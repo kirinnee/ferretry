@@ -12,6 +12,7 @@
 
 import type { DownloadProgress, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { ProcessesPort, RootHandle } from '@ferretry/kernel/contract';
+import type { GivenByLogin, LoginPlace } from '@ferretry/plugin-logins/contract';
 
 import type {
   KitHostLogin,
@@ -254,7 +255,7 @@ export interface KitEndHost {
   };
   /** `kernel.roots.root('fleet')`, unscoped. */
   readonly fleet: RootHandle;
-  readonly processes: Pick<ProcessesPort, 'runsFrom' | 'usersOf' | 'terminate'>;
+  readonly processes: Pick<ProcessesPort, 'runsFrom' | 'usersOf' | 'programsOn' | 'terminate'>;
   /** `<FY_HOME>/fleet/homes`: the only place a runtime's config directory may be. */
   readonly homesDirectory: () => string;
   readonly sleep: (milliseconds: number) => Promise<void>;
@@ -344,6 +345,32 @@ export interface KitAsset {
   readonly format?: KitSettingsFormat;
 }
 
+/** A settings document and the launch flags that go with it. */
+export interface KitPairItem {
+  readonly settings: KitSettingsObject;
+  readonly flags?: string[] | undefined;
+}
+
+/**
+ * One address, one key: what of a profile does not count beside a login. The harness owns which of its names are a place or a key;
+ * Runtimes writes a home and a launch file without them. Names and pure functions only.
+ */
+export interface KitOnePair {
+  /** Where a login of variables sends its key by itself. */
+  place(given: GivenByLogin): LoginPlace;
+  /** The names of the document and its flags that do not count beside a login of this place, in name order. */
+  leftOut(item: KitPairItem, place: LoginPlace): readonly string[];
+  /** Whether what the login's store holds decides about something in it: with an account in the store another part counts than without. */
+  dependsOnStore(item: KitPairItem): boolean;
+  without(item: KitPairItem, names: readonly string[]): KitPairItem;
+  /** The settings that send a signed-in login to an address it names itself. */
+  goTo(address: string): KitSettingsObject;
+  /** The document's lines that name a place or bring a key, by name. */
+  lines(settings: KitSettingsObject): Readonly<Record<string, unknown>>;
+  /** Words of which one stands in every settings file that names a place. A launch file looks for them; plain letters only. */
+  readonly words: readonly string[];
+}
+
 /** What a harness plugin hands Runtimes for the harness it owns. Every member is optional; see the file comment. */
 export interface RuntimesHarnessKit {
   // Words.
@@ -403,6 +430,9 @@ export interface RuntimesHarnessKit {
   /** Whether the harness offers fast mode on a model, from the id alone. Claude's is a rule on the id; Codex's is the live account's to say. */
   fastSupport?(model: string): boolean;
 
+  /** What of a profile does not count beside a login. Absent: the harness takes no address from a profile. */
+  readonly onePair?: KitOnePair;
+
   // The layer every launched agent gets last, and the mode it is built for: `permissionMode` in the harness's own file, read live (none: skip).
   fixedLayer?(input: KitFixedLayerInput): KitFixedLayerResult;
   permissionMode?(): KitAgentPermissions;
@@ -450,4 +480,6 @@ export interface RuntimesHarnessKit {
 
   // What a harness leaves behind that a ended ferret has to answer for. Never throws: housekeeping never fails an ending.
   onFerretChanged?(input: KitEndInput, change: KitFerretChange): Promise<void>;
+  /** Ends what a closed window of this launch file left running in its home, when nothing else uses the home. Never throws. */
+  endLeftovers?(host: KitEndHost, wrapper: string): Promise<void>;
 }

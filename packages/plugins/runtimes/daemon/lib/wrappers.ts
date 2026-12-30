@@ -32,6 +32,8 @@ import {
   SESSION_MODE_ENV,
 } from './account/fixed-layer.ts';
 import type { KitWrapper, RuntimesHarnessKit } from '../../contract/harness-kit.ts';
+import { SETTLE_EXIT } from '../../contract/settle-exit.ts';
+import type { SettleFirst } from './account/one-pair.ts';
 import { UnsupportedHarnessError } from './harness-kind.ts';
 import type { HarnessKind } from './manifest.ts';
 import { shellQuote } from './shell-quote.ts';
@@ -205,6 +207,57 @@ export const RUNTIME_NAME_ENV = 'FY_RUNTIME';
 /** The variable naming Ferretry's state home, so a child `fy` reads the same state as the wrapper's daemon. */
 export const STATE_HOME_ENV = 'FY_HOME';
 
+/** What a launch file needs to have its home settled first. */
+export interface SettleLaunch {
+  readonly first: SettleFirst;
+  /** This launch file, absolute: it starts itself again with its home among its variables, and once more after a change. */
+  readonly wrapper: string;
+  /** The settings file of the home, and the mark a publish leaves beside lines that wait. */
+  readonly settingsFile: string;
+  readonly mark: string;
+  /** The state home whose daemon is asked, and its `fy`: absolute where the daemon has one beside it. */
+  readonly stateHome: string;
+  readonly fy: string;
+}
+
+/**
+ * ONE ADDRESS, ONE KEY, for a run by hand: the home is settled by what the login's store holds NOW, as a ferret's home is at each start,
+ * and a tool never starts where nobody can tell. First the file starts itself again with its home among its variables: from then on this
+ * process counts as a window, so nobody changes the lines under it, and only then does it look for the mark and the words. The process
+ * id stays the same over an `exec`, which is how it knows itself; a launch file started from inside the tool has another one.
+ */
+export function settleLines(name: string, homeEnv: string, home: string, settle: SettleLaunch): readonly string[] {
+  const { first, wrapper, settingsFile, mark, stateHome, fy } = settle;
+  const again = (variable: string): string => `export ${variable}=$$; exec ${shellPath(wrapper)} "$@"`;
+  const named =
+    first.when === 'always' || first.words.length === 0 ? [] : first.words.map(word => `-e ${shellQuote(word)}`);
+  const looks = [
+    `[ -e ${shellQuote(mark)} ]`,
+    ...(named.length === 0 ? [] : [`grep -q -F ${named.join(' ')} -- ${shellQuote(settingsFile)} 2>/dev/null`]),
+  ];
+  const ask = [
+    `(unset ${homeEnv} FY_URL FY_TOKEN FY_LAUNCH_HOME FY_LAUNCH_SETTLED; FY_HOME=${shellQuote(stateHome)}; export FY_HOME; exec ${shellPath(fy)} runtime settle ${shellQuote(name)} --pid "$$")`,
+    'case $? in',
+    `  ${SETTLE_EXIT.settled}) ;;`,
+    `  ${SETTLE_EXIT.changed})`,
+    `    [ "\${FY_LAUNCH_SETTLED:-}" = "$$" ] || { ${again('FY_LAUNCH_SETTLED')}; }`,
+    `    echo ${shellQuote(`ferretry: ${name} was not started: its settings changed twice while it started. Start it again.`)} >&2`,
+    '    exit 1 ;;',
+    `  ${SETTLE_EXIT.refused}) exit 1 ;;`,
+    '  *)',
+    `    echo ${shellQuote(`ferretry: ${name} was not started: only Ferretry can say whether this login may go to the address in its settings, and it did not answer. Start Ferretry first, or start this one from Ferretry.`)} >&2`,
+    '    exit 1 ;;',
+    'esac',
+  ];
+  return [
+    '# A login goes to one address. This process shows its home first, so that no line of its settings changes under it.',
+    `if [ "\${FY_LAUNCH_HOME:-}" != "$$" ]; then export ${homeEnv}=${shellPath(home)}; ${again('FY_LAUNCH_HOME')}; fi`,
+    ...(first.when === 'always' ? ask : [`if ${looks.join(' || ')}; then`, ...ask.map(line => `  ${line}`), 'fi']),
+    'unset FY_LAUNCH_HOME FY_LAUNCH_SETTLED',
+    '',
+  ];
+}
+
 /** One runtime's launch, as everything its wrapper needs and nothing it has to work out. */
 export interface RuntimeWrapperInput {
   /** The runtime's name: the word a person types, and the wrapper's file name. */
@@ -256,6 +309,10 @@ export interface RuntimeWrapperInput {
    */
   readonly signInLink?: { readonly path: string; readonly target: string } | undefined;
   readonly secretsFile?: string | undefined;
+  /** When this file has Ferretry settle the home's address and key lines before it starts the tool (`account/one-pair.ts`). */
+  readonly settle?: SettleLaunch | undefined;
+  /** What of the profile this runtime does without, said at each start: the person would else meet the tool's own "not signed in". */
+  readonly notice?: string | undefined;
   /**
    * Why this runtime cannot launch at all, when it cannot (O4, G5). The wrapper then says so and exits
    * non-zero rather than starting a harness that is set up wrong.
@@ -414,6 +471,10 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
           ];
   return [
     ...header,
+    ...(input.settle === undefined
+      ? []
+      : settleLines(input.name, homeEnvOf(input.harness, kit), input.configDirectory, input.settle)),
+    ...(input.notice === undefined ? [] : [`echo ${shellQuote(`ferretry: ${input.notice}`)} >&2`, '']),
     ...sourceSecretsLines(input.secretsFile),
     ...(environment.guards.length > 0 ? [...environment.guards, ''] : []),
     `export ${homeEnvOf(input.harness, kit)}=${shellPath(input.configDirectory)}`,

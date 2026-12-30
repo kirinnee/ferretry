@@ -140,6 +140,13 @@ const view = {
 } satisfies AccountChangeView;
 
 const cases: readonly SchemaCase[] = [
+  { name: 'a launch file asks', schema: catalog.RuntimeSettleRequestSchema, value: { name: 'work', pid: 4711 } },
+  { name: 'it may start', schema: catalog.RuntimeSettledSchema, value: { outcome: 'settled' } },
+  {
+    name: 'it may not',
+    schema: catalog.RuntimeSettledSchema,
+    value: { outcome: 'refused', reason: 'A window is open.' },
+  },
   { name: 'ComponentNameSchema', schema: catalog.ComponentNameSchema, value: 'main notes' },
   { name: 'ComponentKindSchema', schema: catalog.ComponentKindSchema, value: 'modelSets' },
   { name: 'CatalogFormatSchema', schema: catalog.CatalogFormatSchema, value: 'none' },
