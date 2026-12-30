@@ -392,16 +392,19 @@ describe('G95 who started the request', () => {
 /** A handler whose prompt stays parked until the test settles it, like a background read for a machine off screen. */
 function parkedHandler() {
   const asked: PromptOrigin[] = [];
+  /** The signal each ask was handed: the caller's own, so a handler can let that one request leave its prompt. */
+  const signals: (AbortSignal | undefined)[] = [];
   const settle: ((confirmed: boolean) => void)[] = [];
   const { fake } = handler([]);
   const parked: PasskeyHandler = {
     ...fake,
-    confirm: (_daemon, _need, origin) => {
+    confirm: (_daemon, _need, origin, signal) => {
       asked.push(origin);
+      signals.push(signal);
       return new Promise<boolean>(resolve => settle.push(resolve));
     },
   };
-  return { parked, asked, settle };
+  return { parked, asked, settle, signals };
 }
 
 describe('G95 a read that stops waiting leaves its parked prompt', () => {
@@ -483,52 +486,46 @@ describe('G95 a read that stops waiting leaves its parked prompt', () => {
     expect(transport.requests.at(-1)?.signal).toBe(caller.signal);
   });
 
-  test('G95 the step-up wait is not abortable, as today: an aborted read still waits for the prompt, and is not sent again', async () => {
-    const { parked, settle } = parkedHandler();
+  // THE TWO ROWS BELOW WERE TURNED ON PURPOSE. They used to say "the step-up wait is not abortable, as today": an aborted request kept waiting
+  // for its prompt. That was parity with the previous router, which aborted only the unlock wait (b482a1d11fd, 2026-11-07), and no owner's
+  // word asked for it. With the real transport the request was never sent again (its signal was aborted), so the prompt stayed over the next
+  // page and a passkey given to it confirmed an act nobody waited for. Now the step-up wait leaves with its caller, and the handler is
+  // told the signal so a prompt nobody waits for closes (access units: the gate).
+  test('G95 the step-up wait leaves with its caller: an aborted read gets its refusal at once, and is not sent again', async () => {
+    const { parked, settle, signals } = parkedHandler();
     const { client, sends } = daemon([STEP_UP, OK], parked, { signalAware: true });
     await client.start();
     const caller = new AbortController();
-    let done = false;
     // A read the person pressed for (`quiet: false`): a background one raises no step-up prompt at all (A555 r7).
     const waiting = client
       .forPackage('board')
       .call('GET /v1/board', { signal: caller.signal, quiet: false })
-      .catch((error: unknown) => error)
-      .finally(() => {
-        done = true;
-      });
+      .catch((error: unknown) => error);
     await Bun.sleep(0);
+    expect(signals).toEqual([caller.signal]);
     caller.abort();
-    await Bun.sleep(0);
-    expect(done).toBe(false);
+    expect(((await waiting) as DaemonCallError).code).toBe('grant_step_up_required');
     expect(sends()).toHaveLength(1);
+    // A late yes to the prompt sends nothing for it.
     settle[0]?.(true);
-    // The confirmed resend carries the aborted signal, so the transport throws before sending: nothing is spent.
-    const failure = await waiting;
-    expect(failure).toBeInstanceOf(DOMException);
+    await Bun.sleep(0);
     expect(sends()).toHaveLength(1);
   });
 
-  test('G95 an explicit press behind a step-up that is aborted keeps waiting for the prompt too', async () => {
-    const { parked, asked, settle } = parkedHandler();
+  test('G95 an explicit press behind a step-up that is aborted leaves the prompt too, and its refusal stands', async () => {
+    const { parked, asked, signals } = parkedHandler();
     const { client, sends } = daemon([STEP_UP, OK], parked);
     await client.start();
     const caller = new AbortController();
-    let done = false;
     const waiting = client
       .forPackage('board')
       .call('POST /v1/board', { signal: caller.signal })
-      .finally(() => {
-        done = true;
-      });
+      .catch((error: unknown) => error);
     await Bun.sleep(0);
     expect(asked).toEqual(['explicit']);
+    expect(signals).toEqual([caller.signal]);
     caller.abort();
-    await Bun.sleep(0);
-    expect(done).toBe(false);
-    settle[0]?.(false);
-    const failure = await waiting.catch((error: unknown) => error);
-    expect((failure as DaemonCallError).code).toBe('grant_step_up_required');
+    expect(((await waiting) as DaemonCallError).code).toBe('grant_step_up_required');
     expect(sends()).toHaveLength(1);
   });
 
