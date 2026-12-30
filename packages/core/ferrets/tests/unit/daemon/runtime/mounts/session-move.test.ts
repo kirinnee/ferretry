@@ -57,6 +57,11 @@ class FakeSessionMove implements SessionMoveSubsystem {
     return [];
   }
 
+  /** Nor does a route serve the stop. */
+  async stopJobs(): ReturnType<SessionMoveSubsystem['stopJobs']> {
+    return { stopped: [], survivors: [] };
+  }
+
   constructor(
     /** Sessions that exist, so a move has something to move. */
     private readonly known: readonly string[] = ['s1'],
@@ -699,6 +704,9 @@ describe('the session move mount, replayed', () => {
     }
     async blockingJobs() {
       return await this.#views.blockingJobs();
+    }
+    async stopJobs() {
+      return await this.#views.stopJobs();
     }
   }
 
