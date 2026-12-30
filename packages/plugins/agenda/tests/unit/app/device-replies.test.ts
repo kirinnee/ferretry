@@ -283,18 +283,69 @@ describe('every row ends', () => {
     expect(p.now()).toEqual([]);
   });
 
-  test('one no chat looked at for ten minutes is not put into a chat that opens then', async () => {
+  test('one no chat looked at for ten minutes is old: drawn where the machine still holds it, and else it ends', async () => {
     const p = await landed();
     p.stop();
     await p.move(UNWATCHED_MS + 1);
     p.watch();
+    const [old] = p.hook.entries(WREN);
+    expect(old).toMatchObject({ id: ID, phase: 'sent', old: true });
+    p.hook.held(WREN, [old?.key ?? '']);
+    expect(p.hook.entries(WREN)[0]?.old).toBeUndefined();
+    await p.move(LANDS_WITHIN_MS * 3);
+    expect(p.now()).toEqual([[ID, 'sent']]);
+    p.hook.held(WREN, []);
+    await p.move(LANDS_WITHIN_MS);
     expect(p.now()).toEqual([]);
+  });
+
+  test('a reload while the ferret works does not take it out of the chat; when it has ended, a page after that knows nothing of it', async () => {
+    const p = await landed();
+    p.answers.outbox.stop();
+    const next = page(p.backend);
+    next.watch();
+    await next.answers.start();
+    await flush();
+    expect(next.now()).toEqual([[ID, 'sent']]);
+    // Nothing was sent again for it.
+    expect(next.held).toHaveLength(0);
+    next.hook.confirm(
+      WREN,
+      next.hook.entries(WREN).map(each => each.key),
+    );
+    await flush();
+    const last = page(p.backend);
+    last.watch();
+    await last.answers.start();
+    expect(last.now()).toEqual([]);
+  });
+
+  test('what a page a day ago left is forgotten', async () => {
+    const p = await landed();
+    const next = page(p.backend);
+    await next.move(86_400_001);
+    next.watch();
+    await next.answers.start();
+    expect(next.now()).toEqual([]);
+    await flush();
+    expect(await (p.backend as MemoryAgendaOutboxBackend).landed()).toEqual([]);
+  });
+
+  test('the kept row holds the message alone and no outbox takes it for an answer, an older one neither', async () => {
+    const p = await landed();
+    const [row] = await (p.backend as MemoryAgendaOutboxBackend).landed();
+    expect(Object.keys(row ?? {}).sort()).toEqual(['createdAt', 'daemonId', 'format', 'id', 'since', 'sure', 'told']);
+    // Every app before this one reads the formats 1 and 2 and leaves any other alone.
+    expect(row?.format).toBe(3);
+    expect(await p.backend.all()).toEqual([]);
   });
 
   test('unpaired: nothing of that machine is drawn any more', async () => {
     const p = await landed();
     p.answers.replies.forget(D);
     expect(p.now()).toEqual([]);
+    await flush();
+    expect(await (p.backend as MemoryAgendaOutboxBackend).landed()).toEqual([]);
   });
 });
 

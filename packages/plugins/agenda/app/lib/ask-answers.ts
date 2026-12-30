@@ -20,6 +20,7 @@ import {
   type AgendaOutboxRefusal,
   type AgendaOutboxRequest,
   type AgendaOutboxSubmit,
+  type LandedStore,
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
@@ -104,10 +105,11 @@ export class AgendaAnswers {
       readonly backend?: AgendaOutboxBackend;
     } = {},
   ) {
+    // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
+    const backend = options.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false);
     this.outbox = new AgendaOutbox({
       ...options,
-      // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
-      backend: options.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false),
+      backend,
       resolve: () => ({
         send: (entry, signal) => this.#send(entry, signal),
       }),
@@ -121,11 +123,15 @@ export class AgendaAnswers {
       },
     });
     const { now, setTimer, clearTimer } = options;
-    this.replies = new DeviceReplies(this.outbox, {
-      ...(now === undefined ? {} : { now }),
-      ...(setTimer === undefined ? {} : { setTimer }),
-      ...(clearTimer === undefined ? {} : { clearTimer }),
-    });
+    this.replies = new DeviceReplies(
+      this.outbox,
+      {
+        ...(now === undefined ? {} : { now }),
+        ...(setTimer === undefined ? {} : { setTimer }),
+        ...(clearTimer === undefined ? {} : { clearTimer }),
+      },
+      keepsLanded(backend) ? backend : undefined,
+    );
   }
 
   /**
@@ -134,6 +140,7 @@ export class AgendaAnswers {
    */
   async start(): Promise<void> {
     await this.outbox.load();
+    await this.replies.load();
     for (const entry of this.outbox.snapshot())
       if (entry.itemId !== undefined && hides(entry.request))
         this.store.settle(entry.daemonId as DaemonId, entry.itemId as AskRow['id']);
@@ -409,6 +416,10 @@ export class AgendaAnswers {
     }
   }
 }
+
+/** Whether a store can also keep what the machine has taken and the chat has not shown. */
+const keepsLanded = (backend: AgendaOutboxBackend): backend is AgendaOutboxBackend & LandedStore =>
+  'landed' in backend && typeof backend.landed === 'function';
 
 /** Whether words went beside the answer. */
 const sentWordsOf = (body: unknown): boolean => {

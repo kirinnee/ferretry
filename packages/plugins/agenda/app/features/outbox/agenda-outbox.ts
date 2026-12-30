@@ -81,8 +81,36 @@ export interface AgendaOutboxBackend {
   delete(id: string): Promise<void>;
 }
 
-export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend {
+/** The format of {@link LandedRow}: every outbox reads a row of another format than its own as absent, so none ever sends one. */
+export const LANDED_ROW_FORMAT = 3 as const;
+
+/**
+ * An answer the machine has taken and whose message the ferret's chat has not shown yet (`device-replies.ts`), kept so a reload does not take it
+ * out of the chat. It holds the message alone, never the answer: that is over.
+ */
+export interface LandedRow {
+  readonly format: typeof LANDED_ROW_FORMAT;
+  /** `landed:<the answer's own id>`: never the id of an answer. */
+  readonly id: string;
+  readonly daemonId: string;
+  readonly createdAt: string;
+  readonly told: ToldReply;
+  /** The machine said yes; else nobody knows. */
+  readonly sure: boolean;
+  /** When its try was over, in milliseconds. */
+  readonly since: number;
+}
+
+/** Where the landed ones are kept: beside the answers, in the same store. */
+export interface LandedStore {
+  landed(): Promise<readonly LandedRow[]>;
+  keepLanded(row: LandedRow): Promise<void>;
+  dropLanded(id: string): Promise<void>;
+}
+
+export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend, LandedStore {
   readonly #entries = new Map<string, AgendaOutboxEntry>();
+  readonly #landed = new Map<string, LandedRow>();
   /** A test stands this in for a durable store; the browser's fallback (no IndexedDB) says `durable: false`. */
   constructor(readonly durable: boolean = true) {}
   async all(): Promise<readonly AgendaOutboxEntry[]> {
@@ -93,6 +121,15 @@ export class MemoryAgendaOutboxBackend implements AgendaOutboxBackend {
   }
   async delete(id: string): Promise<void> {
     this.#entries.delete(id);
+  }
+  async landed(): Promise<readonly LandedRow[]> {
+    return [...this.#landed.values()];
+  }
+  async keepLanded(row: LandedRow): Promise<void> {
+    this.#landed.set(row.id, row);
+  }
+  async dropLanded(id: string): Promise<void> {
+    this.#landed.delete(id);
   }
 }
 

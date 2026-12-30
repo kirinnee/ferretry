@@ -7,7 +7,8 @@
  * takes ours only when the machine took our answer (`sent`), or when both say the same (our try landed and its answer was lost). Otherwise ours
  * stands as a row of its own beside it.
  *
- * A row of ours says Sending, Waiting or Not sent and never more: that the ferret has it is the machine's to say.
+ * A row of ours says what a typed message of this device says at the same step: Sending, Waiting ("Queued on this phone"), Sent, Not sent. Never
+ * more: that the ferret has it is the machine's to say.
  */
 
 import {
@@ -49,7 +50,7 @@ const ownRow = (reply: DeviceReply, sendId: string): LedgerSendRecord => ({
   outbox: {
     reason: reply.refused ?? WAITING_REASON,
     ...(reply.refused === undefined ? {} : { refused: true as const }),
-    phase: reply.phase === 'waiting' ? 'waiting' : 'sending',
+    phase: reply.phase,
     position: 1,
     of: 1,
     reply: true,
@@ -80,6 +81,7 @@ export const joinDeviceReplies = (
   for (const reply of new Map(replies.map(each => [each.id, each])).values()) {
     const machines = known.get(reply.id);
     const latest = machines?.at(-1);
+    if (reply.old === true && (latest === undefined || (!isOpen(latest) && !machineShown.has(latest.sendId)))) continue;
     if (machines === undefined || latest === undefined) {
       own.push(ownRow(reply, reply.id));
       continue;

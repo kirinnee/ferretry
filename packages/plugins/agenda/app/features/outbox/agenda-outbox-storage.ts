@@ -7,7 +7,14 @@
  */
 
 import { databaseName, RECORD_FORMAT } from '../../shell.ts';
-import { type AgendaOutboxBackend, type AgendaOutboxEntry, LATER_ROW_FORMAT } from './agenda-outbox.ts';
+import {
+  type AgendaOutboxBackend,
+  type AgendaOutboxEntry,
+  LANDED_ROW_FORMAT,
+  type LandedRow,
+  type LandedStore,
+  LATER_ROW_FORMAT,
+} from './agenda-outbox.ts';
 
 export const AGENDA_OUTBOX_DATABASE = databaseName('agenda-outbox');
 export const AGENDA_OUTBOX_STORE = 'outbox';
@@ -18,6 +25,12 @@ const isCurrentRow = (row: unknown): row is AgendaOutboxEntry =>
   ((row as { readonly format?: unknown }).format === RECORD_FORMAT ||
     (row as { readonly format?: unknown }).format === LATER_ROW_FORMAT) &&
   typeof (row as { readonly id?: unknown }).id === 'string';
+
+const isLandedRow = (row: unknown): row is LandedRow =>
+  typeof row === 'object' &&
+  row !== null &&
+  (row as { readonly format?: unknown }).format === LANDED_ROW_FORMAT &&
+  typeof (row as { readonly told?: { readonly text?: unknown } }).told?.text === 'string';
 
 const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>
   new Promise<T>((resolve, reject) => {
@@ -44,7 +57,7 @@ const openDatabase = (factory: IDBFactory): Promise<IDBDatabase> =>
     request.onblocked = () => reject(new Error('the agenda outbox upgrade is blocked'));
   });
 
-export class IndexedDbAgendaOutboxBackend implements AgendaOutboxBackend {
+export class IndexedDbAgendaOutboxBackend implements AgendaOutboxBackend, LandedStore {
   readonly #factory: IDBFactory;
   #database: Promise<IDBDatabase> | null = null;
 
@@ -53,12 +66,31 @@ export class IndexedDbAgendaOutboxBackend implements AgendaOutboxBackend {
   }
 
   async all(): Promise<readonly AgendaOutboxEntry[]> {
-    const transaction = (await this.#open()).transaction(AGENDA_OUTBOX_STORE, 'readonly');
-    const rows = await requestResult(transaction.objectStore(AGENDA_OUTBOX_STORE).getAll());
-    return (rows as unknown[]).filter(isCurrentRow);
+    return (await this.#rows()).filter(isCurrentRow);
   }
 
-  async put(entry: AgendaOutboxEntry): Promise<void> {
+  async landed(): Promise<readonly LandedRow[]> {
+    return (await this.#rows()).filter(isLandedRow);
+  }
+
+  keepLanded(row: LandedRow): Promise<void> {
+    return this.#put(row);
+  }
+
+  dropLanded(id: string): Promise<void> {
+    return this.delete(id);
+  }
+
+  async #rows(): Promise<readonly unknown[]> {
+    const transaction = (await this.#open()).transaction(AGENDA_OUTBOX_STORE, 'readonly');
+    return await requestResult(transaction.objectStore(AGENDA_OUTBOX_STORE).getAll());
+  }
+
+  put(entry: AgendaOutboxEntry): Promise<void> {
+    return this.#put(entry);
+  }
+
+  async #put(entry: AgendaOutboxEntry | LandedRow): Promise<void> {
     const transaction = (await this.#open()).transaction(AGENDA_OUTBOX_STORE, 'readwrite');
     transaction.objectStore(AGENDA_OUTBOX_STORE).put(entry);
     await transactionComplete(transaction);

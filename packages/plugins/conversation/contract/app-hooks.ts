@@ -256,11 +256,13 @@ export interface DeviceReply {
   readonly createdAt: string;
   /**
    * A request is out, or nobody knows how it ended (`sending`); nothing could leave yet (`waiting`); the machine took THIS answer and its own row
-   * is on the way (`sent`, never drawn as more than Sending).
+   * is on the way (`sent`).
    */
   readonly phase: 'sending' | 'waiting' | 'sent';
   /** The machine said no, in its words: it is not sent again. */
   readonly refused?: string;
+  /** The machine took it long ago and no chat looked since: it is drawn only while the machine still holds it. */
+  readonly old?: true;
 }
 
 export interface ConversationDeviceReplies {

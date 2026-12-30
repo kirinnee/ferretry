@@ -3,24 +3,34 @@
  *
  * An answer travels: this device, the machine, the ferret's queue, its transcript. Until the machine's own record of it is on screen the chat
  * draws it from here, under the id the machine will send it as. This is a window over the answer outbox plus one thing the outbox does not keep:
- * an answer the machine has taken and whose record the chat has not shown yet (memory only: after a reload the machine's record is there).
+ * an answer the machine has taken and whose record the chat has not shown yet. That one is kept beside the outbox's rows ({@link LandedRow}), so a
+ * reload in a long turn of the ferret does not take the owner's words out of the chat.
  *
  * EVERY ROW ENDS. It goes when the chat shows the machine's row (`confirm`), at once when the machine says the words go to another ferret or to
  * none, when the owner has seen a refusal, and else after {@link LANDS_WITHIN_MS} in which nothing of it came. That time runs only while somebody
  * could have seen it come: a chat of the ferret is open, the machine is connected, and the machine is not known to hold it still (`held`, a busy
- * ferret's queue). What nobody watched for {@link UNWATCHED_MS} is not put into a chat that opens later.
+ * ferret's queue). What nobody watched for {@link UNWATCHED_MS} is given as `old`: a chat that opens later draws it only while the machine holds it.
  *
  * Nothing here ever takes an answer out of the outbox: that is the machine's answer alone.
  */
 
 import type { ConversationDeviceReplies, DeviceReply } from '@ferretry/plugin-conversation/contract';
 import { NOT_SURE } from '../../lib/answer-words.ts';
-import type { AgendaOutboxEntry, AgendaOutboxRefusal, AgendaOutboxStanding } from './agenda-outbox.ts';
+import {
+  type AgendaOutboxEntry,
+  type AgendaOutboxRefusal,
+  type AgendaOutboxStanding,
+  LANDED_ROW_FORMAT,
+  type LandedRow,
+  type LandedStore,
+} from './agenda-outbox.ts';
 
 /** How long an accepted answer may stay without any trace of it on the machine, while a connected chat looks. */
 export const LANDS_WITHIN_MS = 60_000;
 /** An accepted answer no chat looked at for this long is the machine's to show. */
 export const UNWATCHED_MS = 600_000;
+/** An accepted answer from a page before this one that is older than this is forgotten. */
+const KEPT_MS = 86_400_000;
 /** The most accepted answers that are kept at once; the oldest go first. */
 const MOST_LANDING = 200;
 
@@ -33,6 +43,8 @@ interface Landing {
   left: number;
   running: { readonly from: number; readonly timer: unknown } | undefined;
   held: boolean;
+  /** Nobody looked for a long time: drawn only where the machine still holds it. */
+  old: boolean;
 }
 
 interface OutboxWindow {
@@ -47,6 +59,8 @@ interface Clock {
   readonly clearTimer: (handle: unknown) => void;
 }
 
+/** The key of a landed row: never the key of an answer. */
+const storedId = (key: string): string => `landed:${key}`;
 const placeOf = (daemon: string, ferret: string): string => `${daemon}\u0000${ferret}`;
 const NONE: readonly DeviceReply[] = Object.freeze([]);
 
@@ -68,6 +82,7 @@ export class DeviceReplies {
   constructor(
     private readonly outbox: OutboxWindow,
     clock: Partial<Clock> = {},
+    private readonly store?: LandedStore,
   ) {
     this.#clock = {
       now: Date.now,
@@ -88,24 +103,56 @@ export class DeviceReplies {
     const to = toldBy(answer);
     // It went to another ferret, or to none: it is not this chat's. The item says where it is.
     if (sure && to !== undefined && to !== told.ferret) return;
-    this.#landing.delete(entry.id);
-    this.#landing.set(entry.id, {
-      daemon: entry.daemonId,
+    const row = {
+      format: LANDED_ROW_FORMAT,
+      id: storedId(entry.id),
+      daemonId: entry.daemonId,
+      createdAt: entry.createdAt,
+      told,
+      sure,
+      since: this.#clock.now(),
+    } as const;
+    this.#lands(entry.id, row);
+    // Stored behind the draw; gone meanwhile (the chat showed the machine's row at once): it must not come back.
+    void this.store
+      ?.keepLanded(row)
+      .then(() => (this.#landing.has(entry.id) ? undefined : this.store?.dropLanded(row.id)))
+      .catch(() => undefined);
+    for (const key of [...this.#landing.keys()].slice(0, -MOST_LANDING)) this.#drop(key);
+    this.#run();
+  }
+
+  /** Reads what a page before this one had not seen land. */
+  async load(): Promise<void> {
+    const rows = await this.store?.landed().catch(() => []);
+    for (const row of rows ?? []) {
+      const key = row.id.slice(storedId('').length);
+      if (this.#landing.has(key)) continue;
+      if (this.#clock.now() - row.since > KEPT_MS) void this.store?.dropLanded(row.id).catch(() => undefined);
+      else this.#lands(key, row);
+    }
+    this.#run();
+    this.#tell();
+  }
+
+  #lands(key: string, { daemonId, createdAt, told, sure, since }: Omit<LandedRow, 'format' | 'id'>): void {
+    this.#landing.delete(key);
+    this.#landing.set(key, {
+      daemon: daemonId,
       reply: Object.freeze({
-        key: entry.id,
+        key,
         id: told.id,
         ferretId: told.ferret,
         message: told.text,
-        createdAt: entry.createdAt,
+        createdAt,
         phase: sure ? 'sent' : 'sending',
       }),
-      since: this.#clock.now(),
+      since,
       left: LANDS_WITHIN_MS,
       running: undefined,
       held: false,
+      old: false,
     });
-    for (const key of [...this.#landing.keys()].slice(0, -MOST_LANDING)) this.#drop(key);
-    this.#run();
   }
 
   /** The machine is connected, or it is not: an answer to one that is away waits, and no time runs out on it. */
@@ -120,6 +167,11 @@ export class DeviceReplies {
   /** The person unpaired this machine: nothing of it is drawn any more. */
   forget(daemon: string): void {
     for (const [key, each] of [...this.#landing]) if (each.daemon === daemon) this.#drop(key);
+    // The store is shared by every tab: what another one kept for this machine goes too.
+    void this.store
+      ?.landed()
+      .then(rows => rows.filter(row => row.daemonId === daemon).map(row => this.store?.dropLanded(row.id)))
+      .catch(() => undefined);
     this.#away.delete(daemon);
     this.#tell();
   }
@@ -139,16 +191,22 @@ export class DeviceReplies {
         if (gone.length > 0) this.#tell();
       },
       held: (ferret: string, keys: readonly string[]) => {
+        let woken = false;
         for (const [key, each] of this.#landing)
-          if (each.daemon === daemon && each.reply.ferretId === ferret) each.held = keys.includes(key);
+          if (each.daemon === daemon && each.reply.ferretId === ferret) {
+            each.held = keys.includes(key);
+            woken ||= each.held && each.old;
+            if (each.held) each.old = false;
+          }
         this.#run();
+        if (woken) this.#tell();
       },
     });
   }
 
   #watch(place: string, listener: () => void): () => void {
-    for (const [key, each] of [...this.#landing])
-      if (this.#watching(each) === 0 && this.#clock.now() - each.since > UNWATCHED_MS) this.#drop(key);
+    for (const each of this.#landing.values())
+      if (this.#watching(each) === 0 && this.#clock.now() - each.since > UNWATCHED_MS) each.old = true;
     const watchers = this.#watchers.get(place) ?? new Set();
     watchers.add(listener);
     this.#watchers.set(place, watchers);
@@ -191,7 +249,7 @@ export class DeviceReplies {
   #drop(key: string): void {
     const each = this.#landing.get(key);
     if (each?.running !== undefined) this.#clock.clearTimer(each.running.timer);
-    this.#landing.delete(key);
+    if (this.#landing.delete(key)) void this.store?.dropLanded(storedId(key)).catch(() => undefined);
   }
 
   #tell(): void {
@@ -205,7 +263,12 @@ export class DeviceReplies {
     const known = new Map(held.map(reply => [reply.key, reply]));
     const next = this.#read(daemon, ferret).map(reply => {
       const before = known.get(reply.key);
-      return before !== undefined && before.phase === reply.phase && before.refused === reply.refused ? before : reply;
+      return before !== undefined &&
+        before.phase === reply.phase &&
+        before.refused === reply.refused &&
+        before.old === reply.old
+        ? before
+        : reply;
     });
     if (next.length === held.length && next.every((reply, index) => reply === held[index])) return held;
     const view = Object.freeze(next);
@@ -239,7 +302,8 @@ export class DeviceReplies {
           refused: each.message,
         });
     for (const [key, each] of this.#landing)
-      if (each.daemon === daemon && each.reply.ferretId === ferret) mine.set(key, each.reply);
+      if (each.daemon === daemon && each.reply.ferretId === ferret)
+        mine.set(key, each.old ? { ...each.reply, old: true } : each.reply);
     return [...mine.values()].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   }
 }

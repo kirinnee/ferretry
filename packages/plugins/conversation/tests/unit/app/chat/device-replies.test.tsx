@@ -11,6 +11,7 @@ import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import { sendReceipt } from '../../../../app/chat/send-receipt-model.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { hideWaiting, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
+import { joinOutbox } from '../../../../app/queue/send-queue.ts';
 import {
   CONVERSATION_APP_HOOKS,
   CONVERSATION_DEVICE_REPLIES_HOOK,
@@ -90,9 +91,40 @@ describe('from the press to the transcript', () => {
     expect(chat([sent], [DELIVERED], LANDED)).toMatchObject({ shown: ['req-1'], held: [] });
   });
 
-  test('while it is ours it says Sending or Waiting, and never that the machine or the ferret has it', () => {
-    const said = (each: DeviceReply) => sendReceipt(must(chat([each], []).records[0], 'the row')).kind;
-    expect([said(reply()), said(sent), said(reply({ phase: 'waiting' }))]).toEqual(['sending', 'sending', 'saved']);
+  test('it says what a typed message of this device says at the same step, and never by itself that the ferret has it', () => {
+    /** The same step of a message typed in the chat's own box, by the join the chat uses for those. */
+    const typed = (phase: 'sending' | 'waiting' | 'sent', machines: readonly LedgerSendRecord[] = []) => {
+      const entry = { id: ID, message: SAID, createdAt: at(0), attachmentIds: [], files: [], phase } as never;
+      return sendReceipt(must(joinOutbox(machines, [entry], new Set())[0], 'the typed row')).name;
+    };
+    const said = (each: DeviceReply, machines: readonly LedgerSendRecord[] = []) =>
+      sendReceipt(must(joinDeviceReplies(machines, [each], new Set()).rows[0], 'our row')).name;
+    const typing = machine({ queue: { state: 'typing', stateAt: at(200), revision: 1 } });
+    const names = [
+      [said(reply()), typed('sending')],
+      [said(reply({ phase: 'waiting' })), typed('waiting')],
+      [said(sent), typed('sent')],
+      [said(sent, [machine()]), typed('sent', [machine()])],
+      [said(sent, [typing]), typed('sent', [typing])],
+      [said(sent, [DELIVERED]), typed('sent', [DELIVERED])],
+    ];
+    expect(names.map(([ours]) => ours)).toEqual([
+      'Sending',
+      'Queued on this phone',
+      'Sent',
+      'Queued',
+      'Sending',
+      'Delivered',
+    ]);
+    for (const [ours, theirs] of names) expect(ours).toBe(theirs);
+  });
+
+  test('one that nobody looked at for long is drawn while the machine holds it, and else not at all', () => {
+    const old = reply({ phase: 'sent', old: true });
+    expect(chat([old], [machine()])).toMatchObject({ drawn: [[ID, SAID]], held: ['req-1'] });
+    expect(chat([old], []).drawn).toEqual([]);
+    expect(joinDeviceReplies([DELIVERED], [old], new Set()).rows).toEqual([DELIVERED]);
+    expect(chat([old], [DELIVERED], LANDED)).toMatchObject({ drawn: [[ID, SAID]], shown: ['req-1'] });
   });
 
   test('the machine sends it again under its next id: that row takes ours too', () => {
