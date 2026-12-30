@@ -3,12 +3,14 @@ import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/ma
 import { type ReactNode, useRef } from 'react';
 import { WatchFacts } from '../components/watch-facts.tsx';
 import { useLiveRead } from '../hooks/use-live-read.ts';
+import { useMayStop } from '../hooks/use-stop-watch.ts';
 import { readTaskWatch } from '../lib/topic-watches.ts';
 
 type Client = Pick<PluginClient, 'call'>;
 
 function TaskWatch({ client, task }: { readonly client: Client; readonly task: string }): ReactNode {
   const { state, reload } = useLiveRead(() => readTaskWatch(client, task), [client, task]);
+  const mayStop = useMayStop();
   /** One was drawn here: when it cannot be read any more, its Stop does not go without a word. */
   const seen = useRef(false);
   if (state.kind === 'reading') return null;
@@ -25,7 +27,7 @@ function TaskWatch({ client, task }: { readonly client: Client; readonly task: s
       <h3 className="fy-watch__title">Watch</h3>
       {watch === 'unreadable' ? (
         <p className="fy-watch__line" role="alert">
-          The watch could not be read. Open this page again to stop it.
+          The watch could not be read.{mayStop ? ' Open this page again to stop it.' : ''}
         </p>
       ) : (
         <WatchFacts again={reload} client={client} watch={watch} />

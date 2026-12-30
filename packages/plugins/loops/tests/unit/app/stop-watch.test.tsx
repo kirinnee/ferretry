@@ -189,8 +189,13 @@ describe('the page of a task', () => {
 
   it('says that its watch could not be read, so Stop is not gone without a word', async () => {
     const root = await draw(taskWatchPanel, 'F2', machine(500, false, 'watch').client);
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The watch could not be read.');
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+      'The watch could not be read. Open this page again to stop it.',
+    );
     expect(button(root)).toBeNull();
+    await mounted?.unmount();
+    const looks = await draw(taskWatchPanel, 'F2', machine(500, false, 'watch').client, true);
+    expect(looks.querySelector('[role="alert"]')?.textContent).toBe('The watch could not be read.');
   });
 
   it('says so too when the one it showed can be read no more', async () => {
