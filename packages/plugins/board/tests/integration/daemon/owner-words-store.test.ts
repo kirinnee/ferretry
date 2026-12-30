@@ -19,7 +19,7 @@ beforeAll(async () => {
   world = await ownerWordsWorld();
   dump = await world.dump();
 }, 120_000);
-afterAll(async () => await world.dispose());
+afterAll(async () => await world?.dispose());
 
 // ─── editing a dump, as a faulty tidy-up would edit a store ─────────────────────────────────────────────────────
 

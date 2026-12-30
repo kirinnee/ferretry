@@ -177,14 +177,29 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
   const hera = agentIn(HERA);
   const pip = agentIn(PIP);
 
+  /** What the world could not make, said all at once at the end: one run then shows every shape that was refused, not only the first. */
+  const problems: string[] = [];
+  const attempt = async <T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      problems.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+      return fallback;
+    }
+  };
   const makeTopic = async (who: CallStanding, title: string, topic: Record<string, unknown>): Promise<string> =>
-    String(
-      must(
-        await call('POST', '/v1/topics', who, {
-          topic: { title, premise: `Why ${title} exists.`, context: '', tabs: [], ...topic },
-        }),
-        `topic ${title}`,
-      ).id,
+    await attempt(
+      `topic ${title}`,
+      async () =>
+        String(
+          must(
+            await call('POST', '/v1/topics', who, {
+              topic: { title, premise: `Why ${title} exists.`, context: '', tabs: [], ...topic },
+            }),
+            `topic ${title}`,
+          ).id,
+        ),
+      '',
     );
   const tab = (id: string, title: string, body: string) => ({ id, title, type: 'markdown', body });
 
@@ -229,41 +244,70 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     ...extra,
   });
   const raise = async (who: CallStanding, body: unknown, topicsOff = false): Promise<{ id: string; etag: string }> => {
-    const made = must(await call('POST', '/v1/agendas', who, body, topicsOff), 'an agenda');
-    return { id: String(made.id), etag: String(made.etag) };
+    return await attempt(
+      'an agenda',
+      async () => {
+        const made = must(await call('POST', '/v1/agendas', who, body, topicsOff), 'an agenda');
+        return { id: String(made.id), etag: String(made.etag) };
+      },
+      { id: '', etag: '' },
+    );
   };
   const fresh = async (id: string): Promise<{ id: string; etag: string }> => ({
     id,
     etag: String(must(await call('GET', `/v1/agendas/${id}`, zeus), 'an agenda read').etag),
   });
   const answer = async (id: string, reply: unknown, topicsOff = false): Promise<void> => {
-    const read = await fresh(id);
-    must(
-      await call('POST', `/v1/agendas/${id}/answer`, human, { etag: read.etag, reply }, topicsOff),
+    await attempt(
       `an answer to ${id}`,
+      async () => {
+        const read = await fresh(id);
+        must(
+          await call('POST', `/v1/agendas/${id}/answer`, human, { etag: read.etag, reply }, topicsOff),
+          `an answer to ${id}`,
+        );
+      },
+      undefined,
     );
   };
-  const owner = (id: string, words: string) => call('POST', `/v1/agendas/${id}/answer`, human, { more: words });
+  const owner = async (id: string, words: string): Promise<void> =>
+    await attempt(
+      `a line after the answer to ${id}`,
+      async () => {
+        must(await call('POST', `/v1/agendas/${id}/answer`, human, { more: words }), 'a line after an answer');
+      },
+      undefined,
+    );
 
   // ─── The Board, over a real card database ──────────────────────────────────────────────────────────────────
   const board = await boot();
   for (const [name, parent] of [[ZEUS], [HERA], [PIP, ZEUS]] as const)
     board.ferrets.add({ id: ferretId(name), ...(parent === undefined ? {} : { parent: ferretId(parent) }) });
-  const task = async (extra: Record<string, unknown>): Promise<string> => {
-    const made = await board.host.request('POST', '/v1/board/tasks', {
-      body: { ...NEW_TASK, ...extra } as never,
-      headers: as('owner'),
-    });
-    if (made.status !== 200) throw new Error(`the world could not make a task: ${String(made.status)} ${made.body}`);
-    return made.json<{ task: { id: string } }>().task.id;
-  };
+  const task = async (extra: Record<string, unknown>): Promise<string> =>
+    await attempt(
+      `task ${String(extra.title)}`,
+      async () => {
+        const made = await board.host.request('POST', '/v1/board/tasks', {
+          body: { ...NEW_TASK, ...extra } as never,
+          headers: as('owner'),
+        });
+        if (made.status !== 200) throw new Error(`${String(made.status)} ${made.body}`);
+        return made.json<{ task: { id: string } }>().task.id;
+      },
+      '',
+    );
   const act = async (id: string, body: Record<string, unknown>, caller = 'owner'): Promise<void> => {
-    const done = await board.host.request('POST', `/v1/board/tasks/${id}`, {
-      body: body as never,
-      headers: as(caller),
-    });
-    if (done.status !== 200)
-      throw new Error(`the world could not ${String(body.action)} ${id}: ${String(done.status)} ${done.body}`);
+    await attempt(
+      `${String(body.action)} on ${id}`,
+      async () => {
+        const done = await board.host.request('POST', `/v1/board/tasks/${id}`, {
+          body: body as never,
+          headers: as(caller),
+        });
+        if (done.status !== 200) throw new Error(`${String(done.status)} ${done.body}`);
+      },
+      undefined,
+    );
   };
   const lead = await task({
     kind: 'feature',
@@ -279,14 +323,14 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     title: 'Cut the worktop',
     assignee: ZEUS,
     projectId: PROJECT_ONE,
-    parent: lead,
-    dependsOn: [{ task: lead }],
+    parent: { id: lead },
+    dependsOn: [{ task: { id: lead } }],
   });
   const waiting = await task({
     title: 'Fit the stools',
     assignee: PIP,
     projectId: PROJECT_ONE,
-    dependsOn: [{ task: part }],
+    dependsOn: [{ task: { id: part } }],
   });
   const dropped = await task({ title: 'Paint the walls blue', assignee: ZEUS, projectId: PROJECT_ONE });
   const done = await task({ title: 'Order the tiles', assignee: ZEUS, projectId: PROJECT_ONE });
@@ -305,13 +349,19 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
   await act(other, { action: 'note', text: 'Posts arrive on Friday.' });
   await act(dropped, { action: 'drop', reason: 'The owner chose white walls instead.' });
   // A done task: the store's own write, as the stage moves write it (the stage routes need a whole plan to walk through).
-  await board.store.write(done as never, async current => ({
-    task: {
-      ...(current as Record<string, unknown>),
-      work: { ...(current as { work: object }).work, stage: 'done' },
-    } as never,
-    result: undefined,
-  }));
+  await attempt(
+    'the done task',
+    async () => {
+      await board.store.write(done as never, async current => ({
+        task: {
+          ...(current as Record<string, unknown>),
+          work: { ...(current as { work: object }).work, stage: 'done' },
+        } as never,
+        result: undefined,
+      }));
+    },
+    undefined,
+  );
 
   // ─── Asks items of every shape ─────────────────────────────────────────────────────────────────────────────
   const open = await raise(zeus, {
@@ -323,7 +373,7 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     urgency: 1,
   });
   await answer(answeredChoice.id, { type: 'choice', choice: 'high', text: 'High, but only if the stools fit.' });
-  must(await owner(answeredChoice.id, 'One more thing: keep the old tap.'), 'a line after an answer');
+  await owner(answeredChoice.id, 'One more thing: keep the old tap.');
   const answeredForm = await raise(zeus, {
     agenda: agendaBody(kitchen, 'Stool measurements', {
       type: 'form',
@@ -386,62 +436,85 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
   );
   // A plain question with no document, as before topics: a raise by the ferret, an answer and a line of the owner by the service.
   const asks = rig.service();
-  const plainYesNo = await asks.view(ZEUS).raise(
-    {
-      kind: 'yesno',
-      title: 'Carry on with the paint?',
-      why: 'The first coat is dry.',
-      raisedBy: 'agent',
-      from: ZEUS,
+  const plainYesNo = await attempt(
+    'a plain yes or no',
+    async () => {
+      const ref = await asks.view(ZEUS).raise(
+        {
+          kind: 'yesno',
+          title: 'Carry on with the paint?',
+          why: 'The first coat is dry.',
+          raisedBy: 'agent',
+          from: ZEUS,
+        },
+        { requestId: 'world-yesno' },
+      );
+      await asks
+        .view('agenda')
+        .answer(
+          ref,
+          { effect: 'approve', text: 'Yes, the green one.' },
+          { requestId: 'world-yesno-answer', by: 'host' },
+        );
+      await asks.addWords('host', ref, 'And please keep the window frames white.', {
+        requestId: 'world-yesno-more',
+        by: 'host',
+      });
+      return ref;
     },
-    { requestId: 'world-yesno' },
+    '' as never,
   );
-  await asks
-    .view('agenda')
-    .answer(
-      plainYesNo,
-      { effect: 'approve', text: 'Yes, the green one.' },
-      { requestId: 'world-yesno-answer', by: 'host' },
-    );
-  await asks.addWords('host', plainYesNo, 'And please keep the window frames white.', {
-    requestId: 'world-yesno-more',
-    by: 'host',
-  });
-  const plainForm = await asks.view(ZEUS).raise(
-    {
-      kind: 'form',
-      title: 'Cupboard sizes',
-      why: 'The joiner needs them.',
-      fields: [{ id: 'width', type: 'text', label: 'Width?' }],
-      tabs: [
-        { name: 'Sketch', body: 'The cupboards stand along the north wall.\n' },
-        { name: 'Parts list', body: 'Six doors, twelve hinges, one made-up handle.\n' },
-      ],
-      raisedBy: 'agent',
-      from: ZEUS,
+  const plainForm = await attempt(
+    'a plain form',
+    async () => {
+      const ref = await asks.view(ZEUS).raise(
+        {
+          kind: 'form',
+          title: 'Cupboard sizes',
+          why: 'The joiner needs them.',
+          fields: [{ id: 'width', type: 'text', label: 'Width?' }],
+          tabs: [
+            { name: 'Sketch', body: 'The cupboards stand along the north wall.\n' },
+            { name: 'Parts list', body: 'Six doors, twelve hinges, one made-up handle.\n' },
+          ],
+          raisedBy: 'agent',
+          from: ZEUS,
+        },
+        { requestId: 'world-form' },
+      );
+      await asks
+        .view('agenda')
+        .answer(
+          ref,
+          { effect: 'done', values: { width: '600 mm' }, text: 'Sixty centimetres.' },
+          { requestId: 'world-form-answer', by: 'host' },
+        );
+      return ref;
     },
-    { requestId: 'world-form' },
+    '' as never,
   );
-  await asks
-    .view('agenda')
-    .answer(
-      plainForm,
-      { effect: 'done', values: { width: '600 mm' }, text: 'Sixty centimetres.' },
-      { requestId: 'world-form-answer', by: 'host' },
-    );
-  const big = await asks.view(ZEUS).raise(
-    {
-      kind: 'yesno',
-      title: 'Read the whole survey?',
-      why: 'It is long.',
-      context: longText('context', 64_000),
-      tabs: [{ name: 'Survey', body: longText('survey', LONG) }],
-      raisedBy: 'agent',
-      from: ZEUS,
-    },
-    { requestId: 'world-big' },
+  const big = await attempt(
+    'the biggest item',
+    async () =>
+      await asks.view(ZEUS).raise(
+        {
+          kind: 'yesno',
+          title: 'Read the whole survey?',
+          why: 'It is long.',
+          context: longText('context', 64_000),
+          tabs: [{ name: 'Survey', body: longText('survey', LONG) }],
+          raisedBy: 'agent',
+          from: ZEUS,
+        },
+        { requestId: 'world-big' },
+      ),
+    '' as never,
   );
   await asks.settled();
+  if (problems.length > 0) {
+    await rig.dispose();
+    throw new Error(`the made-up store could not be made whole:\n${problems.join('\n')}`);
+  }
 
   const boardFile = async (): Promise<string> => {
     const read = await board.db.read<{ file: string }>("SELECT file FROM pragma_database_list WHERE name = 'main'");
