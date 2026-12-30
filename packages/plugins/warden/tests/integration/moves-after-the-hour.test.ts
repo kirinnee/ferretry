@@ -194,6 +194,24 @@ describe('a ferret at its limit, on a login nobody answered for', () => {
     expect(second?.id).not.toBe(first?.id);
     expect(askedInTheHour(second?.raiseKey)).toBe(false);
     expect(second?.context).toContain('no fresh usage reading, so the Warden needs your approval');
+    // The number comes: that question goes by itself too, and the ferret with it.
+    w.held.readAt = undefined;
+    w.later(1);
+    await w.look();
+    expect([w.moves, await w.questions()]).toEqual([['claude-b-wrapper'], []]);
+    expect((await w.questions('dismissed')).map(each => each?.id)).toContain(second?.id);
+  });
+
+  test('stays where it is when he said No to the question about the missing number, though the number comes', async () => {
+    const w = await world({ from: START });
+    w.held.readAt = START - 600 * MINUTE;
+    await w.look();
+    expect((await w.questions())[0]?.context).toContain('If that is known before you answer, it decides by itself.');
+    await w.say('reject');
+    w.held.readAt = undefined;
+    w.later(10);
+    await w.look();
+    expect(w.moves).toEqual([]);
   });
 
   test('a question about a login that was taken out is never taken back', async () => {

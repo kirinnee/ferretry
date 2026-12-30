@@ -31,6 +31,7 @@ import {
   subjectOf,
 } from './auto-move.ts';
 import { type PackFleetFacts, quotaOf } from './foreign.ts';
+import { restedLeft } from './auto-move-rested.ts';
 import { TRIGGER_WORDS } from './auto-move-words.ts';
 import { instantMs, pacificOf, resetKey } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
@@ -160,6 +161,12 @@ function nearTargetReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): 
   return best;
 }
 
+/** What a RESTED login (`auto-move-rested.ts`) had used at its last number, a window that has reset since counted as empty. */
+const restedUsed = (runtime: FleetRuntimeView, facts: PackFleetFacts): number | undefined => {
+  const left = restedLeft(runtime, facts);
+  return typeof left === 'number' ? 100 - left : undefined;
+};
+
 /** Whether the rule is on at all: a percent under 100 and the limit trigger in the list. */
 export const nearLimitOn = (config: WardenConfig): boolean =>
   nearLimitPercentOf(config.autoMove) < 100 && moveTriggers(config).has('rate_limited');
@@ -250,7 +257,10 @@ export function pickMostRoomNear(
   facts: PackFleetFacts,
 ): FleetRuntimeView | undefined {
   return candidates
-    .map(runtime => ({ runtime, used: nearTargetReadingOf(runtime, facts)?.usedPercent ?? 100 }))
+    .map(runtime => ({
+      runtime,
+      used: nearTargetReadingOf(runtime, facts)?.usedPercent ?? restedUsed(runtime, facts) ?? 100,
+    }))
     .toSorted((a, b) => a.used - b.used || a.runtime.name.localeCompare(b.runtime.name))[0]?.runtime;
 }
 
@@ -273,6 +283,23 @@ export function nearTargets(
     const reading = nearTargetReadingOf(runtime, facts);
     return reading !== undefined && reading.usedPercent < percent && reading.usedPercent < from;
   });
+}
+
+/**
+ * The RESTED logins a near-limit ferret may go to when none of {@link nearTargets} takes it: the same line and the same comparison, by the
+ * last number. One of which no number was ever read is none: the ferret is not cut yet, so it waits.
+ */
+export function nearRestedTargets(
+  ready: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+  subject: AutoMoveSubject,
+  config: WardenConfig,
+  placed: { has(login: string): boolean },
+): readonly FleetRuntimeView[] {
+  const line = Math.min(nearLimitPercentOf(config.autoMove), subject.near?.usedPercent ?? 100);
+  return ready.filter(
+    runtime => !placed.has(runtime.credential.id) && (restedUsed(runtime, facts) ?? Number.POSITIVE_INFINITY) < line,
+  );
 }
 
 /**

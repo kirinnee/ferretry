@@ -10,15 +10,16 @@
  * environment cannot carry it: the kernel drops every `FY_` name from it.)
  *
  * THE LOAD: Claude calls the line often and every call would start a program. A small stamp file (the epoch second of the last
- * start, in the ferret's own home, never in the person's `~/.claude`) lets at most one `fy` start through per 30 seconds; the
+ * start, in the ferret's own home, never in the person's `~/.claude`) lets at most one `fy` start through per 30 seconds and login (the
+ * first answer after a move brings the number of the new login, however short ago the old one's was told); the
  * person's own line runs every time regardless. Only a call whose input carries a number (`rate_limits`) can start `fy` or spend
  * the stamp: Claude also runs the line at the start of a session, before any answer, with no number in it, and that call must not
  * use up the 30 seconds the first real number needs. (A number that arrives inside 30 seconds of a start waits for the next turn's.) Any fault reading or writing the stamp lets the start through: the number is
  * a convenience, the line is never held back for it.
  */
 
-/** The name of the stamp file, beside the other files of the ferret's home. */
-export const USAGE_STAMP_FILE = 'usage-stamp';
+/** The name of a login's stamp file, beside the other files of the ferret's home. */
+export const usageStampFile = (login: string): string => `usage-stamp-${login}`;
 
 /** The fewest seconds between two starts of `fy` for one ferret. */
 export const USAGE_MIN_SECONDS = 30;

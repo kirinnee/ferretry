@@ -61,7 +61,28 @@ written out on BOTH is the owner's yes to that too.
 
 **A question of the hour goes by itself.** One that was asked only because the hour after the notice ran says so: "Automatic moves begin …. Without an answer the Warden
 decides by itself from then on." When the hour is over the question is taken back first and read again, and only when nobody answered it does the ferret go on to the ordinary judgement. A
-No, also one given in that very moment, stays a No. A question asked for any other reason is never taken back like this.
+No, also one given in that very moment, stays a No.
+
+**A question for want of a number goes by itself too.** When nothing was known of the room of the other login, the question says so. As soon as a login can take
+the ferret by itself, it is taken back the same way and the ferret goes on. While something else holds the ferret (a page that waits for the owner, the moves of the
+hour) the question stands, because its Approve still moves it. A question asked for any other reason is never taken back like this.
+
+**A login nobody has used for hours** can still take a ferret (`auto-move-rested.ts`). The short token of a Claude login ends some hours after its last use, and
+Ferretry renews none: the usage read of such a login (status "Refresh due") is refused, so there is only its last number. Claude renews the sign-in by itself when a
+ferret starts there. So a move takes, in this order:
+
+1. a login with a fresh number;
+2. a rested login whose last number showed room. A window that has reset since counts as empty;
+3. only for a ferret that is cut (at its limit, or on a login that ended): a rested login of which no number was ever read.
+
+The last number can be too low, because the same account may be used on another computer. The first answer there brings the true one. A ferret that finds the login
+full goes on by the same rule, inside `maxMovesPerHour`, and never back to a login that is known to be full. When the maker refuses to renew the sign-in, the login
+is marked as ended, the owner is asked to sign in to it, and the ferret goes on to the next login. With none left it waits there with its whole conversation and goes back
+to its first login once that one has reset. The terminal's own sign-in is no such target.
+
+**GAP (declared).** That a renewal was refused is known from the login's file alone, which Claude empties then. A Claude that left its old tokens in the file would
+leave the login at "Refresh due". So one ferret tries a rested login first, and the others follow when it is renewed. Is it not after five minutes, nobody else is sent
+there for an hour; that first ferret stays there until somebody moves it. A restart of the daemon forgets the hour.
 
 **Fail closed.** The Warden reads the answer from Logins' row for each login, and Logins publishes a yes only while that login's
 file is **in effect**. So these all read as not allowed, and the move is proposed: a file that does not check (the kernel keeps

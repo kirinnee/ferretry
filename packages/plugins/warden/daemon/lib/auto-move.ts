@@ -399,18 +399,22 @@ function nearEndRefusal(runtime: FleetRuntimeView, facts: PackFleetFacts): strin
  * A login with no fresh reading (a token login with no usage read, or a reading older than `staleAfterMs`) is UNKNOWN and is
  * not guessed at: it takes a ferret only when no ready login has a measured reading, and then they share evenly.
  * `placed` counts what this wave already sent to each login, by its credential's id: two runtimes of one login share its room.
+ * `lastLeft`: what a login without a fresh reading had left when it was last read, where that may stand in for one (a rested login).
  */
 export function pickSpread(
   ready: readonly FleetRuntimeView[],
   facts: PackFleetFacts,
   placed: ReadonlyMap<string, number>,
+  lastLeft: (runtime: FleetRuntimeView) => number | undefined = () => undefined,
 ): FleetRuntimeView | undefined {
   const measuredLeft = ready.map(runtime => quotaOfRuntime(runtime, facts).leftPercent);
   const anyMeasured = measuredLeft.some(left => left !== undefined);
   const rows = ready.flatMap((runtime, index) => {
     const left = measuredLeft[index];
     if (anyMeasured && left === undefined) return [];
-    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.credential.id) ?? 0 }];
+    return [
+      { runtime, weight: Math.max(1, left ?? lastLeft(runtime) ?? 1), count: placed.get(runtime.credential.id) ?? 0 },
+    ];
   });
   return rows.toSorted(
     (a, b) =>

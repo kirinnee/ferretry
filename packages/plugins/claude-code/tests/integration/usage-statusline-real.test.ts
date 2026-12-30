@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { USAGE_MIN_SECONDS, USAGE_STAMP_FILE, usageStatusLine } from '../../daemon/lib/harness/statusline.ts';
+import { USAGE_MIN_SECONDS, usageStampFile, usageStatusLine } from '../../daemon/lib/harness/statusline.ts';
 
 let folder = '';
 let fy = '';
@@ -34,7 +34,11 @@ const starts = (): string[] => (existsSync(calls) ? readFileSync(calls, 'utf8').
 
 describe('the status line a launch carries', () => {
   it('should hand the login the daemon named to fy, whatever the ferret sets', () => {
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE) });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+    });
 
     should(run(line.command).code).equal(0);
 
@@ -42,7 +46,7 @@ describe('the status line a launch carries', () => {
   });
 
   it('should start fy at most once in 30 seconds, and start it again after that', () => {
-    const stamp = join(folder, USAGE_STAMP_FILE);
+    const stamp = join(folder, usageStampFile('claude-main'));
     const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp });
 
     run(line.command);
@@ -56,8 +60,15 @@ describe('the status line a launch carries', () => {
     should(starts().length).equal(2);
   });
 
+  it('should start fy for the first number of another login, however short ago it was started', () => {
+    for (const login of ['claude-main', 'claude-second', 'claude-second'])
+      run(usageStatusLine({ fyCommand: fy, login, stamp: join(folder, usageStampFile(login)) }).command);
+
+    should(starts()).eql(['claude-main statusline', 'claude-second statusline']);
+  });
+
   it('should still start fy when the stamp is unreadable, damaged or from the future', () => {
-    const stamp = join(folder, USAGE_STAMP_FILE);
+    const stamp = join(folder, usageStampFile('claude-main'));
     const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp });
 
     writeFileSync(stamp, 'not a number');
@@ -69,7 +80,11 @@ describe('the status line a launch carries', () => {
   });
 
   it('should print nothing, and read the whole input, when it is throttled and the person has no line of their own', () => {
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE) });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+    });
 
     run(line.command);
     const second = run(line.command, `${TURN}${'x'.repeat(200_000)}`);
@@ -79,7 +94,12 @@ describe('the status line a launch carries', () => {
 
   it("should run the person's own line every time with the same input and keep its output and exit code", () => {
     const own = 'cat; echo " | mine"; exit 3';
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+      own,
+    });
 
     const first = run(line.command, `${TURN} turn-json`);
     const second = run(line.command, `${TURN} turn-json`);
@@ -105,7 +125,7 @@ describe('the status line a launch carries', () => {
   });
 
   it('should spend the 30 second stamp only on a call that carries a number: the call at the start of a session has none', () => {
-    const stamp = join(folder, USAGE_STAMP_FILE);
+    const stamp = join(folder, usageStampFile('claude-main'));
     const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp });
     const start = '{"session_id":"s1","model":{"id":"m"}}';
 
@@ -122,7 +142,12 @@ describe('the status line a launch carries', () => {
 
   it("should still run the person's own line with the same input and exit code on a call without a number", () => {
     const own = 'cat; echo " | mine"; exit 3';
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+      own,
+    });
 
     const start = run(line.command, 'no-number-json');
 
@@ -131,7 +156,11 @@ describe('the status line a launch carries', () => {
   });
 
   it('should read the whole input of a call without a number when the person has no line of their own', () => {
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE) });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+    });
 
     should(run(line.command, 'x'.repeat(200_000))).eql({ out: '', code: 0 });
   });
@@ -139,7 +168,12 @@ describe('the status line a launch carries', () => {
   it("should give the person's own line the input exactly as Claude sent it, its last newline included", () => {
     // A line that reads its input with `while read` sees nothing at all when the input has lost its final newline.
     const own = 'while read -r l; do echo "$l"; done';
-    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
+    const line = usageStatusLine({
+      fyCommand: fy,
+      login: 'claude-main',
+      stamp: join(folder, usageStampFile('claude-main')),
+      own,
+    });
 
     const first = run(line.command, `${TURN}\n`);
     const second = run(line.command, `${TURN}\n`);
