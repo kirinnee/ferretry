@@ -7,6 +7,11 @@
  * A send keeps today's FAILED-SEND MEMORY: a message whose send failed — for any reason — goes again under the SAME
  * request id for ten minutes, so a lost answer after the daemon accepted it never makes the agent read it twice. The
  * id travels as the body's `sendId`, the daemon's idempotency key.
+ *
+ * A send the daemon could not yet account for (`send_unconfirmed`: it typed the message and has not yet seen it land) is
+ * no refusal: the daemon's first no can come before the agent's own record, so the send is READ again for a few seconds
+ * and a message that lands meanwhile is answered as the delivered send it is. Only a send that never lands, or one that
+ * was withdrawn, fails.
  */
 import {
   type ComposerResult,
@@ -20,11 +25,17 @@ import {
 import { isNotSent } from '../queue/not-sent.ts';
 import { joinQueue, readFerretQueue } from '../queue/send-queue.ts';
 import type { ConversationCaller } from './seam.ts';
+import { unconfirmedSendOf } from './unconfirmed-send.ts';
 
 /** How long a failed send's request id is reused for the same words. */
 const FAILED_SEND_MEMORY_MS = 10 * 60_000;
 /** How many failed sends are remembered at once. */
 const FAILED_SEND_MEMORY_LIMIT = 32;
+
+/** How long an unsure send is read after its first no: the first look, then every look, and when to give up (the first no stands). */
+const UNSURE_FIRST_LOOK_MS = 400;
+const UNSURE_LOOK_EVERY_MS = 700;
+const UNSURE_GIVE_UP_MS = 8_000;
 
 /** The composer's body for one send: the request minus the id, which {@link ComposerApi.send} owns. */
 type ComposerSendInput = Omit<SendRequest, 'sendId'>;
@@ -40,6 +51,8 @@ export interface ComposerApi {
   submitSend?(ferretId: string, sendId: string): Promise<SendRecord>;
   cancelSend?(ferretId: string, sendId: string): Promise<SendRecord>;
   retrySend?(ferretId: string, sendId: string, force?: boolean): Promise<SendRecord>;
+  /** The record of one send, or `undefined` when the daemon has none: what a notice that a send is not sure reads again, late. */
+  readSend?(ferretId: string, sendId: string): Promise<SendRecord | undefined>;
   /** After a refusal: does the chat keep this message as one that was never sent, with its own "Send again" (`queue/not-sent.ts`)? */
   keptNotSent?(ferretId: string, sendId: string): Promise<boolean>;
 }
@@ -89,8 +102,55 @@ const requireValue = (value: string, what: string): string => {
 /** The composer's calls over the plugin client. */
 export function composerApi(
   client: ConversationCaller,
-  options: { readonly nowMs?: () => number; readonly requestId?: () => string } = {},
+  options: {
+    readonly nowMs?: () => number;
+    readonly requestId?: () => string;
+    /** Waits `ms`: a test holds the clock by hand. */
+    readonly wait?: (ms: number) => Promise<void>;
+  } = {},
 ): Required<ComposerApi> {
+  const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const readSend = async (ferretId: string, sendId: string): Promise<SendRecord | undefined> => {
+    const answer = await client
+      // Quiet: a read made again and again behind the person's back never asks them to unlock the machine.
+      .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId }, quiet: true })
+      .catch((error: unknown) => {
+        // No row at all: nothing was typed. Any other failure proves nothing.
+        if ((error as { readonly status?: unknown } | null)?.status === 404) return undefined;
+        throw error;
+      });
+    return answer === undefined ? undefined : SendRecordSchema.parse(answer);
+  };
+  /**
+   * The send the daemon was not sure of, read again until it lands (answered as the good send it is), or is withdrawn,
+   * cancelled or timed out, or the time is over, or the read itself fails (`undefined`: the first no stands).
+   */
+  const landing = async (ferretId: string, sendId: string): Promise<SendResult | undefined> => {
+    let waited = 0;
+    let next = UNSURE_FIRST_LOOK_MS;
+    while (waited < UNSURE_GIVE_UP_MS) {
+      await wait(next);
+      waited += next;
+      next = UNSURE_LOOK_EVERY_MS;
+      let record: SendRecord | undefined;
+      try {
+        record = await readSend(ferretId, sendId);
+      } catch {
+        return undefined;
+      }
+      if (record === undefined || record.withdrawn === true) return undefined;
+      if (record.fate === 'cancelled' || record.fate === 'timed_out') return undefined;
+      if (record.fate === 'delivered')
+        return SendResultSchema.parse({
+          ferret: ferretId,
+          disposition: 'delivered',
+          sendId: record.sendId,
+          fate: 'delivered',
+          path: record.path,
+        });
+    }
+    return undefined;
+  };
   const failed = new FailedSendMemory(options.nowMs ?? Date.now);
   const newRequestId = options.requestId ?? defaultRequestId;
   const sendRoute = (ferretId: string, sendId: string, action: 'enter' | 'cancel' | 'retry', body: object) =>
@@ -118,20 +178,23 @@ export function composerApi(
         // its id costs nothing, while a lost answer after acceptance is exactly the case where a fresh id would make
         // the agent read the message twice.
         failed.remember(key, logical);
+        // The daemon's own "not sure" about THIS send is read again before it is believed: it may land a moment later.
+        if (unconfirmedSendOf(error) === logical) {
+          const landed = await landing(ferretId, logical);
+          if (landed !== undefined) {
+            failed.forget(key);
+            return landed;
+          }
+        }
         throw error;
       }
     },
+    readSend,
     async keptNotSent(ferretId, sendId) {
       const message = (await readFerretQueue(client, ferretId)).find(each => each.id === sendId);
       if (message?.state !== 'failed') return false;
-      const answer = await client
-        .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId } })
-        .catch((error: unknown) => {
-          // No row at all: nothing was typed. Any other failure proves nothing.
-          if ((error as { readonly status?: unknown } | null)?.status === 404) return undefined;
-          throw error;
-        });
-      const rows = answer === undefined ? [] : [SendRecordSchema.parse(answer)];
+      const record = await readSend(ferretId, sendId);
+      const rows = record === undefined ? [] : [record];
       return joinQueue(rows as never, [message]).some(isNotSent);
     },
     async resolveComposerDraft(ferretId, request) {

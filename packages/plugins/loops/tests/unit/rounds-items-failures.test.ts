@@ -131,6 +131,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       conversation: () => undefined,
       placement: () => undefined,
       runtimes: () => undefined,
+      places: () => undefined,
     });
     const job = jobs[0];
     if (job === undefined) throw new Error('the rounds registered no job');

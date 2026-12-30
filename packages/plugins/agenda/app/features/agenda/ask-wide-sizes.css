@@ -6,7 +6,8 @@
 }
 @container ask-page (min-width: 640px) {
   .fy-ask-choice__label,
-  .fy-ask-form__label {
+  .fy-ask-form__label,
+  .fy-ask-one {
     font-size: 15px;
   }
   .fy-ask-choice__detail,

@@ -8,6 +8,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { describeClear, renderOpen } from './lib/render.ts';
+import { JoinItemsController } from './lib/join-items.ts';
 import { readVerb } from './lib/verb-flags.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -15,7 +16,7 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
 
 /**
  * Agenda's `fy` half (§2.3): `fy agenda` and `fy agenda open` (what waits on you), `fy agenda mode` (today's `fy notify
- * agenda`) and `fy agenda clear`. Every call goes through the plugin client with the manifest's route keys. The item verbs
+ * agenda`), `fy agenda clear` and `fy agenda merge` (joining items). Every call goes through the plugin client with the manifest's route keys. The item verbs
  * (`add`, `edit`, `done`, …) and `fy notify` are Asks' (core): they work with this plugin off. A clear that is not a dry run
  * asks for `--yes`.
  */
@@ -88,6 +89,19 @@ export default implementCli(manifest, {
           )) as { enabled: boolean; note: string };
           say(`Agenda mode is now ${switched.enabled ? 'on' : 'off'}. ${switched.note}`);
           return 0;
+        },
+
+        'agenda merge': async ({ args, options }) => {
+          const joins = new JoinItemsController(client as never, { success: say });
+          const undo = text(options.undo);
+          try {
+            if (undo === undefined)
+              await joins.merge(args, text(options.into), text(options.why), options.same === true);
+            else await joins.undo(undo);
+            return 0;
+          } catch (error) {
+            return fail(error instanceof Error ? error.message : String(error));
+          }
         },
 
         'agenda clear': async invocation => {

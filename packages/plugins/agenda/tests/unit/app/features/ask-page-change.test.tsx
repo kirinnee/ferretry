@@ -1,8 +1,7 @@
 /**
- * "WHAT SHOULD CHANGE?" ON THE BOARD'S PLAN AND SPEC QUESTION: Change opens a box in place (label, caret, Send, Cancel) and the words go
- * with the pick as `text`; Approve and Not now stay ONE press, and so does every other raiser's `change`. The words survive a reload, move in
- * from the message box, are never cut, and show as "not sent" when another device answered first, whose answer is said in the option's
- * own words. Made-up content.
+ * CHANGE ON THE BOARD'S PLAN AND SPEC QUESTION, on an item with no message box (its ferret is gone): the answer opens nothing with a Send of its own
+ * (the owner, 2026-12-29: "agenda should never have a send"). Change needs words, so the page's one box asks for them and Change itself gives the
+ * answer; Approve and Not now stay ONE press, and so does every other raiser's `change`. With a message box: `ask-page-composer.test.tsx`. Made-up content.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -12,13 +11,11 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { agendaInPlace } from '../../../../app/lib/agenda-reply.ts';
 import {
-  BEGAN_WORDS,
   alreadyAnswered,
   asksForWords,
   CHANGE_LABEL,
-  MAX_CHANGE_WORDS,
-  overBy,
-  WITHOUT_WORDS,
+  changeOpenKey,
+  changeWordsKey,
 } from '../../../../app/lib/change-words.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -26,17 +23,6 @@ import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
 parkLongWaits();
-
-/**
- * Puts HTMLElement.prototype.scrollIntoView back EXACTLY as it was, or removes it when HTMLElement had none of its own. In happy-dom the method
- * lives on Element.prototype, so restoring by assignment would leave an OWN copy on HTMLElement for the whole process, hiding every spy a later
- * test file puts on Element.prototype.
- */
-const putBack = (original: PropertyDescriptor | undefined): void => {
-  if (original === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
-};
-const hadOwnScrollIntoView = Object.hasOwn(HTMLElement.prototype, 'scrollIntoView');
 
 let mounted: Mounted | null = null;
 /** Closes the page as a reload does (the opened page is replaced by the next `open`). */
@@ -87,18 +73,69 @@ const open = async (table: ReturnType<typeof tableOf>) => {
   mounted = await mountShell(<AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />);
   return mounted.container;
 };
-const box = (root: ParentNode) => root.querySelector<HTMLTextAreaElement>('[data-ask-change] textarea');
-const send = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-ask-change-send]');
+const box = (root: ParentNode) => root.querySelector<HTMLTextAreaElement>('.fy-ask-page__note');
+const TAKES = ['approve', 'change', 'not-now'];
+/** No button on the item is called Send. */
+const noSend = (root: ParentNode): void =>
+  expect([...root.querySelectorAll('button')].filter(each => /^send\b/iu.test(each.textContent ?? ''))).toEqual([]);
+/** What an earlier version of the page kept under Change on this device. */
+const keptBefore = (table: ReturnType<typeof tableOf>, text: string): void => {
+  const daemon = table.runtime.connection.daemonId;
+  const at = Date.now();
+  globalThis.localStorage.setItem(
+    KEPT_STORAGE_KEY,
+    JSON.stringify({
+      format: 1,
+      kept: { [changeWordsKey(daemon, 'A9')]: { text, at }, [changeOpenKey(daemon, 'A9')]: { text: 'open', at } },
+    }),
+  );
+};
 
 describe('Change on the Board’s plan and spec question', () => {
-  it('opens a box in place, with its label, the caret in it, Send and Cancel, and sends nothing yet', async () => {
+  it('asks for the words first and has no Send: Change itself gives the answer, with them, once', async () => {
     const table = setup();
     const root = await open(table);
+    expect(box(root)).toBeNull();
     await click(root, '[data-answer="change"]');
-    expect(root.querySelector('[data-ask-change] label')?.textContent).toBe(CHANGE_LABEL);
-    expect(document.activeElement).toBe(box(root));
-    expect(send(root)?.textContent).toBe('Send');
-    expect(root.querySelector('[data-ask-change-cancel]')?.textContent).toBe('Cancel');
+    expect(box(root)).not.toBeNull();
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe('Write it in the box below, then press Change.');
+    noSend(root);
+    // Pressed again with nothing written it still asks.
+    await click(root, '[data-answer="change"]');
+    expect(answers(table)).toHaveLength(0);
+    await typeInto(box(root) as HTMLTextAreaElement, '  make the lid round  ');
+    await click(root, '[data-answer="change"]');
+    expect(answers(table).map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'change', text: 'make the lid round' } },
+    ]);
+  });
+
+  it('the words of the box go with Approve and Not now too', async () => {
+    for (const choice of ['approve', 'not-now']) {
+      const table = setup('board', round({ wordsWith: TAKES }));
+      const root = await open(table);
+      await click(root, '[data-answer="change"]');
+      await typeInto(box(root) as HTMLTextAreaElement, 'and the lid round');
+      await click(root, `[data-answer="${choice}"]`);
+      expect(answers(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'choice', choice, text: 'and the lid round' } },
+      ]);
+      await leave();
+      globalThis.localStorage.clear();
+    }
+  });
+
+  it('words an earlier version kept under Change stand in the one box, once, and its marks are gone', async () => {
+    const table = setup();
+    keptBefore(table, 'make the lid round');
+    let root = await open(table);
+    await spin();
+    expect(box(root)?.value).toBe('make the lid round');
+    flushKept();
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toMatch(/change-(words|open)/u);
+    await leave();
+    root = await open(table);
+    expect(box(root)?.value).toBe('make the lid round');
     expect(answers(table)).toHaveLength(0);
   });
 
@@ -116,135 +153,9 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(root.querySelector('[data-item-tab="plan"]')?.textContent).toBe('Plan');
     await click(root, '[data-answer="change"]');
     await typeInto(box(root) as HTMLTextAreaElement, 'Loop: yes, please.');
-    await click(root, '[data-ask-change-send]');
+    await click(root, '[data-answer="change"]');
     expect(answers(table)).toHaveLength(1);
     expect(JSON.stringify(answers(table)[0])).toContain('Loop: yes, please.');
-  });
-
-  it('brings the WHOLE block on screen (the box, Send and Cancel), not only the text field, so Send shows on a phone', async () => {
-    const seen: Element[] = [];
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
-      seen.push(this);
-    };
-    try {
-      const table = setup();
-      const root = await open(table);
-      await click(root, '[data-answer="change"]');
-      expect(
-        seen.some(each => each.matches('[data-ask-change]') && each.querySelector('[data-ask-change-send]') !== null),
-      ).toBe(true);
-      expect(seen.some(each => each.tagName === 'TEXTAREA')).toBe(false);
-    } finally {
-      putBack(original);
-    }
-  });
-
-  it('brings the block into view once more when the phone’s keyboard has opened (the visible window shrank), once', async () => {
-    const seen: Element[] = [];
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
-      seen.push(this);
-    };
-    const visible = new EventTarget();
-    Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: visible });
-    try {
-      const table = setup();
-      const root = await open(table);
-      await click(root, '[data-answer="change"]');
-      const before = seen.length;
-      await interact(() => visible.dispatchEvent(new Event('resize')));
-      expect(seen.length).toBe(before + 1);
-      await interact(() => visible.dispatchEvent(new Event('resize')));
-      expect(seen.length).toBe(before + 1);
-    } finally {
-      putBack(original);
-      Object.defineProperty(globalThis, 'visualViewport', { configurable: true, value: undefined });
-    }
-  });
-
-  it('sends the words with the pick, as text, once', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, '  make the lid round  ');
-    expect(root.querySelector('[data-ask-change-empty]')).toBeNull();
-    await click(root, '[data-ask-change-send]');
-    expect(answers(table).map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'change', text: 'make the lid round' } },
-    ]);
-  });
-
-  it('may be sent empty: one quiet line says what follows, and the request has no text', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    expect(root.querySelector('[data-ask-change-empty]')?.textContent).toBe(WITHOUT_WORDS);
-    await click(root, '[data-ask-change-send]');
-    expect(answers(table).map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'change' } },
-    ]);
-  });
-
-  it('Cancel closes the box, sends nothing and KEEPS the words: Change again shows them', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    await click(root, '[data-ask-change-cancel]');
-    expect(box(root)).toBeNull();
-    expect(answers(table)).toHaveLength(0);
-    await click(root, '[data-answer="change"]');
-    expect(box(root)?.value).toBe('make the lid round');
-  });
-
-  it('asks before Approve or Not now leaves words in the box unsent: back keeps them, Send anyway sends the pick alone and the closed page shows them as not sent', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    await click(root, '[data-answer="approve"]');
-    expect(root.querySelector('[data-ask-change-held]')?.textContent).toContain(
-      'Your words under “What should change?” are not sent with this.',
-    );
-    expect(answers(table)).toHaveLength(0);
-    await click(root, { text: 'Back to the words' });
-    expect(root.querySelector('[data-ask-change-held]')).toBeNull();
-    expect(box(root)?.value).toBe('make the lid round');
-    await click(root, '[data-answer="not-now"]');
-    await click(root, { text: 'Send anyway' });
-    expect(answers(table).map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'not-now' } },
-    ]);
-    // Only a Change takes the words with it: these stay on the device, for the "not sent" block.
-    flushKept();
-    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY)).toContain('make the lid round');
-  });
-
-  it('draws the question next to the buttons, ABOVE the box, and brings it into view', async () => {
-    const seen: Element[] = [];
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
-      seen.push(this);
-    };
-    try {
-      const table = setup();
-      const root = await open(table);
-      await click(root, '[data-answer="change"]');
-      await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-      await click(root, '[data-answer="approve"]');
-      const held = root.querySelector('[data-ask-change-held]');
-      const block = root.querySelector('[data-ask-change]');
-      expect(held).not.toBeNull();
-      expect(block).not.toBeNull();
-      // The question comes BEFORE the box in the page (DOM order), not under it.
-      expect((held as Node).compareDocumentPosition(block as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(seen.some(each => each.matches('[data-ask-change-held]'))).toBe(true);
-      // The harmless button holds the focus: a quick Enter goes back to the words, it does not approve.
-      expect(document.activeElement?.hasAttribute('data-ask-change-back')).toBe(true);
-    } finally {
-      putBack(original);
-    }
   });
 
   it('says nothing about the owner’s answer when the round could not be read after a refusal as closed', async () => {
@@ -254,27 +165,9 @@ describe('Change on the Board’s plan and spec question', () => {
     await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
     table.world.daemon.answer = { status: 409, code: 'closed', message: 'this round was answered (an_x: …)' };
     delete table.world.daemon.agendas.A9;
-    await click(root, '[data-ask-change-send]');
+    await click(root, '[data-answer="change"]');
     await spin();
     expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
-  });
-
-  it('keeps no open/closed mark on the device when no words are left (Cancel with an empty box, or an answer taken)', async () => {
-    const table = setup();
-    let root = await open(table);
-    await click(root, '[data-answer="change"]');
-    flushKept();
-    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').toContain('change-open');
-    await click(root, '[data-ask-change-cancel]');
-    flushKept();
-    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('change-open');
-    await click(root, '[data-answer="change"]');
-    flushKept();
-    await leave();
-    root = await open(table);
-    await click(root, '[data-answer="approve"]');
-    flushKept();
-    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('change-open');
   });
 
   it('stays when another device APPROVES while words wait under Change, and shows them; without words it leaves as before', async () => {
@@ -320,48 +213,13 @@ describe('Change on the Board’s plan and spec question', () => {
     }
   });
 
-  it('asks nothing when the box is empty or was cancelled', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await click(root, '[data-ask-change-cancel]');
-    await click(root, '[data-answer="approve"]');
-    expect(answers(table)).toHaveLength(1);
-    expect(root.querySelector('[data-ask-change-held]')).toBeNull();
-  });
-
-  it('an open box of an earlier visit is one line that opens it, whole; a cancelled one stays closed', async () => {
-    const table = setup();
-    let root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    flushKept();
-    await leave();
-    root = await open(table);
-    expect(box(root)).toBeNull();
-    expect(root.querySelector('[data-ask-change-began]')?.textContent).toBe(`${BEGAN_WORDS} Show it`);
-    await click(root, '[data-ask-change-show]');
-    expect(root.querySelector('[data-ask-change-began]')).toBeNull();
-    expect(box(root)?.value).toBe('make the lid round');
-    expect(document.activeElement).toBe(box(root));
-    await click(root, '[data-ask-change-cancel]');
-    flushKept();
-    await leave();
-    root = await open(table);
-    expect(box(root)).toBeNull();
-    expect(root.querySelector('[data-ask-change-began]')).toBeNull();
-    await click(root, '[data-answer="change"]');
-    expect(box(root)?.value).toBe('make the lid round');
-    expect(document.activeElement).toBe(box(root));
-  });
-
   it('a line that breaks refuses nothing: the same answer stays on this device to go out again, and the words are kept', async () => {
     const table = setup();
     const root = await open(table);
     await click(root, '[data-answer="change"]');
     await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
     table.world.daemon.answer = { status: 502, code: 'bad_gateway', message: 'The line broke.' };
-    await click(root, '[data-ask-change-send]');
+    await click(root, '[data-answer="change"]');
     await spin();
     expect(root.querySelector('[data-ask-refused]')).toBeNull();
     expect(table.runtime.answers.outbox.snapshot()).toHaveLength(1);
@@ -410,7 +268,7 @@ describe('Change on the Board’s plan and spec question', () => {
       const root = await open(table);
       await click(root, `[data-answer="${choice}"]`);
       expect(answers(table).map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice } }]);
-      expect(root.querySelector('[data-ask-change]')).toBeNull();
+      expect(box(root)).toBeNull();
       await mounted?.unmount();
       mounted = null;
     }
@@ -423,43 +281,11 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(answers(table).map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: 'change' } },
     ]);
-    expect(root.querySelector('[data-ask-change]')).toBeNull();
+    expect(box(root)).toBeNull();
     expect(asksForWords({ raiser: 'board' }, 'change')).toBe(true);
     expect(asksForWords({ raiser: 'board' }, 'approve')).toBe(false);
     expect(asksForWords({ raiser: 'loops' }, 'change')).toBe(false);
     expect(asksForWords({}, 'change')).toBe(false);
-  });
-
-  it('keeps the words across a reload, and still asks before Approve leaves them unsent', async () => {
-    const table = setup();
-    let root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    flushKept();
-    await leave();
-    root = await open(table);
-    await click(root, '[data-answer="approve"]');
-    expect(answers(table)).toHaveLength(0);
-    expect(root.querySelector('[data-ask-change-held]')).not.toBeNull();
-    await click(root, '[data-ask-change-back]');
-    expect(box(root)?.value).toBe('make the lid round');
-  });
-
-  it('says by how much words are too long, sends nothing and cuts nothing', async () => {
-    const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    const long = 'x'.repeat(MAX_CHANGE_WORDS + 7);
-    await typeInto(box(root) as HTMLTextAreaElement, long);
-    expect(overBy(long)).toBe(7);
-    expect(root.querySelector('[data-ask-change-long]')?.textContent).toContain('7 characters too long');
-    expect(send(root)?.disabled).toBe(true);
-    await click(root, '[data-ask-change-send]');
-    expect(answers(table)).toHaveLength(0);
-    expect(box(root)?.value).toBe(long);
-    // Exactly at the limit goes.
-    await typeInto(box(root) as HTMLTextAreaElement, 'x'.repeat(MAX_CHANGE_WORDS));
-    expect(send(root)?.disabled).toBe(false);
   });
 
   it('says another device’s answer in the option’s own words, never an id, when this one lost the race', async () => {
@@ -496,10 +322,8 @@ describe('Change on the Board’s plan and spec question', () => {
 
   it('shows the typed words as “not sent” when another device answered first, and Remove takes them away', async () => {
     const table = setup();
-    const root = await open(table);
-    await click(root, '[data-answer="change"]');
-    await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    flushKept();
+    // Kept under Change by an earlier version of the page, which this one never opened.
+    keptBefore(table, 'make the lid round');
     // The item is answered on another device while this page is open.
     table.world.daemon.asks.A9 = full(9, {
       type: 'agenda',
@@ -546,8 +370,4 @@ describe('a list row never answers a choice of the Board', () => {
   });
 });
 
-describe('this file leaves the page API as it found it', () => {
-  it('no own scrollIntoView stays on HTMLElement.prototype after the tests above (it would hide a later file spy)', () => {
-    expect(Object.hasOwn(HTMLElement.prototype, 'scrollIntoView')).toBe(hadOwnScrollIntoView);
-  });
-});
+describe('this file leaves the page API as it found it', () => {});

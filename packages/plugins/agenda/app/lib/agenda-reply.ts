@@ -15,14 +15,15 @@
 import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall } from './agenda-call.ts';
-import type { AgendaRoundReply } from './agenda-round.ts';
+import { type AgendaRoundReply, isRound } from './agenda-round.ts';
+import type { RoundAsRead } from './told-reply.ts';
 import { AGENDA_ONE } from './agenda-wire.ts';
 import { actsOnAnswer } from './answer-acts.ts';
 import { isHeldChange } from './held-change.ts';
 
 /** What a row's answer button stood for when it was drawn. */
 export type ShownRound =
-  | { readonly type: 'got-it'; readonly etag: string }
+  | { readonly type: 'got-it'; readonly etag: string; readonly read?: RoundAsRead }
   | { readonly type: 'choice'; readonly etag: string; readonly recommended: string }
   /** An item that is read and answered on its own page only (a to-do, a form, a kind of page this app does not know, or one that hides a part). */
   | { readonly type: 'page'; readonly etag: string };
@@ -46,10 +47,11 @@ const isTopicTab = (tab: unknown): boolean =>
 
 /** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default, a default that needs a typed word). */
 const roundOf = async (client: AgendaCall, id: string, topicsOff: boolean): Promise<ShownRound | undefined> => {
-  const { etag, action, request, page } = CurrentSchema.parse(await agendaCall(client, AGENDA_ONE, { params: { id } }));
+  const body = await agendaCall(client, AGENDA_ONE, { params: { id } });
+  const { etag, action, request, page } = CurrentSchema.parse(body);
   if (page !== undefined && !ANSWERED_ON_A_ROW.has(page.type)) return { type: 'page', etag };
   if (topicsOff && page?.tabs?.some(isTopicTab) === true) return { type: 'page', etag };
-  if (action.type === 'got-it') return { type: 'got-it', etag };
+  if (action.type === 'got-it') return { type: 'got-it', etag, ...(isRound(body) ? { read: body } : {}) };
   if (action.recommended !== undefined && action.recommended === request?.match?.yes) return undefined;
   return action.type === 'choice' && action.recommended !== undefined
     ? { type: 'choice', etag, recommended: action.recommended }
@@ -86,10 +88,10 @@ export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { rea
 /** The reply a row's button stands for, under the etag of the round it was drawn for; nothing when the item is answered on its page only. */
 export const shownReply = (
   shown: ShownRound | undefined,
-): { readonly etag: string; readonly reply: AgendaRoundReply } | undefined => {
+): { readonly round: RoundAsRead; readonly reply: AgendaRoundReply } | undefined => {
   if (shown === undefined || shown.type === 'page') return undefined;
   return {
-    etag: shown.etag,
+    round: (shown.type === 'got-it' ? shown.read : undefined) ?? { etag: shown.etag },
     reply: shown.type === 'got-it' ? { type: 'got-it' } : { type: 'choice', choice: shown.recommended },
   };
 };

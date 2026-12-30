@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import {
   cleanTitle,
   deriveTitle,
@@ -8,6 +9,7 @@ import {
   looksLikeCredential,
   maskText,
   type ScrubText,
+  scrubbedLine,
   scrubShown,
 } from '../../../daemon/links/lib/conversation-title.ts';
 
@@ -356,6 +358,10 @@ describe('a credential named in a sentence or a URL is masked (review SEC 1)', (
 
   test('only the value goes: the words around it stay as the owner wrote them', () => {
     expect(scrubShown('set API_KEY = q8w7e6r5t4 then deploy', NO_VAULT)).toBe('set API_KEY = then deploy');
+    // The same line for a place that cuts elsewhere: masked from the whole, then one line, then the cut; nothing left is nothing.
+    expect(scrubbedLine('one  two\nthree', NO_VAULT, 8)).toBe('one two…');
+    expect(scrubbedLine('one  two\nthree', NO_VAULT, 280)).toBe('one two three');
+    expect(scrubbedLine(' \n ', NO_VAULT, 280)).toBeUndefined();
     expect(scrubShown('Mot de passe: déjà vu', NO_VAULT)).toBe('Mot de passe: déjà vu');
   });
 
@@ -456,5 +462,26 @@ describe('a multiword passphrase is masked whole, before any title is made (revi
 describe('a short clause is not cut at its own "and" or "or" (review 2289 item 2)', () => {
   test('“Compare Firefox and Chrome” keeps both browsers', () => {
     expect(deriveTitle('Compare Firefox and Chrome', NO_VAULT)).toBe('Compare Firefox and Chrome');
+  });
+});
+
+describe('a chat that begins with a reply to an agenda item', () => {
+  const item = {
+    id: 'A5',
+    title: 'Which bed first',
+    questions: [{ question: 'Shall I water the roses?', choices: [] }],
+  };
+  const plain: ScrubText = text => text;
+
+  test('is named by the person’s own words in it; a press alone is named by the item, never by the program’s line', () => {
+    expect(deriveTitle(aboutItemText(item, 'Fix the broken garden tap'), plain)).toBe('Fix the Broken Garden Tap');
+    expect(deriveTitle('The owner answered ^A5 (Which bed first): chose\nRoses (roses)', plain)).toBe(
+      'Which Bed First',
+    );
+    expect(fileTitle({ firstMessage: 'The owner answered ^A5 (Which bed first): done' }, plain)).toBe(
+      'Which Bed First',
+    );
+    // An item that names a credential makes no title, as a message that does.
+    expect(deriveTitle('The owner answered ^A5 (The password is hunter2): done', plain)).toBeUndefined();
   });
 });

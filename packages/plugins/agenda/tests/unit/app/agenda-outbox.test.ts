@@ -204,7 +204,14 @@ describe('an answer the daemon refused', () => {
     await flush();
     // `plain text` has no status: that is no answer, so it waits; the second row is held behind nothing else.
     expect(h.outbox.refusals()).toEqual([
-      { id: 'old-1', daemonId: 'daemon-a', ferretId: 'ferret-1', itemId: 'A1', message: 'This device may not answer.' },
+      {
+        id: 'old-1',
+        daemonId: 'daemon-a',
+        ferretId: 'ferret-1',
+        itemId: 'A1',
+        createdAt: expect.any(String),
+        message: 'This device may not answer.',
+      },
     ]);
     h.script.push(async () => {
       throw refusal(400, 'bad', '');
@@ -271,6 +278,7 @@ describe('an answer whose screen went on at once', () => {
         ferretId: 'ferret-1',
         itemId: 'A1',
         title: 'Title of A1',
+        createdAt: expect.any(String),
         message: 'It changed.',
       },
     ]);

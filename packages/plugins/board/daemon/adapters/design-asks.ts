@@ -4,7 +4,8 @@ import type { TaskId } from '../../contract/index.ts';
 import { designItemWords } from '../lib/work/design-item.ts';
 import type { DesignAsks, DesignClose, DesignItem } from '../lib/work/design-ports.ts';
 import { designEntry } from '../lib/work/design-rules.ts';
-import { boardKeyOf, leadOf } from './asks.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
+import { boardKeyOf, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './spec-asks.ts';
 
 /** The same act is the same request id, so a retry is a replay and never a second item. */
@@ -22,7 +23,15 @@ const TITLE_TASK = 30;
  * After any other end the same version is not asked about again, so a command sent twice asks nothing.
  */
 export class AsksDesignAsks implements DesignAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
+  constructor(
+    private readonly asks: Pick<
+      AsksApiV2,
+      'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'
+    >,
+    private readonly above?: LeadsAbove,
+    /** Whether a ferret can have an item now: the Agenda is on. */
+    private readonly items?: () => boolean,
+  ) {}
 
   async raise(item: DesignItem): Promise<void> {
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
@@ -38,6 +47,7 @@ export class AsksDesignAsks implements DesignAsks {
       item.task.work.kind === 'find-out'
         ? 'The task is done: the design is its result.'
         : 'Its ferret writes the spec from it, and shows you that before work starts.';
+    const ferret = leadOf(item.task);
     await this.asks.raiseAgenda(
       {
         agenda: {
@@ -71,13 +81,18 @@ export class AsksDesignAsks implements DesignAsks {
         urgency: 1,
         tabs,
       },
-      { requestId: requestIdOf('design', key), raiseKey: key },
-      leadOf(item.task),
+      { requestId: requestIdOf('design', key), raiseKey: key, ...(await seenOnItemOf(ferret, this.above, this.items)) },
+      ferret,
     );
   }
 
   async open(task: TaskId, version: number): Promise<string | undefined> {
     return (await this.rows(task, version, ['open']))[0]?.id;
+  }
+
+  async seen(task: TaskId, version: number): Promise<SeenNow | undefined> {
+    const question = await this.open(task, version);
+    return question === undefined ? undefined : await seenNow(this.asks, question);
   }
 
   async close(task: TaskId, version: number, reason: DesignClose): Promise<void> {

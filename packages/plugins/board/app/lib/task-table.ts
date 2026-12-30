@@ -88,12 +88,16 @@ export interface TableChoices {
 }
 const NO_CHOICES: TableChoices = { mine: true, kind: null, status: null };
 
-const rank = ({ status, row }: TableRow): number => (status === NEEDS_YOU ? -1 : ORDER.indexOf(laneOf(row.card.task)));
+const rank = (task: TaskView): number => (needsYou(task) ? -1 : ORDER.indexOf(laneOf(task)));
 
-const touchedAt = ({ row }: TableRow): string => row.card.task.lastTouchedAt ?? row.card.task.createdAt;
+const touchedAt = (task: TaskView): string => task.lastTouchedAt ?? task.createdAt;
+
+/** THE ONE ORDER of the lines: what needs the owner, then by status, the newest touched first. */
+export const inTableOrder = (one: TaskView, other: TaskView): number =>
+  rank(one) - rank(other) || touchedAt(other).localeCompare(touchedAt(one));
 
 /**
- * The lines, each task once: what needs the owner, then by status, the newest touched first. "Asked by me" keeps whatever waits for the owner, a
+ * The lines, each task once, in the one order. "Asked by me" keeps whatever waits for the owner, a
  * ferret's own step too: a question to them is never hidden.
  */
 export const tableRows = (models: readonly BoardModel[], choices: TableChoices): readonly TableRow[] => {
@@ -105,7 +109,7 @@ export const tableRows = (models: readonly BoardModel[], choices: TableChoices):
         (choices.kind === null || each.kind === choices.kind) &&
         (choices.status === null || each.status === choices.status),
     )
-    .sort((one, other) => rank(one) - rank(other) || touchedAt(other).localeCompare(touchedAt(one)));
+    .sort((one, other) => inTableOrder(one.row.card.task, other.row.card.task));
 };
 
 /** How many that need the owner the type and the status chosen leave out: a choice that is kept must not hide a new question. */

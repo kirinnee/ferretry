@@ -54,7 +54,7 @@ const raised = async (
       raise: async (_entry: string, item: { premise: string }) => void items.push(item),
     },
     topicOf: async () => 'A7',
-    tell: async () => undefined,
+    tell: async () => 'stopped' as const,
     warn: () => undefined,
   } as unknown as ResultNeeds);
   wiring.moved(ID);

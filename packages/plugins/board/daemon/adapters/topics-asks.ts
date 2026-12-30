@@ -11,7 +11,13 @@ import type { TopicsAsks } from '../lib/work/topics-service.ts';
 export const MAX_OPEN_AGENDAS = 200;
 
 export class AsksTopics implements TopicsAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'readTopic' | 'readAgenda'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'readTopic' | 'readAgenda' | 'topicsJoinedAll'>) {}
+
+  /** The topic and every topic joined into it, from Asks' ONE function; an Asks that has none (an older build) joins nothing. */
+  async joinedAll(id: string): Promise<readonly string[]> {
+    const ask = AskIdSchema.safeParse(id);
+    return ask.success ? ((await this.asks.topicsJoinedAll?.(ask.data)) ?? [id]) : [id];
+  }
 
   /** `undefined` for an id that is no topic, and for an id that is not even an ask id. */
   async topic(id: string) {

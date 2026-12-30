@@ -95,7 +95,7 @@ export const createBoardSettings = (client: PluginClient): AppComponent<Settings
             explanation={
               <>
                 Saved as <code>github.watch</code> in <code>config/board.yaml</code>, so editing the file by hand works
-                too. Off: tasks no longer move by themselves when a pull request changes.
+                too. Off: a task no longer says that its pull request merged.
               </>
             }
             control={labelId =>

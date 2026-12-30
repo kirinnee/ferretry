@@ -412,23 +412,6 @@ describe('WorkService.move', () => {
     should(stored(world, F1).work?.stage).equal('work');
   });
 
-  it('should say what else holds a task back from built, and nothing when only the review is missing', async () => {
-    // Arrange
-    const free = at('work');
-    const waiting = { ...at('work'), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
-    const world = workWorld([waiting, boardTask({ id: 'F2' })]);
-
-    // Act
-    const nothing = await world.work.otherwiseRefused(free);
-    const other = await world.work.otherwiseRefused(waiting);
-
-    // Assert
-    should(nothing).be.undefined();
-    should(other?.code).equal('blocked-by');
-    should(other?.message).containEql('&F2');
-    should(stored(world, F1).work?.stage).equal('work');
-  });
-
   it('should refuse the start of the work while what the task waits on is not done, and allow parking', async () => {
     // Arrange
     const waiting = { ...at('spec'), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
@@ -702,17 +685,19 @@ describe('WorkService.move', () => {
     should(stored(world, F1)).equal(full);
   });
 
-  it('should let the ferret holding a task move it, and refuse one that only reads it', async () => {
+  it('should let who leads a task move it, and refuse the helper that holds it and one that only reads it', async () => {
     // Arrange
     const held = { ...at('triage'), assignee: 'child' };
     const world = workWorld([held], { helpers: DIRECTORY });
 
     // Act
-    const helper = await world.work.move(F1, { stage: 'spec' }, HELPER);
+    const helper = await refusal(world.work.move(F1, { stage: 'spec' }, HELPER));
+    const lead = await world.work.move(F1, { stage: 'spec' }, LEAD);
     const stranger = await refusal(world.work.move(F1, { stage: 'work' }, STRANGER));
 
     // Assert
-    should(helper.card.work?.stage).equal('spec');
+    should(helper.message).containEql('tell your lead');
+    should(lead.card.work?.stage).equal('spec');
     should(stranger.code).equal('forbidden');
   });
 

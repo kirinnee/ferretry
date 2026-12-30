@@ -235,6 +235,21 @@ describe('the asks a card may be made to carry out', () => {
     );
   });
 
+  test('an agenda on the topic of another ferret brings no topic: that topic’s word was given to its lead', async () => {
+    const on = (topic: () => object | undefined) =>
+      ({
+        show: async (ref: string) =>
+          ref === 'A30' ? { state: 'open', type: 'agenda', raisedBy: 'agent', from: 'f1' } : topic(),
+        readAgenda: async () => ({ topic: 'A12' }),
+      }) as never;
+    expect(await new AsksThreads(on(() => ({ from: 'f1' }))).open('f1', 'A30')).toHaveProperty('topicId', 'A12');
+    const down = () => {
+      throw new Error('down');
+    };
+    for (const topic of [() => ({ from: 'f2' }), () => ({}), () => undefined, down])
+      expect(await new AsksThreads(on(topic)).open('f1', 'A30')).not.toHaveProperty('topicId');
+  });
+
   test('a topic is a thread of many tasks, and says so', async () => {
     const topic = { state: 'open', type: 'topic', raisedBy: 'agent', from: 'f1' };
     const threads = new AsksThreads({ show: async () => topic } as never);
@@ -271,14 +286,14 @@ describe('the ferrets as the board’s one liveness read', () => {
     expect(await new FerretsNames(ferrets).nameOf('ghost')).toBe('ghost');
   });
 
-  test('a lookup that fails reads as an unknown ferret instead of failing the board', async () => {
+  test('a name that cannot be looked up is the id, and a lead that cannot be is an error, never "no lead"', async () => {
     const failing = {
       get: async () => {
         throw new Error('ferrets are down');
       },
     };
 
-    expect(await new FerretsHelpers(failing).leadOf('lead')).toBeUndefined();
+    await expect(new FerretsHelpers(failing).leadOf('lead')).rejects.toThrow('ferrets are down');
     expect(await new FerretsHelpers(failing).addressOf('lead')).toBe('lead');
     expect(await new FerretsNames(failing).nameOf('lead')).toBe('lead');
   });

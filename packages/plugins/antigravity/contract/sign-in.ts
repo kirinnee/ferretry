@@ -34,6 +34,8 @@ export const AntigravitySignInSchema = z.discriminatedUnion('state', [
     /** agy refused the last code and is waiting for another. */
     lastCode: z.literal('rejected').optional(),
   }),
+  /** The code is with agy, which asks Google with it: nothing for the person to do. */
+  z.strictObject({ state: z.literal('confirming'), ...BaseSchema }),
   z.strictObject({ state: z.literal('signed-in') }),
   z.strictObject({
     state: z.literal('failed'),

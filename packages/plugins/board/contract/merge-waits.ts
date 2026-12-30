@@ -38,16 +38,19 @@ const shortPr = (url: string): string => {
   return pr === null ? url : `${pr.repo}#${String(pr.number)}`;
 };
 
-/** The sentence for the task waits it names, with the count of ALL task waits (what `those waits are freed` is about) and the omitted count it carries. */
-function taskSentence(listed: readonly TaskWait[], total: number, more: number): string {
-  // One clause per held task (`&F2 waits on &F10 (build-after), &F11 (build-after)`), so a task with many waits says its name once.
+/** One clause per held task (`&F2 waits on &F10 (build-after), &F11 (build-after)`), so a task with many waits says its name once. */
+const clausesOf = (listed: readonly TaskWait[]): string => {
   const byTask = new Map<string, string[]>();
   for (const wait of listed) {
     const task = formatTaskRef(wait.card);
     byTask.set(task, [...(byTask.get(task) ?? []), `${formatTaskRef(wait.on)} (${wait.until})`]);
   }
-  const clauses = [...byTask].map(([task, on]) => `${task} waits on ${on.join(', ')}`).join('; ');
-  return `Not yet: the board holds this pull request: ${clauses}${andMore(more)}. It merges once ${total === 1 ? 'that wait is' : 'those waits are'} freed.`;
+  return [...byTask].map(([task, on]) => `${task} waits on ${on.join(', ')}`).join('; ');
+};
+
+/** The sentence for the task waits it names, with the count of ALL task waits (what `those waits are freed` is about) and the omitted count it carries. */
+function taskSentence(listed: readonly TaskWait[], total: number, more: number): string {
+  return `Not yet: the board holds this pull request: ${clausesOf(listed)}${andMore(more)}. It merges once ${total === 1 ? 'that wait is' : 'those waits are'} freed.`;
 }
 
 /** The sentence for the earlier PRs it names, with the count of ALL of them and the omitted count it carries. */
@@ -116,4 +119,26 @@ export function mergeHoldWords(gate: {
   // Not even bare ellipses fit (an absurdly long task id): the count is still said, the rest is cut.
   const tail = `${andMore(omitted)}…`;
   return `${clipText(render(1), room - tail.length)}${tail}${SEE_ALL}`;
+}
+
+/**
+ * What a ferret that merged reads beside its merge: the same waits as {@link mergeHoldWords}, as a plain fact, for they held nothing back. At most
+ * `MAX_MERGE_HOLD_LISTED` names in all. `undefined` when nothing waits.
+ */
+export function mergeOrderNote(gate: {
+  readonly waits: readonly BoardMergeWait[];
+  readonly repoWaits: readonly BoardRepoWait[];
+}): string | undefined {
+  const tasks = uniqueTaskWaits(gate.waits);
+  const repos = uniqueRepoFirst(gate.repoWaits);
+  const listed = tasks.slice(0, MAX_MERGE_HOLD_LISTED);
+  const first = repos.slice(0, MAX_MERGE_HOLD_LISTED - listed.length);
+  const more = tasks.length + repos.length - listed.length - first.length;
+  const parts = [
+    ...(listed.length === 0 ? [] : [clausesOf(listed)]),
+    ...(first.length === 0 ? [] : [`the project's repo order has ${first.join(', ')} before this pull request`]),
+  ];
+  return parts.length === 0
+    ? undefined
+    : clipText(`on the board ${parts.join('; ')}${andMore(more)}.`, MAX_MERGE_HOLD_WORDS);
 }

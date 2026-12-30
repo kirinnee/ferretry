@@ -1,8 +1,8 @@
-/** BUILT GOES ON TO DONE BY ITSELF: only where everything is merged into its branch, somebody looked, and nothing is left to prove; else it stays. */
+/** NOTHING LEFT TO PROVE: said of a built task only where everything is merged into its branch, somebody looked, and no proof is to come; the task stays as it is. */
 import { describe, expect, it } from 'bun:test';
 import { type PrLink, type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
 import type { ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
-import { ended, WorkEnds, type WorkEndsPorts } from '../../../daemon/lib/work/work-ends.ts';
+import { WorkEnds, type WorkEndsPorts } from '../../../daemon/lib/work/work-ends.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -67,58 +67,48 @@ const steppedBack = (): Task => {
 
 const world = (
   task: Task,
-  over: Partial<WorkEndsPorts> & { readonly standing?: never; readonly is?: ReviewStanding } = {},
+  given: Partial<WorkEndsPorts> & { readonly standing?: never; readonly is?: ReviewStanding } = {},
 ) => {
   const state = { task };
   const said: string[] = [];
-  const { is = { kind: 'no-loop' }, ...ports } = over;
+  const over: [string, number][] = [];
+  const { is = { kind: 'no-loop' }, ...ports } = given;
   const ends = new WorkEnds({
-    now: () => NOW,
     tasks: async () => [state.task],
     get: async () => state.task,
     standing: async () => is,
     waiting: async () => [],
     asked: async () => new Set(),
-    write: async (_id, next) => {
-      state.task = next(state.task) ?? state.task;
-    },
+    over: async (task, round) => void over.push([task.id, round]),
     warn: message => void said.push(message),
     ...ports,
   } as WorkEndsPorts);
-  return { ends, state, said, stage: () => state.task.work.stage };
+  return { ends, state, said, over, told: () => over.length };
 };
 
-describe('a built task goes on to done', () => {
-  it('once, as the Board’s own act, when everything is merged into its branch', async () => {
+describe('a built task with nothing left to prove', () => {
+  it('is told once, when everything is merged into its branch, and stays built', async () => {
     const w = world(built());
     await w.ends.tick();
-    expect(w.stage()).toBe('done');
-    expect(w.state.task.laneId).toBe('done');
-    expect(w.state.task.history.at(-1)).toMatchObject({
-      type: 'staged',
-      from: 'built',
-      to: 'done',
-      actor: { kind: 'daemon' },
-    });
-    const events = w.state.task.history.length;
     await w.ends.tick();
-    expect(w.state.task.history).toHaveLength(events);
+    expect(w.over).toEqual([[built().id, 90]]);
+    expect(w.state.task.work.stage).toBe('built');
   });
 
-  it.each<[string, ReviewStanding, string]>([
-    ['its rounds passed', { kind: 'passed', specVersion: 1 }, 'done'],
-    ['Loops is off', { kind: 'off' }, 'done'],
-    ['the merge built it', { kind: 'merge-built', merged: true }, 'done'],
-    ['nobody looked', { kind: 'none' }, 'built'],
-    ['whether somebody looked cannot be read', { kind: 'unreadable' }, 'built'],
-  ])('or stays: %s', async (_name, is, stage) => {
+  it.each<[string, ReviewStanding, number]>([
+    ['its rounds passed', { kind: 'passed', specVersion: 1 }, 1],
+    ['Loops is off', { kind: 'off' }, 1],
+    ['the merge built it', { kind: 'merge-built', merged: true }, 1],
+    ['nobody looked', { kind: 'none' }, 0],
+    ['whether somebody looked cannot be read', { kind: 'unreadable' }, 0],
+  ])('or not: %s', async (_name, is, times) => {
     const w = world(built(), { is });
     await w.ends.tick();
-    expect(w.stage()).toBe(stage as never);
+    expect(w.told()).toBe(times);
   });
 });
 
-describe('it stays at built', () => {
+describe('nothing is said', () => {
   it.each<[string, Task]>([
     ['with checks that were red at the merge', built({ prs: [pr({ checks: 'failing' })] })],
     ['with nothing merged: the change may not even be committed', built({ prs: [] })],
@@ -145,11 +135,13 @@ describe('it stays at built', () => {
         task: { title: 'Change how people sign in', ask: { text: 'change the login and the password reset' } as never },
       }),
     ],
-  ])('%s', (_name, task) => {
-    expect(ended(task, { now: NOW, actor: { kind: 'daemon' } }, [])).toBeNull();
+  ])('%s', async (_name, task) => {
+    const w = world(task);
+    await w.ends.tick();
+    expect([w.told(), w.said]).toEqual([0, []]);
   });
 
-  it('or ends, with one of two pull requests closed without a merge: that one is let go', async () => {
+  it('or it is told, with one of two pull requests closed without a merge: that one is let go', async () => {
     const closed = pr({
       number: 2,
       url: 'https://github.com/o/r/pull/2',
@@ -159,17 +151,17 @@ describe('it stays at built', () => {
     });
     const w = world(built({ prs: [pr(), closed] }));
     await w.ends.tick();
-    expect(w.stage()).toBe('done');
+    expect(w.told()).toBe(1);
     const never = world(built({ prs: [closed] }));
     await never.ends.tick();
-    expect(never.stage()).toBe('built');
+    expect(never.told()).toBe(0);
   });
 
-  it('by the pull requests of the plan that stands: one of an older plan neither ends the task nor holds it', async () => {
+  it('by the pull requests of the plan that stands: one of an older plan neither counts nor holds it', async () => {
     const second = { spec: workSpecOf({ version: 2, markdown: PLAN }) };
     const old = world(built({ work: second, prs: [pr({ specVersion: 1 })] }));
     await old.ends.tick();
-    expect(old.stage()).toBe('built');
+    expect(old.told()).toBe(0);
     const left = pr({
       number: 2,
       url: 'https://github.com/o/r/pull/2',
@@ -180,7 +172,7 @@ describe('it stays at built', () => {
     });
     const now = world(built({ work: second, prs: [left, pr({ specVersion: 2 })] }));
     await now.ends.tick();
-    expect(now.stage()).toBe('done');
+    expect(now.told()).toBe(1);
   });
 
   it('and is read again only once it changed', async () => {
@@ -196,17 +188,17 @@ describe('it stays at built', () => {
     expect(reads).toBe(1);
     w.state.task = built({ prs: [pr({ polledAt: '2026-11-07T09:00:00.000Z' })] });
     await w.ends.tick();
-    expect(w.stage()).toBe('done');
+    expect(w.told()).toBe(1);
   });
 
   it('while an item about it wants an answer, and goes on once it has one', async () => {
     let open = true;
     const w = world(built(), { asked: async () => new Set(open ? [built().id] : []) });
     await w.ends.tick();
-    expect(w.stage()).toBe('built');
+    expect(w.told()).toBe(0);
     open = false;
     await w.ends.tick();
-    expect(w.stage()).toBe('done');
+    expect(w.told()).toBe(1);
   });
 
   it('and the open questions are read once for all that wait, and never where none gets that far', async () => {
@@ -219,24 +211,10 @@ describe('it stays at built', () => {
     const many = new Map(ids.map(id => [id, built({ task: { id } })]));
     const written: string[] = [];
     const ports = { tasks: async () => [...many.values()], get: async (id: TaskId) => many.get(id), asked };
-    await world(built(), { ...ports, write: async id => void written.push(id) }).ends.tick();
+    await world(built(), { ...ports, over: async task => void written.push(task.id) }).ends.tick();
     expect([reads, written.length]).toEqual([1, 0]);
     await world(built({ prs: [] }), { asked }).ends.tick();
     expect(reads).toBe(1);
-  });
-
-  it('when a question about it comes up while the look is on its way', async () => {
-    const open = new Set<TaskId>();
-    const w = world(built(), {
-      asked: async () => new Set(open),
-      waiting: async task => {
-        open.add(task.id);
-        return [];
-      },
-    });
-    await w.ends.tick();
-    expect(w.stage()).toBe('built');
-    expect(w.said).toEqual([]);
   });
 
   it('every one of them, where the open questions cannot be read', async () => {
@@ -246,25 +224,14 @@ describe('it stays at built', () => {
       },
     });
     await w.ends.tick();
-    expect(w.stage()).toBe('built');
+    expect(w.told()).toBe(0);
     expect(w.said[0]).toContain('locked');
   });
 
   it('while it waits on another task', async () => {
     const w = world(built(), { waiting: async () => [{ ref: { id: 'F2' } }] as never });
     await w.ends.tick();
-    expect(w.stage()).toBe('built');
-  });
-
-  it('when a person was faster than the write', async () => {
-    const w = world(built(), {
-      waiting: async () => {
-        w.state.task = built({ by: { kind: 'owner' } });
-        return [];
-      },
-    });
-    await w.ends.tick();
-    expect(w.stage()).toBe('built');
+    expect(w.told()).toBe(0);
   });
 
   it('when something cannot be read, and the next one is still looked at', async () => {
@@ -276,7 +243,7 @@ describe('it stays at built', () => {
         if (id !== other.id) throw new Error('the row is away');
         return other;
       },
-      write: async id => void written.push(id),
+      over: async task => void written.push(task.id),
     });
     await w.ends.tick();
     expect(written).toEqual([other.id]);

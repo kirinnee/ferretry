@@ -1,37 +1,22 @@
 /**
- * WHAT A MERGED PULL REQUEST DOES TO A WORK TASK (Work wiring E2). The legacy watcher moves a task through its lanes on
- * `pr.merged`; a Work task has no such lane move, so this is the stage move the same fact makes: a `make` task at `work`
- * whose spec's `Built check` is exactly "merged green", or that names no check at all, is built once every pull request it still has is
- * merged and green, INTO THE BRANCH THE TASK IS FOR ({@link intoItsBranch}). Where the plan names a check of its own the task stays at
- * work: a merge does not say that check passed. Its ferret is told once for each version of the plan, and the task's history says so.
- *
- * It is called from the watcher's one write (`BoardService.recordPullRequests`) with the task as that write read it, and
- * returns the same outcome with the task one stage on. The move itself is `stagedWork`, part A's table, with the SAME
- * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
- * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
+ * WHAT A MERGED PULL REQUEST MEANS FOR A TASK (Work wiring E2; docs/board.md "Only a lead moves a task"). A merge moves nothing: it is a line in the task's story
+ * and one for its lead, which says where the task stands. It is written in the watcher's one write (`BoardService.recordPullRequests`), the one that learns of
+ * the merge, so it is said once. Only a done the lead said before, kept while a pull request was open, ends the task here (`lead-done.ts`).
  */
 import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import {
-  formatTaskRef,
-  livePrs,
-  parseRepos,
-  prHistory,
-  specSection,
-  type Task,
-  workLaneOfTask,
-} from '../../../contract/index.ts';
+import { livePrs, parseRepos, samePr, specSection, type Task } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
-import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
-import type { ReviewMarks } from './review-marks.ts';
-import { isQuick, quickDoneOwed, quickFinish } from './quick-path.ts';
+import { mergedLine } from '../lead-news/words.ts';
+import { type DependencyPorts, waitingOn } from './dependencies.ts';
+import { isDoneDue, isDoneKept, leadDone, type LeadDonePorts } from './lead-done.ts';
+import { mergeNote, ownMergeNote } from '../../../contract/work/merge-story.ts';
 import { backAtWork } from './slot-wait.ts';
-import { stagedWork } from './stage-rules.ts';
 import { sinceStepBack } from './step-back.ts';
 
-/** The one criterion a spec's `Built check` may state for the automatic move: a green merge and nothing else (case-blind, a final full stop allowed). */
+/** The one criterion of a plan that a merge meets, as its `Built check` says it: a green merge and nothing else (case-blind, a final full stop allowed). */
 const MERGED_GREEN = /^merged green\.?$/i;
 
 /** One HTML comment and nothing after its first `-->`: a hint no reader sees, so it hides no text a reader would. */
@@ -96,7 +81,7 @@ export const prUpdateRequestName = (id: string, seen: number, update: PrUpdate):
   `pr-update:${id}:r${seen}:${createHash('sha256').update(JSON.stringify(update)).digest('hex').slice(0, 16)}`;
 
 /**
- * The automatic move is a convenience; the safe default is a human move. So it asks for a spec that TWO readers agree on, and
+ * The verdict spares a task its rounds, so it asks for a spec that TWO readers agree on, and
  * the first reader is the CommonMark TREE (`mdast-util-from-markdown`), the one a reader of the rendered page sees, not a
  * hand-written line reader (it was fooled seven times). All of these must hold:
  *
@@ -123,10 +108,6 @@ export const asksMergedGreen = (markdown: string | undefined, parse: Parser = fr
   verdicts.set(markdown, verdict);
   return verdict;
 };
-
-/** Whether a plan says nothing at all of a check (a small one need not): its green merge is then all there is to wait for. A word about one in any spelling is left to a person. */
-export const namesNoCheck = (markdown: string | undefined): boolean =>
-  markdown !== undefined && !folded(markdown).includes('builtcheck');
 
 /** The command that finishes a job. */
 export const finishCommand = (task: Pick<Task, 'id'>): string =>
@@ -180,18 +161,10 @@ const readTree = (tree: Tree, source: string): boolean => {
   return MERGED_GREEN.test(specSection(source, 'Built check')?.trim() ?? '');
 };
 
-/**
- * Every PR the task still has (a PR closed without merging is let go) is merged with its checks passing ON ITS HEAD, and there
- * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
- * one, or a rollup of another commit) is not green.
- */
-const mergedGreen = (task: Pick<Task, 'links' | 'work' | 'history'>): boolean =>
-  mergedAll(task) && notClosed(task).every(pr => pr.checks === 'passing' && pr.checksRevision !== undefined);
-
 /** Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it. A PR closed without merging is let go. */
 const notClosed = (task: Pick<Task, 'links' | 'work'>) => livePrs(task).filter(pr => pr.state !== 'closed');
 
-/** At least one PR is merged and none is open (closed unmerged ones are let go): the rule `mergedGreen` and the review gate share. */
+/** At least one PR is merged and none is open (closed unmerged ones are let go): the rule the review gate shares. */
 export const mergedAll = (task: Pick<Task, 'links' | 'work' | 'history'>): boolean => {
   const live = notClosed(task);
   // After a step back from built or done, the merge of before says nothing of the work since: one of them has to be younger.
@@ -199,14 +172,6 @@ export const mergedAll = (task: Pick<Task, 'links' | 'work' | 'history'>): boole
     live.length > 0 && live.every(pr => pr.state === 'merged') && live.some(pr => sinceStepBack(task, pr.mergedAt))
   );
 };
-
-/**
- * Whether the task stands where a green merge could build it: a `make` task at `work` whose pull requests are all merged
- * and green, also while it waits for a slot there: what is merged needs no ferret any more. It says nothing of the spec (a summary carries no text), so the watcher asks it of a task it holds without one
- * and leaves the rest to the write.
- */
-export const mayBeBuiltByMerge = (task: Task): boolean =>
-  task.work?.kind === 'make' && backAtWork(task).work.stage === 'work' && mergedGreen(task);
 
 /**
  * Whether what is merged went into the branch the task is for: the one its plan names under `Repos`, else the repository's default one. A pull
@@ -229,143 +194,110 @@ const intoItsBranch = (task: Task): 'yes' | 'unknown' | { readonly other: string
 /** Everything of the task is merged, and into the branch it is for, as GitHub said it. */
 export const isMergedIn = (task: Task): boolean => mergedAll(task) && intoItsBranch(task) === 'yes';
 
-/** Whether a PR event may move the task: a make task a green merge builds, or a quick task whose recorded done a PR event now finishes. */
-export const mayMoveByPr = (task: Task): boolean => mayBeBuiltByMerge(task) || quickDoneOwed(task);
+/** What a lead reads of a merge that is no plain one: where it went, red checks, and the check its plan names. */
+export const mergedWords = (task: Task): string => {
+  const into = intoItsBranch(task);
+  const red = notClosed(task).some(pr => pr.checks === 'failing');
+  const where = typeof into === 'object' ? ` into ${into.other}, which is not the branch it is for` : '';
+  const check =
+    task.work.kind === 'make' && task.work.spec !== undefined && !asksMergedGreen(task.work.spec.markdown)
+      ? 'run the check its plan names'
+      : undefined;
+  const merged = notClosed(task).filter(pr => pr.state === 'merged');
+  return mergedLine(
+    task,
+    merged.map(pr => pr.number),
+    `${where}${red ? `${where === '' ? '' : ','} with red checks` : ''}`,
+    check,
+  );
+};
 
-/**
- * Merged and green, and still at work: its ferret is told why and how it ends. ONCE for each version of the plan, whatever merges after it and
- * after any restart: what was said stands in the task's own history, in the same write. A merge of before this start is no news: nothing is written or told,
- * else every old task would speak in the first minute after an update.
- */
-const stillAtWork = async (
-  task: Task,
-  applied: PrUpdateOutcome,
-  context: Pick<TaskContext, 'now' | 'actor'>,
-  other: string | undefined,
-  tells?: (held: Task) => Promise<boolean>,
-): Promise<PrUpdateOutcome> => {
-  const declined = { ...applied, declinedBuild: true as const };
-  const { spec } = task.work;
-  // With no plan there is no check to name; a small job ends with its ferret's done.
-  if (other === undefined && spec === undefined) return declined;
-  const why =
-    other === undefined
-      ? 'Its plan names a check of its own'
-      : `It went into ${other}, and that is not the branch this task is for`;
-  const text = `Merged with green checks. ${why}, so it stays in Doing${spec === undefined ? '' : ` (plan ${String(spec.version)})`}.`;
-  if (task.history.some(event => event.type === 'note' && event.text === text)) return declined;
-  if ((await tells?.(task)) !== true) return declined;
-  const next =
-    other === undefined
-      ? `Run that check, then finish it with ${finishCommand(task)}.`
-      : `When it is in the right branch and checked, finish it with ${finishCommand(task)}.`;
-  return {
-    ...applied,
-    task: withEvent(task, { type: 'note', text }, context),
-    nudges: [...applied.nudges, { reason: 'merged-at-work', message: `${formatTaskRef(task)}: ${text} ${next}` }],
-  };
+/** A pull request that covers the plan that stands is merged in `after` and was not in `before`. */
+const hasNewMerge = (before: Task, after: Task): boolean =>
+  livePrs(after).some(
+    pr => pr.state === 'merged' && livePrs(before).find(each => each.url === pr.url)?.state !== 'merged',
+  );
+
+/** Whether the one pull request a lead's word waits for (`fy task on-merge --pr`) is merged in `after`. */
+const hasNamedMerge = (after: Task): boolean => {
+  const named = after.links.onMerge?.pr;
+  return named !== undefined && livePrs(after).some(pr => samePr(pr.url, named) && pr.state === 'merged');
 };
 
 /**
- * The watcher's outcome with the stage move a green merge makes. `task` is the task as the write read it, `applied` what the
- * watcher already decided for it (its task is `null` when the poll changed nothing), `waiting` asks what the task waits on.
- * Total: anything that is not a make task at `work` whose spec asks for it comes back unchanged (a make task at `work` merged
- * and green whose spec does not ask comes back with `declinedBuild`, so the watcher knows not to ask again until the task changes).
+ * Whether a hand moved the task on after its last merge, before this look saw it: to built or further, which says that somebody knows of the merge. Any other move (it
+ * was parked, or put back to work) says nothing of it, so the merge is told. Both clocks have to say so: GitHub's, and ours by
+ * the last answer that saw it open. A word said before that names another stage is still answered.
  */
-export const githubMoved = async (
+const isMovedSince = (before: Task, after: Task): boolean => {
+  const { onMerge } = after.links;
+  if (isDoneKept(after) || (onMerge !== undefined && onMerge.to !== after.work.stage)) return false;
+  const merged = notClosed(after).filter(pr => pr.state === 'merged');
+  const last = Math.max(...merged.map(pr => Date.parse(pr.mergedAt ?? '')));
+  const open = livePrs(before).flatMap(pr =>
+    pr.state === 'merged' || pr.polledAt === null ? [] : [Date.parse(pr.polledAt)],
+  );
+  return after.history.some(
+    event =>
+      event.type === 'staged' &&
+      event.actor.kind !== 'daemon' &&
+      ['built', 'proven', 'done'].includes(event.to) &&
+      Date.parse(event.at) >= last &&
+      open.every(at => Date.parse(event.at) >= at),
+  );
+};
+
+/** The last pull request of an open task merged, or the one its lead named: a line in its story. What its lead hears is read from there (`contract/work/merge-story.ts`). */
+const withMerge = (
   task: Task,
   applied: PrUpdateOutcome,
   context: Pick<TaskContext, 'now' | 'actor'>,
-  waiting: (held: Task) => Promise<readonly Waiting[]>,
-  /** One of the four that nobody else has looked at (`unseen.ts`): a pull request closed unmerged does not finish it; a merge is a look. */
-  unseen?: (held: Task) => Promise<boolean>,
-  /** Whether its ferret is told that it stays: only of a merge that is new, and not where rounds end the task. Absent: it is told nothing. */
-  tells?: (held: Task) => Promise<boolean>,
-): Promise<PrUpdateOutcome> => {
-  const current = applied.task ?? task;
-  // A quick task whose helper already signalled done (while a PR was open) and that has no open PR left finishes in this write,
-  // whether its last PR merged or was closed unmerged.
-  // The same dependency rule as a stage move applies: with a dependency still open nothing is built or finished here (the done stays
-  // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
-  if (quickDoneOwed(current)) {
-    const owed = backAtWork(current);
-    if (!mergedAll(owed) && (await unseen?.(owed)) === true) return applied;
-    let finished = owed;
-    for (const step of quickFinish(owed, context.now, true, await waiting(owed)) ?? [])
-      finished = withEvent(
-        { ...finished, work: step.work, laneId: step.lane },
-        { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-        context,
-      );
-    return finished === owed ? applied : { ...applied, task: finished };
-  }
-  if (!mayBeBuiltByMerge(current)) return applied;
-  // A quick task has no spec: a green merge is its whole build check.
-  const quick = isQuick(current);
-  const plan = current.work.spec?.markdown;
-  const into = intoItsBranch(current);
-  // A plan with no word of a check never said that a merge builds it: there the branch has to be known.
-  const enough = quick || asksMergedGreen(plan) || (into === 'yes' && namesNoCheck(plan));
-  if (typeof into === 'object' || !enough)
-    return await stillAtWork(current, applied, context, typeof into === 'object' ? into.other : undefined, tells);
-  const reason = quick
-    ? 'every pull request is merged with green checks'
-    : 'every pull request is merged with green checks, and the spec asks for no more';
-  const owed = backAtWork(current);
-  const change = stagedWork(owed, { stage: 'built', reason }, context.now, await waiting(owed));
-  if (!change.ok) return applied;
-  const moved = { ...owed, work: change.value.work };
-  const lane = workLaneOfTask(moved) ?? 'doing';
-  const built = withEvent(
-    { ...moved, laneId: lane },
-    { type: 'staged', from: change.value.from, to: change.value.to, reason, lane },
-    context,
+): PrUpdateOutcome => {
+  const after = applied.task;
+  if (after === null || after.dropped !== null || ['superseded', 'done'].includes(after.work.stage)) return applied;
+  // The last open one may also have been closed beside one that was merged before: that is the end of them all too.
+  const isEnd = mergedAll(after) && (hasNewMerge(task, after) || !mergedAll(task));
+  if (!isEnd && !(hasNewMerge(task, after) && hasNamedMerge(after))) return applied;
+  const isSaid = isDoneKept(after) || after.links.onMerge !== undefined;
+  const merged = notClosed(after).filter(pr => pr.state === 'merged');
+  if (isEnd && isMovedSince(task, after))
+    return { ...applied, task: withEvent(after, { type: 'note', text: ownMergeNote(merged) }, context) };
+  const text = mergeNote(
+    merged,
+    isSaid ? 'its lead said before where it goes' : 'its lead says where the task stands now',
   );
-  return { ...applied, task: built };
+  return { ...applied, task: withEvent(after, { type: 'note', text }, context) };
 };
 
-/** Whether a pull request is merged in `after` that was not in `before`. */
-export const hasNewMerge = (before: Pick<Task, 'links'>, after: Pick<Task, 'links'>): boolean =>
-  prHistory(after).some(
-    pr => pr.state === 'merged' && prHistory(before).find(each => each.url === pr.url)?.state !== 'merged',
-  );
-
-/** Whether rounds end the task: not with Loops off, and not where no loop was decided. A file that cannot be read says nothing of it, so nothing is told. */
-const byRounds =
-  (ports: { readonly reviews?: Pick<ReviewMarks, 'standing'> }) =>
-  async (task: Task): Promise<boolean> => {
-    const standing = await ports.reviews?.standing(task.id, task.work.spec?.version);
-    return standing !== undefined && standing.kind !== 'off' && standing.kind !== 'no-loop';
-  };
+/** Its last pull request was closed without a merge: a done said before that ends a planned task no more. */
+const withoutStaleDone = (before: Task, applied: PrUpdateOutcome): PrUpdateOutcome => {
+  const after = applied.task;
+  if (after === null || after.work.doneSignalledAt === undefined) return applied;
+  // A done said for the merge (`fy task on-merge`) counts for a merge alone, also on a task with no plan.
+  if (after.work.spec === undefined && after.links.onMerge?.to !== 'done') return applied;
+  const prs = livePrs(after);
+  const isClosedNow = prs.some(pr => livePrs(before).find(each => each.url === pr.url)?.state !== pr.state);
+  if (!isClosedNow || prs.some(pr => pr.state !== 'closed')) return applied;
+  const { doneSignalledAt: _over, ...work } = after.work;
+  return { ...applied, task: { ...after, work } };
+};
 
 /**
- * What the watcher's poll does to a task: the PR cache and its lane moves (`applyPrUpdate`), then the stage move a green merge
- * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it. `cacheOnly` is a write whose
- * clash queue is not settled yet (the watcher's batch): it only caches, never moves a stage or runs a build check, because that
- * check reads the STORED waits; the watcher asks for the build once the queue is settled, on the live row.
+ * What the watcher's poll does to a task: the PR cache and what a merge says (`applyPrUpdate`, {@link withMerge}), then a done that was kept until its last pull
+ * request was over ({@link isDoneDue}). `cacheOnly` is a write whose clash queue is not settled yet (the watcher's batch): it ends no task, because that reads the
+ * STORED waits; the watcher asks for it once the queue is settled, on the live row.
  */
 export const githubUpdated = async (
   task: Task,
   update: PrUpdate,
   context: TaskContext,
-  ports: DependencyPorts & {
-    readonly unseen?: (task: Task) => Promise<boolean>;
-    readonly reviews?: Pick<ReviewMarks, 'standing'>;
-  },
+  ports: DependencyPorts & LeadDonePorts,
   cacheOnly = false,
 ): Promise<PrUpdateOutcome> => {
-  const applied = applyPrUpdate(task, update, context);
-  return cacheOnly
-    ? applied
-    : await githubMoved(
-        task,
-        applied,
-        context,
-        held => waitingOn(held, ports),
-        ports.unseen,
-        async held => {
-          const isNew = update.newMerge === true || hasNewMerge(task, applied.task ?? task);
-          return isNew && !(await byRounds(ports)(held));
-        },
-      );
+  const applied = withoutStaleDone(task, withMerge(task, applyPrUpdate(task, update, context), context));
+  const current = applied.task ?? task;
+  if (cacheOnly || !isDoneDue(current)) return applied;
+  const owed = backAtWork(current);
+  const ended = await leadDone(owed, context, await waitingOn(owed, ports), ports);
+  return ended === owed ? applied : { ...applied, task: ended };
 };

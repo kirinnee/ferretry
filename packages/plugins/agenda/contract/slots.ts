@@ -11,6 +11,8 @@
  * `PanelSlot`, its `subject` being the ferret; a contributing panel reads them from its props.
  */
 
+import type { ReplyItem } from '@ferretry/core-asks/contract/v2';
+
 /** Under an open ask: its ferret's conversation and composer. */
 export const AGENDA_CONVERSATION_SLOT = 'agenda.conversation' as const;
 
@@ -23,17 +25,13 @@ export interface AgendaConversationSlotProps {
   readonly ferret: string;
   /** The ask open above it (`A3`): what a message typed there is about. */
   readonly ask: string;
-  /** Its short title: the chip on the message box says the reply goes to it, and can be taken off. */
+  /** Its short title: what the words in the message box answer, for a screen reader. */
   readonly topic?: string;
   /**
-   * Told when a message typed there was accepted (what the owner wrote, the id it was queued under, what the
-   * transport made of it): the page marks the Inbox item replied. Absent: nobody is told.
+   * Told at the press, once a message typed there stands in the chat (whatever the connection does): the page says what it did to the item.
+   * Absent: nobody is told.
    */
-  readonly onReplied?: (sent: {
-    readonly words: string;
-    readonly sendId?: string | undefined;
-    readonly disposition?: string | undefined;
-  }) => void;
+  readonly onReplied?: () => void;
   /** The words of a reply the owner took back (Undo): they go into the ask's box once, then `onRestored` fires. */
   readonly restore?: string;
   readonly onRestored?: () => void;
@@ -50,6 +48,8 @@ export interface AgendaConversationSlotProps {
    * Absent: the item has no fields.
    */
   readonly fields?: 'empty' | 'before' | 'filled';
+  /** What the empty box says in grey in place of its own line: what its Send takes along ("Sends your 3 answers"), or what it asks for. */
+  readonly says?: string;
   /**
    * Told whether the message box can take words now (an unread or moved ferret takes none; a stopped one is started by them), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
@@ -57,8 +57,13 @@ export interface AgendaConversationSlotProps {
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change (a restored draft too): a quoted part makes them a question, not an answer. */
   readonly onDraft?: (words: string) => void;
-  /** A count the page bumps when a part of the ask is asked about: a chip that was taken off is back, so the question names the ask. */
-  readonly asked?: number;
+  /**
+   * The ask as it stands on the screen, with its question and all its choices: a message typed there that is no answer carries it to the ferret.
+   * `needsPress`: only a press can allow what it asks, and the message says so. Absent while it is not read.
+   */
+  readonly about?: { readonly item: ReplyItem; readonly needsPress?: boolean };
+  /** The most letters Send's answer holds: longer words go as a message about the item. Absent: they are Send's all the same. */
+  readonly most?: number;
   /**
    * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
    * the plugin's). Absent: the ask has no button to press. The line over the box of a ferret that has ended promises a start by it.
@@ -94,12 +99,21 @@ export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 
+/**
+ * A small section of notes under the facts at the head of an item's page (who it is from, how it stands): any plugin may say a short thing
+ * about the item there. Offered on an item a ferret asks for itself, never on one Ferretry asks (a permission, a merge, a Request): a note may
+ * hold a ferret's words. The `subject` is the item's ask id and the props are `{ stamp }`, which changes whenever the item did. Nothing is
+ * drawn where no plugin fills it.
+ */
+export const AGENDA_ITEM_NOTES_SLOT = 'agenda.item-notes' as const;
+
 /** Every slot Agenda's pages offer but the page of a topic inside an item (`ITEM_TOPIC_PAGE_SLOT`, `topic-slots.ts`), in one list a test can pair against the panels other plugins contribute. */
 export const AGENDA_SLOTS = [
   AGENDA_CONVERSATION_SLOT,
   AGENDA_BANNER_SLOT,
   AGENDA_DECISION_ACTION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
+  AGENDA_ITEM_NOTES_SLOT,
 ] as const;
 export type AgendaSlot = (typeof AGENDA_SLOTS)[number];
 

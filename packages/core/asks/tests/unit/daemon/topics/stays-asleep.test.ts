@@ -456,7 +456,9 @@ describe('the label of a pick goes to the ferret, the id stays the answer', () =
       pick(title, { options: [{ label: '500 dollars' }, { label: 'Not now' }], recommended: '500 dollars' }),
     );
     await answer(id, { type: 'choice', choice: 'option-1' });
-    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\n500 dollars (option-1)`]);
+    expect(await told(title)).toEqual([
+      `The owner answered ^${id} (${title}): chose\n500 dollars (option-1)\n\nWhat you asked: Pick one.\nThe choices: 500 dollars (picked) | Not now`,
+    ]);
     expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('option-1');
   });
 
@@ -464,7 +466,9 @@ describe('the label of a pick goes to the ferret, the id stays the answer', () =
     const title = 'Which colour for the gate?';
     const id = await raise(pick(title, { options: [{ label: 'Green' }, { label: 'Blue' }], recommended: 'Green' }));
     await answer(id, { type: 'choice', choice: 'blue' });
-    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\nBlue (blue)`]);
+    expect(await told(title)).toEqual([
+      `The owner answered ^${id} (${title}): chose\nBlue (blue)\n\nWhat you asked: Pick one.\nThe choices: Green | Blue (picked)`,
+    ]);
     expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('blue');
   });
 });
@@ -484,7 +488,7 @@ describe('the owner’s own words instead of a press', () => {
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%' LIMIT 5");
     expect(told.ok ? told.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : told).toEqual([
-      `The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.`,
+      `The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);

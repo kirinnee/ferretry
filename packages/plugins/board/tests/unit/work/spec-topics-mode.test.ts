@@ -27,3 +27,24 @@ describe('the word on a topic as a plan reads it, by the ferret that sends the p
     expect((await broken.fieldsOf(TOPIC, ['lead-1']))?.autonomy).toBe('ask');
   });
 });
+
+describe('where a topic leads through joins, as a plan reads it', () => {
+  const ending = (end: string | undefined) =>
+    new AsksSpecTopics({
+      topicFields: async () => ({ autonomy: 'own', pinned: [], title: 'A topic' }),
+      standingTopic: undefined,
+      ...(end === undefined ? {} : { topicEnd: async () => end }),
+    } as never);
+
+  test('a topic joined into another leads to the end of the chain, the ferret that owns it stays named', async () => {
+    expect(await ending('A4').endOf({ ferret: 'lead-1', id: 'A9' } as never)).toEqual({ ferret: 'lead-1', id: 'A4' });
+  });
+
+  test('a topic never joined, a build that knows no join, and a word that is no topic number lead to themselves', async () => {
+    const topic = { ferret: 'lead-1', id: 'A9' } as never;
+    expect(await ending('A9').endOf(topic)).toBe(topic);
+    expect(await ending(undefined).endOf(topic)).toBe(topic);
+    const odd = { ferret: 'lead-1', id: 'not-a-topic' } as never;
+    expect(await ending('A4').endOf(odd)).toBe(odd);
+  });
+});

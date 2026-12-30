@@ -5,6 +5,7 @@ import type {
   ConversationImport,
   FoundConversation,
   Harness,
+  HarnessQueueGate,
   HarnessTailRecord,
   HarnessTranscriptBytes,
   LaunchSpec,
@@ -32,7 +33,7 @@ import {
   type Result,
 } from '@ferretry/std';
 import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
-import { lastTurnOf, rolloutRows, type LastTurn } from '../lib/background-work.ts';
+import { lastTurnOf, rolloutRows } from '../lib/background-work.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
 import { ProofCache } from '../lib/transcript/proof-cache.ts';
@@ -728,15 +729,19 @@ export class CodexRollouts {
   };
 
   /**
-   * What Codex itself wrote last about a turn of this ferret's conversation, from the end of its proved rollout. `undefined`
-   * when no rollout is proved, it cannot be read, or its newest window names no turn (one that has run for long).
+   * What Codex's own queue does with a message now, by what it wrote last about a turn at the end of the ferret's proved
+   * rollout. `after-turn`: the turn runs. A window that names no turn while the file goes on before it is one that has run for
+   * long: a resting Codex wrote the turn's end last. `shut`: the turn was cut off. `undefined`: the turn ended, or no rollout is
+   * proved or readable, and then nobody waits on a guess.
    */
-  async lastTurn(ferret: FerretId): Promise<LastTurn | undefined> {
+  async queueGate(ferret: FerretId): Promise<HarnessQueueGate | undefined> {
     try {
       const found = await this.proved(ferret);
       if (found === undefined) return undefined;
       const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
-      return lastTurnOf(rolloutRows(decoder.decode(read.bytes)));
+      const last = lastTurnOf(rolloutRows(decoder.decode(read.bytes)));
+      if (last === 'aborted') return 'shut';
+      return last === 'started' || (last === undefined && read.size > read.bytes.length) ? 'after-turn' : undefined;
     } catch {
       return undefined;
     }

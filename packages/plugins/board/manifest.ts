@@ -69,12 +69,15 @@ import {
   cap,
   formerPath,
   GithubFileSchema,
+  PullsFileSchema,
   AnswersFileSchema,
   SweepFileSchema,
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
+  LeadNewsFileSchema,
+  PullNoticesFileSchema,
   TaskWorkStarted,
 } from './contract/index.ts';
 import { DEFAULT_ON } from './contract/default-on-file.ts';
@@ -101,6 +104,26 @@ const HELD_LINES = defineState({
   format: 1,
   schema: HeldLinesFileSchema,
 });
+/** What happened to a task that its lead has not heard yet: laid beside the next message it gets. */
+const LEAD_NEWS = defineState({
+  name: 'lead-news',
+  path: 'lead-news.json',
+  store: 'json',
+  onDamaged: { narrower: 'nothing waits for a lead; each line stands in the story of its task' },
+  maxBytes: 1024 * 1024,
+  format: 1,
+  schema: LeadNewsFileSchema,
+});
+/** What is true of pull requests and waits for a ferret to take it. */
+const PULL_NOTICES = defineState({
+  name: 'pull-notices',
+  path: 'pull-notices.json',
+  store: 'json',
+  onDamaged: { narrower: 'no notice is kept; the next look at GitHub finds again what is true' },
+  maxBytes: 4 * 1024 * 1024,
+  format: 1,
+  schema: PullNoticesFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -108,6 +131,19 @@ const ANSWERS = defineState({
   store: 'json',
   format: 1,
   schema: AnswersFileSchema,
+});
+/** What the look at the pull requests keeps between two looks: since when something is so, and who follows what. */
+const PULLS = defineState({
+  name: 'pulls',
+  path: 'pulls.json',
+  store: 'json',
+  onDamaged: {
+    narrower:
+      'what is true of a pull request is found again at the next look; nobody follows one until it says so again',
+  },
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: PullsFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 /** Each ferret's own recorded work mode (`state/board/modes.json`); a recorded value always wins over "on". */
@@ -129,6 +165,10 @@ const BOARD_CONFIG = defineConfig({
   loosens: (before, after) => workLoosenings(before?.work, after.work),
   names: {
     'github.watch': 'Tasks follow their pull requests on GitHub',
+    'notices.takeWithin': 'Minutes a ferret has to say that it took a notice about a pull request',
+    'notices.hangsAfter': 'Minutes until checks that still run on a pull request count as stuck',
+    'notices.noChecksAfter': 'Minutes until a pull request with no checks at all is told',
+    'notices.greenAfter': 'Minutes until a green pull request that waits for a merge is told to the owner',
     'work.capacity.machine.maxRunning': 'Most ferrets the board runs at the same time',
     'work.capacity.machine.usdPerDay': 'Most the board may spend in a day, in dollars (not set: no limit)',
     'work.capacity.defaultProject.maxRunning': 'Most ferrets at the same time in each project',
@@ -269,6 +309,25 @@ export default definePlugin({
         noStore: true,
         audit: read,
         guard: taskText,
+      }),
+      // What is true of pull requests and waits for the caller (`fy notice ls`).
+      route('GET /v1/board/notices', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // "I have it", or "I wait on purpose" (`fy notice take`, `fy notice wait`): it moves no task.
+      route('POST /v1/board/notices/take', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { skip: 'who took a notice, and when, stands in the notice' },
+        guard: taskText,
+        naturallyIdempotent: 'a take of what is taken only sets its end again',
       }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
@@ -424,6 +483,59 @@ export default definePlugin({
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
         naturallyIdempotent: KEYED,
+      }),
+      // Tasks about one thing become one, and one of them stands by itself again. Who may is decided for every task it names.
+      route('POST /v1/board/tasks/:taskId/merge', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/merge/undo', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // What its lead says is to happen once its pull requests are merged (`fy task on-merge`): the lead's own word, as a stage move is.
+      route('POST /v1/board/tasks/:taskId/on-merge', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Which pull requests a ferret follows: its own list, for itself alone.
+      route('GET /v1/board/follows', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+      }),
+      route('POST /v1/board/follows', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+        naturallyIdempotent: 'one row for each ferret and pull request: the same again changes nothing',
+      }),
+      route('POST /v1/board/follows/end', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+        naturallyIdempotent: 'one that is ended is not there to end again',
       }),
       // The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): his alone, so a ferret never reaches it.
       route('POST /v1/board/tasks/:taskId/hold', {
@@ -770,6 +882,26 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
+      verb('notice ls', {
+        summary: 'pull requests that wait for you or for a ferret below you, each with its number',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('notice take', {
+        summary:
+          'say that you have what these notices tell you; what is still true an hour later is open again (then 2, 4, 8, 24 hours)',
+        args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('notice wait', {
+        summary: 'say that you wait on purpose, for how long and why',
+        args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
+        options: [
+          { flag: '--until <time>', help: 'how long from now: 30m, 2h (at most 24h)' },
+          { flag: '--why <text>', help: 'what you wait for' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
       verb('board plan', {
         summary: 'what the scheduler would start, pause or leave waiting now; it changes nothing',
         args: [],
@@ -840,7 +972,7 @@ export default definePlugin({
             help: 'Keep the task title to 5 words or fewer; move scope and implementation detail into the description.',
           },
           { flag: '--summary <line>', help: 'one line for the task face' },
-          { flag: '--ask <text>', help: "the human's words, verbatim" },
+          { flag: '--ask <text>', help: "the human's words, verbatim (- reads it from standard input)" },
           { flag: '--ask-source <link>', help: 'where those words came from' },
           {
             flag: '--premise <point>',
@@ -905,6 +1037,7 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--yaml', help: 'print the editable document `task patch` takes back, with its revision' },
+          { flag: '--itself', help: 'a task that was joined into another one: this one, not the one it leads to' },
         ],
       }),
       verb('task triage', {
@@ -912,7 +1045,14 @@ export default definePlugin({
         args: [{ name: 'id', optional: true, help: 'the task id: &F21 (or F21); none with --new' }],
         options: [
           { flag: '--new', help: 'make the task from the owner’s newest message to you and triage it, in one step' },
-          { flag: '--ask <words>', help: 'with --new: the words of the wish, copied from a message of the owner’s' },
+          {
+            flag: '--ask <words>',
+            help: 'with --new: the words of the wish, copied from a message of the owner’s (- reads it from standard input)',
+          },
+          {
+            flag: '--another <why>',
+            help: 'with --new: why it is another thing than the open task it was told to look like',
+          },
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           {
@@ -978,7 +1118,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--text <answer>', help: 'what was found, in plain words (Markdown)' },
+          {
+            flag: '--text <answer>',
+            help: 'what was found, in plain words (Markdown) (- reads it from standard input)',
+          },
           {
             flag: '--next <task>',
             help: 'a next task: "<discovery | make | act | watch> | <title of 2 to 5 words> | <what it changes, one line>" (repeatable) (default: [])',
@@ -1011,7 +1154,7 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it moved; the history keeps this' },
+          { flag: '--reason <why>', help: 'why it moved; the history keeps this (- reads it from standard input)' },
           { flag: '--clear', help: 'while in discovery: it ended clear (every blocking assumption settled)' },
           {
             flag: '--settle <assumption>',
@@ -1045,7 +1188,11 @@ export default definePlugin({
         summary: 'read what the owner wrote on the pages of a design, or answer one comment',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'words', help: 'with --answer: what you did, or why not', optional: true },
+          {
+            name: 'words',
+            help: 'with --answer: what you did, or why not (- reads it from standard input)',
+            optional: true,
+          },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
@@ -1083,7 +1230,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--words <text>', help: 'the new words that contradict the approved spec' },
+          {
+            flag: '--words <text>',
+            help: 'the new words that contradict the approved spec (- reads it from standard input)',
+          },
           { flag: '-f, --file <path>', help: 'the new spec as Markdown (the old text is kept when left out)' },
         ],
       }),
@@ -1112,7 +1262,13 @@ export default definePlugin({
       }),
       verb('task skip', {
         summary: 'say this ferret needs no task, with a reason',
-        args: [{ name: 'why', help: 'why: chit-chat, or the owner said not to track it', variadic: true }],
+        args: [
+          {
+            name: 'why',
+            help: 'why: chit-chat, or the owner said not to track it (- reads it from standard input)',
+            variadic: true,
+          },
+        ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
@@ -1167,6 +1323,37 @@ export default definePlugin({
           { flag: '--override <why>', help: 'owner only: let it advance although the dependency is not done' },
         ],
       }),
+      verb('task on-merge', {
+        summary: 'say before where a task goes once its pull requests are merged (its lead alone)',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'to', help: 'the stage it goes to: built, proven, done …', optional: true },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--from <stage>', help: 'only when it stands there then (default: where it stands now)' },
+          { flag: '--pr <url>', help: 'when this one is merged, whatever the others do (default: the last open one)' },
+          { flag: '--off', help: 'take it back' },
+        ],
+      }),
+      verb('notice follow', {
+        summary: 'hear of a PR, also of one on no task; with no address: what you follow',
+        args: [{ name: 'pr-url', help: 'the PR, https://github.com/<owner>/<repo>/pull/<n>', optional: true }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--on <events>', help: 'merged,closed,checks,review,comment (default: the first three)' },
+        ],
+      }),
+      verb('notice unfollow', {
+        summary: 'follow a PR no more',
+        args: [{ name: 'pr-url', help: 'the PR, https://github.com/<owner>/<repo>/pull/<n>' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
       verb('task undepend', {
         summary: 'remove a dependency',
         args: [
@@ -1185,7 +1372,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it is dropped; the history keeps this' },
+          {
+            flag: '--reason <why>',
+            help: 'why it is dropped; the history keeps this (- reads it from standard input)',
+          },
         ],
       }),
       verb('task bring-back', {
@@ -1194,14 +1384,14 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it is back; the history keeps this' },
+          { flag: '--reason <why>', help: 'why it is back; the history keeps this (- reads it from standard input)' },
         ],
       }),
       verb('task clarify', {
         summary: 'add a clarification to a task',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'text', help: 'the clarification, verbatim', variadic: true },
+          { name: 'text', help: 'the clarification, verbatim (- reads it from standard input)', variadic: true },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
@@ -1254,7 +1444,7 @@ export default definePlugin({
         summary: 'add a note to a task’s transcript',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'text', help: 'what to record', variadic: true },
+          { name: 'text', help: 'what to record (- reads it from standard input)', variadic: true },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
@@ -1295,6 +1485,17 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--remove', help: 'release the claim instead of taking it' },
           { flag: '--reason <why>', help: 'optional context' },
+        ],
+      }),
+      verb('task merge', {
+        summary: 'join tasks about one thing into one, or take a join back',
+        args: [{ name: 'from', optional: true, variadic: true, help: 'the tasks that go: &F8 &F9 (or F8 F9)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--into <id>', help: 'the task that goes on: &F2 (or F2)' },
+          { flag: '--why <reason>', help: 'why they are one; everybody who opens the old number reads it' },
+          { flag: '--undo <id>', help: 'take a join back, for 30 days: this task stands by itself again' },
         ],
       }),
       verb('task merge-gate', {
@@ -1412,10 +1613,13 @@ export default definePlugin({
       DEFAULT_ON,
       SWEEP,
       HELD_LINES,
+      LEAD_NEWS,
+      PULL_NOTICES,
       ANSWERS,
       REVIEWS,
       LOOPS,
       GITHUB,
+      PULLS,
       PLANNING_SKILL,
       MODES,
       DesignsDbFile,

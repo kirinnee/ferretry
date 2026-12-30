@@ -12,6 +12,7 @@ import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
+import { messageText } from '../composer/seam.ts';
 import { markTakenBack } from './taken-back.ts';
 import {
   type OutboxEntry,
@@ -334,6 +335,8 @@ type QueueCancel = (record: { readonly sendId: string }) => Promise<boolean>;
 export interface QueueActions {
   readonly edit: QueueEdit;
   readonly cancel: QueueCancel;
+  /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
+  readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.
@@ -370,7 +373,7 @@ export const queueActions = (
   client: QueueClient | null,
   ferretId: string,
   refresh: () => void,
-  outbox?: Pick<SendOutbox, 'edit' | 'cancel'>,
+  outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
   const run = async (
@@ -395,6 +398,15 @@ export const queueActions = (
   };
   return {
     ...(watch === undefined ? {} : { watch }),
+    ...(outbox?.sendAgain === undefined
+      ? {}
+      : {
+          sendAgain: async record => {
+            const went = (await outbox.sendAgain?.(record.sendId)) === true;
+            refresh();
+            return went;
+          },
+        }),
     edit: async (record, text) => {
       if ((await outbox?.edit(record.sendId, text)) === 'edited') {
         refresh();
@@ -436,6 +448,8 @@ export interface OutboxView {
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
+  /** An answer on an agenda item, not a message of the box: it is changed and taken back on the item, never here. */
+  readonly reply?: true;
 }
 
 /**
@@ -486,7 +500,8 @@ export const joinOutbox = (
       return {
         sendId: entry.id,
         acceptedAt: entry.createdAt,
-        message: entry.message,
+        // As the ferret will get it, so its card is whole at the press; Edit takes the person's own words out of it.
+        message: messageText(entry.message, entry.references ?? [], entry.about),
         attachmentIds: [...entry.attachmentIds],
         fate: delivered ? 'delivered' : 'accepted',
         // The machine's own word that it has it, so the row is held as "landing" until the transcript carries it.
