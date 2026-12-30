@@ -376,6 +376,8 @@ export const SignInRuleBodySchema = z
     uses: z.number().int().min(1).max(SIGN_IN_RULE_MAX_USES).optional(),
     /** W1-19: the owner's explicit choice, signed with the rule, that it types the seed's codes. Without it the code never fills. */
     codes: z.literal(true).optional(),
+    /** The owner approved automatic fills for stamped ferrets of this project, with this body’s passkey. */
+    projectFill: z.literal(true).optional(),
     approvedBy: z.strictObject({ deviceId: PairedDeviceIdSchema }),
   })
   .superRefine((body, context) => {
@@ -510,6 +512,11 @@ export const SignInRulesDocumentSchema = z
       .array(z.strictObject({ id: SignInRuleIdSchema, revision: SignInRuleRevisionSchema }))
       .max(SIGN_IN_RULE_MAX)
       .optional(),
+    /** A refusal only narrows: one durable No for this exact project rule revision. Never a list of approvals. */
+    projectFillDeclined: z
+      .array(z.strictObject({ id: SignInRuleIdSchema, revision: SignInRuleRevisionSchema }))
+      .max(SIGN_IN_RULE_MAX)
+      .optional(),
   })
   .superRefine((document, context) => {
     if (!unique(document.rules.map(rule => rule.body.id)))
@@ -626,6 +633,22 @@ export const SignInRuleViewSchema = z
     createdAt: InstantSchema,
     expiresAt: InstantSchema,
     uses: z.number().int().min(0).max(SIGN_IN_RULE_MAX_USES).optional(),
+    /** Only an old project rule: the owner’s Accounts row and its Request use the same resolved project name. */
+    projectFill: z
+      .strictObject({
+        project: oneLine(RULE_SUMMARY_LINE_MAX_CHARS),
+        declined: z.boolean(),
+        request: z
+          .strictObject({
+            ask: oneLine(32),
+            version: z.number().int().positive(),
+            etag: oneLine(100),
+            raisedAt: InstantSchema,
+            expiresAt: InstantSchema,
+          })
+          .optional(),
+      })
+      .optional(),
     remaining: z.number().int().min(0).max(SIGN_IN_RULE_MAX_USES).optional(),
     status: SignInRuleStatusSchema,
     /**
@@ -704,6 +727,8 @@ export const SignInRuleDraftSchema = z
     lifetimeSeconds: z.number().int().min(SIGN_IN_RULE_MIN_SECONDS).max(SIGN_IN_RULE_MAX_SECONDS).optional(),
     uses: z.number().int().min(1).max(SIGN_IN_RULE_MAX_USES).optional(),
     replaces: SignInRuleIdSchema.optional(),
+    /** Re-approve exactly the existing project rule, preserving its end date and all its limits. */
+    projectFill: z.literal(true).optional(),
   })
   .superRefine((draft, context) => {
     const totp = draft.totp === true;
@@ -808,6 +833,7 @@ export interface SignInRuleWordsFacts {
   readonly username?: string | undefined;
   readonly place: Place;
   readonly scope: SignInRuleScope;
+  readonly projectName?: string | undefined;
   readonly expiresAt: string;
   readonly uses?: number | undefined;
   /**
@@ -837,12 +863,15 @@ export function signInRuleWords(facts: SignInRuleWordsFacts): {
   readonly rows: SignInRuleRow[];
 } {
   const { place, scope } = facts;
-  const who = signInRuleScopeWords(scope);
+  const who =
+    scope.kind === 'project' && facts.projectName !== undefined
+      ? `Every ferret of ${facts.projectName}`
+      : signInRuleScopeWords(scope);
   const forWhom =
     scope.kind === 'any'
       ? 'any ferret'
       : scope.kind === 'project'
-        ? `ferrets in board project ${scope.project}`
+        ? `every ferret of ${facts.projectName ?? scope.project}`
         : "one session's ferrets";
   const hosts = place.kind === 'site' ? (place.domains.length > 0 ? place.domains : place.match) : [];
   const [firstHost = ''] = hosts;

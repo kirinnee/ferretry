@@ -1863,6 +1863,16 @@ or nothing is typed:
 
 ### Standing rule fills: a sign-in the owner approved for any ferret
 
+An older rule for one project asks once before it can fill for newly started ferrets of that project. The Request names
+the site and project; until you answer and confirm Allow with your passkey, the ordinary sign-in card still asks each
+time. Allow signs the same rule again, with the same fields, pins, limits and end date. If less than an hour remains,
+renew it in Accounts instead; renewal gives it a new end date. No is kept for that revision: Accounts says “Asks each
+time for new ferrets of <project>” and offers “Allow it” to open the same passkey step later. An unanswered Request lasts
+15 minutes and can be asked again only a day after it expires. One Request is shared across devices and ferrets; the
+first answer wins. New project approvals explicitly say “for every ferret of <project>” and sign `projectFill: true` in
+the rule body. No unsigned list can allow a fill. Session rules, any-ferret rules and saved project secrets keep their
+existing behavior. If you go back to an older version, saved sign-in rules ask again until you update.
+
 > **Needs `sign-in-rules.1`, which this build reports** now that the app draws the rule sheet and its inputs (R3c-6). A
 > daemon that did not report it would leave every sign-in a rule would cover as a normal input (invariant 32). How a rule
 > is made, pinned, suspended and revoked is [secrets › Standing sign-in rules](secrets.md#standing-sign-in-rules).

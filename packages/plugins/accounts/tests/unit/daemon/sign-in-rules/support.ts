@@ -212,7 +212,7 @@ export async function world(options: WorldOptions = {}) {
   const state = { listing: options.listing ?? (listing() as RuleListing), listingBroken: false };
   let ids = 0;
   const service = new SignInRuleService({
-    ...{ asks: options.asks, projectName: options.projectName },
+    ...{ asks: options.asks, projectName: options.projectName ?? (async () => 'Maple') },
     store,
     accounts: {
       listing: async () => {

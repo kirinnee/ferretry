@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { ProjectFillRequests } from './project-fill.ts';
 import {
   type AccountId,
   type AccountRef,
@@ -110,6 +112,8 @@ interface SignInRulePasskeysPort {
 }
 
 export interface SignInRulePorts {
+  readonly asks?: Pick<AsksApiV2, 'raiseRequest' | 'find' | 'show' | 'close' | 'readAgenda'> | undefined;
+  readonly projectName?: ((project: string) => Promise<string | undefined>) | undefined;
   readonly store: SignInRuleStore;
   readonly accounts: SignInRuleAccountsPort;
   readonly proofs: SignInRuleProofPort;
@@ -165,6 +169,8 @@ export class SignInRuleProofMissing extends Error {
 type Owner = Extract<PasteRuleCaller, { kind: 'owner' }>;
 
 interface Stage {
+  readonly projectName?: string | undefined;
+  readonly projectFill?: true;
   readonly id: SignInRuleStageId;
   /** Who staged it: `host` (the machine, `fy rules add`) or `device:<id>`. */
   readonly owner: string;
@@ -221,7 +227,8 @@ function requireOwner(caller: PasteRuleCaller): Owner {
 
 /** The account switch's own rule: signed for the switch's lifetime, which the 90-day cap on a hand-made rule can never equal. */
 const isSwitchRule = (record: SignInRuleRecord): boolean =>
-  Date.parse(record.body.expiresAt) - Date.parse(record.body.createdAt) === SIGN_IN_SWITCH_LIFETIME_SECONDS * 1_000;
+  Date.parse(record.body.expiresAt) - Date.parse(record.body.createdAt) === SIGN_IN_SWITCH_LIFETIME_SECONDS * 1_000 ||
+  (record.body.scope.kind === 'project' && record.body.projectFill === true);
 
 /** A page rule that is not the account switch's own: no 5.0 path makes one, so one on disk is a leftover to retire (W1-12b). */
 const isHandMadePageRule = (record: SignInRuleRecord): boolean =>
@@ -247,6 +254,8 @@ export class SignInRuleService {
   #records: readonly SignInRuleRecord[] = [];
   /** Rules (id and revision) whose owner turned the codes off: durable, so the off decision never rests on the unsigned overlay alone. */
   #codesOff: NonNullable<SignInRulesDocument['codesOff']> = [];
+  #projectFillDeclined: NonNullable<SignInRulesDocument['projectFillDeclined']> = [];
+  readonly #projectRequests: ProjectFillRequests | undefined;
   #health: 'loading' | 'ok' | 'damaged' = 'loading';
   readonly #stages = new Map<SignInRuleStageId, Stage>();
   /** Records whose proof checked out against the registry as it stood at the last look, by `id:revision`. */
@@ -281,9 +290,54 @@ export class SignInRuleService {
     this.#newRuleId = ports.ids?.ruleId?.bind(ports.ids) ?? randomRuleId;
     this.#newStageId = ports.ids?.stageId?.bind(ports.ids) ?? randomStageId;
     this.#newNonce = ports.ids?.nonce?.bind(ports.ids) ?? randomNonce;
+    this.#projectRequests =
+      ports.asks === undefined
+        ? undefined
+        : new ProjectFillRequests({
+            asks: ports.asks,
+            now: () => ports.clock.now(),
+            name: async project => await ports.projectName?.(project),
+            current: (id, revision) =>
+              this.#records.find(each => each.body.id === id && each.body.revision === revision),
+            decline: async (id, revision) => await this.#declineProjectFill(id, revision),
+          });
   }
 
   // ── Life ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Called only after every other fill check passed: old project rules ask, and never fill on an unsigned answer. */
+  projectFillAllowed(id: SignInRuleId, revision: number, ferret: string): boolean {
+    const record = this.#records.find(each => each.body.id === id && each.body.revision === revision);
+    if (record === undefined) return false;
+    if (record.body.scope.kind !== 'project' || record.body.projectFill === true) return true;
+    if (!this.#projectDeclined(record)) this.#projectRequests?.ask(record, ferret);
+    return false;
+  }
+
+  async applyProjectFill(answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> {
+    return (await this.#projectRequests?.apply(answer)) ?? 'applied';
+  }
+
+  #projectDeclined(record: SignInRuleRecord): boolean {
+    return this.#projectFillDeclined.some(each => each.id === record.body.id && each.revision === record.body.revision);
+  }
+
+  async #declineProjectFill(id: SignInRuleId, revision: number): Promise<void> {
+    await this.#serial(async () => {
+      const record = this.#records.find(each => each.body.id === id && each.body.revision === revision);
+      if (record === undefined || record.body.scope.kind !== 'project' || record.body.projectFill === true)
+        throw new SignInRuleError(409, 'not_this_rule', 'This rule changed. Read its current row in Accounts.');
+      if (this.#projectDeclined(record)) return;
+      const before = this.#projectFillDeclined;
+      this.#projectFillDeclined = [...before, { id, revision }];
+      try {
+        await this.#write(this.#records);
+      } catch (error) {
+        this.#projectFillDeclined = before;
+        throw error;
+      }
+    });
+  }
 
   /**
    * Reads the file, then checks every record: a body created in the future or a proof that does not verify suspends it
@@ -313,6 +367,7 @@ export class SignInRuleService {
       const handMade = all.filter(isHandMadePageRule);
       const kept = all.filter(each => !isHandMadePageRule(each));
       this.#codesOff = document?.codesOff ?? [];
+      this.#projectFillDeclined = document?.projectFillDeclined ?? [];
       // An off decision the rule's own file no longer shows was edited away: codes stay off and the rule is held until the
       // owner approves it again (a fresh revision), never quietly resumed.
       const edited = kept.filter(
@@ -453,6 +508,7 @@ export class SignInRuleService {
     requireOwner(caller);
     this.#ready();
     this.sweep();
+    await this.#projectRequests?.flush();
     const listing = await this.ports.accounts.listing().catch(() => undefined);
     const records = this.#records.filter(record => signIn === undefined || record.body.signIn === signIn);
     const rules: SignInRuleView[] = [];
@@ -503,7 +559,8 @@ export class SignInRuleService {
     if (!checked.success)
       throw new SignInRuleError(400, 'bad_request', checked.error.issues[0]?.message ?? 'the rule is not usable');
     const ask = checked.data;
-    const totp = ask.totp === true;
+    const existing = this.#records.find(record => record.body.signIn === ask.signIn);
+    const totp = ask.projectFill === true ? existing?.body.fields.includes('totp') === true : ask.totp === true;
     const listing = await this.#listing();
     const target = listing.signIns.find(each => each.id === ask.signIn);
     const surface = target === undefined ? 'page' : ruleSurfaceOf(target);
@@ -533,7 +590,22 @@ export class SignInRuleService {
         SIGN_IN_RULE_INELIGIBLE_WORDS[snap.because],
       );
     }
-    const existing = this.#records.find(record => record.body.signIn === ask.signIn);
+    const projectFill = ask.projectFill === true;
+    if (
+      projectFill &&
+      (existing === undefined || ask.replaces !== existing.body.id || existing.body.scope.kind !== 'project')
+    )
+      throw new SignInRuleError(409, 'not_this_rule', 'Choose the project rule to approve again.');
+    if (projectFill && existing?.suspended !== undefined)
+      throw new SignInRuleError(
+        409,
+        'not_this_rule',
+        'This rule is suspended. Resume it in Accounts after reviewing why.',
+      );
+    const scope = projectFill && existing !== undefined ? existing.body.scope : (ask.scope ?? { kind: 'any' as const });
+    const projectName = scope.kind === 'project' ? await this.ports.projectName?.(scope.project) : undefined;
+    if (scope.kind === 'project' && projectName === undefined)
+      throw new SignInRuleError(503, 'unavailable', 'The project name could not be read. Nothing was approved.');
     if (ask.replaces !== undefined && existing?.body.id !== ask.replaces)
       throw refusal(SIGN_IN_RULE_ERROR_CODES.notThisRule);
     if (ask.replaces === undefined && existing !== undefined) throw refusal(SIGN_IN_RULE_ERROR_CODES.ruleExists);
@@ -547,7 +619,7 @@ export class SignInRuleService {
       );
     const now = this.ports.clock.now();
     const fields: SignInField[] = [...ask.fields, ...(totp ? (['totp'] as const) : [])];
-    const unsigned: Omit<SignInRuleBody, 'approvedBy'> = {
+    let unsigned: Omit<SignInRuleBody, 'approvedBy'> = {
       v: 1,
       id: existing?.body.id ?? this.#newRuleId(),
       revision: existing === undefined ? 1 : existing.body.revision + 1,
@@ -557,13 +629,31 @@ export class SignInRuleService {
       // The owner's explicit choice to make the code here is signed with the rule: without it the code never fills.
       ...(totp ? { codes: true as const } : {}),
       pins: snap.pins,
-      scope: ask.scope ?? { kind: 'any' },
+      scope,
+      ...(scope.kind === 'project' ? { projectFill: true as const } : {}),
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(
         now + (ask.lifetimeSeconds ?? lifetimeSeconds ?? signInRuleLifetime(surface).defaultSeconds) * 1_000,
       ).toISOString(),
       ...(ask.uses === undefined ? {} : { uses: ask.uses }),
     };
+    if (projectFill && existing !== undefined) {
+      if (!samePins(existing.body.pins, snap.pins))
+        throw new SignInRuleError(409, 'not_this_rule', 'The sign-in changed. Review and renew the rule in Accounts.');
+      if (Date.parse(existing.body.expiresAt) - now < 3_600_000)
+        throw new SignInRuleError(
+          409,
+          'renew_required',
+          'Less than an hour remains. Renew this rule in Accounts; renewal gives it a new end date.',
+        );
+      const { approvedBy: _approvedBy, ...previous } = existing.body;
+      unsigned = {
+        ...previous,
+        revision: previous.revision + 1,
+        createdAt: new Date(now).toISOString(),
+        projectFill: true,
+      };
+    }
     const problem = [...signInRuleBodyProblems(unsigned), ...signInRuleClockProblems(unsigned, now)][0];
     if (problem !== undefined) throw new SignInRuleError(400, 'bad_request', problem);
     // ONE STAGE PER SIGN-IN: a newer stage replaces one still waiting (never one being committed).
@@ -571,6 +661,8 @@ export class SignInRuleService {
       if (held.unsigned.signIn === ask.signIn && held.state === 'waiting' && held.committing !== true)
         this.#finish(held, 'denied');
     const stage: Stage = {
+      ...(projectName === undefined ? {} : { projectName }),
+      ...(projectFill ? { projectFill: true as const } : {}),
       id: this.#freshStageId(),
       owner: ownerKey(owner),
       nonce: this.#newNonce(),
@@ -926,13 +1018,21 @@ export class SignInRuleService {
             'the account switch could not be changed; nothing was approved',
           );
         });
-      await this.#write([...this.#records.filter(each => each.body.id !== body.id), record.data]).catch(() => {
+      const made =
+        held.projectFill === true && existing !== undefined
+          ? {
+              ...record.data,
+              usage: existing.usage,
+              ...(existing.narrowed === undefined ? {} : { narrowed: existing.narrowed }),
+            }
+          : record.data;
+      await this.#write([...this.#records.filter(each => each.body.id !== body.id), made]).catch(() => {
         throw new SignInRuleError(503, 'unavailable', 'the standing rules could not be saved; nothing was approved');
       });
       this.#verified = new Set([...this.#verified, recordKey(record.data)]);
       const action = existing === undefined ? 'sign-in-rule-created' : againAction(existing, this.ports.clock.now());
       await this.#auditRule(record.data, action, { proof: 'passkey' }, auditActor(owner));
-      return { made: record.data, listing };
+      return { made, listing };
     });
     return await this.#view(made, listing);
   }
@@ -1358,12 +1458,20 @@ export class SignInRuleService {
     const codesOff = this.#codesOff.filter(each =>
       records.some(record => record.body.id === each.id && record.body.revision === each.revision),
     );
+    const projectFillDeclined = this.#projectFillDeclined.filter(each =>
+      records.some(
+        record =>
+          record.body.id === each.id && record.body.revision === each.revision && record.body.scope.kind === 'project',
+      ),
+    );
     await this.ports.store.write({
       v: 1,
       rules: [...records],
       ...(codesOff.length === 0 ? {} : { codesOff }),
+      ...(projectFillDeclined.length === 0 ? {} : { projectFillDeclined }),
     });
     this.#codesOff = codesOff;
+    this.#projectFillDeclined = projectFillDeclined;
     this.#records = records;
     this.#dirty = false;
     if (this.#health === 'damaged') this.#health = 'ok';
@@ -1491,6 +1599,7 @@ export class SignInRuleService {
         username: stage.username,
         place: stage.place,
         scope: body.scope,
+        projectName: stage.projectName,
         expiresAt: body.expiresAt,
         uses: body.uses,
         codeKey: stage.codeKey,
@@ -1525,6 +1634,12 @@ export class SignInRuleService {
     const device = await this.ports.devices?.label(record.body.approvedBy.deviceId).catch(() => undefined);
     const pinnedKeyLabel =
       account?.factors.find(each => each.id === record.body.pins.factor)?.label ?? 'Key no longer listed';
+    const project =
+      record.body.scope.kind === 'project' && record.body.projectFill !== true
+        ? await this.ports.projectName?.(record.body.scope.project).catch(() => undefined)
+        : undefined;
+    const request =
+      project === undefined ? undefined : await this.#projectRequests?.pending(record).catch(() => undefined);
     return {
       id: record.body.id,
       revision: record.body.revision,
@@ -1536,6 +1651,15 @@ export class SignInRuleService {
       totp,
       ...(totp ? { codeKey: pinnedKeyLabel } : {}),
       scope: record.body.scope,
+      ...(project === undefined
+        ? {}
+        : {
+            projectFill: {
+              project,
+              declined: this.#projectDeclined(record),
+              ...(request === undefined ? {} : { request }),
+            },
+          }),
       createdAt: record.body.createdAt,
       expiresAt: effective.expiresAt,
       ...(effective.uses === undefined ? {} : { uses: effective.uses, remaining: effective.remaining ?? 0 }),

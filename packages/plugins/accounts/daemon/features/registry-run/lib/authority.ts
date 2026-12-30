@@ -21,7 +21,8 @@ export interface RegistryLease {
 }
 export interface RegistryAuthorityDeps {
   readonly grants: Pick<JustInTimeGrants, 'need' | 'lease'>;
-  readonly rules: Pick<SignInRuleService, 'fillable' | 'verified' | 'fillCheck' | 'used'>;
+  readonly rules: Pick<SignInRuleService, 'fillable' | 'verified' | 'fillCheck' | 'used'> &
+    Partial<Pick<SignInRuleService, 'projectFillAllowed'>>;
   readonly switchOf: (account: SignInSummary['account']) => AccountSwitch | Promise<AccountSwitch>;
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly listing: () => Promise<Pick<AccountList, 'accounts' | 'signIns'>>;
@@ -73,7 +74,10 @@ export class RegistryAuthority {
         (effective.remaining ?? Number.POSITIVE_INFINITY) >
           (this.#pending.get(`${record.body.id}:${record.body.revision}`) ?? 0) &&
         effective.fields.includes('password') &&
-        this.deps.rules.verified(record.body.id, record.body.revision)
+        this.deps.rules.verified(record.body.id, record.body.revision) &&
+        (record.body.scope.kind !== 'project' ||
+          (this.deps.rules.projectFillAllowed?.(record.body.id, record.body.revision, ferret) ??
+            record.body.projectFill === true))
       );
     };
     const rule = setting === 'auto' ? this.deps.rules.fillable().find(covers) : undefined;

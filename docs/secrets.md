@@ -63,6 +63,10 @@ fy secret rm STRIPE_KEY --project <project-id>
   nothing (the machine only) when the helper's own stamp differs from the root's or the chain cannot be read. A later folder
   change rewrites nothing. A terminal does not yet launch with its ferret named, so a `${secret:NAME}` in a terminal's environment reaches
   the machine's secrets only (it fails closed; GAP).
+  Saved project secrets need no extra approval. Older project sign-in rules ask once before filling for newly started
+  ferrets; Allow needs a fresh passkey over the same rule and end date ([Standing rule fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret)).
+  If you go back to an older version, saved sign-in rules ask again until you update. The older reader leaves the file
+  untouched when reading fails; before its next owner write it keeps that file beside the replacement as damaged data.
   **Who is stamped, and with what** (`FerretsService.projectStamp`, one place, written in the same write as the record):
   - **Only the owner's own start asks the folder**: origin person, no parent, not a fork, not a ferret moved in from another machine.
     That includes the Board's Start on a task and the app's and the terminal's start; it asks Projects' ONE ownership rule

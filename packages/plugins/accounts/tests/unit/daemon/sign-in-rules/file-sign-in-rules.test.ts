@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { z } from 'zod';
 import type { SignInRulesDocument } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { FileSignInRuleStore } from '../../../../daemon/adapters/sign-in-rules/index.ts';
@@ -90,5 +91,49 @@ describe('the standing rules file', () => {
     // Assert
     should(file.asides.get('damaged-2026-11-01T12-00-00-000Z')).equal('{"v":1,"rules":[');
     should(JSON.parse(file.text ?? '')).eql({ v: 1, rules: [] });
+  });
+});
+
+// Reader compatibility: keep the old strict body's shape in this test; it intentionally does not know projectFill.
+describe('one future signed word and older readers', () => {
+  it('leaves a new document byte-for-byte unchanged on read, while the base strict schema rejects it', async () => {
+    const { SignInRuleBodySchema, SignInRuleRecordSchema, SignInRulesDocumentSchema } = await import(
+      '../../../../contract/routes/index.ts'
+    );
+    const w = await world({ projectName: async () => 'Maple' });
+    const { approvedSwitch, GITHUB } = await import('./support.ts');
+    await approvedSwitch(w, {
+      signIn: GITHUB,
+      fields: ['password'],
+      scope: { kind: 'project', project: '3f6f2a8e-0000-4000-8000-000000000001' },
+    });
+    const document = w.store.document!;
+    const file = new MemoryDocument(JSON.stringify(document));
+    const text = file.text;
+    await new FileSignInRuleStore(file).read();
+    should(file.text).equal(text);
+    const { projectFill: _newWord, ...oldBodyShape } = SignInRuleBodySchema.shape;
+    const { projectFillDeclined: _newNo, ...oldDocumentShape } = SignInRulesDocumentSchema.shape;
+    const oldBody = z.strictObject(oldBodyShape);
+    const oldRecord = z.strictObject({ ...SignInRuleRecordSchema.shape, body: oldBody });
+    const oldDocument = z.strictObject({ ...oldDocumentShape, rules: oldRecord.array() });
+    should(oldDocument.safeParse(document).success).be.false();
+    should(file.text).equal(text);
+    should(file.asides.size).equal(0);
+  });
+
+  it('shuts only the rule with an unknown word in its signed body and never strips it into a valid proof', async () => {
+    const w = await world();
+    const { SUDO } = await import('./support.ts');
+    await approved(w);
+    await approved(w, { signIn: SUDO, fields: ['password'] });
+    const [first, second] = w.store.document!.rules;
+    if (first === undefined || second === undefined) throw new Error('no fixture rules');
+    const file = new MemoryDocument(
+      JSON.stringify({ v: 1, rules: [{ ...first, body: { ...first.body, futureWord: true } }, second] }),
+    );
+    const text = file.text;
+    should((await new FileSignInRuleStore(file).read())?.rules).eql([second]);
+    should(file.text).equal(text);
   });
 });

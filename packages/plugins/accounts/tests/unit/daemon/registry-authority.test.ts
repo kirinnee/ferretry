@@ -42,6 +42,7 @@ const rule = (scope: SignInRuleRecord['body']['scope'] = { kind: 'project', proj
       fields: ['password'],
       pins: { account: signIn.account, placeKeys: ['registry.npmjs.org'] },
       scope,
+      ...(scope.kind === 'project' ? { projectFill: true } : {}),
       createdAt: new Date(NOW - 1000).toISOString(),
       expiresAt: new Date(NOW + 100_000).toISOString(),
     },

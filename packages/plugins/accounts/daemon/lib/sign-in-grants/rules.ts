@@ -32,6 +32,7 @@ import { UNFILED_PROJECT_ID } from '../local-ports.ts';
 
 /** The rule service, as the fills need it (`SignInRuleService`). */
 interface RuleGrantRules {
+  projectFillAllowed?(id: SignInRuleId, revision: number, ferret: string): boolean;
   fillable(): readonly SignInRuleRecord[];
   verified(id: SignInRuleId, revision: number): boolean;
   fillCheck(
@@ -197,7 +198,10 @@ export class RuleSignInGrants implements SignInGrantSource {
       inForce &&
       at.roles.every(role => effective.fields.includes(role)) &&
       scopeCovers(record.body.scope, at.sessionId, at.project) &&
-      !(page && scriptedSince(this.scriptedOrigins(), record.body.pins.placeKeys, Date.parse(record.body.createdAt)))
+      !(page && scriptedSince(this.scriptedOrigins(), record.body.pins.placeKeys, Date.parse(record.body.createdAt))) &&
+      (record.body.scope.kind !== 'project' ||
+        (this.ports.rules.projectFillAllowed?.(rule.id, rule.revision, at.sessionId) ??
+          record.body.projectFill === true))
     );
   }
 

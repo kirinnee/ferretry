@@ -56,6 +56,7 @@ import { DeviceCodeHost } from './device-code-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
+import { projectRuleKind } from './project-rule-kind.tsx';
 import { passwordChangeKind } from './password-change-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { sshGrantKind } from './ssh-grant-kind.tsx';
@@ -237,6 +238,12 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
     [ask, daemon],
   );
   const grants = useMemo(() => signInGrantKind(client, askGrant), [client, askGrant]);
+  const ruleProof = useMemo(
+    () => (ask === undefined ? undefined : bindPasskeys(ask, daemon).signInRule),
+    [ask, daemon],
+  );
+  const projectRules = useMemo(() => projectRuleKind(client, ruleProof), [client, ruleProof]);
+  useRegisterRequestKind(daemon, 'accounts.project-rule-fill', projectRules, 'POST /v1/sign-in-rules/stages');
   useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants, 'POST /v1/sign-in-grants/:ask/answer');
   // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
   const stops = useMemo(() => signInStopKind(client), [client]);

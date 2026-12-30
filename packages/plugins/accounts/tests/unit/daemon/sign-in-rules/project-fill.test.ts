@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/testing/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { type ApplyingAnswer, type AsksApiV2, RequestRaiseSchema } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountKey,
@@ -36,13 +36,13 @@ async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project:
       {
         kind: 'permission',
         title: request.title,
-        why: request.premise,
-        context: request.context,
+        why: 'Confirm this project sign-in rule with your passkey.',
+        context: `${request.premise}\n${request.context}`,
         raisedBy: 'daemon',
       },
       { ...meta, raiseKey: request.raiseKey },
     );
-    return { ...ref, joined: false, covered: false };
+    return { id: ref, etag: `${ref}.v1`, joined: false, covered: false };
   };
   const w = await world({ asks, projectName: async () => 'Maple' });
   const service = w.service as ProjectRules;

@@ -106,6 +106,7 @@ type AccountsContext = DaemonContext<typeof manifest>;
 const SWEEP_EVERY = seconds(15);
 
 export interface RulesHalf extends HalfB {
+  readonly applyProjectFill: SignInRuleService['applyProjectFill'];
   /** Whether anything of the owner's is open on a ferret (`AccountsApi.ownerHold`): the Warden's one yes or no. */
   readonly ownerHold: (ferret: string) => boolean;
   /** The recipe masking half a's routes and `account_hint` serve through (I133). */
@@ -200,6 +201,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     return key.success ? key.data : undefined;
   };
   const rules = new SignInRuleService({
+    asks: ctx.needs.asks,
+    projectName: async id =>
+      await ctx.uses.projects
+        .current()
+        ?.find(id as ProjectId)
+        .then(project => project?.name),
     store: new FileSignInRuleStore(kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules'))),
     accounts: { listing: async () => await accounts.keyedList() },
     proofs: security.proofs,
@@ -476,6 +483,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
+    applyProjectFill: async answer => await rules.applyProjectFill(answer),
     routes: {
       ...half.routes,
       ...routeHandlers([

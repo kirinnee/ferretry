@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
  */
 export const ACCOUNT_REQUEST_KINDS = [
   'accounts.sign-in',
+  'accounts.project-rule-fill',
   'accounts.sign-in-grant',
   'accounts.sign-in-stop',
   'accounts.password-change',
