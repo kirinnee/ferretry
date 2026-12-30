@@ -482,16 +482,32 @@ describe('who may join, and what', () => {
     const dismissed = async (id: string, by: string) =>
       await rig.service().close('asks', id as AskId, { reason: 'dismissed' }, meta(by));
     const into = await make(gotIt());
-    const [answered, spoken, pressed, quiet] = [
+    const [answered, spoken, filled, pressed, quiet] = [
       await make(choice()),
       await make(choice()),
+      await make({
+        type: 'form',
+        now: 'Two things are open.\n\nFill them in.',
+        fields: [{ id: 'posts', type: 'text', label: 'How many?' }],
+      }),
       await make(gotIt()),
       await make(choice()),
     ];
+    // A form they filled in with no words, and its ferret made a Got it of the item since.
+    await answer(filled, { type: 'form', values: { posts: 'Twelve' } });
+    await topics.replaceItem(
+      'asks',
+      filled as AskId,
+      {
+        etag: (await read(filled)).etag,
+        item: { ...gotIt(), topic: mine, title: 'The posts', tabs: 'not-needed', after: 'Then.' },
+      } as never,
+      meta('helper-1'),
+    );
     await answer(answered);
     await answer(spoken, { type: 'words', text: 'Not before the rain is over.' });
     await answer(pressed, { type: 'got-it' });
-    for (const id of [answered, spoken]) {
+    for (const id of [answered, spoken, filled]) {
       const before = await dump(id, into);
       expect(await refusal(join('lead-up', into, id, true))).toBe(
         `^${id} holds words of the owner to its ferret: only that ferret or the owner closes or joins it`,
@@ -499,8 +515,9 @@ describe('who may join, and what', () => {
       if (id === spoken) expect(await refusal(dismissed(id, 'lead-up'))).toContain('holds words of the owner');
       expect(await dump(id, into)).toBe(before);
     }
-    // A bare press on a Got it says nothing, and one the owner never touched is its lead's to put away.
+    // A bare press on a Got it says nothing, and one the owner only put off is its lead's to put away.
     expect(await join('lead-up', into, pressed)).toMatchObject({ joined: [pressed] });
+    await answer(quiet, { type: 'later' });
     await dismissed(quiet, 'lead-up');
     expect(await stateOf(quiet)).toBe('dismissed');
     expect(await join('helper-1', into, answered)).toMatchObject({ joined: [answered] });

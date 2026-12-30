@@ -125,11 +125,11 @@ export const planNearOwn = (ferret: string, limit: number): Plan => ({
   params: [ferret, limit],
 });
 
-/** One row when the owner wrote on this ask or answered it: what they said there was said to its ferret. A bare press on a Got it says nothing. */
+/** One row when the owner wrote on this ask or answered it: what they said there was said to its ferret. A bare press on a Got it says nothing; a form they filled in does, also after its ferret made a Got it of the item. */
 export const planOwnerSpoke = (id: number): Plan => ({
   sql: `SELECT 1 AS n WHERE EXISTS (SELECT 1 FROM ask_messages WHERE ask_id = ?1 AND (who = 'host' OR who LIKE 'device:%'))
           OR EXISTS (SELECT 1 FROM ask_acts WHERE ask_id = ?1 AND (by = 'host' OR by LIKE 'device:%')
-            AND NOT (effect = 'done' AND EXISTS (SELECT 1 FROM ask_objects WHERE ask_id = ?1 AND action = 'got-it')))`,
+            AND NOT (effect = 'done' AND json_extract(answer_json, '$.values') IS NULL AND EXISTS (SELECT 1 FROM ask_objects WHERE ask_id = ?1 AND action = 'got-it')))`,
   params: [id],
 });
 /** What a lead reads that would close or join such an item of a ferret below it. */
