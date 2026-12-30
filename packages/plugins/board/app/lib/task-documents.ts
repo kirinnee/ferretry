@@ -66,10 +66,12 @@ export const plansText = (task: Pick<TaskView, 'work'>, children: readonly Child
 const REACHED_ITS_END: ReadonlySet<CardStage> = new Set(['built', 'proven', 'done']);
 const STOPPED: ReadonlySet<CardStage> = new Set(['superseded', 'dropped', 'failed']);
 
+const STILL_RUNS = 'It is still running.';
+
 /** How a record that nobody closed reads: before answers were stored, a Discovery was ended by a move alone, and what was found stands with that move. */
 const unclosedWords = ({ kind, stage }: Pick<TaskView['work'], 'kind' | 'stage'>): string => {
   if (kind === 'find-out' && REACHED_ITS_END.has(stage)) return 'It is done. What was found stands in its History.';
-  return REACHED_ITS_END.has(stage) || STOPPED.has(stage) ? 'It ended without an answer.' : 'It is still running.';
+  return REACHED_ITS_END.has(stage) || STOPPED.has(stage) ? 'It ended without an answer.' : STILL_RUNS;
 };
 
 /**
@@ -99,7 +101,9 @@ export const discoveryText = (task: Pick<TaskView, 'work'>): string | null => {
     // The yes to its design was given on the first words: what came after them stands apart.
     ...(task.work.answer?.later ?? []).map(each => section('Added after the yes to its design', each.text)),
     // The answer is the end of it: a record that was never closed beside one does not say that it still runs.
-    ...(answer !== '' && outcome === null ? [] : [section('How it ended', ended)]),
+    ...(answer !== '' && outcome === null
+      ? []
+      : [section(ended === STILL_RUNS ? 'Where it stands' : 'How it ended', ended)]),
     ...(outcome?.outcome === 'inconclusive'
       ? [
           section('What was learned', outcome.learned),
