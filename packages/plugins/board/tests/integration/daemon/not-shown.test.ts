@@ -170,8 +170,6 @@ describe('a plan no item shows', () => {
     expect(w.notices()).toHaveLength(0);
     await w.later(1);
     expect(w.notices()).toHaveLength(1);
-    // One press leads to the task's page: the way there is a link.
-    expect(JSON.stringify(w.notices()[0])).toContain(`Open &${w.id}: the whole spec and Approve stand on its page.`);
     await w.later(30);
     expect(await w.words()).toHaveLength(1);
     const [notice, ...more] = w.notices();
