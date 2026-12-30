@@ -417,6 +417,16 @@ describe('the thread', () => {
     expect(test.threads[0]).toMatchObject({ terminated: true, why: 'idle' });
   });
 
+  test('the lock makes room for hearing when it is loaded, and loads again at its next use', async () => {
+    const test = rig({ model: true });
+    expect(await test.speaker.giveWay()).toBe(false);
+    await test.speaker.embed(SECOND);
+    expect(await test.speaker.giveWay()).toBe(true);
+    expect(test.threads[0]).toMatchObject({ terminated: true, why: 'pick' });
+    await test.speaker.embed(SECOND);
+    expect(test.threads).toHaveLength(2);
+  });
+
   test('a thread that will not release its handles is still ended', async () => {
     const test = rig({ model: true, script: { releaseFails: true } });
     await test.speaker.embed(SECOND);

@@ -12,6 +12,20 @@ const rig = () => {
 const SOON: number = AFTER_CALL_UNLOAD;
 const LATE: number = IDLE_UNLOAD;
 
+describe('room for hearing', () => {
+  test('everything that is only kept leaves, and it is said whether anything did', async () => {
+    const stay = new Stay();
+    expect(await stay.giveWay()).toBe(false);
+    // Hearing itself never makes room, and one that is in use says no.
+    stay.add({ rest: () => undefined }, { hears: true });
+    stay.add({ rest: () => undefined, giveWay: async () => false });
+    expect(await stay.giveWay()).toBe(false);
+    const gone: string[] = [];
+    for (const name of ['voice', 'lock']) stay.add({ rest: () => undefined, giveWay: async () => gone.push(name) > 0 });
+    expect([await stay.giveWay(), gone]).toEqual([true, ['voice', 'lock']]);
+  });
+});
+
 describe('how long an engine stays in memory', () => {
   test('ten minutes after a dictation or a test in Settings, one after a call', () => {
     expect([SOON, LATE]).toEqual([60_000, 600_000]);

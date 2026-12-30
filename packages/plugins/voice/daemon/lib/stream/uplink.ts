@@ -44,6 +44,12 @@ export class Uplink {
 
   /** One unit, `captured` its index on the phone's capture clock. */
   push(unit: UplinkUnit, captured: number): void {
+    // What waits undecoded has the same bound as what is decoded, over two minutes: the longest wait for a codec (hearing's answer, an old host
+    // that will not go) is under half a minute, so whoever gets here waits for one that never comes.
+    if (this.inbox.length * UNIT_SAMPLES >= this.deps.cap) {
+      this.deps.failed();
+      return;
+    }
     this.inbox.push({ unit, captured });
     void this.pump();
   }

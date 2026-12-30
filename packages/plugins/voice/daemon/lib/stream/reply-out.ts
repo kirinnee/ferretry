@@ -453,7 +453,10 @@ export class ReplyOut {
       return;
     }
     // The voice stays in memory for as long as this stream is open (V2): it is not unloaded after 10 idle minutes mid-conversation.
-    this.releaseHold = reply.hold?.();
+    // It may make room for hearing while this call opens: whose voice reads is then decided anew, before the first line.
+    this.releaseHold = reply.hold?.(() => {
+      if (this.replyState === 'ready' && !this.host.ended()) this.load(reply);
+    });
     this.load(reply);
   }
 

@@ -108,11 +108,15 @@ opened in it meanwhile, not even a sound codec. When a longer download keeps it 
 nothing fits beside it, the call says so: "Voice is still downloading. Try again when the download is done." Without a
 fence it is voice's own cap, and on Linux what the computer (or the container around the daemon) still has. A model that does not fit is
 not started, and the call ends with one sentence: "Voice needs 1.6 GB, 0.6 GB is free. Nothing was started." and what
-a person can do about it (only a few minutes' wait, when what voice itself still holds from before is all that is missing): stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
+a person can do about it (only a few minutes' wait, when what voice itself holds, from before or for another call, is all that is in the way): stop a ferret, change from Google's larger listening to the fast one (or to the small Google where a Google model was picked), or dictate on the device itself. An Install that was on its way when voice made room for the ferrets says that, and
 Install goes on from there. When only the reply voice does not fit, this device's own voice reads
 the whole call and one sentence says why; when it stops fitting in the middle, the call goes on as text. The
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
 there is no speaking (`reply_voice_no_room`, and `replyWhy: no_memory` on the stream: a call that begins so is read by this device from its first word). No ferret is ever stopped for voice.
+**Hearing comes before a voice that only rests.** Engines stay loaded for a while after their last use (a minute after a call, ten after
+"Hear it" or another test in Settings). When hearing does not fit but would without them, and no other call, dictation or test is open, the reply voice
+and the voice lock leave at once and hearing loads; the call then decides anew whose voice reads, before its first line. A voice that somebody
+uses, that is loading or that an Install has on trial never leaves for this.
 
 **What a loaded model does not hold yet is taken all the same.** A model that has only just loaded holds little and grows with the first sentence it
 works on, so the models that stand count with what they were let in for, or with what voice holds when that is more. (On 6 GiB speaking was let in
