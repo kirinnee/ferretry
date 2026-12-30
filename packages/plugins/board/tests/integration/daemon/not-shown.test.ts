@@ -1,0 +1,188 @@
+import { describe, expect, test } from 'bun:test';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
+import type { RaiseMeta } from '@ferretry/core-asks/contract/v2';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { requiredSections, triageDepth } from '../../../contract/index.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+import { as, boot, makeTask } from './harness.ts';
+
+/**
+ * The yes to a plan is seen only on an item of the ferret that leads the task (the owner, 29 Dec 2026: "they should all go through the agenda that ferrets
+ * create"), over the real Board half: what becomes of a plan no item shows, and of the plan of a task that was put aside.
+ */
+const SPEC = [
+  '# Spec',
+  ...requiredSections('make', triageDepth(triage())).flatMap(name => [
+    `## ${name}`,
+    name === 'Decisions' ? '- as it was [rule]' : 'said',
+    '',
+  ]),
+  '## Fits with the open work',
+  '- nothing fits: these tests are about something else',
+  '',
+].join('\n');
+const LEAD = 'f1';
+const MINUTE = 60_000;
+
+const world = async (owner = LEAD) => {
+  /** On which item each question stands; what each was raised with. */
+  const on = new Map<string, string>();
+  const metas = new Map<string, RaiseMeta>();
+  const store = new StubAsksV2Store();
+  const clock = fixedClock();
+  const talk = fakeConversation({ now: () => clock.now() });
+  const base = await boot({
+    ...{ store, clock, uses: { conversation: talk } },
+    through: view => {
+      const whole = withAgendas(view);
+      return new Proxy(whole, {
+        get: (target, name) => {
+          if (name === 'raiseAgenda')
+            return async (...args: Parameters<NonNullable<typeof whole.raiseAgenda>>) => {
+              const id = await target.raiseAgenda?.(...args);
+              metas.set(String(id), args[1]);
+              return id;
+            };
+          if (name === 'readAgenda')
+            return async (id: string) => ({
+              id,
+              ...(metas.get(id)?.onItemOnly === true ? { onItemOnly: true } : {}),
+              ...(on.has(id) ? { on: on.get(id) } : {}),
+            });
+          const value = Reflect.get(target, name) as unknown;
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    },
+  });
+  base.ferrets.add({ id: ferretId('f0') });
+  base.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0') });
+  await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
+  const { id } = await makeTask(base.host, { title: 'Water the garden' });
+  await base.store.write(id as never, async current => ({
+    task: {
+      ...(current as object),
+      owner,
+      work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: LEAD, id: 'A7' } },
+    } as never,
+    result: undefined,
+  }));
+  const sent = await base.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
+    body: { markdown: SPEC },
+    headers: as('owner'),
+  });
+  if (sent.status !== 200) throw new Error(sent.body);
+  const of = (prefix: string) => base.everyAsk().filter(ask => ask.raiseKey?.startsWith(`board.${prefix}:`) === true);
+  /** The Board's clock looks, `minutes` later. */
+  const later = async (minutes: number): Promise<void> => {
+    await clock.advance(minutes * MINUTE);
+    await base.jobs.get('board-sweep')?.run(new AbortController().signal);
+    await base.host.settle();
+  };
+  const words = async () =>
+    (await talk.sends(ferretId(LEAD))).sends.map(each => each.message).filter(each => each.includes('cannot see it'));
+  const stage = async (to: string, who = 'owner') => {
+    const moved = await base.host.request('POST', `/v1/board/tasks/${id}/stage`, {
+      body: { stage: to, reason: 'the rain does it' },
+      headers: as(who),
+    });
+    expect(moved.status === 200 ? 'ok' : moved.body).toBe('ok');
+  };
+  const [question] = of('spec');
+  if (question === undefined) throw new Error('nothing was asked');
+  return {
+    ...{ ...base, id, on, metas, question, later, words, stage },
+    plans: () => of('spec').map(ask => ask.state),
+    notices: () => of('not-shown'),
+  };
+};
+
+describe('a plan no item shows', () => {
+  test('is asked to be seen on an item of its ferret, or of a lead above it', async () => {
+    const w = await world();
+    expect(w.metas.get(w.question.id)).toMatchObject({ onItemOnly: true, alsoOn: ['f0'] });
+    await w.host.stop();
+  });
+
+  test('its ferret hears it once more after ten minutes, and after ten more the owner has ONE notice; Got it moves nothing', async () => {
+    const w = await world();
+    await w.later(9);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    await w.later(2);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    await w.later(1);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(10);
+    await w.later(30);
+    expect(await w.words()).toHaveLength(1);
+    const [notice, ...more] = w.notices();
+    expect(more).toEqual([]);
+    expect(notice).toMatchObject({ state: 'open', about: { kind: 'task', ref: w.id } });
+    expect(notice?.why).toContain('waits for your yes, and its ferret has not shown it to you');
+    expect(w.metas.get(notice?.id ?? '')?.onItemOnly).toBeUndefined();
+
+    await w.ownerAnswer(notice?.id ?? '', undefined);
+    await w.later(30);
+    expect(w.notices()).toHaveLength(1);
+    expect(w.plans()).toEqual(['open']);
+    expect((await w.store.get(w.id as never))?.work.spec?.approved).toBeUndefined();
+    await w.host.stop();
+  });
+
+  test('shown on an item: no word, no notice; and a notice that stands goes when it is shown after all', async () => {
+    const w = await world();
+    w.on.set(w.question.id, 'A90');
+    await w.later(70);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    w.on.delete(w.question.id);
+    w.ferrets.setState(ferretId(LEAD), 'stopped');
+    await w.later(1);
+    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(w.notices()[0]?.why).toContain('its ferret does not run');
+    w.on.set(w.question.id, 'A90');
+    await w.later(1);
+    expect(w.notices().map(each => each.state)).not.toContain('open');
+    await w.host.stop();
+  });
+
+  test('a ferret there is no record of: the notice comes at once', async () => {
+    const w = await world('f9');
+    await w.later(1);
+    expect(w.notices()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('a question from before this rule stands alone as it did', async () => {
+    const w = await world();
+    w.metas.delete(w.question.id);
+    await w.later(70);
+    expect([await w.words(), w.notices().length, w.plans()]).toEqual([[], 0, ['open']]);
+    await w.host.stop();
+  });
+
+  test('a task no ferret leads: its question needs no item', async () => {
+    const w = await world('owner');
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    await w.host.stop();
+  });
+});
+
+describe('the plan of a task that was put aside', () => {
+  test.each(['owner', `ferret:${LEAD}`])(
+    'its question goes, and %s, who puts it back at its plan, has it asked again, once',
+    async who => {
+      const w = await world();
+      await w.stage('parked', who);
+      await w.later(1);
+      expect(w.plans()).toEqual(['dismissed']);
+      expect((await w.store.get(w.id as never))?.work.stage).toBe('parked');
+      await w.stage('spec', who);
+      await w.later(1);
+      await w.later(1);
+      expect(w.plans()).toEqual(['dismissed', 'open']);
+      await w.host.stop();
+    },
+  );
+});

@@ -7,6 +7,7 @@ import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { DesignsDbFile } from '../contract/designs-db.ts';
 import { type DesignPage, formatTaskRef, MAX_HELD_LINE, type Task, type TaskId } from '../contract/index.ts';
+import type { LeadsAbove } from './adapters/asks.ts';
 import { AsksDesignAsks } from './adapters/design-asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './adapters/spec-asks.ts';
 import { SqliteDesignStore } from './adapters/store/design-store.ts';
@@ -49,6 +50,8 @@ export interface DesignWiringPorts {
   readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
+  /** The leads above a ferret: the question for a yes may be seen on their items too. */
+  readonly above?: LeadsAbove;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
   /** Starts a ferret on a task nobody leads, whose spec is next. */
@@ -191,7 +194,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
       topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
     },
-    asks: new AsksDesignAsks(wiring.asks),
+    asks: new AsksDesignAsks(wiring.asks, wiring.above),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,
