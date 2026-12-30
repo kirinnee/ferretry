@@ -1,4 +1,4 @@
-import { isJobAttachCommand, isJobRunCommand } from '@ferretry/std';
+import { isJobAttachCommand, startedJob } from '@ferretry/std';
 import type { KeptAttachment } from '../../../contract/job-keeping.ts';
 import { type CallsBelow, classifyAroundMoveRequest } from './command-classifier.ts';
 import { isCommandShell, type KnownProcess } from './harness-provenance.ts';
@@ -61,10 +61,10 @@ export function markJobAttachments(
   for (const group of groups.values()) {
     const held = group.filter(row => attached.has(row.pid));
     if (held.length === 0) continue;
-    const begins = (command: string): boolean => isJobRunCommand(command, binaryName);
+    const starts = (command: string): string | undefined => startedJob(command, binaryName);
     // Two kept jobs one after the other: while the first runs the second has not started, so its shell still has work.
-    const running = held.filter(row => begins(row.command ?? row.argv)).length;
-    const calls: CallsBelow = { isCall: isAttachCall, begins, running };
+    const running = held.map(row => starts(row.command ?? row.argv)).filter(name => name !== undefined);
+    const calls: CallsBelow = { isCall: isAttachCall, starts, running };
     const carriesOnlyTheAttachment = group.every(
       row => attached.has(row.pid) || (isCommandShell(row.argv) && shellRestIsSafe(row, calls)),
     );
