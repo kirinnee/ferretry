@@ -29,9 +29,16 @@ import { readAgenda } from './reads.ts';
 import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { objectOf } from './write-parts.ts';
 
-const BUILD = /^build (?:it|this)$/iu;
+const plain = (label: string): string =>
+  label
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+/** The labels the Board takes for "build it" too (`saysBuild`): the whole label, so "Build it later" is none. */
+const saysBuild = (label: string): boolean =>
+  /^(?:yes )?(?:please )?build (?:it|this|that)(?: please)?$/u.test(plain(label));
 /** Answers that say nothing the buttons of the plan do not say. Any other answer makes it another question. */
-const NOT_BUILD = /^(?:no|no,? thanks|not now|not yet|later|change it)$/iu;
+const saysNo = (label: string): boolean => /^(?:no|no thanks|not now|not yet|later|change it)$/u.test(plain(label));
 /** Beside the words of `saysHeavy` (money, something deleted, something public). */
 const SIGN_IN = /\b(?:sign|log)(?:s|ged|ging|ing)?[ -]?in\b|\b(?:logins?|passwords?|passkeys?)\b/iu;
 
@@ -54,7 +61,7 @@ function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress | unde
   // The owner wrote something: it is the ferret's turn, and only its own next word brings a button back.
   if (read.waiting !== 'owner' || read.hung?.some(act => act.state === 'resting') === true) return undefined;
   if (page?.type !== 'choice' || action.type !== 'choice') return undefined;
-  const build = action.options.find(option => BUILD.test(option.label));
+  const build = action.options.find(option => saysBuild(option.label));
   const waiting = (read.hung ?? []).filter(act => act.state !== 'ended');
   const [plan] = waiting.filter(act => act.kind === 'spec');
   if (build === undefined || plan === undefined) return undefined;
@@ -72,7 +79,7 @@ function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress | unde
     plans[0]?.task === plan.thing &&
     // Added by the machine at a read, and written back with the file: the ferret put no plan there.
     !plans[0].id.startsWith(actTabId(plan)) &&
-    options.every(option => BUILD.test(option.label) || NOT_BUILD.test(option.label));
+    options.every(option => saysBuild(option.label) || saysNo(option.label));
   const asked = [item.title, now, why, item.after, ...options.map(option => option.detail)];
   const room = own.length < MAX_ITEM_TABS && !own.some(tab => tab.id === TAB);
   if (!marked || !room || saysHeavy(asked) || asked.some(text => text !== undefined && SIGN_IN.test(text)))
