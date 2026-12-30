@@ -38,7 +38,7 @@ export type TurnFacts = Pick<
 >;
 
 /** The instant the ferret was last launched, epoch milliseconds, or nothing when its document does not say. */
-function launchedAtMsOf(facts: TurnFacts): number | undefined {
+function launchedAtMsOf(facts: Pick<TurnFacts, 'launchedAt' | 'startedAt'>): number | undefined {
   const times = [facts.launchedAt, facts.startedAt]
     .map(each => (each === undefined ? NaN : Date.parse(each)))
     .filter(each => Number.isFinite(each));
