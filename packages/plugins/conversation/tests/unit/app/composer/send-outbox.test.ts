@@ -10,6 +10,7 @@ import {
   SendOutbox,
   WAITING_REASON,
 } from '../../../../app/composer/send-outbox.ts';
+import { NO_ANSWER_REASON, SendNoAnswerError } from '../../../../app/composer/send-no-answer.ts';
 
 /** What the session client throws for a request that never left this browser (its `RelayRequestNotSentError`). */
 const notSent = (message: string): Error => Object.assign(new Error(message), { name: 'RelayRequestNotSentError' });
@@ -582,6 +583,23 @@ describe('SendOutbox', () => {
       kind: 'refused',
       reason: 'the machine refused it',
     });
+  });
+
+  test('a send the computer never answered waits as "no answer yet", keeps its place, and goes again under its id', async () => {
+    const host = machine();
+    const timers: (() => void)[] = [];
+    const outbox = outboxOver(new MemoryOutboxBackend(), host, { timers });
+    host.state.failWith = () => new SendNoAnswerError();
+    const first = await outbox.submit(input('first'));
+    await outbox.submit(input('second'));
+    expect(first.outcome).toEqual({ kind: 'waiting', reason: NO_ANSWER_REASON });
+    // Same place: nothing behind it went past it, and its words stay.
+    expect(outbox.snapshot().map(entry => entry.message)).toEqual(['first', 'second']);
+    expect(host.received).toEqual([]);
+    host.state.failWith = undefined;
+    await outbox.drain('d1', 's1');
+    expect(host.received.map(call => call.message)).toEqual(['first', 'second']);
+    expect(outbox.snapshot()).toEqual([]);
   });
 
   test('a TypeError that is not a fetch failing is a bug: shown as a refusal, never retried as offline', async () => {

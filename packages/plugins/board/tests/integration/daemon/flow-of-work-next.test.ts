@@ -21,6 +21,7 @@ import {
   types,
   world,
   type Stored,
+  type Told,
   type World,
 } from './flow-world.ts';
 
@@ -672,6 +673,43 @@ describe('10. what was at work before the update goes on', () => {
     okay(await w.answers(child, { answer: 'A green gate.' }));
     okay(await w.stage(id, 'discovery', 'ferret:f1', clear));
     okay(await w.stage(id, 'spec'));
+    await w.host.stop();
+  });
+});
+
+describe('what a lead reads after the owner’s yes to its plan, from the Board as the program builds it', () => {
+  test.each([
+    [
+      'a plan that names a check',
+      false,
+      'When it is built and checked, finish it with `fy task stage ID built --reason "<what you checked>"`.',
+    ],
+    [
+      'a plan that says merged green: a merge moves nothing by itself, so it reads how the task ends',
+      true,
+      'Open its pull request and see it merged green, then finish it with `fy task stage ID built --reason "<what you checked>"`, unless your own `fy task on-merge` has moved it by then.',
+    ],
+  ])('%s', async (_name, isMergedGreen, ending) => {
+    const told: Told = new Map();
+    const w = await world(told);
+    const record = triage({ size: 'medium' });
+    const id = await w.wish('Garden clock', 'Set the garden clock right', { assignee: 'f1' });
+    okay(await w.triages(id, { size: 'medium' }));
+    const written = plan(record);
+    const markdown = isMergedGreen ? written.replace('- run: `bun test` (proves G1)', 'merged green') : written;
+    expect(markdown === written).toBe(!isMergedGreen);
+    okay(await w.send('ferret:f1', `/${id}/spec`, { markdown }, 'PUT'));
+
+    okay(await w.send('owner', `/${id}/spec/approve`, {}));
+    await w.host.settle();
+
+    const lines = [...told.values()].filter(each => each.line.includes('The owner approved the spec'));
+    expect(lines).toEqual([
+      {
+        ferret: 'f1',
+        line: `The owner approved the spec of &${id} (version 1): go on with it. ${ending.replace('ID', id)}`,
+      },
+    ]);
     await w.host.stop();
   });
 });

@@ -35,7 +35,7 @@ class MovingFerrets extends FakeFerrets {
   readonly moves: { readonly ferret: string; readonly runtime: string; readonly options: MoveOptions }[] = [];
   refusal: string | undefined;
   refusalCode = 'refused';
-  /** The refusal comes after the live pane was let go: everything before it had passed. */
+  /** The refusal comes after the live pane was let go: everything before it had passed. Else it comes between the two looks. */
   letsGo = false;
   async move(
     ferret: FerretId,
@@ -45,7 +45,8 @@ class MovingFerrets extends FakeFerrets {
     this.moves.push({ ferret, runtime: target, options });
     const found = await this.get(ferret);
     if (found === undefined) return err({ code: 'not_found', reason: 'no such ferret' });
-    if (this.letsGo) await options.lastLook?.();
+    await options.lastLook?.('first');
+    if (this.letsGo) await options.lastLook?.('last');
     if (this.refusal !== undefined) return err({ code: this.refusalCode, reason: this.refusal });
     return ok(this.add({ ...found, runtime: target }));
   }

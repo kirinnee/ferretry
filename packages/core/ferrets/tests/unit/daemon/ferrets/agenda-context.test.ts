@@ -49,7 +49,13 @@ test('M3 get answers the home rule’s view of a ferret: origin, mode, project, 
     background: false,
     live: true,
   });
-  expect(await ctx.get('done')).toMatchObject({ id: 'done', parent: 'lead', mode: 'auto', live: false });
+  expect(await ctx.get('done')).toMatchObject({
+    id: 'done',
+    parent: 'lead',
+    mode: 'auto',
+    live: false,
+    stoppedAt: stopped.stateAt,
+  });
   expect(await ctx.get('ghost')).toBeUndefined();
 });
 

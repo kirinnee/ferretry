@@ -38,17 +38,27 @@ const shapeOf = (onto: RelaunchShape['onto'], back?: RelaunchShape['back']): Rel
 function world(options: { readonly commits: boolean; readonly stopped?: boolean }) {
   const calls: RestartRelaunch[] = [];
   const settled: string[] = [];
+  /** Every line written into the ferret's own journal, by its type. */
+  const journal: string[] = [];
+  const reports: string[] = [];
   let looks = 0;
   const ctx = {
     storage: {
       append: async (_id: string, type: string, fields: Record<string, unknown>) => {
+        journal.push(type);
         if (type === 'session.move_failed') settled.push(String(fields['detail'] ?? ''));
       },
       updateConfig: async () => undefined,
       readState: async () => undefined,
     },
     clock: { now: () => '2026-12-25T00:00:00.000Z' },
-    reports: { write: async () => '/state/move-inflight.md', append: async () => undefined },
+    reports: {
+      write: async (_id: string, document: string) => {
+        reports.push(document);
+        return '/state/move-inflight.md';
+      },
+      append: async () => undefined,
+    },
     preflight: {
       gate: () => ({ proceed: true, forced: false }),
       document: () => '',
@@ -75,7 +85,7 @@ function world(options: { readonly commits: boolean; readonly stopped?: boolean 
     view: async () => ({}),
     observed: async () => undefined,
   };
-  return { ctx: ctx as never, calls, settled };
+  return { ctx: ctx as never, calls, settled, journal, reports };
 }
 
 const run = async (w: ReturnType<typeof world>, shape: RelaunchShape): Promise<string> =>
@@ -151,11 +161,49 @@ describe('the last look before the live pane is let go', () => {
   };
 
   test('a sentence refuses the move before its commit: nothing is written and nothing is started again', async () => {
-    expect(await asked('it had begun its next step')).toEqual({ said: 'it had begun its next step', calls: 1 });
+    expect(await asked('it had begun its next step')).toEqual({ said: 'it had begun its next step', calls: 0 });
   });
 
   test('no sentence lets it go on as ever', async () => {
     expect((await asked(undefined)).calls).toBe(2);
+  });
+
+  test('a ferret asked five times while it was in a step has no line of it in its journal, and its last report stays', async () => {
+    const lines: string[] = [];
+    // The step had begun at the first look (nothing is written at all), or only at the last one (the report was made by then).
+    for (const begun of ['first', 'first', 'first', 'last', 'last']) {
+      const w = world({ commits: true });
+      const looks: string[] = [];
+      const lastLook = async (when: string) => {
+        looks.push(when);
+        return when === begun ? 'it had begun its next step' : undefined;
+      };
+      await relaunchInPlace(
+        w.ctx,
+        ID,
+        { ...(request as object), lastLook } as never,
+        config,
+        shapeOf({ runtime: 'two', model: 'model-two', conversation: 'conv-1' }),
+      ).catch(() => undefined);
+      lines.push(...w.journal);
+      expect(looks).toEqual(begun === 'first' ? ['first'] : ['first', 'last']);
+      expect(w.reports).toHaveLength(begun === 'first' ? 0 : 1);
+    }
+    expect(lines).toEqual([]);
+  });
+
+  test('a move that fails otherwise has both its lines, whether the look was reached or not', async () => {
+    for (const commits of [true, false]) {
+      const w = world({ commits });
+      await relaunchInPlace(
+        w.ctx,
+        ID,
+        { ...(request as object), lastLook: async () => undefined } as never,
+        config,
+        shapeOf({ runtime: 'two', model: 'model-two', conversation: 'conv-1' }),
+      ).catch(() => undefined);
+      expect(w.journal).toEqual(['session.moving', 'session.move_failed']);
+    }
   });
 
   test('the look once the pane is gone goes with the relaunch, and a second start on the old login is told the same', async () => {

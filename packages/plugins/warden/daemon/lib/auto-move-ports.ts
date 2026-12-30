@@ -132,7 +132,7 @@ export interface WardenAutoMovePorts {
   agentOf(sessionId: string): Promise<string | undefined>;
   /**
    * The model (its exact selector, `[1m]` included) and the effort the ferret runs on NOW, read live; `undefined` when they
-   * cannot be established (no model recorded, the ferret is gone). A failed read throws. Every move is refused without it.
+   * cannot be established (none recorded and none its runtime is known to launch with, the ferret is gone). A failed read throws. Every move is refused without it.
    */
   launchOf(sessionId: string): Promise<MoveKeep | undefined>;
   /**

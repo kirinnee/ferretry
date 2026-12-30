@@ -282,11 +282,12 @@ export interface MoveOptions {
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
   /**
-   * Asked as the LAST thing before the live pane is let go, when everything else that can refuse has passed: a sentence refuses the
+   * Asked twice: `first` before anything is written of the move, where a sentence leaves no trace at all, and `last`
+   * as the LAST thing before the live pane is let go, when everything else that can refuse has passed: a sentence refuses the
    * move with the ferret untouched and nothing written. For a move that may only happen at a certain moment of its turn. In this
    * process only: no route sets it.
    */
-  readonly lastLook?: () => Promise<string | undefined>;
+  readonly lastLook?: (when: 'first' | 'last') => Promise<string | undefined>;
   /**
    * Asked once the old pane is gone and before the ferret is told anything on its new login: words that join what it is told, for what
    * only shows then (a step that began after `lastLook` and was cut). It cannot refuse any more; one that throws adds nothing. In this
@@ -389,6 +390,12 @@ export interface LifecycleApi {
    * or the offer was empty. A title is bounded and stripped of control characters as any other is.
    */
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  /**
+   * What a move that must change neither hands back as {@link MoveOptions.keep}: the model and effort the ferret runs on. As `launchFacts`,
+   * and also known for a ferret started with no model named that has not answered yet: it runs on the model its runtime launches with.
+   * `undefined`: not known. Rejects when its documents cannot be read. Unbound (no moves module): absent.
+   */
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
    * The Warden's alone (a refusal otherwise): the ferret's OWN background jobs — what its tool shell left running — that
    * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
