@@ -19,7 +19,6 @@ const build = (conversation: () => unknown) => {
     watches: {
       waiting: async () => [watchFacts()] as never,
       facts: async () => watchFacts() as never,
-      startAlone: async () => false,
       turnedAway: async () => undefined,
     },
     board: { about: async () => ({ stage: 'work', lead: 'fy-lead' }) },

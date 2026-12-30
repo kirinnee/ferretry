@@ -18,7 +18,7 @@ import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
 import { WatchFilters } from './filters.ts';
-import { leadAliveOf, leadModeOf } from './lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf, lineageHolds } from './lead-state.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
@@ -71,7 +71,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift' | 'harnessFacts'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
@@ -127,10 +127,12 @@ export function buildWatches(input: {
   });
   const leadMode = leadModeOf(ferrets, input.runtimes, input.pulls);
   const leadAlive = leadAliveOf(ferrets);
+  const walled = leadWallsOf(ferrets, input.runtimes);
   const timer = new WatchTimer({
     store,
     leadAlive,
     leadMode,
+    walled,
     taskEnd: task => taskEndOf(input.board, task),
     runner,
     clock: kernel.clock,
@@ -153,13 +155,20 @@ export function buildWatches(input: {
     leadMode,
     taskIsOwnedBy: async (task, ferret) => {
       const view = await input.board()?.card(task as TaskId);
-      return view !== undefined && (view.owner === ferret || view.assignee === ferret);
+      if (view === undefined) return false;
+      // The owner or the assignee is this ferret or one it started, however far down.
+      return await lineageHolds(
+        [view.owner, view.assignee],
+        ferret,
+        async id => (await ferrets.get(id as FerretId))?.parent,
+      );
     },
     clock: kernel.clock,
     github,
     resolveFerret: reference => ferrets.resolve(reference),
     folderOf,
     abort: task => timer.abort(task),
+    walled,
     taskEnd: task => taskEndOf(input.board, task),
     started: input.started,
     changed: input.changed,
