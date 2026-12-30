@@ -35,7 +35,7 @@ const SPACE_LETTERS = 100;
 
 /**
  * A part's name as ONE plain line: format characters (a right-to-left override, a zero-width space) are dropped, every run of blanks, line
- * breaks and control characters is one space, and it is trimmed and cut at SPACE_LETTERS whole letters (never in the middle of a pair). It is only ever a string given
+ * breaks and control characters is one space, and it is trimmed and cut at SPACE_LETTERS whole letters (never in the middle of a pair; the contract already holds a name to that). It is only ever a string given
  * to the engine as the line under a meaning, never Markdown, never a link: what the file names is what the reader sees, letter for letter.
  */
 const spaceLine = (space: string): string =>

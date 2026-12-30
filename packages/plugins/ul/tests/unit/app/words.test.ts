@@ -306,7 +306,7 @@ describe('a part’s name under a word is only ever one plain line', () => {
     expect(await lineOf({ ...WORD, from: 'item' })).toBe('From this item');
   });
 
-  test('a hostile name is not Markdown, not a link and not more than one line: it is shown letter for letter, cut whole', async () => {
+  test('a hostile name is not Markdown, not a link and not more than one line: it is shown letter for letter, whole', async () => {
     // Markdown and markup stay as written (the engine draws the line as text); control, break and format characters are blanks
     expect(await lineOf({ ...WORD, space: '[Pay](https://evil.test) **now** <b>x</b>' })).toBe(
       'From [Pay](https://evil.test) **now** <b>x</b>',
@@ -316,11 +316,11 @@ describe('a part’s name under a word is only ever one plain line', () => {
     // blanks and nothing but invisible characters are no name: the line of an old answer
     expect(await lineOf({ ...WORD, space: ' \n\t ' })).toBe('From the project');
     expect(await lineOf({ ...WORD, space: '\u200B\u202E' })).toBe('From the project');
-    // too long: cut at 100 whole letters, and a pair of code units (an emoji) is never cut in two
-    const long = await lineOf({ ...WORD, space: 'x'.repeat(300) });
-    expect(long).toBe(`From ${'x'.repeat(100)}`);
-    const pairs = await lineOf({ ...WORD, space: '\u{1F33F}'.repeat(101) });
-    expect(pairs).toBe(`From ${'\u{1F33F}'.repeat(100)}`);
+    // the contract's cap is 100 characters: a name of exactly that stands whole, an emoji (two code units) is never cut, and a longer one is a wrong shape, so the word is not shown at all
+    expect(await lineOf({ ...WORD, space: 'x'.repeat(100) })).toBe(`From ${'x'.repeat(100)}`);
+    const pairs = await lineOf({ ...WORD, space: '\u{1F33F}'.repeat(50) });
+    expect(pairs).toBe(`From ${'\u{1F33F}'.repeat(50)}`);
     expect(pairs?.includes('\uFFFD')).toBe(false);
+    expect(await lineOf({ ...WORD, space: 'x'.repeat(101) })).toBeUndefined();
   });
 });
