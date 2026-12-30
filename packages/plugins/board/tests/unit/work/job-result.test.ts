@@ -392,7 +392,7 @@ const rig = (task: Task | undefined = job()) => {
           if (world.fails) throw new Error('asks is down');
           return ferrets
             .flatMap(ferret => world.ownOf[ferret] ?? [])
-            .filter(item => item.tasks.includes(task) && item.at >= since);
+            .filter(item => item.tasks.includes(task) && (item.written ?? item.at) >= since);
         },
         known: async entry => world.before.includes(entry),
         addFact: async (ferret, item, fact) => {
@@ -534,6 +534,22 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       should(world.left).have.length(left);
     }
   });
+  it('should take a Got it of its lead for the result only when it was written since the job was finished, also when it names the task', async () => {
+    const over = Date.parse(finishOf(job())?.at ?? '');
+    const when = (ms: number): string => new Date(ms).toISOString();
+    for (const [times, told] of [
+      [{ at: when(over - 1) }, 1],
+      [{ at: when(over) }, 0],
+      [{ at: when(over - 1), written: when(over) }, 0],
+      [{ at: when(over - 2), written: when(over - 1) }, 1],
+    ] as const) {
+      const { world, service, sent } = reachable();
+      world.task = { ...job(), createdAt: T(0) };
+      world.ownOf = { nova: [], lumen: [itsItem({ by: 'lumen', ...times })] };
+      await ended(world, service);
+      should(sent).have.length(told);
+    }
+  });
   it('should ask the lead at once when the ferret cannot hear, and nobody but the task when there is none', async () => {
     const { world, service, sent } = reachable();
     world.hears.delete('nova');
@@ -647,7 +663,7 @@ describe('what the owner has not read on a task', () => {
   };
   it('should stay while nobody told him', async () => {
     should(await why(marked())).eql([]);
-    should(await why(marked(), itsItem({ at: T(19) }))).eql([]);
+    should(await why(marked(), itsItem({ at: T(2) }))).eql([]);
     should(await why(marked(), itsItem({ at: T(25), tasks: [] }))).eql([]);
   });
   it('should end with an item that tells the result, a drop, and new work on it', async () => {

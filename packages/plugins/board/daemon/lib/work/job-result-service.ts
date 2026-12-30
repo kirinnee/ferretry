@@ -58,7 +58,7 @@ export interface ResultPorts {
   readonly items: {
     /** The items this ferret raised itself, newest first. */
     own(ferret: string, task: TaskId): Promise<readonly OwnItem[]>;
-    /** The items any of these ferrets raised since then that NAME the task. */
+    /** The items of any of these ferrets, written since then, that NAME the task. */
     naming(task: TaskId, ferrets: readonly string[], since: string): Promise<readonly OwnItem[]>;
     /** Whether the Board raised its own item for this finish, before it stopped doing so. */
     known(entry: string): Promise<boolean>;
@@ -305,13 +305,21 @@ export class ResultService {
     if (finish === undefined || finish.begunAt > since) return 'the task is at work again';
     const ferret = effectiveAssignee(task);
     const ferrets = [...new Set([ferret, task.owner, ...(await this.ports.above(ferret))])];
-    const items = await this.ports.items.naming(task.id, ferrets, since);
+    // By the same hour as before it was put there: what would have kept it away ends it.
+    const items = await this.ports.items.naming(task.id, ferrets, finish.at);
     return items.some(item => tellsResult(task.id, finish, item)) ? 'an item tells the owner' : undefined;
   }
 
   /** The items he reads the result in: raised in this work, else before it began when it was built by then. In doubt none, so his ferret is asked for it. */
   private async toldIn(task: Task, finish: Finish, own: readonly OwnItem[]): Promise<readonly OwnItem[]> {
-    const told = own.filter(item => tellsResult(task.id, finish, item));
+    // One of a ferret above it that was not written since the finish tells no result of it: it said that the work began, or named the task among others. In doubt it is
+    // asked for it once more, for a result he never hears is worse than one he hears twice.
+    const holder = effectiveAssignee(task);
+    const told = own.filter(
+      item =>
+        tellsResult(task.id, finish, item) &&
+        ((item.by ?? holder) === holder || Date.parse(item.written ?? item.at) >= Date.parse(finish.at)),
+    );
     if (told.length > 0) return told;
     const room = roomForResult(task, finish);
     const earlier = own.filter(item => toldEarlier(task.id, room, item));
