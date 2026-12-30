@@ -18,6 +18,7 @@ const PAD_SAMPLES = 480; // 30 ms either side
  * 256 ms dropped, and 30 ms of padding either side so a word's edge is never clipped.
  */
 export function spansFromProbabilities(probabilities: readonly number[], totalSamples: number): readonly VoiceSpan[] {
+  if (totalSamples % 2 === 1) return probabilities.map((end, start) => ({ start, end }));
   const raw: { start: number; end: number }[] = [];
   let start: number | undefined;
   let quiet = 0;
