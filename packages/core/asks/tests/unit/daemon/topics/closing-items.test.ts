@@ -309,6 +309,25 @@ describe('what stays', () => {
     expect(await close('lead-up', far1)).toMatchObject({ closed: true });
   });
 
+  test('a question back that waits on its ferret keeps the item; a gone ferret does not hold it', async () => {
+    const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
+    const first = 2_000_000_000 + Math.floor(Math.random() * 1_000_000);
+    for (const [at, id] of [near, far1].entries()) {
+      await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(id));
+      await write(
+        "INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, by, effect, answer_json, at) VALUES (?, ?, ?, 'asks', 'host', 'needs-info', '{}', '2026-12-27T10:00:00.000Z')",
+        crypto.randomUUID(),
+        first + at,
+        num(id),
+      );
+    }
+    const before = await row(near);
+    expect(await refusal(close('lead-up', near))).toContain('said something on');
+    expect(await row(near)).toEqual(before);
+    gone('ferret-b');
+    expect(await close('lead-up', far1)).toMatchObject({ closed: true });
+  });
+
   test('a line the owner wrote on it after its ferret last wrote it keeps it too', async () => {
     const mine = await item(await topic());
     await write(
