@@ -229,6 +229,58 @@ describe('work that only moves never brings back a topic that was closed or dele
   });
 });
 
+describe('what still waits for the owner on a closed or deleted topic', () => {
+  test('an open item of the lead stands in the owner’s list, reads with its topic, and an answer goes through', async () => {
+    const choice = (on: AskId): AgendaCreate => ({
+      ...agenda(on),
+      agenda: {
+        ...agenda(on).agenda,
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: 'a', label: 'A' },
+                { id: 'b', label: 'B' },
+              ],
+              recommended: 'a',
+              why: 'Because.',
+            },
+            after: 'Then.',
+          },
+        ],
+      },
+    });
+    const closed = await made('zeus');
+    const deleted = await made('zeus');
+    const itemOfClosed = (await topics.createAgenda('asks', choice(closed.id), meta('zeus'))).id;
+    const itemOfDeleted = (await topics.createAgenda('asks', choice(deleted.id), meta('zeus'))).id;
+    tick += 1;
+    await topics.closeTopic('zeus', closed.id, 'all done');
+    await topics.deleteTopic('zeus', deleted.id, 'a wrong start');
+    const listed = await rig.service().find('host', { type: ['agenda'], state: ['open'] });
+    for (const [topic, item] of [
+      [closed, itemOfClosed],
+      [deleted, itemOfDeleted],
+    ] as const) {
+      expect(await stateOf(item), `${item} stays open`).toBe('open');
+      expect(
+        listed.rows.some(row => row.id === item),
+        `${item} is in the owner's list`,
+      ).toBe(true);
+      const read = await topics.readAgenda(item, { existing: false });
+      expect(read?.agenda.topic, `${item} names its topic`).toBe(topic.id);
+      await topics.answerAgenda(
+        'asks',
+        item,
+        { etag: read?.etag, reply: { type: 'choice', choice: 'a' } } as never,
+        meta('device:phone'),
+      );
+      expect(['answered', 'open'], `${item} took the answer`).toContain(await stateOf(item));
+    }
+  });
+});
+
 describe('what a tidy-up line is looked for among', () => {
   test('a line is found after 201 other archived topics were put away by themselves', async () => {
     const topic = await made('zeus');

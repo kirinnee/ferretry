@@ -54,7 +54,7 @@ export async function deleteTopic(
     );
   if (ferret !== undefined && (await programWaits(ctx, row.id)))
     throw new AskRefusedError(
-      `${ref} holds a question the program waits on (a plan, a design or a watch): only the owner deletes it`,
+      `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
       'invalid',
     );
   const at = ctx.deps.clock.now();
