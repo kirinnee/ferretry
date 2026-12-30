@@ -104,6 +104,31 @@ describe('the other ferrets of one project', () => {
     expect(both.indexOf(`2. ^${first} `)).toBeGreaterThan(both.indexOf(`1. ^${own} `));
   });
 
+  test('the title of an item is masked wherever a topic lists it: the topic, its items, the page of its lead', async () => {
+    const shelf = idOf(await topic('f-amber', 'Shelf in the cellar room'));
+    const theirs = idOf(await item('f-birch', shelf, `Recipe for ${SAVED} on the shelf`));
+    const own = idOf(await item('f-amber', shelf, `Jar labels, ${SAVED} first`, 'fixture'));
+    const wanted = [
+      { id: own, title: 'Jar labels, [secret] first' },
+      { id: theirs, title: 'Recipe for [secret] on the shelf' },
+    ];
+    const titles = (rows: readonly { readonly id: string; readonly title: string }[] | undefined) =>
+      rows?.map(({ id, title }) => ({ id, title }));
+    for (const who of ['f-amber', 'f-birch', 'f-cedar']) {
+      const shown = await call({ method: 'GET', path: `/v1/topics/${shelf}`, headers: agentIn(who) as never });
+      expect(titles((jsonBody(shown) as { agendas: never }).agendas)).toEqual(wanted);
+      const items = await call({
+        method: 'GET',
+        path: '/v1/agendas',
+        query: [['topic', shelf]],
+        headers: agentIn(who) as never,
+      });
+      expect(titles((jsonBody(items) as { agendas: never }).agendas)).toEqual(wanted);
+    }
+    const page = (await topics.ownTopics('f-amber'))?.topics.find(each => each.id === shelf);
+    expect(titles(page?.agendas)).toEqual(wanted);
+  });
+
   test('an item of another ferret that stands on no topic is not taken as one on mine', async () => {
     let made = 0;
     const loose = async (who: string, title: string): Promise<string> => {
