@@ -8,7 +8,6 @@ import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { LimitStopPort } from './auto-move-limit-stop.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
-import type { CutSince } from './step-break.ts';
 import type { WardenOwnerHoldKind } from './owner-hold.ts';
 import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
@@ -105,7 +104,7 @@ export interface WardenAutoMovePorts {
       readonly note?: string;
       readonly keep: MoveKeep;
       readonly atBreak?: true;
-      readonly noteIfCut?: CutSince & { readonly note: string };
+      readonly noteIfCut?: { readonly note: string; readonly sinceMs: number };
     },
   ): Promise<void>;
   /**

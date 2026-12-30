@@ -217,7 +217,6 @@ const JUST_CUT_MS = 60_000;
 export const wordsIfCut = (subject: AutoMoveSubject, to: string, because: string, lookMs: number) => ({
   note: cutAtRestNote(subject.agent, to, because),
   sinceMs: lookMs - JUST_CUT_MS,
-  unanswered: subject.harness === 'codex',
 });
 
 /** Whether these are the words of a ferret NEAR its limit (what {@link becauseOf} says for one): a Yes carries no other record of it. */

@@ -223,7 +223,7 @@ function register({
             ? {}
             : {
                 afterPane: async () => {
-                  if (!(await turnWasCut(conversation, sessionId, noteIfCut))) return undefined;
+                  if (!(await turnWasCut(conversation, sessionId, noteIfCut.sinceMs))) return undefined;
                   kernel.log.info('fleet.warden_rest_move_was_cut', { sessionId });
                   return noteIfCut.note;
                 },

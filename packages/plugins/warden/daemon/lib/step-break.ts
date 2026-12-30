@@ -14,6 +14,8 @@ export interface StepEvent {
   readonly text?: string;
   /** When it was written, in ISO form. */
   readonly timestamp?: string;
+  /** The turn it belongs to: a tool that marks the turns in its transcript (Codex) names it, Claude does not. */
+  readonly turnId?: string;
   /** `harness`: the tool wrote it itself, not the model and not a person. */
   readonly inputSource?: string;
   readonly call?: { readonly id: string; readonly name?: string; readonly input?: unknown };
@@ -35,27 +37,21 @@ const LIMIT_LINE =
 /** What the tool writes in a person's place and nobody has to answer; Codex marks a turn its owner stopped so (`<turn_aborted>`). */
 const NO_QUESTION = /^\s*</u;
 
-/** Which cut a ferret at rest is asked about. */
-export interface CutSince {
-  /** Epoch milliseconds: only what was written from then on counts. An old cut is one nobody went on with, and nobody asks for now. */
-  readonly sinceMs: number;
-  /** A message nobody answered is a cut too: for Codex alone, which writes no line about the limit among its messages. */
-  readonly unanswered: boolean;
-}
-
 /**
- * Whether the last turn of a ferret AT REST was cut just now and not finished: the tool's own line about a full login stands where the
- * answer would, or (Codex) nobody answered the last message. Notes the tool wrote after it hide nothing. Only what is surely seen counts:
- * anything else, and whatever carries no time, is a turn that is over.
+ * Whether the last turn of a ferret AT REST was cut just now and not finished. Either the tool's own line about a full login stands where
+ * the answer would, or nobody answered the last message of a transcript that marks its turns: Codex writes no line about the limit among
+ * its messages, and says in words when a person stopped a turn. Claude always writes the line, so its unanswered message proves nothing.
+ * Only what was written from `sinceMs` on counts: an old cut is one nobody went on with, and nobody asks for now. Notes the tool wrote
+ * after it hide nothing. Whatever is not surely seen, or carries no time, is a turn that is over.
  */
-export function cutAtRest(events: readonly StepEvent[], { sinceMs, unanswered }: CutSince): boolean {
+export function cutAtRest(events: readonly StepEvent[], sinceMs: number): boolean {
   const newest = events.findLast(
     event => !(event.kind === 'message' && event.role === 'user' && event.inputSource === 'harness'),
   );
   if (newest?.kind !== 'message' || newest.text === undefined) return false;
   if (newest.timestamp === undefined || !(Date.parse(newest.timestamp) >= sinceMs)) return false;
   if (newest.role === 'assistant') return newest.inputSource === 'harness' && LIMIT_LINE.test(newest.text);
-  return unanswered && newest.role === 'user' && !NO_QUESTION.test(newest.text);
+  return newest.role === 'user' && newest.turnId !== undefined && !NO_QUESTION.test(newest.text);
 }
 
 /** The calls nothing has answered, but for those whose turn is over. */

@@ -86,8 +86,8 @@ describe('a ferret at rest whose last turn was cut', () => {
     timestamp,
     ...(inputSource === undefined ? {} : { inputSource }),
   });
-  const claude = { sinceMs: LOOK, unanswered: false };
-  const codex = { sinceMs: LOOK, unanswered: true };
+  /** The same events as Codex's transcript gives them: each names its turn. */
+  const marked = (events: readonly StepEvent[]) => events.map(event => ({ ...event, turnId: 'turn-1' }));
   const LINE = "You've hit your 5-hour limit";
 
   it('should be one when the line about a full login stands where its answer would', () => {
@@ -97,20 +97,20 @@ describe('a ferret at rest whose last turn was cut', () => {
       "You're out of extra usage",
       'Claude usage limit reached',
     ])
-      expect([line, cutAtRest([words('user', 'Begin.'), words('assistant', line, 'harness')], claude)]).toEqual([
+      expect([line, cutAtRest([words('user', 'Begin.'), words('assistant', line, 'harness')], LOOK)]).toEqual([
         line,
         true,
       ]);
     // A note the tool wrote after it hides nothing.
     const noted = [words('assistant', LINE, 'harness'), words('user', 'A background task ended.', 'harness')];
-    expect(cutAtRest(noted, claude)).toBe(true);
+    expect(cutAtRest(noted, LOOK)).toBe(true);
   });
 
   it('should be none for a cut of long ago, which nobody asks to go on with, nor for one without a time', () => {
     const line = (timestamp: string | undefined) =>
       ({ ...words('assistant', LINE, 'harness'), timestamp }) as StepEvent;
     const twoDays = -2 * 24 * 60 * 60_000;
-    expect([at(0), at(-1), at(twoDays), 'some day', undefined].map(time => cutAtRest([line(time)], claude))).toEqual([
+    expect([at(0), at(-1), at(twoDays), 'some day', undefined].map(time => cutAtRest([line(time)], LOOK))).toEqual([
       true,
       false,
       false,
@@ -118,19 +118,19 @@ describe('a ferret at rest whose last turn was cut', () => {
       false,
     ]);
     const old = [words('user', 'Look at the gate.', undefined, at(twoDays))];
-    expect(cutAtRest(old, codex)).toBe(false);
+    expect(cutAtRest(marked(old), LOOK)).toBe(false);
     // The tool's note is new, the cut before it is not.
-    expect(cutAtRest([line(at(twoDays)), words('user', 'A task ended.', 'harness')], claude)).toBe(false);
+    expect(cutAtRest([line(at(twoDays)), words('user', 'A task ended.', 'harness')], LOOK)).toBe(false);
   });
 
   it('should be one for a message nobody answered with Codex alone, unless its owner stopped that turn', () => {
     const asked = [words('assistant', 'Done.'), words('user', 'And look at the gate.')];
-    expect([cutAtRest(asked, codex), cutAtRest(asked, claude)]).toEqual([true, false]);
+    expect([cutAtRest(marked(asked), LOOK), cutAtRest(asked, LOOK)]).toEqual([true, false]);
     const stopped = [
       ...asked,
       words('user', '<turn_aborted>\nThe user interrupted the previous turn.\n</turn_aborted>'),
     ];
-    expect(cutAtRest(stopped, codex)).toBe(false);
+    expect(cutAtRest(marked(stopped), LOOK)).toBe(false);
   });
 
   it('should be none when it finished, or the tool only spoke for itself', () => {
@@ -142,15 +142,15 @@ describe('a ferret at rest whose last turn was cut', () => {
       answer('1'),
       { kind: 'message', role: 'user', timestamp: at(500) } as const,
     ])
-      expect([newest, cutAtRest([words('user', 'Begin.'), newest], claude)]).toEqual([newest, false]);
-    expect([cutAtRest([], claude), cutAtRest([], codex)]).toEqual([false, false]);
+      expect([newest, cutAtRest([words('user', 'Begin.'), newest], LOOK)]).toEqual([newest, false]);
+    expect([cutAtRest([], LOOK), cutAtRest(marked([]), LOOK)]).toEqual([false, false]);
   });
 
   it('should claim nothing of a conversation that cannot be read', async () => {
     const events = [words('assistant', LINE, 'harness')];
     const read = { transcriptEvents: async () => ({ ok: true, value: { events } }) } as never;
     const unread = { transcriptEvents: async () => ({ ok: false, error: {} }) } as never;
-    expect([await turnWasCut(read, 'f', claude), await turnWasCut(unread, 'f', claude)]).toEqual([true, false]);
+    expect([await turnWasCut(read, 'f', LOOK), await turnWasCut(unread, 'f', LOOK)]).toEqual([true, false]);
   });
 });
 
