@@ -216,7 +216,11 @@
   overflow: visible;
 }
 
-/* After a refused press the frame's note stands over the end of the page: the last button must be able to scroll clear of it. */
+/* The frame's footer, and after a refused press its note, stand over the end of the page: the last line and the last button must be
+   able to scroll clear of both. The room is always there (the passkey line sits behind the footer at 390); a refusal adds the note's height. */
 .wd-step__room {
-  min-height: 9rem;
+  min-height: 6rem;
+}
+.wd-step__room[data-refused] {
+  min-height: 12rem;
 }

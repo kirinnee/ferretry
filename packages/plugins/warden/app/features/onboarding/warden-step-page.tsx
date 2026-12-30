@@ -561,7 +561,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           </Button>
         </div>
       ) : null}
-      {refused ? <div className="wd-step__room" aria-hidden="true" data-warden-refusal-room="" /> : null}
+      <div className="wd-step__room" aria-hidden="true" data-warden-room="" data-refused={refused ? '' : undefined} />
     </div>
   );
 }
