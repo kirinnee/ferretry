@@ -4,7 +4,7 @@
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
 import { forgetStoodPress, harnessPromptCardsOf, reportHarnessPromptCard, STOOD_STILL } from '@ferretry/app';
-import { ARRIVING, arrived, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { allInSight, ARRIVING, arrived, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -88,11 +88,16 @@ const daemon = (prompts: readonly unknown[], answers: Readonly<Record<string, un
 let view: Mounted | null = null;
 const stoodStill = STOOD_STILL.ms;
 // A card takes a press at once here; the row about a press by chance gives it its time back.
+let backFromSight: (() => void) | undefined;
 beforeEach(() => {
   STOOD_STILL.ms = 0;
   forgetStoodPress();
+  // A page in a test has no layout: everything stands in sight, so an answer that waits for its request to be seen can come.
+  backFromSight = allInSight();
 });
 afterEach(async () => {
+  backFromSight?.();
+  backFromSight = undefined;
   STOOD_STILL.ms = stoodStill;
   await view?.unmount();
   view = null;
@@ -165,7 +170,7 @@ describe('the permission-request panel', () => {
   });
 
   const ANSWER = 'POST /v1/ferrets/:ferretId/permission';
-  it('takes no yes for the request that came into the place of another, says so, and then counts; a No goes at once', async () => {
+  it('draws no yes for the request that came into the place of another until it was seen, and says "See the request"; a No goes at once', async () => {
     const next = { ...PERMISSION, id: 'aaaaaaaaaaaaaaaa', what: '/work/example/other.txt' };
     const client = daemon(
       [
@@ -181,16 +186,10 @@ describe('the permission-request panel', () => {
     const answers = () => client.calls.filter(call => call.route === ANSWER).map(call => call.body);
     const option = (number: number) => must(root.querySelector(`[data-permission-option="${number}"]`), 'a button');
 
-    await click(option(1));
-    expect([answers(), root.querySelector('[data-press-said]')?.textContent]).toEqual([
-      [],
-      'Too soon, not sent. Press again.',
-    ]);
+    expect(root.querySelector('[data-permission-option="1"]')).toBeNull();
+    expect(root.querySelector('[data-request-look]')?.textContent).toBe('See the request');
     await click(option(3));
     expect(answers()).toEqual([{ kind: 'choice', requestId: next.id, number: 3 }]);
-    STOOD_STILL.ms = 0;
-    await click(option(1));
-    expect(answers()).toHaveLength(2);
   });
 
   it('is gone once the ferret has moved on: a later read of the same ferret says nothing is asked', async () => {

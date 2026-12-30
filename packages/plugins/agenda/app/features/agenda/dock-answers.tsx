@@ -10,7 +10,7 @@
  * and two. Never here: a yes with a word to type and anything that needs more than one press. Those stay in the item, beside the words they are about.
  */
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
-import { Button, useStoodStill } from '../../shell.ts';
+import { Button, noteRequestPress, useStoodStill } from '../../shell.ts';
 import type { AskChoice } from './ask-need.tsx';
 
 export interface DockAnswersProps {
@@ -47,6 +47,12 @@ export function DockAnswers({ choices, pressed, disabled, still, onSoon }: DockA
   const allowing = useRef((): Iterable<Element> => row.current?.querySelectorAll('[data-allows]') ?? []);
   const stood = useStoodStill(allowing, still);
   const press = (choice: AskChoice, button: Element): void => {
+    // Held until its text was seen: the press leads to the text and answers nothing.
+    if (choice.look !== undefined) {
+      noteRequestPress();
+      choice.look();
+      return;
+    }
     if (choice.allows === true) {
       if (!stood.may(button)) {
         onSoon?.();
@@ -98,13 +104,13 @@ export function DockAnswers({ choices, pressed, disabled, still, onSoon }: DockA
           data-answer={choice.key}
           data-recommended={choice.recommended === true ? '' : undefined}
           data-tone={choice.tone}
-          disabled={disabled || choice.held === true}
+          disabled={disabled || (choice.held === true && choice.look === undefined)}
           key={choice.key}
           onClick={event => press(choice, event.currentTarget)}
           type="button"
           variant={choice.tone === 'danger' ? 'destructive' : choice.tone === 'calm' ? 'secondary' : 'primary'}
         >
-          <span className="fy-dock-answer__label">{choice.label}</span>
+          <span className="fy-dock-answer__label">{choice.look === undefined ? choice.label : 'See the request'}</span>
           {/* Every answer is filled alike; the recommended one carries "My pick" on its upper edge (never when it is the only answer). */}
           {choice.recommended === true && choices.length > 1 ? (
             <span aria-hidden="true" className="fy-dock-answer__badge">

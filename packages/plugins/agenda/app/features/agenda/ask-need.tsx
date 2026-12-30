@@ -20,6 +20,8 @@ export interface AskChoice {
   readonly recommended?: boolean;
   /** This one alone cannot be pressed now (a plan's yes while its text is not on the screen). */
   readonly held?: boolean;
+  /** It is held until the text it is for was seen: the button says "See the request" and leads to its first line. */
+  readonly look?: (() => void) | undefined;
   /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
   readonly tone?: 'danger' | 'calm' | undefined;
   /** It ALLOWS something: at the bottom a press counts only when the button has stood still there, so nothing that moves puts it under a finger. */

@@ -15,8 +15,10 @@ export interface PlanOnPage {
   readonly plan: PlanAsk;
   readonly shown: PlanShown;
   readonly onSeen: (seen: SpecSeen | null) => void;
-  /** Told whether the item's own copy stands on the page whole. */
-  readonly onCopy: (whole: boolean) => void;
+  /** Told whether the item's own copy stands on the page whole AND was seen (its first line and its end), and the way to what was not seen. */
+  readonly onCopy: (whole: boolean, look?: () => void) => void;
+  /** The way to the first line of the item's own copy, there while the yes waits for sight of it; the held yes says "See the request" and goes there. */
+  readonly look: (() => void) | undefined;
   readonly canApprove: boolean;
   /** The text the yes is for can be read nowhere on this page. */
   readonly unseen: boolean;
@@ -60,7 +62,14 @@ export function usePlanAsk(
     [key],
   );
   const [copied, setCopied] = useState<string | undefined>();
-  const onCopy = useCallback((whole: boolean) => setCopied(whole ? key : undefined), [key]);
+  const [leads, setLeads] = useState<{ readonly key: string | undefined; readonly look: () => void } | undefined>();
+  const onCopy = useCallback(
+    (whole: boolean, look?: () => void) => {
+      setCopied(whole ? key : undefined);
+      setLeads(look === undefined || whole ? undefined : { key, look });
+    },
+    [key],
+  );
   const silent =
     panel && plan !== undefined && plan.kind !== 'design' && shown.by === 'panel' && shown.seen === undefined;
   useEffect(() => {
@@ -117,6 +126,7 @@ export function usePlanAsk(
     shown,
     onSeen,
     onCopy,
+    look: leads?.key === key ? leads.look : undefined,
     canApprove: planCanBeApproved(plan, shown, hasCopy && copied === key),
     // Nothing was drawn and nothing will be: the page says so, or a button would be off with no reason beside it.
     unseen: shown.by === 'copy' && !hasCopy,

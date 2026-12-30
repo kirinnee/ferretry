@@ -1103,7 +1103,7 @@ export function AskPage({
             })
           ).map(choice =>
             (planOn?.canApprove === false && choice.key === PLAN_YES) || (requests.each.length > 0 && !gotItLive)
-              ? { ...choice, held: true }
+              ? { ...choice, held: true, look: choice.key === PLAN_YES ? planOn?.look : undefined }
               : choice,
           )
       : inWords !== undefined && !ownBox

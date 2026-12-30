@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
+  allInSight,
   installManualClock,
   interact,
   type ManualClock,
@@ -21,10 +22,15 @@ import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from
 import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
 
 let clock: ManualClock | undefined;
+let backFromSight: (() => void) | undefined;
 beforeEach(() => {
   clock = installManualClock();
+  // A page in a test has no layout: everything stands in sight, so an answer that waits for its request to be seen can come.
+  backFromSight = allInSight();
 });
 afterEach(() => {
+  backFromSight?.();
+  backFromSight = undefined;
   clock?.restore();
   clock = undefined;
 });
@@ -232,6 +238,9 @@ describe('Claude Code actions show the wait (B5-24)', () => {
             <DialogCard {...props} dialog={DIALOG} />
           ),
         );
+        // The Allow comes once the request stood in sight, and counts a moment after that.
+        await interact(() => clock?.advance(1_200));
+        await settle();
         const target = button(
           view.container,
           kind === 'permission'

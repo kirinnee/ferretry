@@ -47,7 +47,6 @@ import {
   PageGroupList,
   PageTabs,
   PanelSlot,
-  ShownWhole,
   pagePanelId,
   pageTabId,
   TopicMark,
@@ -55,6 +54,7 @@ import {
   WorkProse,
 } from '../../../shell.ts';
 import { AskSection } from '../ask-section.tsx';
+import { SeenCopy } from './seen-copy.tsx';
 import { useMergeCardsHere } from '../merge-cards-here.tsx';
 import { PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
@@ -708,17 +708,18 @@ export function ItemParts({
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
           // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
           <>
-            <ShownWhole
+            <SeenCopy
               key={pageKey(tab.id)}
-              onShown={whole => {
-                plan.onCopy(whole);
+              onCopy={plan.onCopy}
+              onWhole={whole => {
                 if (whole)
                   setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
               }}
+              version={`${plan.plan.task}:${plan.plan.kind}:${String(plan.plan.version)}:${tab.id}:${tab.body}`}
               written={tab.body}
             >
               <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
-            </ShownWhole>
+            </SeenCopy>
             <PlanPages
               onOpen={pick}
               pages={copies.map(each => each.id)}

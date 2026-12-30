@@ -106,6 +106,8 @@ export {
   RequestHere,
   STOOD_STILL,
   useStoodStill,
+  noteRequestPress,
+  useWholeSeen,
   useLiveAfter,
   RequestLine,
   useRequestCardAsks,

@@ -7,7 +7,7 @@
  */
 
 import { useId, useRef, useState } from 'react';
-import { announcePanelReveal, daemonOfClient } from '@ferretry/app';
+import { announcePanelReveal, daemonOfClient, noteRequestPress, useWholeSeen } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import './prompt-cards.css';
 import type { HarnessDialog, PermissionRequest } from '../../contract/index.ts';
@@ -129,13 +129,34 @@ export function PermissionCard({
   const noAllowRow = hasNoAllowRow(request);
   const denyOnly = commandUnreadable(request) || noAllowRow;
   const daemon = daemonOfClient(client);
+  // A YES STANDS ONLY AFTER SIGHT: what lets something through waits until this text's first line and its end each stood in sight here. Until
+  // then "See the request" stands in its place; the No and the way to the terminal let nothing through and always stand.
+  const box = useRef<HTMLElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const offered = offeredOptions(request);
+  const lets = offered.some(option => option.kind !== 'deny');
+  const version = JSON.stringify([
+    request.id,
+    words,
+    offered.map(option => [option.number, option.label, option.kind]),
+  ]);
+  const { start, end, seen, counting, look } = useWholeSeen({
+    box,
+    answers: row,
+    version,
+    wanted: lets,
+    place: 'text',
+  });
+  const yesStands = seen || counting;
   return (
     <section
       aria-labelledby={headingId}
       className="fy-prompt-card"
       data-permission-request={request.id}
       data-permission-phase={typeof phase === 'string' ? phase : 'refused'}
+      ref={box}
     >
+      <span aria-hidden="true" className="block h-px" data-permission-first="" ref={start} />
       <p id={headingId}>
         {words.lead}
         {words.what === undefined ? null : (
@@ -155,8 +176,26 @@ export function PermissionCard({
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
       ) : null}
-      <div className="fy-prompt-card__options" data-press-of={request.id}>
-        {offeredOptions(request).map(option => {
+      <span aria-hidden="true" className="block h-px" data-permission-end="" ref={end} />
+      <div className="fy-prompt-card__options" data-press-of={request.id} ref={row}>
+        {lets && !yesStands ? (
+          <Button
+            className="!inline-block !h-auto max-w-full !whitespace-normal"
+            data-press-at-once=""
+            data-request-look=""
+            onClick={() => {
+              noteRequestPress();
+              look();
+            }}
+            type="button"
+            variant="primary"
+          >
+            See the request
+          </Button>
+        ) : null}
+        {offered.map(option => {
+          // What lets something through is drawn once the text was seen, and counts only when it was.
+          if (option.kind !== 'deny' && !yesStands) return null;
           const label = requestOptionWords(request, option);
           return (
             <Button
@@ -164,7 +203,7 @@ export function PermissionCard({
               data-kind={option.kind}
               data-permission-option={option.number}
               data-press-at-once={option.kind === 'deny' ? '' : undefined}
-              disabled={busy}
+              disabled={busy || (option.kind !== 'deny' && !seen)}
               busy={phase === 'sending' && active === option.number}
               key={option.number}
               onClick={() =>
