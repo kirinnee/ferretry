@@ -207,6 +207,19 @@ describe('the one list', () => {
     expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toMatch(/There may be more in the list\.$/u);
   });
 
+  it('a read of the Requests that failed says there may be more, and never that the inbox is empty', async () => {
+    const world = deckWorld([QUESTION]);
+    const served = world.daemon.pagesFor;
+    world.daemon.pagesFor = query => {
+      if (query.requests === 'only') throw new Error('down');
+      return served?.(query);
+    };
+    const { root } = await draw({}, () => undefined, world);
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('There may be more in the list.');
+    expect(root.textContent).not.toContain('inbox is empty');
+  });
+
   it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(

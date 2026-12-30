@@ -12,6 +12,7 @@
  */
 
 import type { AskRow } from '../../../contract/index.ts';
+import type { AskList } from '../../lib/ask-store.ts';
 import { type InboxFilter, inboxRows } from '../../lib/places.ts';
 import { arrivals, isTyped } from './deck-order.ts';
 
@@ -46,6 +47,15 @@ export const elsewhereOf = (
   needs: filter === 'updates' ? inboxRows(rows, 'needs').length : 0,
   cut,
 });
+
+type Read = Pick<AskList, 'next' | 'held' | 'failed' | 'complete'>;
+
+/**
+ * Whether what the page read may be missing something: a read with more pages behind it, one that failed, one that is only what this device
+ * held, or one that has not reached its end yet. "Nothing is open" is only known from a whole read of both lists (the items and the Requests).
+ */
+export const mayBeMore = (items: Read, requests: Read): boolean =>
+  [items, requests].some(read => typeof read.next === 'string' || read.failed || read.held || !read.complete);
 
 const nothingOpen = (elsewhere: Elsewhere): boolean =>
   elsewhere.requests === 0 && elsewhere.updates === 0 && elsewhere.needs === 0 && !elsewhere.cut;

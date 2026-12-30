@@ -8,6 +8,7 @@ import {
   emptyLine,
   endCounts,
   type Elsewhere,
+  mayBeMore,
   newLine,
   skippedQuestion,
   typedLine,
@@ -111,5 +112,23 @@ describe('what is open outside the deck', () => {
     expect(elsewhereLine({ ...none, updates: 1, cut: true })).toBe(
       'Still open: 1 update. There may be more in the list.',
     );
+  });
+});
+
+describe('whether a read may be missing something', () => {
+  const whole = { next: null, held: false, failed: false, complete: true } as const;
+  it('is false only when both lists were read to their end by this device', () => {
+    expect(mayBeMore(whole, whole)).toBe(false);
+  });
+  it('is true for more pages, a failed read, a held copy, and a read that has not ended — in either list', () => {
+    for (const bad of [
+      { ...whole, next: 'c1', complete: false },
+      { ...whole, failed: true },
+      { ...whole, held: true },
+      { ...whole, next: undefined, complete: false },
+    ]) {
+      expect(mayBeMore(bad, whole), JSON.stringify(bad)).toBe(true);
+      expect(mayBeMore(whole, bad), JSON.stringify(bad)).toBe(true);
+    }
   });
 });
