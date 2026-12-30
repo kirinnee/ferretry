@@ -16,7 +16,7 @@ export default {
       held => Object.keys(held).length > 0,
       () => true,
     );
-    registerNotices(
+    const { movesHeldByJobs } = registerNotices(
       f.daemon,
       loginNoticeReader({
         list: () => credentials.list(),
@@ -34,6 +34,7 @@ export default {
     const memory = new StateNoticeMemory(kernel.state);
     return {
       port: {
+        movesHeldByJobs,
         autoMoveAnswers: async () =>
           autoMoveAnswers(files(), id => loginFileInEffect(kernel.config, id), await memory.read()),
       },

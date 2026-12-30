@@ -28,8 +28,9 @@ export function registerNotices(
   context: LoginsDaemonContext,
   reader: LoginNoticeReader,
   noLoginEver: () => Promise<boolean>,
-): LoginNotices {
+): { readonly notices: LoginNotices; readonly movesHeldByJobs: (ask: () => Promise<boolean>) => void } {
   const { clock, jobs, log, state } = context.kernel;
+  let jobsHold: (() => Promise<boolean>) | undefined;
   const notices = new LoginNotices({
     asks: () => context.uses.asks.current(),
     reader,
@@ -38,6 +39,7 @@ export function registerNotices(
     noLoginEver,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
+    jobsHold: () => jobsHold,
   });
   jobs.add({
     id: LOGIN_NOTICES_JOB,
@@ -46,5 +48,12 @@ export function registerNotices(
       await notices.reconcile(signal);
     },
   });
-  return notices;
+  return {
+    notices,
+    // The answer comes after the first pass of a start: look again now, not in five minutes.
+    movesHeldByJobs: ask => {
+      jobsHold = ask;
+      jobs.kick(LOGIN_NOTICES_JOB);
+    },
+  };
 }
