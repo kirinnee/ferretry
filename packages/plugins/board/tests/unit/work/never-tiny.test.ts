@@ -500,19 +500,24 @@ describe('a ferret does not call such a task tiny or low risk', () => {
     expect(lead.store.cards.get(F8)?.work.stage).toBe('work');
 
     for (const harmless of ['in blue, please', undefined]) {
-      const small = waits(harmless);
-      const moved = await small.work.move(F8, go, LEAD).then(
-        () => 'moved',
-        (error: unknown) => String(error),
-      );
+      const moved = await waits(harmless)
+        .work.move(F8, go, { kind: 'ferret', ferret: 'child' })
+        .then(
+          () => 'moved',
+          (error: unknown) => String(error),
+        );
       // It wants its plan then; that is another sentence, and not about his words.
       expect(moved).toContain('has no approved spec');
       expect(moved).not.toContain('always gets a plan first');
+      // Its lead goes on all the same, and the answer says it moved without the plan.
+      const led = waits(harmless);
+      expect((await led.work.move(F8, go, LEAD)).next).toContain('Moved without');
+      expect(led.store.cards.get(F8)?.work.stage).toBe('work');
     }
     // One that was at work, was parked and goes on: a triage is not taken there, so it gets its plan; with harmless words it goes on.
     const goesOn = async (words: string) =>
       await waits(words, { work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never })
-        .work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD)
+        .work.move(F8, { stage: 'work', reason: 'it goes on' }, { kind: 'ferret', ferret: 'child' })
         .then(
           () => 'moved',
           (error: unknown) => String(error),
