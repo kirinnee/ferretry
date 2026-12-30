@@ -7,7 +7,7 @@ import {
   type AskRow,
   parseFindQuery,
 } from '@ferretry/core-asks/contract/v2';
-import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { INPUT_LIST_WHY, inputListSubject } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRow, AskMessagesPage, AskRowsPage, AskTabsPage, AskVersionsPage } from '../../contract/index.ts';
 
 /** The three child pages of one ask. */
@@ -60,11 +60,11 @@ export class AskReads {
 function coverRow(row: AskRow): AskRow {
   if (row.type !== 'input') return row;
   const { summary: _summary, ...rest } = row;
-  return { ...rest, title: INPUT_LIST_SUBJECT, summary: INPUT_LIST_WHY };
+  return { ...rest, title: inputListSubject(row.title), summary: INPUT_LIST_WHY };
 }
 
 /** The full `input` ask: the fixed sentences, nothing else it holds. */
 function coverFull(ask: AskFull): AskFull {
   const { recommendation: _r, howToResolve: _h, context: _c, options: _o, answer: _a, summary: _s, ...rest } = ask;
-  return { ...rest, title: INPUT_LIST_SUBJECT, why: INPUT_LIST_WHY };
+  return { ...rest, title: inputListSubject(ask.title), why: INPUT_LIST_WHY };
 }
