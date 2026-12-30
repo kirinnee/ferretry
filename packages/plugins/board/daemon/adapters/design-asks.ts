@@ -29,6 +29,8 @@ export class AsksDesignAsks implements DesignAsks {
     private readonly door: Pick<BoardDoor, 'raise'>,
     /** Whether a ferret can have an item now: the Agenda is on. */
     private readonly items?: () => boolean,
+    /** Told that the question about a task's design is over, also when its item could not be closed. Never rejects. */
+    private readonly over?: (task: TaskId) => Promise<void>,
   ) {}
 
   async raise(item: DesignItem): Promise<void> {
@@ -96,8 +98,12 @@ export class AsksDesignAsks implements DesignAsks {
   }
 
   async close(task: TaskId, version: number, reason: DesignClose): Promise<void> {
-    for (const row of await this.rows(task, version, ['open', 'answered']))
-      await this.asks.close(row.id, { reason }, { requestId: requestIdOf('design-close', row.id, reason) });
+    try {
+      for (const row of await this.rows(task, version, ['open', 'answered']))
+        await this.asks.close(row.id, { reason }, { requestId: requestIdOf('design-close', row.id, reason) });
+    } finally {
+      await this.over?.(task);
+    }
   }
 
   async takeBack(task: TaskId, version: number, note: string): Promise<'taken' | 'busy' | 'none'> {

@@ -96,8 +96,9 @@ const leadLeftLine = (question: Pick<YesQuestion, 'of'>): string =>
 const leadLeftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
   `The ferret that leads this task decides who says yes to the ${question.of} (version ${String(question.version)}), and neither it nor one above it can be told now. Say yes yourself, or start a ferret for the task. The whole ${question.of} is on this page, with Approve while it is open.`;
 /** Whether a mark says that a plan or a design waits, and nothing else. */
-const isMark = (line: string): boolean =>
-  (['spec', 'design'] as const).some(of => line === leftLine({ of }) || line === leadLeftLine({ of }));
+const isMarkOf = (of: YesQuestion['of'], line: string): boolean =>
+  line === leftLine({ of }) || line === leadLeftLine({ of });
+const isMark = (line: string): boolean => isMarkOf('spec', line) || isMarkOf('design', line);
 const noYesYet = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | 'version'>): string =>
   `The ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) has no yes yet`;
 /** What the lead hears about a yes that is its own to give. `items`: a ferret has items to show it on. */
@@ -132,6 +133,9 @@ export interface NotShownPorts {
   readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
   /** Ends every mark that says one of these lines and nothing else, on every task but these. */
   readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  /** The line that stands on a task for the owner to read, and its end; twice is as once. */
+  readonly line: (task: TaskId) => Promise<string | undefined>;
+  readonly end: (task: TaskId, why: string) => Promise<void>;
   /** Whether the Agenda is on: where it is off no ferret has an item to show a plan on, so none is told to. */
   readonly itemsOn: () => boolean;
   readonly nowMs: () => number;
@@ -154,6 +158,19 @@ export class NotShown {
   async look(): Promise<void> {
     this.looking = this.looking.then(async () => await this.once());
     await this.looking;
+  }
+
+  /**
+   * The question about this task's plan or design is over: a yes, a change, a "not now" or a newer version, whoever said it and wherever. What the owner reads on the
+   * task ends in the same act, not at the next look, which stays for whatever is missed here. It never rejects: a yes does not fail for a line.
+   */
+  async answered(task: TaskId, of: YesQuestion['of']): Promise<void> {
+    try {
+      const line = await this.ports.line(task);
+      if (line !== undefined && isMarkOf(of, line)) await this.ports.end(task, 'it was answered');
+    } catch (error) {
+      this.failed(`&${task}`, error);
+    }
   }
 
   private async once(): Promise<void> {

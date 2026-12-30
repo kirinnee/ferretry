@@ -8,7 +8,13 @@ import {
   clipAtWord,
 } from '@ferretry/core-asks/contract/v2';
 import { ROUNDS_STOPS, SPEC_APPROVE, specIntent, type TaskId } from '../../contract/index.ts';
-import { specEntry, type SpecApprovalDraft, type SpecAsks, type SpecClose } from '../lib/work/spec-service.ts';
+import {
+  parseSpecEntry,
+  specEntry,
+  type SpecApprovalDraft,
+  type SpecAsks,
+  type SpecClose,
+} from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
@@ -62,6 +68,8 @@ export class AsksSpecAsks implements SpecAsks {
     private readonly door: SpecDoor,
     /** Whether a ferret can have an item now: the Agenda is on. */
     private readonly items?: () => boolean,
+    /** Told that the question about a task's plan is over, also when its item could not be closed. Never rejects. */
+    private readonly over?: (task: TaskId) => Promise<void>,
   ) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
@@ -132,10 +140,15 @@ export class AsksSpecAsks implements SpecAsks {
    * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
    */
   async withdraw(entry: string, reason: SpecClose, note?: string): Promise<void> {
-    for (const ask of await this.rows(entry, ['open', 'answered']))
-      await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
-        requestId: requestIdOf('spec-close', ask.id, reason),
-      });
+    try {
+      for (const ask of await this.rows(entry, ['open', 'answered']))
+        await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
+          requestId: requestIdOf('spec-close', ask.id, reason),
+        });
+    } finally {
+      const task = parseSpecEntry(entry)?.id;
+      if (task !== undefined) await this.over?.(task);
+    }
   }
 
   async open(entry: string): Promise<string | undefined> {

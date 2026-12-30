@@ -239,6 +239,19 @@ describe('AsksSpecAsks', () => {
     );
   });
 
+  it('should say that a question is over, also when its item could not be closed', async () => {
+    const over: string[] = [];
+    const asks = {
+      find: async () => ({ rows: [{ id: 'A5' }] }),
+      close: async () => {
+        throw new Error('asks is down');
+      },
+    };
+    const adapter = new AsksSpecAsks(asks as never, doorTo({} as never), undefined, async task => void over.push(task));
+    await should(adapter.withdraw('spec:F1:v1', 'approved')).be.rejectedWith('asks is down');
+    should(over).eql(['F1']);
+  });
+
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
     const { closed, adapter } = view();
 
