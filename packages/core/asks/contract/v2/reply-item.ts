@@ -13,6 +13,7 @@ import {
   IF_THE_ANSWER,
   lineOf,
   NEEDS_PRESS,
+  NO_ANSWER_TO_IT,
   NOTHING_ANSWERED,
   splitFileList,
   WHICH_ONE,
@@ -98,16 +99,17 @@ function askedOfAll(items: readonly WaitingItem[]): readonly string[] {
 
 /**
  * Words written while items wait, which this device does not take for the answer of one: a reply that names them all, each with its question and choices.
- * None is answered by it; the ferret reads what the words are for ({@link IF_THE_ANSWER}, {@link WHICH_ONE}).
+ * None is answered by it; the ferret reads what the words are for ({@link IF_THE_ANSWER}, {@link WHICH_ONE},
+ * {@link NO_ANSWER_TO_IT}): a new wish is no part of an item that only happened to wait.
  */
 export function aboutWaitingText(items: readonly [WaitingItem, ...WaitingItem[]], words: string): string {
   const [first, ...others] = items;
   const one = others.length === 0;
-  if (one && first.needsPress === true) return aboutItemText(first.item, words, { needsPress: true });
+  const pressOnly = one && first.needsPress === true;
   const named = items.map(({ item }) => `${ASK_REFERENCE_SIGIL}${item.id} (${titleOf(item)})`);
-  const head = `The owner wrote about ${named.join(', ')} (${one ? IF_THE_ANSWER : WHICH_ONE}):`;
+  const head = `The owner wrote about ${named.join(', ')} (${pressOnly ? NO_ANSWER_TO_IT : one ? IF_THE_ANSWER : WHICH_ONE}):`;
   const asked = one ? askedLines(first.item) : askedOfAll(items);
-  return [head, fencedWords(words), '', ...asked, `${NOTHING_ANSWERED}.`].join('\n');
+  return [head, fencedWords(words), '', ...asked, `${NOTHING_ANSWERED}${pressOnly ? NEEDS_PRESS : '.'}`].join('\n');
 }
 
 /** The person's own words of a message alone (Edit, Take back): without the item, the question, the choices and our last lines. The text itself when it is no reply. */
