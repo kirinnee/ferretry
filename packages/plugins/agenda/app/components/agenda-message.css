@@ -155,3 +155,76 @@
   padding: 8px 10px;
   white-space: pre-wrap;
 }
+/* WHAT THE FERRET WAS ASKED, under the owner's words: the question, small, and its choices as short plain lines. A choice is never a
+   button: no ground, no border, no pointer. The pressed one is named in words ("Picked") as well as set heavier. */
+.fy-message .fy-agenda-msg-question {
+  color: var(--muted);
+  font-size: 0.8em;
+  line-height: 1.35;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.fy-agenda-msg-choices {
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8em;
+  gap: 2px;
+  line-height: 1.35;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.fy-agenda-msg-choices > li {
+  align-items: baseline;
+  column-gap: var(--gap-sm);
+  cursor: inherit;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.fy-agenda-msg-choice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-agenda-msg-choices > li[data-picked] {
+  color: var(--bubble-fg, var(--fg));
+  font-weight: var(--weight-strong);
+}
+.fy-agenda-msg-picked {
+  align-items: center;
+  color: var(--accent-strong);
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  white-space: nowrap;
+}
+.fy-agenda-msg-fold {
+  color: var(--muted);
+  font-size: 0.8em;
+  margin-top: 2px;
+}
+/* "and 5 more" and "Show fewer": plain underlined words, the one place in the card that is a control. */
+.fy-agenda-msg-more {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8em;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fy-agenda-msg-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fy-agenda-msg-more-note {
+  color: var(--muted);
+}
+.fy-message .fy-agenda-msg-nothing {
+  color: var(--muted);
+  font-size: 0.8em;
+  margin: 6px 0 0;
+}

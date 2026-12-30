@@ -46,6 +46,38 @@ describe('outboxSender', () => {
   });
 });
 
+describe('outboxSender, the draft of a closed page', () => {
+  test('reads the chat’s draft, and an item’s by its name', async () => {
+    const calls: unknown[] = [];
+    const draft = {
+      v: 1,
+      ferret: 's1',
+      generation: 'g',
+      epoch: 2,
+      rev: 7,
+      text: 'Hel',
+      items: [],
+      updatedAt: '2026-10-16T00:00:00.000Z',
+    };
+    const sender = outboxSender(
+      daemon,
+      { send: async () => ({}) as never },
+      {
+        call: async <Answer>(route: string, init?: unknown): Promise<Answer> => {
+          calls.push([route, init]);
+          return draft as Answer;
+        },
+      },
+    );
+    expect(await sender.draft?.('s1', undefined)).toMatchObject({ generation: 'g', epoch: 2, rev: 7, text: 'Hel' });
+    await sender.draft?.('s1', 'A5' as never);
+    expect(calls).toEqual([
+      ['GET /v1/ferrets/:ferretId/shared-draft', { params: { ferretId: 's1' } }],
+      ['GET /v1/ferrets/:ferretId/shared-draft', { params: { ferretId: 's1' }, query: { item: 'A5' } }],
+    ]);
+  });
+});
+
 describe('watchOutbox', () => {
   const outbox = () => {
     let n = 0;

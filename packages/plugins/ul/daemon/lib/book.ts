@@ -11,7 +11,8 @@ export interface WordStore {
 
 /** The words a project's own repository explains (its `UL.yaml` files). Never throws: a project that cannot be read has no words. */
 export interface ProjectWordSource {
-  read(project: string): Promise<readonly Word[]>;
+  /** `place` is a project namespace id; a part's words say the part they are the language of (`space`). */
+  read(place: string): Promise<readonly (Word & { readonly space?: string })[]>;
 }
 
 /** The namespace would hold more words than it may: nothing was written. */
@@ -59,7 +60,7 @@ export function shownWords(words: readonly Word[], from: ShownWord['from']): Sho
  */
 function withPlurals(words: readonly ShownWord[]): ShownWord[] {
   const taken = new Set(words.flatMap(word => [word.term, ...(word.aliases ?? [])].map(keyOf)));
-  return words.map(({ term, aliases = [], meaning, from }) => {
+  return words.map(({ term, aliases = [], meaning, from, space }) => {
     const seen = new Set([keyOf(term)]);
     const plurals = [term, ...aliases].flatMap(name => {
       const plural = pluralOf(name);
@@ -69,7 +70,13 @@ function withPlurals(words: readonly ShownWord[]): ShownWord[] {
     const others = [...aliases, ...plurals]
       .filter(name => !seen.has(keyOf(name)) && seen.add(keyOf(name)) !== undefined)
       .slice(0, DRAWN_NAMES);
-    return { term, ...(others.length === 0 ? {} : { aliases: others }), meaning, from };
+    return {
+      term,
+      ...(others.length === 0 ? {} : { aliases: others }),
+      meaning,
+      from,
+      ...(space === undefined ? {} : { space }),
+    };
   });
 }
 
@@ -96,7 +103,7 @@ export class WordBook {
   async words(places: readonly WordSpace[]): Promise<ShownWord[]> {
     const layers = await Promise.all(
       places.map(async (space, index) => {
-        let read: readonly Word[];
+        let read: readonly (Word & { readonly space?: string })[];
         try {
           read = space.kind === 'project' ? await this.projects.read(space.id) : await this.store.read(space);
         } catch (error) {
@@ -108,11 +115,12 @@ export class WordBook {
           read = [];
         }
         return {
-          words: read.map(({ term, aliases, meaning }) => ({
+          words: read.map(({ term, aliases, meaning, space: part }) => ({
             term,
             ...(aliases === undefined ? {} : { aliases }),
             meaning,
             from: space.kind,
+            ...(part === undefined ? {} : { space: part }),
           })),
         };
       }),

@@ -14,6 +14,8 @@ import {
   parseHarnessDialog,
   readDialogFrame,
 } from '../../../../daemon/lib/tmux/harness-dialog.ts';
+import { idlePromptShown, promptIsReady } from '../../../../daemon/lib/tmux/pane.ts';
+import { paneShowsOpenPicker } from '../../../../daemon/lib/tmux/picker-screen.ts';
 
 /**
  * The harness's own dialog a pane is parked on, read off real captured frames.
@@ -1175,5 +1177,26 @@ describe('parseHarnessDialog — a full page with one answer, Enter to continue 
     should(
       [idle, quoted, noRule, oneLine, underComposer, numbered, notWhole].map(frame => parseHarnessDialog(frame)),
     ).deepEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('a Codex list longer than its window (0.170.0, 0.180.0: a lone arrow stands above or below the rows)', () => {
+  const frames = ['codex-0.170.0-long-list', 'codex-0.180.0-long-list', 'codex-0.180.0-long-list-unnumbered'];
+
+  it('is a dialog, so the pane is no idle prompt while the list stands open', () => {
+    for (const name of frames) {
+      const frame = readFileSync(join(import.meta.dir, '../../../fixtures/codex-lists', `${name}.txt`), 'utf8');
+      should([name, paneBlockingDialog(frame) !== undefined, promptIsReady(frame), idlePromptShown(frame)]).deepEqual([
+        name,
+        true,
+        false,
+        false,
+      ]);
+      // A `/model` just typed opened this list: Codex did not take it for a message.
+      should([name, paneShowsOpenPicker(frame)]).deepEqual([name, true]);
+      // The same rows with a status under them are scrollback above a composer, or a draft that starts with spaces.
+      const closed = frame.replace('enter select · esc back', '› Ask Codex to do anything');
+      should([name, paneShowsOpenPicker(closed)]).deepEqual([name, false]);
+    }
   });
 });

@@ -9,6 +9,11 @@
  *     grammar's own `^A6`, proved and opened exactly as everywhere else; the chat's time and ticks end the same row;
  *   * the owner's words, whole, under that row.
  *
+ *   * WHAT THE FERRET WAS ASKED (when the text carries it): the question, small, and its choices as short plain lines, the pressed one
+ *     marked IN WORDS ("Picked") as well as by weight; no choice is drawn as a button. Over 6 choices, or long ones, the card holds the
+ *     pressed one (nothing pressed: the first ones) and says "and 5 more"; one press on that line, by keyboard too, shows all;
+ *   * for words about an item that only a press can allow, one small line says that nothing was answered.
+ *
  * NOTHING IS HIDDEN. The text the ferret received is one press away: a press on the card opens it with its copy key, and the same
  * control stays in the page for the keyboard and a screen reader ("Show sent text"); the card is a reading of it, never a replacement.
  * The card is only a body: the time, the ticks and the menu of the owner's message stay the chat's own, so the message is one element
@@ -19,6 +24,36 @@ import type { OwnerReply, OwnerReplyKind, OwnerReplyPart } from '@ferretry/core-
 import { Check } from 'lucide-react';
 import { type MouseEvent, useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
+
+/** One question the reply was about, as the reader (`readOwnerReply`) gives it back: its choices, the pressed one marked. */
+export interface AskedQuestion {
+  readonly question: string;
+  readonly choices: readonly { readonly label: string; readonly picked?: true }[];
+  /** How many more choices the text itself cut off (its own "and 3 more"). */
+  readonly more?: number;
+}
+
+/** What the reader adds to a part when the text carries the item as it was read. */
+type PartWithItem = OwnerReplyPart & { readonly asked?: readonly AskedQuestion[]; readonly nothingAnswered?: true };
+
+/** More than this many choices, or any one this long (letters), and the card folds them. */
+export const FOLD_OVER = 6;
+export const LONG_CHOICE = 40;
+/** A folded card with nothing pressed shows this many of the first choices. */
+const FOLDED_FIRST = 3;
+
+/** Which choices a card shows, and how many it leaves behind (the text's own cut-off included). Pure, so a row can walk it. */
+export function foldChoices(
+  asked: AskedQuestion,
+  open: boolean,
+): { readonly shown: AskedQuestion['choices']; readonly hidden: number; readonly foldable: boolean } {
+  const { choices } = asked;
+  const folds = choices.length > FOLD_OVER || choices.some(choice => choice.label.length > LONG_CHOICE);
+  if (!folds || open) return { shown: choices, hidden: asked.more ?? 0, foldable: folds };
+  const picked = choices.filter(choice => choice.picked === true);
+  const shown = picked.length > 0 ? picked : choices.slice(0, FOLDED_FIRST);
+  return { shown, hidden: choices.length - shown.length + (asked.more ?? 0), foldable: true };
+}
 
 /** The title of an item the text did not name, when the app holds it; `undefined` when it does not. */
 export type ReplyTitleLookup = (id: string) => string | undefined;
@@ -57,7 +92,66 @@ function ReferenceChip({ id, reference = '^' }: { readonly id: string; readonly 
   );
 }
 
-function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly titleOf: ReplyTitleLookup }) {
+function AskedBlock({ asked }: { readonly asked: AskedQuestion }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const { shown, hidden, foldable } = foldChoices(asked, open);
+  return (
+    <div className="fy-agenda-msg-asked" data-asked="">
+      <p className="fy-agenda-msg-question">{asked.question}</p>
+      {shown.length === 0 ? null : (
+        <ul className="fy-agenda-msg-choices" id={listId}>
+          {shown.map((choice, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the choices are a fixed reading of one text, in its order
+            <li data-picked={choice.picked === true ? '' : undefined} key={at}>
+              <span className="fy-agenda-msg-choice">{choice.label}</span>
+              {choice.picked === true ? (
+                <span className="fy-agenda-msg-picked">
+                  <Check aria-hidden="true" size={12} strokeWidth={2.5} /> Picked
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {foldable && (!open || hidden > 0) ? (
+        <div className="fy-agenda-msg-fold">
+          {!open && hidden > 0 ? (
+            <button
+              aria-controls={listId}
+              aria-expanded={false}
+              className="fy-agenda-msg-more"
+              onClick={event => {
+                event.stopPropagation();
+                setOpen(true);
+              }}
+              type="button"
+            >
+              and {hidden} more
+            </button>
+          ) : null}
+          {open && hidden > 0 ? <span className="fy-agenda-msg-more-note">and {hidden} more</span> : null}
+        </div>
+      ) : null}
+      {foldable && open ? (
+        <button
+          aria-controls={listId}
+          aria-expanded
+          className="fy-agenda-msg-more"
+          onClick={event => {
+            event.stopPropagation();
+            setOpen(false);
+          }}
+          type="button"
+        >
+          Show fewer
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ReplyPart({ part, titleOf }: { readonly part: PartWithItem; readonly titleOf: ReplyTitleLookup }) {
   const titles = part.items
     .map(item => item.title ?? titleOf(item.id))
     .filter((title): title is string => title !== undefined && title !== '');
@@ -86,6 +180,13 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
       </div>
       {part.unlabelled === undefined ? null : <p className="fy-agenda-msg-note">Picked {part.unlabelled}</p>}
       {part.words === '' ? null : <p className="fy-agenda-msg-text">{part.words}</p>}
+      {(part.asked ?? []).map((asked, at) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the questions are a fixed reading of one text, in its order
+        <AskedBlock asked={asked} key={at} />
+      ))}
+      {part.nothingAnswered === true ? (
+        <p className="fy-agenda-msg-nothing">Nothing was answered: only a press on the item counts.</p>
+      ) : null}
       {part.note === undefined ? null : (
         <p className="fy-agenda-msg-note">
           <span className="fy-agenda-msg-note-label">Note:</span> {part.note}
@@ -121,7 +222,7 @@ export function OwnerReplyCards({
     <div className="fy-agenda-msg" data-agenda-message={reply.parts.length > 1 ? 'batch' : 'single'} onClick={press}>
       {reply.parts.map((part, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts are a fixed reading of one text, in its order
-        <ReplyPart key={at} part={part} titleOf={titleOf} />
+        <ReplyPart key={at} part={part as PartWithItem} titleOf={titleOf} />
       ))}
       {/* Out of sight at rest, in the page for the keyboard and a screen reader; shown while it has focus. */}
       <button
