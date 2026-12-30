@@ -9,7 +9,12 @@ import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { DEFAULT_CAPABILITY_GRANTS } from '../../../../gate/contract/index.ts';
 import { deviceStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeSealedDocuments, FakeVault } from '../../../../vault/contract/testing/index.ts';
-import { DevicesFile, HOSTED_APP_ORIGIN, PasskeysFile } from '../../../../../plugins/access/contract/index.ts';
+import {
+  DevicesFile,
+  HeldDevicesFile,
+  HOSTED_APP_ORIGIN,
+  PasskeysFile,
+} from '../../../../../plugins/access/contract/index.ts';
 import { padInputValue } from '../../../../../plugins/accounts/contract/routes/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { device, fixedClock, type TestHost, testHost } from '../../../testing/index.ts';
@@ -53,6 +58,7 @@ async function world(): Promise<TestHost> {
   const daemonId = host.identity.daemonId;
   host.state('access').plant(
     DevicesFile,
+    HeldDevicesFile,
     JSON.stringify({
       format: 1,
       daemonId,

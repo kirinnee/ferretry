@@ -10,7 +10,7 @@ import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { AccessPort, type AccessApi, DevicesFile, PushFile } from '../../../contract/index.ts';
+import { AccessPort, type AccessApi, DevicesFile, HeldDevicesFile, PushFile } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 
 const hosts: TestHost[] = [];
@@ -51,6 +51,7 @@ async function world() {
   const spki = Buffer.from(await crypto.subtle.exportKey('spki', signing.publicKey)).toString('base64url');
   host.state('access').plant(
     DevicesFile,
+    HeldDevicesFile,
     JSON.stringify({
       format: 1,
       daemonId: host.identity.daemonId,

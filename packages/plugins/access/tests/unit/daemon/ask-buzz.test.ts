@@ -16,7 +16,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { AskBuzzesFile, DevicesFile, PushFile } from '../../../contract/index.ts';
+import { AskBuzzesFile, DevicesFile, HeldDevicesFile, PushFile } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 
 const hosts: TestHost[] = [];
@@ -47,6 +47,7 @@ async function world(ledger?: string, change: (asks: AsksApiV2) => AsksApiV2 = a
   const spki = Buffer.from(await crypto.subtle.exportKey('spki', signing.publicKey)).toString('base64url');
   host.state('access').plant(
     DevicesFile,
+    HeldDevicesFile,
     JSON.stringify({
       format: 1,
       daemonId: host.identity.daemonId,
