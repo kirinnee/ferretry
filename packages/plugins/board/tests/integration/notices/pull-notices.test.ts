@@ -96,7 +96,7 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
         ...{ kind: 'notice', title, why: 'It is ready.', raisedBy: 'agent', from: LEAD, urgency: 2 },
         about: { kind: 'ferret', ref: LEAD },
       } as never,
-      { requestId: `own-${title}` },
+      { requestId: `own-${String(linked.size)}` },
     );
     linked.set(id as string, tasks);
   };
