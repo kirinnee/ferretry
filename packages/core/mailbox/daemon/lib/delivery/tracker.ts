@@ -281,6 +281,18 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   }
 
   /**
+   * The sends one look reads the transcript for. One that ended as not delivered is still looked for (its record may have been
+   * misread), but not when its runner says it was never sent: no record of it can exist, and one with its words is another send's.
+   */
+  private async lookedFor(id: SessionId, records: readonly SendRecord[], now: number): Promise<SendRecord[]> {
+    const watched = records.filter(record => this.watches(record, now));
+    const never = await Promise.all(
+      watched.map(async record => record.fate === 'timed_out' && (await this.letGoUnsent(id, record))),
+    );
+    return watched.filter((_, at) => never[at] !== true);
+  }
+
+  /**
    * One look, then the news a crash left owed. The debt is paid AFTER the proofs so a send this look finds
    * delivered after all is not reported lost, and in a `finally` so a look that threw does not leave it
    * unpaid. A notice already sent dedupes under its own key.
@@ -349,7 +361,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const now = Date.parse(this.ports.clock.now());
     // A person's send nothing has been typed for goes FIRST: it is the owner's message, and every other
     // send in this look would otherwise be typed ahead of it into the same queue.
-    const watched = records.filter(record => this.watches(record, now)).sort(untypedFirst);
+    const watched = (await this.lookedFor(id, records, now)).sort(untypedFirst);
     if (watched.length === 0) return undefined;
     const oldest = Math.min(...watched.map(record => Date.parse(record.acceptedAt)));
     const since = new Date(oldest - this.settings.matchSlackMs).toISOString();
@@ -912,7 +924,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (current === undefined) throw new Error('the send disappeared before its resend');
       if (!isOpenSend(current) || current.attempt !== record.attempt || current.attemptAt !== record.attemptAt)
         return current;
-      const watching = latest.filter(row => this.watches(row, now));
+      const watching = await this.lookedFor(id, latest, now);
       const since = new Date(
         Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
       ).toISOString();

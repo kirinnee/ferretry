@@ -405,6 +405,9 @@ function ownedBy(input: ObservedHumanInput, record: SendRecord): boolean {
  * text and was written no earlier than its acceptance, so five identical "continue"s are proven by
  * five records, in order, and an older identical message can never prove a newer send. A record a
  * delivered send already cites (`claimed`) is never offered again.
+ *
+ * A send that already ENDED as not delivered comes after all the others: the person has mostly sent the same words again,
+ * and the record is that newer send's. Taken by the old one, the new one would wait for a proof that already stands there.
  */
 function judgeSends(
   watched: readonly SendRecord[],
@@ -415,7 +418,8 @@ function judgeSends(
   const taken = new Set(claimed);
   const verdicts = new Map<string, SendVerdict>();
   const ordered = [...watched].sort((left, right) => Date.parse(left.acceptedAt) - Date.parse(right.acceptedAt));
-  for (const record of ordered) {
+  const ended = (record: SendRecord): boolean => record.fate === 'timed_out';
+  for (const record of [...ordered.filter(each => !ended(each)), ...ordered.filter(ended)]) {
     const needle = normalized(record.matchText ?? record.message);
     const since = evidenceSince(record, slackMs);
     const after = (input: ObservedHumanInput): boolean =>

@@ -495,6 +495,9 @@ delivers it all the same — and only a send nothing was ever typed for is `time
 send stays watched for the repair window (`repairLimitMs`, 3 days), like a cancelled one, so a record
 the transcript holds corrects it to delivered: the rows the old reader got wrong correct themselves the
 next time their ferret's sends are read.
+The person has mostly sent the same words again by then, so every other send takes its record FIRST and one that ended as
+`timed_out` only what is left. One its runner says it NEVER sent (`Runner.neverSent`) is not looked for at all: no record of it can
+exist, and one with its words is another send's.
 
 **A paste Claude lifted an image out of is the same message.** Claude Code records a long typed message as
 `<pasted_content id="…">…</pasted_content id="…">`, and an image path in it that names a real file becomes an
