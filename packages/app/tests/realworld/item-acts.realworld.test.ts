@@ -443,6 +443,8 @@ test('the task stands beside its item: one tab, the words typed stay, and one ye
     await until('the item has its yes', async () => (await actsOn(item))[0]?.ended?.said === 'yes');
     // Whichever was pressed, the item says that it is approved.
     await desk.locator('[data-act-ended="yes"]').waitFor({ timeout: 30_000 });
+    // And the task says no more that it waits for an answer: only the item's Got it is left. (Its page reads itself anew every 30 s anyway.)
+    await desk.locator('[data-ferret-side] [data-section="asks"]').waitFor({ state: 'detached', timeout: 10_000 });
     await sleep(1_500);
     expect(await desk.locator(`${other}:enabled`).count()).toBe(0);
     await shot(desk, `13-given-on-${pressedOn.replace('the ', '')}`);
