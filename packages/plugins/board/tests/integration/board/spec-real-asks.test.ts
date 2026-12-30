@@ -357,7 +357,7 @@ describe('the topic’s word, through real Asks', () => {
   });
 
   test('a question from before is closed by the clock, not answered: no word is written for the owner', async () => {
-    const { made, view, wiring, agendas, agendaOf } = await rigged([{ id: id(5), askedBy: 'agent' }]);
+    const { made, view, wiring, agendaOf } = await rigged([{ id: id(5), askedBy: 'agent' }]);
     await oldQuestion(view, made.id);
     const open = await agendaOf(`board.autonomy:${made.id}`);
     expect((await rig.service().show(open as never))?.state).toBe('open');

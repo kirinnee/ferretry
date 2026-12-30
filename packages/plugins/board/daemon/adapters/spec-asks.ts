@@ -8,13 +8,7 @@ import {
   clipAtWord,
 } from '@ferretry/core-asks/contract/v2';
 import { ROUNDS_STOPS, SPEC_APPROVE, specIntent } from '../../contract/index.ts';
-import {
-  autonomyEntry,
-  specEntry,
-  type SpecApprovalDraft,
-  type SpecAsks,
-  type SpecClose,
-} from '../lib/work/spec-service.ts';
+import { specEntry, type SpecApprovalDraft, type SpecAsks, type SpecClose } from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';

@@ -192,7 +192,16 @@ describe('a tiny job', () => {
     await w.turnEnds();
     expect(w.items()).toHaveLength(0);
     await w.quiet();
+    // The ferret hears it first, once; the owner has nothing yet.
+    expect(w.items()).toHaveLength(0);
+    expect((await w.read()).filter(text => text.includes('no item of yours tells the owner'))).toHaveLength(1);
+    await w.host.clock.advance(5 * 60_000);
+    await w.sweep();
+    expect(w.items()).toHaveLength(0);
+    await w.host.clock.advance(5 * 60_000 + 1_000);
+    await w.sweep();
     expect(w.items()).toHaveLength(1);
+    expect((await w.read()).filter(text => text.includes('no item of yours tells the owner'))).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Done: Fix the typing mistake');
     expect(item?.why).toBe('It is finished.');

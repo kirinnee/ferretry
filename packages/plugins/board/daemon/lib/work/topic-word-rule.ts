@@ -1,6 +1,6 @@
 /**
  * THE TOPIC'S OWN WORD. "Keep going on its own / ask me every time" is how a topic runs, and "ask me every time" is the rule until the owner
- * says otherwise on the topic (`fy topic autonomy`) or in words: the Board asks nobody for it. What is left here is the project's STANDING
+ * says otherwise on the topic (`fy topic autonomy`, at a terminal): the Board asks nobody for it. What is left here is the project's STANDING
  * approvals topic, which a word never holds for (it would hold for every plan of the whole project).
  */
 

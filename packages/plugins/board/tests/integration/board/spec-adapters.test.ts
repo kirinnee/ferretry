@@ -2,14 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
-import {
-  AUTONOMY_ASK,
-  AUTONOMY_OWN,
-  AsksSpecAsks,
-  SPEC_APPROVE,
-  SPEC_CHANGE,
-  SPEC_NOT_NOW,
-} from '../../../daemon/adapters/spec-asks.ts';
+import { AsksSpecAsks, SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from '../../../daemon/adapters/spec-asks.ts';
 import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
 
 const TASK = { id: 'F1', title: 'Badge colour' } as never;

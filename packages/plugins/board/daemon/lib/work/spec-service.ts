@@ -257,7 +257,7 @@ export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly v
 /** `autonomy:<topic id>`: the once-per-topic word. */
 /** What a question about how a topic runs is closed with: nothing asks it any more. */
 export const AUTONOMY_AWAY_NOTE =
-  'No longer asked: every spec comes to you for your yes until you say otherwise on the topic (fy topic autonomy), or tell its ferret in words.';
+  'No longer asked: every spec comes to you for your yes until you say otherwise on the topic (fy topic autonomy).';
 export const autonomyEntry = (topic: AskRef): string => `autonomy:${topic.id}`;
 export const parseAutonomyEntry = (entry: string): string | undefined => /^autonomy:(A[1-9][0-9]*)$/u.exec(entry)?.[1];
 
@@ -454,8 +454,6 @@ export class SpecService {
     requestId?: string,
     answeredAt?: string,
   ): Promise<WorkSpecResponse> {
-    // Whether the plan THIS yes is about needed the owner (a plan the lead could have approved is no plan "that needed a yes").
-    let neededOwner = false;
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       const spec = work.spec;
@@ -471,7 +469,6 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
-      neededOwner = decided.approver === 'owner';
       // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
       const noted = withOwnerNote(held, request.note, `the yes to spec version ${String(spec.version)}`, context);
       const joined = await this.withJoinWaits(noted, spec.markdown ?? '', context);
@@ -1518,7 +1515,7 @@ export class SpecService {
 
   /**
    * On the Board's clock: a question about how a topic runs that was raised before the rule changed closes with a word. "Ask me every time" is the
-   * rule of every topic until the owner says otherwise (`fy topic autonomy`, or in words to a ferret): nothing asks him for it. Never rejects.
+   * rule of every topic until the owner says otherwise (`fy topic autonomy`, at a terminal): nothing asks him for it. Never rejects.
    */
   async tidyAutonomy(): Promise<void> {
     await this.asks.closeAutonomy(AUTONOMY_AWAY_NOTE).catch(() => undefined);
