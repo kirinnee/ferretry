@@ -64,8 +64,8 @@ plugin. So Board, Agenda and Topics do not know this plugin, and with it off no 
 | Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                 |
 | `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                 |
 
-An item with no mark of its own shows the contexts of the tasks it is about; a topic, those of its tasks. A tiny task that crosses a border stays
-tiny: its result says so.
+An item with no mark of its own shows the contexts of the tasks it is about, with each of their crossings; a topic, those of its tasks. No page says
+that a thing stays inside: the plan of a task does. A tiny task that crosses a border stays tiny: its result says so.
 
 ## What is stored
 

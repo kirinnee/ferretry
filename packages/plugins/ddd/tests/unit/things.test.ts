@@ -84,6 +84,12 @@ describe('the mark a thing shows, by its id alone', () => {
     ]);
     expect(await shown('A99')).toBeUndefined();
   });
+
+  test('an item and a topic say each crossing of their tasks: the owner decides there, and none may go unsaid', async () => {
+    for (const id of ['A3', 'A4', 'A7'])
+      expect((await things.shownById(id))?.crossings).toEqual([{ context: 'Stock', why: 'needs the free amount' }]);
+    expect((await things.shownById('F2'))?.crossings).toEqual([]);
+  });
 });
 
 describe('what ddd adds in the general places', () => {
