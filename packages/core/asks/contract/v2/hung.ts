@@ -90,5 +90,9 @@ const LAST_LINE = /\n([^\n]*)(?=$|\n\nThe owner [a-z ]+ [\^!@]A[1-9])/gu;
 export const withoutNothingPressed = (text: string): string =>
   text.replace(LAST_LINE, (whole, line: string) => (isNothingPressedLine(line) ? '' : whole));
 
+/** What a ferret hears in the answer of the command that closed its item, when a yes waited there and no other item shows it now. */
+export const shownNoMore = (act: Pick<HungAct, 'kind' | 'thing'>): string =>
+  `the ${act.kind} of &${act.thing} still waits for the owner's yes, and no open item of yours shows it now. Put ${act.thing} into the links of the item it belongs to (fy agenda put), or raise one for it (fy agenda add): the text and Approve then stand on it by themselves.`;
+
 export const WORDS_FIRST = 'You wrote something. Your ferret reads it first. Show the button to press it now.';
 export const PRESS_FIRST = 'A question still waits on this item: say yes or no to it first, or write what you want.';
