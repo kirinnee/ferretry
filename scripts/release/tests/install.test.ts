@@ -628,26 +628,77 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
   const ASKED = 'Keep Ferretry running after you log out? [Y/n]';
   const HINT = '     loginctl enable-linger "tester"';
   const ON = '✅ Ferretry keeps running after you log out';
+  const FREE = 'loginctl --no-ask-password enable-linger tester';
   /** Off until it is turned on; what it holds is a file, as systemd keeps it. */
-  const LOGINCTL =
-    'echo "loginctl $*" >>"$LOG"; case "$1" in enable-linger) : >"$HOME/lingers" ;; *) [ -e "$HOME/lingers" ] && echo Linger=yes || echo Linger=no ;; esac';
-  const stubs = { loginctl: LOGINCTL, sudo: SUDO, id: TESTER_ID };
+  const turns = (refuses: string): string =>
+    `echo "loginctl $*" >>"$LOG"; case "$*" in ${refuses}*enable-linger*) : >"$HOME/lingers" ;; *) [ -e "$HOME/lingers" ] && echo Linger=yes || echo Linger=no ;; esac`;
+  /** As Ubuntu 24.04 does it: the own account needs no password. A stricter system refuses without one. */
+  const stubs = { loginctl: turns(''), sudo: SUDO, id: TESTER_ID };
+  const strict = { ...stubs, loginctl: turns('--no-ask-password*) exit 1 ;; ') };
   const env = { BIN_DIR: '__TOOLS__' };
   const turnedOn = (result: Outcome): readonly string[] => result.calls.filter(call => call.includes('enable-linger'));
 
-  test('yes: the command is shown, asked about, run with sudo BEFORE anything is copied, looked at again, and no hint is left', async () => {
+  test('yes: the command is shown, asked about, run without sudo BEFORE anything is copied, looked at again, and no hint is left', async () => {
     const result = await run({ stubs, env, answers: 'y\n' });
     expect(result.code).toBe(0);
-    const shown = result.out.indexOf('$ sudo loginctl enable-linger "tester"');
+    const shown = result.out.indexOf('$ loginctl enable-linger "tester"');
     expect(shown).toBeGreaterThan(-1);
-    expect(result.out).toContain('until:  sudo loginctl disable-linger "tester"');
+    expect(result.out).toContain('until:  loginctl disable-linger "tester"');
     expect(result.out.indexOf(ASKED)).toBeGreaterThan(shown);
     expect(result.out.indexOf('📦 installing to')).toBeGreaterThan(result.out.indexOf(ON));
-    expect(turnedOn(result)).toEqual(['sudo loginctl enable-linger tester', 'loginctl enable-linger tester']);
+    expect(turnedOn(result)).toEqual([FREE]);
+    expect(result.out).not.toContain('sudo');
     const service = result.calls.findIndex(call => call.startsWith('daemon install'));
-    expect(service).toBeGreaterThan(result.calls.indexOf('loginctl enable-linger tester'));
+    expect(service).toBeGreaterThan(result.calls.indexOf(FREE));
     expect(result.out).toContain(ON);
     expect(result.out).not.toContain(HINT);
+  });
+
+  test('a system that wants a password: refused without, then the same with sudo, said first', async () => {
+    const result = await run({ stubs: strict, env, answers: 'y\n' });
+    expect(turnedOn(result)).toEqual([FREE, 'sudo loginctl enable-linger tester', 'loginctl enable-linger tester']);
+    expect(result.out.indexOf('$ sudo loginctl enable-linger "tester"')).toBeGreaterThan(result.out.indexOf(ASKED));
+    expect(result.out).toContain(ON);
+  });
+
+  test('a computer without sudo: asked all the same, for most need none', async () => {
+    const free = await run({ stubs: { ...stubs, sudo: null }, env, answers: 'y\n' });
+    expect(free.out).toContain(ON);
+    const refused = await run({ stubs: { ...strict, sudo: null }, env, answers: 'y\n' });
+    expect(refused.code).toBe(0);
+    expect(refused.out).toContain('That did not turn it on.');
+    expect(refused.out).toContain(HINT);
+  });
+
+  /** A shell made by `sudo -u <person>`: loginctl does not know the account and nothing names its folder, but systemd keeps the setting. */
+  const noSession = (home: string): void =>
+    void mkdirSync(join(home, 'sys', 'run', 'systemd', 'system'), { recursive: true });
+  const noSessionEnv = { ...env, FY_INSTALL_SYSTEMD_ROOT: '__TOOLS__/../home/sys' };
+  const UNKNOWN =
+    'echo "loginctl $*" >>"$LOG"; case "$*" in *enable-linger*) mkdir -p "$HOME/sys/var/lib/systemd/linger" "$HOME/sys/run/user/1000/systemd"; : >"$HOME/sys/var/lib/systemd/linger/tester" ;; *) echo "not logged in" >&2; exit 1 ;; esac';
+  const shell = { stubs: { ...stubs, loginctl: UNKNOWN }, prepareHome: noSession };
+
+  test('a shell that is no login of its own: asked by what systemd keeps, and a yes gives the service its folder', async () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell line
+    const fy = 'echo "$* | XDG=${XDG_RUNTIME_DIR:-none}" >>"$LOG"; exit 0';
+    const result = await run({ ...shell, env: noSessionEnv, fy, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(ASKED);
+    expect(result.out).toContain(ON);
+    expect(result.calls.find(call => call.startsWith('daemon install'))).toMatch(/XDG=\S+\/run\/user\/1000$/u);
+    expect(result.out).toMatch(/run: {2}export XDG_RUNTIME_DIR="\S+\/run\/user\/1000"/u);
+  });
+
+  test('the same shell after a no: the red says the two lines that help, and only there', async () => {
+    const fy = 'echo "$*" >>"$LOG"; case "$*" in daemon*) exit 1 ;; esac';
+    const result = await run({ ...shell, env: noSessionEnv, fy, answers: 'n\n' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('     loginctl enable-linger "tester"');
+    expect(result.err).toContain('     export XDG_RUNTIME_DIR="/run/user/1000"');
+    const login = { ...noSessionEnv, XDG_RUNTIME_DIR: '/run/user/1000' };
+    const other = await run({ ...shell, env: login, fy, answers: 'n\n' });
+    expect(other.code).toBe(1);
+    expect(other.err).not.toContain('XDG_RUNTIME_DIR');
   });
 
   test('no, and a terminal that closed: nothing is run, the service is installed, and the line stands at the end', async () => {
@@ -662,13 +713,12 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
     }
   });
 
-  test('nobody to say yes (no terminal, FY_INSTALL_YES=1, an update), or no sudo: no question, only the line', async () => {
+  test('nobody to say yes (no terminal, FY_INSTALL_YES=1, an update): no question, only the line', async () => {
     const answers = 'y\n';
     const nobody: readonly Parameters<typeof run>[0][] = [
       { stubs, env },
       { stubs, env: { ...env, FY_INSTALL_YES: '1' }, answers },
       { stubs, env: { ...env, FY_UPDATE_KEEPS_PROGRAMS: '1' }, answers },
-      { stubs: { ...stubs, sudo: null }, env, answers },
     ];
     for (const spec of nobody) {
       const result = await run(spec);
@@ -681,7 +731,7 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
 
   test('a sudo that refuses, and one that says yes while nothing changed: said as not turned on, and the install goes on', async () => {
     for (const sudo of [SUDO_REFUSES, 'exit 0']) {
-      const result = await run({ stubs: { ...stubs, sudo }, env, answers: 'y\n' });
+      const result = await run({ stubs: { ...strict, sudo }, env, answers: 'y\n' });
       expect(result.code).toBe(0);
       expect(result.out).toContain('That did not turn it on.');
       expect(result.out).not.toContain(ON);
@@ -692,7 +742,7 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
 
   test('Ctrl-C at the password: the install ends with nothing copied, and the programs from before are untouched', async () => {
     const sudo = 'kill -INT "$PPID"; exit 1';
-    const result = await run({ stubs: { ...stubs, sudo }, already: 'older', answers: 'y\n' });
+    const result = await run({ stubs: { ...strict, sudo }, already: 'older', answers: 'y\n' });
     expect(result.code).toBe(130);
     expect(result.out).toContain(ASKED);
     expect(result.out).not.toContain('installing to');
@@ -707,11 +757,11 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
     expect(turnedOn(result)).toEqual([]);
   });
 
-  test('root needs no sudo', async () => {
+  test('root never comes to sudo', async () => {
     const id = 'case "$1" in -un) echo root ;; *) echo 0 ;; esac';
-    const result = await run({ stubs: { ...stubs, id }, env, answers: '\n' });
-    expect(turnedOn(result)).toEqual(['loginctl enable-linger root']);
-    expect(result.out).toContain(ON);
+    const result = await run({ stubs: { ...strict, id }, env, answers: '\n' });
+    expect(turnedOn(result)).toEqual(['loginctl --no-ask-password enable-linger root']);
+    expect(result.out).toContain('That did not turn it on.');
   });
 
   test('already on, not known, or a Mac: not a word', async () => {
@@ -733,7 +783,7 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
     });
     expect(result.out).toContain('Nothing was changed.');
     expect(result.out).toContain(ON);
-    expect(turnedOn(result)).toHaveLength(2);
+    expect(turnedOn(result)).toEqual([FREE]);
   });
 });
 

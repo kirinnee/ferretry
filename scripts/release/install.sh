@@ -38,8 +38,9 @@ set -eu
 #     installer never waits for Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
-#   - on Linux, when lingering is known to be off for this user, `sudo loginctl enable-linger <user>` ("Keep Ferretry running after you log
-#     out? [Y/n]"), shown before the question and run before anything is copied. Only a person
+#   - on Linux, when lingering is known to be off for this user, `loginctl enable-linger <user>` ("Keep Ferretry running after you log
+#     out? [Y/n]"), shown before the question and run before anything is copied, with
+#     sudo only where the system refuses it without. Only a person
 #     answers it: FY_INSTALL_YES=1 and an update (scripts/release/update.sh) get the line to run, at the end.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
 # anything else is no, and then, like a run with no terminal, it only prints the line to run instead. FY_INSTALL_YES=1
@@ -976,10 +977,46 @@ linger_off() {
   linger_user="${linger_user:-${USER:-}}"
   [ -n "${linger_user}" ] || return 1
   linger_state="$(loginctl show-user "${linger_user}" -p Linger 2>/dev/null || true)"
+  if [ -z "${linger_state}" ]; then linger_marker; fi
   [ "${linger_state}" = "Linger=no" ]
 }
 
-# Offers to turn lingering on, with the command shown first; sudo asks for its password itself, on its own terminal. Every way out that is not
+# loginctl knows only accounts that are logged in or lingering, and a shell made by `sudo -u <person>` is neither. systemd then still keeps the
+# setting as a file (packages/core/kernel/host/adapters/linger.ts reads the same two places). FY_INSTALL_SYSTEMD_ROOT moves them, for the tests only.
+linger_marker() {
+  [ -d "${FY_INSTALL_SYSTEMD_ROOT:-}/run/systemd/system" ] || return 0
+  case "${linger_user}" in */* | .*) return 0 ;; esac
+  linger_state="Linger=no"
+  if [ -e "${FY_INSTALL_SYSTEMD_ROOT:-}/var/lib/systemd/linger/${linger_user}" ]; then linger_state="Linger=yes"; fi
+}
+
+# In such a shell nothing names the folder through which a user service is started, though it is there once lingering is on (it comes a moment
+# after it was turned on: $1 = how many looks). Only the folder of this very account is taken.
+find_runtime_folder() {
+  [ "${os}" = "linux" ] && [ -z "${XDG_RUNTIME_DIR:-}" ] || return 0
+  runtime_folder="${FY_INSTALL_SYSTEMD_ROOT:-}/run/user/$(id -u)"
+  runtime_looks="$1"
+  while [ "${runtime_looks}" -gt 0 ]; do
+    if [ -d "${runtime_folder}/systemd" ] && [ -w "${runtime_folder}" ]; then
+      XDG_RUNTIME_DIR="${runtime_folder}"
+      export XDG_RUNTIME_DIR
+      runtime_found="${runtime_folder}"
+      return 0
+    fi
+    runtime_looks=$((runtime_looks - 1))
+    [ "${runtime_looks}" -gt 0 ] && sleep "${FY_INSTALL_POLL_SECONDS:-1}"
+  done
+  return 0
+}
+
+# Said when the installer named that folder itself: the person's own shell still does not.
+runtime_hint() {
+  [ -n "${runtime_found:-}" ] || return 0
+  echo "📝 This shell is not a login of its own. Before you use ${BINARY} in it, run:  export XDG_RUNTIME_DIR=\"${runtime_found}\""
+}
+
+# Offers to turn lingering on, with the command shown first. For the own account most systems want no password; where one does, sudo is tried
+# next and asks for it itself, on its own terminal. Every way out that is not
 # a yes that worked leaves it off, and linger_hint then says the command at the end. No answer stops the install; Ctrl-C
 # does, with nothing changed.
 keep_running() {
@@ -987,19 +1024,21 @@ keep_running() {
   # script in the middle of its own work.
   [ "${ASSUME_YES}" != 1 ] && [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" != 1 ] || return 0
   linger_off || return 0
-  linger_sudo=""
-  if [ "$(id -u)" != 0 ]; then
-    command -v sudo >/dev/null 2>&1 || return 0
-    linger_sudo="sudo"
-  fi
   open_terminal || return 0
   echo "📝 Linux stops Ferretry when you log out, and does not start it with the computer, until this is run once:"
-  echo "   \$ ${linger_sudo:+${linger_sudo} }loginctl enable-linger \"${linger_user}\""
-  echo "   It stays on, also without Ferretry, until:  ${linger_sudo:+${linger_sudo} }loginctl disable-linger \"${linger_user}\""
+  echo "   \$ loginctl enable-linger \"${linger_user}\""
+  echo "   It stays on, also without Ferretry, until:  loginctl disable-linger \"${linger_user}\""
   confirm "Keep Ferretry running after you log out?" || return 0
-  ${linger_sudo} loginctl enable-linger "${linger_user}" </dev/null || true
-  # Looked at again, never believed from the exit code; an answer that cannot be read is no yes either.
+  # Without a prompt of its own (polkit's would come up here). Looked at again each time, never believed from the exit code; an answer that cannot
+  # be read is no yes either.
+  loginctl --no-ask-password enable-linger "${linger_user}" </dev/null 2>/dev/null || true
   linger_off || true
+  if [ "${linger_state}" != "Linger=yes" ] && [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then
+    echo "   This computer wants a password for it:"
+    echo "   \$ sudo loginctl enable-linger \"${linger_user}\""
+    sudo loginctl enable-linger "${linger_user}" </dev/null || true
+    linger_off || true
+  fi
   if [ "${linger_state}" = "Linger=yes" ]; then
     echo "✅ Ferretry keeps running after you log out, and starts with the computer."
   else
@@ -1301,6 +1340,9 @@ main() {
     esac
   fi
 
+  # Before the service is asked about for the first time.
+  find_runtime_folder 1
+
   # The same build again, and its service already runs it: nothing is replaced and nobody's work is interrupted.
   if [ "${INSTALL_SERVICE}" = "1" ] && same_programs "${contents}" && service_runs "${BIN_DIR}/${DAEMON}"; then
     echo "✅ this build is already installed and running. Nothing was changed."
@@ -1310,6 +1352,7 @@ main() {
     path_hint
     keep_running
     linger_hint
+    runtime_hint
     extras_hint
     echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
     echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
@@ -1373,17 +1416,27 @@ main() {
     exit 1
   fi
 
+  # Lingering just turned on brings the folder in a moment.
+  [ "${linger_state:-}" != "Linger=yes" ] || find_runtime_folder 10
+
   echo "🚀 installing the daemon service ..."
   # FY_DAEMON_BIN: the CLI finds the daemon only there or on PATH, and BIN_DIR is usually on neither. BIN_DIR also
   # goes first on the service's PATH (frozen into the unit now) so a ferret can run the CLI.
   if ! PATH="${BIN_DIR}:${PATH}" FY_DAEMON_BIN="${daemon}" "${cli}" daemon install </dev/null; then
     echo "❌ the programs are installed, but the daemon service did not start." >&2
+    if [ "${os}" = "linux" ] && [ -z "${XDG_RUNTIME_DIR:-}" ] && command -v loginctl >/dev/null 2>&1; then
+      echo "   This shell is not a login of its own, so there is nothing to start a service with. Run these two, then the install line again:" >&2
+      echo "     loginctl enable-linger \"$(id -un)\"" >&2
+      echo "     export XDG_RUNTIME_DIR=\"/run/user/$(id -u)\"" >&2
+      exit 1
+    fi
     echo "   Look at why with:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
     exit 1
   fi
 
   path_hint
   linger_hint
+  runtime_hint
   extras_hint
 
   if [ "${INSTALL_PAIR}" != "1" ]; then

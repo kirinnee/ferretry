@@ -253,6 +253,8 @@ export const run = async (spec: Case = {}): Promise<Outcome> => {
       FY_INSTALL_FONTS_ROOT: fontsRoot,
       // The computer the test runs on may have Nix (a test server does): the cases meet a computer without it unless they say otherwise.
       FY_INSTALL_NIX_STORE: join(root, 'no-nix-store'),
+      // Nor its systemd and its accounts: what loginctl does not say is not known, unless a case puts the folders there.
+      FY_INSTALL_SYSTEMD_ROOT: join(root, 'no-systemd'),
       USER: 'tester',
       SHELL: spec.stdoutIsTerminal || spec.realPty ? shell : '/bin/zsh',
       LOG: log,

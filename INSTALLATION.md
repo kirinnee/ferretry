@@ -347,9 +347,10 @@ What it may change on your machine, and only after a yes:
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
 - **Running after you log out (Linux).** systemd stops a user service when you log out, and starts it with the computer only if
-  lingering is on. When it is known to be off, the installer shows `sudo loginctl enable-linger <you>` and asks
-  `Keep Ferretry running after you log out? [Y/n]`, before anything is copied; `sudo` asks for your password itself. It stays on, also
-  after an uninstall, until `sudo loginctl disable-linger <you>`. After a no, without `sudo` or a terminal, with `FY_INSTALL_YES=1` and
+  lingering is on. When it is known to be off, the installer shows `loginctl enable-linger <you>` and asks
+  `Keep Ferretry running after you log out? [Y/n]`, before anything is copied. Only where the system refuses that
+  without a password it runs the same with `sudo`, which asks for your password itself. It stays on, also after an uninstall, until
+  `loginctl disable-linger <you>`. After a no, without a terminal, with `FY_INSTALL_YES=1` and
   with `fy update` nothing is changed and the last lines name the command. `fy setup` does not ask; `fy doctor` says while it is off.
 - `FY_INSTALL_YES=1` answers every other question yes (it also brings `tmux`), for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
