@@ -193,7 +193,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   ferret asks. It holds for the version on the screen only: when the item changes the box is the ferret's again, with its words in it. With several answers the grey line counts them ("Sends your 3 answers"). Words an earlier version of the
   page kept in the box under Change stand in the message box, once.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
-  field is filled, with an empty box too, and asleep with nothing at all. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
+  field is filled, with an empty box too, and asleep with nothing at all; the grey line says "or just send" only while it is awake. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
   while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
   An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its plan and design questions. There the line over the buttons says before the press that the words go along, with "Leave them here"; an older computer names none and the page does as before.
@@ -275,7 +275,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 ## Topic autonomy and pinned suggestions
 
-The owner sets a topic's autonomy with a press on the topic's page, "Ask me first" (`ask`) or "Keep going" (`own`), or with `fy topic autonomy T12 own|ask`. The two words stand on an open topic a ferret opened (`packages/plugins/topics/app/features/topic-word.tsx`); the project's own topic for approvals has none, because every plan there comes to the owner whatever is stored. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+The owner sets a topic's autonomy with a press on the topic's page, "Ask me first" (`ask`) or "Keep going" (`own`), or with `fy topic autonomy T12 own|ask`. The two words stand on an open topic a ferret opened (`packages/plugins/topics/app/features/topic-word.tsx`); the project's own topic for approvals has none, because every plan there comes to the owner whatever is stored. A word said there, or with the command, also answers the Board's open question "How should this topic run?" (`SpecService.wordSaid`). `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
 The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the MCP server's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. Over the MCP server an item of the new form is answered only where a ferret asks for itself, with no Request on it ([mcp-connector.md](mcp-connector.md#what-a-tool-may-do-and-how)). What this does not close is in [security.md](security.md#what-this-does-not-protect).
 
@@ -1947,6 +1947,8 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for the end of the deck, which offers it.
   - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
+    It is one block a little above the middle: the heading, what else is true, what the last act did with its way back ("Answered: Monday", **Back to it**), and the
+    presses. No X stands beside it: **Back to Inbox** is the way out, and Escape.
     SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
     order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
     a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something is put off (below) or open elsewhere, then "All sorted." and
@@ -1974,7 +1976,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.
-    Focus lands on the next item. Escape on the end of the deck goes back to the list. X goes back to the list: nothing waits in the deck.
+    Focus lands on the next item. Escape on the end of the deck goes back to the list. The item's X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
