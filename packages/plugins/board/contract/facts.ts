@@ -14,6 +14,7 @@
  * | `topicAt`          | its {@link putOnNote} or {@link movedOnNote}     | `card_links` `topic-at` row, `state_at` |
  * | `topicNamed`       | {@link namedOnNote}; any other such line ends it | the same row, `state`                  |
  * | `leaveAt`          | {@link leaveNote}; ended by a move back before work | `card_links` `leave-at` row, `state_at` |
+ * | `merge`, `closedAt` | the Board's lines of a merge and a close ({@link pullFactsAfter}); ended by a move made by hand | `card_links` `merge-at` (`state`: what came of it) and `closed-at` rows |
  *
  * A fact new since a release stands in `card_links`, never in the body: {@link CardFactsSchema} is strict, so the program before would refuse the
  * whole task, and it reads only the kinds of rows it knows.
@@ -24,6 +25,7 @@ import { z } from 'zod';
 import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
 import type { TaskEvent } from './wire.ts';
 import { isShipWait } from './work-blocks.ts';
+import { MergeFactSchema, pullFactsAfter } from './work/merge-story.ts';
 import { CARD_PHASES } from './work/phases.ts';
 
 /** The `card_links.state` of a `topic-at` row whose topic the owner named. */
@@ -66,6 +68,10 @@ export const CardFactsSchema = z.strictObject({
   topicNamed: z.literal(true).optional(),
   /** Since when it stands on the owner's own "no plan": a mark, so it is known however long the story gets. */
   leaveAt: BoardInstantSchema.optional(),
+  /** Its pull requests were merged, and nobody has gone on from there by hand. */
+  merge: MergeFactSchema.optional(),
+  /** One of them was closed without a merge, and nobody has gone on since. */
+  closedAt: BoardInstantSchema.optional(),
 });
 export type CardFacts = z.infer<typeof CardFactsSchema>;
 
@@ -92,7 +98,17 @@ const withRef = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] => [...witho
 const withoutLeave = ({ leaveAt: _over, ...facts }: CardFacts): CardFacts => facts;
 
 /** The facts after one more event. Total: an event that changes none returns the facts it was given. */
-export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
+export function applyEvent(before: CardFacts, event: TaskEvent): CardFacts {
+  const { merge, closedAt } = pullFactsAfter(before, event);
+  if (merge === before.merge && closedAt === before.closedAt) return applied(before, event);
+  const { merge: _merge, closedAt: _closedAt, ...rest } = before;
+  return applied(
+    { ...rest, ...(merge === undefined ? {} : { merge }), ...(closedAt === undefined ? {} : { closedAt }) },
+    event,
+  );
+}
+
+function applied(facts: CardFacts, event: TaskEvent): CardFacts {
   switch (event.type) {
     case 'refiled':
       return {

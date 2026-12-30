@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { FetchPort } from '@ferretry/kernel/contract';
-import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import type { BoardApi, PullNoticesWay, TaskView } from '@ferretry/plugin-board/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -23,10 +23,11 @@ const stale = (id: string): TaskView =>
   );
 
 /** A board that answers the open-cards query in two pages (so the walk across pages is read), and nothing else. */
-const board = (stuck: () => readonly TaskView[]): BoardApi =>
+const board = (stuck: () => readonly TaskView[], pullNotices?: PullNoticesWay): BoardApi =>
   new Proxy({} as BoardApi, {
     get: (_target, property) => {
       if (property === 'then') return undefined;
+      if (property === 'pullNotices') return pullNotices;
       if (property === 'cardsPage')
         return async (query: { readonly cursor?: string }) =>
           query.cursor === undefined
@@ -41,7 +42,7 @@ const board = (stuck: () => readonly TaskView[]): BoardApi =>
 
 const online: FetchPort = { request: async () => new Response('', { status: 401 }) };
 
-const world = (stuck: () => readonly TaskView[], withBoard = true) => {
+const world = (stuck: () => readonly TaskView[], withBoard = true, pullNotices?: PullNoticesWay) => {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-22T08:00:00.000Z' });
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
@@ -55,7 +56,7 @@ const world = (stuck: () => readonly TaskView[], withBoard = true) => {
     conversation: fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never }),
     asks,
     usage: () => undefined,
-    board: () => (withBoard ? board(stuck) : undefined),
+    board: () => (withBoard ? board(stuck, pullNotices) : undefined),
     runtimes: () => fakeRuntimes(),
     terminals: () => fakeTerminals([], {}),
     monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -70,6 +71,34 @@ const world = (stuck: () => readonly TaskView[], withBoard = true) => {
   const said = (): readonly string[] => fake.logged.filter(line => line.includes('stuck') || line.includes('unread'));
   return { subsystem, pass, said };
 };
+
+describe('a pull request nobody took, through the real subsystem', () => {
+  it('should ask the Board each minute, say the step, and list what is left for the owner until it is over', async () => {
+    let left: Awaited<ReturnType<PullNoticesWay['left']>> = [];
+    const steps: unknown[] = [];
+    let asked = 0;
+    const { subsystem, pass } = world(() => [], true, {
+      due: async () => {
+        asked += 1;
+        return asked === 2 ? [{ n: 7, ferret: ferretId('nora'), next: 'lead' }] : [];
+      },
+      go: async taken => void steps.push(...taken),
+      left: async () => left,
+    });
+    const disarm = subsystem.arm();
+    try {
+      await pass(4);
+      should(asked).be.within(3, 5);
+      should(steps).deepEqual([{ n: 7, next: 'lead' }]);
+      left = [{ n: 7, line: 'acme/app#12: two checks fail.', since: '2026-12-22T08:00:00.000Z' }];
+      should(await pass(6)).containEql('One thing is stuck');
+      left = [];
+      should(await pass(6)).not.containEql('One thing is stuck');
+    } finally {
+      disarm();
+    }
+  });
+});
 
 describe('the way up for stuck work, through the real subsystem', () => {
   it('should say nothing in the first hour, raise one quiet item after it, and close it when the tasks move', async () => {
