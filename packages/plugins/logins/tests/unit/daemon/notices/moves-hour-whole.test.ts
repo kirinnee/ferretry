@@ -15,7 +15,8 @@ afterEach(async () => {
   for (const host of open.splice(0)) await host.stop();
 });
 
-const boot = async (logins: Record<string, unknown>) => {
+/** `agenda`: whether the Agenda is on; `undefined`: it is not up yet, or the build has none. */
+const boot = async (logins: Record<string, unknown>, agenda: { on: boolean | undefined } = { on: true }) => {
   let port: LoginsApi | undefined;
   const runtimes = implementDaemon(
     definePlugin({
@@ -41,11 +42,21 @@ const boot = async (logins: Record<string, unknown>) => {
     fakes: { gate: new FakeGate(), vault: emptyVault() },
     uses: { asks: asks.view('logins') },
     config: { logins },
+    pluginInventory: () => [
+      { id: 'logins', version: '5.0.0', core: false, on: true },
+      ...(agenda.on === undefined ? [] : [{ id: 'agenda', version: '5.0.0', core: false, on: agenda.on }]),
+    ],
   });
   open.push(host);
   if (port === undefined) throw new Error('nobody was handed the logins');
   const answers = port.autoMoveAnswers;
-  return { host, answers: async () => await answers() };
+  const lines = async () =>
+    (
+      await asks
+        .view('logins')
+        .find({ keyPrefix: 'logins.moves-allowed', state: ['open', 'answered', 'dismissed', 'archived'] })
+    ).rows;
+  return { host, lines, answers: async () => await answers() };
 };
 const TWO = {
   home: { harness: 'claude-code', store: 'host' },
@@ -78,6 +89,25 @@ describe('from when ferrets move by themselves', () => {
     expect((await answers()).from).toBe(from);
   });
 
+  test.each([
+    ['switched off', false],
+    ['not up yet', undefined],
+  ] as const)(
+    'with the Agenda %s no page shows the notice: it does not stand, no hour begins, and both do once it is on',
+    async (_name, on) => {
+      const agenda: { on: boolean | undefined } = { on };
+      const { host, lines, answers } = await boot(TWO, agenda);
+      await host.runJob('logins.notices');
+      await host.clock.advance(milliseconds(3 * HOUR));
+      await host.runJob('logins.notices');
+      expect([await lines(), await answers()]).toEqual([[], SAID]);
+      agenda.on = true;
+      await host.runJob('logins.notices');
+      expect((await lines()).map(line => line.state)).toEqual(['open']);
+      expect(await answers()).toEqual({ ...SAID, from: host.clock.nowMs() + HOUR });
+    },
+  );
+
   test('a gateway among the variables of a token login is told from the maker, and is the same place as an `address` that names it', async () => {
     const GATE = 'https://gateway.example.com';
     const token = { harness: 'claude-code', store: 'environment', provider: 'anthropic' };
@@ -98,7 +128,8 @@ describe('from when ferrets move by themselves', () => {
   });
 
   test('a computer with no login at its first look has no hour, and a login that comes later is no reason for one', async () => {
-    const fresh = await boot({});
+    // Also with the Agenda off: nobody was using a login, so there is nothing to be told of first.
+    const fresh = await boot({}, { on: false });
     await fresh.host.runJob('logins.notices');
     fresh.host.setConfig('logins', TWO);
     expect(await fresh.answers()).toEqual({ ...SAID, from: 0 });

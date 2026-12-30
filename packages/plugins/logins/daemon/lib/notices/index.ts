@@ -1,7 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import type { LoginsDaemonContext } from '../health/index.ts';
 import { StateNoticeMemory } from './memory.ts';
-import { LoginNotices } from './service.ts';
+import { LoginNotices, type LoginNoticesDeps } from './service.ts';
 import type { LoginNoticeReader } from './types.ts';
 
 export { LoginNotices, endedEntry } from './service.ts';
@@ -27,7 +27,7 @@ const SUBSCRIPTION_REMINDERS_ENABLED = false;
 export function registerNotices(
   context: LoginsDaemonContext,
   reader: LoginNoticeReader,
-  noLoginEver: () => Promise<boolean>,
+  computer: Required<Pick<LoginNoticesDeps, 'noLoginEver' | 'noticesShown'>>,
 ): LoginNotices {
   const { clock, jobs, log, state } = context.kernel;
   const notices = new LoginNotices({
@@ -35,7 +35,7 @@ export function registerNotices(
     reader,
     memory: new StateNoticeMemory(state),
     nowMs: () => clock.nowMs(),
-    noLoginEver,
+    ...computer,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
   });

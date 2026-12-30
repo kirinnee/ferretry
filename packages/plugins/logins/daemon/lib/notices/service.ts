@@ -81,13 +81,15 @@ function parseEntry(value: string, prefix: string): { readonly loginId: string; 
   return cut > 0 && Number.isInteger(number) && number >= 0 ? { loginId: rest.slice(0, cut), number } : undefined;
 }
 
-interface LoginNoticesDeps {
+export interface LoginNoticesDeps {
   readonly asks: () => AsksApiV2 | undefined;
   readonly reader: LoginNoticeReader;
   readonly memory: NoticeMemoryStore;
   readonly nowMs: () => number;
   /** Whether it is PROVED that this computer has, and had, no login: every read answered and none was there. In doubt it says no. */
   readonly noLoginEver?: () => Promise<boolean>;
+  /** Whether a page shows a notice now: the Agenda is on. Without it the Inbox has the Requests alone, and a line nobody can see must begin no hour. Absent: it does. */
+  readonly noticesShown?: () => boolean;
   readonly warn: (message: string, fields: Readonly<Record<string, string>>) => void;
   /** Whether the Claude subscription reminder is said at all. OFF by default: its 27 days is a guess and nothing supplies a sign-in time yet. */
   readonly subscriptionReminders?: boolean;
@@ -208,10 +210,10 @@ export class LoginNotices {
 
   /**
    * Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. What is
-   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written lets nothing move.
+   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written, or that no page would show, lets nothing move.
    */
   async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
-    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined) return false;
+    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined || this.deps.noticesShown?.() === false) return false;
     const now = this.deps.nowMs();
     const words = movesAllowedWords(
       rows,
