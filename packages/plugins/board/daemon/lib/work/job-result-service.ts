@@ -24,6 +24,7 @@ import {
   resultEntry,
   resultWords,
   roomForResult,
+  shownFrom,
   tellsResult,
   toldEarlier,
 } from './job-result.ts';
@@ -58,7 +59,7 @@ export interface ResultPorts {
   readonly items: {
     /** The items this ferret raised itself, newest first. */
     own(ferret: string, task: TaskId): Promise<readonly OwnItem[]>;
-    /** The items any of these ferrets raised since then that NAME the task. */
+    /** The items of any of these ferrets, written since then, that NAME the task. */
     naming(task: TaskId, ferrets: readonly string[], since: string): Promise<readonly OwnItem[]>;
     /** Whether the Board raised its own item for this finish, before it stopped doing so. */
     known(entry: string): Promise<boolean>;
@@ -222,9 +223,10 @@ export class ResultService {
     if (await this.ports.items.known(entry)) return 'told';
     const mine = await this.ports.items.own(ferret, task.id);
     // Only a lead may raise an item, so the result may stand on that of any ferret above the holder: only those that NAME this task can be its result
-    // (the holder's own are read as they always were).
+    // (the holder's own are read as they always were), and only from the hour one can be. In doubt it is asked for once more: a result he never hears is worse than one
+    // he hears twice.
     const above = [...new Set([task.owner, ...(await this.ports.above(ferret))])].filter(each => each !== ferret);
-    const leads = above.length === 0 ? [] : await this.ports.items.naming(task.id, above, task.createdAt);
+    const leads = above.length === 0 ? [] : await this.ports.items.naming(task.id, above, shownFrom(task, finish));
     const told = await this.toldIn(task, finish, [...mine, ...leads]);
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
@@ -305,7 +307,8 @@ export class ResultService {
     if (finish === undefined || finish.begunAt > since) return 'the task is at work again';
     const ferret = effectiveAssignee(task);
     const ferrets = [...new Set([ferret, task.owner, ...(await this.ports.above(ferret))])];
-    const items = await this.ports.items.naming(task.id, ferrets, since);
+    // By the same hour as before it was put there: what would have kept it away ends it.
+    const items = await this.ports.items.naming(task.id, ferrets, shownFrom(task, finish));
     return items.some(item => tellsResult(task.id, finish, item)) ? 'an item tells the owner' : undefined;
   }
 

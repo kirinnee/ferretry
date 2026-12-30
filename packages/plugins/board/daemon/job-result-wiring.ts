@@ -26,6 +26,8 @@ import type { WorkPorts } from './lib/work/stage-service.ts';
 const HISTORY = 200;
 /** The newest items of a ferret that are looked at, and the end of its chat that is read for its last words. */
 const MAX_ITEMS = 50;
+/** More pages of an item's versions than Asks keeps of them. */
+const VERSION_PAGES = 10;
 const TAIL = 40;
 const GOT_IT = 'got-it';
 
@@ -47,7 +49,7 @@ export interface ResultNeeds {
   readonly whyNoRounds?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
-  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact' | 'standingItems'>;
+  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'child' | 'addFact' | 'standingItems'>;
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
   /** The items the Board itself raised before it stopped doing so. */
@@ -81,39 +83,65 @@ export interface UnreadMarks {
   ) => Promise<void>;
 }
 
-/** The newest items a ferret raised itself, open or not. One that is asked with another ferret's open one is open here: the owner is asked it there. */
+/**
+ * The newest items a ferret raised itself, open or not. One that is asked with another ferret's open one is open here: the owner is asked it there. Asks files an
+ * item under the ferret that raised it and never under a task it names.
+ */
 export const ownItems =
   (find: ItemReads) =>
-  async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
-    const pages = await Promise.all(
-      ([`ferret:${ferret}`, `task:${task}`] as const).map(
-        async scope => await find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
-      ),
-    );
-    const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
-    return await asItems(
-      find,
-      [...rows.values()].filter(row => row.raiser === ferret),
-      [ferret],
-    );
-  };
+  async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> =>
+    await asItems(find, await raisedBy(find, ferret), [ferret], task);
 
-/** The items that NAME a task, raised by one of these ferrets since then: one look over the task's own items, and only those that count are read. */
+/** The items that NAME a task in their links, raised by one of these ferrets and written since then. */
 export const itemsNaming =
   (find: ItemReads) =>
   async (task: TaskId, ferrets: readonly string[], since: string): Promise<readonly OwnItem[]> => {
-    const page = await find.find({ in: `task:${task}`, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS });
-    const rows = page.rows.filter(({ raiser, at }) => raiser !== undefined && ferrets.includes(raiser) && at >= since);
-    return (await asItems(find, rows, ferrets)).filter(item => item.tasks.includes(task));
+    const rows = (await Promise.all(ferrets.map(async ferret => await raisedBy(find, ferret)))).flat();
+    return (await asItems(find, rows, ferrets, task)).filter(
+      item => item.tasks.includes(task) && (item.written ?? item.at) >= since,
+    );
   };
 
-type ItemReads = Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'>;
-type ItemRow = Awaited<ReturnType<ItemReads['find']>>['rows'][number];
+/** Items alone, for its topics would take their places on a page; and the open ones by themselves too: a ferret that raised many since may write a result into one it made long ago. */
+const raisedBy = async (find: ItemReads, ferret: string): Promise<readonly ItemRow[]> => {
+  const pages = await Promise.all(
+    [['open' as const], [...ASK_STATES]].map(
+      async state =>
+        await find.find({ in: `ferret:${ferret}`, type: ['agenda'], state, sort: '-at', limit: MAX_ITEMS }),
+    ),
+  );
+  const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
+  return [...rows.values()]
+    .filter(row => row.raiser === ferret)
+    .toSorted((one, other) => other.at.localeCompare(one.at));
+};
+
+/** The same reads, with each item read once: many tasks wait at one look, and their ferrets have the same items. */
+const readOnce = (find: ItemReads): ItemReads => {
+  const read = new Map<string, ReturnType<NonNullable<ItemReads['readAgenda']>>>();
+  return {
+    find: async query => await find.find(query),
+    versions: async id => await find.versions(id),
+    standingItems: async ferret => (await find.standingItems?.(ferret)) ?? [],
+    readAgenda: async id => {
+      const known = read.get(id) ?? find.readAgenda?.(id) ?? Promise.resolve(undefined);
+      read.set(id, known);
+      return await known;
+    },
+  };
+};
+
+type ItemReads = Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'> & {
+  /** When each version of an item was written that Asks still has. */
+  readonly versions: (id: ItemRow['id']) => Promise<readonly { readonly at: string }[]>;
+};
+type ItemRow = Awaited<ReturnType<AsksApiV2['find']>>['rows'][number];
 
 const asItems = async (
   find: ItemReads,
   rows: readonly ItemRow[],
   ferrets: readonly string[],
+  task: TaskId,
 ): Promise<readonly OwnItem[]> => {
   if (rows.length === 0) return [];
   const standing = new Set(
@@ -124,6 +152,11 @@ const asItems = async (
     const read = await find.readAgenda?.(row.id);
     if (read === undefined) continue;
     const { title, premise, whereWeAre, context } = read.agenda;
+    // A row says when the item was made. One that was rewritten since may have got the result of this task only then.
+    const written =
+      read.previous !== undefined && read.agenda.links.tasks.includes(task)
+        ? (await find.versions(row.id)).reduce((last, { at }) => (at > last ? at : last), row.at)
+        : undefined;
     items.push({
       id: row.id,
       words: [
@@ -143,6 +176,7 @@ const asItems = async (
       tasks: read.agenda.links.tasks,
       ...(row.raiser === undefined ? {} : { by: row.raiser }),
       at: row.at,
+      ...(written === undefined ? {} : { written }),
       open: row.state === 'open' || standing.has(row.id),
       gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,
     });
@@ -160,7 +194,27 @@ export const askedAbout =
 
 export function resultWiring(needs: ResultNeeds) {
   const holderOf = (task: Task): string => task.assignee ?? task.owner;
-  const own = ownItems(needs.find);
+  const reads: ItemReads = {
+    find: async query => await needs.find.find(query),
+    readAgenda: async id => await needs.find.readAgenda?.(id),
+    standingItems: async ferret => (await needs.find.standingItems?.(ferret)) ?? [],
+    versions: async id => {
+      // The oldest come first, and a ferret that writes everything into its one item has several pages of them.
+      const rows: { readonly at: string }[] = [];
+      let from: { readonly cursor?: string } = {};
+      for (let pages = 0; pages < VERSION_PAGES; pages += 1) {
+        const page: { readonly rows: readonly { readonly at: string }[]; readonly next?: string | null | undefined } =
+          await needs.find.child(id, 'versions', { limit: MAX_ITEMS, ...from });
+        rows.push(...page.rows);
+        if (page.next == null) break;
+        from = { cursor: page.next };
+      }
+      return rows;
+    },
+  };
+  const own = ownItems(reads);
+  /** The items of the ferrets above, as this look has read them. */
+  let naming = itemsNaming(readOnce(reads));
 
   const known = async (ferret: string) => {
     const id = FerretIdSchema.safeParse(ferret);
@@ -239,7 +293,7 @@ export function resultWiring(needs: ResultNeeds) {
     },
     items: {
       own,
-      naming: itemsNaming(needs.find),
+      naming: async (...asked) => await naming(...asked),
       known: async entry => (await needs.asks.state(entry)) !== 'none',
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
@@ -269,6 +323,7 @@ export function resultWiring(needs: ResultNeeds) {
     },
     /** What just ended is told in the same tick: the tasks first, then their results. */
     tidy: async (): Promise<void> => {
+      naming = itemsNaming(readOnce(reads));
       await tiny?.tidy();
       await service.tidy();
     },
