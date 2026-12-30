@@ -5,7 +5,7 @@
  */
 import { formatTaskRef, openNonCardBlocks, type TaskView } from '../../contract/index.ts';
 
-type Ended = Pick<TaskView, 'goesOn' | 'work'> & Partial<Pick<TaskView, 'worldBlocks' | 'dropped'>>;
+type Ended = Pick<TaskView, 'goesOn' | 'work'> & Partial<Pick<TaskView, 'worldBlocks' | 'dropped' | 'badges'>>;
 
 /** What the daemon writes on the open block of a design that waits (`withDesignBlock`; a row holds the two together). */
 const DESIGN_YES = 'design-approval';
@@ -16,9 +16,15 @@ export const designStillWaits = (task: Ended): boolean =>
   (task.dropped ?? null) === null &&
   openNonCardBlocks(task).some(block => block.freedBy === DESIGN_YES);
 
-/** "Goes on in &F13", "Goes on in 2 tasks", or that its design still waits; `null` when nothing of it is open. */
+/** Whether a task is done and a question on it is open for the owner: its ferret asks them to look, or asks something else. */
+export const doneAndAsks = (task: Ended): boolean =>
+  designStillWaits(task) ||
+  (task.work.stage === 'done' && (task.dropped ?? null) === null && task.badges?.includes('needs-you') === true);
+
+/** "Goes on in &F13", "Goes on in 2 tasks", or that its design still waits, or a question on it; `null` when nothing of it is open. */
 export const goesOnWords = (task: Ended): string | null => {
   if (designStillWaits(task)) return 'Done, its design still waits for your yes';
+  if (doneAndAsks(task)) return 'Done, a question on it waits for you';
   const { goesOn, work } = task;
   if (goesOn === undefined || goesOn.open === 0) return null;
   const [only, ...more] = work.next ?? [];

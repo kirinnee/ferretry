@@ -612,7 +612,8 @@ unknown that blocks it is refused at its triage with the command that makes it a
 - **A next task** is born in Triage beside the Discovery, never under it, and is triaged by itself. Project, topic, owner, visibility, the ask and whose ask it is come from the
   Discovery's own record. Its origin names the Discovery, the line "what it changes" and the wish's risk; a triage that says less is refused until `--less-risk "<why>"`.
 - **It ends only from work.** What it ends without is said in its story and to its ferret, and holds nothing back: the yes to its design, or to the change its pull request makes.
-  A design that still waits is asked about all the same: the page and the lists say "Done, its design still waits for your yes", and the owner's answer counts and reaches the ferret. On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
+  A design that still waits is asked about all the same: the page and the lists say "Done, its design still waits for your yes", and the owner's answer counts and reaches the ferret.
+  So does any done task with an open question for the owner on an item that names it ("let me look first"): "Done, a question on it waits for you". On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
 - A plain `fy signal done "<words>"` of the ferret that leads it, or `fy task stage F12 done --reason`, ends it too: the words are the answer.
 - **It never looks done while work goes on:** `TaskView.goesOn` counts its next tasks that are open (done, dropped, failed and replaced ones are not).
 - `fy task unknown F12 "<question>"` (`POST …/unknown`): something unknown on the way. A Discovery under F12, triaged and at work, and F12 waits for it (`work.asks`, at most 8).

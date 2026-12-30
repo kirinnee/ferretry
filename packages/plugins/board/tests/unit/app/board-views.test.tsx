@@ -230,16 +230,18 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     const model = await boardModelOf([
       boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
       boardTask('F2', { laneId: 'spec', lane: 'spec' }),
-      boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'] }),
+      boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'], work: { kind: 'make', stage: 'done' } }),
     ]);
     view = await mount(list(model));
     const root = view.container;
-    expect(heads(root)).toEqual(['Waits for you:1', 'Spec:1', 'Done:1']);
+    expect(heads(root)).toEqual(['Waits for you:2', 'Spec:1']);
     expect(root.querySelector('[data-group="waits"] [data-task="F1"] .fy-board-list__tag')?.textContent).toBe('Spec');
     expect(root.querySelector('[data-group="spec"] [data-task="F1"]')).toBeNull();
     expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
-    // A finished task with an old question is Done, never waiting.
-    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).toBeNull();
+    // Done answers no question of theirs: a finished task with an open one waits too, and says why.
+    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')?.textContent).toContain(
+      'Done, a question on it waits for you',
+    );
   });
 
   it('a finished task whose design still waits for the yes waits for the owner too, and says so; answered, it is Done', async () => {
