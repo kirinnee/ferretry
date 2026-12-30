@@ -71,6 +71,8 @@ export interface SpecWiringPorts {
   readonly door: SpecDoor;
   /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
+  /** Told that the question about a task's plan is over: what the owner reads on the task ends with it. Never rejects. */
+  readonly over?: (task: TaskId) => Promise<void>;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;
   /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
@@ -254,7 +256,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.ports,
     wiring.host,
     new AsksSpecTopics(wiring.asks),
-    new AsksSpecAsks(wiring.asks, wiring.door, wiring.items),
+    new AsksSpecAsks(wiring.asks, wiring.door, wiring.items, wiring.over),
     {
       ...wiring.effects,
       told,
