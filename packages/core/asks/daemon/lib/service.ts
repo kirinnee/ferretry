@@ -175,6 +175,7 @@ import {
   roundsIn,
   sameReply,
 } from './agenda-answers.ts';
+import { besideTheAnswer } from './topics/standing-items.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
@@ -196,6 +197,8 @@ export interface AsksServiceDeps {
     answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
     changed(payload: { readonly ask: AskId }): void;
   };
+  /** The call name of a ferret, for a sentence that names one; none: the sentence says "another ferret". */
+  readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /** The plugins whose view has `tell` (the Vault, Accounts). */
   readonly tellers: ReadonlySet<string>;
   /** How long a raiser's `apply` may take before the answer is refused `source_timeout` (M6); default {@link APPLY_DEADLINE_MS}. */
@@ -1426,7 +1429,9 @@ export class AsksService {
             if (pending !== undefined) throw pendingRefusal();
           }
           await step.authorize(row);
-          const decision = await step.decide(row);
+          const alone = await step.decide(row);
+          // The last try goes without the second message: the owner's answer is never refused for it, and the pass tells it.
+          const decision = attempt < ATTEMPTS - 1 ? await this.#toBoth(row, by, alone) : alone;
           const done = await store.commit({
             request: { caller: by, requestId: key, digest, result: JSON.stringify(decision.result ?? {}) },
             statements: decision.statements,
@@ -1486,6 +1491,28 @@ export class AsksService {
       answer,
       at,
     };
+  }
+
+  /**
+   * What the owner says on an item reaches the ferrets whose own question stands with it too, in the SAME commit (`topics/standing-items.ts`). Asked
+   * here and not on each road of an answer: whatever is delivered passes one of the two commits.
+   */
+  async #toBoth(row: AskDb, by: string, decision: Decision): Promise<Decision> {
+    const effect = decision.outbox?.[0];
+    if (row.kind !== 'agenda' || effect?.kind !== 'deliver') return decision;
+    const held = (JSON.parse(effect.payload) as { readonly hold?: true }).hold === true;
+    // Only what the owner puts away is held (`#deliver`); only an answer that ends the round says `answered`.
+    const what = held ? 'away' : decision.answered !== undefined ? 'answered' : row.state === 'open' ? 'back' : 'more';
+    const { store, nameOf } = this.#deps;
+    const object = await store.one<ObjectDb>(planObject(row.id));
+    const beside = await besideTheAnswer(store, nameOf, row, object, by, effect, what);
+    return beside === undefined
+      ? decision
+      : {
+          ...decision,
+          statements: [...decision.statements, ...beside.statements],
+          outbox: [...(decision.outbox ?? []), ...beside.outbox],
+        };
   }
 
   /**
@@ -2006,7 +2033,7 @@ export class AsksService {
         await this.#itemOf(row),
       ),
     );
-    const done = unwrap(
+    const settle = async (whole: Decision) =>
       await this.#deps.store.commit({
         request: {
           caller: pending.by,
@@ -2014,11 +2041,13 @@ export class AsksService {
           digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
           result: JSON.stringify(decision.result),
         },
-        statements: decision.statements,
-        changes: decision.changes as ChangeMark[],
-        outbox: decision.outbox as NonNullable<Decision['outbox']>,
-      }),
-    );
+        statements: whole.statements,
+        changes: whole.changes as ChangeMark[],
+        outbox: whole.outbox as NonNullable<Decision['outbox']>,
+      });
+    const both = await settle(await this.#toBoth(row, pending.by, decision));
+    // A question that stood with it was taken back in this moment: the answer lands alone, and who still stands there hears it by the pass.
+    const done = unwrap(!both.ok && both.error.kind === 'stale' ? await settle(decision) : both);
     if (!done.replayed) {
       this.#deps.publish.changed({ ask: ref });
       this.#deps.publish.answered({ ask: ref, ...(decision.answered as NonNullable<Decision['answered']>) });
