@@ -30,7 +30,7 @@ const settle = async (): Promise<void> => {
 };
 
 /** What `GET /v1/config/file` really returns for `warden.yaml` (core/kernel/host/config/routes.ts). */
-const fileReply = (exists: boolean) => ({ exists });
+const fileReply = (exists: boolean, unreadable = false) => ({ exists, unreadable });
 
 /** What the daemon client throws for `403 grant_step_up_required` (a message that is raw wire text, never shown). */
 const stepUpRefusal = (): Error =>
@@ -60,6 +60,8 @@ const account = (id: string, over: Partial<PickerAccount> = {}): PickerAccount =
 
 interface Scene {
   readonly exists?: boolean;
+  /** The file is there, does not check, and no good older copy is in effect (the daemon then runs on its fail-closed $0.01). */
+  readonly badFile?: boolean;
   /** The Jev key as the secret store says; a test may change it between reads with `setStored`. */
   readonly stored?: JevStored;
   readonly accounts?: readonly PickerAccount[] | 'off';
@@ -123,7 +125,7 @@ const open = async (scene: Scene = {}) => {
     }),
     readFile: async () => {
       if (scene.unreadable === true) throw new Error('The file could not be read.');
-      return fileReply(scene.exists ?? false);
+      return fileReply(scene.exists ?? false, scene.badFile === true);
     },
     readKey: async () => {
       if (keyHold !== undefined) await keyHold;
@@ -824,6 +826,25 @@ describe('a machine that already has settings', () => {
     const fresh = await open({ accounts: [], stored: 'set' });
     await pick(fresh.page, 'llm');
     expect(fresh.page.container.querySelector('[data-warden-llm="none"]')?.textContent).toContain('goes on with rules');
+  });
+
+  it('a file that cannot be read shows the usual limits and says so, never the fail-closed one cent', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { page } = await open({ exists: true, badFile: true, config: { caps: failClosed } });
+    const text = page.container.textContent ?? '';
+    expect(page.container.querySelector('[data-warden-unreadable]')?.textContent).toContain('cannot read warden.yaml');
+    expect(text).not.toContain('$0.01');
+    expect(text).toContain('Up to $0.50 a day.');
+    expect(text).toContain('Up to $2 a day.');
+  });
+
+  it('a file that is only missing caps (it reads fine) shows its own limits and no unreadable line', async () => {
+    const { page } = await open({
+      exists: true,
+      config: { caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 } },
+    });
+    expect(page.container.querySelector('[data-warden-unreadable]')).toBeNull();
+    expect(page.container.textContent).toContain('Up to $2 a day.');
   });
 
   it('with the LLM off, a machine with an empty list is still given the suggestion (the usual first choice)', async () => {

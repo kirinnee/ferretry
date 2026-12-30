@@ -30,6 +30,8 @@ import { LlmSection, MACHINE_DEFAULT, type LlmDraft, startingDraft, usableAccoun
 import { WardenDemo } from './warden-demo.tsx';
 import {
   choiceLine,
+  UNREADABLE_FILE_LINE,
+  USUAL_CAPS,
   choiceOf,
   choiceSpends,
   heldLine,
@@ -135,6 +137,8 @@ const heldNotice = (held: readonly string[]): string =>
 
 interface Loaded {
   readonly config: WardenConfig;
+  /** The file cannot be read: the numbers in `config.caps` are the machine's fail-closed ones, not a price. */
+  readonly unreadable: boolean;
   readonly fresh: boolean;
   readonly accounts: readonly PickerAccount[] | 'off';
 }
@@ -180,13 +184,18 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         step?.skip('already-set');
         return;
       }
-      setLoaded({ config: view.config, fresh: !wardenFileExists(file), accounts });
+      setLoaded({
+        config: view.config,
+        unreadable: file.unreadable === true,
+        fresh: !wardenFileExists(file),
+        accounts,
+      });
       setStored(await deps.readKey(view.jevKey));
       setChoice(choiceOf(view.config));
       setLlm(
         startingDraft(
           accounts === 'off' ? [] : accounts,
-          view.config.caps.investigationUsdPerDay,
+          (file.unreadable === true ? USUAL_CAPS : view.config.caps).investigationUsdPerDay,
           view.config.accounts,
           view.config.layers.llm,
         ),
@@ -446,7 +455,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
             options: WARDEN_CHOICES.map(copy => ({
               id: copy.id,
               title: copy.title,
-              value: choiceLine(copy, loaded.config.caps),
+              value: choiceLine(copy, loaded.unreadable ? USUAL_CAPS : loaded.config.caps),
               ...(copy.recommended === true ? { badge: 'Recommended' } : {}),
             })),
           },
@@ -488,6 +497,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           {held}
         </p>
       )}
+      {loaded.unreadable ? (
+        <p role="status" className="wd-step__line" data-tone="warn" data-warden-unreadable="">
+          {UNREADABLE_FILE_LINE}
+        </p>
+      ) : null}
       {passkeySeen === null ? null : <span hidden data-warden-grants={passkeySeen} />}
       {passkeyAsked && choiceSpends(choice) ? (
         <p role="status" className="wd-step__line" data-warden-passkey-ahead="">

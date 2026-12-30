@@ -196,7 +196,14 @@ export const suggestSmallModel = (models: readonly SuggestableModel[]): string |
  */
 export interface WardenFileRead {
   readonly exists: boolean;
+  /** The file is there and does not check: the machine then runs on its own fail-closed numbers ($0.01 a day), which are no price to show. */
+  readonly unreadable?: boolean;
 }
+
+/** What a machine with nothing set would spend: the numbers the cards show while the file cannot be read (and say so). */
+export const USUAL_CAPS: DailyCaps = DEFAULT_WARDEN_CONFIG.caps;
+export const UNREADABLE_FILE_LINE =
+  'Ferretry cannot read warden.yaml right now, so your own limits are not shown. The usual daily limits are shown instead. Fix the file in Settings, or press Skip for now.';
 
 /**
  * Whether `warden.yaml` is on the machine. That says nothing about whether a PERSON answered: the setup's own default writes
