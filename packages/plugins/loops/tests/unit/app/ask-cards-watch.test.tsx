@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RequestBody, type RequestCard, viewerMoment } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, mount, type Mounted, unseenFoot } from '@ferretry/app/testing';
+import { useState } from 'react';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { DIGEST, fakeClient, flush, OTHER_DIGEST, press, refused, watchRow } from './ask-cards-rig.ts';
@@ -289,41 +290,96 @@ describe('the watch card of ask:loops', () => {
     }
   });
 
-  test('as a request another command never takes the place of the one that was read: nothing of either can be approved there', async () => {
+  test('at the foot of an item a watch that changed after its end was seen can not be approved; the question about the new one is seen anew', async () => {
     let now = watchRow();
     const { client, sent } = fakeClient({ [WATCH]: () => now });
     const Card = loopsAskRenderer(client);
-    const card: RequestCard = {
-      key: 'A5',
-      ask: 'A5',
+    const cardOf = (ask: string, digest: string): RequestCard => ({
+      key: ask,
+      ask,
       anywhere: true,
       pending: true,
       raisedAt: '2026-12-23T18:00:00.000Z',
       title: 'Approve a watch: The oak stands',
-      render: () => <Card value={{ raiseKey: watchAskKey('F12', DIGEST), subject: 'The oak stands' }} />,
+      render: () => <Card value={{ raiseKey: watchAskKey('F12', digest), subject: 'The oak stands' }} />,
+    });
+    /** The item: the card in its text, the answers at its foot. */
+    const Item = ({ card }: { readonly card: RequestCard }) => {
+      const [foot, setFoot] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <RequestBody
+            buttonsAt={foot}
+            card={card}
+            key={card.key}
+            onDone={() => undefined}
+            onRefresh={() => undefined}
+            surface="item"
+          />
+          <footer ref={setFoot} />
+        </>
+      );
     };
+    const Real = globalThis.IntersectionObserver;
+    const watched = new Set<(seen: readonly object[]) => void>();
+    let isInSight = true;
+    const tell = (hear: (seen: readonly object[]) => void): void =>
+      hear([
+        {
+          isIntersecting: isInSight,
+          intersectionRatio: isInSight ? 1 : 0,
+          intersectionRect: { height: isInSight ? 1 : 0 },
+          rootBounds: { height: 800 },
+        },
+      ]);
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly hear: (seen: readonly object[]) => void) {}
+      observe(): void {
+        watched.add(this.hear);
+        queueMicrotask(() => tell(this.hear));
+      }
+      disconnect(): void {
+        watched.delete(this.hear);
+      }
+    } as unknown as typeof IntersectionObserver;
     const clock = installManualClock();
     try {
-      mounted = await mount(
-        <RequestBody card={card} onDone={() => undefined} onRefresh={() => undefined} surface="chat" />,
-      );
-      await flush();
+      mounted = await mount(<Item card={cardOf('A5', DIGEST)} />);
       const root = mounted.container;
-      expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
+      const wait = async (ms: number) => {
+        await flush();
+        await interact(() => clock.advance(ms));
+        await flush();
+      };
+      const atFoot = () => [...root.querySelectorAll('footer button')].map(each => each.textContent);
+      await wait(1_000);
+      await wait(1_000);
+      expect(atFoot()).toEqual(['Approve', 'Not needed']);
+      // Another, long command takes its place, and its end lies below the screen.
       now = watchRow({ digest: OTHER_DIGEST }, './burn-oak.sh');
-      await interact(() => clock.advance(10_000));
-      await flush();
-      expect(root.querySelector('[data-changed-now]')?.textContent).toContain('you are asked again');
-      expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./check-oak.sh --quiet');
+      await wait(10_000);
+      const show = root.querySelector<HTMLElement>('[data-show-new]');
+      isInSight = false;
+      if (show !== null) {
+        await wait(1_000);
+        await press(root, '[data-show-new]');
+      }
+      await interact(() => [...watched].forEach(tell));
+      await wait(1_000);
+      expect(atFoot()).toEqual([]);
       expect(root.querySelector('button')).toBeNull();
-      // The first one stands there again: it is the one that was read.
-      now = watchRow();
-      await interact(() => clock.advance(10_000));
-      await flush();
-      expect(root.querySelector('[data-ask-approve]')).not.toBeNull();
+      expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./check-oak.sh --quiet');
+      expect(root.querySelector('[data-changed-now]')?.textContent).toContain('you are asked again');
+      // The new one comes as a question of its own: nothing of what was seen before counts for it.
+      await mounted.render(<Item card={cardOf('A6', OTHER_DIGEST)} />);
+      await wait(1_000);
+      await wait(1_000);
+      expect(root.querySelector('[data-watch-target]')?.textContent).toBe('./burn-oak.sh');
+      expect(atFoot()).toEqual(['See the request', 'Not needed']);
       expect(sent(APPROVE)).toEqual([]);
     } finally {
       clock.restore();
+      globalThis.IntersectionObserver = Real;
     }
   });
 
