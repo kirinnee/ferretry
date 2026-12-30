@@ -136,6 +136,8 @@ export default implementDaemon(manifest, {
         'POST /v1/warden/command-overrule',
         'POST /v1/warden/stops/ack',
         'GET /v1/warden/stops',
+        'GET /v1/warden/setup-answer',
+        'PUT /v1/warden/setup-answer',
       ]),
       provides: {
         decisions,
