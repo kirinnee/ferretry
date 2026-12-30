@@ -133,6 +133,11 @@ const cases: SchemaCase[] = [
     value: { state: 'unreadable', reason: 'The keychain is locked.' },
   },
   { name: 'HarnessScanSchema', schema: setup.HarnessScanSchema, value: harnessScan },
+  {
+    name: 'RunsOnSchema',
+    schema: setup.RunsOnSchema,
+    value: { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme', lacksKey: 'command' },
+  },
   { name: 'SetupRuntimeSchema', schema: setup.SetupRuntimeSchema, value: scan.runtimes[0] },
   { name: 'SetupUpdateSchema', schema: setup.SetupUpdateSchema, value: scan.updates[0] },
   { name: 'SetupDuplicateSchema', schema: setup.SetupDuplicateSchema, value: scan.duplicates[0] },

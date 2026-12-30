@@ -369,11 +369,11 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
     ...BUNDLE,
     credentials: [{ id: 'claude-ada', harness: 'claude-code', label: 'work', email: ADDRESS }] as never,
   };
-  const ask = async (standing?: Parameters<Hosted['as']>[0]) => {
+  const ask = async (standing?: Parameters<Hosted['as']>[0], query: Record<string, string> = { runsOn: '1' }) => {
     const { assembly } = stub({ scan: async () => WITH_EMAIL_SCAN, exportBundle: async () => WITH_EMAIL_BUNDLE });
     const hosted = await hostRuntimes(assembly);
     if (standing !== undefined) hosted.as(standing);
-    const scan = await hosted.host.request('GET', '/v1/runtimes/setup/scan');
+    const scan = await hosted.host.request('GET', '/v1/runtimes/setup/scan', { query });
     const bundle = await hosted.host.request('GET', '/v1/runtimes/export');
     return { scan: JSON.stringify(json(scan as never)), bundle: JSON.stringify(json(bundle as never)) };
   };
@@ -383,6 +383,13 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
     should(scan).containEql(ADDRESS);
     should(scan).containEql('profile acme');
     should(bundle).containEql(ADDRESS);
+  });
+
+  it('says where a tool runs only to who asks for it: an older page refuses an answer with a field it does not know', async () => {
+    const { scan } = await ask(undefined, {});
+    should(scan).containEql(ADDRESS);
+    should(scan).not.containEql('runsOn');
+    should(scan).not.containEql('Amazon Bedrock');
   });
 
   it('leaves it out for a ferret, and says nothing else different', async () => {

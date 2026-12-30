@@ -60,6 +60,11 @@ const scanAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], scan: z.infer<t
           return { ...rest, account, ...(runsOn === undefined ? {} : { runsOn: where }) };
         }),
       };
+/** The scan as a page of an older version reads it: such a page refuses a whole answer for one field it does not know. */
+const withoutRunsOn = (scan: z.infer<typeof SetupScanSchema>): z.infer<typeof SetupScanSchema> => ({
+  ...scan,
+  harnesses: scan.harnesses.map(({ runsOn: _runsOn, ...rest }) => rest),
+});
 const bundleAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], bundle: z.infer<typeof CloneBundleSchema>) =>
   mayReadEmail(call)
     ? bundle
@@ -116,9 +121,14 @@ export function fleetSetupRoutes(
 ) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
+    // `?runsOn=1` is a caller that knows the field that says where a tool already runs.
     'GET /v1/runtimes/setup/scan': async call => {
       const fresh = queryValue(call.request, 'fresh') === '1';
-      const scanned = await answer(SetupScanSchema, async () => scanAtTheDoor(call, await subsystem.scan({ fresh })));
+      const known = queryValue(call.request, 'runsOn') === '1';
+      const scanned = await answer(SetupScanSchema, async () => {
+        const scan = await subsystem.scan({ fresh });
+        return scanAtTheDoor(call, known ? scan : withoutRunsOn(scan));
+      });
       if (fresh) publishMissingSoon();
       return scanned;
     },

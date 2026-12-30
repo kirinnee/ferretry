@@ -4885,7 +4885,7 @@ describe('the setup.import executor adds the harness env to the login the apply 
     none.state.emails = GATEWAY_THERE;
     none.state.scans = envScan();
     should((await importOnce(none.service)).summary).equal(
-      '1 runtime created on studio: Claude. Filed in the secret store: ANTHROPIC_API_KEY.',
+      '1 runtime created on studio: gateway.example.test. Filed in the secret store: ANTHROPIC_API_KEY.',
     );
   });
 

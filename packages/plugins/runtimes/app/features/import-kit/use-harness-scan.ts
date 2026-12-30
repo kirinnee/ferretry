@@ -57,7 +57,8 @@ const versionsOf = (updates: Readonly<Record<string, unknown>>): Record<string, 
 
 const readMachine = async (client: RuntimesClient, quiet: boolean): Promise<MachineRead> => {
   const [answer, ...views] = await Promise.all([
-    client.call(SCAN_ROUTE, { quiet }),
+    // A page says that it knows `runsOn`: one of an older version, still open, reads this answer strictly and would show nothing of it.
+    client.call(SCAN_ROUTE, { quiet, query: { runsOn: '1' } }),
     ...HARNESSES.map(harness => {
       const route = UPDATE_ROUTE[harness];
       return route === undefined ? null : client.call(route, { quiet: true }).catch(() => null);

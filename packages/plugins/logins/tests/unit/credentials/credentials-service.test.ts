@@ -12,6 +12,7 @@ import {
 } from '../../../daemon/lib/credentials/credentials-service.ts';
 import { CLAUDE_SECURE_STORAGE_VARIABLE } from '../../../daemon/lib/credentials/credentials.ts';
 import { programAbsent } from '../../../daemon/lib/shared/located-program.ts';
+import { builtInPresets } from '../../../daemon/lib/presets/catalog.ts';
 import type { CredentialStoreInspection } from '../../../daemon/lib/shared/store-inspection.ts';
 
 const PATHS = { fleetRoot: '/fy/fleet', userHome: '/people/you', hostCodexHome: '/people/you/.codex' } as const;
@@ -1121,15 +1122,8 @@ describe('FleetCredentialsService — a login taken over that nothing answered o
       {
         environment: {
           catalog: async () => ({ presets: [] }) as ProviderPresetCatalog,
-          presets: async () => [
-            {
-              id: 'zai-glm',
-              label: 'Z.ai GLM',
-              env: presetEnv,
-              quota: { source: 'none', note: 'n' },
-              test: { kind: 'none', reason: 'n' },
-            } as never,
-          ],
+          presets: async () =>
+            builtInPresets().map(preset => (preset.id === 'zai-glm' ? { ...preset, env: presetEnv as never } : preset)),
           secretNames: async () => new Set<string>(['ZAI_API_KEY']),
           test: async () => ({}) as never,
         },
