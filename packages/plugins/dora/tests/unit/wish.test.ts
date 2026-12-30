@@ -271,7 +271,16 @@ test('a task that still waits for another one says so until now, and only while 
 });
 
 test('what was archived meanwhile still counts: the part of it, and the other task a ferret held at the same time', async () => {
-  const part = builtTask('F2', { parent: { machineId: 'box', id: 'F1' }, assignee: REVIEWER });
+  const part = builtTask('F2', {
+    parent: { machineId: 'box', id: 'F1' },
+    assignee: REVIEWER,
+    history: story([
+      { h: 0, type: 'created', laneId: 'new' },
+      moved(0.5, 'triage', 'work', 'ready'),
+      { h: 1, type: 'assigned', from: null, to: REVIEWER },
+      moved(5, 'work', 'done', 'done'),
+    ]),
+  });
   const other = builtTask('F3');
   const world: World = {
     now: 20,
