@@ -1724,6 +1724,9 @@ flag	task show --session
 flag	task show --yaml
 flag	task skip --json
 flag	task skip --session
+flag	task snooze --json
+flag	task snooze --session
+flag	task snooze --until
 flag	task spec --file
 flag	task spec --json
 flag	task spec --open-work
@@ -3574,6 +3577,7 @@ verb	task refile
 verb	task reparent
 verb	task show
 verb	task skip
+verb	task snooze
 verb	task spec
 verb	task stage
 verb	task supersede

@@ -364,3 +364,27 @@ describe('the pure rules of a recorded done', () => {
     expect(doneAwaiting(elsewhere, [elsewhere, owing]).map(task => task.id)).toEqual(['F6']);
   });
 });
+
+describe('what a task waits on has come', () => {
+  it('should be looked at in that very write, and only where somebody waits', async () => {
+    const looks: string[] = [];
+    const at = async (tasks: readonly Task[]) => {
+      const ports = {
+        ...world({ store: MemoryBoardStore.ofParts([...tasks]), helpers: DIRECTORY }),
+        waits: () => void looks.push('look'),
+      };
+      await new BoardService(ports).afterWrite({ kind: 'daemon' }, tasks[0] as Task, [PROJECT]);
+      return looks.splice(0);
+    };
+    const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
+    expect(await at([built(), waiting])).toEqual(['look']);
+    expect(await at([built(), boardTask({ ask: AGENT_ASK, id: 'F2' })])).toEqual([]);
+    expect(await at([blocker(), waiting])).toEqual([]);
+    // the waiting task itself: seen the moment its wait is put, not at a later write of it
+    const put = withEvent(waiting, { type: 'depended', task: { id: 'F1' }, until: 'build-after' }, daemon);
+    expect(await at([put, blocker()])).toEqual(['look']);
+    const later = { now: new Date(Date.parse(NOW) + 1000).toISOString(), actor: daemon.actor };
+    const noted = withEvent(put, { type: 'note', text: 'more' }, later);
+    expect(await at([noted, blocker()])).toEqual([]);
+  });
+});

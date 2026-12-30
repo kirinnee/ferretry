@@ -58,6 +58,9 @@ export const BY_HAND_EVENT = 'by-hand';
 export const EXTERNAL_WAIT_KIND = 'someone-else';
 export const EXTERNAL_WAIT_EVENT = 'outside-reply';
 
+/** A task put aside until a time (`fy task snooze`): its lead is told at that time (`nudgeAt`), and goes on. */
+export const SNOOZED_KIND = 'snoozed';
+
 export const MAX_BLOCK_NOTE_LENGTH = 500;
 export const MAX_NON_CARD_BLOCKS = 64;
 
@@ -68,7 +71,7 @@ export const BlockExtrasShape = {
   /** When a person freed it: the one fact the board cannot derive. A freed block is history, never deleted. */
   freedAt: BoardInstantSchema.optional(),
   note: z.string().trim().min(1).max(MAX_BLOCK_NOTE_LENGTH).optional(),
-  /** When to nudge the lead about a block that is still open. */
+  /** When its lead is told, once, that this time has come and the block is still open. */
   nudgeAt: BoardInstantSchema.optional(),
 } as const;
 
