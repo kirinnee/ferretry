@@ -370,6 +370,13 @@ export class QueueActionError extends Error {
 
 const TYPED_COPY = 'It was just typed into the agent, so it can no longer be changed or taken back.';
 const UNKNOWN_COPY = 'The queue no longer has this message.';
+const DELETED_COPY = 'This ferret was deleted, so nothing goes to it any more.';
+const TAKEN_BACK_COPY = 'It was taken back already, here or on another device.';
+/**
+ * The longest the computer is asked about one message. While it is asked the message does not leave and the ones behind it
+ * wait, so a computer that is silent must not hold them. Long enough for a person to unlock the computer.
+ */
+export const ASK_LIMIT_MS = 30_000;
 /** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
 const NOT_ASKED_COPY =
   'The computer may already have this message, and it does not answer right now. Try again when it does.';
@@ -393,36 +400,68 @@ export const queueActions = (
   watch?: () => () => void,
 ): QueueActions => {
   type Change = { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' };
-  const change = async (asked: QueueClient, id: string, what: Change): Promise<void> => {
+  const change = async (asked: QueueClient, id: string, what: Change, signal?: AbortSignal): Promise<void> => {
     const params = { ferretId, messageId: id };
+    const more = signal === undefined ? {} : { signal };
     if (what.route === 'PATCH')
       await asked.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
         params,
         body: QueueEditRequestSchema.parse({ text: what.text }),
+        ...more,
       });
-    else await asked.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params });
+    else await asked.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params, ...more });
+  };
+  /** An answer that is neither "typed" nor "not found": nothing was changed, in the computer's own words when it gave some. */
+  const unanswered = (reason: unknown): never => {
+    const status = statusOf(reason);
+    if (status === 410) throw new QueueActionError(DELETED_COPY, 'unknown');
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408) throw reason;
+    throw new QueueActionError(NOT_ASKED_COPY, 'other');
   };
   /**
    * The same change on a message whose send got no answer. The queue's 404 alone does not say it never came: a message typed
-   * at once was never in the queue. So the send's own record is read too, and only two 404 mean "never".
+   * at once was never in the queue. So the send's own record is read too: `never` is no record, or one that says nothing was
+   * typed.
    */
-  const reach = async (id: string, what: Change): Promise<OutboxReach> => {
-    const notAsked = (): never => {
-      throw new QueueActionError(NOT_ASKED_COPY, 'other');
-    };
-    if (client === null) return notAsked();
+  const asked = async (from: QueueClient, id: string, what: Change, signal: AbortSignal): Promise<OutboxReach> => {
     try {
-      await change(client, id, what);
+      await change(from, id, what, signal);
       return 'changed';
     } catch (reason) {
-      if (statusOf(reason) === 409) return 'has';
-      if (statusOf(reason) !== 404) return notAsked();
+      const status = statusOf(reason);
+      if (status === 409) return 'has';
+      // Taking back what was for a deleted ferret is done: nothing of it goes anywhere.
+      if (status === 410 && what.route === 'DELETE') return 'changed';
+      if (status !== 404) return unanswered(reason);
     }
+    let record: { readonly withdrawn?: unknown; readonly fate?: unknown } | null;
     try {
-      await client.call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId: id } });
-      return 'has';
+      record = (await from.call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId: id },
+        signal,
+      })) as typeof record;
     } catch (reason) {
-      return statusOf(reason) === 404 ? 'never' : notAsked();
+      return statusOf(reason) === 404 ? 'never' : unanswered(reason);
+    }
+    if (record?.withdrawn === true) return 'never';
+    if (record?.fate !== 'cancelled') return 'has';
+    if (what.route === 'DELETE') return 'changed';
+    throw new QueueActionError(TAKEN_BACK_COPY, 'unknown');
+  };
+  const reach = async (id: string, what: Change): Promise<OutboxReach> => {
+    if (client === null) throw new QueueActionError(NOT_ASKED_COPY, 'other');
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new QueueActionError(NOT_ASKED_COPY, 'other'));
+        limit.abort();
+      }, ASK_LIMIT_MS);
+    });
+    try {
+      return await Promise.race([asked(client, id, what, limit.signal), over]);
+    } finally {
+      clearTimeout(timer);
     }
   };
   const typed = (): never => {

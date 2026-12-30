@@ -210,7 +210,10 @@ this page, which is still how a message reaches the pane.
   row's `out` mark, written before the request leaves) is not changed on this device alone: a repeat of an id is answered
   from the machine's first record, so the ferret would keep the old words while the page showed the new ones. The machine
   is asked first: it changes or takes back what still waits there; it says that the ferret has it (the queue refuses, or
-  the send has a record), and the person reads that; or it knows neither, and the change is made here. A machine that
+  the send has a record), and the person reads that; or it knows neither, and the change is made here. The queue's
+  PATCH and DELETE never say "not found" while a send of that id is on its way in (its files, its text and the ferret's
+  terminal come before its first line): they wait for it, at most 15 seconds, and look again. Edited words go under an id
+  of their own, so a request that arrives late cannot swallow them. The question ends after 30 seconds at the latest. A machine that
   does not answer changes nothing, and the editor keeps the new words. The `now` flag rides the outbox untouched, and so
   do the Agenda items a reply is about (the composer's "re" chips, `referencesOf`): they are stored beside the
   words and sent as the `^A3` prefix on every attempt, so a reply that leaves after a reload is still about its

@@ -635,11 +635,15 @@ describe('SendOutbox', () => {
     });
 
     test('edit: it never came, so the new words go, once', async () => {
-      const { outbox, id, host } = await unanswered();
+      const { outbox, id, host, backend } = await unanswered();
+      await outbox.submit(input('behind'));
       expect(await outbox.edit(id, 'new words', async () => 'never')).toBe('edited');
+      expect((await backend.all()).map(entry => entry.message).sort()).toEqual(['behind', 'new words']);
       host.state.failWith = undefined;
       await outbox.drainAll();
-      expect(host.received.map(call => call.message)).toEqual(['new words']);
+      // In its old place, and under an id of its own: the old request can still arrive, and must not swallow the new words.
+      expect(host.received.map(call => call.message)).toEqual(['new words', 'behind']);
+      expect(host.received[0]?.requestId).not.toBe(id);
     });
 
     test('cancel: taken back at the machine or never there, it is gone; with the ferret, it stays and the page is told', async () => {
@@ -685,6 +689,42 @@ describe('SendOutbox', () => {
       expect(await cancelled).toBe('cancelled');
       await outbox.drainAll();
       expect(host.received.map(call => call.message)).toEqual(['behind']);
+    });
+
+    test('a cancel pressed while the message is being made ready to leave: it does not leave until the machine has answered', async () => {
+      const { host, backend } = await unanswered();
+      host.state.failWith = undefined;
+      // Its hold ran out: the drain reads the stored row once more before it sends, and that takes a moment.
+      const [stored] = await backend.all();
+      await backend.put({ ...(stored as OutboxEntry), holdUntil: 1 });
+      let ready: () => void = () => undefined;
+      let waiting = false;
+      const slow = new SendOutbox({
+        backend,
+        mintId: () => 'other',
+        resolve: async () => host.sender,
+        ...noTimer,
+      });
+      await slow.load();
+      const id = slow.snapshot()[0]?.id ?? '';
+      const put = backend.all.bind(backend);
+      backend.all = async () => {
+        waiting = true;
+        await new Promise<void>(resolve => {
+          ready = resolve;
+        });
+        return await put();
+      };
+      const drained = slow.drainAll();
+      for (let turn = 0; turn < 20 && !waiting; turn += 1) await Promise.resolve();
+      let answer: (reach: 'never') => void = () => undefined;
+      const cancelled = slow.cancel(id, async () => await new Promise<'never'>(resolve => (answer = resolve)));
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      ready();
+      await drained;
+      expect(host.received).toEqual([]);
+      answer('never');
+      expect(await cancelled).toBe('cancelled');
     });
 
     test('a message that provably never left is changed here alone, as ever', async () => {

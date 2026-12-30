@@ -608,11 +608,16 @@ export class SendOutbox {
     const entry = this.#entries.get(id);
     if (entry === undefined) return 'elsewhere';
     const { out: _out, ...rest } = released(entry);
+    // The request that got no answer may still be on its way. Under its id it would be the machine's first record, and the
+    // new words its repeat: so the new words go under an id of their own, in the same place.
+    const anew = entry.out === true && ask !== undefined;
     // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
-    const next: OutboxEntry = { ...rest, message: whole };
-    this.#entries.set(id, next);
+    const next: OutboxEntry = { ...rest, ...(anew ? { id: this.#mintId() } : {}), message: whole };
+    if (anew) this.#entries.delete(id);
+    this.#entries.set(next.id, next);
     this.#publish();
     await this.#persist(next);
+    if (anew) await this.#backend.delete(id).catch(() => undefined);
     this.#scheduleRetry();
     return 'edited';
   }
@@ -766,6 +771,8 @@ export class SendOutbox {
         await this.#hold(next, { kind: 'refused', reason, error: new Error(reason) });
         continue;
       }
+      // The person may have pressed Cancel or Edit during the waits above: what is being asked about does not leave.
+      if (this.#asking.has(next.id)) return;
       this.#sending.set(key, next.id);
       let proceed: boolean;
       try {
