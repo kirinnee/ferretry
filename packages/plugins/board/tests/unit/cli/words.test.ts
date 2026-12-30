@@ -1,0 +1,98 @@
+import { describe, expect, test } from 'bun:test';
+import type { TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import { CliInputError } from '../../../cli/lib/errors.ts';
+import { boardWords } from '../../../cli/lib/words.ts';
+import manifest from '../../../manifest.ts';
+
+const AWKWARD = 'it\'s "quoted" `tick` $HOME $(date)\nsecond line, ünïcode';
+const HELP = '- reads it from standard input';
+
+const take = (input: string, tty = false) => {
+  const reads: string[] = [];
+  const io = { isTty: tty, stdinIsTty: tty } as unknown as TerminalIo;
+  const taker = boardWords(
+    {
+      readText: async (path: string) => {
+        reads.push(path);
+        return input;
+      },
+    },
+    io,
+    'fy',
+  );
+  return { taker, reads };
+};
+const invocation = (args: string[], options: VerbInvocation['options'] = {}): VerbInvocation => ({ args, options });
+
+describe('Board takes the owner’s words from standard input when a single "-" stands in their place', () => {
+  test('clarify: the positional words arrive letter for letter, the id and the options stay', async () => {
+    const { taker, reads } = take(`${AWKWARD}\n`);
+    const got = await taker(invocation(['F12', '-'], { source: 'F8' }), { verb: 'task clarify', from: 1 });
+    expect(got.args).toEqual(['F12', AWKWARD]);
+    expect(got.options).toEqual({ source: 'F8' });
+    expect(reads).toEqual(['-']);
+  });
+
+  test('--ask: the option is replaced under the name it was typed in', async () => {
+    const { taker } = take(`${AWKWARD}\n`);
+    const got = await taker(invocation([], { new: true, ask: '-' }), { verb: 'task triage', options: ['ask'] });
+    expect(got.options).toEqual({ new: true, ask: AWKWARD });
+    const kebab = await taker(invocation(['F1'], { 'ask-source': '-' }), { verb: 'task new', options: ['askSource'] });
+    expect(kebab.options).toEqual({ 'ask-source': AWKWARD });
+  });
+
+  test('words typed the old way keep working and standard input is not read', async () => {
+    const { taker, reads } = take('unused');
+    const typed = invocation(['F12', 'the', 'words', '-'], { reason: 'because' });
+    expect(await taker(typed, { verb: 'task note', from: 1, options: ['reason'] })).toBe(typed);
+    expect(reads).toEqual([]);
+  });
+
+  test('two places that ask are refused with a sentence, and nothing is read', async () => {
+    const { taker, reads } = take('words');
+    const both = taker(invocation(['F12', '-'], { reason: '-' }), { verb: 'task note', from: 1, options: ['reason'] });
+    await expect(both).rejects.toBeInstanceOf(CliInputError);
+    await expect(both).rejects.toThrow('--reason and the words both ask for standard input');
+    expect(reads).toEqual([]);
+  });
+
+  test('nothing piped in, or a terminal, is refused with the here-document shown', async () => {
+    const empty = take('\n').taker(invocation(['F12', '-']), { verb: 'task clarify', from: 1 });
+    await expect(empty).rejects.toBeInstanceOf(CliInputError);
+    await expect(empty).rejects.toThrow("fy task clarify F12 - <<'EOF'");
+    const terminal = take('would hang', true);
+    await expect(
+      terminal.taker(invocation([], { ask: '-' }), { verb: 'task triage', options: ['ask'] }),
+    ).rejects.toThrow('nothing is piped in here');
+    expect(terminal.reads).toEqual([]);
+  });
+});
+
+describe('the help of every place that takes such words says so', () => {
+  const verbs = manifest.actions.cli;
+  const helpOf = (verb: string, flagOrArg: string): string => {
+    const declared = verbs.find(each => each.verb === verb);
+    const options = (declared?.options ?? []) as readonly { flag: string; help: string }[];
+    const args = (declared?.args ?? []) as readonly { name: string; help: string }[];
+    return (
+      options.find(option => option.flag.split(/[ ,]+/u).includes(flagOrArg))?.help ??
+      args.find(arg => arg.name === flagOrArg)?.help ??
+      `no ${flagOrArg} on ${verb}`
+    );
+  };
+  test.each([
+    ['task new', '--ask'],
+    ['task triage', '--ask'],
+    ['task answer', '--text'],
+    ['task stage', '--reason'],
+    ['task comments', 'words'],
+    ['task supersede', '--words'],
+    ['task skip', 'why'],
+    ['task drop', '--reason'],
+    ['task bring-back', '--reason'],
+    ['task clarify', 'text'],
+    ['task note', 'text'],
+  ])('%s %s', (verb, place) => {
+    expect(helpOf(verb as string, place as string)).toContain(HELP);
+  });
+});

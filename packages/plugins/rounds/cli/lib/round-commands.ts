@@ -7,6 +7,7 @@ import {
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
 import { SHOWN_COMMANDS } from '@ferretry/plugin-loops/contract';
+import { WordsInputRefusal, wordsTaker } from '@ferretry/std/words-from-input';
 import {
   EVIDENCE_KINDS,
   type EvidenceKind,
@@ -198,7 +199,11 @@ const readRound = async (
 /**
  * `fy round …` (E9): what a reviewer ferret uses to give its findings and verdict, and what anyone uses to read a round. Each write mints ONE request id, so a retry is the same request.
  */
-export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<RoundVerb, VerbHandler> {
+export function buildRoundVerbs(
+  client: PluginClient,
+  io: TerminalIo,
+  readText?: (path: string) => Promise<string>,
+): Record<RoundVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
@@ -209,13 +214,16 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
     const task = invocation.args[0];
     return task === undefined || task === '' ? undefined : task;
   };
+  const taker = wordsTaker({ io, readText });
+  /** `names`: the options that carry somebody's words, which a single `-` reads from standard input. */
   const guarded =
-    (handler: VerbHandler): VerbHandler =>
+    (handler: VerbHandler, verb: string, names: readonly string[] = []): VerbHandler =>
     async invocation => {
       try {
-        return await handler(invocation);
+        const options = await taker.flags(invocation.options, names, ['fy', verb, ...invocation.args].join(' '));
+        return await handler({ ...invocation, options });
       } catch (error) {
-        if (error instanceof Usage) return usage(error.message);
+        if (error instanceof Usage || error instanceof WordsInputRefusal) return usage(error.message);
         throw error;
       }
     };
@@ -304,9 +312,9 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
     },
   };
   return {
-    'round rule': guarded(verbs['round rule']),
-    'round show': guarded(verbs['round show']),
-    'round finding': guarded(verbs['round finding']),
-    'round verdict': guarded(verbs['round verdict']),
+    'round rule': guarded(verbs['round rule'], 'round rule', ['reason']),
+    'round show': guarded(verbs['round show'], 'round show'),
+    'round finding': guarded(verbs['round finding'], 'round finding', ['text', 'reach']),
+    'round verdict': guarded(verbs['round verdict'], 'round verdict'),
   };
 }
