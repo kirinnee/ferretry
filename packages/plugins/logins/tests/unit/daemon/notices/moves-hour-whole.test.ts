@@ -38,7 +38,8 @@ const boot = async (logins: Record<string, unknown>) => {
   const asks = new StubAsksV2Store();
   const host = await testHost({
     plugins: [daemon, runtimes],
-    fakes: { gate: new FakeGate(), vault: emptyVault(), asks: asks.view('logins') },
+    fakes: { gate: new FakeGate(), vault: emptyVault() },
+    uses: { asks: asks.view('logins') },
     config: { logins },
   });
   open.push(host);
@@ -96,15 +97,22 @@ describe('from when ferrets move by themselves', () => {
     expect((await answers()).from).toBeDefined();
   });
 
-  test('a computer with no login at its first look has no hour; one whose only file is broken is no such computer', async () => {
+  test('a computer with no login at its first look has no hour, and a login that comes later is no reason for one', async () => {
     const fresh = await boot({});
     await fresh.host.runJob('logins.notices');
     fresh.host.setConfig('logins', TWO);
     expect(await fresh.answers()).toEqual({ ...SAID, from: 0 });
+    await fresh.host.runJob('logins.notices');
+    expect((await fresh.answers()).from).toBe(0);
+  });
 
-    const broken = await boot({ home: { harness: 5 } });
-    await broken.host.runJob('logins.notices');
-    broken.host.setConfig('logins', TWO);
-    expect((await broken.answers()).from).toBeUndefined();
+  test('a computer whose only login could go nowhere is no fresh one: its first look says nothing, and a second login gets the hour', async () => {
+    const one = await boot({ home: TWO.home });
+    await one.host.runJob('logins.notices');
+    expect((await one.answers()).from).toBeUndefined();
+    one.host.setConfig('logins', TWO);
+    expect((await one.answers()).from).toBeUndefined();
+    await one.host.runJob('logins.notices');
+    expect((await one.answers()).from).toBe(one.host.clock.nowMs() + HOUR);
   });
 });
