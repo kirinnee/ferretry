@@ -11,4 +11,9 @@ if pinned_chrome="$(bun scripts/ci/pin-chrome.ts)" && [[ -n ${pinned_chrome} ]];
 status=0
 bun scripts/ci/full-tests.ts run int || status=1
 bun scripts/ci/full-tests.ts run unit || status=1
+# The whole roads too long for every round, with the pinned Codex (config/codex-pin.json): without it they are red, never skipped.
+export CODEX_SIT_REQUIRED=1
+CODEX_SIT_BINARY="$(bun scripts/ci/pin-codex.ts)" || CODEX_SIT_BINARY=""
+[[ -n ${CODEX_SIT_BINARY} ]] && export CODEX_SIT_BINARY || unset CODEX_SIT_BINARY
+bun scripts/ci/full-tests.ts run sit || status=1
 exit "${status}"

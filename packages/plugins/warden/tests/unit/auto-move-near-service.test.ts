@@ -64,6 +64,8 @@ interface Parts {
   readonly markedOnly?: readonly string[];
   /** After the first read of the facts the targets' readings are this old, in seconds (they go stale between the choice and the gate). */
   readonly ageAfter?: number;
+  /** The owner takes the logins out after the first read of the facts (between the choice and the gate). */
+  readonly takenOut?: boolean;
   /** The break of a working ferret is over when its pane is about to go. */
   readonly breakPassed?: boolean;
   /** How many ferrets rest on the source login. */
@@ -81,14 +83,17 @@ function rig(parts: Parts = {}) {
   const allowMark = parts.allowed === false ? {} : { allowAutoMove: true as const };
   const at = new Date(NOW - (parts.targetAge ?? 0) * 1000).toISOString();
   let fresh = false;
+  let factsReads = 0;
   const refreshed: (readonly string[])[] = [];
   const records: string[] = [];
   const markOf = (name: string) =>
-    parts.markedOnly === undefined
-      ? allowMark
-      : parts.markedOnly.includes(name)
-        ? { allowAutoMove: true as const }
-        : {};
+    parts.takenOut === true && factsReads > 1
+      ? {}
+      : parts.markedOnly === undefined
+        ? allowMark
+        : parts.markedOnly.includes(name)
+          ? { allowAutoMove: true as const }
+          : {};
   const build = (override?: number, aged = false) =>
     facts({
       runtimes: [
@@ -120,7 +125,6 @@ function rig(parts: Parts = {}) {
       ],
       tools: [tool('claude', true)],
     });
-  let factsReads = 0;
   const moves: { sessionId: string; agent: string; note?: string; atBreak?: true }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
@@ -639,6 +643,16 @@ describe('moving a ferret before its login is cut off', () => {
       const r = rig({ source: 98, markedOnly: ['a'] });
       expect(await r.atBreak('s1')).toMatchObject({ moved: false });
       expect([r.moves, r.proposed]).toEqual([[], []]);
+    });
+
+    it('should neither move nor ask when a login is taken out right before the move', async () => {
+      const r = rig({ source: 98, takenOut: true });
+      expect(await r.atBreak('s1')).toMatchObject({ moved: false });
+      expect([r.moves, r.proposed]).toEqual([[], []]);
+      // The same moment of a RESTING one is a question to the owner, as ever.
+      const resting = rig({ takenOut: true });
+      await resting.sweep([view('s1')]);
+      expect([resting.moves.length, resting.proposed.length]).toEqual([0, 1]);
     });
 
     it('should send one ferret to a login in a round, and none where one was sent a moment ago', async () => {

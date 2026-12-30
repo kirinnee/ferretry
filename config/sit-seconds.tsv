@@ -106,6 +106,6 @@
 18.0	packages/plugins/runtimes/tests/sit/deleted-agent-leaves-its-home.sit.test.ts
 30.0	packages/plugins/codex/tests/sit/model-list.test.ts
 # move-before-the-limit (a ferret leaves its login before the limit, at rest and at work): each the whole file alone on a loaded test server, one real daemon each, no restart
-# (Claude: the mean of four runs, Dec 30; Codex: one run, most of it the 30 s between two reads of its own log). The first GitHub round replaces them.
-90.0	packages/plugins/runtimes/tests/sit/move-before-the-limit-claude.sit.test.ts
-243.0	packages/plugins/runtimes/tests/sit/move-before-the-limit-codex.sit.test.ts
+# (Claude: two of its three rows, Dec 30). The third row and the whole Codex file are walked every night only (config/full-tests.txt; about 120 s and 280 s): in a round the Codex file starts nothing. The first GitHub round replaces them.
+80.0	packages/plugins/runtimes/tests/sit/move-before-the-limit-claude.sit.test.ts
+0.1	packages/plugins/runtimes/tests/sit/move-before-the-limit-codex.sit.test.ts

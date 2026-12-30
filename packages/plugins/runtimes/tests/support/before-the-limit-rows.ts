@@ -11,8 +11,9 @@ import { type Tool, TwoLoginsWorld } from './two-logins-world.ts';
 /** Longer than one round of the Warden for ferrets at work (15 s): a move that would come has come by then. */
 const ONE_ROUND_MS = 17_000;
 
-export function beforeTheLimitRows(tool: Tool, skip = false): void {
-  describe.skipIf(skip)(`a ferret whose login is nearly used up, on ${tool} (SIT)`, () => {
+/** `whole`: also the row of every login being full (half a minute more). */
+export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; readonly whole: boolean }): void {
+  describe.skipIf(run.skip === true)(`a ferret whose login is nearly used up, on ${tool} (SIT)`, () => {
     let world: TwoLoginsWorld;
     /** Rests on the second login, and is the lead of the ferret at work. */
     let lead = '';
@@ -56,9 +57,15 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       const think = Promise.withResolvers<void>();
       const never = Promise.withResolvers<void>();
       let begun = 0;
+      // A number Codex wrote before the daemon first looked at the ferret is not taken: small steps bring new ones until it is known.
+      let warming = true;
       let heardAtTheEnd = -1;
       world.model.script = async ({ ferret, login }) => {
         if (others.has(ferret)) return undefined;
+        if (warming) {
+          await Bun.sleep(1_000);
+          return { run: 'true' };
+        }
         const done = (await steps()).length;
         // It thinks after step 1 until the test lets it go on; its thought after step 2 has no end on the first login.
         if (done === 1) await think.promise;
@@ -73,9 +80,10 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       };
       await world.uses('first', 97);
       const id = await world.ferret('first', 'begin', { parent: lead });
+      await knows('first', 97);
+      warming = false;
       await letGo(1);
       await met('step 1 is done', async () => (await steps()).length === 1);
-      await knows('first', 97);
       // At a break, at 97.
       await Bun.sleep(ONE_ROUND_MS);
       expect(await world.loginOf(id)).toBe('first');
@@ -104,7 +112,7 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       expect(await readFile(told, 'utf8')).toContain('do none of them again, and go on with your task where you were');
     });
 
-    it('at work with every login full: it stays, works on, and that is said once', async () => {
+    it.skipIf(!run.whole)('at work with every login full: it stays, works on, and that is said once', async () => {
       const go = Promise.withResolvers<void>();
       let thinks = '';
       world.model.script = async ({ ferret, called }) => {
