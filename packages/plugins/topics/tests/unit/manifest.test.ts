@@ -48,7 +48,7 @@ describe('the Topics manifest', () => {
   test('has one tab beside a ferret’s chat', () => {
     expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
   });
-  test('needs Asks and Ferrets and declares the twelve topic verbs', () => {
+  test('needs Asks and Ferrets and declares the thirteen topic verbs', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks', 'ferrets']);
     expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
       'topic autonomy <id> <value>',
@@ -56,6 +56,7 @@ describe('the Topics manifest', () => {
       'topic delete <id>',
       'topic items <id>',
       'topic ls',
+      'topic merge',
       'topic mode',
       'topic new',
       'topic open <id>',
@@ -72,6 +73,8 @@ describe('the Topics manifest', () => {
       'PUT /v1/topics/:id',
       'POST /v1/topics/:id/close',
       'POST /v1/topics/:id/open',
+      'POST /v1/topics/:id/merge',
+      'POST /v1/topics/:id/unmerge',
       'POST /v1/topics/:id/delete',
     ]);
     for (const route of manifest.actions.routes)

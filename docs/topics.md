@@ -316,6 +316,36 @@ A ferret is told how to make and rewrite a topic by the Topics plugin (`packages
 The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item, and an answer stands in the chat too when it was asked there), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
 
+## Joining topics
+
+`fy topic merge T9 [T7 …] --into T4 --why "…"` joins topics into one (`POST /v1/topics/:id/merge`, `:id` is the topic they go into); `fy topic merge --undo T9`
+takes a join back (`POST /v1/topics/:id/unmerge`). The owner may join any topics. A lead ferret may join the topics it leads and those of ferrets
+below it, always says why, and leaves a line in the Agenda's list of what was closed, with Undo. A helper, another lead, a topic nobody leads, a
+project's standing topic and a topic the owner closed himself are refused with one sentence that says whom to write to. Two leads' topics are
+joined by a ferret above both only when both projects are known and the same; the owner may join across projects.
+
+- **Everything moves whole.** The items of the joined topic change the topic they stand on and nothing else of them is written: their answers, the
+  owner's words, links, open Requests and questions of the program stay as they were. Its premise, context and tabs become tabs of the other,
+  named with where they come from (`#T9 · …`), copied by value. When they would not fit in one topic (24 tabs, 400,000 characters, the size
+  a read can carry) one tab says where they are and no word is cut: the joined topic stays archived and whole under its number.
+- **One fact, one commit.** The join, the move and the fact are one transaction. The fact is the kind `joined` of the `tidy` key in the newest
+  words row of the joined topic (no table, no column, no schema statement: an older build opens the file and sees an ordinary archived topic).
+  It counts only while the topic is archived and still at the version the join made. The target's newest row names the topics joined into it
+  (`joinedFrom`, carried to every later version), so a list of the target finds them with one read.
+- **The old number leads to the END of the chain.** Reading it says `joinedInto`; an item written on it lands on the end; the Board lists, ranks
+  and reads the word of a task's topic through the one function that follows the join (`topicEnd`, `topicsJoinedAll`). Work that runs on a joined
+  topic touches the end, never wakes it. Opening, deleting or writing a joined topic is refused to a ferret with where it went; the owner's open IS
+  the Undo; a file of an item that still names the old number is written. Ordinary retention only archives: a joined or closed topic is never cleaned
+  away, so the old number keeps leading for as long as the fact stands.
+- **The word is never widened.** The joined topic goes on by itself only if every topic in it did, by the owner's answer; otherwise it asks. An Undo
+  works the word out anew: what the target had before, narrowed by every topic still joined into it. A word the owner gave since the join stays,
+  even when it is the same word again. The question about how a joined topic runs ends with the join (one line); the Board asks about the topic it
+  stands on now, and again after an Undo.
+- **Undo, for 30 days.** Items that are still on the target go back; tabs the join added come off unless they were edited since (an edited one
+  stays and says so); the topic is open or closed as it was; what came in after the join stays. The owner's own join is the owner's alone to take back.
+  Undo goes backwards: a target that was itself joined into another says `undo #T4 into #T2 first`, and a target something was joined into cannot be deleted
+  while that can be undone.
+
 ## Declared gaps
 
 - The topic page (E16) and the Agenda places with the topic list (E21) are built; search is [work-search.md](work-search.md) (E22, E22b); there is no writing prompt (E19).

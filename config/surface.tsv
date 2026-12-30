@@ -1852,6 +1852,9 @@ flag	topic close --why
 flag	topic delete --why
 flag	topic items --before
 flag	topic items --state
+flag	topic merge --into
+flag	topic merge --undo
+flag	topic merge --why
 flag	topic mode --ferret
 flag	topic move --agenda
 flag	topic move --json
@@ -2917,7 +2920,9 @@ route	POST /v1/tools/use
 route	POST /v1/topics
 route	POST /v1/topics/:id/close
 route	POST /v1/topics/:id/delete
+route	POST /v1/topics/:id/merge
 route	POST /v1/topics/:id/open
+route	POST /v1/topics/:id/unmerge
 route	POST /v1/unlock
 route	POST /v1/unlock/options
 route	POST /v1/update-door
@@ -3564,6 +3569,7 @@ verb	topic close
 verb	topic delete
 verb	topic items
 verb	topic ls
+verb	topic merge
 verb	topic mode
 verb	topic move
 verb	topic new

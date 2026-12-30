@@ -221,6 +221,7 @@ export const workWorld = (
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
+    endOf: async topic => topic,
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');
