@@ -29,16 +29,8 @@ import { type Asker, approvalHolds, bindingDigest, GH_HINT, mayApprove, namesGh 
 import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
-import { restartLine, wakeMessage } from './wake.ts';
 import { DAY_MS } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
-
-/** What an older watch that waited for a yes is told when it is retired: its command is named so the ferret can start it again. */
-const retiredWords = (task: string, spec: WatchSpec): string =>
-  wakeMessage(
-    task,
-    `it waited for a yes that never came, so it did not run, and it is stopped now. Start it again if you still need it (it then starts at once, and your own runtime asks as for any command): ${restartLine(task, spec)}`,
-  );
 
 const RECENT = 20;
 /** The most active watches one pass of the owner's items reads. */
@@ -73,8 +65,6 @@ export interface WatchServiceDeps {
    * owner is asked as ever, until the check runs inside the same walls or the owner is asked once in true words at the start. Absent: no walls.
    */
   readonly walled?: (lead: FerretId) => Promise<'walls' | 'open' | 'unknown'>;
-  /** Tells a ferret one line once (the same road a watch's wake goes): `false` when it could not be sent. */
-  readonly tell?: (lead: FerretId, sendId: string, message: string) => Promise<boolean>;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
@@ -132,11 +122,8 @@ export class WatchService {
     } else {
       if (folder === undefined)
         throw new ApiError(409, "the lead's folder cannot be read now, so no watch can start on it", 'unavailable');
-      // Only a person's stop or refusal bars a ferret: a row an older build barred when a mode changed is not that.
-      const barred =
-        earlier?.approvedBy === BARRED &&
-        !(await this.deps.store.withdrawnGenerations(task)).includes(earlier.generation);
-      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, barred);
+      // A No or a stop by a person bars, whatever came before it: in doubt it bars (the owner can start it).
+      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, earlier?.approvedBy === BARRED);
       if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
       // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls.
       approvedBy =
@@ -154,6 +141,12 @@ export class WatchService {
           : bindingDigest({ spec, lead: lead.id, folder: folder as string, startedAt, generation }),
       approvedBy,
       startedAt,
+      // A ferret that needs its older waiting watch simply starts it anew: the old row and its question go in the same write.
+      replacesWaiting:
+        approvedBy === 'self' &&
+        earlier?.state === 'active' &&
+        earlier.approvedDigest === null &&
+        earlier.approvedBy === null,
     });
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     this.deps.started(task);
@@ -187,37 +180,6 @@ export class WatchService {
         return "the owner's setting for reading GitHub does not allow a look now: ask the owner to switch it on";
     }
     return undefined;
-  }
-
-  /**
-   * An older watch that is still waiting for a yes is NOT started in silence: its command was stored when a yes was asked for, and no runtime asked for it at
-   * this moment. Its ferret is told ONCE to start it again if it still needs it (the start then goes through its own runtime, as for any command), and the old row
-   * is stopped. Only a watch its lead started and nothing refused: a yes that was taken back, or a question a person answered No or Not now, bars it for good and is
-   * left alone. The Owner items call this before they raise a question, and the question closes in the pass that follows. `true`: the row was retired by this call.
-   */
-  async startAlone(task: string): Promise<boolean> {
-    const row = await this.deps.store.get(task);
-    // `approvedBy` is empty only for a watch nobody has turned away: a yes that was taken back, or a stop or a refused question by a person, bars it for good.
-    if (
-      row === undefined ||
-      row.state !== 'active' ||
-      row.approvedDigest !== null ||
-      row.approvedBy !== null ||
-      row.creator !== row.lead
-    )
-      return false;
-    // A runtime with walls keeps its question until the check runs inside them: it is not retired.
-    if (((await this.deps.walled?.(row.lead as FerretId).catch(() => 'unknown' as const)) ?? 'open') !== 'open')
-      return false;
-    const now = this.deps.clock.now();
-    if ((await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, now))) !== 'done') return false;
-    this.deps.abort(task);
-    // Told once, after the row is gone: a send that fails leaves nothing waiting, and the same request id would never be sent twice.
-    await this.deps
-      .tell?.(row.lead as FerretId, `watch-retired:${task}:${String(row.generation)}`, retiredWords(task, row.spec))
-      .catch(() => false);
-    this.deps.changed?.(task);
-    return true;
   }
 
   /** A person turned the question of this waiting watch away: a start without a yes is closed to it until a person says yes. */

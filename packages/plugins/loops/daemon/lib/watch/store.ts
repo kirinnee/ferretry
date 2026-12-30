@@ -83,6 +83,8 @@ export interface NewWatch {
   readonly approvedDigest: string | null;
   readonly approvedBy: string | null;
   readonly startedAt: number;
+  /** The watch it replaces is an older one that still WAITS for a yes (its ferret starts the task anew): the old row and its question go in this same write. */
+  readonly replacesWaiting?: boolean;
 }
 
 /** A wake that was not sent: kept so it is sent again by itself, with the same send id. */
@@ -250,7 +252,8 @@ export class WatchStore {
                       ELSE excluded.approved_by END,
                   started_at = excluded.started_at,
                   generation = watches.generation + 1
-                  WHERE watches.state <> 'active'`,
+                  WHERE watches.state <> 'active'
+                    OR (? = 1 AND watches.approved_digest IS NULL AND watches.approved_by IS NULL)`,
           params: [
             watch.task,
             JSON.stringify(watch.spec),
@@ -260,6 +263,7 @@ export class WatchStore {
             watch.approvedDigest,
             watch.approvedBy,
             watch.startedAt,
+            watch.replacesWaiting === true ? 1 : 0,
           ],
           expectChanges: 1,
         },
@@ -295,20 +299,6 @@ export class WatchStore {
       task,
     );
     return answer === 'stale' ? 'stale' : 'approved';
-  }
-
-  /**
-   * The generations of this task whose yes was taken back by an older build (a ferret's mode had changed): such a row is written `barred` just as a person's
-   * refusal is, and only a person's stop or refusal bars a ferret now. Read from the requests that older build left (nothing writes one any more).
-   */
-  async withdrawnGenerations(task: string): Promise<readonly number[]> {
-    const rows = unwrap(
-      await this.db.read<{ id: string }>(
-        'SELECT request_id AS id FROM requests WHERE caller = ? AND request_id LIKE ? LIMIT 50',
-        [SELF_CALLER, `withdraw:${task}:%`],
-      ),
-    );
-    return rows.map(row => Number(row.id.slice(row.id.lastIndexOf(':') + 1))).filter(Number.isInteger);
   }
 
   /**

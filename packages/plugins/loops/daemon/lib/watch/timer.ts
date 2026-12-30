@@ -441,6 +441,16 @@ export class WatchTimer {
    * is told ONCE why, with the command that starts it anew.
    */
   private async endStanding(row: WatchRecord, why: string): Promise<void> {
+    // Told FIRST, under a send id that is fixed for this start: a line that was not taken leaves the watch standing, and the next pass tries again, so it is never lost
+    // and never heard twice. Only then is it stopped (the Board is told it was stopped, nothing is proved).
+    const sent = await this.deps.wake
+      .send(
+        row.lead as FerretId,
+        `watch-still:${row.task}:${String(row.generation)}`,
+        wakeMessage(row.task, `${why} ${restartLine(row.task, row.spec)}`),
+      )
+      .catch(() => false);
+    if (!sent) return;
     const now = this.deps.clock.now();
     const stopped = stopWatch(row.stats, now);
     this.deps.warn('a watch started by its ferret can no longer run: it is ended', { task: row.task });
@@ -452,15 +462,7 @@ export class WatchTimer {
       stopped,
       facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now },
     );
-    if (done !== 'done') return;
-    this.abort(row.task);
-    await this.deps.wake
-      .send(
-        row.lead as FerretId,
-        `watch-still:${row.task}:${String(row.generation)}`,
-        wakeMessage(row.task, `${why} ${restartLine(row.task, row.spec)}`),
-      )
-      .catch(() => false);
+    if (done === 'done') this.abort(row.task);
   }
 
   /** Whether the person's setting still allows this watch to read (only a look at GitHub is asked; what cannot be read is no). */
