@@ -418,8 +418,16 @@ const CHANGES: ChangeReads = {
 
 /** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
-/** The item was joined into another (`into`), or stands open beside one (`beside`). */
+/** The item was joined into another (`into`), stands open beside one (`beside`), or carries what two other ferrets brought (`tabs`). */
 const joined = params.get('joined');
+const BROUGHT = [
+  { id: 'from-a5', title: '^A5 · Which light for the pond?', body: 'It is dark at the pond in the evening.' },
+  {
+    id: 'from-a12',
+    title: '^A12 · Which chairs do we put round the long table under the old apple tre…',
+    body: 'From ^A12 «Which chairs do we put round the long table under the old apple trees this year?», joined here on Dec 30, 2026, 8:00 AM by nova. It stays whole under ^A12.',
+  },
+];
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -445,6 +453,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       ...itemOf(),
       ...(joined === 'into' ? { state: 'archived', closedAs: 'dismissed', joinedInto: 'A3' } : {}),
       ...(joined === 'beside' ? { beside: ['A3'] } : {}),
+      ...(joined === 'tabs' ? { page: { ...PAGED.page, tabs: [...PAGED.page.tabs, ...BROUGHT] } } : {}),
     };
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')

@@ -1015,6 +1015,104 @@ for (const [width, joined] of [
     }),
   );
 
+for (const [width, mode] of [
+  [390, 'light'],
+  [390, 'dark'],
+  [1280, 'light'],
+  [1280, 'dark'],
+] as const)
+  check(
+    `what other ferrets brought stands over the answers, whole and in sight, and a press shows it, at ${width} ${mode}`,
+    () =>
+      scene.open({ width, height: 844, scheme: mode }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&item=3&joined=tabs`);
+        await page.waitForSelector('[data-also-here]');
+        await settled(page);
+        const look = () =>
+          page.evaluate(() => {
+            const lines = [...document.querySelectorAll<HTMLElement>('[data-also-here]')];
+            const answer = document.querySelector('[data-answer]')?.getBoundingClientRect();
+            return {
+              words: lines.map(line => line.innerText.trim()),
+              whole: lines.every(
+                line => line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight,
+              ),
+              seen: lines.every(line => {
+                const rect = line.getBoundingClientRect();
+                const ends = [rect.top + 6, rect.bottom - 6].map(y => document.elementFromPoint(rect.left + 12, y));
+                return ends.every(at => at !== null && line.contains(at));
+              }),
+              over: lines.every(line => line.getBoundingClientRect().bottom <= (answer?.top ?? 0)),
+              tall: lines.every(line => line.getBoundingClientRect().height >= (innerWidth < 600 ? 44 : 24)),
+              wide: document.documentElement.scrollWidth <= innerWidth,
+            };
+          });
+        const stands = {
+          words: [
+            'Also here: Which light for the pond?',
+            'Also here: Which chairs do we put round the long table under the old apple trees this year?',
+          ],
+          whole: true,
+          seen: true,
+          over: true,
+          tall: true,
+          wide: true,
+        };
+        expect(await look()).toEqual(stands);
+        await run.shot(page, `item-also-here-${width}-${mode}`);
+        await page.click('[data-also-here="from-a12"]');
+        await settled(page);
+        expect(await page.textContent('[role="tab"][aria-selected="true"]')).toContain('^A12');
+        // What was pressed for is in sight: the first words of the tab stand between the head and the lines.
+        await run.shot(page, `item-also-here-open-${width}-${mode}`);
+        const at = await page.evaluate(() => {
+          const drawn = (part: string) =>
+            [...document.querySelectorAll(part)].find(at => at.getClientRects().length > 0);
+          const top = (part: string) => Math.round(drawn(part)?.getBoundingClientRect().top ?? -1);
+          return {
+            head: Math.round(document.querySelector('.fy-ask-head')?.getBoundingClientRect().bottom ?? -1),
+            tabs: top('[role="tablist"]'),
+            words: top('.fy-item__panel p'),
+            line: top('[data-also-here]'),
+          };
+        });
+        expect(at.words, JSON.stringify(at)).toBeGreaterThan(at.head);
+        expect(at.words + 20, JSON.stringify(at)).toBeLessThan(at.line);
+        expect(await look()).toEqual(stands);
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
+check(
+  'on a low screen the first line stands alone and counts the others, and the item keeps room to read, at 390x420',
+  () =>
+    scene.open({ width: 390, height: 420, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=3&joined=tabs');
+      await page.waitForSelector('[data-also-here]');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const drawn = [...document.querySelectorAll<HTMLElement>('[data-also-here]')].filter(
+          line => line.getClientRects().length > 0,
+        );
+        const box = (part: string) => document.querySelector(part)?.getBoundingClientRect();
+        const first = drawn[0]?.getBoundingClientRect();
+        return {
+          words: drawn.map(line => line.innerText.trim()),
+          toRead: (first?.top ?? 0) - (box('.fy-ask-head')?.bottom ?? 0),
+          over: (first?.bottom ?? 0) <= (box('[data-answer]')?.top ?? 0),
+        };
+      });
+      expect(look.words).toEqual(['Also here: Which light for the pond? and 1 more']);
+      expect(look.over).toBe(true);
+      expect(look.toRead).toBeGreaterThan(120);
+      await run.shot(page, 'item-also-here-390x420');
+      await page.click('[data-also-here]');
+      await settled(page);
+      expect(await page.textContent('[role="tab"][aria-selected="true"]')).toContain('^A5');
+      expect(run.errors).toEqual([]);
+    }),
+);
+
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
 check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {

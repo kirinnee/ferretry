@@ -160,6 +160,7 @@ import {
 import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { AlsoHere } from './also-here.tsx';
 import { AnswersBelow } from './answers-below.tsx';
 import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
@@ -661,9 +662,10 @@ export function AskPage({
   /** The tab of the item that stands open, and the one a press in the page asks for. */
   const [itemTab, setItemTab] = useState('');
   const [goTab, setGoTab] = useState<
-    { readonly item: string; readonly tab: string; readonly turn: number } | undefined
+    { readonly item: string; readonly tab: string; readonly turn: number; readonly atTop?: boolean } | undefined
   >(undefined);
-  const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
+  const goTo = (tab: string, atTop = false): void =>
+    setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1, atTop }));
   /**
    * The yes to a document stands on the item that shows it: whoever comes by its own address (a buzz, an old link) is led to that item. Only as the page opens:
    * nobody is taken off a page they read or type on.
@@ -1967,6 +1969,10 @@ export function AskPage({
         </button>
       </div>
     );
+  /** What another ferret brought, over the answers: at the message box where they stand there, else right before them in the item. */
+  const alsoHere =
+    !open || readyRound === undefined ? null : <AlsoHere onOpen={tab => goTo(tab, true)} round={readyRound} />;
+  const alsoAtFoot = inDock || act !== undefined || requestFoot !== null;
   const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
   /** He came back to an item he answered: where the answer is, and the one way on. */
   const stayedLine =
@@ -2264,6 +2270,7 @@ export function AskPage({
                               request={requests.bottom}
                             />
                           )}
+                          {alsoAtFoot ? null : alsoHere}
                           {steps === undefined ? null : (
                             <button
                               className="fy-ask-need__below"
@@ -2365,6 +2372,7 @@ export function AskPage({
           {stayedLine}
           {belowLine}
           {askedLine}
+          {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}
@@ -2378,6 +2386,7 @@ export function AskPage({
           {stayedLine}
           {belowLine}
           {askedLine}
+          {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}
