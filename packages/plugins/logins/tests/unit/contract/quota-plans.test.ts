@@ -97,8 +97,21 @@ describe('Codex, weighed by price', () => {
       const kind = kindOf([login('a', 'big', 80, 'pro', 'codex'), login('b', 'small', 20, word, 'codex')], 'chatgpt');
       expect(kind.weighed).toBe(false);
       expect(kind.percent).toBe(50);
-      expect(kind.how).toEqual({ words: 'Counted as equal: the plan of small is not known.', onPage: true });
+      expect(kind.how).toEqual({ words: "Counted as equal: the size of small's plan is not known.", onPage: true });
     }
+  });
+  it('two logins on the same plan word whose size is not known (Team and Team) need no sentence: the plain mean is exact', () => {
+    for (const word of ['team', 'business', 'free']) {
+      const kind = kindOf([login('a', 'a', 80, word, 'codex'), login('b', 'b', 20, word, 'codex')], 'chatgpt');
+      expect(kind.how).toBeUndefined();
+      expect(kind.percent).toBe(50);
+    }
+  });
+  it('Team and Business say the size of the first plan is not known; one login with no plan word says the plan is not known', () => {
+    const two = kindOf([login('a', 'a', 80, 'team', 'codex'), login('b', 'b', 20, 'business', 'codex')], 'chatgpt');
+    expect(two.how).toEqual({ words: "Counted as equal: the size of a's plan is not known.", onPage: true });
+    const none = kindOf([login('a', 'a', 80, undefined, 'codex'), login('b', 'b', 20, 'team', 'codex')], 'chatgpt');
+    expect(none.how).toEqual({ words: 'Counted as equal: the plan of a is not known.', onPage: true });
   });
   it('the same plan on every login, or one login, needs no sentence', () => {
     expect(

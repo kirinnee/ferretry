@@ -558,8 +558,15 @@ function howMade(
   const plans = counted.map(row => row.entry.login.status.planType?.toLowerCase());
   const unknown = counted.find(row => creditSizeOf(kindId, row.entry.login.status.planType) === undefined);
   if (unknown !== undefined) {
+    // Every counted login on ONE and the same plan word, known size or not: the plain mean is exact, so there is nothing untrue to say.
+    if (plans.every(plan => plan !== undefined && plan === plans[0])) return undefined;
     const name = shorts.get(unknown.entry.login.id) ?? unknown.entry.name;
-    return { words: `Counted as equal: the plan of ${name} is not known.`, onPage: true };
+    // A plan with a name (team, business, free) is a plan we know the NAME of and not the size; only an absent plan word is "not known".
+    const words =
+      unknown.entry.login.status.planType === undefined
+        ? `Counted as equal: the plan of ${name} is not known.`
+        : `Counted as equal: the size of ${name}'s plan is not known.`;
+    return { words, onPage: true };
   }
   if (!weighed || new Set(plans).size < 2) return undefined;
   const present = PLAN_WORDS[kindId].filter(([key]) => plans.includes(key));
@@ -592,7 +599,7 @@ function fiveStopOf(
 /**
  * What a login that COUNTS in the page's own blocks weighs in the spending bars: the one owner of "whose block is it" is this file
  * (`kindOfLogin`), so the bars never sort logins again by program. The size is the login's worth in credits (`creditSizeOf`:
- * Claude by its plan word, ChatGPT by Plus; `undefined` where its plan does not say). A kind with no bars (another maker's key,
+ * the plan word of either maker, Codex by price; `undefined` where its plan does not say). A kind with no bars (another maker's key,
  * whichever program runs it) answers nothing.
  */
 function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'credits'>): { readonly size: number | undefined } | undefined {
