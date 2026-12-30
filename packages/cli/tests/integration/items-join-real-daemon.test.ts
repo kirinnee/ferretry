@@ -90,7 +90,7 @@ describe('fy agenda merge, as two leads, a helper and the owner', () => {
       ['j1', [theirs, '--into', into, '--why', 'one garden'], 'belongs to another lead'],
       ['j3', [from, '--into', into, '--why', 'one garden'], 'ask your lead'],
       ['j1', [from, '--into', into], 'say why'],
-      ['j1', ['A999', '--into', into, '--why', 'one garden'], 'A999'],
+      ['j1', ['A999', '--into', into, '--why', 'one garden'], 'not found'],
     ] as const) {
       const no = await daemon.fy(who, ['agenda', 'merge', ...args]);
       expect(no.code, no.out).toBe(1);

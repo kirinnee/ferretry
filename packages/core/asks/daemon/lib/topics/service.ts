@@ -135,36 +135,40 @@ export class TopicsService {
   }
 
   /** A reply to a round; the owner's reply to an item that was joined goes as words to where the item went. */
-  async answerAgenda(...args: Rest<typeof answers.answerAgenda>): ReturnType<typeof answers.answerAgenda> {
+  async answerAgenda(
+    ...args: Rest<typeof answers.answerAgenda>
+  ): Promise<Awaited<ReturnType<typeof answers.answerAgenda>> & items.Sent> {
     const [caller, ref, input, meta, options] = args;
     try {
       return await answers.answerAgenda(this.#ctx, ...args);
     } catch (error) {
       const by = actorOf(caller, meta.by, 'answer');
       if (!(error instanceof AskRefusedError) || options?.inChat === true) throw error;
-      if (isOwner(by) && (await items.replyAtEnd(this.#ctx, by, ref, AgendaReplyInputSchema.parse(input), meta)))
-        return {};
+      const sent = isOwner(by)
+        ? await items.replyAtEnd(this.#ctx, by, ref, AgendaReplyInputSchema.parse(input), meta)
+        : undefined;
+      if (sent !== undefined) return sent;
       const sentence = await items.joinedItemSentence(this.#ctx, ref);
       throw sentence === undefined ? error : new AskRefusedError(sentence, 'closed');
     }
   }
 
   /** One more line of the owner on an item they answered (`AsksService.addWords`); on one that was joined it goes to where the item went. */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<items.Sent> {
     for (;;) {
       try {
-        await this.#ctx.deps.asks.addWords(
+        return await this.#ctx.deps.asks.addWords(
           caller,
           ref,
           words,
           meta,
           async row => await items.refuseIfJoined(this.#ctx, row),
         );
-        return;
       } catch (error) {
         if (!(error instanceof items.ItemWasJoined)) throw error;
-        // Taken back in this very moment: the line belongs on the item again.
-        if (await items.lineAtEnd(this.#ctx, actorOf(caller, meta.by, 'answer'), ref, words, meta)) return;
+        const sent = await items.lineAtEnd(this.#ctx, actorOf(caller, meta.by, 'answer'), ref, words, meta);
+        // Nothing: it was taken back in this very moment, so the line belongs on the item again.
+        if (sent !== undefined) return sent;
       }
     }
   }

@@ -27,6 +27,9 @@ const ANSWER_DOORS = [
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',
   'PUT /v1/agendas/:id/ticks',
+  // Joining agenda items into one and taking it back: a device that only reads and chats does neither.
+  'POST /v1/agendas/:id/merge',
+  'POST /v1/agendas/:id/unmerge',
   'PUT /v1/ferrets/:ferretId/agenda/:id',
   'POST /v1/ferrets/:ferretId/agenda-rules',
   'POST /v1/requests/:id/end',

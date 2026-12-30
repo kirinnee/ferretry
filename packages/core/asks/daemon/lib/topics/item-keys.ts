@@ -74,13 +74,8 @@ export const planItemKeys = (id: number): Plan => ({
   params: [id],
 });
 
-const parsed = (text: string | null | undefined): unknown => {
-  try {
-    return JSON.parse(text ?? 'null');
-  } catch {
-    return undefined;
-  }
-};
+/** `->` gives JSON text, or nothing. */
+const parsed = (text: string | null | undefined): unknown => JSON.parse(text ?? 'null');
 const numbers = (text: string | null | undefined): readonly number[] => {
   const list = parsed(text);
   return Array.isArray(list) ? list.filter((item): item is number => Number.isInteger(item)) : [];

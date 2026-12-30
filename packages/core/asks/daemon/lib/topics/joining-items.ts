@@ -37,6 +37,7 @@ import {
   type ItemUnjoinResult,
   MAX_CONTEXT,
   MAX_ITEM_TABS,
+  moreSendId,
   type RequestMeta,
   topicReference,
 } from '../../../contract/v2/index.ts';
@@ -45,6 +46,7 @@ import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
+import type { Told } from '../service.ts';
 import { mayTidyEnded } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
@@ -781,6 +783,9 @@ const MAX_NAMED_TITLE = 200;
 export const titleAfterJoin = (title: string, into: AskId): string =>
   `${title.length <= MAX_NAMED_TITLE ? title : `${clipText(title, MAX_NAMED_TITLE - 1).trimEnd()}…`} (joined into ${askReference(into)})`;
 
+/** Whom the words went to and the send they go as: the device that gave them stands them in that ferret's chat before they arrive. */
+export type Sent = Told & { readonly send?: string };
+
 /** What the owner said on the old number: one more line, or the reply to its round. */
 type Said = { readonly words: string } | { readonly answer: AnswerInput };
 
@@ -803,7 +808,7 @@ function linesAfterJoin(from: Side, into: Side, by: string, said: Said, at: stri
 /**
  * What the owner wrote on an item that was joined goes to the end of the chain and to its ferret: never lost, never refused, and never an answer to
  * the question that stands there. The ferret gets the ordinary reply about the OLD item, with where it went in its title. It is stamped with the
- * request it came by, so a retry is the same. `false`: it was not joined.
+ * request it came by, so a retry is the same. `undefined`: it was not joined.
  */
 async function sayAtEnd(
   ctx: TopicsContext,
@@ -811,16 +816,17 @@ async function sayAtEnd(
   ref: AskRef,
   stamp: { readonly key: string; readonly digest: string; readonly requestId: string },
   said: Said,
-): Promise<boolean> {
+): Promise<Sent | undefined> {
   const id = numberOf(ref);
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const from = await sideOf(ctx, id);
-    if ((await joinOf(ctx, from.row)) === undefined) return false;
+    if ((await joinOf(ctx, from.row)) === undefined) return undefined;
     const into = await sideOf(ctx, await itemEnd(ctx, id));
     const at = ctx.deps.clock.now();
     const end = idText(into.row.id);
     const ferret = into.row.from_ferret ?? from.row.from_ferret;
     const text = await ctx.deps.asks.replyText(from.row, said, by, titleAfterJoin(from.row.title, end));
+    const send = moreSendId(ref, stamp.requestId);
     const done = await ctx.deps.store.commit({
       request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: '{}' },
       statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
@@ -830,14 +836,15 @@ async function sayAtEnd(
           ? []
           : [
               {
-                effectId: `more:${receiptKey(end, `${ref}/${stamp.requestId}`)}`,
+                effectId: send,
                 kind: 'deliver',
                 payload: JSON.stringify({ ferret, text, at }),
               },
             ],
     });
     if (!done.ok && done.error.kind === 'stale') continue;
-    if (unwrap(done).replayed) return true;
+    const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
+    if (unwrap(done).replayed) return sent;
     ctx.deps.publish.changed({ ask: end });
     // The ferret that asked there hears of it too, where it is another one.
     if (from.row.from_ferret !== ferret)
@@ -849,7 +856,7 @@ async function sayAtEnd(
         () =>
           `The owner wrote on ${refOf(id)}, which was joined into ${askReference(end)}: it stands there, and went to its ferret.`,
       );
-    return true;
+    return sent;
   }
   throw moving();
 }
@@ -868,7 +875,7 @@ export const lineAtEnd = async (
   ref: AskRef,
   words: string,
   meta: RequestMeta,
-): Promise<boolean> =>
+): Promise<Sent | undefined> =>
   await sayAtEnd(
     ctx,
     by,
@@ -884,9 +891,9 @@ export async function replyAtEnd(
   ref: AskRef,
   input: AgendaReplyInput,
   meta: RequestMeta,
-): Promise<boolean> {
+): Promise<Sent | undefined> {
   const { reply, etag } = input;
-  if (reply.type === 'later') return false;
+  if (reply.type === 'later') return undefined;
   const answer = answerOfReply(reply, Number(etag.slice(etag.indexOf('.v') + 2)));
   const stamp = {
     key: receiptKey(ref, meta.requestId),

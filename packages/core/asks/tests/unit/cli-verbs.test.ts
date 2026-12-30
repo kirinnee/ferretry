@@ -177,6 +177,23 @@ describe('fy agenda merge', () => {
     expect(wrong.calls).toEqual([]);
   });
 
+  test('a call that finds everything joined says so, and an item without a number says what to write', async () => {
+    const t = run({
+      answers: { 'POST /v1/agendas/:id/merge': { ...joined, joined: [], open: [], already: ['A7'], notes: [] } },
+    });
+    expect(await t.verb('agenda merge', ['A7'], { into: 'A3', why: 'x' })).toBe(0);
+    expect(t.out.join('')).toBe('nothing to join: ^A7\n');
+    const wrong = run();
+    expect(await wrong.verb('agenda merge', ['A7'], {})).toBe(1);
+    expect(wrong.err.join('')).toContain('name the items and where they go');
+  });
+
+  test('fy agenda show names the item it goes together with', async () => {
+    const t = run({ answers: { 'GET /v1/agendas/:id': { beside: ['A9'] } } });
+    expect(await t.verb('agenda show <id>', ['A3'])).toBe(0);
+    expect(t.out.join('')).toContain('^A3 goes together with ^A9');
+  });
+
   test('fy agenda show says where a joined item went', async () => {
     const t = run({ answers: { 'GET /v1/agendas/:id': { joinedInto: 'A9' } } });
     expect(await t.verb('agenda show <id>', ['A3'])).toBe(0);

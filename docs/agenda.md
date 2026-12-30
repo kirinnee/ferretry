@@ -125,6 +125,11 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry; opened from a ferret's chat, only THAT ferret's items, the owner, 2026-12-26: "scope it to the current ferret ONLY"), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
    form, a to-do, Approve, Got it, Not needed, Later, a tap on an Inbox row.
+   **Its ferret's chat shows it from the press on** (the owner, 2026-12-29): the message the ferret will get, under the id the machine will send it as, by the machine's own functions (`contract/v2/reply-told.ts`: `toldOfReply`, `toldOfAct`,
+   `moreText`). At each step it says what a typed message says there: Sending, Queued on this phone (the machine is away or locked), Sent, Queued (the ferret is at work), or Not sent with the machine's sentence, and it offers only Copy: it is changed on the item. The words are a field (`told`) of the answer's own row in this device's outbox, so a
+   reload keeps them; once the machine took it, the message alone is kept there (a row of format 3, which no outbox ever sends) until the chat shows the machine's own row, at most a day. Agenda gives them to Conversation through the hook `conversation.device-replies`, and the machine's own row takes the place of this device's in the same draw. An id says which round was answered, so when another device answered it with other words both rows stand.
+   The machine says in its answer to the POST whom the words went to (`told`, a ferret or `null`); a row that is not its chat's goes at once, and one the machine took goes after a minute without a record of it. Nothing is shown early for a Later, a bare Got it on a
+   notice, a secret form, a closing that still has its Undo, a yes to a Request whose time is over, or a press in a place that has not read whose item it is (a topic's decisions): there the machine's own row comes, as before.
    **Any reply moves on**, typed words like a pressed option: to the next item, or back to where it was opened (an item opened over a chat closes). A line says where the words went ("Sent to <ferret>, about “<title>”.") with
    **Back to it**: over the next item for as long as that page is open, over the list or the ferret's message box for eight seconds. It opens the answered item again; every line sent there goes to the same ferret as a line about this item, on the
    answer's own road (`{more}` at `POST /v1/agendas/:id/answer`), so it arrives after the answer; it answers nothing and moves nothing, and one press leads on ("Next: <title>"). When the ferret asks anew on the item, Send answers that. A typed reply
@@ -1381,6 +1386,11 @@ never removes a finished item. A bare `done` on a question nobody answered is re
   topic. The refusal names the item, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
   ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
 - A part of the machine and a Request keep their way: their next round is the owner's.
+
+**What a ferret is told of an answer holds the item.** The text of an answer or of words about an item carries what the owner read: the question,
+every choice with the pressed one marked, and (for words that answer nothing) `Nothing was answered`. A form has a question per field. The text, its one-line
+rules for what a ferret wrote, the marker that keeps the owner's words whole and the reader are in [reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds);
+`typedWordsOf` is the one reading of what the owner TYPED.
 
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
 so the item sleeps and the ferret gets them once, by the item's own delivery. Three things stay a chat message and leave the item open: a question asked with **Ask** on a part of it, a message whose

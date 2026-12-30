@@ -22,7 +22,10 @@ const projects = new Map<string, string>([
   ['ferret-v', 'unfiled'],
 ]);
 const clock = { now: () => new Date(Date.UTC(2026, 11, 27, 9, 0, 0) + far + tick * 1000).toISOString() };
-const service = (store = rig.store()) =>
+const service = (
+  store = rig.store(),
+  tell = async (ferret: string, text: string): Promise<void> => void told.push({ ferret, text }),
+) =>
   new TopicsService({
     store,
     asks: rig.service(),
@@ -33,7 +36,7 @@ const service = (store = rig.store()) =>
     isLeadOf: async (lead, ferret) => lead === 'lead-up' && /^(ferret|helper)-/u.test(ferret),
     nameOf: async ferret => `Name-${ferret}`,
     projectOf: async ferret => projects.get(ferret),
-    tell: async (ferret, text) => void told.push({ ferret, text }),
+    tell,
   });
 beforeAll(async () => {
   rig = await asksRig();
@@ -542,8 +545,10 @@ describe('the old number', () => {
     await join('ferret-a', into, from);
     const words = `one more thing ${signs()}`;
     const again = meta('device:phone');
-    await topics.addWords('asks', from, words, again);
-    await topics.addWords('asks', from, words, again);
+    const first = await topics.addWords('asks', from, words, again);
+    // The device that gave it hears whom it went to and as which send, the second time too.
+    expect(first).toEqual({ told: 'ferret-a', send: `more:${from}/${again.requestId}` });
+    expect(await topics.addWords('asks', from, words, again)).toEqual(first);
     expect(await linesOn(from)).toEqual([]);
     expect(await linesOn(into)).toEqual([`The owner wrote on ^${from}, which was joined into this item:`, words]);
     const sent = await sentWith(words);
@@ -931,5 +936,202 @@ describe('nothing else is different after an Undo', () => {
     expect((await stands()).hung).toEqual(before.hung as never);
     await undo('ferret-a', from);
     expect(await stands()).toEqual(before);
+  });
+});
+
+describe('what the tab holds of every kind of item', () => {
+  test('a form with its fields and what was filled in, an overview with a person’s own words, and a link', async () => {
+    const on = await topic();
+    const into = await item(on);
+    const from = await item(on, {
+      type: 'form',
+      now: 'The bed needs a size.\n\nFill it in.',
+      fields: [
+        { type: 'text', label: 'How long' },
+        { type: 'one', label: 'Which side', options: [{ label: 'East' }, { label: 'West' }] },
+      ],
+      overview: [{ label: 'You wanted', text: 'A new bed.', more: '> a long one, please' }],
+      links: { tasks: ['F12'], artifacts: [{ title: 'The drawing', ref: 'https://example.com/drawing' }] },
+    } as never);
+    const action = (await read(from)).agenda.rounds[0]?.action;
+    if (action?.type !== 'form') throw new Error('no form');
+    const { fields } = action;
+    await answer(from, {
+      type: 'form',
+      values: { [fields[0]?.id ?? '']: 'two metres and a half', [fields[1]?.id ?? '']: 'East' },
+      text: 'measured twice',
+    });
+    await join('ferret-a', into, from);
+    const body = (await tabsOf(into))[0]?.body ?? '';
+    for (const said of [
+      '- How long',
+      '- Which side (East, West)',
+      'two metres and a half',
+      'measured twice',
+      '> a long one, please',
+      '- The drawing: https://example.com/drawing',
+    ])
+      expect(body).toContain(said);
+  });
+
+  test('a list with the steps the owner ticked, under a title too long for a tab: the tab says it whole', async () => {
+    const on = await topic();
+    const into = await item(on);
+    const title = `${'🌱'.repeat(20)} ${'beds '.repeat(8)}end`;
+    const from = await item(on, {
+      type: 'todo',
+      title,
+      now: 'The bed is dry.\n\nTick what is done.',
+      steps: [
+        { id: 'one', text: 'Water it' },
+        { id: 'two', text: 'Weed it' },
+      ],
+    } as never);
+    await topics.tickItem(
+      'asks',
+      from as AskId,
+      { round: 1, step: 'two', text: 'Weed it', done: true },
+      meta('device:phone'),
+    );
+    await answer(from, { type: 'form', values: { steps: ['Water it'] } });
+    await join('ferret-a', into, from);
+    const [tab] = await tabsOf(into);
+    expect(tab?.title.length).toBeLessThanOrEqual(80);
+    expect(tab?.title).toEndWith('…');
+    expect(tab?.body).toContain(`«${title}»`);
+    expect(tab?.body).toContain('- Weed it');
+    expect(tab?.body).toContain('Water it');
+  });
+
+  test('more lines than a tab holds: the tab says where they are', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await write(
+      "INSERT INTO ask_messages (ask_id, seq, who, text, at) VALUES (?, 900, 'device:phone', ?, '2026-12-27T10:00:00.000Z')",
+      num(from),
+      'y'.repeat(41_000),
+    );
+    const done = await join('ferret-a', into, from);
+    expect(done.notes.join(' ')).toContain('did not fit');
+    expect((await tabsOf(into))[0]?.body).toContain(`open ^${from} to read them`);
+    expect((await linesOn(from))[0]).toHaveLength(41_000);
+  });
+
+  test('an item with no pages and no context gets the section alone, and is empty again after the Undo; one written on since stays', async () => {
+    const on = await topic();
+    const plain = async () => {
+      tick += 1;
+      const { id } = await topics.createAgenda(
+        'asks',
+        {
+          agenda: {
+            title: `Plain ${signs()}`,
+            topic: on,
+            premise: 'Why.',
+            context: '',
+            whereWeAre: 'Here.',
+            rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
+            links: { tasks: [], artifacts: [] },
+          },
+          urgency: 1,
+        },
+        meta('ferret-a'),
+        undefined,
+        undefined,
+        { near: false },
+      );
+      return id;
+    };
+    const [into, from] = [await plain(), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await join('ferret-a', into, from);
+    expect((await read(into)).agenda.context.startsWith(`## ^${from} · `)).toBe(true);
+    await undo('ferret-a', from);
+    expect((await read(into)).agenda.context).toBe('');
+    await join('ferret-a', into, from);
+    await write("UPDATE asks SET context = replace(context, 'The report', 'A report') WHERE id = ?", num(into));
+    expect((await undo('ferret-a', from)).notes.join(' ')).toContain('was changed after the join');
+  });
+});
+
+describe('what is refused, and what a failure leaves', () => {
+  test('a number that is nobody’s, an ask of the older kind and an item of the owner are told apart', async () => {
+    const on = await topic();
+    const into = await item(on);
+    expect(await refusal(join('ferret-a', into, 'A99999'))).toContain('A99999');
+    const hosts = await item(on, gotIt(), 'host');
+    expect(await refusal(join('ferret-a', into, hosts))).toContain('is the owner');
+    const notice = await item(on);
+    await write("UPDATE asks SET kind = 'notice' WHERE id = ?", num(notice));
+    expect(await refusal(join('ferret-a', into, notice))).toContain('is no agenda item');
+    await write("UPDATE asks SET kind = 'agenda' WHERE id = ?", num(notice));
+  });
+
+  const answering = async (id: string, value: string | null) => {
+    const done = await rig.store().commit({
+      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [
+        { sql: 'UPDATE ask_objects SET answering = ? WHERE ask_id = ?', params: [value, num(id)], expectChanges: 1 },
+      ],
+      changes: [],
+    });
+    expect(done).toMatchObject({ ok: true });
+  };
+
+  test('an answer that is on its way to the second item stops the join there, and says what was joined already', async () => {
+    const on = await topic();
+    const [into, one, two] = [await item(on), await item(on, gotIt()), await item(on, gotIt())];
+    await answer(one, { type: 'got-it' });
+    await answer(two, { type: 'got-it' });
+    const slow = service(racing(async () => await answering(two, '{}')));
+    const said = await refusal(slow.joinItems('ferret-a', into, { from: [one, two], why: 'x' }));
+    expect(said).toContain('an answer is being applied');
+    expect(said).toContain(`already joined: ^${one}`);
+    await answering(two, null);
+    expect(await stateOf(two)).toBe('answered');
+    const back = service(racing(async () => await answering(into, '{}'), 'unjoin-item'));
+    expect(await refusal(back.unjoinItem('ferret-a', one))).toContain('an answer is being applied');
+    await answering(into, null);
+    expect(await stateOf(one)).toBe('archived');
+  });
+
+  /** The store that always finds the items moved. */
+  const restless = () =>
+    new Proxy(rig.store(), {
+      get(target, name) {
+        if (name === 'commit') return async () => ({ ok: false, error: { kind: 'stale' } });
+        const value = Reflect.get(target, name) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  test('items that never stand still: told to say it again, and nothing is written', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    const before = await dump(into, from);
+    expect(await refusal(service(restless()).joinItems('ferret-a', into, { from: [from], why: 'x' }))).toContain(
+      'kept changing',
+    );
+    expect(await dump(into, from)).toBe(before);
+    await join('ferret-a', into, from);
+    const joined = await dump(into, from);
+    expect(await refusal(service(restless()).addWords('asks', from, 'late', meta('device:phone')))).toContain(
+      'kept changing',
+    );
+    expect(await dump(into, from)).toBe(joined);
+  });
+
+  test('a ferret that cannot be told changes nothing of the join', async () => {
+    const [into, from] = [
+      await item(await topic('ferret-b'), choice(), 'ferret-b'),
+      await item(await topic(), gotIt()),
+    ];
+    await answer(from, { type: 'got-it' });
+    const deaf = service(rig.store(), async () => {
+      throw new Error('gone');
+    });
+    expect(await deaf.joinItems('lead-up', into, { from: [from], why: 'x' })).toMatchObject({ joined: [from] });
+    expect(await stateOf(from)).toBe('archived');
   });
 });

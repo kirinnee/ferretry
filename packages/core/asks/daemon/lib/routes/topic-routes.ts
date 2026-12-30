@@ -53,6 +53,13 @@ const notThere = (): never => {
   throw new NoEffectError(404, 'not found', 'not-found');
 };
 
+/** Whom the words of a reply go to, for the device that gave it: it stands them in that ferret's chat before they arrive there. */
+const whom = ({ told, send }: { readonly told?: string | null; readonly send?: string }) => ({
+  ...(told === undefined ? {} : { told }),
+  // A line or a reply to an item that was joined goes as another send than the device made for it.
+  ...(send === undefined ? {} : { send }),
+});
+
 const pathId = (call: Call): string => {
   const parsed = AskIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
   if (!parsed.success) throw new NoEffectError(400, 'the id in the path is not an ask id', 'invalid');
@@ -362,20 +369,20 @@ export function topicRoutes(
       if ('more' in body) {
         // A line, not an answer. A chat outside the app sends its own messages, so it has no use for this door.
         if (inChat(call)) throw new AskForbiddenError(ANSWER_IN_APP);
-        await service.addWords('asks', pathId(call) as never, body.more, {
+        const sent = await service.addWords('asks', pathId(call) as never, body.more, {
           requestId: requestIdOf(call),
           by: actorId(call),
         });
-        return jsonResponse({ added: true });
+        return jsonResponse({ added: true, ...whom(sent) });
       }
-      const { until } = await service.answerAgenda(
+      const { until, ...sent } = await service.answerAgenda(
         'asks',
         pathId(call) as never,
         body,
         { requestId: requestIdOf(call), by: actorId(call) },
         { inChat: inChat(call) },
       );
-      return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
+      return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }), ...whom(sent) });
     }),
   } as const;
 }
