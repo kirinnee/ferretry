@@ -43,6 +43,7 @@ import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   isIssueCard,
   isLinkable,
+  isFailedWithPull,
   isSettled,
   isWatched,
   jittered,
@@ -96,6 +97,8 @@ export interface GitHubWatcherPorts {
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
   /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
   readonly archived?: ArchivedBoards;
+  /** The tasks that failed with a pull request still open: no read of the open tasks has them. Absent: none is looked at. */
+  readonly failedTasks?: () => Promise<readonly Task[]>;
   /** Branches of tasks that were joined into this one: a pull request from one of them is this task's now. Absent: none. */
   readonly joinedBranches?: () => Promise<
     ReadonlyMap<string, readonly { readonly from: string; readonly branch: string }[]>
@@ -257,9 +260,13 @@ export class GitHubWatcher {
 
   /** One look at GitHub and the board (see the file header). */
   async tick(): Promise<WatchReport> {
-    const { cards: tasks } = await this.ports.board.snapshot('open');
+    const { cards } = await this.ports.board.snapshot('open');
+    const open = new Set(cards.map(task => task.id));
+    const tasks = [...cards, ...((await this.ports.failedTasks?.()) ?? []).filter(task => !open.has(task.id))];
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = await this.unarchived(tasks.filter(task => isWatched(task) && !isSettled(task)));
+    const watched = await this.unarchived(
+      tasks.filter(task => (isWatched(task) && !isSettled(task)) || isFailedWithPull(task)),
+    );
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, projects);
     const followed = await this.ports.pulls.followed();

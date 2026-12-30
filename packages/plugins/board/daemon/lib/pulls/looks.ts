@@ -245,7 +245,7 @@ export class PullLooks implements PullWatch {
           waitsWords(pr.url, answer.pr, task),
           world,
         );
-        // While the task itself waits (parked, no free place) its lead is not woken for an open one: it hears of what is still so when the task goes on. A green one
+        // While the task itself waits (parked, no free place, failed) its lead is not woken for an open one: it hears of what is still so when the task goes on. A green one
         // it has taken already stays, also when its wait on purpose has run out, for somebody has to merge it; and so does what the owner was told.
         const mine = held.find(each => isAbout(each, pull, hearer))?.states ?? [];
         const isOnItsWay = (each: TrueNow): boolean =>
