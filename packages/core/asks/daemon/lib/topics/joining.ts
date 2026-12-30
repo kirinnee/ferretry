@@ -172,10 +172,13 @@ async function baseWord(
   current: 'own' | 'ask' | null,
 ): Promise<'own' | 'ask' | null> {
   const facts: { readonly at: string; readonly word: NonNullable<Moved['word']> }[] = [];
+  // Only joins made AFTER the owner last spoke about the word count: what he said stands over everything before it.
+  const spoken = await spokenAtOf(ctx, target);
   for (const id of await joinedInto(ctx, target)) {
     const row = await ctx.deps.store.ask(id);
     const fact = row === undefined ? undefined : await joinFactOf(ctx, row);
-    if (fact?.moved.word !== undefined) facts.push({ at: fact.at, word: fact.moved.word });
+    if (fact?.moved.word !== undefined && (spoken === undefined || fact.at > spoken))
+      facts.push({ at: fact.at, word: fact.moved.word });
   }
   const first = facts.sort((left, right) => left.at.localeCompare(right.at)).find(entry => entry.word.set === current);
   return first === undefined ? current : first.word.before;
