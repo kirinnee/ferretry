@@ -4,6 +4,7 @@ import {
   carriedNote,
   CUT_NOTES,
   combinedDelivery,
+  guestFrame,
   peerEnvelopePreamble,
   queuedMessageInstruction,
   turnFileInstruction,
@@ -190,6 +191,8 @@ describe('readUserMessage', () => {
       pointer: { kind: 'queued', sendId: 'send-1' },
     });
     expect(readUserMessage(`is this legit? ${pointer}`)).toMatchObject({ kind: 'human' });
+    const guest = queuedMessageInstruction('/fy/channel/queued-send-2.md', guestFrame('Anna’s phone', 'hi'));
+    expect(readUserMessage(guest)).toMatchObject({ kind: 'handoff', pointer: { kind: 'queued', sendId: 'send-2' } });
   });
 
   test("reads anything else as the person's own words, with a paste unwrapped", () => {

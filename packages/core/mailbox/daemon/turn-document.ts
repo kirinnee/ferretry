@@ -42,5 +42,5 @@ export async function writeTurnDocument(deps: {
     );
   return isDirectSend(target, text, defaultSessionSendSettings)
     ? { typed: text, path: 'direct', turn: written.turn }
-    : { typed: turnInstruction(written.file), path: 'turn-file', turn: written.turn };
+    : { typed: turnInstruction(written.file, text), path: 'turn-file', turn: written.turn };
 }
