@@ -2639,7 +2639,11 @@
         "axis": "use"
       },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
     },
     {
       "table": "route",

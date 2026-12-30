@@ -99,6 +99,26 @@ describe('a message that waits because the ferret’s box holds text', () => {
     expect(w.acts()).toHaveLength(1);
   });
 
+  test('the box is read again by itself: text that went away in the terminal takes the notice along', async () => {
+    const ticks: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((tick: () => void) => {
+      ticks.push(tick);
+      return 0;
+    }) as never;
+    const box: { text?: string } = { text: 'half a line' };
+    const w = await world([waiting('one')], box).finally(() => {
+      globalThis.setInterval = real;
+    });
+    expect(w.panels()).toHaveLength(1);
+    delete box.text;
+    await runAsync(async () => {
+      for (const tick of ticks) tick();
+    });
+    expect(w.panels()).toHaveLength(0);
+    expect(w.acts()).toEqual([]);
+  });
+
   test('a press that did not take, and one the machine refused, say so and leave both buttons', async () => {
     const stuck = await world([waiting('one')], { text: 'words' }, 'holding');
     await stuck.press('submit');
