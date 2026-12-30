@@ -469,7 +469,7 @@ describe('the Requests modal', () => {
         leaveAfterMs: 2_500,
         render: ({ onDone }) => (
           <div data-fake-card={key}>
-            <input data-request-prefilled="" defaultValue="login.example.com · sam" type="text" />
+            <textarea data-request-prefilled="" defaultValue="login.example.com · sam" />
             <button data-fake-press="" onClick={() => onDone()} type="button">
               Save
             </button>
@@ -520,8 +520,9 @@ describe('the Requests modal', () => {
       }
     });
 
-    it('closes on a second open page, where nobody pressed, although the name it brought itself stands in its box', async () => {
-      const world = rig([question('a')]);
+    // Another card waits behind it: with none waiting the window closes at once, whatever stands in the box.
+    it('gives way on a second open page, where nobody pressed, although the name the card brought itself stands in its box', async () => {
+      const world = rig([question('a'), card('b')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
       try {
         await settle();
@@ -530,9 +531,35 @@ describe('the Requests modal', () => {
         expect(shown()).toBe('a');
         await interact(() => world.drop('a'));
         await settle();
-        await interact(() => clock.advance(6_000));
+        await interact(() => clock.advance(1_000));
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(600));
         await settle();
-        expect(dialogs()).toBe(0);
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps a second open page while the owner’s own words stand in the box: the mark is only for what the card put there', async () => {
+      const typed = card('a', {
+        render: () => (
+          <div data-fake-card="a">
+            <textarea defaultValue="login.example.com · my own name" />
+          </div>
+        ),
+      });
+      const world = rig([typed, card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(shown()).toBe('a');
       } finally {
         await mounted.unmount();
       }
