@@ -66,7 +66,7 @@ export interface TakenAsk {
   readonly item: string | undefined;
 }
 
-export const pairAskAnswer = (phase: PairAskPhase, sentence: string = SENTENCES[phase]): PairAskAnswer => ({
+const pairAskAnswer = (phase: PairAskPhase, sentence: string = SENTENCES[phase]): PairAskAnswer => ({
   phase,
   sentence,
 });

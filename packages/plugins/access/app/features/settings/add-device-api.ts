@@ -70,7 +70,7 @@ export async function mintPairingCode(
   });
 }
 
-export const PAIR_ASKS_PATH = '/v1/pair/asks';
+const PAIR_ASKS_PATH = '/v1/pair/asks';
 
 /** The asks of ferrets that wait for a device to be added: names and words, never a code. */
 export async function readPairAsks(client: PairingClient): Promise<PairAsksView> {
