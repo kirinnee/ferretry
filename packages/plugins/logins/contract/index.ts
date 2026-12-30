@@ -321,7 +321,7 @@ export const LoginsBudget = defineHook('logins.budget', {
 export interface LoginQuotas {
   /** The last reading of one login, or `undefined` when nobody has watched it yet. A cache read: never asks a provider. */
   peek(loginId: string): ProviderQuotaReading | undefined;
-  /** Reads the quotas that are due (at most once in half a minute each); resolves when they have been read. */
+  /** Reads the quotas that are due (at most once a minute each); resolves when they have been read. */
   watch(): Promise<void>;
 }
 
