@@ -57,7 +57,7 @@ export const unreadWiring = ({ found, get, act }: UnreadNeeds): UnreadMarks => {
       for (const task of await found.all())
         try {
           const line = still.has(task) ? undefined : unreadOf((await get(task)) ?? {})?.note;
-          if (line !== undefined && mine(line)) await end(task, why);
+          if (line !== undefined && mine(line, task)) await end(task, why);
         } catch (error) {
           failed.push(error);
         }
