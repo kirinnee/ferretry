@@ -296,6 +296,154 @@ describe('SendOutbox', () => {
     expect(outbox.snapshot().map(entry => entry.message)).toEqual(['refused']);
   });
 
+  describe('words an older page left standing behind a refused message', () => {
+    const NOW = Date.parse('2026-10-30T10:00:00.000Z');
+    const MINUTE = 60_000;
+    /** Rows as a build before this one stored them: nothing on them says that a refusal holds nothing. */
+    const row = (id: string, minutesAgo: number, more: Partial<OutboxEntry> = {}): OutboxEntry => ({
+      format: 1,
+      id,
+      daemonId: 'd1',
+      ferretId: 's1',
+      message: id,
+      attachmentIds: [],
+      files: [],
+      now: false,
+      createdAt: new Date(NOW - minutesAgo * MINUTE).toISOString(),
+      seq: 1,
+      ...more,
+    });
+    const pageOver = async (
+      rows: readonly OutboxEntry[],
+      options: { reachable?: () => boolean; clock?: () => number } = {},
+    ) => {
+      const backend = new MemoryOutboxBackend();
+      for (const each of rows) await backend.put(each);
+      const host = machine();
+      const open = () =>
+        new SendOutbox({
+          backend,
+          mintId: () => 'new',
+          now: options.clock ?? (() => NOW),
+          resolve: async () => (options.reachable?.() === false ? null : host.sender),
+          ...noTimer,
+        });
+      return { backend, host, open, got: () => host.received.map(call => call.message) };
+    };
+    const refusedAt = (minutesAgo: number, more: Partial<OutboxEntry> = {}) =>
+      row('refused', minutesAgo, { refused: true, reason: 'not sure', ...more });
+
+    test('younger than ten minutes they go, older they say when they were written and stay, also after another load', async () => {
+      for (const [age, goes] of [
+        [3 * 24 * 60, false],
+        [11, false],
+        [9, true],
+        [5, true],
+      ] as const) {
+        const { host, open, got, backend } = await pageOver([refusedAt(age + 1), row('old words', age)]);
+        const page = open();
+        await page.drainAll();
+        expect(got()).toEqual(goes ? ['old words'] : []);
+        const left = page.snapshot().find(entry => entry.id === 'old words');
+        if (goes) {
+          expect(left).toBeUndefined();
+          continue;
+        }
+        expect(left).toMatchObject({ refused: true });
+        expect(left?.reason).toMatch(/^written .*\d.*It stood behind a message that was not sent/u);
+        await open().drainAll();
+        expect(got()).toEqual([]);
+        // By hand it goes, however old, once and under its own id.
+        expect(await page.sendAgain('old words')).toBe(true);
+        expect(host.received.map(call => call.requestId)).toEqual(['old words']);
+        expect((await backend.all()).map(entry => entry.id)).toEqual(['refused']);
+      }
+    });
+
+    test('an old one holds neither the younger one behind it nor another ferret, whom no old words start', async () => {
+      const { open, got } = await pageOver([
+        refusedAt(60),
+        row('an hour old', 59),
+        row('just now', 2),
+        refusedAt(60, { id: 'refused elsewhere', ferretId: 'stopped' }),
+        row('for the stopped one', 40, { ferretId: 'stopped' }),
+        row('only waited, elsewhere', 40, { ferretId: 'other' }),
+      ]);
+      await open().drainAll();
+      expect(got().sort()).toEqual(['just now', 'only waited, elsewhere']);
+    });
+
+    test('the age is looked at when it would leave, and a time ahead of the clock counts as old', async () => {
+      let up = false;
+      let now = NOW;
+      const { open, got } = await pageOver([refusedAt(6), row('five minutes', 5), row('from tomorrow', -24 * 60)], {
+        reachable: () => up,
+        clock: () => now,
+      });
+      const page = open();
+      await page.drainAll();
+      up = true;
+      now += 6 * MINUTE;
+      await page.drainAll();
+      expect(got()).toEqual([]);
+      expect(page.snapshot().map(entry => entry.refused)).toEqual([true, true, true]);
+    });
+
+    test('it stays known as one that stood behind a refusal when the refused one is taken away first', async () => {
+      const { open, got } = await pageOver([refusedAt(60), row('an hour old', 59)], { reachable: () => false });
+      const before = open();
+      await before.load();
+      await before.cancel('refused');
+      const later = open();
+      await later.drainAll();
+      expect(later.snapshot()).toMatchObject([{ id: 'an hour old', refused: true }]);
+      expect(got()).toEqual([]);
+    });
+
+    test('a message typed on a train after this build goes hours later, though a refused one still stands in front', async () => {
+      let up = false;
+      let now = NOW;
+      const { open, got } = await pageOver([refusedAt(60)], { reachable: () => up, clock: () => now });
+      await open().submit(input('typed on a train'));
+      now += 120 * MINUTE;
+      up = true;
+      await open().drainAll();
+      expect(got()).toEqual(['typed on a train']);
+    });
+
+    test('what waited for the passkey over night waits for the person, not for the unlock', async () => {
+      let now = NOW;
+      let up = false;
+      let locked = true;
+      const { host, open, got } = await pageOver([], { reachable: () => up, clock: () => now });
+      const take = host.sender.send;
+      host.sender.send = async (...sent) => {
+        if (locked) throw new DaemonCallError(401, 'unlock_required', 'This machine wants its unlock first.');
+        return await take(...sent);
+      };
+      const page = open();
+      await page.submit({ ...input('one'), id: 'one' });
+      await page.submit({ ...input('two'), id: 'two' });
+      up = true;
+      await page.drainAll();
+      locked = false;
+      now += 8 * 60 * MINUTE;
+      await page.drainDaemon('d1');
+      expect(got()).toEqual([]);
+      expect(await page.sendAgain('two')).toBe(true);
+      expect(got()).toEqual(['two']);
+    });
+
+    test('"Send again" says no when it is refused once more, and for a message that is not here', async () => {
+      const { host, open } = await pageOver([refusedAt(1)]);
+      host.state.failWith = () => new DaemonCallError(422, 'http_422', 'still no');
+      const page = open();
+      expect(await page.sendAgain('refused')).toBe(false);
+      expect(page.snapshot()).toMatchObject([{ id: 'refused', refused: true, reason: 'still no' }]);
+      expect(await page.sendAgain('nobody')).toBe(false);
+    });
+  });
+
   test('two refused in a row, both seen, the others go in their order, and nothing goes twice', async () => {
     const host = machine();
     const take = host.sender.send;

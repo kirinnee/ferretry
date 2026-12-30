@@ -13,7 +13,7 @@
 // holds the ones behind it: the reader typed them in that order, and the ferret should read them so. One that was
 // REFUSED holds nothing: it stays as "Not sent" for the person, and the next one goes. Ferrets are independent of each other.
 
-import { RECORD_FORMAT } from '@ferretry/app';
+import { clockOfInstant, RECORD_FORMAT } from '@ferretry/app';
 import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
 import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
@@ -61,6 +61,10 @@ export interface OutboxEntry {
   readonly reason?: string;
   /** A machine answered "no" (not "I can't be reached"): the person must edit or cancel it. */
   readonly refused?: true;
+  /** Written, or let go by the person's own press, in a build where a refusal holds nothing. A row without it may have stood behind one for days. */
+  readonly passes?: true;
+  /** It stood behind a refusal, not only without a connection: once its words are old it goes by the person's press alone ({@link HELD_WORDS_MS}). */
+  readonly held?: true;
   /**
    * What this message takes out of the owner's shared draft, sent WITH it so the daemon clears exactly
    * that once the message lands — however much later, and whether or not a composer is still open.
@@ -272,12 +276,25 @@ export interface OutboxEnqueue {
  * again waits this out before it sends what the closed one left, so it is short.
  */
 const PREPARING_HOLD_MS = 3_000;
+/**
+ * How long words that stood behind a refusal may still go by themselves, counted from the press. Older ones say when they were written and wait
+ * for the person: a "yes, do it" of yesterday can mean something else by now, and a person's message starts a stopped ferret.
+ */
+const HELD_WORDS_MS = 10 * 60_000;
+/** A time further ahead than this is a device's clock moved back, and says nothing about the age: such words count as old. */
+const CLOCK_SLACK_MS = 60_000;
 
 /** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
 const LANDED_KEEP_MS = 10 * 60_000;
 const LANDED_KEEP_MAX = 50;
 
 const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** The entry once the person has touched it: no refusal, no hold, and it goes whatever its age. */
+const released = (entry: OutboxEntry): OutboxEntry => {
+  const { reason: _reason, refused: _refused, held: _held, ...rest } = entry;
+  return { ...rest, passes: true };
+};
 
 /** The entry as it is written to this device: the in-memory phase is not part of the stored shape. */
 const toStored = (entry: OutboxEntry): OutboxEntry => {
@@ -337,8 +354,15 @@ export class SendOutbox {
   load(): Promise<void> {
     this.#loaded ??= this.#backend.all().then(
       stored => {
-        for (const entry of stored) {
+        const refusedBefore = new Set<string>();
+        for (const found of [...stored].sort(order)) {
+          const key = ferretKey(found.daemonId, found.ferretId);
+          if (found.refused === true) refusedBefore.add(key);
+          const stuck = found.refused !== true && found.passes !== true && refusedBefore.has(key);
+          const entry: OutboxEntry = stuck ? { ...found, held: true } : found;
           if (this.#entries.has(entry.id)) continue;
+          // Stored, so it stays known when the person takes the refused one away before the next page.
+          if (stuck && found.held !== true) void this.#persist(entry);
           this.#entries.set(entry.id, entry);
           this.#found.add(entry.id);
           this.#seq = Math.max(this.#seq, entry.seq);
@@ -473,6 +497,7 @@ export class SendOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
       phase,
+      passes: true,
       ...(input.passed === undefined ? {} : { passed: input.passed }),
       ...(input.sharedDraft instanceof Promise ? { holdUntil: this.#clock() + PREPARING_HOLD_MS } : {}),
     };
@@ -536,7 +561,7 @@ export class SendOutbox {
   async edit(id: string, text: string): Promise<OutboxChange> {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
-    const { reason: _reason, refused: _refused, ...rest } = entry;
+    const rest = released(entry);
     // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
     const about = rest.about !== undefined || rest.references !== undefined;
     const next: OutboxEntry = { ...rest, message: about ? ownWordsOf(text) : text };
@@ -545,6 +570,29 @@ export class SendOutbox {
     await this.#persist(next);
     this.#scheduleRetry();
     return 'edited';
+  }
+
+  /**
+   * The person's own "Send again" on a refused entry: it goes now, under the same id, however old its words are. `false`: it was refused
+   * once more, or it is no longer on this device.
+   */
+  async sendAgain(id: string): Promise<boolean> {
+    const entry = await this.#settled(id);
+    if (entry === undefined) return false;
+    this.#locked.delete(entry.daemonId);
+    const next: OutboxEntry = { ...released(entry), phase: 'waiting' };
+    this.#entries.set(id, next);
+    this.#publish();
+    await this.#persist(next);
+    // A flight under way may already be past it: then it goes in the next one.
+    await this.drain(entry.daemonId, entry.ferretId);
+    if (this.#waits(id)) await this.drain(entry.daemonId, entry.ferretId);
+    return this.#entries.get(id)?.refused !== true;
+  }
+
+  #waits(id: string): boolean {
+    const entry = this.#entries.get(id);
+    return entry !== undefined && entry.refused !== true;
   }
 
   /** Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. */
@@ -592,6 +640,24 @@ export class SendOutbox {
     return this.#entries.get(id);
   }
 
+  /** Words that stood behind a refusal and are no longer of the moment. */
+  #tooOld(entry: OutboxEntry): boolean {
+    if (entry.held !== true) return false;
+    const age = this.#clock() - Date.parse(entry.createdAt);
+    return !(age >= -CLOCK_SLACK_MS && age <= HELD_WORDS_MS);
+  }
+
+  /** The machine wants its passkey: what waits for it here now stands behind a refusal, and its words can grow old there. */
+  async #lock(daemonId: string, refused: string): Promise<void> {
+    this.#locked.add(daemonId);
+    const behind = this.#snapshot.filter(
+      entry => entry.daemonId === daemonId && entry.id !== refused && entry.refused !== true && entry.held !== true,
+    );
+    for (const entry of behind) this.#entries.set(entry.id, { ...entry, held: true });
+    this.#publish();
+    await Promise.all(behind.map(entry => this.#persist({ ...entry, held: true })));
+  }
+
   /** The oldest entry of a ferret that may leave. */
   #next(daemonId: string, ferretId: string): OutboxEntry | undefined {
     return this.#snapshot.find(
@@ -628,6 +694,11 @@ export class SendOutbox {
       if (preparing !== undefined) await preparing;
       const next = this.#entries.get(head.id);
       if (next === undefined || next.refused === true) continue;
+      if (this.#tooOld(next)) {
+        const reason = `written ${clockOfInstant(next.createdAt, { now: this.#clock() })?.short ?? 'earlier'}. It stood behind a message that was not sent, so it did not go by itself`;
+        await this.#hold(next, { kind: 'refused', reason, error: new Error(reason) });
+        continue;
+      }
       this.#sending.set(key, next.id);
       let proceed: boolean;
       try {
@@ -746,7 +817,7 @@ export class SendOutbox {
   async #hold(entry: OutboxEntry, outcome: Exclude<OutboxOutcome, { kind: 'sent' }>): Promise<false> {
     this.#outcomes.set(entry.id, outcome);
     // Here, so that a file refused for want of the passkey counts as much as the message itself.
-    if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) this.#locked.add(entry.daemonId);
+    if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) await this.#lock(entry.daemonId, entry.id);
     const live = this.#entries.get(entry.id);
     if (live === undefined) return false;
     const next: OutboxEntry = {

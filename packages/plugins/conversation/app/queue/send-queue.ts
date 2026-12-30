@@ -335,6 +335,8 @@ type QueueCancel = (record: { readonly sendId: string }) => Promise<boolean>;
 export interface QueueActions {
   readonly edit: QueueEdit;
   readonly cancel: QueueCancel;
+  /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
+  readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.
@@ -371,7 +373,7 @@ export const queueActions = (
   client: QueueClient | null,
   ferretId: string,
   refresh: () => void,
-  outbox?: Pick<SendOutbox, 'edit' | 'cancel'>,
+  outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
   const run = async (
@@ -396,6 +398,15 @@ export const queueActions = (
   };
   return {
     ...(watch === undefined ? {} : { watch }),
+    ...(outbox?.sendAgain === undefined
+      ? {}
+      : {
+          sendAgain: async record => {
+            const went = (await outbox.sendAgain?.(record.sendId)) === true;
+            refresh();
+            return went;
+          },
+        }),
     edit: async (record, text) => {
       if ((await outbox?.edit(record.sendId, text)) === 'edited') {
         refresh();

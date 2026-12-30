@@ -199,8 +199,11 @@ this page, which is still how a message reaches the pane.
   fetch's own network `TypeError` ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load
   failed"). A message the machine refuses outright, or one that hit a bug in the app (any other error), is shown
   as **Not sent** and not retried. **Only a message that waits for the connection holds the ones behind it**: a
-  refused one stays with its words and the next one goes at once, also when an earlier page left the refused one
-  behind. The one refusal that is about the device, not the message (the machine wants its passkey and did not get
+  refused one stays with its words, the reason, **Send again** and **Drop**, and the next one goes at once. **Old words
+  never leave by themselves**: a message that stood behind a refused one (a build before this one held it there, or the
+  machine wanted its passkey) and whose press is more than ten minutes ago is not sent. It says when it was written and
+  waits for the person. The age is looked at when it would leave, not when the page loads; one that only waited for a
+  connection goes however late. The one refusal that is about the device, not the message (the machine wants its passkey and did not get
   it), stops the round without asking again: the rest goes when the machine is unlocked, or with the person's next
   send. **Edit** and **Cancel** act on the outbox copy locally; once the message has
   left they fall through to the daemon queue's PATCH/DELETE. The `now` flag rides the outbox untouched, and so
