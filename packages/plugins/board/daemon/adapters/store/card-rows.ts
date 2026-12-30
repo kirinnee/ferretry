@@ -15,6 +15,7 @@ import {
   type TaskEvent,
   topicKey,
   TOPIC_NAMED_STATE,
+  unreadOf,
   workLaneCategory,
   workLaneOfTask,
 } from '../../../contract/index.ts';
@@ -182,6 +183,9 @@ export const eventParams = (id: string, event: TaskEvent): readonly unknown[] =>
   JSON.stringify(event),
 ];
 
+/** The row a task has while the owner has not read what stands on it: it is found by this, wherever its lane's pages have it. It is no fact, the task's own list is. */
+export const UNREAD_LINK = 'unread';
+
 /** One `card_links` row: `(card_id, kind, ref, state, state_at)`. */
 export type LinkRow = readonly [string, string, string, string | null, string | null];
 
@@ -225,6 +229,8 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
     rows.push([task.id, 'merge-at', '', JSON.stringify(came), at]);
   }
   if (facts.closedAt !== undefined) rows.push([task.id, 'closed-at', '', null, facts.closedAt]);
+  const unread = unreadOf(task);
+  if (unread !== undefined) rows.push([task.id, UNREAD_LINK, '', null, unread.since]);
   return rows;
 }
 

@@ -26,6 +26,7 @@ import {
   type TaskKind,
   type TaskRef,
   UNFILED_PROJECT_ID,
+  unreadOf,
 } from '../../../contract/index.ts';
 import { helperRefusal, isHelper, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
 import type { FerretLivenessGuard, FerretRoster } from './activity.ts';
@@ -226,6 +227,8 @@ export const DEPENDENCY_SECTION = 'board:dependencies';
 
 /** How many of a card's newest events its view carries; the rest are the child page. */
 const VIEW_EVENTS = 50;
+/** The same while something on the task waits to be read by the owner. */
+const UNREAD_EVENTS = 300;
 /**
  * The board actor a caller is recorded as: the owner (with `via: 'admin-token'` for the host's token with no
  * ferret's credential, so no surface shows it as the owner), a ferret by the name Ferrets knows it by now, or
@@ -1350,7 +1353,10 @@ export class BoardService {
 
   async view(id: TaskId, after: readonly Task[] = []): Promise<TaskResponse> {
     // `after` is what a write in flight will store: the view reads those tasks, not the rows they will replace.
-    const stored = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+    const read = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+    // What the owner has not read yet stands in the story, and is shown however much was written after it.
+    const unread = read.some(task => task.id === id && unreadOf(task) !== undefined);
+    const stored = unread ? await this.ports.store.neighbourhood(id, { tail: UNREAD_EVENTS }) : read;
     const around = [...stored.filter(task => !after.some(next => next.id === task.id)), ...after];
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);

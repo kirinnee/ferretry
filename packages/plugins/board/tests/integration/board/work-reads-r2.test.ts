@@ -17,6 +17,7 @@ import { DB_LIMITS } from '@ferretry/kernel/worker-db';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
+import { UnreadTasks } from '../../../daemon/adapters/store/unread-tasks.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -41,6 +42,7 @@ const open = async () => {
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),
+    unread: async lane => await new UnreadTasks(rig.db).in(lane),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   return { rig, service, find, seed };
