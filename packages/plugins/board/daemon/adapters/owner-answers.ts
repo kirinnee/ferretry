@@ -11,7 +11,7 @@ import type { Task } from '../../contract/index.ts';
 import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
 import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib/work/his-press.ts';
 
-type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
+type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda' | 'topicsJoinedAll'>;
 type Item = AskFull['id'];
 type AskState = AskRow['state'];
 
@@ -51,6 +51,21 @@ export class OwnerAnswers {
     private readonly asks: Asks,
     private readonly wait: (ms: number) => Promise<unknown> = async ms => await Bun.sleep(ms),
   ) {}
+
+  /**
+   * Whether anything is joined into the topic an item lies on. A word of his on an item that names no task counts by its topic, and a join moves
+   * the items of the joined topic onto it: what he said about THAT work must not open a task that stood on the other topic. In doubt (the
+   * read of the joins fails) it is joined too, so he is asked.
+   */
+  private async joinedInto(topic: string): Promise<boolean> {
+    if (this.asks.topicsJoinedAll === undefined) return false;
+    try {
+      const all = await this.twice(async () => await this.asks.topicsJoinedAll?.(topic as never));
+      return (all?.length ?? 0) > 1;
+    } catch {
+      return true;
+    }
+  }
 
   /** A read that fails is tried once more before the failure counts: Asks may only be busy at this moment. */
   private async twice<T>(read: () => Promise<T>): Promise<T> {
@@ -163,10 +178,12 @@ export class OwnerAnswers {
     if (later.some((_, index) => index !== own)) return [];
     // The answer moved the item one version on; any later version is a rewrite, and what it says now he may never have read.
     const unchanged = answer.version !== undefined && agenda.etag === `${id}.v${String(answer.version + 1)}`;
+    const joined = agenda.agenda.links.tasks.length === 0 && (await this.joinedInto(agenda.topic));
     return [
       {
         item: id,
         topic: agenda.topic,
+        ...(joined ? { joinedInto: true } : {}),
         names: agenda.agenda.links.tasks,
         raisedAt,
         words,
@@ -183,6 +200,7 @@ export class OwnerAnswers {
     const [ask, agenda] = await Promise.all([this.asks.show(id), this.asks.readAgenda?.(id)]);
     const by = ask === undefined ? undefined : aboutBy(task, ask.about, agenda);
     if (ask === undefined || by === undefined || (by === 'topic' && isOnNamedTopic(task))) return [];
+    if (by === 'topic' && agenda !== undefined && (await this.joinedInto(agenda.topic))) return [];
     // What he said on a topic the task was put on later is no word for it.
     const putOn = by === 'topic' ? putOnTopicAt(task) : undefined;
     const since = Math.max(Date.parse(from ?? task.createdAt), putOn === undefined ? 0 : Date.parse(putOn));
