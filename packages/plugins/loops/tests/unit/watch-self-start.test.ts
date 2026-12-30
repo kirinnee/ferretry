@@ -568,6 +568,24 @@ describe('only a person’s stop bars a ferret', () => {
     );
   });
 
+  test('a look at GitHub that began alone is read again at each check: the person’s setting allows it, or it is not read', async () => {
+    const r = await rig();
+    await r.start('F1', spec({ probe: { kind: 'github', target: 'acme/oak#12', timeoutSec: 10 } }), true, 0, 'self');
+    const row = (await r.store.get('F1'))!;
+    const approved = {
+      task: 'F1',
+      spec: row.spec,
+      lead: row.lead,
+      folder: r.folderOf()!,
+      generation: row.generation,
+      alone: true,
+    } as never;
+    r.setMode('free');
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe('free');
+    r.setMode('ask');
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
+  });
+
   test('a person’s stop bars it, as before', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
