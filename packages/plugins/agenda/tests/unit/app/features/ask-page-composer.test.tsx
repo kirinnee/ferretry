@@ -53,6 +53,8 @@ const closePage = async (): Promise<void> => {
   // The next page is not one a press led to: its box would take no Send for half a second.
   answeredNotice.clear();
 };
+const STAYS_OPEN = 'Your words are in the chat. This stays open until you answer it.';
+
 afterEach(closePage);
 
 const FERRET = 'ferret-1';
@@ -1644,7 +1646,7 @@ describe('words typed on an item a ferret raised', () => {
     expect(reading.posts()).toEqual([]);
   });
 
-  it('while a yes waits on the item they are words about it: it stays with its Approve, and he goes on as after an answer', async () => {
+  it('while a yes waits on the item they are words about it: it stays with its Approve, and so does the page', async () => {
     const act = {
       id: 'A10',
       kind: 'spec',
@@ -1658,8 +1660,10 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
     await interact(() => (box.props.onReplied as () => void)());
     await spin();
-    expect(box.closed).toBe(1);
-    expect(answeredNotice.snapshot()).toMatch(/^Sent to .+, about “.+”\.$/u);
+    expect(box.closed, 'only an answer goes on').toBe(0);
+    expect(answeredNotice.snapshot()).toBeNull();
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
+    expect(root.querySelector<HTMLButtonElement>('[data-answer="act:yes"]')).not.toBeNull();
     expect(posts()).toEqual([]);
     expect(root.textContent).not.toMatch(/reads it first|Show the button/u);
   });
@@ -1670,7 +1674,8 @@ describe('words typed on an item a ferret raised', () => {
     expect(page.box.props.about).toMatchObject({ needsPress: true });
     await interact(() => (page.box.props.onReplied as () => void)());
     await spin();
-    expect([page.box.closed, page.posts()]).toEqual([1, []]);
+    expect([page.box.closed, page.posts()]).toEqual([0, []]);
+    expect(page.root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
     await mounted?.unmount();
     const ended = { said: 'yes', at: '2026-12-09T23:14:00.000Z', by: 'device:phone' };
     const over = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'ended', ended }] }));
@@ -1686,9 +1691,7 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.props.answerForm).toBeUndefined();
     expect(box.props.about, 'the ferret is told that nothing was answered').toMatchObject({ needsPress: true });
     await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(
-      'Your words are in the chat. This stays open until you answer it.',
-    );
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
   });
 });
 

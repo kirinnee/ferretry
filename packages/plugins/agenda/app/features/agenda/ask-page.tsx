@@ -65,7 +65,7 @@ import { answerWordsKey, inLines, type PostedAnswer } from '../../lib/ask-answer
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { lastTime, putWait } from '../../lib/item-waits.ts';
-import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedLine, closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
@@ -1589,12 +1589,7 @@ export function AskPage({
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),
           ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
-            // A yes waits here: the item stays in the list with its button, and he goes on as after an answer.
-            if (open && (yesWaits(acts, requests) || planOn !== undefined)) {
-              if (deck === undefined) noteAnswered(plainTitle(subject.title), { sent: 'words', to: who });
-              (deck === undefined ? (onAnswering?.() ?? onBack) : deck.onward?.())?.();
-              return;
-            }
+            // A message answers nothing, so the page stays where it is, with its buttons.
             setHint(`Your words are in the chat.${open ? ' This stays open until you answer it.' : ''}`);
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
