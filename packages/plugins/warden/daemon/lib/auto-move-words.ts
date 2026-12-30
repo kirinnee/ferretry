@@ -1,3 +1,4 @@
+import { commandLabel } from '@ferretry/std';
 import type { WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob } from './foreign.ts';
 import type { AutoMoveSubject, StoppedJob } from './auto-move.ts';
@@ -13,12 +14,21 @@ export const TRIGGER_WORDS: Readonly<Record<WardenAutoMoveTrigger, (agent: strin
   login_ended: agent => `${agent} ended and needs signing in again`,
 };
 
+const WORD = String.raw`(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|(\x60])`;
+/** What stands before the program of a command: the folder it goes to first, and variables, whose values are nobody's to read. */
+const BEFORE_THE_PROGRAM = new RegExp(`^(?:cd ${WORD}+\\s*(?:&&|;|\\n)\\s*|[A-Za-z_]\\w*=${WORD}*\\s+|env\\s+)+`, 'u');
+
 /**
  * A job as the OWNER's words name it — a notice that pings their phone, Recent actions a paired device reads, the
  * journal: its pid and its program, never its command line, which can carry a credential the vault does not know.
  * The ferret that started it is told the whole (redacted) command in its own turn ({@link moveNote}).
  */
-export const programOf = (job: AgentJob): string => job.command.trim().split(/\s+/u)[0]?.split('/').at(-1) || '?';
+export const programOf = (job: AgentJob): string => {
+  const command = (commandLabel(job.command) ?? job.command).trim().replace(BEFORE_THE_PROGRAM, '');
+  const program = command.split(/\s/u)[0]?.split('/').at(-1) ?? '';
+  // Anything but a plain name could still be a value: it is not shown.
+  return /^[\w.+-]+$/u.test(program) ? program : '?';
+};
 
 export const jobList = (jobs: readonly AgentJob[]): string =>
   jobs.map(job => `pid ${job.pid} (${programOf(job)})`).join(', ');
