@@ -1715,6 +1715,7 @@ flag	task supersede --json
 flag	task supersede --session
 flag	task supersede --words
 flag	task supersede -f
+flag	task triage --another
 flag	task triage --ask
 flag	task triage --assume
 flag	task triage --assume-blocking

@@ -14,6 +14,7 @@ export * from './secret-names.ts';
 export * from './drawn-text.ts';
 export * from './git-providers.ts';
 export * from './fts-query.ts';
+export * from './looks-alike.ts';
 export * from './masked-index.ts';
 export * from './mcp-server-address.ts';
 export * from './deadline.ts';
