@@ -237,6 +237,24 @@ describe('the read-only detail service', () => {
     });
   });
 
+  test('a git that fails outright reads like a head nobody can name: the page still opens', async () => {
+    const said = async (broken: boolean) => {
+      const r = fixture();
+      r.fakes.head = err('no folder') as never;
+      const git = broken
+        ? ({
+            head: async () => {
+              throw new Error('git is gone');
+            },
+          } as unknown as DetailDeps['git'])
+        : r.deps.git;
+      return await new RoundDetailService({ ...r.deps, git }).show('F12');
+    };
+    const view = await said(true);
+    expect(view.judge?.outcome).toBe('waiting');
+    expect(view).toEqual(await said(false));
+  });
+
   test('live, unlaunched, ended and over-time verifiers use the runner verify queue without stopping anyone', async () => {
     const r = fixture();
     r.state.findings = [finding({ evidence: [{ kind: 'code-reading', detail: 'needs proof' }] })];
