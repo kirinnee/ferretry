@@ -571,6 +571,14 @@ describe('the reply card holds the item: the question, the choices and what was 
     expect(root.querySelector('[data-asked], .fy-agenda-msg-nothing, .fy-agenda-msg-more')).toBeNull();
   });
 
+  it('a pressed choice puts the title on a line of its own: the row says so; a reply with no pick keeps one line', async () => {
+    const pressed = await draw(picked(itemOf(BEDS), 'Ferns'));
+    expect(pressed.root.querySelector('.fy-agenda-msg-row')?.getAttribute('data-pill')).toBe('');
+    await mounted?.unmount();
+    const words = await draw(aboutItemText(itemOf(BEDS), 'Only the front row.'));
+    expect(words.root.querySelector('.fy-agenda-msg-row')?.hasAttribute('data-pill')).toBe(false);
+  });
+
   it('a long pressed label is held to two lines in the header only when the list below names it whole', async () => {
     const long = 'Water the ferns first, then the roses, at dusk';
     const named = await draw(picked(itemOf([long, 'Leave it']), long));
