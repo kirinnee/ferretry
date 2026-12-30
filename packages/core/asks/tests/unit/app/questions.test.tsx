@@ -402,7 +402,7 @@ describe('what a task asks, with Agenda off', () => {
     expect(sent).toMatchObject({ reply: { type: 'choice', choice: 'approve' } });
   });
 
-  it('an item whose harmless press is the recommended one gets no press at all in the chat, and both on the task page', async () => {
+  it('an item whose harmless press is the recommended one keeps both its answers, in the chat and on the task page', async () => {
     const w = await board();
     const REVIEW: AgendaAction = {
       type: 'choice',
@@ -420,8 +420,10 @@ describe('what a task asks, with Agenda off', () => {
         ? await call(route, init)
         : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
     const chat = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
-    expect(chat.querySelectorAll('[data-question] button')).toHaveLength(0);
-    expect(chat.querySelector('[data-question-no-yes]')).not.toBeNull();
+    expect([...chat.querySelectorAll('[data-question-foot] button')].map(each => each.textContent?.trim())).toEqual(
+      expect.arrayContaining(['Accept without a review', 'Leave it open']),
+    );
+    expect(chat.querySelector('[data-question-no-yes]')).toBeNull();
     await mounted?.unmount();
     const page = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect([...page.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(
