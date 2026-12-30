@@ -21,6 +21,7 @@ beforeAll(async () => {
     [
       { id: 'fx-gale', mode: 'auto', project: HARBOUR },
       { id: 'fx-heron', mode: 'auto', project: HARBOUR },
+      { id: 'fx-cedar', mode: 'auto', project: HARBOUR },
     ],
     {},
     { workOn: true },
@@ -141,6 +142,39 @@ describe('a ferret and its own agenda', () => {
     const said = await refused('fx-heron', 'agenda', 'add', '--file', again);
     expect(said).toContain(`^${first} «Pay of the driver»`);
     expect(said).toContain(`fy agenda put ${first} --file f`);
+  });
+});
+
+describe('a question the owner answered or put away', () => {
+  it('asked again by its ferret: stopped after "Not needed", not when it went with its stopped ferret; the next step goes on, and hears that the old answer is not for it', async () => {
+    // The words a new topic is compared by are its own each time, so only the question is the same.
+    const words = (title: string, topic: string) =>
+      asks(title, `About: ${topic}?`, topic).replace('The shop has none now.', `${topic} it is, and no more.`);
+    const add = async (name: string, title: string, topic: string) =>
+      await daemon.fy('fx-cedar', ['agenda', 'add', '--file', await file(`${name}.yaml`, words(title, topic))]);
+    const oven = itemIn((await add('oven', 'Buy the second oven?', 'Oven')).out);
+    const cleared = await daemon.call('POST', '/v1/agenda/clear-agents', { ferret: 'fx-cedar', dryRun: false });
+    expect(cleared.status).toBe(200);
+    const again = await add('oven-again', 'Buy the second oven?', 'Baking');
+    expect([again.code, again.err]).toEqual([0, '']);
+    expect(again.out).not.toContain('looks like');
+
+    const second = itemIn(again.out);
+    expect(second).not.toBe(oven);
+    await ran('owner', 'agenda', 'dismiss', second, '--session', 'fx-cedar');
+    const stopped = await add('oven-third', 'Buy the second oven?', 'Heat');
+    expect(stopped.code).not.toBe(0);
+    expect(stopped.err + stopped.out).toContain('which the owner put away as not needed');
+    expect(stopped.err + stopped.out).toContain(`What they said: fy agenda show ${second}. Do not ask it again.`);
+
+    const next = await add('oven-next', 'Buy the second oven used, for half the price?', 'Used things');
+    expect([next.code, next.err]).toEqual([0, '']);
+    expect(next.out).toContain(
+      `${itemIn(next.out)} looks like ^${second} «Buy the second oven?», which the owner put away as not needed on `,
+    );
+    // The same words of another ferret are its own question.
+    const other = await file('oven-other.yaml', words('Buy the second oven?', 'Heat'));
+    expect(await ran('fx-heron', 'agenda', 'add', '--file', other)).not.toContain('looks like');
   });
 });
 
