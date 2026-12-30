@@ -32,9 +32,33 @@ export const NEEDS_PRESS = ': only a press on the item counts.';
  * computer that knows only the head of ONE item still reads every line of ours and takes none of it for the person's words.
  */
 export const IF_THE_ANSWER =
-  'if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask';
+  'it waited while they wrote this: if the words clearly answer it, act on them and settle it; if they are a wish of their own, they are no part of it, and what they lead to goes on an item of its own; if it is not clear, ask';
 export const WHICH_ONE =
-  'these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask';
+  'these all wait: if the words clearly answer one of them, act on them and settle it; if they are a wish of their own, they are no part of any of them, and what they lead to goes on an item of its own; if it is not clear, ask';
+/** The same for one item that takes only a press: words are never its answer. Written ON the item, words say none of the three: they are about it. */
+export const NO_ANSWER_TO_IT =
+  'it waited while they wrote this: if the words are not about it, they are a wish of their own and no part of it, and what they lead to goes on an item of its own; only a press on it counts as its answer';
+/** Every one of them a head may end with: today's, and those that stand in older messages. */
+export const HEAD_TAILS: readonly string[] = [
+  IF_THE_ANSWER,
+  WHICH_ONE,
+  NO_ANSWER_TO_IT,
+  'if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask',
+  'these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask',
+];
+/**
+ * The same behind the title of an answer in the owner's own words: whether they were meant for the question is the ferret's to read. One that asked puts
+ * its question again: the machine takes it back on the item only with a new last paragraph of `now`.
+ */
+export const ASKED_TAIL =
+  'if the words answer it, also with something it did not offer, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits: put it on this same item again with the same choices, and say in the last paragraph of now that it is still open; if it is not clear, ask';
+/** The same on an item that asked nothing (a Got it): nothing of it comes back. */
+export const TOLD_TAIL =
+  'if the words are about it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own; if it is not clear, ask';
+export const ANSWER_TAILS: readonly string[] = [ASKED_TAIL, TOLD_TAIL];
+/** Whether an item asks: a choice has choices, each question of a form is a field. */
+export const asksOf = (item: ReplyItem): boolean =>
+  item.questions.some(question => question.id !== undefined || question.choices.length > 0);
 const PICKED = ' (picked)';
 const CHOICE_SEPARATOR = ' | ';
 /** What stands where a ferret wrote nothing (or only signs that are taken out): the reader would give up on an empty line. */
