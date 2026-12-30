@@ -41,7 +41,9 @@ describe('the Board instruction', () => {
     );
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
-      'Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
+      'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
+      // Two tasks for one wish: the older keeps the words, the other goes.
+      `Two tasks for one wish: \`fy task clarify F12 "<the owner's words on F8>" --source F8\`, then \`fy task drop F8 --reason "now in &F12"\`.`,
       'You move your tasks: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
@@ -145,7 +147,7 @@ describe('the Board instruction', () => {
   });
 
   test('names only task and board verbs this plugin declares (and the old `card` spelling nowhere)', () => {
-    const named = [...`${BOARD_RULE} ${WITH_ITEMS} ${HELPER_RULE}`.matchAll(/`fy (board|task) ([a-z-]+)/gu)].map(
+    const named = [...`${BOARD_RULE} ${WITH_ITEMS} ${HELPER_RULE}`.matchAll(/`fy (board|task) ([a-z][a-z-]*)/gu)].map(
       match => `${match[1]} ${match[2]}`,
     );
     expect(named.length).toBeGreaterThanOrEqual(5);

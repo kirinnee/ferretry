@@ -2,7 +2,8 @@
 
 - **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner's newest words; another wish of theirs: `--ask "<their words>"`.
 - A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.
-- Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.
+- Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.
+- Two tasks for one wish: `fy task clarify F12 "<the owner's words on F8>" --source F8`, then `fy task drop F8 --reason "now in &F12"`.
 - **No fixed road:** choose it for this wish, and again when something new turns up.
 - Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer, for something large also a design the owner approves, and the next tasks, or none.
 - **Make** changes something that stays. **Act** does something once. **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.
