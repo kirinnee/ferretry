@@ -129,3 +129,15 @@ describe('the install section of the last page', () => {
     expect(globalThis.localStorage.getItem(KEY)).toBe('1');
   });
 });
+
+describe('the one plain line about automatic moves on the last page', () => {
+  it('stands with no press, says ferrets may move to the logins by themselves and links the login page, and holds no switch or question', async () => {
+    setWidth(1280);
+    await draw(held('installed', false).holder);
+    const line = view?.container.querySelector('[data-flow-end-moves]');
+    expect(line?.textContent).toBe("Ferrets may move to your logins by themselves. Turn it off on the login's page.");
+    expect(line?.querySelector('a')?.getAttribute('href')).toBe('/d/fy_daemon_a/logins/logins');
+    expect(line?.querySelectorAll('button, input, [role="switch"]').length).toBe(0);
+    expect(view?.container.querySelectorAll('[data-flow-end-moves]').length).toBe(1);
+  });
+});
