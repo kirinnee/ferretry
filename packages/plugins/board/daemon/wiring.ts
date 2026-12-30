@@ -494,6 +494,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     cameAlong: async (id, ferret) => await merges.cameAlong(id, ferret),
+    joined: async id => await merges.standsJoined(id),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {

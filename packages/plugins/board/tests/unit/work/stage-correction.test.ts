@@ -343,7 +343,7 @@ describe('a lead is refused nothing', () => {
     expect(await refused(world({ ...act, stage: 'work' }), 'built')).toContain('milestones of a make task');
     const history = [{ seq: 1, at: NOW, actor: { kind: 'owner' }, type: 'dropped', reason: 'no' }] as never;
     const his = world({ stage: 'dropped' }, { dropped: { reason: 'no', at: NOW }, history });
-    expect(await refused(his, 'work')).toContain('the owner dropped');
+    expect(await refused(his, 'work')).toContain('was dropped by the owner');
   });
 });
 
@@ -793,7 +793,8 @@ describe('dropped', () => {
 
   test('what the owner dropped stays dropped', async () => {
     const w = world({ stage: 'dropped' }, drop('owner'));
-    for (const to of ['triage', 'spec', 'work'] as const) expect(await w.wall(to)).toContain('the owner dropped');
+    for (const to of ['triage', 'spec', 'work'] as const)
+      expect(await w.wall(to)).toContain('was dropped by the owner');
   });
 
   test('parked is no way round the yes: a lead goes on from there, and it is said that no yes counts any more', async () => {
@@ -816,7 +817,7 @@ describe('dropped', () => {
   test('a drop nobody can read any more stays too', async () => {
     const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
     expect(await w.wall('spec')).toContain(
-      'no ferret is known to have dropped &F1. Only the owner brings it back, on its page or with fy task bring-back F1',
+      '&F1 was dropped and nothing says by whom any more: only the owner brings it back (on its page, or fy task bring-back F1)',
     );
   });
 
