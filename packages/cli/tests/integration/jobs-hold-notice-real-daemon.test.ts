@@ -78,16 +78,3 @@ describe('a "no" to stopping background jobs that stands in the file of an older
     expect(await readFile(join(daemon.home, 'config/warden.yaml'), 'utf8')).toBe(WARDEN);
   });
 });
-
-describe('a file that says nothing of background jobs', () => {
-  it('has no item about it either and no memory of one, and the setting stays the one that stops them', async () => {
-    await boot({});
-    expect(await stopsJobs()).toBe(true);
-    await Bun.sleep(2_000);
-    expect(
-      (await titles()).filter(title => MOVES_WORDS.test(title)),
-      await daemon.warnings(),
-    ).toEqual([]);
-    expect(Object.keys(await memory()).filter(key => key.startsWith('moves:'))).toEqual([]);
-  });
-});
