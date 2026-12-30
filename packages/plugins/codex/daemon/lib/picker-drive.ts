@@ -5,9 +5,10 @@
  * a live session is to send keystrokes into its own modal. That makes this the most dangerous write
  * in the daemon, and every rule below exists because the alternative selects the wrong thing:
  *
- *   * NO ARROWS, NO ENTER, NO ASSUMED ORDERING. Every key is a digit derived from a row that was
- *     positively read off a positively identified screen. A row past the ninth is refused rather
- *     than reached by counting arrow presses — failing visibly beats selecting a neighbour.
+ *   * NO COUNTED ARROWS, NO ASSUMED ORDERING. A key is a digit derived from a row that was positively
+ *     read off a positively identified screen. A row no digit reaches (past the ninth, or below the
+ *     part of the list Codex draws) is walked to with the arrow, ONE step at a time: the cursor's row
+ *     is read again after every step, and Enter goes only while the cursor stands on the exact name.
  *   * THE SCREEN IS RE-READ BEFORE EVERY KEY. The transport is handed the exact row it is addressing
  *     and checks the pane still shows it; the picker is asynchronous, and a digit typed into a
  *     screen that has since changed picks whatever now sits in that position.
@@ -26,7 +27,13 @@
  */
 
 import { type InjectionOutcome, paneShowsStartupWait } from './pane-screen.ts';
-import { type CodexPickerRow, type CodexPickerScreen, parseCodexPickerScreen, pickerRowFor } from './picker-screen.ts';
+import {
+  type CodexCursorRow,
+  type CodexPickerRow,
+  type CodexPickerScreen,
+  parseCodexPickerScreen,
+  pickerRowFor,
+} from './picker-screen.ts';
 import { ADVANCED_EFFORTS, type CodexPickerTarget } from './runtime-switch.ts';
 
 /** One frame of the pane the picker is on. */
@@ -44,6 +51,13 @@ export interface CodexPickerKeyExpectation {
   readonly row: CodexPickerRow;
 }
 
+/** The row the cursor must still stand on when an arrow or Enter is sent. */
+export interface CodexCursorKeyExpectation {
+  readonly kind: CodexPickerScreen['kind'];
+  readonly title?: string;
+  readonly row: CodexCursorRow;
+}
+
 /** The IO seam the driver needs, so the decisions above never learn what a terminal is. */
 export interface CodexPickerDrivePort {
   /** Type the picker-opening command. `turn-started` means Codex read it as a message instead. */
@@ -51,6 +65,11 @@ export interface CodexPickerDrivePort {
   readPane(): Promise<CodexPickerFrame>;
   /** Send one digit to the exact pane, refusing if the pane no longer shows `expected`. */
   sendKey(key: string, expected: CodexPickerKeyExpectation): Promise<void>;
+  /**
+   * Press one key of the cursor, refusing if the cursor no longer stands on `expected.row`. Absent: a pane with no such
+   * keys, where a row no digit reaches is refused.
+   */
+  sendCursorKey?(key: 'Down' | 'Enter', expected: CodexCursorKeyExpectation): Promise<void>;
 }
 
 /** Redraw allowance between observations, and the ceiling on how many are taken. */
@@ -64,6 +83,9 @@ export interface PickerDrivePolicy {
   readonly maxStartupWaitObservations?: number;
 }
 
+/** The most steps taken down one list. Far above any list Codex has; a list that comes round to its start ends the walk first. */
+const MAX_CURSOR_STEPS = 60;
+
 const defaultPickerDrivePolicy: PickerDrivePolicy = { settleMs: 50, maxObservations: 80 };
 
 /**
@@ -73,7 +95,7 @@ const defaultPickerDrivePolicy: PickerDrivePolicy = { settleMs: 50, maxObservati
  * can draw it, and that stays bounded by observations for the reason given above. A `/model` typed
  * while Codex 0.166 is still starting is parked behind `Waiting for startup` until an `account/read`
  * round trip to chatgpt.com returns, and that wait is the NETWORK's: the host being idle does not
- * shorten it, so charging it to the picker budget failed drives on a slow link ("did not reach a model
+ * shorten it, so charging it to the picker budget failed drives on a slow link ("did not open its model
  * list"). Codex bounds that wait itself — it exits with "workspace routing discovery timed out" about
  * fifteen seconds in (measured on 0.166.0), which ends the drive as an exit — so this ceiling only has
  * to outlast that: 400 frames at the default 50 ms settle is at least twenty seconds, and a loaded host
@@ -88,11 +110,15 @@ export interface PickerSleeper {
 
 /** A picker drive that did not reach its target. Always paired with cleanup by the caller. */
 export class CodexPickerDriveError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'CodexPickerDriveError';
   }
 }
+
+/** How a drive that stopped is told to a person: no key chose a setting yet, or one did and nobody saw how it ended. */
+const NOTHING_CHANGED = ', so nothing was changed. Try again, or type /model in its terminal.';
+const LOOK_FIRST = '. Look at the model in its terminal before you try again.';
 
 /**
  * The row label Codex renders for a reasoning level.
@@ -123,12 +149,24 @@ const MORE_REASONING_ROW = 'More reasoning…';
 /** Codex asks which scopes a level change applies to when the session is in Plan mode. */
 const PLAN_SCOPE_ROW = 'Apply to global default and Plan mode override';
 
-/** Row names are matched case-insensitively: Codex title-cases them and a catalog value need not. */
+/**
+ * One name, however it is cased and whether its words are joined by a space or a hyphen. Codex title-cases a name its
+ * catalog need not, and one Codex (0.180.0) says `GPT-5.6-Luna` in its catalog and draws `GPT-5.6 Luna` in its list. Nothing
+ * else is forgiven: every letter, digit and dot still has to be the same.
+ */
+const nameKey = (name: string): string =>
+  name
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[\s-]+/gu, '-');
+const sameName = (name: string, wanted: string): boolean => nameKey(name) === nameKey(wanted);
+
 function rowNamed(screen: CodexPickerScreen, name: string): CodexPickerRow | undefined {
   const exact = pickerRowFor(screen, name);
   if (exact !== undefined) return exact;
-  const wanted = name.trim().toLocaleLowerCase();
-  return screen.rows.find(row => row.name.toLocaleLowerCase() === wanted);
+  const alike = screen.rows.filter(row => sameName(row.name, name));
+  // Two rows with one name are a list nobody can choose from safely.
+  return alike.length === 1 ? alike[0] : undefined;
 }
 
 /**
@@ -182,10 +220,13 @@ export class CodexModelPickerDriver {
     const opened = await this.transport.openPicker();
     if (opened !== 'handled-local')
       throw new CodexPickerDriveError('Codex consumed the picker command as a model turn instead of opening a picker');
+    // THE LIST DECIDES, not a prompt read elsewhere on the screen. The screen's own reading already refuses a title with a
+    // composer under it (scrollback); asking for "no prompt" besides made an open list invisible for as long as it stood
+    // open, whenever the reader of prompts did not know one line of it (Codex 0.170 draws `↓` under a list that scrolls).
     const screen = await this.#await(
-      (candidate, frame) =>
-        !frame.promptReady && (candidate.kind === 'quick-models' || candidate.kind === 'all-models'),
-      'a model list',
+      candidate => (candidate.kind === 'quick-models' || candidate.kind === 'all-models') && candidate.rows.length > 0,
+      'open its model list',
+      NOTHING_CHANGED,
     );
     this.#assertExpressible(screen, target);
     return screen;
@@ -213,9 +254,13 @@ export class CodexModelPickerDriver {
 
     if (screen.kind === 'quick-models' && modelRow(screen, target) === undefined) {
       await this.#choose(screen, ALL_MODELS_ROW, 'the quick model list');
-      screen = await this.#await(candidate => candidate.kind === 'all-models', 'the full model list');
+      screen = await this.#await(
+        candidate => candidate.kind === 'all-models',
+        'open its full model list',
+        NOTHING_CHANGED,
+      );
     }
-    await this.#choose(screen, target.model, 'the model list', modelRow(screen, target));
+    await this.#chooseModel(screen, target);
 
     const levels = `reasoning choices for ${target.model}`;
     let next = await this.#await(
@@ -223,26 +268,33 @@ export class CodexModelPickerDriver {
         candidate.kind === 'reasoning' ||
         candidate.kind === 'plan-scope' ||
         (candidate.kind === 'none' && frame.promptReady),
-      levels,
+      `show the reasoning levels of ${target.model}`,
+      LOOK_FIRST,
     );
     if (next.kind === 'reasoning') {
       if (target.effort === undefined)
         throw new CodexPickerDriveError(`Codex asked for a reasoning level for ${target.model}, which was not named`);
       if (ADVANCED_EFFORTS.includes(target.effort)) {
         await this.#choose(next, MORE_REASONING_ROW, levels);
-        next = await this.#await(candidate => candidate.kind === 'advanced-reasoning', 'advanced reasoning choices');
+        next = await this.#await(
+          candidate => candidate.kind === 'advanced-reasoning',
+          `show the higher reasoning levels of ${target.model}`,
+          NOTHING_CHANGED,
+        );
       }
       await this.#choose(next, codexEffortLabel(target.effort), levels);
       next = await this.#await(
         (candidate, frame) => candidate.kind === 'plan-scope' || (candidate.kind === 'none' && frame.promptReady),
-        'the applied setting',
+        'show that the change was made',
+        LOOK_FIRST,
       );
     }
     if (next.kind === 'plan-scope') {
       await this.#choose(next, PLAN_SCOPE_ROW, 'the Plan-mode scope prompt');
       await this.#await(
         (candidate, frame) => candidate.kind === 'none' && frame.promptReady,
-        'the applied setting to return to an idle prompt',
+        'show that the change was made',
+        LOOK_FIRST,
       );
     }
   }
@@ -252,17 +304,21 @@ export class CodexModelPickerDriver {
     if (refusal !== undefined) throw new CodexPickerDriveError(refusal);
   }
 
-  /** Observe until `accept` holds, or until the observation budget is spent. */
+  /**
+   * Observe until `accept` holds, or until the observation budget is spent. `step` completes "Codex did not …" and `then`
+   * says what became of the setting: both are read by a person. What the pane showed last is the error's `cause`.
+   */
   async #await(
     accept: (screen: CodexPickerScreen, frame: CodexPickerFrame) => boolean,
-    stage: string,
+    step: string,
+    then: string,
   ): Promise<CodexPickerScreen> {
     let last = 'no picker';
     const parkedCeiling = this.policy.maxStartupWaitObservations ?? CODEX_STARTUP_WAIT_OBSERVATIONS;
     let parked = 0;
     for (let observation = 0; observation < this.policy.maxObservations; ) {
       const frame = await this.transport.readPane();
-      if (!frame.alive || frame.dead) throw new CodexPickerDriveError(`Codex exited while reaching ${stage}`);
+      if (!frame.alive || frame.dead) throw new CodexPickerDriveError(`Codex ended before it could ${step}`);
       // Codex has not started yet, so nothing it could draw is late: wait without spending the budget.
       const starting = paneShowsStartupWait(frame.visible);
       if (starting && parked < parkedCeiling) {
@@ -278,11 +334,36 @@ export class CodexModelPickerDriver {
       if (accept(screen, frame)) return screen;
       await this.sleeper.sleep(this.policy.settleMs);
     }
-    throw new CodexPickerDriveError(
-      `Codex did not reach ${stage} within ${this.policy.maxObservations} observations${
-        parked === 0 ? '' : ` after ${parked} frames of Codex still starting`
+    throw new CodexPickerDriveError(`Codex did not ${step}${then}`, {
+      cause: `${this.policy.maxObservations} looks${
+        parked === 0 ? '' : ` after ${parked} of Codex still starting`
       } (last: ${last})`,
-    );
+    });
+  }
+
+  /** Choose the target's row: by its digit where one reaches it, else by walking the cursor to it. */
+  async #chooseModel(screen: CodexPickerScreen, target: CodexPickerTarget): Promise<void> {
+    const row = modelRow(screen, target);
+    const byDigit = row === undefined ? screen.scrolls !== true : row.number <= 9;
+    const press = this.transport.sendCursorKey?.bind(this.transport);
+    if (byDigit || press === undefined) return await this.#choose(screen, target.model, 'the model list', row);
+    const wanted = [target.rowName, target.model].filter(name => name !== undefined);
+    const start = screen.marked;
+    let at = screen;
+    for (let step = 0; step < MAX_CURSOR_STEPS && at.marked !== undefined; step++) {
+      const marked = at.marked;
+      const expected = { kind: at.kind, ...(at.title === undefined ? {} : { title: at.title }), row: marked };
+      if (wanted.some(name => sameName(marked.name, name))) return await press('Enter', expected);
+      if (step > 0 && marked.name === start?.name) break;
+      await press('Down', expected);
+      at = await this.#await(
+        candidate =>
+          candidate.kind === at.kind && candidate.marked !== undefined && candidate.marked.name !== marked.name,
+        `move down its model list to ${target.model}`,
+        NOTHING_CHANGED,
+      );
+    }
+    throw new CodexPickerDriveError(`Codex's model list has no ${target.rowName ?? target.model}${NOTHING_CHANGED}`);
   }
 
   /** Send the digit for one named row on the CURRENT screen. */
@@ -292,7 +373,7 @@ export class CodexModelPickerDriver {
     stage: string,
     row: CodexPickerRow | undefined = rowNamed(screen, name),
   ): Promise<void> {
-    if (row === undefined) throw new CodexPickerDriveError(`Codex picker did not offer ${name} on ${stage}`);
+    if (row === undefined) throw new CodexPickerDriveError(`Codex did not offer ${name} on ${stage}`);
     // Codex's list accepts single-digit shortcuts only. Do not degrade into arrow counting if a
     // catalog grows past nine: failing visibly is safer than selecting the wrong model.
     if (row.number > 9)
