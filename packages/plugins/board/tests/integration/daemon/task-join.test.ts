@@ -73,7 +73,7 @@ const dump = async (w: World): Promise<ReadonlyMap<string, readonly Row[]>> => {
   );
   const all = new Map<string, readonly Row[]>();
   for (const name of tables)
-    if (!name.startsWith('sqlite_') && !/_(?:data|idx|content|docsize|config)$/u.test(name))
+    if (!name.startsWith('sqlite_') && !/_(?:fts|data|idx|content|docsize|config)$/u.test(name))
       all.set(name, await rows(`SELECT * FROM "${name}"`));
   return all;
 };
@@ -128,6 +128,35 @@ describe('a join, by the command a lead types', () => {
     const left = changed(before, await dump(w)).filter(line => !line.includes('joined-into'));
     expect(left).toEqual([]);
     expect((await page(w, old)).joinedInto).toBeUndefined();
+    await w.host.stop();
+  });
+
+  test('a lead that joins two of its own stands on the old one again after the undo, so its done is about that one', async () => {
+    const { w, old, into } = await two();
+    const stands = async () => (await dump(w)).get('focus_rows')?.find(row => row.ferret === 'f1');
+    okay(await w.send(LEAD, `/${old}`, { action: 'focus' }));
+    const before = await stands();
+    okay(await join(w, [old], into));
+    expect(await stands()).toEqual({ ...before, task: `{"id":"${into}"}`, anchor: `{"id":"${into}"}` });
+    okay(await undo(w, old));
+    expect(await stands()).toEqual(before);
+    await w.done('f1', 'dug');
+    const said = async (id: string) => JSON.stringify((await w.get(id))?.history).includes('done: dug');
+    expect([await said(old), await said(into)]).toEqual([true, false]);
+    await w.host.stop();
+  });
+
+  test('one that took another task since keeps that; what it hands on goes under the old one again', async () => {
+    const { w, old, into } = await two();
+    const other = await w.wish('Shed', 'A shed.');
+    okay(await w.send(LEAD, `/${old}`, { action: 'focus' }));
+    okay(await join(w, [old], into));
+    okay(await w.send(LEAD, `/${other}`, { action: 'note', text: 'Oak.' }));
+    okay(await undo(w, old));
+    expect((await dump(w)).get('focus_rows')?.find(row => row.ferret === 'f1')).toMatchObject({
+      task: `{"id":"${other}"}`,
+      anchor: `{"id":"${old}"}`,
+    });
     await w.host.stop();
   });
 
@@ -329,6 +358,7 @@ describe('who may, over the roads a ferret has', () => {
     ] as const)
       for (const who of [LEAD, 'owner'])
         expect(refused(await w.send(who, `/${old}/${path}`, body, method))).toContain(`do this on &${into}`);
+    expect(changed(before, await dump(w))).toEqual([]);
     const other = await w.wish('Shed', 'A shed.');
     const now = await dump(w);
     for (const [path, body] of [

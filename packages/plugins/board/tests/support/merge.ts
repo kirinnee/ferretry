@@ -62,7 +62,14 @@ const together = (
   memory: MemoryBoardStore,
   records: MemoryRecords,
   between: { hit?: (() => void) | undefined },
+  focus: FakeFocus,
 ): Store => {
+  const follow = ({ on, anchored }: MergeRecord, from: TaskId, to: TaskId): void => {
+    for (const ferret of on) {
+      if (focus.focused.get(ferret)?.id === from) focus.focused.set(ferret, { id: to });
+      if (anchored.includes(ferret) && focus.anchors.get(ferret)?.id === from) focus.anchors.set(ferret, { id: to });
+    }
+  };
   const answers = new Map<string, unknown>();
   return Object.assign(memory, {
     replayed: async (stamp: WriteStamp) =>
@@ -91,10 +98,15 @@ const together = (
         const facts = applyEvents(factsOf(before), task.history.slice(before.history.length));
         memory.cards.set(task.id, { ...task, facts });
       }
-      for (const record of decided.made ?? [])
+      for (const record of decided.made ?? []) {
         records.rows.set(record.old, { record: MergeRecordSchema.parse(record), state: 'stands' });
-      if (decided.undone !== undefined)
-        records.rows.set(decided.undone.record.old, { record: decided.undone.record, state: 'undone' });
+        follow(record, record.old, record.into);
+      }
+      if (decided.undone !== undefined) {
+        const { record } = decided.undone;
+        records.rows.set(record.old, { record, state: 'undone' });
+        follow(record, record.into, record.old);
+      }
       if (stamp !== undefined) answers.set(stamp.requestId, decided.answer);
       return decided.result;
     },
@@ -113,9 +125,9 @@ export const joinWorld = (tasks: readonly Task[], over: Partial<TaskMergePorts> 
   const memory = new MemoryBoardStore(tasks);
   const records = new MemoryRecords(memory);
   const between: { hit?: (() => void) | undefined } = {};
-  const store = together(memory, records, between);
   const parents = new FakeParents({ child: 'lead', grandchild: 'child', aide: 'stranger' });
   const focus = new FakeFocus(new Set(['lead', 'child', 'grandchild', 'stranger', 'worker', 'aide']));
+  const store = together(memory, records, between, focus);
   const [told, asked, after, moved, warnings] = [
     [] as { ferret: string; text: string; key: string }[],
     [] as string[],

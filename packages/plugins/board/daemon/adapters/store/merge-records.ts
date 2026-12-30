@@ -30,6 +30,21 @@ export const MERGE_WAYS_SQL = `SELECT l.card_id AS key, l.ref AS into_id, json_e
 
 export const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.kind = '${KIND}' AND (json_extract(l.state_at, '$.at') > ?1 OR json_extract(l.state_at, '$.undoneAt') > ?1) ORDER BY json_extract(l.state_at, '$.at') DESC LIMIT ${PAGE}`;
 
+/**
+ * Whoever stood on the one task stands on the other, in the same write: a ferret's "done" is about the task it stands on, so there is no moment, and
+ * no restart, in which it stands on the wrong one. One that took another task since keeps that.
+ */
+const FOLLOWS_SQL = `UPDATE focus_rows SET
+  task = CASE WHEN task = ?1 THEN ?2 ELSE task END,
+  anchor = CASE WHEN ?3 = 1 AND anchor = ?1 THEN ?2 ELSE anchor END
+  WHERE ferret = ?4`;
+const follows = ({ on, anchored }: MergeRecord, from: string, to: string): readonly Statement[] =>
+  on.map(ferret => ({
+    sql: FOLLOWS_SQL,
+    // The words a focus is stored in (`focus-store.ts`).
+    params: [JSON.stringify({ id: from }), JSON.stringify({ id: to }), anchored.includes(ferret) ? 1 : 0, ferret],
+  }));
+
 /** The record of a new merge; one that was taken back before gives its place to it. */
 export const madeStatements = (record: MergeRecord): readonly Statement[] => [
   { sql: 'DELETE FROM card_links WHERE card_id = ?', params: [`${KEY}${record.old}`] },
@@ -38,14 +53,18 @@ export const madeStatements = (record: MergeRecord): readonly Statement[] => [
     params: [`${KEY}${record.old}`, KIND, record.into, STANDS, JSON.stringify(record)],
     expectChanges: 1,
   },
+  ...follows(record, record.old, record.into),
 ];
 
 /** The end of a merge that stood: a second one at the same moment finds none and stores nothing. */
-export const undoneStatement = (record: MergeRecord, at: string): Statement => ({
-  sql: `UPDATE card_links SET state = '${UNDONE}', state_at = json_set(state_at, '$.undoneAt', ?) WHERE card_id = ? AND kind = '${KIND}' AND ref = ? AND state = '${STANDS}'`,
-  params: [at, `${KEY}${record.old}`, record.into],
-  expectChanges: 1,
-});
+export const undoneStatements = (record: MergeRecord, at: string): readonly Statement[] => [
+  {
+    sql: `UPDATE card_links SET state = '${UNDONE}', state_at = json_set(state_at, '$.undoneAt', ?) WHERE card_id = ? AND kind = '${KIND}' AND ref = ? AND state = '${STANDS}'`,
+    params: [at, `${KEY}${record.old}`, record.into],
+    expectChanges: 1,
+  },
+  ...follows(record, record.into, record.old),
+];
 
 const recordOf = (text: string): MergeRecord => {
   const parsed = MergeRecordSchema.safeParse(JSON.parse(text));

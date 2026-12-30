@@ -218,7 +218,7 @@ describe('what goes along', () => {
 
   test('a wait for what the other task has done already is over at once, and the answer says so', async () => {
     const w = joinWorld([task('F8'), task('F2', { work: { kind: 'make', stage: 'done' } }), task('F3', waits('F8'))]);
-    expect((await w.join('F8', 'F2')).left[0]).toBe(
+    expect((await w.join('F8', 'F2')).left).toContain(
       '&F3 waits for nothing here any more: what it waited for has happened to &F2, so it may start.',
     );
   });
@@ -485,9 +485,10 @@ describe('one write', () => {
     expect(await w.join('F8', 'F2', LEAD, 'press-1')).toEqual(first);
     const parted = await w.undo('F8', LEAD, {}, 'press-2');
     expect(await w.undo('F8', LEAD, {}, 'press-2')).toEqual(parted);
-    await w.join('F8', 'F2');
-    expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(1);
-    expect(w.told).toHaveLength(0);
+    // Two presses, two lines.
+    expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(2);
+    // Whoever joined them hears nothing of it; that the task is its own again is said once.
+    expect(w.told.map(each => each.key)).toEqual([`apart.F8.${NOW}`]);
     const lost = joinWorld([task('F8'), task('F2')]);
     await lost.join('F8', 'F2', LEAD, 'press-1');
     Object.assign(lost.store, { replayed: async () => undefined });
@@ -536,6 +537,20 @@ describe('nobody is stopped', () => {
       ),
     );
     expect([await stand(), w.asked]).toEqual([[{ id: 'F8' }, { id: 'F8' }], ['F8']]);
+  });
+
+  test('a lead that joins two of its own stands on the old one again after the undo, and a start moves nobody', async () => {
+    const w = joinWorld([task('F8'), task('F2'), task('F9')]);
+    const at = async () => [await w.focus.focusOf('lead'), await w.focus.anchorOf('lead')].map(each => each?.id);
+    await w.focus.setFocus('lead', { id: 'F8' as TaskId }, undefined, { anchor: true });
+    await w.join('F8', 'F2');
+    expect(await at()).toEqual(['F2', 'F2']);
+    await w.undo('F8');
+    expect(await at()).toEqual(['F8', 'F8']);
+    // It goes to the other one by itself: the next start leaves it there.
+    await w.focus.setFocus('lead', { id: 'F2' as TaskId });
+    await w.merges.look();
+    expect(await at()).toEqual(['F2', 'F8']);
   });
 
   test('a start says once more what a stop kept back; what failed is in the log and never undoes the join', async () => {
