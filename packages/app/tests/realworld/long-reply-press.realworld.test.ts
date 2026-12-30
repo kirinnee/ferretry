@@ -155,7 +155,8 @@ const TALLER = { width: 390, height: 844 };
 const pressForm = async (id: string): Promise<void> => {
   await page.setViewportSize(TALLER);
   await page.goto(itemUrl(id));
-  console.log();
+  await page.locator('[data-agenda-form]').first().waitFor({ timeout: 60_000 });
+  await sleep(1_000);
   for (const [q, pick] of PICKS.entries()) {
     // Twelve choices make a drop-down: open it with a press, then press the option.
     await page.locator(`[data-form-field="f${q}"] [role="combobox"]`).first().click();
