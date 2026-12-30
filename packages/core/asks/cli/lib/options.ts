@@ -13,6 +13,7 @@ export interface AgendaAddOptions {
   readonly file?: string;
   /** `--new`: this is a different question from a near open item; needs `--reason`. */
   readonly newItem?: boolean;
+  readonly sameAs?: string;
   /** `--reason`: why it is different (with `--new`). */
   readonly reason?: string;
 }
