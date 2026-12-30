@@ -230,23 +230,25 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     const model = await boardModelOf([
       boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
       boardTask('F2', { laneId: 'spec', lane: 'spec' }),
-      boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'] }),
+      boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'], work: { kind: 'make', stage: 'done' } }),
     ]);
     view = await mount(list(model));
     const root = view.container;
-    expect(heads(root)).toEqual(['Waits for you:1', 'Spec:1', 'Done:1']);
+    expect(heads(root)).toEqual(['Waits for you:2', 'Spec:1']);
     expect(root.querySelector('[data-group="waits"] [data-task="F1"] .fy-board-list__tag')?.textContent).toBe('Spec');
     expect(root.querySelector('[data-group="spec"] [data-task="F1"]')).toBeNull();
     expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
-    // A finished task with an old question is Done, never waiting.
-    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).toBeNull();
+    // Done answers no question of theirs: a finished task with an open one waits too, and says why.
+    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')?.textContent).toContain(
+      'Done, a question on it waits for you',
+    );
   });
 
   it('a finished task whose design still waits for the yes waits for the owner too, and says so; answered, it is Done', async () => {
     const at = '2026-08-01T10:00:00.000Z';
     const ended = boardTask('F4', { laneId: 'done', lane: 'done', work: { kind: 'find-out', stage: 'done' } });
     const asked = withDesignBlock(ended as never, 1, at);
-    view = await mount(list(await boardModelOf([asked as never])));
+    view = await mount(list(await boardModelOf([{ ...asked, badges: ['needs-you'] } as never])));
     expect(heads(view.container)).toEqual(['Waits for you:1']);
     expect(view.container.querySelector('[data-task="F4"]')?.textContent).toContain(
       'Done, its design still waits for your yes',
@@ -254,6 +256,11 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     await view.unmount();
     view = await mount(list(await boardModelOf([freeDesignBlock(asked, at) as never])));
     expect(heads(view.container)).toEqual(['Done:1']);
+    await view.unmount();
+    // They put the question away ("Not now", "Not needed"): the block of the version still stands, and nothing waits.
+    view = await mount(list(await boardModelOf([asked as never])));
+    expect(heads(view.container)).toEqual(['Done:1']);
+    expect(view.container.textContent).not.toContain('still waits');
   });
 
   it('the question answered: the task is back under its stage', async () => {

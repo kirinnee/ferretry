@@ -32,6 +32,7 @@ const played = () => {
     tellFails: 0,
     holder: undefined as string | undefined | 'unknown',
     waits: false,
+    answered: undefined as string | undefined,
   };
   const seen = {
     told: [] as string[],
@@ -58,6 +59,7 @@ const played = () => {
     serial: new KeyedSerial(),
     task: async () => set.task,
     waits: async () => set.waits,
+    designAnswered: async () => set.answered,
     lead: async () => {
       if (set.lead === 'unread') throw new Error('Ferrets is off');
       return set.lead;
@@ -388,11 +390,44 @@ describe('a line for a stopped ferret', () => {
   test('what the owner says of a design reaches the ferret of a task that is done: it ended while the design waited', async () => {
     const p = played();
     await p.say({ sendId: 'design-answer-a1', verb: 'change' });
-    p.set.task = at(1, { stage: 'done' });
+    const done = (endedAt: string) =>
+      ({
+        ...at(1, { stage: 'done' }),
+        history: [
+          {
+            type: 'staged',
+            from: 'work',
+            to: 'done',
+            reason: 'built',
+            lane: 'done',
+            at: endedAt,
+            actor: { kind: 'human' },
+          },
+        ],
+      }) as unknown as Task;
+    p.set.answered = '2026-12-20T10:05:00.000Z';
+    p.set.task = done('2026-12-20T10:00:00.000Z');
     p.set.lead = 'running';
     await p.lines.look();
     expect(p.seen.told).toEqual(['lead-1 design-answer-a1: go on with it.']);
     expect(await p.held.lines()).toEqual([]);
+    // Said before the end, or nobody knows when: the end is the newer word, and nothing is asked about a stopped ferret.
+    for (const answered of ['2026-12-20T09:59:00.000Z', undefined]) {
+      const other = played();
+      await other.say({ sendId: 'design-answer-a1', verb: 'change' });
+      other.set.answered = answered;
+      other.set.task = done('2026-12-20T10:00:00.000Z');
+      other.set.lead = 'running';
+      await other.lines.look();
+      expect([other.seen.told, await other.held.lines()]).toEqual([[], []]);
+    }
+    // A comment asks for something whenever it is written.
+    const comment = played();
+    await comment.say({ sendId: 'design-comments-F2-1', verb: 'change' });
+    comment.set.task = done('2026-12-20T10:00:00.000Z');
+    comment.set.lead = 'running';
+    await comment.lines.look();
+    expect(comment.seen.told).toHaveLength(1);
   });
 
   test('taken over by another ferret meanwhile: that one is told', async () => {
