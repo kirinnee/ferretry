@@ -50,6 +50,46 @@ export interface MemoryBudget {
 }
 export const MemoryBudgets = defineHook('memory.budget', { mode: 'contribute', item: z.custom<MemoryBudget>() });
 
+/**
+ * What a settings ask about ONE item of a folder of settings files (a project's settings file) needs from the plugin that knows the names,
+ * beyond the file: what a person calls the item, and a list kept OUTSIDE the file that the same ask may change in the same yes (the Git
+ * accounts a project uses). Names and the write only: a name for a person, never a key, a login or a value of the plugin's own.
+ */
+export interface ConfigAskSide {
+  /** The item as a person knows it ("Ferretry (+ferretry)"), and the names its outside list holds now; `undefined`: nobody knows that item. */
+  read(item: string): Promise<{ readonly title: string; readonly now: readonly string[] } | undefined>;
+  /**
+   * What the outside list would hold if it were set to `wished`: the names it would show, and the `refs` `write` takes; or the one sentence that
+   * refuses it (a name nobody knows). Writes nothing.
+   */
+  after(
+    item: string,
+    wished: readonly string[],
+  ): Promise<
+    | { readonly ok: true; readonly names: readonly string[]; readonly refs: readonly string[] }
+    | { readonly ok: false; readonly sentence: string }
+  >;
+  /** Puts the list in (the `refs` `after` gave). A refusal is a sentence, never a throw. */
+  write(
+    item: string,
+    refs: readonly string[],
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly sentence: string }>;
+}
+
+/** The one key `config.ask-side` is provided under: the folder of project settings. */
+export const CONFIG_ASK_SIDE_KEY = 'projects';
+
+/**
+ * Git accounts, which knows the accounts and the project each is linked to, gives the settings ask its side of one project. Nothing is asked of
+ * it until a ferret's ask names such an item. With no provider such an ask is refused (it cannot be shown whole), never done in part.
+ */
+export const ConfigAskSides = defineHook('config.ask-side', {
+  mode: 'provide',
+  key: z.literal(CONFIG_ASK_SIDE_KEY),
+  value: z.custom<ConfigAskSide>(),
+  takers: ['git-accounts'],
+});
+
 /** A plugin turned on or off, or the daemon restarted on a new build (§9.6). A core event. */
 export const PluginsChanged = defineEvent('kernel.plugins-changed', z.strictObject({ generation: z.number().int() }));
 
