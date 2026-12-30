@@ -115,9 +115,11 @@ export function readUlFile(text: string, from: string): UlFileRead {
   const document = read.read.value;
   if (!isRecord(document) || (!isRecord(document.language) && !isRecord(document.parts)))
     return none('This project’s word list has no words in it.');
-  // The words of the whole project come first, then those of each part: one budget for the file.
+  // The words of the whole project and the words of all the parts each have a budget of their own, so a project with a full `language` still has its parts.
+  const words = isRecord(document.language)
+    ? entriesOf(document.language, from, { left: CONTEXT_WORD_LIMITS.perFile })
+    : [];
   const budget = { left: CONTEXT_WORD_LIMITS.perFile };
-  const words = isRecord(document.language) ? entriesOf(document.language, from, budget) : [];
   const parts: UlPart[] = [];
   if (isRecord(document.parts)) {
     const seen = new Set<string>();

@@ -222,12 +222,21 @@ parts:
     expect(read.parts.every(part => part.key !== '' && part.key.length <= 40)).toBe(true);
   });
 
-  test('one budget for the whole file: the words of the project come first, then those of each part, up to the bound', () => {
-    const language = Array.from({ length: 150 }, (_, at) => `  w${String(at)}:\n    desc: d\n`).join('');
-    const part = Array.from({ length: 100 }, (_, at) => `    v${String(at)}:\n      desc: d\n`).join('');
-    const read = readUlFile(`language:\n${language}parts:\n  Orders:\n${part}`, 'p');
-    expect(read.words).toHaveLength(150);
-    expect(read.parts[0]?.words).toHaveLength(CONTEXT_WORD_LIMITS.perFile - 150);
+  test('the words of the whole project and of all the parts together have a budget each: a full language leaves the parts theirs', () => {
+    const language = Array.from({ length: 250 }, (_, at) => `  w${String(at)}:\n    desc: d\n`).join('');
+    const orders = Array.from({ length: 150 }, (_, at) => `    v${String(at)}:\n      desc: d\n`).join('');
+    const stock = Array.from({ length: 150 }, (_, at) => `    u${String(at)}:\n      desc: d\n`).join('');
+    const read = readUlFile(`language:\n${language}parts:\n  Orders:\n${orders}  Stock:\n${stock}`, 'p');
+    expect(read.words).toHaveLength(CONTEXT_WORD_LIMITS.perFile);
+    expect(read.parts[0]?.words).toHaveLength(150);
+    expect(read.parts[1]?.words).toHaveLength(CONTEXT_WORD_LIMITS.perFile - 150);
+  });
+
+  test('200 words in language and one in Orders: the one is there', () => {
+    const language = Array.from({ length: 200 }, (_, at) => `  w${String(at)}:\n    desc: d\n`).join('');
+    const read = readUlFile(`language:\n${language}parts:\n  Orders:\n    basket:\n      desc: A basket.\n`, 'p');
+    expect(read.words).toHaveLength(200);
+    expect(read.parts[0]?.words.map(word => word.term)).toEqual(['basket']);
   });
 
   test('a file with `language` alone (as 47 wrote them) reads as it did, with no parts', () => {

@@ -8,8 +8,20 @@ const source = (id: string, names: SpaceNames['names']): Contribution<SpaceNames
 const said: string[] = [];
 const warn = (what: string, detail: Readonly<Record<string, unknown>>): void =>
   void said.push(`${what} ${String(detail.source)}`);
-const keys = (sources: readonly Contribution<SpaceNames>[], timeoutMs = 50) =>
-  partKeysFrom(() => sources, warn as never, timeoutMs);
+/** A clock held in the hand: a wait is given up when the test says the time is up. */
+const handClock = () => {
+  const waiting = new Set<() => void>();
+  return {
+    after: (_delay: unknown, run: () => void) => {
+      waiting.add(run);
+      return () => void waiting.delete(run);
+    },
+    up: () => void [...waiting].forEach(run => void run()),
+    waiting: () => waiting.size,
+  };
+};
+const keys = (sources: readonly Contribution<SpaceNames>[], clock = handClock()) =>
+  partKeysFrom(() => sources, warn as never, clock as never);
 
 describe('the names of the parts a text belongs to, from whoever contributes', () => {
   test('nobody contributing: no names, and nothing is asked', async () => {
@@ -44,7 +56,14 @@ describe('the names of the parts a text belongs to, from whoever contributes', (
     const wrong = source('wrong', (async () => 'Orders') as never);
     const mixed = source('mixed', (async () => ['Orders', 7]) as never);
     const fine = source('fine', async () => ['Stock']);
-    expect(await keys([late, throws, syncThrows, wrong, mixed, fine])(THING)).toEqual(['stock']);
+    const clock = handClock();
+    const answer = keys([late, throws, syncThrows, wrong, mixed, fine], clock)(THING);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    // Only the one that never answers is still waiting: the time is up for it, and no wait is left on the clock.
+    expect(clock.waiting()).toBe(1);
+    clock.up();
+    expect(await answer).toEqual(['stock']);
+    expect(clock.waiting()).toBe(0);
     expect(said.map(line => line.split(' ').at(-1)).sort()).toEqual(['late', 'mixed', 'sync', 'throws', 'wrong']);
   });
 });

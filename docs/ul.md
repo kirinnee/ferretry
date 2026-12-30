@@ -15,13 +15,13 @@ A word lives in a **namespace**, `{ kind, id }`: an item, a topic or a project. 
 the nearest that names a word (by its term or one of its other names, in any case) keeps it. UL says nothing more about what a namespace is: a
 later one (a bounded context, say) puts itself into the same list.
 
-| A text on a page | The namespaces it reads, nearest first                                              |
-| ---------------- | ----------------------------------------------------------------------------------- |
-| item             | the item, its topic, the project of its ferret                                      |
-| topic            | the topic, the project of its lead                                                  |
-| task             | its topic, its project (a task's own terms are Board's and stand first on the page) |
-| a ferret's chat  | the project of the ferret's folder                                                  |
-| project          | the project                                                                         |
+| A text on a page | The namespaces it reads, nearest first                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| item             | the item, its topic, the parts it belongs to, the project of its ferret                                      |
+| topic            | the topic, the parts it belongs to, the project of its lead                                                  |
+| task             | its topic, the parts it belongs to, its project (a task's own terms are Board's and stand first on the page) |
+| a ferret's chat  | the project of the ferret's folder                                                                           |
+| project          | the project                                                                                                  |
 
 A namespace that cannot be found (Projects or Board off, a ferret with no project) is left out. The text still reads.
 
@@ -50,10 +50,13 @@ nearest first. UL names nobody and imports nobody: with no contributor a read is
   The nearest that names a word keeps it, so a word in both `Orders` and `language` means "Orders" in an Orders text and the project's elsewhere.
 - **Spelling**: a name is compared as the contributing plugin does it: runs of blanks are one space, the ends are trimmed, upper and lower
   case are the same. Two keys that become one: the first counts. A name over 40 letters or with a control character in it is no name; a file
-  names at most 40 parts, and the words of the whole file together are bounded as before (200).
+  names at most 40 parts. The words of `language` are bounded (200) and the words of all the parts together are bounded (200) on their own, so a full `language` leaves the parts theirs.
 - **Rename**: renaming a part needs the same rename in `UL.yaml`; a mark kept under the old name keeps it until it is set again.
-- **Gap**: for a topic only the names of the topic's own mark are given, never those of its tasks, and for an item its own mark or its
-  tasks'; an item about a task of another project than its ferret's has no meaning of a part of that project, which is better than a wrong one.
+- **Gap, and it is a wrong meaning**: for a topic only the names of the topic's own mark are given, never those of its tasks, and for an item its
+  own mark or its tasks'. An item about a task of ANOTHER project than its ferret's gets that task's part name looked up in the item's own
+  project's `UL.yaml`, so a part of the same name there gives a wrong meaning; nothing yet tells the two projects apart.
+- **When a page sees a change**: a mark set while a page is open shows its words when the page is looked at again, not at once (nothing is
+  published when a mark changes).
 - **Not in it**: the words of a part in a ferret's chat (a ferret has no one part), and a page to write them.
 
 ## Where the words live

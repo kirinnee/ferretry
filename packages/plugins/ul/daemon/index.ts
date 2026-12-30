@@ -33,7 +33,7 @@ export default implementDaemon(manifest, {
         book,
         new WordPlaces(
           world,
-          partKeysFrom(() => hooks.contributions(UlSpaces), warn),
+          partKeysFrom(() => hooks.contributions(UlSpaces), warn, kernel.clock),
         ),
         space => {
           if (space.kind !== 'project') kernel.events.publish(UlWordsChanged, { kind: space.kind, id: space.id });
