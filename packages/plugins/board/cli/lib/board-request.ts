@@ -27,6 +27,7 @@ import {
   CardVisibilitySchema,
   BlockWordSchema,
   parseTaskRef,
+  SNOOZED_KIND,
   prUrlParts,
   type Progress,
   stripListMarker,
@@ -260,6 +261,15 @@ export const buildBlockAction = (why: readonly string[], options: BlockKindOptio
       ...(nudge === undefined ? {} : { nudgeAt: nudge }),
     },
     'cannot block (say why)',
+  );
+};
+
+/** `fy task snooze`: a wait until a time, whose lead is told when it has come. */
+export const buildSnoozeAction = (why: readonly string[], until: string | undefined): TaskActionRequest => {
+  const at = present(until) ?? refuse('say until when: --until 2026-12-24T17:00:00Z');
+  return action(
+    { action: 'block', kind: SNOOZED_KIND, reason: words(why) || `snoozed until ${at}`, nudgeAt: at },
+    'cannot snooze (--until is an instant: 2026-12-24T17:00:00Z)',
   );
 };
 

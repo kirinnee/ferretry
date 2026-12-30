@@ -49,6 +49,8 @@ export class RecordedDones {
     if (!mayFreeRecordedDone(settled)) return;
     try {
       const around = await this.ports.store.neighbourhood(settled.id);
+      // Whoever waits on it may go on now: their leads are told at once.
+      if (around.some(task => task.dependsOn.some(wait => wait.task.id === settled.id))) this.ports.waits?.();
       for (const owing of doneAwaiting(settled, around)) await this.finish(owing.id);
     } catch (error) {
       this.warn(
