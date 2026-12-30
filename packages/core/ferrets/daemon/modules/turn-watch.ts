@@ -60,6 +60,11 @@ export interface TurnWatchDeps {
   readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
+  /**
+   * What the pane asks was recorded and the ferret's registry state does not move with it (a new dialog on the same turn,
+   * a turn that moved inside `idle`, a cleared turn): no registry change tells an open page, so the caller does.
+   */
+  readonly promptRecorded?: (ferret: FerretId) => void;
   readonly tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
@@ -217,6 +222,9 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
     apply: async (id: SessionId, patch: ObserverPatch, at: string): Promise<boolean> => {
       const written = await applier.apply(id, patch, at);
       const to = patch.kind === 'turn' ? patch.change.to : undefined;
+      const held = deps.record(id as unknown as FerretId)?.state;
+      const moves = to !== undefined && held !== (to === 'working' ? 'working' : 'idle');
+      if (written && !moves) deps.promptRecorded?.(id as unknown as FerretId);
       if (written && to !== undefined)
         void deps.turnObserved(id as unknown as FerretId, to).catch((error: unknown) =>
           deps.log.warn("a ferret's turn was recorded but its state could not follow", {

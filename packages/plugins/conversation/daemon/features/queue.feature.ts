@@ -14,6 +14,7 @@ import { type Result, err, ok } from '@ferretry/std';
 import { CHANNEL_WRITE_BUDGET_MS } from '../../contract/wire-channel.ts';
 import {
   MessageBeforeSend,
+  MessageSent,
   QUEUE_STATE,
   QUESTION_STATE,
   SENDS_STATE,
@@ -58,7 +59,9 @@ export default {
       edit: async (id, messageId, text) => queued(await mailbox.editQueued(id, messageId, { text })),
       cancel: async (id, messageId) => queued(await mailbox.cancelQueued(id, messageId)),
     };
-    const ledger = new StateSendLedger(kernel.state, clock);
+    const ledger = new StateSendLedger(kernel.state, clock, (ferret, sendId) => {
+      kernel.events.publish(MessageSent, { ferret, sendId });
+    });
     const channel = new StateSendChannel(kernel.state);
 
     const turnsOf = async (ferret: ReturnType<typeof parseSessionId>) =>

@@ -27,6 +27,8 @@ export class StateSendLedger implements SendLedger {
   constructor(
     private readonly state: StatePort,
     private readonly clock: ClockPort,
+    /** Told after each stored line, so an open page reads the send again at once. It is a wake-up: the ledger is the truth. */
+    private readonly onStored?: (id: SessionId, sendId: string) => void,
   ) {}
 
   async accept(id: SessionId, record: SendRecord): Promise<{ record: SendRecord; created: boolean }> {
@@ -142,6 +144,7 @@ export class StateSendLedger implements SendLedger {
     const stored = boundedLine(line, ['message', 'matchText']);
     if (stored.message !== line.message) delete stored.messageComplete;
     await this.state.append<unknown>(SENDS_STATE, stored, id);
+    this.onStored?.(id, record.sendId);
   }
 }
 

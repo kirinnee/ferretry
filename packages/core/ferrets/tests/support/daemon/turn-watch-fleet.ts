@@ -95,6 +95,7 @@ export interface FleetOptions {
   /** The transcript tail ends on a reply with no turn boundary (the fake Claude's), so a prompt is an unconfirmed look. */
   readonly openTurn?: boolean;
   readonly turnObserved?: (ferret: FerretId, turn: 'working' | 'your-turn' | 'needs-input') => Promise<void>;
+  readonly promptRecorded?: (ferret: FerretId) => void;
 }
 
 export async function fleetOf(
@@ -137,6 +138,7 @@ export async function fleetOf(
     record: ferret => records.get(ferret),
     runner: () => runner,
     turnObserved: options.turnObserved ?? (async () => undefined),
+    ...(options.promptRecorded === undefined ? {} : { promptRecorded: options.promptRecorded }),
     clock: { now: () => new Date(nowMs).toISOString() },
     every: () => () => undefined,
     yieldToLoop: async () => {

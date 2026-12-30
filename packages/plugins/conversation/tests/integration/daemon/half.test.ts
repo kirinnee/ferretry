@@ -62,6 +62,25 @@ describe('conversation state adapters, on the kernel state port', () => {
     expect(lines).toHaveLength(2);
   });
 
+  test('every stored line of a send is told once, after it can be read', async () => {
+    const state = new MemoryStateFolder().port(CONVERSATION_STATE);
+    const told: string[] = [];
+    let stored = 0;
+    const append = state.append.bind(state);
+    state.append = async (...line: Parameters<typeof append>) => {
+      const answer = await append(...line);
+      stored += 1;
+      return answer;
+    };
+    const ledger = new StateSendLedger(state, clock, (ferret, sendId) => told.push(`${ferret} ${sendId} ${stored}`));
+    const record = { sendId: 's1', path: 'direct', fate: 'accepted', message: 'hello' } as unknown as SendRecord;
+    await ledger.accept(f1, record);
+    // A second accept of the same send stores nothing, so nothing is told.
+    await ledger.accept(f1, record);
+    await ledger.settle(f1, 's1', { fate: 'delivered' } as never);
+    expect(told).toEqual(['f1 s1 1', 'f1 s1 2']);
+  });
+
   test('a withdrawn send can be accepted again, and an unusable line is skipped', async () => {
     const state = new MemoryStateFolder().port(CONVERSATION_STATE);
     const ledger = new StateSendLedger(state, clock);

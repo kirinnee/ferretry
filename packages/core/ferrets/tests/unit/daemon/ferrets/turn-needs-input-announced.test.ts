@@ -75,4 +75,25 @@ describe('a parked question after a finished turn (the real turn watch over the 
       ['state', 'idle', 'idle'],
     ]);
   });
+
+  test('tells the pages of a prompt the registry state does not move with, and stays silent when it moves', async () => {
+    const pages: string[] = [];
+    const settle = async () => await new Promise<void>(resolve => setTimeout(resolve, 0));
+    const look = (fleet: Awaited<ReturnType<typeof fleetOf>>) => (handle: RunnerHandle) =>
+      fleet.runner.screens.set(handle, { frame: 'ask', working: false, atPrompt: false, permission: true });
+    const promptRecorded = (ferret: string) => void pages.push(ferret);
+
+    // Idle before and after: no registry change says that a question stands now.
+    const idle = await fleetOf('your-turn', 1, {}, { registry: 'idle', promptRecorded });
+    for (let n = 0; n < 4; n += 1) await idle.tick(look(idle), n);
+    await settle();
+    expect(pages).toEqual(['budget-00']);
+
+    // Working before: the registry moves to idle and announces that itself.
+    pages.length = 0;
+    const working = await fleetOf('working', 1, {}, { registry: 'working', promptRecorded });
+    for (let n = 0; n < 4; n += 1) await working.tick(look(working), n);
+    await settle();
+    expect(pages).toEqual([]);
+  });
 });
