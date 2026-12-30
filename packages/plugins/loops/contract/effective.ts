@@ -15,7 +15,7 @@ export interface Limit {
 }
 
 /**
- * What the runner enforces for one loop. Every field always has a value (a loop with no budget still has minutes).
+ * What the runner enforces for one loop. Every field but the money has a value (a loop with no budget still has minutes); money that is absent has no limit.
  * Each field is compared against ONE count, named on it: THIS LOOP's, THIS PROJECT's, or THE WHOLE MACHINE's (every
  * project together). The runner admits a run only when every count is under its field; a screen shows the field as is
  * (the per-loop day values are already the smallest of loop, project and machine).
@@ -24,9 +24,9 @@ export interface EffectiveLimits {
   /** `deadline_at = now + runMinutes`. */
   readonly runMinutes: Limit;
   /** Compared against this run's spend. */
-  readonly runUsd: Limit;
+  readonly runUsd: Limit | undefined;
   /** Compared against this loop's spend in the day (already capped by the project's and the machine's). */
-  readonly loopUsdPerDay: Limit;
+  readonly loopUsdPerDay: Limit | undefined;
   /** Compared against this loop's runs started in the day (already capped likewise). */
   readonly loopRunsPerDay: Limit;
   /** Compared against this loop's rounds for one trigger key. */
@@ -38,13 +38,13 @@ export interface EffectiveLimits {
   /** Compared against this PROJECT's runs alive at once (every loop of it). */
   readonly projectConcurrentRuns: Limit;
   /** Compared against this PROJECT's spend in the day. */
-  readonly projectUsdPerDay: Limit;
+  readonly projectUsdPerDay: Limit | undefined;
   /** Compared against this PROJECT's runs started in the day. */
   readonly projectRunsPerDay: Limit;
   /** Compared against the WHOLE MACHINE's runs alive at once, all projects summed. Always `setBy: 'machine'`. */
   readonly machineConcurrentRuns: Limit;
   /** Compared against the WHOLE MACHINE's spend in the day, all projects summed. Always `setBy: 'machine'`. */
-  readonly machineUsdPerDay: Limit;
+  readonly machineUsdPerDay: Limit | undefined;
   /** Compared against the WHOLE MACHINE's runs started in the day, all projects summed. Always `setBy: 'machine'`. */
   readonly machineRunsPerDay: Limit;
   /** Compared against the WHOLE MACHINE's ferret starts in the last minute (a count of every loop). */
@@ -57,15 +57,16 @@ export interface EffectiveLimits {
 
 type Candidate = readonly [LimitLevel, number | undefined];
 
-/**
- * The smallest present candidate. `first` is always present (so the result is total) and the candidates are listed
- * OUTERMOST first, so a tie names the outermost level.
- */
-const tightest = (first: readonly [LimitLevel, number], ...rest: readonly Candidate[]): Limit => {
-  let best: Limit = { value: first[1], setBy: first[0] };
-  for (const [setBy, value] of rest) if (value !== undefined && value < best.value) best = { value, setBy };
+/** The smallest present candidate, or none. They are listed OUTERMOST first, so a tie names the outermost level. */
+const smallest = (...candidates: readonly Candidate[]): Limit | undefined => {
+  let best: Limit | undefined;
+  for (const [setBy, value] of candidates)
+    if (value !== undefined && (best === undefined || value < best.value)) best = { value, setBy };
   return best;
 };
+/** The same where the first is always present, so there is always one. */
+const tightest = (first: readonly [LimitLevel, number], ...rest: readonly Candidate[]): Limit =>
+  smallest(first, ...rest) as Limit;
 
 export const effectiveLimits = (
   loop: Pick<LoopFile, 'budget' | 'stop'>,
@@ -73,8 +74,8 @@ export const effectiveLimits = (
   machine: MachineLoopCeiling,
 ): EffectiveLimits => ({
   runMinutes: tightest(['project', project.run.minutes ?? DEFAULT_RUN_MINUTES], ['loop', loop.budget.minutes]),
-  runUsd: tightest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
-  loopUsdPerDay: tightest(
+  runUsd: smallest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
+  loopUsdPerDay: smallest(
     ['machine', machine.usdPerDay],
     ['project', project.usdPerDay],
     ['project', project.perLoop.usdPerDay],
@@ -90,10 +91,10 @@ export const effectiveLimits = (
   loopConcurrent: tightest(['project', project.perLoop.concurrent], ['loop', loop.budget.concurrent]),
   haltAfter: tightest(['project', project.haltAfter], ['loop', loop.stop.haltAfter]),
   projectConcurrentRuns: tightest(['machine', machine.concurrentRuns], ['project', project.concurrentRuns]),
-  projectUsdPerDay: tightest(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
+  projectUsdPerDay: smallest(['machine', machine.usdPerDay], ['project', project.usdPerDay]),
   projectRunsPerDay: tightest(['machine', machine.runsPerDay], ['project', project.runsPerDay]),
   machineConcurrentRuns: { value: machine.concurrentRuns, setBy: 'machine' },
-  machineUsdPerDay: { value: machine.usdPerDay, setBy: 'machine' },
+  machineUsdPerDay: smallest(['machine', machine.usdPerDay]),
   machineRunsPerDay: { value: machine.runsPerDay, setBy: 'machine' },
   // (project-wide values are optional: absent, only the machine ceiling holds)
   startsPerMinute: tightest(['machine', machine.startsPerMinute]),

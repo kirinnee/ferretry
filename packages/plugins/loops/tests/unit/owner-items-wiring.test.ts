@@ -19,7 +19,6 @@ const build = (conversation: () => unknown) => {
     watches: {
       waiting: async () => [],
       facts: async () => undefined,
-      startedAlone: async () => [],
       startAlone: async () => false,
       turnedAway: async () => undefined,
     },
