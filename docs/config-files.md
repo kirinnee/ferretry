@@ -1056,8 +1056,9 @@ autoMigrate:
   is the cut: the ferret is never asked to stop, so nobody hears that it finished, and on the other login it is told to go on where it
   was. Nothing is moved while a message is only in its pane, a program of its own runs, or anything of the owner's is open on it, and only between
   two logins allowed for automatic moves (a working ferret is never asked about). No break before the limit: the limit's own rule has it.
-  **GAP (declared):** a tool call that begins in the moment between that last look and the end of the pane is cut; the ferret reads in its
-  conversation that the call has no answer.
+  **GAP (declared):** a tool call that begins in the moment between that last look and the end of the pane is cut. It is never passed over: the
+  conversation is read once more when the pane is gone, and the ferret is told which call that was and to look whether it was done before
+  it makes it again.
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
   or was rejected. `budget_exceeded` is **not active yet**: the budget check ([budgets.md](budgets.md)) stops a ferret at its hard
   limit and never offers it to the Warden to move, so no surface offers this one and the defaults leave it out. A file that still
@@ -1095,9 +1096,13 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
   approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
-  it is not held, since it can only make more logins unknown. The Usage plugin's own read cadence is not part of this
-  rule (declared GAP: today a login's number is read about every 5 minutes, so a login that nobody has just read shows
-  as unknown until the Usage plugin reads busy logins at least every 30 s). Two more declared GAPs: the Warden's own
+  it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
+  works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
+  writes it into its log, read every 30 s. The end of a turn starts a look of the Warden, so a resting ferret is moved seconds after the turn that
+  brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once a minute.
+  Declared GAPs: a login nobody works on is read by no timer and shows as unknown until a move or a person asks; a Codex login that holds an API key
+  has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; a number Codex wrote before Ferretry
+  first looked at a ferret's turns is left out, and that ferret's next turn brings one. Two more declared GAPs: the Warden's own
   account failover (`failover.ts`, `confirmedUsableAccount`) restores a demoted account from a feed row with no age
   (it needs a timestamp on the row), and `fy recommend` (`packs/daemon/lib/quota.ts`, `recommend.ts`) still ranks an
   unmeasured login as 100 % left, so the two copies of the quota reading have drifted.

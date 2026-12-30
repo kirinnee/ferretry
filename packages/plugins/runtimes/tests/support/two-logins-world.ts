@@ -194,6 +194,16 @@ export class TwoLoginsWorld {
     }
   }
 
+  /** A move keeps the model, so the other login must list it: the stand-in Codex's own made-up one is on no list, so a listed one is named. */
+  async #listedModel(login: LoginName): Promise<{ readonly model?: string }> {
+    if (this.tool !== 'codex') return {};
+    const rows = (await this.ok('GET', '/v1/runtimes')).runtimes as { name: string; models?: { choices: any[] } }[];
+    const choices = rows.find(row => row.name === runtimeOf(login))?.models?.choices ?? [];
+    const model = choices.find(choice => choice.available === true)?.id as string | undefined;
+    if (model === undefined) throw new Error(`${login} lists no model: ${JSON.stringify(rows)}`);
+    return { model };
+  }
+
   /** A ferret started by a person on that login, with these words. */
   async ferret(login: LoginName, prompt: string, more: Readonly<Record<string, unknown>> = {}): Promise<string> {
     const started = await this.ok('POST', '/v1/ferrets', {
@@ -201,6 +211,7 @@ export class TwoLoginsWorld {
       harness: this.tool,
       mode: 'auto',
       runtime: runtimeOf(login),
+      ...(await this.#listedModel(login)),
       prompt,
       ...more,
     });

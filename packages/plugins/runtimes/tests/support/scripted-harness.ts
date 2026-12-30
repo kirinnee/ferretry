@@ -66,6 +66,23 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
   };
 }
 
+/** A command Codex answered "still running" for is waited for again, as its models do: the step is not over, and the test's script is not asked. */
+function waitAgain(items: readonly Item[], calls: number): Record<string, unknown> | undefined {
+  const last = items.at(-1);
+  if (last?.type !== 'function_call_output') return undefined;
+  const session = /Process running with session ID (\d+)/u.exec(JSON.stringify(last))?.[1];
+  if (session === undefined) return undefined;
+  const words = { session_id: Number(session), chars: '', yield_time_ms: 30_000 };
+  const n = String(calls);
+  return {
+    type: 'function_call',
+    id: `fc-${n}`,
+    call_id: `call-${n}`,
+    name: 'write_stdin',
+    arguments: JSON.stringify(words),
+  };
+}
+
 /** The numbers of the login as the maker's answers carry them: Codex writes them into its rollout. */
 function limitHeaders(limits: Limits | undefined): Record<string, string> {
   const windows = [
@@ -100,9 +117,10 @@ const serveCodex = (model: ScriptedModel) => {
       const messages = items.filter(isUser).map(item => JSON.stringify(item));
       // Nothing of the sign-in is sent here; whose request it is stands in its first message, which names the ferret's own folder.
       const ferret = /([^\s"\\/]+)\/turns\/turn-001\.md/u.exec(messages.join('\n'))?.[1] ?? '';
-      const reply = await model.answer(messages, called, '', ferret);
       calls += 1;
-      const item = itemOf(reply, calls);
+      const again = waitAgain(items, calls);
+      const reply = again === undefined ? await model.answer(messages, called, '', ferret) : undefined;
+      const item = again ?? itemOf(reply as Reply, calls);
       const response = { id: `r-${String(calls)}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
       const events = [
@@ -111,7 +129,7 @@ const serveCodex = (model: ScriptedModel) => {
         { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage } },
       ];
       return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply.limits) },
+        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply?.limits) },
       });
     },
   });
