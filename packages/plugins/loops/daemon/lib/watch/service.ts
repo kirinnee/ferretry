@@ -38,6 +38,7 @@ import {
   namesGh,
 } from './approval.ts';
 import type { WatchSpec } from '../../../contract/index.ts';
+import { type LeadMode, RESTART_HINT, standsAlone } from './look.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
 import { DAY_MS } from './step.ts';
@@ -65,7 +66,7 @@ export interface WatchServiceDeps {
    * Whether this ferret's own mode runs any command unasked, read NOW: `free` only when its runtime's agent permissions are `skip` (no
    * question, no sandbox). Auto, every other mode and a mode that cannot be read are `ask`: the watch then asks the owner once.
    */
-  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<LeadMode>;
   /**
    * Whether this task is the ferret's own (the Board's rule for who may move it: the task's owner or its assignee). A ferret starts a watch alone only on
    * a task that is its own: another ferret's task, or the owner's, asks. A Board that cannot be read is no.
@@ -127,7 +128,7 @@ export class WatchService {
       folder !== undefined &&
       caller.kind === 'ferret' &&
       caller.ferret === lead.id &&
-      (await this.alone(lead.id, task, spec));
+      (await this.alone(lead.id, task, spec, folder));
     const approved = approving || aloneAllowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
@@ -155,11 +156,11 @@ export class WatchService {
   }
 
   /**
-   * THE RULES OF A START WITHOUT A YES (point 176), the part that does not depend on who asks: the lead's own mode runs any command unasked, the watch has an end within
+   * THE RULES OF A START WITHOUT A YES (point 176), the part that does not depend on who asks: the lead's own mode runs any command unasked or the check is only a look (`look.ts`), the watch has an end within
    * {@link SELF_START_DAYS} days, and the lead holds fewer than {@link SELF_START_LIMIT} watches it started alone. The caller checks that the starter IS
-   * the lead. A sixth watch, a longer or open end, Auto, a mode that cannot be read: the owner is asked once, as for any watch.
+   * the lead. A sixth watch, a longer end, a command in Auto or in a mode that cannot be read: the owner is asked once, as for any watch.
    */
-  private async alone(lead: FerretId, task: string, spec: WatchSpec): Promise<boolean> {
+  private async alone(lead: FerretId, task: string, spec: WatchSpec, folder: string): Promise<boolean> {
     if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false))) return false;
     if (!mayStartAlone(spec)) return false;
     if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
@@ -167,7 +168,8 @@ export class WatchService {
     // A github probe is a read the PERSON's setting allows and that needs no sandbox: the lead's own mode is not the question there, but the repository must be the project's own.
     if (spec.probe.kind === 'github' && !(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
       return false;
-    return (await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) === 'free';
+    const stands = standsAlone(await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const), spec, folder);
+    return stands === 'free' || stands === 'look';
   }
 
   /**
@@ -187,7 +189,7 @@ export class WatchService {
       return false;
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
-    if (!(await this.alone(row.lead as FerretId, task, row.spec))) return false;
+    if (!(await this.alone(row.lead as FerretId, task, row.spec, folder))) return false;
     const digest = bindingDigest({
       spec: row.spec,
       lead: row.lead,
@@ -352,6 +354,15 @@ export class WatchService {
     return row === undefined ? undefined : this.factsOf(row);
   }
 
+  /** The way out of a wait, told to the ferret: a command that names `gh`, or one that waits only because the launch of its ferret is not known. */
+  private async noteOf(row: WatchRecord): Promise<{ readonly note?: string }> {
+    if (row.state !== 'active' || row.approvedDigest !== null) return {};
+    if (namesGh(row.spec)) return { note: GH_HINT };
+    if (row.spec.probe.kind !== 'command' || row.creator !== row.lead || row.approvedBy !== null) return {};
+    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
+    return mode === 'restart' ? { note: RESTART_HINT } : {};
+  }
+
   /** The digest of what this watch is NOW: its command, lead, the lead's folder and its start. */
   private digestOf(row: WatchRecord): string {
     return bindingDigest(this.bindingOf(row));
@@ -387,7 +398,7 @@ export class WatchService {
         canProve: report.canProve && row.approvedBy !== 'self',
       }))(windowState(row.spec, this.deps.clock.now(), row.stats)),
       ...(row.approvedBy === 'self' ? { startedAlone: true } : {}),
-      ...(row.state === 'active' && row.approvedDigest === null && namesGh(row.spec) ? { note: GH_HINT } : {}),
+      ...(await this.noteOf(row)),
       messagesToday: (await this.deps.store.messages(task, this.deps.clock.nowMs() - DAY_MS)).told,
       recent: [...(await this.deps.store.recent(task, RECENT))],
     };

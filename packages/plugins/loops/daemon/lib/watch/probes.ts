@@ -10,18 +10,22 @@
  * "probe failed"), never an exception: a watch must not fall silent because a probe could not run.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import type { ChildHandle, Clock, PublicWebPort, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import { milliseconds, type Result } from '@ferretry/std';
 import { MAX_OBSERVATION_TEXT, type Observation, type Probe } from '../../../contract/index.ts';
 import type { ApprovedWatch } from './approval.ts';
 import { type Clipped, clipHead, clipTail } from './clip.ts';
+import { isSecretLook } from './look.ts';
 
 /** The largest body an http probe accepts (curl's `--max-filesize`; a bigger one is a failed probe). */
 const MAX_PROBE_BYTES = 1024 * 1024;
 /** What a stream keeps of a child's output: the LAST bytes of a command (a log's news is at its end), the first of a body. */
 const KEEP_TAIL_BYTES = 64 * 1024;
 const KEEP_HEAD_BYTES = 64 * 1024;
+/** The guarded read of a page: its headers, and the longest it may take (the kernel's own limit). */
+const MAX_PAGE_HEADER_BYTES = 64 * 1024;
+const LONGEST_PAGE_MS = 30_000;
 /** An http reading's last line is the status: this much of the end is enough to find it. */
 const STATUS_TAIL_BYTES = 256;
 /** How long after the child is gone its pipes may stay open (a grandchild holding one) before they are given up. */
@@ -57,9 +61,12 @@ export interface ProbeDeps {
   readonly work: (ferret: FerretId) => RootHandle;
   /**
    * Asked DIRECTLY before a launch or a read, with the folder the run is about to use: is this still the watch, the start, the lead
-   * and the folder the owner approved? Anything else, or a question that cannot be answered, is `false` and nothing runs.
+   * and the folder the owner approved? Anything else, or a question that cannot be answered, is `false` and nothing runs. `look`: only the bounded look of
+   * `look.ts` may go out: a file that is no secret by its REAL name, a page through the kernel's guarded public reads. Never a child.
    */
-  readonly confirm: (approved: ApprovedWatch, folder: string) => Promise<boolean>;
+  readonly confirm: (approved: ApprovedWatch, folder: string) => Promise<'free' | 'look' | false>;
+  /** Public pages only: every hop's name is resolved once, all its addresses must be public, and it connects to what was checked. */
+  readonly web: PublicWebPort;
   readonly github: GithubReader | undefined;
 }
 
@@ -68,6 +75,8 @@ export interface ProbeRun {
   /** When the probe began, for the "finished within its timeout" rule. */
   readonly startedAtMs: number;
 }
+
+type Finish = (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun;
 
 const NUMBER = /^[+-]?\d+(?:\.\d+)?$/u;
 
@@ -189,7 +198,7 @@ export class ProbeRunner {
         case 'command':
           return await this.child(approved, ['sh', '-c', probe.target], probe, signal, finish, 'tail');
         case 'http':
-          return await this.child(approved, httpArgv(probe), probe, signal, finish, 'http');
+          return await this.page(approved, probe, signal, finish);
         case 'file':
           return await this.file(approved, probe, signal, finish);
         case 'github':
@@ -199,6 +208,23 @@ export class ProbeRunner {
       // Whatever went wrong inside the runner (a root that refuses, a spawn that throws) is a failed probe, never a crash.
       return finish('error');
     }
+  }
+
+  /** A page: `curl` as the lead, or, for a watch that stands only as a look, the kernel's guarded read. */
+  private async page(approved: ApprovedWatch, probe: Probe, signal: AbortSignal, finish: Finish): Promise<ProbeRun> {
+    const folder = this.deps.work(approved.lead).resolve('');
+    if (!folder.ok || signal.aborted) return finish('error');
+    // `child` asks again right before it starts, and starts on `free` alone.
+    const stands = await this.deps.confirm(approved, folder.value);
+    if (stands === 'free') return await this.child(approved, httpArgv(probe), probe, signal, finish, 'http');
+    if (stands === false || signal.aborted) return finish('error');
+    const got = await this.deps.web.get(probe.target, {
+      maxBytes: MAX_PROBE_BYTES,
+      maxHeaderBytes: MAX_PAGE_HEADER_BYTES,
+      timeoutMs: Math.min(LONGEST_PAGE_MS, probe.timeoutSec * 1000),
+    });
+    if (signal.aborted) return finish('error');
+    return finish('ok', decide(clipHead(new TextDecoder().decode(got.body)), { value: got.status }));
   }
 
   private async child(
@@ -216,7 +242,8 @@ export class ProbeRunner {
     if (!placed.ok || placed.value.length === 0) return finish('error');
     // The last question before the launch (the preparation above awaited): the same watch, start, lead and folder, and no stop since.
     // Nothing awaits between this answer and `start`, so what was confirmed is what runs.
-    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    // A command or `curl` starts on `free` alone: a look is no child.
+    if (signal.aborted || (await this.deps.confirm(approved, folder.value)) !== 'free') return finish('error');
     if (signal.aborted) return finish('error');
     const [program, ...args] = placed.value as readonly [string, ...string[]];
     const handle = this.deps.spawn.start(program, args, {
@@ -329,15 +356,21 @@ export class ProbeRunner {
     const folder = root.resolve('');
     const path = root.resolve(probe.target);
     if (!folder.ok || !path.ok) return finish('error');
-    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    if (signal.aborted || (await this.deps.confirm(approved, folder.value)) === false) return finish('error');
+    // The name the disk gives it: a link inside the folder may lead to a file whose own name says it holds a secret.
+    const base = await root.realPath(folder.value);
+    const real = await root.realPath(path.value);
+    const secret = !real.startsWith(`${base}/`) || isSecretLook(base, real.slice(base.length + 1));
     const stat = await root.stat(path.value);
     if (stat === undefined || stat.kind !== 'file' || stat.size > MAX_PROBE_FILE_BYTES) return finish('error');
     // The last question again, directly before the read (the stat above awaited): a watch stopped or changed since is read by nobody.
     // Nothing awaits between this answer and the start of the read.
-    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    const stands = signal.aborted ? false : await this.deps.confirm(approved, folder.value);
+    if (stands === false || (stands === 'look' && secret)) return finish('error');
     // Cancelled while the approval was being confirmed: nothing is read.
     if (signal.aborted) return finish('error');
-    const text = await root.readText(path.value, MAX_PROBE_FILE_BYTES);
+    // A look reads the very name that was judged: a link moved since leads nowhere.
+    const text = await root.readText(stands === 'look' ? real : path.value, MAX_PROBE_FILE_BYTES);
     return finish('ok', decide(clipTail(text), {}));
   }
 
