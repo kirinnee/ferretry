@@ -49,7 +49,7 @@
   font-size: 15px;
   line-height: 1.4;
 }
-/* The words of the card stand in the card's own flow, so the name beside them and the "More" after them are one line with them. The OUTER box of the words stays a box (inline: it holds the height while the words load and takes the focus back); only the inner one is none. */
+/* The words of the card stand in the card's own flow, so the name beside them and the "More" after them are one line with them. The OUTER box of the words stays a box (inline, so it can take the focus back when a word one stood on is rewritten away); only the inner one is none. An inline box holds no height while the words load. */
 .fy-item-cards .fy-item-card > div {
   display: inline;
 }
