@@ -77,6 +77,16 @@ function machine(rows: readonly Row[]) {
   const daemon = () => new SessionStop(options, async () => undefined);
   return { options, live, signals, said, kept, window, host, gone, daemon, stop: daemon() };
 }
+/** The port the runner of a windowless agent holds, over the terminals' own runner. */
+const placementOf = (w: ReturnType<typeof machine>) =>
+  new LimitsPlacement(
+    {
+      command: async (_ferret, command) => command,
+      voice: async () => ({ kind: 'open', because: 'not asked here' }),
+      voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
+    },
+    new TmuxRunner(w.options),
+  );
 const ended = (w: ReturnType<typeof machine>) =>
   w.signals.map(one => Number(one.split(':')[1])).toSorted((a, b) => a - b);
 
@@ -110,13 +120,14 @@ describe('the stop of a ferret without a window', () => {
       row(12, 11, '/user/shell'),
       row(13, 11, '/user/shell'),
     ]);
-    await w.stop.agentBegan('own', 10, ['agent']);
-    await w.stop.noteStarted('own');
+    const port = placementOf(w);
+    await port.began('own' as never, { pid: 10, command: ['agent'] });
+    await port.noteStarted('own' as never);
     expect(w.signals).toEqual([]);
     // The turn is over: its shell is gone, and what that left hangs below nobody.
     w.gone(11);
     w.live.set(13, { ...row(13, 1, '/user/shell'), start: 999 });
-    await w.stop.endWithAgent('own', async () => w.gone(10));
+    await port.end('own' as never, async () => w.gone(10));
     expect(ended(w)).toEqual([12]);
     expect([...w.live.keys()]).toEqual([13]);
   });
@@ -263,14 +274,7 @@ describe('the stop of a ferret without a window', () => {
 
   it('should be reached by the port that places an agent, through the runner of the windows', async () => {
     const w = machine([row(10), row(12), row(20, 1, at(OTHER))]);
-    const port = new LimitsPlacement(
-      {
-        command: async (_ferret, command) => command,
-        voice: async () => ({ kind: 'open', because: 'not asked here' }),
-        voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
-      },
-      new TmuxRunner(w.options),
-    );
+    const port = placementOf(w);
     await port.began('own' as never, { pid: 10, command: launch(OWN) });
     await port.end('own' as never, async () => w.gone(10));
     expect(ended(w)).toEqual([12]);
