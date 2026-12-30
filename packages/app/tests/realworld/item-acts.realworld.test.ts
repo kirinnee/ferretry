@@ -6,7 +6,7 @@
  * - the button is off until the whole spec stood on the screen with what to look at before it; words typed to the item press nothing;
  * - each yes is for its own task and version, on the board's own word; the last one gives the item back to its ferret;
  * - an item with one spec has the button at its bottom: first the way to the spec, then the yes;
- * - the item goes: the question that still waits stands alone.
+ * - the item goes: the question that still waits is in no list, can be answered on its task's page, and stands on the next item that shows it.
  *
  * Every word is made up. With FY_ITEM_ACTS_SHOTS_DIR set it saves pictures.
  */
@@ -179,17 +179,20 @@ const itemOf = (title: string, tasks: readonly string[], now: string) => ({
   after: 'Then I build it.',
   tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
 });
-const show = async (title: string, tasks: readonly string[]): Promise<string> =>
+const show = async (title: string, tasks: readonly string[], over: object = {}): Promise<string> =>
   (
     (await call(
       'POST',
       '/v1/agendas',
       {
-        item: itemOf(
-          title,
-          tasks,
-          'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
-        ),
+        item: {
+          ...itemOf(
+            title,
+            tasks,
+            'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
+          ),
+          ...over,
+        },
       },
       TALK_FERRET,
     )) as { id: string }
@@ -274,7 +277,8 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
 
 test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
-  const item = await show('The cache is full', [id]);
+  // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
+  const item = await show('The cache is full', [id], { tabs: 'not-needed', links: { tasks: [id] } });
   await writeSpec(id, 'Empty the cache');
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
@@ -355,12 +359,18 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   });
 });
 
-test('the item goes, the question stays', async () => {
+test('the item goes, the question stays: in no list, open for its task, and on the next item', async () => {
   const id = await waiting('Count the visits');
   const item = await show('How many people come', [id]);
   await writeSpec(id, 'Count the visits');
   await until('one act', async () => (await actsOn(item)).length === 1);
   expect((await waits()).filter(title => title.includes('Count the visits'))).toEqual([]);
   await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
-  await until('it stands alone', async () => (await waits()).includes('Approve the spec: Count the visits'));
+  await until('it is let go', async () => (await actsOn(item)).length === 0);
+  const about = async () => (await waits()).filter(title => title.includes('Count the visits'));
+  expect(await about()).toEqual([]);
+  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-owner', canApprove: true });
+  const next = await show('How many people came', [id]);
+  await until('the next item has it', async () => (await actsOn(next)).some(act => act.state !== 'ended'));
+  expect(await about()).toEqual([]);
 });
