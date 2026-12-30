@@ -12,3 +12,7 @@
   max-height: none;
   mask-image: none;
 }
+/* The meaning of a word that is open takes the fade away; the fold stays (it would jump under the mouse that rests on the word). */
+.fy-now-text[data-folded]:has(.dh-pop) {
+  mask-image: none;
+}
