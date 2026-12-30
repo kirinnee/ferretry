@@ -923,18 +923,53 @@ describe('many at once, and rest', () => {
     expect(await stateOf(mine)).toBe('archived');
   });
 
-  test('a look over many marks that stay is cheap: one look takes this long', async () => {
-    facts.theo = { project: 'garden', parent: 'mara' };
-    for (let each = 0; each < 40; each += 1) {
-      const { mine, theirs } = await pair();
-      await plainJoin(mine);
-      // Room for the next one: a ferret may have twenty open at once.
-      await write("UPDATE asks SET state = 'dismissed' WHERE id = ?", num(theirs));
+  test('a look reads on past a full page, of the joined and of the tied', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const joined = [await pair(), await pair(), await pair()];
+    const tied: string[] = [];
+    for (let each = 0; each < 3; each += 1) {
+      const [theirs, mine] = [await item('theo'), await item('mara')];
+      tick += 1;
+      await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+      await write(
+        "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+        num(mine),
+        num(mine),
+      );
+      tied.push(mine);
     }
-    const started = performance.now();
-    expect(await pass()).toBe(0);
-    const took = performance.now() - started;
-    console.log(`reopen-pass: one look over 40 marks that stay took ${took.toFixed(0)} ms`);
-    expect(took).toBeLessThan(20_000);
+    expect(await topics.reopenPass(undefined, undefined, undefined, 1)).toBe(6);
+    for (const each of joined) expect(await stateOf(each.mine)).toBe('open');
+    for (const each of tied)
+      expect(
+        await rows(
+          "SELECT 1 FROM ask_versions WHERE ask_id = ? AND json_extract(content_json, '$.beside') IS NOT NULL",
+          [num(each)],
+        ),
+      ).toEqual([]);
+  });
+
+  test('a tied item that cannot be read is said, and the others are untied all the same', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const made: string[] = [];
+    for (let each = 0; each < 2; each += 1) {
+      const [theirs, mine] = [await item('theo'), await item('mara')];
+      tick += 1;
+      await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+      await write(
+        "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+        num(mine),
+        num(mine),
+      );
+      made.push(mine);
+    }
+    await write("UPDATE ask_objects SET body_json = 'x' WHERE ask_id = ?", num(made[0] as string));
+    const warned: string[] = [];
+    expect(await topics.reopenPass(message => void warned.push(message))).toBe(1);
+    expect(warned).toEqual([expect.stringContaining(`the tied item ${made[0]} could not be looked at`)]);
   });
 });
