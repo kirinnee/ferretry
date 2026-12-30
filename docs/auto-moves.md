@@ -81,6 +81,10 @@ told, and the next look tries again. The wait for its jobs goes on over a short 
 nobody knows), or after more than three minutes of work, it begins anew. After ten minutes of it the refusal is told like any other, so a ferret that hangs in a turn
 is not kept silent. A move you approved is always told.
 
+A ferret is moved **at rest** before its limit without a word, for its turn is over. The cut can fall into that very moment: a turn that begins on the full login
+and is cut between two looks leaves the ferret "at rest" until the next one. So its transcript is read once more when its old pane is gone; does it end on the line
+about the limit, or on a message nobody answered, the ferret is told that its turn was cut and goes on with it. A turn its owner stopped is never gone on with.
+
 **The owner's off wins, right up to the move.** Both logins are read again immediately before the move, after the facts and
 jobs reads and after any jobs were stopped: a login taken out meanwhile turns the move into a proposal.
 

@@ -203,6 +203,13 @@ export function becauseOf(subject: AutoMoveSubject): string {
   return `${subject.agent} is at ${String(near.usedPercent)}% of ${WINDOW_WORDS[near.window] ?? 'its limit'}`;
 }
 
+/**
+ * What a ferret moved at rest is told when its last turn was cut after all. A turn that begins and is cut between two looks at a ferret
+ * leaves it "at rest, on no limit" until the next look, and a move in that moment is a move before the limit, which says nothing.
+ */
+export const cutAtRestNote = (from: string, to: string, because: string): string =>
+  `One thing was cut after all. Ferretry's Warden moved you from ${from} to ${to} because ${because}, and your last turn there ended without your answer. Read the end of your conversation and go on with it where it stopped; do no step again that is done there.`;
+
 /** Whether these are the words of a ferret NEAR its limit (what {@link becauseOf} says for one): a Yes carries no other record of it. */
 export const nearBecause = (because: string): boolean => /^.+ is at \d+% of /u.test(because);
 

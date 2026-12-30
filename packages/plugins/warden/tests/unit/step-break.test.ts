@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { cutByTheMove, ferretAtBreak } from '../../daemon/step-break.ts';
-import { betweenSteps, cutCallWords, type StepEvent } from '../../daemon/lib/step-break.ts';
+import { cutByTheMove, ferretAtBreak, turnWasCut } from '../../daemon/step-break.ts';
+import { betweenSteps, cutAtRest, cutCallWords, type StepEvent } from '../../daemon/lib/step-break.ts';
 
 const told: StepEvent = { kind: 'message', role: 'user' };
 const said: StepEvent = { kind: 'message', role: 'assistant' };
@@ -73,6 +73,50 @@ describe('a call that began between the last look and the end of the pane', () =
     expect(await cutByTheMove(unread, 'f', open)).toContain('could not be checked');
     const read = { transcriptEvents: async () => ({ ok: true, value: { events: [call('1')] } }) } as never;
     expect(await cutByTheMove(read, 'f', open)).toContain('may have been cut');
+  });
+});
+
+describe('a ferret at rest whose last turn was cut', () => {
+  const words = (role: string, text: string, inputSource?: string): StepEvent => ({
+    kind: 'message',
+    role,
+    text,
+    ...(inputSource === undefined ? {} : { inputSource }),
+  });
+
+  it('should be one when the line about a full login stands where its answer would, or nobody answered the last message', () => {
+    for (const line of [
+      "You've hit your 5-hour limit",
+      'You’ve hit your weekly limit · resets Jan 4 at 9pm',
+      "You're out of extra usage",
+      'Claude usage limit reached',
+    ])
+      expect([line, cutAtRest([words('user', 'Begin.'), words('assistant', line, 'harness')])]).toEqual([line, true]);
+    // Codex writes no line of its own.
+    expect(cutAtRest([words('assistant', 'Done.'), words('user', 'And look at the gate.')])).toBe(true);
+  });
+
+  it('should be none when it finished, a person stopped it, a command was typed, or only the tool spoke', () => {
+    for (const newest of [
+      words('assistant', 'All of it is done.'),
+      words('assistant', "You've hit your 5-hour limit, it says in the log."),
+      words('assistant', 'No response requested.', 'harness'),
+      words('user', '[Request interrupted by user]'),
+      words('user', '[Request interrupted by user for tool use]'),
+      words('user', '<command-name>/model</command-name>'),
+      words('user', 'A background task ended.', 'harness'),
+      answer('1'),
+      { kind: 'message', role: 'user' } as const,
+    ])
+      expect([newest, cutAtRest([words('user', 'Begin.'), newest])]).toEqual([newest, false]);
+    expect(cutAtRest([])).toBe(false);
+  });
+
+  it('should claim nothing of a conversation that cannot be read', async () => {
+    const cut = [words('user', 'Begin.')];
+    const read = { transcriptEvents: async () => ({ ok: true, value: { events: cut } }) } as never;
+    const unread = { transcriptEvents: async () => ({ ok: false, error: {} }) } as never;
+    expect([await turnWasCut(read, 'f'), await turnWasCut(unread, 'f')]).toEqual([true, false]);
   });
 });
 

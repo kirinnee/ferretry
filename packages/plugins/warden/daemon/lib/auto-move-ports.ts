@@ -93,7 +93,8 @@ export interface WardenAutoMovePorts {
   /**
    * Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a resting ferret moved before the cut gets none: its turn
    * is over). `atBreak`: it is working, so it is read once more, as the last thing before its pane goes, that it stands between two steps;
-   * `BreakPassedError` when it does not (nothing was touched). Throws when it did not move.
+   * `BreakPassedError` when it does not (nothing was touched). `noteIfCut`: it was found at rest; it is told these words only when its
+   * transcript says, its old pane gone, that its last turn was cut. Throws when it did not move.
    */
   move(
     sessionId: string,
@@ -103,6 +104,7 @@ export interface WardenAutoMovePorts {
       readonly note?: string;
       readonly keep: MoveKeep;
       readonly atBreak?: true;
+      readonly noteIfCut?: string;
     },
   ): Promise<void>;
   /**

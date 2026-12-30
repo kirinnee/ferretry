@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { betweenSteps, cutCallWords, type StepEvent } from './lib/step-break.ts';
+import { betweenSteps, cutAtRest, cutCallWords, type StepEvent } from './lib/step-break.ts';
 import { readSends } from './stuck-ports.ts';
 
 /** How many of the newest events are read: the calls of one message and their answers are among them. */
@@ -22,6 +22,14 @@ export async function cutByTheMove(
   mask: (text: string) => Promise<string>,
 ): Promise<string | undefined> {
   return await cutCallWords(await newestEvents(conversation, ferret as FerretId), mask);
+}
+
+/** Read once the old pane of a ferret at rest is gone: whether its last turn was cut after all (`cutAtRest`). Unread: nothing is claimed. */
+export async function turnWasCut(
+  conversation: Pick<ConversationApi, 'transcriptEvents'>,
+  ferret: string,
+): Promise<boolean> {
+  return cutAtRest((await newestEvents(conversation, ferret as FerretId)) ?? []);
 }
 
 /**

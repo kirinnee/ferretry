@@ -11,6 +11,9 @@
 export interface StepEvent {
   readonly kind: 'message' | 'tool-call' | 'tool-result';
   readonly role?: string;
+  readonly text?: string;
+  /** `harness`: the tool wrote it itself, not the model and not a person. */
+  readonly inputSource?: string;
   readonly call?: { readonly id: string; readonly name?: string; readonly input?: unknown };
   readonly result?: { readonly callId: string };
   /** Codex: a later turn superseded this call, so nothing will ever answer it. */
@@ -22,6 +25,23 @@ export function betweenSteps(events: readonly StepEvent[]): boolean {
   if (newest === undefined || newest.kind === 'tool-call') return false;
   if (newest.kind === 'message' && newest.role !== 'user') return false;
   return openCalls(events).length === 0;
+}
+
+/** The line Claude writes in place of an answer when the login is full. Its other lines of its own ("No response requested.") cut nothing. */
+const LIMIT_LINE =
+  /^\s*(?:You(?:'|’)ve hit your\b.*\blimit\b|You(?:'|’)re out of extra usage|Claude (?:AI )?usage limit)/iu;
+/** A person's own words in the transcript that ask for no answer: a turn they stopped, a command of the tool. */
+const NO_QUESTION = /^\s*(?:\[Request interrupted by user|<)/u;
+
+/**
+ * Whether the last turn of a ferret AT REST was cut and not finished: the tool's own line about a full login stands where the answer
+ * would, or a message nobody answered (Codex writes no line). Only what is surely seen counts: anything else is a turn that is over.
+ */
+export function cutAtRest(events: readonly StepEvent[]): boolean {
+  const newest = events.at(-1);
+  if (newest?.kind !== 'message' || newest.text === undefined) return false;
+  if (newest.role === 'assistant') return newest.inputSource === 'harness' && LIMIT_LINE.test(newest.text);
+  return newest.role === 'user' && newest.inputSource !== 'harness' && !NO_QUESTION.test(newest.text);
 }
 
 /** The calls nothing has answered, but for those whose turn is over. */

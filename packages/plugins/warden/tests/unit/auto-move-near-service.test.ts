@@ -135,7 +135,7 @@ function rig(parts: Parts = {}) {
       ],
       tools: [tool('claude', true)],
     });
-  const moves: { sessionId: string; agent: string; note?: string; atBreak?: true }[] = [];
+  const moves: { sessionId: string; agent: string; note?: string; atBreak?: true; noteIfCut?: string }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
   const proposedFor = new Set<string>();
@@ -200,6 +200,7 @@ function rig(parts: Parts = {}) {
         agent: request.agent,
         ...(request.note === undefined ? {} : { note: request.note }),
         ...(request.atBreak === undefined ? {} : { atBreak: request.atBreak }),
+        ...(request.noteIfCut === undefined ? {} : { noteIfCut: request.noteIfCut }),
       });
       agents.set(sessionId, request.agent);
     },
@@ -820,6 +821,18 @@ describe('moving a ferret before its login is cut off', () => {
       await tryIt(r, 'at work');
       expect(r.refusals.map(row => [row.code, row.reason])).toEqual([['refused', undefined]]);
     });
+  });
+
+  it('should bring words for a ferret at rest whose turn turns out to be cut, and for no other', async () => {
+    const [resting, working, limited] = [rig(), rig({ source: 98 }), rig({ source: 100 })];
+    await resting.sweep([view('s1')]);
+    await working.atBreak('s1');
+    await limited.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')]);
+    expect(resting.moves[0]?.note).toBeUndefined();
+    expect(resting.moves[0]?.noteIfCut).toContain('Warden moved you from claude-a-wrapper to claude-b-wrapper because');
+    expect(resting.moves[0]?.noteIfCut).toContain('go on with it where it stopped');
+    expect([working.moves[0]?.noteIfCut, limited.moves[0]?.noteIfCut]).toEqual([undefined, undefined]);
+    expect([working.moves.length, limited.moves.length]).toEqual([1, 1]);
   });
 
   it('should leave a ferret on a limit to today\u2019s rule, unchanged', async () => {

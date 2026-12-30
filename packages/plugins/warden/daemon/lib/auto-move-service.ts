@@ -25,6 +25,7 @@ import type {
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import {
   becauseOf,
+  cutAtRestNote,
   nearBecause,
   nearAsked,
   nearCandidate,
@@ -2801,14 +2802,17 @@ export class WardenAutoMoveService {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
-      // A resting ferret moved before the cut gets no note: its turn is over, and a first message would start one nobody asked for.
+      // A resting ferret moved before the cut gets no note: its turn is over, and a first message would start one nobody asked for. Whether
+      // it was over is read once more when the pane is gone: the cut can fall between the look and the move.
       await this.ports.move(subject.id, {
         agent: target.wrapper,
         from: subject.agent,
         ...(subject.near === undefined ? { note } : {}),
         ...(subject.working === true
           ? { note: workingMoveNote(subject.agent, target.wrapper, because), atBreak: true as const }
-          : {}),
+          : subject.near === undefined
+            ? {}
+            : { noteIfCut: cutAtRestNote(subject.agent, target.wrapper, because) }),
         keep: gate.keep,
       });
     } catch (error) {

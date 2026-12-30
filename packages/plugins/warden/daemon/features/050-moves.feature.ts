@@ -15,7 +15,7 @@ import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { BreakPassedError } from '../lib/auto-move-working.ts';
 import { gated } from '../lib/offline-guard.ts';
-import { cutByTheMove, ferretAtBreak } from '../step-break.ts';
+import { cutByTheMove, ferretAtBreak, turnWasCut } from '../step-break.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -218,6 +218,15 @@ function register({
             paneLetGo = when === 'last' && !passed;
             return passed ? 'it had begun its next step' : undefined;
           },
+          ...(request.noteIfCut === undefined
+            ? {}
+            : {
+                afterPane: async () => {
+                  if (!(await turnWasCut(conversation, sessionId))) return undefined;
+                  kernel.log.info('fleet.warden_rest_move_was_cut', { sessionId });
+                  return request.noteIfCut;
+                },
+              }),
           ...(request.atBreak === undefined
             ? {}
             : {
