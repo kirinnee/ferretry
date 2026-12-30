@@ -302,17 +302,22 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
         size="sm"
         type="button"
       >
-        {box !== null ? 'Quote' : source.to === undefined ? 'Copy quote' : <QuoteToName name={source.to.name} />}
+        {box !== null ? 'Quote' : source.to === undefined ? 'Copy quote' : `Quote to ${shortName(source.to.name)}`}
       </Button>
     </AtMarkedWords>
   );
 }
 
-/** "Quote to <name>", the name cut where the button has no more room (the line the page says has it whole). */
-function QuoteToName({ name }: { readonly name: string }) {
-  return (
-    <>
-      Quote to <span className="inline-block max-w-[12ch] truncate align-bottom">{name}</span>
-    </>
-  );
-}
+/** The most signs of a ferret's name the button carries; the line the page says has the whole name. */
+const NAME_ON_BUTTON = 14;
+
+/** A long name cut with an ellipsis, by whole signs (a pair is never split). */
+const shortName = (name: string): string => {
+  const signs = [...name];
+  return signs.length > NAME_ON_BUTTON
+    ? `${signs
+        .slice(0, NAME_ON_BUTTON - 1)
+        .join('')
+        .trimEnd()}…`
+    : name;
+};

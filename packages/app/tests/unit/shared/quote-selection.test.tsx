@@ -334,7 +334,7 @@ describe('the Quote button', () => {
     await view.unmount();
   });
 
-  it('puts it in the box in front first when there is one, and a long name is cut only on the button', async () => {
+  it('puts it in the box in front first when there is one, and a long name is cut on the button and whole in the line', async () => {
     openBox();
     const kept: string[] = [];
     const to: QuoteTo = { ferret: 'willow', name: 'Willow-the-long-named-one', keep: words => void kept.push(words) };
@@ -364,8 +364,7 @@ describe('the Quote button', () => {
     for (const close of boxes) close();
     boxes = [];
     await markAll('task');
-    expect(button()?.textContent).toBe('Quote to Willow-the-long-named-one');
-    expect(button()?.querySelector('.truncate')?.textContent).toBe('Willow-the-long-named-one');
+    expect(button()?.textContent).toBe('Quote to Willow-the-lon…');
     await none.unmount();
   });
 

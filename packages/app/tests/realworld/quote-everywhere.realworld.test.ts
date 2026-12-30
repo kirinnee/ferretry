@@ -91,15 +91,15 @@ describe('quote on every surface', () => {
             await run.goto(`${place.path}${look}`);
             await settled(page, { within: 30_000 });
             await mark(page, place.words, phone);
-            expect(await page.locator(BUTTON).innerText()).toBe('Quote to zoe');
+            expect(await page.locator(BUTTON).innerText()).toBe('Quote to Zoe');
             await run.shot(page, `${place.name}-marked-${width}-${scheme}`);
             await press(page, phone);
             const line = page.locator('[data-page-line="answer"]');
             await line.waitFor({ timeout: 30_000 });
-            expect(await line.innerText()).toContain("The quote is in zoe's message box.");
+            expect(await line.innerText()).toContain("The quote is in Zoe's message box.");
             await run.shot(page, `${place.name}-said-${width}-${scheme}`);
             // The name is the way to the chat; the quote stands in its box, behind what was there, under its reference.
-            await line.getByRole('link', { name: 'zoe' }).click();
+            await line.getByRole('link', { name: 'Zoe' }).click();
             await page.waitForSelector(BOX, { timeout: 60_000 });
             await settled(page, { within: 30_000 });
             await page.waitForFunction(
