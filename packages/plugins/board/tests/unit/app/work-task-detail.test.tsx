@@ -141,6 +141,7 @@ const freshStorage = (): Map<string, string> => {
   return data;
 };
 
+let closes = 0;
 const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provided = false): Promise<HTMLElement> => {
   served = task;
   const store = new DaemonBoardStore(fakePort({ card: async () => ({ card: served }) }), fakeEnvironment());
@@ -151,7 +152,9 @@ const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provid
         machine={{ connection: laptop, name: 'Laptop' }}
         names={ferretNamer(new Map())}
         now={0}
-        onClose={() => undefined}
+        onClose={() => {
+          closes += 1;
+        }}
         onNavigate={() => undefined}
         projectName={id => id}
         store={store}
@@ -344,6 +347,28 @@ describe('a term the reader is on survives a task refresh', () => {
     } finally {
       other.remove();
     }
+  });
+});
+
+describe('Escape on a task page', () => {
+  it('closes the meaning of a word that stands open first, and the page with the next one', async () => {
+    freshStorage();
+    closes = 0;
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'garden');
+    const page = root.querySelector('article.fy-board-detail');
+    const word = document.createElement('button');
+    word.setAttribute('aria-haspopup', 'dialog');
+    word.setAttribute('aria-expanded', 'true');
+    page?.append(word);
+    const press = () =>
+      interact(() =>
+        word.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+      );
+    await press();
+    expect(closes).toBe(0);
+    word.setAttribute('aria-expanded', 'false');
+    await press();
+    expect(closes).toBe(1);
   });
 });
 
