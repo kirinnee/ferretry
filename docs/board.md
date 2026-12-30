@@ -332,8 +332,8 @@ is the one that skips the spec step).
 
 ### A task nobody triaged
 
-**Everything goes through triage** (the owner, 27 Dec 2026). A task nobody triaged is not begun: work on it is refused with ONE sentence that holds the
-command, and nothing else ever is: a ferret starts, a task is made, a pull request and a merge are recorded, a turn ends (`daemon/lib/work/triage-first.ts`).
+**Everything goes through triage** (the owner, 27 Dec 2026). A task nobody triaged stays in Triage, and a helper's claim of it is refused with ONE sentence
+that sends it to its lead. Nothing else ever is: its lead hands it over (`fy new --task`) or claims it, a ferret starts, a task is made, a pull request and a merge are recorded, a turn ends (`daemon/lib/work/triage-first.ts`).
 
 - **A part is triaged with its lead's task.** A helper's task, and a sub-task a ferret made, under a TRIAGED task goes to work at the start on it, with the smallest
   true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
@@ -470,8 +470,8 @@ The board is the ferret's tool. **Who moves a task is who leads it**: the ferret
 - **Who hears it** is asked when that message goes in: the ferret that owns the task; where that one ended for good (it said done, or there is no record of it), ITS lead, and so on up. Every ferret's message asks this, so who started whom is read first, and how a ferret ended only for the ones between the owner and the ferret that asks. A lead that said done and is written to again reads what happened since. A line that could only be given too late for this message stays for the next.
 - **Once.** A line is given once, at most 8 in one message (the rest waits for the next one), and a line whose task moved meanwhile is dropped: the lead was faster. They are kept in `state/board/lead-news.json` (a damaged file reads as no line and is never written over), and what happened stands in the task's own story too, so a lost line loses nothing but the reminder.
 - **What the Board still does by itself**: it ends a task whose lead had already said done, once the pull request or the wait that kept it open is over; the scheduler moves tasks into and out of the wait for a slot; the rounds, watches and proofs a lead started write their own result.
-- **It starts no ferret on a task with no yes** (`daemon/lib/work/start-authority.ts`). A yes is the owner's approval of the plan, their own "no plan", a tiny task, or the harm of an emergency that is stopped first. A task a lead moved on without one waits, and its lead reads why in one such line, never on an item.
-- **`fy new` under a wish nobody triaged** goes through, and its answer says what is left to do for the wish. A commit, a push and a pull request of that ferret still wait for the triage ([Every wish gets its task](#every-wish-gets-its-task)).
+- **It starts no ferret on a task with no yes** (`daemon/lib/work/start-authority.ts`). A yes is the owner's approval of the plan, their own "no plan", a tiny task, or the harm of an emergency that is stopped first and is not hard to undo (`yesThatCounts`, so a yes to a deed serves once). A Discovery and a Watch change nothing and need none; a task nobody triaged has none. A part has no yes of its own: it stands on the one of the task it is a part of. A task a lead moved on without one waits, and its lead reads why in one such line, never on an item.
+- **`fy new` under a wish nobody triaged**, and `fy new --task` on the wish itself, go through; one such line tells the lead what is left to do for it. So does a hand-over of a part that waits for another task: it stays in Triage, and the line says which move comes after the wait. A commit, a push and a pull request of that ferret still wait for the triage ([Every wish gets its task](#every-wish-gets-its-task)).
 
 ### A done while the task waits for a slot
 
@@ -1072,7 +1072,7 @@ the session registry, the request carries no argument, and a refusal changes not
 | an ancestor, though the claimer OWNS the task (it assigned the task up) | the same: ownership does not matter, the holder is an ancestor                                           |
 | a sibling, a cousin, any ferret outside the lineage                     | refused: "…held by <ferret>… ask your lead". A shared lead that OWNS the task does not make it claimable |
 | the claimer already                                                     | refused: "already yours"                                                                                 |
-| nobody but the claimer, which owns it and assigned it to a non-ancestor | refused: "you own it": take it back with `fy task assign <id> <you>`                                     |
+| any ferret, and the claimer LEADS the task (could assign it to itself)  | assigned to the claimer: a lead takes its task back from the helper that holds it                        |
 | the owner (a person) or the daemon is the CALLER                        | refused: `claim` is a ferret's; they `assign`                                                            |
 
 A person and the daemon are caller kinds, never task holders: a task's owner and assignee are session ids under the current schema, so
@@ -1405,7 +1405,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - **A lead is held back by nothing.** A missing triage, reason, yes to the plan or the design, look by somebody else, proof,
     an open part, a running loop or a stop of the rounds refuses nothing, also where one of them cannot be read just now. The answer and the story name what is missing in one line: "moved without the owner’s
     yes to its plan, and without a look by anybody else". **It is never a yes:** `spec.approved` is written by the owner's press alone, a task that waits until another one is approved goes on waiting, and words of
-    the owner that a ferret quotes count only where the Board found them (its own mark on the task, `work.leaveAt`; for tasks from before, its line in the story, `isLeaveNote`). What stays a no: a task the owner dropped, one a newer task replaced, a stage the task cannot
+    the owner that a ferret quotes count only where the Board found them (its own mark on the task, `facts.leaveAt`; for tasks from before, its line in the story, `leaveNote`). What stays a no: a task the owner dropped, one a newer task replaced, a stage the task cannot
     have, and a task it does not lead. The real acts keep their own guard where they happen. The Board asks nobody "nobody else has looked" any more; what stood open of it closes by itself, unanswered.
   - **A yes that counts** (`daemon/lib/work/his-yes.ts`, the one question every road asks): an approved plan; the owner's "no plan", read from the Board's own mark that it found the sentence; a tiny task; a mitigation that is
     not hard to undo; a find-out that goes to `done`; a task a ferret made that nobody triaged, which begins as tiny. **For a deed** (an `act`, or a task about sign-in, money, deleting or going live)
