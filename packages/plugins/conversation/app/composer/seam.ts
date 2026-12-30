@@ -147,6 +147,7 @@ export const clientAbout = <T extends object>(
 
 /** The context window a ferret has used: the Ferrets contract's own shape. */
 export type { FerretContext } from '@ferretry/core-ferrets/contract';
+export type { PressedWith } from '@ferretry/core-asks/contract/v2';
 
 /** Copy of today's `session-screens.ts` `canSubmitComposer` (C3 ports the rest of that file). */
 export const canSubmitComposer = (draft: string, disabled: boolean, sending: boolean): boolean =>

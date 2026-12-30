@@ -94,6 +94,14 @@ const scene = async (formFields: FormFields | undefined, about?: AboutItem) => {
   };
 };
 
+const write = async (s: Awaited<ReturnType<typeof scene>>, words: string) => {
+  const box = must(s.container.querySelector('textarea'), 'the box');
+  await interact(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, words);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
 describe('the arrow over an item with fields', () => {
   test('asleep with no field, no word and no file; a press and Enter send nothing', async () => {
     const s = await scene('empty');
@@ -219,6 +227,60 @@ describe('the words that go with an answer he presses', () => {
     expect(s.messages).toHaveLength(1);
   });
 
+  test('sent by himself while the answer was on its way they do not go again, and what he wrote since stays', async () => {
+    const s = await scene(undefined, ITEM);
+    await write(s, 'ok');
+    const follow = must(s.target().messageWith?.({ choice: 'approve' }), 'the message');
+    await interact(() => s.arrow().click());
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    await write(s, 'ok, and look at the gate');
+    await interact(() => follow());
+    expect(s.messages.map(message => textOf(message).split('\n')[1])).toEqual(['ok']);
+    expect(s.target().draft()).toBe('ok, and look at the gate');
+  });
+
+  test('changed by himself while the answer was on its way they stay in the box', async () => {
+    const s = await scene(undefined, ITEM);
+    await write(s, 'only the left side');
+    const follow = must(s.target().messageWith?.({ choice: 'approve' }), 'the message');
+    await write(s, 'only the right side');
+    await interact(() => follow());
+    expect([s.messages, s.target().draft()]).toEqual([[], 'only the right side']);
+  });
+
+  test('from the chat of another ferret: they go, and what he wrote behind them still stands in the first one', async () => {
+    writeMdComposePref('off');
+    const messages: { readonly ferret: string; readonly text: string }[] = [];
+    const store = new DaemonDraftStore(new MemoryStorage());
+    const api = {
+      send: async (ferret: string, request: unknown) => {
+        messages.push({ ferret, text: textOf(request) });
+        return {} as never;
+      },
+    };
+    const chatOf = (ferret: string) =>
+      withClient(<Composer api={api} daemon={daemon} draftStore={store} ferretId={ferret} />);
+    const box = () => must(mounted?.container.querySelector('textarea'), 'the box');
+    const type = async (words: string) =>
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), words);
+        box().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    mounted = await mount(chatOf('zoe'));
+    await type('the long words');
+    const target = must(composerQuoteTarget(daemonFerretScope(daemon, 'zoe')), 'the box');
+    const follow = must(target.messageWith?.({ choice: 'approve' }), 'the message');
+    await type('the long words\nand a new sentence');
+    await mounted.render(chatOf('noa'));
+    await type('to noa');
+    await interact(() => follow());
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    expect(messages.map(({ ferret, text }) => [ferret, text.includes('the long words')])).toEqual([['zoe', true]]);
+    expect(box().value).toBe('to noa');
+    await mounted.render(chatOf('zoe'));
+    expect(box().value).toBe('and a new sentence');
+  });
+
   test('stay where they are when it was refused, and what he wrote meanwhile is kept', async () => {
     const s = await scene(undefined, ITEM);
     await write(s, 'only the left side');
@@ -244,14 +306,6 @@ describe('the words that go with an answer he presses', () => {
 });
 
 describe('when the words in the box were begun', () => {
-  const write = async (s: Awaited<ReturnType<typeof scene>>, words: string) => {
-    const box = must(s.container.querySelector('textarea'), 'the box');
-    await interact(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, words);
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  };
-
   test('is the first letter typed here, and stays that while he goes on or mends it', async () => {
     const s = await scene(undefined);
     expect(s.target().begunAt?.()).toBeUndefined();
@@ -268,12 +322,13 @@ describe('when the words in the box were begun', () => {
     expect(must(s.target().begunAt?.(), 'a time')).toBeGreaterThan(begun);
   });
 
-  test('is the first words spoken into the empty box, like a first letter', async () => {
+  test('is the start of the recording for the first words spoken into the empty box; not known where the tool does not say it', async () => {
     writeMdComposePref('off');
+    let begunAt: number | undefined;
     const Mic = () => {
       const box = useComposerDraft();
       return (
-        <button data-mic="" onClick={() => box?.onDraftChange({ text: 'the ferns', caret: 9 })} type="button">
+        <button data-mic="" onClick={() => box?.onDraftChange({ text: 'the ferns', caret: 9, begunAt })} type="button">
           mic
         </button>
       );
@@ -292,10 +347,14 @@ describe('when the words in the box were begun', () => {
     );
     const target = () => must(composerQuoteTarget(daemonFerretScope(daemon, 'zoe')), 'the box');
     expect(target().begunAt?.()).toBeUndefined();
-    const before = performance.now();
-    await interact(() => must(mounted?.container.querySelector<HTMLElement>('[data-mic]'), 'the mic').click());
-    expect(target().draft()).toBe('the ferns');
-    expect(must(target().begunAt?.(), 'a time')).toBeGreaterThanOrEqual(before);
+    const speak = async () =>
+      await interact(() => must(mounted?.container.querySelector<HTMLElement>('[data-mic]'), 'the mic').click());
+    await speak();
+    expect([target().draft(), target().begunAt?.()]).toEqual(['the ferns', undefined]);
+    await interact(() => target().replaceDraft(''));
+    begunAt = 12.5;
+    await speak();
+    expect(target().begunAt?.()).toBe(12.5);
   });
 
   test('is not known for words that somebody else put there, nor while a file stood in the box first', async () => {

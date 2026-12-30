@@ -1053,11 +1053,23 @@ describe('what is typed in the chat’s box', () => {
   it('is told once for a list that says the same again: the box is not drawn over and over', async () => {
     const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('both');
-    await settle();
     const before = told.length;
     world.list(agenda(1), agenda(2));
     await settle();
     expect(told.length).toBe(before);
+  });
+
+  it('names an item that really changed by its title, never with the old choices, until it is read anew', async () => {
+    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    await type('both');
+    expect(told.at(-1)?.about.map(({ item }) => item.questions.length)).toEqual([1, 1]);
+    world.table.world.daemon.agendas.A1 = undefined;
+    world.list(agenda(1, { title: 'Friday or Sunday?' }), agenda(2));
+    await settle();
+    expect(told.at(-1)?.about.map(({ item }) => [item.title, item.questions.length])).toEqual([
+      ['Friday or Sunday?', 0],
+      ['Tonight or Monday?', 1],
+    ]);
   });
 
   it('is no reply to an item that ended between the typing and the press', async () => {
