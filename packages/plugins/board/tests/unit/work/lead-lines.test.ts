@@ -385,6 +385,16 @@ describe('a line for a stopped ferret', () => {
     }
   });
 
+  test('what the owner says of a design reaches the ferret of a task that is done: it ended while the design waited', async () => {
+    const p = played();
+    await p.say({ sendId: 'design-answer-a1', verb: 'change' });
+    p.set.task = at(1, { stage: 'done' });
+    p.set.lead = 'running';
+    await p.lines.look();
+    expect(p.seen.told).toEqual(['lead-1 design-answer-a1: go on with it.']);
+    expect(await p.held.lines()).toEqual([]);
+  });
+
   test('taken over by another ferret meanwhile: that one is told', async () => {
     const p = played();
     await p.say();

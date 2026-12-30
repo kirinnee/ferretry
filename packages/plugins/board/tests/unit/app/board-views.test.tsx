@@ -12,6 +12,7 @@ import { BoardListFolds } from '../../../app/lib/board-list-folds.ts';
 import type { BoardModel } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { taskPlaces } from '../../../app/lib/board-view.ts';
+import { freeDesignBlock, withDesignBlock } from '../../../daemon/lib/work/design-rules.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { boardModelOf, boardTask, OTHER_PROJECT } from './board-support.ts';
 
@@ -239,6 +240,20 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
     // A finished task with an old question is Done, never waiting.
     expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).toBeNull();
+  });
+
+  it('a finished task whose design still waits for the yes waits for the owner too, and says so; answered, it is Done', async () => {
+    const at = '2026-08-01T10:00:00.000Z';
+    const ended = boardTask('F4', { laneId: 'done', lane: 'done', work: { kind: 'find-out', stage: 'done' } });
+    const asked = withDesignBlock(ended as never, 1, at);
+    view = await mount(list(await boardModelOf([asked as never])));
+    expect(heads(view.container)).toEqual(['Waits for you:1']);
+    expect(view.container.querySelector('[data-task="F4"]')?.textContent).toContain(
+      'Done, its design still waits for your yes',
+    );
+    await view.unmount();
+    view = await mount(list(await boardModelOf([freeDesignBlock(asked, at) as never])));
+    expect(heads(view.container)).toEqual(['Done:1']);
   });
 
   it('the question answered: the task is back under its stage', async () => {

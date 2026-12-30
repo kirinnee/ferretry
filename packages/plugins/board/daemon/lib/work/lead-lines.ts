@@ -63,7 +63,8 @@ const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   task.dropped === null &&
   // A line about a design names the design's version, not the spec's.
   (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
-  task.work.stage !== 'done' &&
+  // A task may be done while its design still waits: what the owner then says of the design is news all the same.
+  (task.work.stage !== 'done' || held.sendId.startsWith('design-')) &&
   // "Do not go on" is over as soon as the task goes on, and every other word once it is put aside.
   (task.work.stage === 'parked') === (verbOf(held) === 'park');
 

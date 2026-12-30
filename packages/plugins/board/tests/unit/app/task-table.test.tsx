@@ -168,6 +168,20 @@ describe('the Table', () => {
     expect(asked.some(query => query.state === 'closed')).toBe(true);
   });
 
+  it('puts a finished one whose design still waits for the yes first, and says so', async () => {
+    keepTableChoices({ mine: true, kind: null, status: 'Done' });
+    const ended = task('F10', 'A new shed', 'done', {
+      work: { kind: 'find-out', stage: 'done', next: ['F1'] },
+      goesOn: { open: 1, total: 1 },
+      worldBlocks: [{ kind: 'decision', on: null, freedBy: 'design-approval', since: '2026-08-01T09:00:00.000Z', note: 'x' }],
+    });
+    const { root } = await draw({
+      closed: async () => boardAnswer([...CLOSED, ended], { projectId: PROJECT }) as never,
+    });
+    await settleUntil(() => said(root).length === 4, 'the finished ones', interact);
+    expect(said(root)[0]).toBe('A new shed Discovery · Done, its design still waits for your yes');
+  });
+
   it('says that the finished ones could not be read', async () => {
     keepTableChoices({ mine: true, kind: null, status: 'Done' });
     const { root } = await draw({ closed: async () => await Promise.reject(new Error('no answer')) });
