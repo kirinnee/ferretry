@@ -416,7 +416,9 @@ describe('only the owner’s words are a question back', () => {
     expect((await read(id)).asked).toBeUndefined();
     expect(await pendingOn(id)).toEqual([]);
     expect((await reply(id, 'Here you are.')).status).toBe(400);
-    const [stored] = await rig.store().rows<never>({ sql: 'SELECT * FROM asks WHERE id = ?', params: [number] });
+    const [stored] = await rig
+      .store()
+      .rows<never>({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [number] });
     expect(await topics.askedBackStands(stored as never)).toBe(false);
   });
 });
@@ -457,7 +459,7 @@ describe('whether a question back stands', () => {
   const rowOf = async (id: string) => {
     const row = await rig
       .store()
-      .rows<never>({ sql: 'SELECT * FROM asks WHERE id = ?', params: [Number(id.slice(1))] });
+      .rows<never>({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [Number(id.slice(1))] });
     return row[0] as never;
   };
   test('it stands from his question until the ferret answers it: a give-back does not free it, the answer of the ferret does', async () => {
