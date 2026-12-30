@@ -1306,7 +1306,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     const [told] = await toldAbout(task);
     expect(told?.text).toBe(
-      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green, then finish it with `fy task stage F377 built --reason "<what you checked>"`. It needs no rounds.',
+      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green, then finish it with `fy task stage F377 built --reason "<what you checked>"`, unless your own `fy task on-merge` has moved it by then. It needs no rounds.',
     );
   });
 
