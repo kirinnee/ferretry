@@ -29,8 +29,8 @@ export interface NearCandidate extends NearText {
   readonly page?: boolean;
   /** The owner answered it (it sleeps, with or without a result on it): near only when the new one is the very same question ({@link sameQuestion}). */
   readonly answered?: boolean;
-  /** The ferret that raised it has ended for good: a message to it reaches nobody, so the sentences name the living ferret `above` it, or nobody. */
-  readonly gone?: { readonly above?: string };
+  /** The ferret that raised it does not run (`how`: it is stopped, or has ended): a message does not start it, so the sentences name the living ferret `above` it, or nobody. */
+  readonly gone?: { readonly how: string; readonly above?: string };
 }
 
 /** The new item. */
@@ -228,11 +228,11 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
     return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
   const whose = `${verdict.item.from ?? 'another ferret'}'s`;
   const { gone } = verdict.item;
-  // Whom a word about it reaches: its ferret, or the living one above a ferret that has ended. Nobody, when none lives.
+  // Whom a word about it reaches: its ferret, or the living one above a ferret that does not run. Nobody, when none lives.
   const reach = gone === undefined ? (verdict.item.from ?? '<ferret>') : gone.above;
   const who = gone === undefined ? 'them' : `${String(reach)}, who is above it`;
   const tell = reach === undefined ? '' : `ell ${who} (${binary} send ${reach} "…")`;
-  const theirs = gone === undefined ? whose : `${whose}, who has ended`;
+  const theirs = gone === undefined ? whose : `${whose}, who ${gone.how}`;
   if (noun === 'topic')
     return `This looks like ${what}, and it is ${theirs}: ${onTheirs(id, door)}.${tell === '' ? '' : ` Its own text is theirs: to change it, t${tell}.`} If yours is different: ${again} with --new --reason "<why>".`;
   if (tell === '')
@@ -265,7 +265,7 @@ export function nearRefusal(
       ? noun === 'topic'
         ? onTheirs(id, door)
         : item.gone !== undefined
-          ? `you cannot rewrite it, and its ferret has ended${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
+          ? `you cannot rewrite it, and its ferret ${item.gone.how}${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
           : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
       : item.answered === true
         ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
