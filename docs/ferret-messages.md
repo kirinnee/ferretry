@@ -207,6 +207,7 @@ the app shows as a "Ferretry · Board" sender chip — never as text in the mess
 | Producer                                   | To                                                     | Message                                                                                                         |
 | ------------------------------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | Go-ahead (`lib/board/sweep.ts`)            | the dependent task's lead, once its last blocker ships | `&F20 can go ahead: &F18 merged (next: fy task stage F20 work).`                                                |
+| A named time (`lib/board/sweep.ts`)        | the task's lead, when the time has come                | `&F20 was snoozed until now: <why> (next: fy task unblock F20 --kind snoozed).`                                 |
 | Turn-end check (`lib/board/turn-check.ts`) | the ferret that changed code with no task              | `You changed code this turn without a task. Create one (fy task new …) or record why not: fy task skip "<why>"` |
 | Reopen (`lib/board/reopen-delivery.ts`)    | the task's assignee, else its owner ferret             | `&F412 was reopened by the owner: <reason>`                                                                     |
 

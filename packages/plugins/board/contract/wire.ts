@@ -1177,7 +1177,7 @@ export const BoardFileSchema = z.strictObject({
   project: BoardProjectIdSchema,
   switch: BoardSwitchSchema,
 });
-/** `state/board/sweep.json`: what the last sweep saw of the open tasks, and (`nudged`) when a lead was told that the ferret on one has ended. */
+/** `state/board/sweep.json`: what the last sweep saw of the open tasks, and (`nudged`) when a lead was told that the ferret on one has ended, or that a time it named has come. */
 export const SweepFileSchema = z.strictObject({
   format: z.literal(1),
   sweptAt: InstantSchema.nullable(),
