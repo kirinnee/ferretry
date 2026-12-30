@@ -200,6 +200,13 @@ describe('the rules', () => {
     const dropped = { ...task, dropped: { at: NOW, by: 'ferret', reason: 'x' } as never };
     expect(designHolds(dropped, 'spec', designStanding([row(1, 'waits')]), false)).toContain('to its Discovery first');
   });
+  test('a yes that is its lead’s to give holds the task with the way to give it, and not past the owner’s own words', () => {
+    const waits = designStanding([row(1, 'waits', null)]);
+    expect(designHolds(task, 'spec', waits, false)).toContain(
+      'you decide who says it: say it yourself (fy task approve C12 --design)',
+    );
+    expect(designHolds(task, 'spec', waits, true)).toBeUndefined();
+  });
   test('a task that is done takes no new version of its design', () => {
     const done = boardTask({ work: { kind: 'make', stage: 'done', triage: triage() } });
     const inForce = { version: 1, state: 'approved', approver: 'owner', at: NOW } as const;

@@ -18,7 +18,7 @@ const yesCommand = (of: 'spec' | 'design', id: TaskId): string =>
 export const yoursToSay = (of: 'spec' | 'design', id: TaskId, seen: SeenNow | undefined, helper = false): string => {
   if (helper) return `Your lead decides who says yes: tell it that the ${of} is ready, and say none yourself.`;
   const yes = yesCommand(of, id);
-  const own = `say yes yourself (${yes}), or let another ferret read it first and then say it (${yes} --note "<who read it, and why it is right>")`;
+  const own = `say yes yourself (${yes}), or let a ferret you pick read it first and then say it (${yes} --note "<who read it, and why it is right>")`;
   if (seen !== undefined && seen !== 'nowhere') {
     const shown =
       seen.alsoAsks === undefined

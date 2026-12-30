@@ -241,6 +241,9 @@ test('the line `fy task show` says; nothing for a task without a design or a dae
   expect(await line({ shown: view({ state: 'waits' }) })).toBe(
     'design: version 2, 2 pages, it waits for the owner’s yes (fy task design C12)',
   );
+  expect(await line({ shown: view({ state: 'waits', approver: null }) })).toBe(
+    'design: version 2, 2 pages, it waits for a yes, and the lead of the task decides who says it (fy task design C12)',
+  );
   const silent = {
     get shown(): never {
       throw new Error('no such route');

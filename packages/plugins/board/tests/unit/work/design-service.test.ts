@@ -892,6 +892,33 @@ describe('the lead decides who says yes to a design', () => {
     expect(await late('make it blue')).toEqual({ ask: ask as string });
     expect(await world.service.approvedLate(F1, { version: 7 }, OWNER, 'a9')).toBeUndefined();
   });
+  test('its yes to a later version counts for the pages that changed, and moves nothing', async () => {
+    const { world } = await lead();
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    await world.hand(F1, { ...PAGES, rain: '# Rain\n\nMore.\n' }, LEAD);
+    const { design, next } = await world.service.approve(F1, { version: 2 }, LEAD);
+    expect(design).toMatchObject({ state: 'approved', inForce: 2 });
+    expect(next).toBe('It counts now: look at what the spec of &F1 says about the changed pages.');
+    expect(world.task(F1).work.stage).toBe('spec');
+  });
+  test('its yes that could not be written leaves the owner’s question up, whatever went wrong', async () => {
+    const full = await lead();
+    full.world.designs.change = async () => Promise.reject(new Error('the disk is full'));
+    await expect(full.world.service.approve(F1, { version: 1 }, LEAD)).rejects.toThrow('the disk is full');
+    const torn = await lead();
+    torn.world.designs.parts.delete(`${F1} ${shaOf(PAGES.rain)}`);
+    await refusal(torn.world.service.approve(F1, { version: 1 }, LEAD));
+    for (const { world } of [full, torn]) {
+      expect((await world.view(F1, OWNER)).agenda).toBe('A1');
+      expect(world.task(F1).work.stage).toBe('discovery');
+    }
+  });
+  test('asking for changes and "Not now" are the owner’s alone, its lead’s too', async () => {
+    const { world } = await lead();
+    for (const said of [world.service.change(F1, 1, 'smaller', LEAD, 'a1'), world.service.park(F1, 1, LEAD, 'a2')])
+      expect((await refusal(said)).message).toBe('only the owner approves the design of &F1');
+    expect((await world.view(F1, OWNER)).state).toBe('waits');
+  });
   test('the owner’s Change a moment after the lead’s yes wins: the version waits for them again, and its question is up', async () => {
     const { world } = await lead();
     await world.service.approve(F1, { version: 1 }, LEAD);
