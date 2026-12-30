@@ -569,6 +569,15 @@ describe('the item goes, or shows it no longer: the question stands alone at onc
     ]);
     expect((await acts(host))[1]?.ended).toEqual({ said: 'other', words: '', at: now() });
   });
+  test('a yes given on the task’s own page ends its question here as a yes, and one taken back does not', async () => {
+    const host = await write(['F1', 'F2']);
+    await rig.service().close('board', await ask('F1'), { reason: 'approved' }, meta());
+    await rig.service().close('board', await ask('F2'), { reason: 'withdrawn' }, meta());
+    expect((await acts(host)).map(act => [act.thing, act.ended])).toEqual([
+      ['F1', { said: 'yes', words: '', at: now() }],
+      ['F2', { said: 'other', words: '', at: now() }],
+    ]);
+  });
   test('two versions wait at once, for the board fell between the two: the item has the newer, the older is not hidden behind it', async () => {
     const host = await write(['F1']);
     const first = await ask('F1');

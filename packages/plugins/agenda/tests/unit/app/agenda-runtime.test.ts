@@ -10,6 +10,7 @@ import { createAgendaRuntime, type RuntimeClient } from '../../../app/lib/agenda
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
+import { putAside } from '../../../app/lib/put-aside.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 import { flush } from '../../support/app/outbox-harness.ts';
 
@@ -74,6 +75,29 @@ describe('a runtime', () => {
     expect(bare.connection.daemonId as string).toBe('this');
     bare.dispose();
     t.runtime.dispose();
+    t.answers.outbox.stop();
+  });
+
+  test('takes the items of a ferret that is being stopped off its lists, and reads them again once that is over', async () => {
+    const t = build();
+    const shown = () => t.store.list(D, AGENDA_QUERY).rows.length;
+    const release = t.store.retain(D, AGENDA_QUERY);
+    await t.store.read(D, t.client, AGENDA_QUERY);
+    expect(shown()).toBe(1);
+    // Another machine's ferret of the same id changes nothing here.
+    putAside.put('daemon-b' as never, 'ferret-1')(false);
+    const end = putAside.put(D, 'ferret-1');
+    expect(shown()).toBe(0);
+    const before = t.lists();
+    end(false);
+    await flush();
+    expect(t.lists()).toBe(before + 1);
+    expect(shown()).toBe(1);
+    release();
+    t.runtime.dispose();
+    putAside.put(D, 'ferret-1')(false);
+    await flush();
+    expect(t.lists()).toBe(before + 1);
     t.answers.outbox.stop();
   });
 

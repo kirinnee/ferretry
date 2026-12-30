@@ -108,7 +108,8 @@ describe('a ferret’s agenda panel', () => {
     expect(listRequests(table)).toBe(1);
     const group = (id: string) =>
       [...root.querySelectorAll(`[data-asks-group="${id}"] .fy-ask-row__title`)].map(t => t.textContent);
-    expect(group('needs-you')).toEqual(['Pick a colour', 'Pick a size']);
+    // The one that waited longest first, as its chat opens them.
+    expect(group('needs-you')).toEqual(['Pick a size', 'Pick a colour']);
     expect(group('waiting')).toEqual(['Build runs']);
   });
 
