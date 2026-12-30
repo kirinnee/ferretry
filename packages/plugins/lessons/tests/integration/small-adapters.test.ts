@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { aboutItemText, deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Log } from '@ferretry/kernel/contract';
@@ -98,6 +99,48 @@ describe('FerretLessonSessions', () => {
       at: T2,
       turn: 2,
     });
+  });
+
+  it('quotes only what the owner TYPED: a press alone is passed over for the message before it, and an item beside words never counts', async () => {
+    const item: ReplyItem = {
+      id: 'A7',
+      title: 'Merge the fix',
+      questions: [
+        {
+          question: 'May I merge it without waiting?',
+          choices: [{ id: 'always', label: 'Always merge without asking me' }],
+        },
+      ],
+    };
+    const press = deliveryText(
+      '^A7',
+      item.title,
+      { effect: 'choose', choice: 'always' },
+      'host',
+      undefined,
+      undefined,
+      'Always merge without asking me',
+      item,
+    );
+    const sessionsOf = (messages: { role: 'user' | 'assistant'; text: string; timestamp?: string }[]) =>
+      sessions(new FakeFerrets(), transcriptOf(messages));
+
+    // The last message is a press: the quote is the message before it, and its turn is that message's.
+    expect(
+      await sessionsOf([
+        { role: 'user', text: 'Use bun, not Python.', timestamp: T1 },
+        { role: 'user', text: press, timestamp: T2 },
+      ]).latestOwnerMessage('f1'),
+    ).toEqual({ text: 'Use bun, not Python.', at: T1, turn: 1 });
+    // Words under an item: the words alone.
+    expect(
+      await sessionsOf([
+        { role: 'user', text: 'first', timestamp: T1 },
+        { role: 'user', text: aboutItemText(item, 'Always use metric.'), timestamp: T2 },
+      ]).latestOwnerMessage('f1'),
+    ).toEqual({ text: 'Always use metric.', at: T2, turn: 2 });
+    // Only presses: nothing typed, so nothing to quote.
+    expect(await sessionsOf([{ role: 'user', text: press, timestamp: T1 }]).latestOwnerMessage('f1')).toBeUndefined();
   });
 
   it('answers nothing when the transcript cannot be read, has no owner turn, or ends on a blank or undated one', async () => {

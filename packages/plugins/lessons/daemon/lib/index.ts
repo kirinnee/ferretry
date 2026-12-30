@@ -6,6 +6,7 @@ export * from './policy.ts';
 export * from './scan.ts';
 export * from './store.ts';
 export * from './suggest.ts';
+export * from './typed-words.ts';
 export * from './types.ts';
 export * from './instruction.ts';
 export * from './serial.ts';

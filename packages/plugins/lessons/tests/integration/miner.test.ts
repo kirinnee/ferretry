@@ -6,8 +6,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { aboutItemText, deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { messageWithAttachments } from '@ferretry/core-mailbox/contract';
 import type { Instant } from '@ferretry/std';
 import { LESSONS_MINER_GAP, type RunManifest } from '../../contract/index.ts';
 import { LessonsMiner } from '../../daemon/adapters/miner.ts';
@@ -223,6 +225,76 @@ describe('a spawning run', () => {
     expect(digest).toMatchObject({ ferretId: 'f-helper', teammate: 'Builder', mode: 'auto', humanMessages: 1 });
     expect(digest?.digest).toContain('[human] Use pnpm, not npm.');
     expect(digest?.digest).toContain('[steer(Boss)] Mind the lint rules.');
+  });
+
+  it('reads only what the owner TYPED: the item beside a reply, a press and the files under a message are not their words', async () => {
+    const item: ReplyItem = {
+      id: 'A7',
+      title: 'Merge the fix',
+      questions: [
+        {
+          question: 'May I merge it without waiting?',
+          choices: [
+            { id: 'always', label: 'Always merge without asking me' },
+            { id: 'once', label: 'Just this once' },
+          ],
+        },
+      ],
+    };
+    const pressed = deliveryText(
+      '^A7',
+      item.title,
+      { effect: 'choose', choice: 'always' },
+      'host',
+      undefined,
+      undefined,
+      'Always merge without asking me',
+      item,
+    );
+    const typed = deliveryText(
+      '^A7',
+      item.title,
+      { effect: 'choose', choice: 'once', text: 'hm, not sure' },
+      'host',
+      undefined,
+      undefined,
+      'Just this once',
+      item,
+    );
+    const files = [{ path: '/home/me/sessions/f-a/attachments/a1/plan.png', mime: 'image/png' }];
+    const folder = await world.folder('projects', 'f-a');
+    world.ferret('f-a', folder, { state: 'stopped', stateAt: T1 });
+    transcripts.set('f-a', [
+      { role: 'user', text: 'Build the planting list.', timestamp: T1 },
+      { role: 'user', text: pressed, timestamp: T1 },
+      { role: 'user', text: messageWithAttachments(typed, files), timestamp: T2 },
+      { role: 'user', text: aboutItemText(item, 'just do it, no plan'), timestamp: T2 },
+    ]);
+    sent.set('f-a', [
+      { message: pressed, acceptedAt: T1 },
+      { message: messageWithAttachments(pressed, files), acceptedAt: T1 },
+      { message: aboutItemText(item, 'hide this card'), acceptedAt: T2 },
+      { message: 'Mind the lint rules.', acceptedAt: T2, from: 'f-boss', fromName: 'Boss' },
+    ]);
+
+    await minerWith().run(true);
+
+    const [digest] = (await world.store.readDigests(RUN)) ?? [];
+    expect(digest?.digest).toContain('[user] hm, not sure');
+    expect(digest?.digest).toContain('[user] just do it, no plan');
+    expect(digest?.digest).toContain('[human] hide this card');
+    expect(digest?.digest).toContain('[steer(Boss)] Mind the lint rules.');
+    // The pressed label, the question, the choices, our lines and the file paths: none of it was typed.
+    for (const never of [
+      'Always merge without asking me',
+      'May I merge',
+      'What you asked',
+      'Nothing was answered',
+      'plan.png',
+      'Attached files',
+    ])
+      expect(digest?.digest).not.toContain(never);
+    expect(digest?.humanMessages).toBe(3);
   });
 
   it('says it could not start the miner, with Ferrets’ reason, when Ferrets refuses', async () => {
