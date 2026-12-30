@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TaskView } from '@ferretry/plugin-board/contract';
 import { WeeksSchema } from '../../contract/index.ts';
-import { weekFacts, weekTitle } from '../../app/lib/week-words.ts';
+import { medianText, weekFacts, weekTitle } from '../../app/lib/week-words.ts';
 import { type Ended, medianOf, weeksOf, WeeksReader } from '../../daemon/lib/weeks.ts';
 import { askRow, at, builtTask, F1, HOUR, moved, ms, story, T0 } from '../support/world.ts';
 
@@ -125,6 +125,11 @@ describe('the last weeks', () => {
       '1 repair, in 1 h.',
     ]);
     expect(weekFacts({ ...week, repairs: 2, repairMedianMs: HOUR })[2]).toBe('2 repairs, half of them within 1 h.');
+    expect(weekFacts({ ...week, finished: 1, approved: 1 })).toEqual([
+      'Your yes is recorded.',
+      'It never came back after it was built.',
+    ]);
+    expect(medianText(1, HOUR)).toBe('in 1 h');
     expect(weekTitle({ from: at(0), to: at(24) }, 0)).toBe('Last 7 days');
     expect(weekTitle({ from: at(8), to: at(24 * 7 + 8) }, 1)).toBe('Nov 2 to Nov 9');
   });

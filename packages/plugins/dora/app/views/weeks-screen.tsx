@@ -8,7 +8,7 @@ import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/
 import { type ReactNode, useMemo } from 'react';
 import { DoraEndpoints, type Week, type Weeks } from '../../contract/index.ts';
 import { onThisMachine } from '../lib/address.ts';
-import { weekFacts, weekTitle } from '../lib/week-words.ts';
+import { medianText, weekFacts, weekTitle } from '../lib/week-words.ts';
 import { lengthText } from '../lib/words.ts';
 
 type Client = Pick<PluginClient, 'call'>;
@@ -20,7 +20,7 @@ function WeekRow({ week, back }: { readonly week: Week; readonly back: number })
       <h2>{weekTitle(week, back)}</h2>
       <p className="fy-weeks__main">
         {week.finished === 0 ? 'Nothing was finished.' : `${String(week.finished)} finished`}
-        {week.medianMs === null ? null : <span>half of them within {lengthText(week.medianMs)}</span>}
+        {week.medianMs === null ? null : <span>{medianText(week.finished, week.medianMs)}</span>}
       </p>
       {weekFacts(week).map(fact => (
         <p className="fy-weeks__fact" key={fact}>

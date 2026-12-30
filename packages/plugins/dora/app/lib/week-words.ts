@@ -8,6 +8,10 @@ const day = (at: string): string => new Date(at).toLocaleDateString('en-US', { m
 export const weekTitle = (week: Pick<Week, 'from' | 'to'>, back: number): string =>
   back === 0 ? 'Last 7 days' : `${day(week.from)} to ${day(week.to)}`;
 
+/** How long they took: the one itself, else the middle one. */
+export const medianText = (count: number, ms: number): string =>
+  count === 1 ? `in ${lengthText(ms)}` : `half of them within ${lengthText(ms)}`;
+
 /** The facts under the main line, each a sentence; a week with nothing in it has none. */
 export function weekFacts(
   week: Pick<Week, 'finished' | 'approved' | 'cameBack' | 'repairs' | 'repairMedianMs'>,
@@ -15,14 +19,16 @@ export function weekFacts(
   const { finished, approved, cameBack, repairs, repairMedianMs } = week;
   if (finished === 0) return [];
   return [
-    approved === finished ? 'Your yes is recorded for all of them.' : `Your yes is recorded for ${String(approved)}.`,
-    cameBack === 0 ? 'None came back after it was built.' : `${String(cameBack)} came back after it was built.`,
+    finished === 1 && approved === 1
+      ? 'Your yes is recorded.'
+      : approved === finished
+        ? 'Your yes is recorded for all of them.'
+        : `Your yes is recorded for ${String(approved)}.`,
+    cameBack === 0
+      ? `${finished === 1 ? 'It never' : 'None'} came back after it was built.`
+      : `${String(cameBack)} came back after it was built.`,
     ...(repairMedianMs === null
       ? []
-      : [
-          repairs === 1
-            ? `1 repair, in ${lengthText(repairMedianMs)}.`
-            : `${String(repairs)} repairs, half of them within ${lengthText(repairMedianMs)}.`,
-        ]),
+      : [`${String(repairs)} ${repairs === 1 ? 'repair' : 'repairs'}, ${medianText(repairs, repairMedianMs)}.`]),
   ];
 }
