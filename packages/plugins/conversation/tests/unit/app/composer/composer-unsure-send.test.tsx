@@ -77,11 +77,15 @@ const apiOver = (
   },
   ids: () => string = () => SEND_ID,
 ) => {
-  const calls: { readonly route: string; readonly body?: unknown }[] = [];
+  const calls: { readonly route: string; readonly body?: unknown; readonly quiet?: unknown }[] = [];
   const waits: number[] = [];
   const client = {
-    call: async (route: string, input?: { readonly body?: unknown }) => {
-      calls.push({ route, ...(input?.body === undefined ? {} : { body: input.body }) });
+    call: async (route: string, input?: { readonly body?: unknown; readonly quiet?: unknown }) => {
+      calls.push({
+        route,
+        ...(input?.body === undefined ? {} : { body: input.body }),
+        ...(input?.quiet === undefined ? {} : { quiet: input.quiet }),
+      });
       if (route.startsWith('POST')) return await Promise.resolve().then(answers.post);
       if (route.startsWith('GET')) return await Promise.resolve().then(answers.get);
       throw new Error(`unexpected ${route}`);
@@ -111,6 +115,19 @@ describe('the plain send, when the daemon is not sure', () => {
     expect(posts()).toHaveLength(1);
     expect(calls.filter(call => call.route.startsWith('GET'))).toHaveLength(2);
     expect(waits).toEqual([400, 700]);
+  });
+
+  test('every read of the send is quiet: it never asks the person to unlock the machine behind their back', async () => {
+    const { api, calls } = apiOver({
+      post: () => {
+        throw unconfirmed();
+      },
+      get: () => record('delivered'),
+    });
+    await api.send('s1', { message: 'go on' });
+    const reads = calls.filter(call => call.route.startsWith('GET'));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(call => call.quiet === true)).toBe(true);
   });
 
   test('no, and it never lands: the first no stands after eight seconds, nothing was sent twice', async () => {
@@ -220,6 +237,7 @@ const quiet = { onRecovered: () => () => undefined, onOnline: () => () => undefi
 const unsureComposer = async (
   read: () => SendRecord | undefined | Error,
   store = new DaemonDraftStore(new Memory()),
+  late: { readonly fast: number; readonly slow: number } = { fast: 120_000, slow: 15_000 },
 ) => {
   const daemonOutbox = createDaemonOutbox({
     daemonId: daemon.daemonId,
@@ -265,6 +283,8 @@ const unsureComposer = async (
         draftStore={store}
         ferretId="s1"
         lateLookMs={5}
+        lateFastForMs={late.fast}
+        lateSlowLookMs={late.slow}
         onSent={event => sent.push(event)}
       />
     </SendOutboxProvider>
@@ -392,5 +412,66 @@ describe('the notice of a send the daemon was not sure of, when that send lands 
     )[0];
     await runAsync(async () => await retry?.props.onClick());
     expect(box.posts.at(-1)).toEqual(['retry', (box.posts[0] as readonly unknown[])[1], true]);
+  });
+});
+
+describe('a send into a ferret at work stays unsure for long: after the fast reading the notice is read slowly, while the page is in sight', () => {
+  const standing = async (box: Awaited<ReturnType<typeof unsureComposer>>): Promise<void> => {
+    box.type('go on with the photos');
+    await box.submit();
+    await settleUntil(
+      () => box.noticeStands(),
+      () => `the notice (the box: ${box.boxText()})`,
+      runAsync,
+    );
+  };
+
+  test('it lands long after the fast reading: still seen, the notice goes and the sent words with it', async () => {
+    let landed = false;
+    const box = await unsureComposer(() => (landed ? record('delivered') : record('unaccounted')), undefined, {
+      fast: 20,
+      slow: 50,
+    });
+    await standing(box);
+    await advance(200);
+    expect(box.noticeStands()).toBe(true);
+    landed = true;
+    await advance(50);
+    await settleUntil(() => !box.noticeStands(), 'the notice to go', runAsync);
+    expect(box.boxText()).toBe('');
+    expect(box.posts).toHaveLength(1);
+  });
+
+  test('after the fast reading it asks once a slow step, not every fast one', async () => {
+    const box = await unsureComposer(() => record('unaccounted'), undefined, { fast: 20, slow: 50 });
+    await standing(box);
+    // The fast reading: a look at every step, one look to a turn of the clock.
+    for (let step = 0; step < 6; step += 1) await advance(5);
+    const before = box.reads.length;
+    // A hundred milliseconds of slow reading: one look every fifty, never one every five.
+    for (let step = 0; step < 10; step += 1) await advance(10);
+    const slow = box.reads.length - before;
+    expect(slow).toBeGreaterThanOrEqual(1);
+    expect(slow).toBeLessThanOrEqual(3);
+    expect(box.noticeStands()).toBe(true);
+  });
+
+  test('a page nobody is looking at does not ask, and asks again once it is in sight', async () => {
+    const box = await unsureComposer(() => record('unaccounted'), undefined, { fast: 20, slow: 50 });
+    await standing(box);
+    const state = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      await advance(30);
+      const hidden = box.reads.length;
+      await advance(500);
+      expect(box.reads.length).toBe(hidden);
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      await advance(100);
+      expect(box.reads.length).toBeGreaterThan(hidden);
+    } finally {
+      if (state === undefined) Reflect.deleteProperty(document, 'visibilityState');
+      else Object.defineProperty(document, 'visibilityState', state);
+    }
   });
 });
