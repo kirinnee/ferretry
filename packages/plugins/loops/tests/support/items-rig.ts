@@ -98,8 +98,6 @@ export const itemsRig = () => {
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
-      startedAlone: async () =>
-        [...world.watches.values()].filter(w => w.alone && w.state === 'active' && w.approval === 'approved'),
       startAlone: async task => (await world.startAlone?.(task)) ?? false,
       turnedAway: async () => undefined,
     },
@@ -127,9 +125,6 @@ export const watchFacts = (over: Partial<WatchFacts> = {}): WatchFacts => ({
   creator: 'fy-maker',
   alone: false,
   generation: 1,
-  command: './check.sh',
   github: false,
-  everySec: 300,
-  until: undefined,
   ...over,
 });

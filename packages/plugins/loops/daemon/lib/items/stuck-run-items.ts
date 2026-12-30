@@ -1,7 +1,7 @@
 /**
- * ONE item for a run that has stood still for 45 minutes (a step that throws at every look, a lead nobody can read, a computer with no room):
- * the line on the run reaches nobody who reads only the agenda. It is closed by PROOF only: a step of that run worked again, or the run is
- * over. A list that is merely empty (a daemon that just started has no memory of the standstill) closes nothing.
+ * THE DISK OF THIS COMPUTER IS NEARLY FULL, and a run has waited for 45 minutes: ONE item, for no ferret may free the owner's disk. Every other standstill goes to
+ * the lead of the run (`words.ts`). It is closed by PROOF only: a step of that run worked again, or the run is over. A list that is merely empty (a daemon
+ * that just started has no memory of the standstill) closes nothing. An item about another standstill, from before that was so, is closed.
  */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { StuckRun } from '../rounds/step-failing.ts';
@@ -15,13 +15,10 @@ const keyOfRun = (run: Pick<StuckRun, 'task' | 'generation'>): string =>
 const keyOf = (run: Pick<StuckRun, 'task' | 'generation' | 'sinceMs'>): string =>
   `${keyOfRun(run)}${String(run.sinceMs)}`;
 
+const DISK = 'the disk is nearly full';
 /** The task named by its own title (which task, to an owner who reads only the agenda); the plain sentence when the Board gave none. */
-const titleOf = (run: StuckRun, taskTitle: string | undefined): string =>
-  run.kind === 'busy'
-    ? run.cause === 'disk'
-      ? titledItem(taskTitle, ' waits: the disk is nearly full', 'A task waits: the disk is nearly full')
-      : titledItem(taskTitle, ' is waiting for this computer', 'A task is waiting for this computer')
-    : titledItem(taskTitle, ' has stopped moving', 'A task has stopped moving');
+const titleOf = (taskTitle: string | undefined): string =>
+  titledItem(taskTitle, ` waits: ${DISK}`, `A task waits: ${DISK}`);
 
 export function stuckRunItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
@@ -41,7 +38,7 @@ export function stuckRunItems(input: {
     reconcile: async ({ stuck, recovered, active }) => {
       const asks = input.asks();
       if (asks === undefined) return;
-      for (const run of stuck) {
+      for (const run of stuck.filter(each => each.cause === 'disk')) {
         const key = keyOf(run);
         try {
           const known = await asks.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 });
@@ -52,16 +49,11 @@ export function stuckRunItems(input: {
           await asks.raise(
             {
               kind: 'reply',
-              title: clipAtWord(
-                titleOf(run, await input.titleOf?.(run.task).catch(() => undefined)),
-                NOTICE_TITLE_LENGTH,
-              ),
+              title: clipAtWord(titleOf(await input.titleOf?.(run.task).catch(() => undefined)), NOTICE_TITLE_LENGTH),
               why: clipAtWord(run.line, NOTICE_LINE_LENGTH),
               context: [
                 run.line,
-                ...(run.cause === 'disk'
-                  ? ['Free some space on this computer: the start goes on by itself after that.']
-                  : []),
+                'Free some space on this computer: the start goes on by itself after that.',
                 'The item closes by itself when the rounds move again.',
               ].join('\n'),
               urgency: 2,
@@ -81,9 +73,14 @@ export function stuckRunItems(input: {
           const key = full?.raiseKey;
           if (key === undefined) continue;
           const task = key.slice(STUCK_PREFIX.length).split(':')[0] ?? '';
-          const over = recovered.includes(task) || (active !== undefined && !active.has(task));
+          const old = full?.title.endsWith(DISK) !== true;
+          const over = old || recovered.includes(task) || (active !== undefined && !active.has(task));
           if (!over) continue;
-          await asks.close(item.id, { reason: 'withdrawn' }, { requestId: `stuck-run-closed:${key}:${item.id}` });
+          await asks.close(
+            item.id,
+            { reason: old ? 'superseded' : 'withdrawn' },
+            { requestId: `stuck-run-closed:${key}:${item.id}` },
+          );
         }
       } catch (error) {
         input.warn?.('a stuck-run item could not be settled', { error: String(error) });

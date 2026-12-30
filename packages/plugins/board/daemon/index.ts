@@ -222,6 +222,7 @@ export default implementDaemon(manifest, {
       mergeGate: async pr => await service.mergeGate(pr),
       work: world.outcomes.port(settle),
       pullNotices: world.notices.way,
+      say: world.othersWords,
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
