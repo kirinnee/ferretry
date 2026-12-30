@@ -28,11 +28,14 @@ const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`;
 const named = (text: string): boolean => text !== '' && text.length <= WORD_LIMITS.glossaryLabel;
 /**
- * The line under a meaning is PLAIN TEXT: Durian reads a def as Markdown, so every ASCII sign of punctuation gets a backslash (CommonMark takes
- * `\\` before any of them as the sign itself), and a link, a tag, bold, code or a bare address in a part's name reaches the page letter for letter.
- * It is done after the cut, so no escape is cut in half, and the escaped length is the length that counts against the card.
+ * The line under a meaning is PLAIN TEXT. Durian reads a card's def with four forms only: `code`, **bold**, *italic* and [text](address), and
+ * knows no backslash, so none is written. What a name can bring of those four is taken out of it, and nothing else is touched (a dash, a
+ * bracket, a bare address or a tag are plain text there already): the `](` of a link gets a zero-width space between the two signs, a star
+ * becomes the asterisk operator (U+2217) and a backtick the modifier letter grave (U+02CB). It is done after the cut, so the cut is of the
+ * name as written, and each sign stays one letter, so the length that counts against the card does not move.
  */
-const plain = (text: string): string => text.replace(/[!-/:-@[-`{-~]/gu, '\\$&');
+const plain = (text: string): string =>
+  text.replaceAll('](', ']\u200B(').replaceAll('*', '\u2217').replaceAll('`', '\u02CB');
 
 /** The words of `terms` as Durian reads them. Where a word came from is the last line of its card. */
 export function proseWords(terms: readonly ProseTerm[] | undefined): string {

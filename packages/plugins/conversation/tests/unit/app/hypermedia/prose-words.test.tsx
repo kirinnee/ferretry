@@ -43,31 +43,60 @@ describe('proseWords', () => {
     ]);
   });
 
-  it('draws where a word is from as plain text: every sign of punctuation in it is escaped, a part named like a link stays a name', () => {
-    const def = (from: string): string | undefined => readWords(proseWords([{ ...CACHE, from }]))[0]?.def;
-    // A link, a tag, bold, code and a bare address: nothing of it is Markdown any more.
-    expect(def('From Pay <b>[x](https://evil.test)</b>')).toBe(
-      'saved work\nFrom Pay \\<b\\>\\[x\\]\\(https\\:\\/\\/evil\\.test\\)\\<\\/b\\>',
+  it('draws where a word is from as plain text: what Durian would read in a def (a link, bold, italic, code) is taken out, nothing else is touched', () => {
+    const line = (from: string): string | undefined =>
+      readWords(proseWords([{ ...CACHE, from }]))[0]
+        ?.def.split('\n')
+        .at(-1);
+    // A part named like a link: the two signs that make a link are parted, so the name stays letters.
+    expect(line('From Pay <b>[x](https://evil.test)</b>')).toBe('From Pay <b>[x]\u200B(https://evil.test)</b>');
+    expect(line('From **bold** and *it* and `code`')).toBe(
+      'From \u2217\u2217bold\u2217\u2217 and \u2217it\u2217 and \u02CBcode\u02CB',
     );
-    expect(def('From **bold** and `code` and _under_ and ~x~ | y # z !')).toBe(
-      'saved work\nFrom \\*\\*bold\\*\\* and \\`code\\` and \\_under\\_ and \\~x\\~ \\| y \\# z \\!',
-    );
-    expect(def('From https://evil.test and www.evil.test and a@b.co')).toBe(
-      'saved work\nFrom https\\:\\/\\/evil\\.test and www\\.evil\\.test and a\\@b\\.co',
-    );
-    // A backslash is escaped as a backslash, so one at the end stands alone and escapes nothing after it.
-    expect(def('From Pay\\')).toBe('saved work\nFrom Pay\\\\');
-    // Plain words are left as they are.
-    expect(def('From the project')).toBe('saved work\nFrom the project');
+    // Everything else stands as it was written: no backslash, no change of a name with a dash or a bracket.
+    for (const same of [
+      'From the project',
+      'From Check-out & Pay (EU)',
+      'From _under_ ~x~ | y # z !',
+      'From https://evil.test and a@b.co',
+      'From Pay\\',
+    ])
+      expect(line(same)).toBe(same);
   });
 
-  it('cuts the line before it escapes it, and counts the escaped length: a card stays within its cap, and no escape is cut in half', () => {
+  it('is cut as written, and each changed sign is one letter, so the card keeps its length', () => {
     const [word] = readWords(proseWords([{ ...CACHE, meaning: 'm'.repeat(2_000), from: '*'.repeat(500) }]));
     expect(word?.def.length).toBeLessThanOrEqual(WORD_LIMITS.glossaryDef);
-    const line = word?.def.split('\n').at(-1) ?? '';
-    expect(line.endsWith('…')).toBe(true);
-    // Every sign before the cut is a whole pair: backslash, star.
-    expect(line.slice(0, -1)).toMatch(/^(\\\*)+$/u);
+    expect(word?.def.split('\n').at(-1)).toBe(`${'\u2217'.repeat(119)}…`);
+  });
+
+  it("is drawn by Durian's own parse as plain text: no link, no bold, no italic, no code comes out of a part's name", () => {
+    const drawn = (from: string): string =>
+      JSON.stringify(
+        mustRead('the cache is warm', 'p-', false, undefined, false, readWords(proseWords([{ ...CACHE, from }]))).doc,
+      );
+    const hostile = drawn('From Pay <b>[x](https://evil.test)</b> **bold** *it* `code`');
+    // The name reaches the card (its letters are there) ...
+    expect(hostile).toContain('evil.test');
+    expect(hostile).toContain('Pay');
+    // ... and nothing of it is a form: no address standing by itself, no segment of bold, italic or code.
+    expect(hostile).not.toContain('"href"');
+    expect(hostile).not.toContain('"https://evil.test"');
+    for (const form of ['"b"', '"strong"', '"em"', '"i"', '"code"', '"a"', '"link"'])
+      expect(hostile).not.toContain(`"t":${form}`);
+    // The same line written with those signs left in, as the card got it before, IS read as forms: the row can see them.
+    const before = JSON.stringify(
+      mustRead(
+        'the cache is warm',
+        'p-',
+        false,
+        undefined,
+        false,
+        readWords(JSON.stringify([{ term: 'cache', def: 'saved work\nFrom [x](https://evil.test) **bold**' }])),
+      ).doc,
+    );
+    expect(before).not.toBe(hostile);
+    expect(before).toContain('"https://evil.test"');
   });
 
   it('cuts a long meaning instead of losing the word, and keeps where it is from', () => {

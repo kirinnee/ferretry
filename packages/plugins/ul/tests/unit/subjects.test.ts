@@ -62,6 +62,8 @@ describe('the namespaces of a text, nearest first', () => {
       'project:garden|api',
       'project:garden',
     ]);
+    // A task keeps its OWN project when the ferret that holds it works in another (K2: the task is on shed, f-own is in garden), and when the task is
+    // moved to another project later, the project it stands on then is the one read.
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K4' }))).toEqual(['project:garden']);
     // A task Board has not filed yet (Unfiled) stands where the ferret that holds it stands: f-own is in the project garden, in its api repository.
