@@ -5,7 +5,8 @@
  *
  *  - THE ANSWER REACHES BOTH. Whatever the owner says on an item is one `deliver` row of the outbox, and there are two commits that write one
  *    (`service.ts`). {@link besideTheAnswer} adds the message for each standing ferret to that same commit, whatever road the answer took.
- *  - It is TOLD: the message is the other ferret's, never the owner's word, so nothing of the standing ferret is approved by it. It is held: it starts nobody.
+ *  - It is TOLD: the message is the other ferret's, never the owner's word, so nothing of the standing ferret is approved by it. The answer may
+ *    start the standing ferret as one to its own item would, for it gave its question up for this very answer; every other word is held and starts nobody.
  *  - An item that only TELLS (a Got it that waits for its press) stands with another that tells, never with a question nor the other way round: one press
  *    would mean two things.
  *  - The first answer, or that the owner puts it away, ends the standing. A line they add to that answer is told too. What they ask back is told, and it goes on standing.
@@ -186,7 +187,8 @@ const and = (names: readonly string[]): string =>
 export function toldBeside(
   standing: readonly StandingItem[],
   there: { readonly id: number; readonly ferret: string; readonly name: string },
-  said: { readonly what: SaidThere; readonly text: string; readonly sendId: string },
+  /** `at`: when the owner gave it; a stop that came after it stays a stop. */
+  said: { readonly what: SaidThere; readonly text: string; readonly sendId: string; readonly at: string },
 ): readonly Outgoing[] {
   const other = askReference(idText(there.id));
   // The ferret of the item itself hears the owner's answer as its own.
@@ -207,11 +209,13 @@ export function toldBeside(
       return {
         effectId: `stands:${idText(mine[0]?.id as number)}:${said.sendId}`,
         kind: 'deliver',
-        // The other ferret's message and held: never the owner's word to this one, and it starts nobody.
+        // The other ferret's message, never the owner's word to this one.
         payload: JSON.stringify({
           ferret,
           text: `${heads[said.what]}\n\n${said.text}`,
+          // An older build reads `hold` alone and starts nobody.
           hold: true,
+          ...(said.what === 'answered' ? { starts: true, at: said.at } : {}),
           from: there.ferret,
         }),
       };
@@ -234,6 +238,7 @@ export async function besideTheAnswer(
   by: string,
   effect: Outgoing,
   what: SaidThere | 'swept',
+  at: string,
 ): Promise<{ readonly statements: readonly Statement[]; readonly outbox: readonly Outgoing[] } | undefined> {
   if (object === undefined || row.from_ferret === null || !isOwner(by)) return undefined;
   const { store } = deps;
@@ -258,7 +263,7 @@ export async function besideTheAnswer(
     outbox: toldBeside(
       standing,
       { id: row.id, ferret: row.from_ferret, name },
-      { what, text, sendId: effect.effectId },
+      { what, text, sendId: effect.effectId, at },
     ),
   };
 }

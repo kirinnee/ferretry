@@ -1462,7 +1462,7 @@ leads to the other. The shape is the one of
     less than 72 hours ago, no room for the tab, and a fourth question on one item are refused, and A9 stays as it is.
   - **What the owner sees.** A9 as a tab of A7, with its words, its options and whose it is, every known secret value masked. The title, the question and the buttons of A7 are unchanged. A rewrite of A7 keeps the tab.
   - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
-    a message of the other ferret, held: it starts nobody and never counts as the owner's word. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
+    a message of the other ferret and never counts as the owner's word. The answer may start a ferret that sleeps, as one to its own item would; everything else is held and starts nobody. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
     back is told and the question goes on standing; a Later is not told.
   - **When nobody answers there** (A7 is withdrawn, finished without an answer, closed by a lead or because the owner stopped its ferret, made a Request or given a yes to carry), A9 is open again by itself, once, on its own topic, and its ferret is told. In a chain the item
     next to the closed end opens, and what stood with it goes on standing with it.

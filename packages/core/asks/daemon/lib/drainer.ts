@@ -61,6 +61,11 @@ interface Delivered {
   readonly text: string;
   /** A notice that waits for the ferret to run (`hold: true` in the payload): never starts it, from the first try, and says nothing on an item. */
   readonly hold: boolean;
+  /**
+   * Beside `hold`: it may start its ferret all the same, as an answer to an item of its own would, and still says nothing on an item (the item is another
+   * ferret's: `topics/standing-items.ts`). Only with `at`, the time of the owner's act, so a stop that came after it stays a stop.
+   */
+  readonly starts: boolean;
   /** The ferret whose own message it is (a refused item handed on to its lead); absent, Ferretry's words in the owner's name. */
   readonly from?: string;
   /** When a `tell` was told (the clock of the service, written into its payload): the time a stop after it is compared with. Rows made before it have none. */
@@ -76,6 +81,7 @@ const readable = (payload: string): Delivered | undefined => {
       hold?: unknown;
       at?: unknown;
       from?: unknown;
+      starts?: unknown;
     } | null;
     if (typeof parsed?.ferret !== 'string' || typeof parsed.text !== 'string') return undefined;
     // A time that cannot be read is no time: the row is then as a row from before it was written.
@@ -84,6 +90,7 @@ const readable = (payload: string): Delivered | undefined => {
       ferret: parsed.ferret,
       text: parsed.text,
       hold: parsed.hold === true,
+      starts: parsed.starts === true && at !== undefined,
       ...(at === undefined ? {} : { at }),
       ...(typeof parsed.from === 'string' ? { from: parsed.from } : {}),
     };
@@ -154,7 +161,7 @@ export class OutboxDrainer {
     }
     this.#first.delete(target.ferret);
     try {
-      let mayStart = !target.hold && effect.attempts <= START_TRIES;
+      let mayStart = (!target.hold || target.starts) && effect.attempts <= START_TRIES;
       // The time a stop is compared with: an answer's own act, or the time a `tell` was told (a Board line told to a running, busy ferret that was
       // stopped AFTER it must not be typed again as the owner's own message, which would start it). A row with neither starts as it always did.
       const answeredAt = mayStart ? ((await this.#answeredAt(effect.effectId)) ?? target.at) : undefined;

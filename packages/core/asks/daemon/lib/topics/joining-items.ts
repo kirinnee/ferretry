@@ -1026,7 +1026,7 @@ async function sayAtEnd(
                     {
                       effectId: `stands:${idText(id)}:${send}`,
                       kind: 'deliver',
-                      payload: JSON.stringify({ ferret: asker, text, hold: true, from: ferret }),
+                      payload: JSON.stringify({ ferret: asker, text, hold: true, starts: true, at, from: ferret }),
                     },
                   ]),
             ],

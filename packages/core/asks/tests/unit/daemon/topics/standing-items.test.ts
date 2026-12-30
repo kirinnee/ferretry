@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { AskId, ItemDocument } from '../../../../contract/v2/index.ts';
+import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { hasRoomForOneMore, mayStand } from '../../../../daemon/lib/topics/joining-items.ts';
 import { MAX_STANDING, standingOn } from '../../../../daemon/lib/topics/standing-items.ts';
 import { planStandingDue, settleStanding } from '../../../../daemon/lib/topics/standing-pass.ts';
@@ -156,6 +157,8 @@ interface Sent {
   readonly text: string;
   readonly hold?: true;
   readonly from?: string;
+  readonly at?: string;
+  readonly starts?: true;
 }
 const sentTo = async (ferret: string, words: string): Promise<readonly Sent[]> =>
   (await rows("SELECT effect_id, payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid"))
@@ -193,7 +196,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     const [own] = (await sentTo('theo', `^${theirs}`)).filter(each => each.id.startsWith('deliver:'));
     const told = await heard(theirs);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({ hold: true, from: 'theo' });
+    expect(told[0]).toMatchObject({ hold: true, starts: true, from: 'theo', at: expect.any(String) });
     expect(told[0]?.text).toContain(
       `The owner answered ^${theirs} of Name-theo, and your question ^${mine} stood with it`,
     );
@@ -591,6 +594,41 @@ describe('an older build, a chain and the way back', () => {
     await write('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', body, num(broken.mine));
     await pass();
     expect(await stateOf(broken.mine)).toBe('open');
+  });
+
+  test('the answer may start the other ferret as one to its own item would, with the time of the answer; what is put away starts nobody', async () => {
+    const tried: { readonly ferret: string; readonly text: string; readonly options: unknown }[] = [];
+    const drainer = new OutboxDrainer({
+      store: rig.store(),
+      delivery: () =>
+        ({
+          send: async (ferret: string, text: string, _id: string, options: unknown) =>
+            void tried.push({ ferret, text, options }),
+        }) as never,
+      nowMs: () => Date.now() + 3_600_000,
+      warn: () => undefined,
+    });
+    const [one, two] = [await pair(), await pair()];
+    await answer(one.theirs);
+    await close(two.theirs, 'device:phone', 'dismissed');
+    while ((await drainer.drain()) > 0);
+    const [act] = await rows('SELECT at FROM ask_acts WHERE ask_id = ?', [num(one.theirs)]);
+    const mara = (theirs: string) => tried.filter(each => each.ferret === 'mara' && each.text.includes(`^${theirs}`));
+    expect(mara(one.theirs).map(each => each.options)).toEqual([{ mayStart: true, answeredAt: act?.at, from: 'theo' }]);
+    const later = await pair();
+    tick += 1;
+    await topics.addWords('asks', later.mine, 'said on the old number', meta());
+    // As an older build wrote it: without the time, or without the word, it starts nobody.
+    const row = (id: string, more: object) =>
+      write("INSERT INTO outbox (effect_id, kind, payload, attempts) SELECT ?, 'deliver', ?, 0", id, JSON.stringify({ ferret: 'mara', text: id, hold: true, from: 'theo', ...more }));
+    await row('stands:old', { at: act?.at });
+    await row('stands:no-time', { starts: true });
+    while ((await drainer.drain()) > 0);
+    const options = (text: string) => tried.filter(each => each.ferret === 'mara' && each.text.includes(text)).map(each => each.options);
+    expect(options('said on the old number')).toEqual([{ mayStart: true, answeredAt: expect.any(String), from: 'theo' }]);
+    expect(options('stands:old')).toEqual([{ mayStart: false, from: 'theo' }]);
+    expect(options('stands:no-time')).toEqual([{ mayStart: false, from: 'theo' }]);
+    expect(mara(two.theirs).map(each => each.options)).toEqual([{ mayStart: false, from: 'theo' }]);
   });
 
   test('sixty answers and a start: nothing is told twice', async () => {
