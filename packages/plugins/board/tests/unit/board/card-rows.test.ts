@@ -13,6 +13,7 @@ import {
   linkRows,
   UNORDERED,
 } from '../../../daemon/adapters/store/card-rows.ts';
+import { DONE_REASON, MOVED_REASON, mergeNote, notMovedNote } from '../../../contract/work/merge-story.ts';
 import { withHistory } from '../../support/board.ts';
 import { boardTask, MACHINE } from './support.ts';
 
@@ -134,6 +135,42 @@ describe('a card as rows', () => {
     should(read.ok && read.task.facts?.topicNamed).equal(true);
     should(facts(namedOnNote('#T20'), movedOnNote('#T3'))).not.have.property('topicNamed');
     should(facts(putOnNote('#T20'))).not.have.property('topicNamed');
+  });
+
+  it('should keep what a merge came to and when one was closed, however long the story gets, until a move by hand', () => {
+    const at = (seq: number) => `2026-10-30T10:0${String(seq)}:00.000Z`;
+    const daemon = { kind: 'daemon' as const };
+    const note = (seq: number, text: string) => ({ seq, at: at(seq), actor: daemon, type: 'note' as const, text });
+    const staged = (seq: number, from: string, to: string, reason: string, actor: object = daemon) => ({
+      ...{ seq, at: at(seq), actor, type: 'staged' as const, from, to, reason, lane: 'work' },
+    });
+    const facts = (...events: object[]) => factsFromHistory(events as never);
+    const merged = note(1, mergeNote([{ number: 7 }], 'its lead said before where it goes'));
+    const closed = note(2, 'PR #8 was closed without merging');
+    const missed = note(3, notMovedNote('it stands at spec by now'));
+    const lead = { kind: 'ferret' as const, ferret: 'lead' };
+    should(facts(merged, closed, missed)).containEql({ merge: { at: at(1), why: 'it stands at spec by now' } });
+    should(facts(missed)).not.have.property('merge');
+    should(facts(merged, note(4, 'the wall is painted'), staged(5, 'work', 'built', 'its rounds passed')).merge).eql({
+      at: at(1),
+    });
+    const by = facts(
+      ...[closed, merged, staged(5, 'work', 'built', DONE_REASON), staged(6, 'built', 'done', MOVED_REASON, lead)],
+    );
+    should(by.merge).eql({ at: at(1), moved: { from: 'work', to: 'done' } });
+    should(facts(merged, closed, staged(5, 'work', 'built', 'it is built', lead))).not.have.properties([
+      ...['merge', 'closedAt'],
+    ]);
+    // A ferret's note in the same words is a note.
+    should(facts({ ...merged, actor: lead })).not.have.property('merge');
+
+    const task = { ...boardTask(), facts: by };
+    const links = linkRows(task, here).map(([, kind, ref, state, state_at]) => ({ kind, ref, state, state_at }));
+    const { body } = cardRow(task, here);
+    should(Object.keys((JSON.parse(body) as { facts: object }).facts)).eql(['unfiledOnPurpose']);
+    const read = joinTask(task.id, body, [JSON.stringify(task.history[0])], links);
+    should(read.ok && read.task.facts?.merge).eql(by.merge);
+    should(read.ok && read.task.facts?.closedAt).equal(at(2));
   });
 
   it('should keep the first 4 KiB of an event text, whole characters only', () => {

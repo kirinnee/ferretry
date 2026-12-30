@@ -34,9 +34,12 @@ import { StateModeStore, type ModesStateFile } from '@ferretry/plugin-conversati
 import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
+import { followRoutes } from './routes/follows.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
+import { noticeRoutes } from './routes/notices.ts';
 import { waitsLine } from './lib/lead-news/words.ts';
+import { NOTICE_BEAT_MS } from './lib/notices/service.ts';
 import { StartingTasks } from './lib/work/borders.ts';
 import { boardPlaces } from './places.ts';
 import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
@@ -106,6 +109,8 @@ export default implementDaemon(manifest, {
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       leadNews: stateOf('lead-news') as BoardDefs['leadNews'],
+      pulls: stateOf('pulls') as BoardDefs['pulls'],
+      pullNotices: stateOf('pull-notices') as BoardDefs['pullNotices'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
       loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
@@ -216,6 +221,7 @@ export default implementDaemon(manifest, {
       projectOf: async ferret => await world.projectBoards.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
       work: world.outcomes.port(settle),
+      pullNotices: world.notices.way,
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
@@ -349,6 +355,14 @@ export default implementDaemon(manifest, {
         await world.sweepTick(signal);
       },
     });
+    // Whoever a pull request waits for is told, and told again: also what a stop of the daemon left between the writing and the sending.
+    kernel.jobs.add({
+      id: 'board-pull-notices',
+      schedule: { every: milliseconds(NOTICE_BEAT_MS) },
+      run: async () => {
+        await world.notices.beat();
+      },
+    });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
     kernel.lifecycle.onStop(async () => await world.closeSearchIndex());
     kernel.jobs.add({
@@ -402,7 +416,7 @@ export default implementDaemon(manifest, {
       message => kernel.log.warn(message),
     );
 
-    const works = withPlaces(workSubsystem(world.work, world.spec, world.answers), places);
+    const works = withPlaces(workSubsystem(world.work, world.spec, world.answers, world.pulls.onMerge), places);
     const newTask = world.askFirst.newTask(works.triage);
 
     const writeProgress: ToolHandler = async (call, input) => {
@@ -422,7 +436,9 @@ export default implementDaemon(manifest, {
         ...taskMergeRoutes(world.merges),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
         ...onItself(workRoutes(works), world.merges),
+        ...followRoutes(world.pulls.looks),
         ...triageNewRoutes(newTask),
+        ...noticeRoutes(world.notices),
         ...onItself(designRoutes(world.designs), world.merges),
         ...onItself(designCommentRoutes(world.designComments), world.merges),
         ...findRoutes({

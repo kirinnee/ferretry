@@ -1,6 +1,8 @@
 import type { PlaceVerb, PlacesApi } from '@ferretry/core-asks/contract';
 import { headerValue, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
 import {
+  type OnMergeRequest,
+  OnMergeRequestSchema,
   parseTaskRef,
   type OpenWorkWire,
   type TaskId,
@@ -36,6 +38,8 @@ export interface WorkSubsystem {
   answer(id: TaskId, request: WorkAnswerRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   /** Something unknown on the way: a Discovery under the task, which waits for it. */
   unknown(id: TaskId, request: WorkUnknownRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  /** Where the task goes once its pull requests are merged, said before by its lead. */
+  onMerge(id: TaskId, request: OnMergeRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
   hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
@@ -58,6 +62,7 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/triage'
     | 'POST /v1/board/tasks/:taskId/answer'
     | 'POST /v1/board/tasks/:taskId/unknown'
+    | 'POST /v1/board/tasks/:taskId/on-merge'
     | 'POST /v1/board/tasks/:taskId/stage'
     | 'POST /v1/board/tasks/:taskId/hold'
     | 'PUT /v1/board/tasks/:taskId/spec'
@@ -89,6 +94,7 @@ export const workSubsystem = (
     openWork(id: TaskId, options?: { readonly all?: boolean }): Promise<OpenWorkWire | undefined>;
   },
   answers: Pick<WorkSubsystem, 'answer' | 'unknown'>,
+  onMerge: { say: WorkSubsystem['onMerge'] },
 ): WorkSubsystem => ({
   triage: async (id, request, caller, requestId) => {
     const moved = await work.triage(id, request, caller, requestId);
@@ -98,6 +104,7 @@ export const workSubsystem = (
   },
   answer: (id, request, caller, requestId) => answers.answer(id, request, caller, requestId),
   unknown: (id, request, caller, requestId) => answers.unknown(id, request, caller, requestId),
+  onMerge: (id, request, caller, requestId) => onMerge.say(id, request, caller, requestId),
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
   hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
@@ -164,6 +171,12 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkStageRequestSchema);
       return await answer(async () => workWire(await work.move(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/on-merge': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, OnMergeRequestSchema);
+      return await answer(async () => workWire(await work.onMerge(id, request, caller, requestIdOf(call))));
     },
     'POST /v1/board/tasks/:taskId/hold': async call => {
       const caller = boardAnswerer(call);

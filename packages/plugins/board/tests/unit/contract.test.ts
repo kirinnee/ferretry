@@ -40,9 +40,10 @@ describe('board wire schemas', () => {
         .success,
     ).toBe(false);
   });
-  test('the config defaults the GitHub watch on', () => {
+  test('the config defaults the GitHub watch on, and when a pull request that stands still is told', () => {
     expect(BoardConfigSchema.parse({})).toEqual({
       github: { watch: true },
+      notices: { greenAfter: 10, hangsAfter: 60, noChecksAfter: 15, takeWithin: 10 },
       projectRoots: ['~/Workspace', '~/.config'],
       work: DEFAULT_WORK_CONFIG,
     });
