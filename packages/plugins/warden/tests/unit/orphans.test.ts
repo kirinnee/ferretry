@@ -183,7 +183,7 @@ describe('planOrphanEscalations', () => {
     should(result.list.map(task => task.id)).eql(['F1']);
   });
 
-  it('should list the card, never type into it, when the owner is in an interactive chat', () => {
+  it('should tell the ferret that owns the card, also one the person chats with: it is its work', () => {
     // Arrange
     const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
 
@@ -191,8 +191,8 @@ describe('planOrphanEscalations', () => {
     const result = plan({ board: boardOf(orphanView()), fleet: [worker, chat] });
 
     // Assert
-    should(result.tell).be.empty();
-    should(result.list.map(task => task.id)).eql(['F1']);
+    should(result.tell.map(each => each.sessionId)).eql(['lead']);
+    should(result.list).be.empty();
   });
 
   it('should list a card even when nobody on this machine can be told: the item is the machine’s own', () => {
@@ -317,14 +317,14 @@ describe('planOrphanEscalations', () => {
       should(result.memory).eql(told('owner', 'boss'));
     });
 
-    it('should reach the owner silently on the list when the line ends at the owner’s own chat', () => {
+    it('should tell the lead above also when it is one the person chats with', () => {
       const chat = session({ id: 'boss', status: 'running', mode: 'interactive' });
       const fleet = [worker, under('lead', 'boss', 'stopped'), chat];
 
       const result = plan({ board: boardOf(orphanView()), fleet });
 
-      should(result.tell).be.empty();
-      should(result.list.map(task => task.id)).eql(['F1']);
+      should(result.tell.map(each => each.sessionId)).eql(['boss']);
+      should(result.list).be.empty();
     });
   });
 

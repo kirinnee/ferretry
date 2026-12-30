@@ -38,13 +38,8 @@ const NOBODYS = 'about no ferret’s work';
  */
 const PROGRAM_RAISES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   'plugins/board/daemon/board-door.ts': [1, 'money: the limit of a day; a yes to a plan is seen on a ferret’s item'],
-  // They go the Board's way next: its ferret first, else its lead, else the task.
-  'plugins/loops/daemon/lib/items/owner-items.ts': [
-    2,
-    `${NEXT}: a watch that needs a yes (its ferret's own ask), the quiet line of one that started`,
-  ],
-  'plugins/loops/daemon/lib/items/lead-ended-items.ts': [1, `${NEXT}: a result whose lead has ended`],
-  'plugins/loops/daemon/lib/items/stuck-run-items.ts': [1, `${NEXT}: a task that stopped moving; the full disk stays`],
+  'plugins/loops/daemon/lib/items/owner-items.ts': [1, `${NEXT}: a watch that needs a yes (its ferret's own ask)`],
+  'plugins/loops/daemon/lib/items/stuck-run-items.ts': [1, `${NOBODYS}: the disk of this computer is full`],
   // What a ferret asked for in this moment, and may not give itself.
   'plugins/accounts/daemon/lib/change-password/service.ts': [1, `${OWN_ACT}: a new password`],
   'plugins/accounts/daemon/lib/device-codes/service.ts': [1, `${OWN_ACT}: a code of a device`],
@@ -71,7 +66,10 @@ const PROGRAM_RAISES: Readonly<Record<string, readonly [times: number, why: stri
   // The ferret stands at a prompt of its own program and can say nothing.
   'plugins/conversation/daemon/prompts/adapters/prompt-asks.ts': [2, SILENT],
   'plugins/conversation/daemon/questions/adapters/question-asks.ts': [1, SILENT],
-  'plugins/warden/daemon/asks.ts': [4, `${SILENT}, or the whole computer is in trouble`],
+  'plugins/warden/daemon/asks.ts': [
+    4,
+    `${SILENT}; no ferret is left for a task; news of a pull request that its ferret and every lead above did not take; the whole computer is in trouble`,
+  ],
   // About no ferret's work: a login, a device, a plugin, the settings.
   'plugins/access/daemon/lib/pair-asks/service.ts': [1, `${NOBODYS}: a new device`],
   'plugins/accounts/daemon/lib/identity-relink.ts': [1, `${NOBODYS}: a sign-in to link again`],
