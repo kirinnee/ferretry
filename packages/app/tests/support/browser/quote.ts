@@ -29,6 +29,21 @@ const placeOf = async (page: Page, text: string) => {
         const last = lines[lines.length - 1];
         if (first === undefined || last === undefined || first.width === 0) continue;
         (window as unknown as { __words: Range }).__words = range;
+        // What happens to the node the words stand in from now on (a page that writes it again collapses every mark on it, whoever made it).
+        const w = window as unknown as { __moves?: string[]; __watch?: MutationObserver; __stamp?: number };
+        w.__watch?.disconnect();
+        w.__moves = [];
+        w.__watch = new MutationObserver(list => {
+          for (const change of list)
+            if (
+              change.target === node ||
+              change.target === parent ||
+              [...change.removedNodes].some(gone => gone === node)
+            )
+              w.__moves?.push(`${change.type}@${Math.round(performance.now())}`);
+        });
+        w.__watch.observe(document.body, { subtree: true, characterData: true, childList: true });
+        w.__stamp = Math.round(performance.now());
         return { first, last };
       }
       return null;
@@ -69,6 +84,9 @@ export const mark = async (page: Page, text: string, phone: boolean) => {
       const lines = range === undefined ? [] : [...range.getClientRects()];
       const seen = window.visualViewport;
       return {
+        moves: (window as unknown as { __moves?: string[] }).__moves ?? null,
+        marked: (window as unknown as { __stamp?: number }).__stamp ?? null,
+        now: Math.round(performance.now()),
         selected: selection?.toString().slice(0, 60) ?? null,
         rangeCount: selection?.rangeCount ?? 0,
         collapsed: selection?.rangeCount ? selection.getRangeAt(0).collapsed : null,
