@@ -315,6 +315,17 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
     return found;
   }
 
+  /** The tasks that failed while a pull request of theirs is still open: their lane is closed, so no read of the open ones has them. */
+  async failedWithPulls(): Promise<readonly Task[]> {
+    const rows = this.unwrap(
+      await this.db.read<{ card_id: string }>(
+        `SELECT DISTINCT l.card_id FROM card_links l JOIN tasks t ON t.id = l.card_id WHERE l.kind = 'pr' AND l.state IN ('open', 'unknown') AND t.stage = 'failed' AND t.dropped = 0 AND t.archived_at IS NULL LIMIT ${MAX_NEIGHBOURS}`,
+        [],
+      ),
+    );
+    return await this.many(rows.map(row => row.card_id as TaskId));
+  }
+
   async neighbourhood(id: TaskId, options: { readonly tail?: number } = {}): Promise<readonly Task[]> {
     const card = await this.get(id, options).catch((error: unknown) => {
       if (error instanceof CardQuarantinedError)
@@ -859,13 +870,13 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
   }
 
   /**
-   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the two moments) of these
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the moments) of these
    * cards: one indexed read on the primary key, split when a page is too large.
    */
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at', 'merge-at', 'closed-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {

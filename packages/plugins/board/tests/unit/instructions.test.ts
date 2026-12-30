@@ -25,7 +25,7 @@ describe('the Board instruction', () => {
       '### Tasks',
       'Board off (`fy board`): no `--new`, tasks only under yours (`--parent`).',
       'The owner never works on the board',
-      'a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.',
+      'a task (`&F12`, never `#F12`) asks nothing. Their wishes: top-level, never `--parent`.',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])
@@ -40,10 +40,11 @@ describe('the Board instruction', () => {
       "- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title \"<2-5 words>\"`. It takes the owner's newest words; another wish: `--ask - <<'EOF'`, their words, `EOF`.",
     );
     for (const word of [
-      'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
+      'A question about what is there, with nothing to change, is just answered: no task.',
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
       'Two tasks for one wish: `fy task merge F12 --into F8 --why "<reason>"`, into the older one.',
-      'Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on.',
+      'Only you move your tasks, forward and back: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on.',
+      'A PR wakes you: `fy task on-merge F12 built`, `fy notice follow <PR>`.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
