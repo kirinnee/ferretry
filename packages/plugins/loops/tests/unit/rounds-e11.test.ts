@@ -370,7 +370,7 @@ describe('a breaker trip', () => {
     expect(told()).toHaveLength(1);
     expect(told()[0]).toMatchObject({ ferret: 'fy-lead' });
     expect(told()[0]?.message).toContain('Rounds stopped after round 3: ');
-    expect(told()[0]?.message).toContain('same-needs-open');
+    expect(told()[0]?.message).toContain('The same needs stayed open');
     expect(told()[0]?.message).toContain('The task stays where it is and nobody was asked: you decide');
     await r.ticks(3);
     expect(r.fakes.notes).toHaveLength(1);

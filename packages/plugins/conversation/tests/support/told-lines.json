@@ -16,6 +16,11 @@
   },
   "a plan put aside with words": {
     "sendId": "tell:board:spec-park-answer-1",
+    "message": "The owner said not now to the spec of &F1 (version 1): do not go on with it until the owner asks for it, and put it aside (fy task stage F1 parked). They wrote with it:\n> After the rain",
+    "chat": "You said not now to the plan of &F1:\n\nAfter the rain"
+  },
+  "a plan put aside with words, as an earlier build said it": {
+    "sendId": "tell:board:spec-park-answer-1",
     "message": "The owner parked &F1 for now: do not go on with it until the owner asks for it. They wrote with it:\n> After the rain",
     "chat": "You put &F1 aside for now:\n\nAfter the rain"
   },
@@ -46,6 +51,11 @@
     "chat": "You asked for changes to the design of &F1"
   },
   "a design put aside": {
+    "sendId": "tell:board:design-park-answer-1",
+    "message": "The owner said not now to the design of &F1 (version 2): do not go on with it until the owner asks for it, and put it aside (fy task stage F1 parked).",
+    "chat": "You said not now to the design of &F1"
+  },
+  "a design put aside, as an earlier build said it": {
     "sendId": "tell:board:design-park-answer-1",
     "message": "The owner put &F1 aside for now: do not go on with it until the owner asks for it.",
     "chat": "You put &F1 aside for now"
