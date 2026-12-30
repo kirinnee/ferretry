@@ -63,7 +63,8 @@ export const newestOfNeighbours = async <Row extends { readonly raiser: string }
 
 /**
  * Whether a ferret's item may stand on a topic it does not lead: an OPEN one that a ferret of its project made. The topic's own text stays its
- * lead's, a topic of a plugin or of the program takes nobody's, and one that is put away is not opened again by another ferret. A sub-ferret
+ * lead's, a topic of a plugin or of the program takes nobody's, and one that is put away takes no NEW item of another ferret (a new round of an
+ * item that stands there already opens it, unless the owner closed it or it was deleted: `replacedOf`). A sub-ferret
  * never gets here: it raises nothing (`checkRaiseAuthority`, the route's own refusal), and is refused once more by its record.
  */
 export const takesItemsOf = async (
