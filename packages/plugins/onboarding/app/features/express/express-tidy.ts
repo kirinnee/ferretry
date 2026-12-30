@@ -4,7 +4,7 @@
  * really taken it away, so a lost connection or a reload in the middle only puts it off. Kept for this tab.
  */
 import { z } from 'zod';
-import { type Client, undo } from './express-ops.ts';
+import { type Client, signedIn, undo } from './express-ops.ts';
 
 const TrySchema = z.object({
   id: z.string(),
@@ -59,6 +59,22 @@ export const keepTry = (daemon: string, id: string): void => {
 export const leaveTry = (id: string): void => {
   running.delete(id);
 };
+
+/**
+ * The login of a sign-in a reload cut off, where the machine has it already: it is KEPT, and answered so the page goes on from it. The
+ * sign-in itself is ended first; the machine looks for a saved login before it ends one. Only the last try counts, and only one that was a
+ * sign-in: everything else is {@link tidyUp}'s.
+ */
+export async function keepSaved(client: Client, daemon: string): Promise<string | undefined> {
+  const cut = read(daemon).at(-1);
+  if (cut?.flow === undefined || cut.login === undefined || cut.ferret !== undefined || running.has(cut.id))
+    return undefined;
+  // One the machine no longer knows has ended by itself, and any other refusal is met again when the try is taken away.
+  await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: cut.flow } }).catch(() => undefined);
+  if (!(await signedIn(client, cut.login))) return undefined;
+  keepTry(daemon, cut.id);
+  return cut.login;
+}
 
 /**
  * Takes away what every left try made. What the machine could not take away now stays on the list for the next time. Answers whether a ferret

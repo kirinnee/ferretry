@@ -406,6 +406,24 @@ describe('Express, as the person meets it', () => {
     }
   });
 
+  it('a plan: a page loaded anew after the login was saved goes on from it, and starts no second sign-in', async () => {
+    const world = planWorld();
+    try {
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have: 'claude' }));
+      sessionStorage.setItem(TRIES, JSON.stringify([{ id: 't', login: 'claude', flow: 'f1' }]));
+      world.machine.logins.add('claude');
+      await draw({ client: world.client });
+      await turns(40);
+      expect(world.ended).toEqual([{ flowId: 'f1' }]);
+      expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toMatchObject({ at: 'ready', login: 'claude' });
+      expect([...world.machine.logins]).toContain('claude');
+      expect(world.starts).toEqual([]);
+      expect(sessionStorage.getItem(TRIES)).toBeNull();
+    } finally {
+      world.restore();
+    }
+  });
+
   it('a plan: one code is one request however many presses reach it (paste, Check, a double press)', async () => {
     const world = planWorld();
     try {

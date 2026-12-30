@@ -46,7 +46,7 @@ import {
   wordsOf,
 } from './express-ops.ts';
 import { ConnectGithubPage } from './github-panel.tsx';
-import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
+import { keepSaved, keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
 import {
   HavePage,
   KeyPage,
@@ -193,7 +193,22 @@ function Pages({
     },
     [client, daemon, stays],
   );
-  useEffect(() => void tidy(), [tidy]);
+  /** Where a reload found this tab. */
+  const opened = useRef(place);
+  useEffect(() => {
+    const at = opened.current;
+    opened.current = START;
+    // A sign-in the reload cut off although the machine has the login: the page goes on where Next would have led.
+    if (at.at === 'plan')
+      tidying.current = keepSaved(client, daemon).then(
+        login => {
+          const tool = haveOf(at.have)?.plan?.tool;
+          if (login !== undefined && tool !== undefined) go({ at: 'ready', have: at.have, tool, login });
+        },
+        () => undefined,
+      );
+    void tidy();
+  }, [client, daemon, go, tidy]);
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.
   const prefixes = useMemo(() => readPrefixes(client).catch((): readonly KeyPrefixes[] => []), [client]);
 

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom } from '@ferretry/app/testing';
 import { haveOf } from '../../../app/features/express/express-model.ts';
 import { type Client, runFor, takeKey, undo } from '../../../app/features/express/express-ops.ts';
-import { leaveTry, noteTry, startTry, tidyUp } from '../../../app/features/express/express-tidy.ts';
+import { keepSaved, leaveTry, noteTry, startTry, tidyUp } from '../../../app/features/express/express-tidy.ts';
 import { expressMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
@@ -70,6 +70,55 @@ describe('a key whose time was over', () => {
       expect([[...fake.logins], [...fake.secrets], kept()]).toEqual([[], [], []]);
     },
   );
+});
+
+describe('a sign-in a reload cut off', () => {
+  /** The machine ends a sign-in it is asked to end; `saved` is the login it holds. */
+  const world = (saved: string | undefined, end: () => Promise<unknown> = async () => undefined) => {
+    const fake = expressMachine('ok');
+    if (saved !== undefined) fake.logins.add(saved);
+    const ended: unknown[] = [];
+    const client: Client = {
+      call: (async (route: string, init: { params?: unknown }) => {
+        if (route !== 'DELETE /v1/logins/sign-in/:flowId') return await fake.client.call(route as never, init as never);
+        ended.push(init.params);
+        return await end();
+      }) as unknown as Client['call'],
+    };
+    return { client, ended, logins: fake.logins };
+  };
+
+  it('keeps the login the machine has already, and asks for the end of the sign-in first', async () => {
+    const { client, ended, logins } = world('codex');
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
+    expect(await keepSaved(client, 'd')).toBe('codex');
+    expect(ended).toEqual([{ flowId: 'f1' }]);
+    await tidyUp(client, 'd');
+    expect([[...logins], kept()]).toEqual([['codex'], []]);
+  });
+
+  it('keeps it too when the machine no longer knows the sign-in', async () => {
+    const { client } = world('codex', () => Promise.reject(new Error('unknown')));
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
+    expect(await keepSaved(client, 'd')).toBe('codex');
+  });
+
+  it('leaves everything else to the clean-up: not signed in, a key, a first ferret, a try that runs, and nothing at all', async () => {
+    const none = world(undefined);
+    expect(await keepSaved(none.client, 'd')).toBeUndefined();
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
+    expect(await keepSaved(none.client, 'd')).toBeUndefined();
+    expect(kept()).toHaveLength(1);
+    const { client, ended } = world('codex');
+    noteTry('d', { id: 'key', login: 'codex', secret: 'S' });
+    expect(await keepSaved(client, 'd')).toBeUndefined();
+    noteTry('d', { id: 'hello', login: 'codex', flow: 'f1', ferret: 'x' });
+    expect(await keepSaved(client, 'd')).toBeUndefined();
+    startTry('d', { id: 'now', login: 'codex', flow: 'f1' });
+    expect(await keepSaved(client, 'd')).toBeUndefined();
+    leaveTry('now');
+    expect(ended).toEqual([]);
+  });
 });
 
 describe('a login the machine only takes away with a passkey', () => {
