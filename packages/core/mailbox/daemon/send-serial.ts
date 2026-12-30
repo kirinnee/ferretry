@@ -30,3 +30,37 @@ export function oneSendAtATime<Ferret extends string, Request extends { readonly
     }
   };
 }
+
+/**
+ * THE SENDS THAT HAVE ARRIVED AND ARE NOT ANSWERED YET. Between a send's arrival and its first line in the queue or the
+ * ledger its files are copied, its text is prepared and the ferret's terminal is opened: a look at the two in that moment
+ * finds nothing, and "no such message" would be said of one that is typed a second later. Whoever is about to say it waits
+ * here first ({@link SendsUnderWay.settled}).
+ */
+export class SendsUnderWay {
+  readonly #under = new Map<string, Set<Promise<unknown>>>();
+
+  async during<Result>(ferret: string, sendId: string, work: () => Promise<Result>): Promise<Result> {
+    const key = `${ferret}\u0000${sendId}`;
+    const running = work();
+    const all = this.#under.get(key) ?? new Set<Promise<unknown>>();
+    all.add(running);
+    this.#under.set(key, all);
+    try {
+      return await running;
+    } finally {
+      all.delete(running);
+      if (all.size === 0) this.#under.delete(key);
+    }
+  }
+
+  /** `none`: no send of this id is under way. `ended`: there was one, and it is answered. `still`: it outlasted `limit`. */
+  async settled(ferret: string, sendId: string, limit: () => Promise<void>): Promise<'none' | 'ended' | 'still'> {
+    const all = this.#under.get(`${ferret}\u0000${sendId}`);
+    if (all === undefined) return 'none';
+    return await Promise.race([
+      Promise.allSettled([...all]).then(() => 'ended' as const),
+      limit().then(() => 'still' as const),
+    ]);
+  }
+}
