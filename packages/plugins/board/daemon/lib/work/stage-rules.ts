@@ -138,10 +138,12 @@ export const triagedWork = (
   // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
   const origin = task.work.origin;
   const kind = (origin === undefined ? undefined : ORIGIN_KIND[origin.kind]) ?? record.kind;
-  // A plan nobody had to say yes to was let through for what the task was then: what it is now is judged on its next version.
+  // A plan nobody had to say yes to was let through for what the task was then: what it is now is judged on its next version. A lead's yes stands, unless
+  // the task is now one the owner has to say yes to.
   const { spec } = task.work;
+  const via = spec?.approved?.via;
   const plan =
-    spec?.approved !== undefined && spec.approved.via !== 'owner'
+    spec !== undefined && (via === 'none' || (via === 'lead' && hasHisTag(record.risk.tags, mitigation)))
       ? (({ approved: _old, ...rest }) => rest)(spec)
       : spec;
   const work: WorkBlock = {
