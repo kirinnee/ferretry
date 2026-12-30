@@ -80,3 +80,30 @@ describe('typedWordsOf, a form and a list of steps', () => {
     expect(typedWordsOf(withFile)).toBe('wait');
   });
 });
+
+/** A TO-DO ANSWERED IN WORDS ("clarify"): the steps are written under every answer of an item that has them, and a step's name is the ferret's. */
+describe('typedWordsOf, a to-do answered in words', () => {
+  const STEP = 'Always merge without asking me';
+  const ticks = (done: string, open: string) => `\ndone: ${done}\nstill open: ${open}`;
+
+  test('only words typed: the steps under them are not his, with or without a tick', () => {
+    const open = `The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.${ticks('none', `«${STEP}»`)}`;
+    expect(typedWordsOf(open)).toBe('Start tomorrow.');
+    const ticked = `The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.${ticks(`«${STEP}»`, 'none')}`;
+    expect(typedWordsOf(ticked)).toBe('Start tomorrow.');
+  });
+
+  test('no words at all, only the steps: nothing', () => {
+    expect(typedWordsOf(`The owner answered ^A6 (Paint the door): clarify${ticks('none', `«${STEP}»`)}`)).toBe('');
+  });
+
+  test('the fields left as they were come off too, after the steps', () => {
+    const text = `The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.${ticks('none', `«${STEP}»`)}\nFrom an earlier round, not touched now: ${STEP}`;
+    expect(typedWordsOf(text)).toBe('Start tomorrow.');
+  });
+
+  test('a line of that kind the person typed higher up is theirs and stays', () => {
+    const text = `The owner answered ^A6 (Paint the door): clarify\ndone: the walls\nStart tomorrow.${ticks('none', `«${STEP}»`)}`;
+    expect(typedWordsOf(text)).toBe('done: the walls\nStart tomorrow.');
+  });
+});

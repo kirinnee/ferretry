@@ -12,6 +12,7 @@ import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { ownerWordsDoorsExemption } from './owner-words-doors-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
@@ -478,6 +479,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
+  ({ edge }) => ownerWordsDoorsExemption(edge), // One Board test walks every door that reads the owner's words, over the real Conversation reader and Asks rules
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash

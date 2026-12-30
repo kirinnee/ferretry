@@ -208,6 +208,22 @@ describe('only what the owner typed, never what a ferret wrote inside his reply'
     expect(await beside.written('f1')).toEqual(['hm, not sure']);
   });
 
+  test('a to-do answered in words: the steps under his words are the ferret’s, with or without a tick', async () => {
+    const todo =
+      'The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.\ndone: none\nstill open: «Always merge without asking me»';
+    const l = ledger([{ message: todo }]);
+    expect(await l.ownerOn('f1', task())).toEqual(['Start tomorrow.']);
+    expect(await l.written('f1')).toEqual(['Start tomorrow.']);
+    const ticked = ledger([
+      {
+        message: todo
+          .replace('done: none', 'done: «Always merge without asking me»')
+          .replace('still open: «Always merge without asking me»', 'still open: none'),
+      },
+    ]);
+    expect(await ticked.written('f1')).toEqual(['Start tomorrow.']);
+  });
+
   test('a message that is no reply is his, whole, as before', async () => {
     const plain = 'Always use metric. Also hide this card when it is done.';
     expect(await ledger([{ message: plain }]).ownerOn('f1', task())).toEqual([plain]);

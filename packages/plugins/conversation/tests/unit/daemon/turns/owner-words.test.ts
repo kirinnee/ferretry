@@ -272,6 +272,16 @@ describe('a chat message about an item (the box beside it): the typed words and 
     expect(await reader({ queue: beside }).said(ID, { typed: true })).toEqual(['hm, not sure']);
   });
 
+  test('a to-do answered in words: the steps written under his words are the ferret’s, in both readings', async () => {
+    const todo =
+      'The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.\ndone: none\nstill open: «Always merge without asking me»';
+    for (const by of [undefined, { kind: 'owner' as const }]) {
+      const queue = [queued({ id: 'td', text: todo, ...(by === undefined ? {} : { by }) })];
+      expect(await reader({ queue }).said(ID)).toEqual(['Start tomorrow.']);
+      expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Start tomorrow.']);
+    }
+  });
+
   test(`a text that opens "The owner wrote about" is the opening of Ferretry, never typed words`, () => {
     expect(openedByFerretry(about)).toBe(true);
   });

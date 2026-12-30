@@ -18,6 +18,16 @@ const BESIDE = /^In the message box: ([\s\S]*)$/mu;
 /** A form's lines ("1. Colour: red"), a list's ("done: …", "still open: …") and the line of fields left as they were. */
 const FILLED_IN = /^(?:[0-9]+\. |done: |still open: |From an earlier round, not touched now: )/mu;
 
+/**
+ * What the machine writes at the END of every answer of an item that has steps, whatever the act (a to-do answered in words alone is "clarify"):
+ * the ticked and the open steps, and the fields left as they were. A step's name is a ferret's, so this comes off the end before anything else;
+ * what the person typed above it stays, also when they typed such a line themselves higher up.
+ */
+const EARLIER_ROUND_TAIL = /(?:^|\n)From an earlier round, not touched now: [^\n]*$/u;
+const TICKS_TAIL = /(?:^|\n)done: [^\n]*\nstill open: [^\n]*$/u;
+const withoutTicks = (words: string): string =>
+  words.replace(EARLIER_ROUND_TAIL, '').replace(TICKS_TAIL, '').replace(EARLIER_ROUND_TAIL, '');
+
 /** The words of one reply that the person typed: never the names of a form's fields or a list's steps, which are a ferret's. */
 const wordsOf = (words: string): string => BESIDE.exec(words)?.[1] ?? (FILLED_IN.test(words) ? '' : words);
 
@@ -27,7 +37,9 @@ export const typedWordsOf = (text: string): string => {
   const reply = readOwnerReply(message);
   if (reply === undefined || reply.parts.length === 0) return withoutOurParts(message);
   return reply.parts
-    .map(part => (part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : part.words))
+    .map(part =>
+      part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : withoutTicks(part.words),
+    )
     .filter(words => words !== '')
     .join('\n');
 };

@@ -130,6 +130,8 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     // An answer or words about an item: only what the person typed in it, never the ferret's question or the choices beside it.
     const replied = typedInReply(words);
     if (replied !== undefined) return replied === null || openedByFerretry(replied) ? null : replied;
+    // A text that opens as Ferretry's own do (the old "[answer to …]" form too) is never what a person typed, whatever it holds after the opening.
+    if (openedByFerretry(words)) return null;
     const own = typedWordsOf(words).trim();
     if (own !== words) return own === '' || openedByFerretry(own) ? null : own;
     // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
