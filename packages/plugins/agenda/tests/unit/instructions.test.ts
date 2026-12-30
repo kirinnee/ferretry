@@ -18,7 +18,7 @@ describe('the Agenda instructions', () => {
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'Only what stands on the agenda is guaranteed to reach the owner. What you write here may never be read.',
+      'Only what stands on the agenda is guaranteed to reach the owner.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
       // The owner, 30 Dec 2026: the answer first, never his question on top; one short line at the end, his words under More.
       '**The answer first**, never their question on top',
@@ -53,6 +53,7 @@ describe('the Agenda instructions', () => {
       'Ask anew on that same item (`put`), not beside it. Rewrite it for their answer; a field asked again keeps its `id`.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',
+      'and "what do you still need?": name your open items in the chat.',
       'read every item: is every answer on one, and no two for one thing?',
       'Before you end the turn',
       'Build nothing before.',
