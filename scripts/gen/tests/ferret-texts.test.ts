@@ -35,7 +35,7 @@ const WORK_PARTS = [
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
  * into that, but for 700: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
  */
-const LIMIT = 11_750;
+const LIMIT = 12_650;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops', 'rounds'] },

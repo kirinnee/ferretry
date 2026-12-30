@@ -10,7 +10,7 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import type { PrUpdate } from '../../../daemon/lib/board/pr-cache.ts';
-import { asksMergedGreen, isMergedIn, mergedAll } from '../../../daemon/lib/work/github-moves.ts';
+import { asksMergedGreen, isMergedIn, mergedAll, mergedWords } from '../../../daemon/lib/work/github-moves.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { shippedIn, targetEvents } from '../../../daemon/lib/board/graph.ts';
@@ -377,7 +377,7 @@ describe('asksMergedGreen: total and cheap', () => {
   });
 });
 
-describe('a merge moves nothing: it is said once, in the story and to the lead', () => {
+describe('a merge moves nothing: it is said once in the story, and its lead reads it from there', () => {
   const OWN = SPEC.replace('merged green', 'run the suite');
   const merges = async (task: Task, over: object = {}) => {
     const world = workWorld([task]);
@@ -387,76 +387,100 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
   const LINE = 'PR #1 merged: its lead says where the task stands now';
 
   it.each<[string, string, object, string]>([
-    ['a plan that asks for the merge alone', SPEC, {}, '&F1 merged (next: fy task stage F1 built).'],
+    [
+      'a plan that asks for the merge alone',
+      SPEC,
+      {},
+      'PR #1 of &F1 merged; it stands at work (next: fy task stage F1 built).',
+    ],
     [
       'a plan that names a check of its own',
       OWN,
       {},
-      '&F1 merged (next: run the check its plan names, then fy task stage F1 built).',
+      'PR #1 of &F1 merged; it stands at work (next: run the check its plan names, then fy task stage F1 built).',
     ],
-    ['red checks', SPEC, { checks: 'failing' }, '&F1 merged with red checks (next: fy task stage F1 built).'],
+    [
+      'red checks',
+      SPEC,
+      { checks: 'failing' },
+      'PR #1 of &F1 merged with red checks; it stands at work (next: fy task stage F1 built).',
+    ],
     [
       'another branch',
       SPEC,
       { baseRef: 'feat/y', intoDefault: false },
-      '&F1 merged into feat/y, which is not the branch it is for (next: fy task stage F1 built).',
+      'PR #1 of &F1 merged into feat/y, which is not the branch it is for; it stands at work (next: fy task stage F1 built).',
     ],
     [
       'another branch, with red checks',
       SPEC,
       { baseRef: 'feat/y', intoDefault: false, checks: 'failing' },
-      '&F1 merged into feat/y, which is not the branch it is for, with red checks (next: fy task stage F1 built).',
+      'PR #1 of &F1 merged into feat/y, which is not the branch it is for, with red checks; it stands at work (next: fy task stage F1 built).',
     ],
     [
       'the branch its plan names',
       `${SPEC}\n\n## Repos\n\n- o/r into next`,
       { baseRef: 'next', intoDefault: false },
-      '&F1 merged (next: fy task stage F1 built).',
+      'PR #1 of &F1 merged; it stands at work (next: fy task stage F1 built).',
     ],
   ])('%s', async (_name, spec, over, message) => {
-    const { outcome, stored } = await merges(makeTask({}, [opened()], spec), over);
-    should(outcome.nudges.map(({ reason, message: words }) => [reason, words])).deepEqual([['merged', message]]);
+    const { stored } = await merges(makeTask({}, [opened()], spec), over);
+    should(mergedWords(stored())).equal(message);
     should(stored().work.stage).equal('work');
     should(stored().links.prs[0]?.state).equal('merged');
     should(notes(stored())).deepEqual([LINE]);
   });
 
   it('should name the move to done for a task that builds nothing', async () => {
-    const { outcome } = await merges(makeTask({ kind: 'act', triage: triage({ kind: 'act' }) }, [opened()]));
-    should(outcome.nudges[0]?.message).equal('&F1 merged (next: fy task stage F1 done).');
+    const { stored } = await merges(makeTask({ kind: 'act', triage: triage({ kind: 'act' }) }, [opened()]));
+    should(mergedWords(stored())).equal('PR #1 of &F1 merged; it stands at work (next: fy task stage F1 done).');
   });
 
   it('should say it once: another poll of the same merge, and a merge that was there before, say nothing', async () => {
     const { world, stored } = await merges(makeTask({}, [opened()]));
-    should((await world.board.recordPullRequests(ID, seen())).nudges).deepEqual([]);
+    await world.board.recordPullRequests(ID, seen());
     should(notes(stored())).deepEqual([LINE]);
     const old = await merges(makeTask({}, [pr({ headRefName: 'feat/x' })]));
-    should(old.outcome.nudges).deepEqual([]);
     should(notes(old.stored())).deepEqual([]);
   });
 
   it('should wait for the last one: with another pull request open nothing is said', async () => {
     const second = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
-    const { outcome } = await merges(makeTask({}, [opened(), second]));
-    should(outcome.nudges).deepEqual([]);
+    should(notes((await merges(makeTask({}, [opened(), second]))).stored())).deepEqual([]);
     const closed = { ...second, state: 'closed' as const };
-    should((await merges(makeTask({}, [opened(), closed]))).outcome.nudges).have.length(1);
+    should(notes((await merges(makeTask({}, [opened(), closed]))).stored())).deepEqual([LINE]);
   });
 
   it('should say nothing of a task that is over or dropped', async () => {
     for (const task of [
-      makeTask({ stage: 'built', milestones: { builtAt: NOW } }, [opened()]),
       makeTask({ stage: 'done' }, [opened()]),
       { ...makeTask({}, [opened()]), dropped: { at: NOW, reason: 'no' } } as Task,
     ])
-      should((await merges(task)).outcome.nudges).deepEqual([]);
+      should(notes((await merges(task)).stored())).deepEqual([]);
   });
 
-  it('should end the task of a lead that said done before, and tell it nothing', async () => {
-    const { outcome, stored } = await merges(makeTask({ doneSignalledAt: NOW }, [opened()]));
+  it('should say it of a task that was called built before its merge', async () => {
+    const { stored } = await merges(makeTask({ stage: 'built', milestones: { builtAt: NOW } }, [opened()]));
+    should(notes(stored())).deepEqual([LINE]);
+    should(mergedWords(stored())).startWith('PR #1 of &F1 merged; it stands at built');
+  });
+
+  it('should say it when the last open one is closed beside one that was merged before', async () => {
+    const other = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
+    const { stored } = await merges(makeTask({}, [pr(), other]), {
+      url: other.url,
+      state: 'closed',
+      mergedAt: null,
+      mergeSha: null,
+    });
+    should(notes(stored())).deepEqual(['PR #2 was closed without merging', LINE]);
+  });
+
+  it('should end the task of a lead that said done before', async () => {
+    const { stored } = await merges(makeTask({ doneSignalledAt: NOW }, [opened()]));
     should(stored().work.stage).equal('done');
     should(stored().work.doneSignalledAt).equal(undefined);
-    should(outcome.nudges).deepEqual([]);
+    should(notes(stored())[0]).equal('PR #1 merged: its lead said before where it goes');
   });
 
   it('should say it in the write that only caches, and end a kept done once the clash queue is settled', async () => {
@@ -470,7 +494,7 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
     const cached = await told.board.githubBatch(
       async batch => await batch.recordPullRequests(ID, seen(), undefined, true),
     );
-    should(cached.nudges).have.length(1);
+    should(notes(cached.task)).deepEqual([LINE]);
   });
 
   it('should skip an archived board without an event or error, and say it on the next poll after the unarchive', async () => {
@@ -478,10 +502,10 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
     const before = makeTask({}, [opened()]);
     const world = workWorld([before], { archived: async () => (archived ? 'Old project' : undefined) });
     const at = before.history.at(-1)?.seq;
-    should(await world.board.recordPullRequests(ID, seen(), at)).deepEqual({ task: null, nudges: [] });
+    should(await world.board.recordPullRequests(ID, seen(), at)).deepEqual({ task: null });
     should(world.store.cards.get(ID)).deepEqual(before);
     archived = false;
-    should((await world.board.recordPullRequests(ID, seen(), at)).nudges).have.length(1);
+    should(notes((await world.board.recordPullRequests(ID, seen(), at)).task)).deepEqual([LINE]);
   });
 });
 
