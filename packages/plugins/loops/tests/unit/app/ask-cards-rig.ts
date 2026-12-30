@@ -1,4 +1,5 @@
 /** The shared rig of the `ask:loops` card tests: a fake client that records every call, rows and tasks with invented words, and two small DOM helpers. */
+import { type ComposerQuoteTarget, daemonFerretScope, registerComposerQuoteTarget } from '@ferretry/app';
 import { interact } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { taskView } from '../../support/task-view.ts';
@@ -92,4 +93,27 @@ export const typeInto = async (root: ParentNode, selector: string, text: string)
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(node, text);
     node.dispatchEvent(new Event('input', { bubbles: true }));
   });
+};
+
+const boxes: (() => void)[] = [];
+
+/** A message box that stands on the item's page (machine, ferret f1, item A6) with these words in it; `over` adds what a real box may hold. */
+export const inBox = (text: string, over: Partial<ComposerQuoteTarget> = {}): { readonly draft: () => string } => {
+  let draft = text;
+  boxes.push(
+    registerComposerQuoteTarget({
+      ...daemonFerretScope({ daemonId: 'machine' }, 'f1', 'A6'),
+      draft: () => draft,
+      replaceDraft: next => {
+        draft = next;
+      },
+      ...over,
+    }),
+  );
+  return { draft: () => draft };
+};
+
+/** Takes every box a test put on the page away. */
+export const dropBoxes = (): void => {
+  for (const off of boxes.splice(0)) off();
 };

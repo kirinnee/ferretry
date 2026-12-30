@@ -2,18 +2,20 @@
  * THE STOPPED-LOOP CARD (`ask:loops`, key `loops.held:<task>:g<generation>:<round>`): the rounds of a task stopped and the task
  * is held for the owner. The card reads the task LIVE from the Board and is current only while its `work.ownerHold.ask` is
  * the hold this item stands for. Three choices, each ONE call to the Board's `hold` route naming that hold: More rounds, New
- * spec, and Drop it (which asks for a second tap). While loops are switched off nobody could run more rounds, so the card says that instead. The words he types travel with the choice and are never lost on a refusal.
+ * spec, and Drop it (which asks for a second tap). While loops are switched off nobody could run more rounds, so the card says that instead. The card has no field of its own:
+ * what stands in the message box of the item's page travels with the choice (`lib/held-box.ts`), leaves the box only after the machine said yes, and is never lost on a refusal.
  */
 import { daemonOfClient, usePluginOff, viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { readTask, type WorkHoldChoice } from '@ferretry/plugin-board/contract';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { LoopsAskCard } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { knownNotSent, refusalWords } from '../../lib/ask-words.ts';
-import { HOLD_CHOICES, holdRequest, MAX_HOLD_WORDS } from '../../lib/hold-request.ts';
+import { emptyHeldBox, type HeldWhere, heldBoxOf, heldWordsOf } from '../../lib/held-box.ts';
+import { HOLD_CHOICES, holdRequest } from '../../lib/hold-request.ts';
 import './ask-cards.css';
 
 type Client = Pick<PluginClient, 'call'>;
@@ -140,8 +142,9 @@ function HeldBody({
   card,
   read,
   reload,
-  words,
-  setWords,
+  said,
+  setSaid,
+  where,
   outcome,
   setOutcome,
   loopsOff,
@@ -150,9 +153,11 @@ function HeldBody({
   readonly card: HeldAsk;
   readonly read: HeldTask;
   readonly reload: () => void;
-  /** His words live in HeldCard, above the read, so a failed reload never takes them away. */
-  readonly words: string;
-  readonly setWords: (words: string) => void;
+  /** The words that went with the last press live in HeldCard, above the read, so a failed reload never takes them away. */
+  readonly said: string;
+  readonly setSaid: (words: string) => void;
+  /** Whose message box the words come from. */
+  readonly where: HeldWhere | undefined;
   /** What the last press came to: kept in HeldCard so a failed re-read cannot change what is said about it. */
   readonly outcome: PressOutcome | null;
   readonly setOutcome: (outcome: PressOutcome | null) => void;
@@ -160,6 +165,14 @@ function HeldBody({
 }): ReactNode {
   const [sending, setSending] = useState<WorkHoldChoice | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // The box is not ours: nothing tells when it changes, so the card looks at it again while it is drawn.
+  const [, setLook] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setLook(look => look + 1), 500);
+    return () => clearInterval(timer);
+  }, []);
+  const box = heldBoxOf(where);
+  const inBox = heldWordsOf(box);
   const answered = outcome?.kind === 'sent' ? outcome.choice : null;
   const refusal = outcome?.kind === 'refused' ? outcome.why : null;
   const unknown = outcome?.kind === 'unknown';
@@ -176,16 +189,24 @@ function HeldBody({
       return;
     }
     setConfirming(false);
+    // Read again at the press itself: what stands in the box NOW is what goes. What it cannot carry stops the press, and nothing is taken out.
+    const { words, holds } = heldWordsOf(heldBoxOf(where));
+    if (holds !== undefined) {
+      setOutcome({ kind: 'refused', why: holds });
+      return;
+    }
     setSending(choice);
     setOutcome(null);
+    setSaid(words);
     try {
       await client.call('POST /v1/board/tasks/:taskId/hold', {
         params: { taskId: card.task },
         body: holdRequest(card.hold, choice, words),
       });
       setOutcome({ kind: 'sent', choice });
+      emptyHeldBox(heldBoxOf(where), words);
     } catch (failure) {
-      // The words stay in the field: they belong to the owner, not to the refusal.
+      // The words stay in the box: they belong to the owner, not to the refusal.
       setOutcome({ kind: knownNotSent(failure) ? 'refused' : 'unknown', why: refusalWords(failure) });
     } finally {
       setSending(null);
@@ -250,7 +271,7 @@ function HeldBody({
             We do not know if this arrived.
           </p>
         ) : null}
-        <KeptWords outcome={outcome} words={words} />
+        <KeptWords outcome={outcome} words={said} />
       </section>
     );
 
@@ -274,19 +295,22 @@ function HeldBody({
           Loops are off, so no more rounds can run. Turn them on in Settings, Plugins.
         </p>
       ) : null}
-      <label className="fy-ask-card__label" htmlFor={`held-words-${card.task}`}>
-        Your words (optional)
-      </label>
-      <textarea
-        className="fy-ask-card__words"
-        data-held-words=""
-        disabled={sending !== null}
-        id={`held-words-${card.task}`}
-        maxLength={MAX_HOLD_WORDS}
-        onChange={event => setWords(event.target.value)}
-        rows={3}
-        value={words}
-      />
+      {/* Said BEFORE the press: where the words come from, and what keeps them from going. */}
+      {box === null ? (
+        <p className="fy-ask-card__line" data-held-box="none">
+          No message box is open here, so a choice goes without words.
+        </p>
+      ) : inBox.holds !== undefined && refusal !== inBox.holds ? (
+        <p className="fy-ask-card__line" data-held-box="held" role="status">
+          {inBox.holds}
+        </p>
+      ) : inBox.holds === undefined ? (
+        <p className="fy-ask-card__line" data-held-box={inBox.words === '' ? 'empty' : 'words'}>
+          {inBox.words === ''
+            ? 'Words you type in the message box go with your choice.'
+            : 'The words in the message box go with your choice.'}
+        </p>
+      ) : null}
       {confirming ? (
         <div className="fy-ask-card__confirm" data-confirm-drop="">
           <p className="fy-ask-card__line">Drop {card.task} for good? This closes the task.</p>
@@ -352,9 +376,18 @@ function HeldBody({
   );
 }
 
-export function HeldCard({ client, card }: { readonly client: Client; readonly card: HeldAsk }): ReactNode {
+export function HeldCard({
+  client,
+  card,
+  where,
+}: {
+  readonly client: Client;
+  readonly card: HeldAsk;
+  /** Whose message box the words come from: absent where the item's page is not around the card. */
+  readonly where?: HeldWhere | undefined;
+}): ReactNode {
   const { state, reload } = useLiveRead(() => readHeld(client, card.task), [client, card.task]);
-  const [words, setWords] = useState('');
+  const [said, setSaid] = useState('');
   const loopsOff = usePluginOff(daemonOfClient(client), 'rounds');
   // The result of the last press lives here, above the read: a failed re-read must not rewrite what happened to the write.
   const [outcome, setOutcome] = useState<PressOutcome | null>(null);
@@ -365,7 +398,7 @@ export function HeldCard({ client, card }: { readonly client: Client; readonly c
       </p>
     );
   if (state.kind === 'failed')
-    return <HeldUnreadable outcome={outcome} reload={reload} task={card.task} why={state.why} words={words} />;
+    return <HeldUnreadable outcome={outcome} reload={reload} task={card.task} why={state.why} words={said} />;
   return (
     <HeldBody
       card={card}
@@ -374,9 +407,10 @@ export function HeldCard({ client, card }: { readonly client: Client; readonly c
       outcome={outcome}
       read={state.value}
       reload={reload}
+      said={said}
       setOutcome={setOutcome}
-      setWords={setWords}
-      words={words}
+      setSaid={setSaid}
+      where={where}
     />
   );
 }
