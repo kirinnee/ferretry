@@ -1817,6 +1817,20 @@ button.fy-receipt {
 .fy-chat-input [data-dock-place]:empty {
   display: none;
 }
+/* THE CARD ROLLS, THE BOX DOES NOT. Without the Agenda (off, or closed until the app and the computer match) an open question stands in full over the
+   box. The foot may then give way, and only the card in it does: whatever else stands on a low window, the message box and its Send stay in sight. */
+.fy-chat-input__column > * {
+  flex: none;
+}
+.fy-chat-input:has([data-ferret-asks]),
+.fy-chat-input:has([data-ferret-asks]) > .fy-chat-input__column,
+.fy-chat-input__column > [data-slot='conversation.above-composer']:has([data-ferret-asks]),
+.fy-chat-input .fy-panel:has(> [data-ferret-asks]) {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
 .fy-dock-work {
   align-items: center;
   container-type: inline-size;

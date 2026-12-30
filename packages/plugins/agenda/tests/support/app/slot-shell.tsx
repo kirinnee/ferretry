@@ -46,6 +46,7 @@ export function SlotShell({ off = [], panels = {}, href, children }: SlotShellPr
       titleOf: (plugin: string) => plugin,
       blockedLine: () => undefined,
       pluginOff: () => false,
+      partClosed: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),

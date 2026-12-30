@@ -74,6 +74,8 @@ export interface Machine {
   locked: boolean;
   /** Plugins that are off on this machine. */
   off: Set<string>;
+  /** Plugins this machine holds in ANOTHER build than the app: closed, while the rest of the machine works. */
+  closed: Set<string>;
   /** This machine says it runs in simple mode (`GET /v1/plugins` carries `simpleMode: true`). */
   simple: boolean;
   /** The grants answer for `fleet.configure` (false: this device may only view). */
@@ -129,6 +131,7 @@ export interface BootOptions {
   /** Machines whose grants let this device view but not configure. */
   readonly viewOnly?: readonly string[];
   readonly off?: Readonly<Record<string, readonly string[]>>;
+  readonly closed?: Readonly<Record<string, readonly string[]>>;
   /** Machines that say they run in simple mode. */
   readonly simple?: readonly string[];
   readonly install?: InstallPromptHolder;
@@ -172,12 +175,16 @@ export async function bootApp(options: BootOptions) {
     const machine: Machine = {
       locked: options.locked?.includes(id) ?? false,
       off: new Set(options.off?.[id] ?? []),
+      closed: new Set(options.closed?.[id] ?? []),
       simple: options.simple?.includes(id) ?? false,
       viewOnly: options.viewOnly?.includes(id) ?? false,
       answers: new Map(Object.entries(options.answers ?? {})),
       transport: new FakeTransport((request: TransportRequest): Promise<TransportAnswer> | TransportAnswer => {
         if (request.path === '/v1/plugins') {
-          const off = Object.fromEntries([...machine.off].map(plugin => [plugin, { on: false }]));
+          const off = Object.fromEntries([
+            ...[...machine.closed].map(plugin => [plugin, { contract: 'another-build' }] as const),
+            ...[...machine.off].map(plugin => [plugin, { on: false }] as const),
+          ]);
           const answer = json({
             ...(inventoryOf(surfaces, off) as object),
             ...(machine.simple ? { simpleMode: true } : {}),

@@ -57,6 +57,7 @@ export function TopicShell({ off = [], panels = {}, href, children }: TopicShell
       titleOf: (plugin: string) => plugin,
       blockedLine: () => undefined,
       pluginOff: () => false,
+      partClosed: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),

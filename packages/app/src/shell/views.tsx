@@ -392,8 +392,9 @@ export function PanelSlot({
   readonly props?: Readonly<Record<string, unknown>>;
   /**
    * An OPTIONAL place (a notice above the message box, a readout in the composer): a panel whose plugin is POSITIVELY off on THIS machine
-   * is left out WITHOUT a word, instead of the shell's "X is off on this daemon" line. Any other state (quiet, reconnecting, an update needed) goes on to the view as before. A page a person
-   * opened by name leaves this off and still says why it is empty.
+   * is left out WITHOUT a word, instead of the shell's "X is off on this daemon" line. So is one that is CLOSED because this app and the machine are
+   * different builds: the one line at the top of the page says so for all of them, and a line for each filled a phone and pushed the message box off
+   * it. Any other state (quiet, reconnecting) goes on to the view as before. A page a person opened by name leaves this off and still says why it is empty.
    */
   readonly quietWhenOff?: boolean;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
@@ -426,7 +427,11 @@ export function PanelSlot({
   useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
   const wanted = include === undefined ? placed : placed.filter(include);
   const panels =
-    quietWhenOff && shell !== null ? wanted.filter(panel => !shell.runtime.pluginOff(daemon, panel.plugin)) : wanted;
+    quietWhenOff && shell !== null
+      ? wanted.filter(
+          panel => !shell.runtime.pluginOff(daemon, panel.plugin) && !shell.runtime.partClosed(daemon, panel.plugin),
+        )
+      : wanted;
   // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
   const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
   const onShow = phone?.active;
