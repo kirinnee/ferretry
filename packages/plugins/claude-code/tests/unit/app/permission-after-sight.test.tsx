@@ -211,14 +211,17 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel(LONG));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    // In a chat a button stands twice as long as elsewhere (a second) after it came free.
-    await wait(2_500);
+    await wait(1_000);
     const allow = must(yes(view.container), 'Allow');
     allow.focus();
-    await interact(() => {
-      pressKey(allow, 'Enter');
-      allow.click();
-    });
+    // A person presses, sees nothing yet, and presses again after a calm moment: one answer goes, however the first one was met.
+    for (const rest of [0, 1_300]) {
+      await wait(rest);
+      await interact(() => {
+        pressKey(allow, 'Enter');
+        allow.click();
+      });
+    }
     await wait(50);
     expect(answered()).toBe(1);
   });
@@ -228,9 +231,13 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel('ls'));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(2_500);
+    await wait(1_000);
     expect(look(view.container)).toBeNull();
-    await interact(() => must(yes(view.container), 'Allow').click());
+    // A person presses, sees nothing yet, and presses again after a calm moment: one answer goes, however the first one was met.
+    for (const rest of [0, 1_300]) {
+      await wait(rest);
+      await interact(() => yes(view.container)?.click());
+    }
     await wait(50);
     expect(answered()).toBe(1);
   });

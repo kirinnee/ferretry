@@ -122,8 +122,17 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   );
   await arrived(view, `the ${id} panel`);
   await settle();
-  // The Allow rows come once the request stood in sight: a first draw is slower than the rest.
-  for (let again = 0; again < 4; again += 1) await settle();
+  // The Allow rows come once the request stood in sight: a first draw is slower than the rest, so it is looked for, not guessed.
+  const container = view.container;
+  const askingYes = (): boolean =>
+    (container.querySelector('[data-permission-request]') !== null &&
+      container.querySelector('[data-permission-option="1"]') === null &&
+      container.querySelector('[data-permission-deny-only]') === null) ||
+    // A dialog card whose trust row still waits for the text to be seen says "See the request" in its place.
+    (container.querySelector('[data-harness-dialog]') !== null &&
+      container.querySelector('[data-request-look]') !== null);
+  for (let again = 0; again < 12 && askingYes(); again += 1) await settle();
+  await settle();
   return view.container;
 };
 
