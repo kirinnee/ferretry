@@ -3,16 +3,23 @@
  * text folds open, in a window whose card reads something in. A press counts only when THAT button has stood where it is, as it is, ON TOP of everything, for
  * {@link STOOD_STILL}, and nothing of this kind was pressed anywhere in that time: two cards under one finger are one press at most, also when the second
  * comes to light because the first press closed a window over it.
+ *
+ * A FINGER THAT GOES ON PRESSING NEVER GETS THROUGH. A press that came too soon is noted too, on whatever card it fell, and after either the next one waits
+ * {@link AFTER_PRESS} times as long: who stops and looks gets through, who presses on starts the time anew with every press. An answer that gives nothing
+ * (No) does not wait for that: it is there at any time.
  */
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
 
 /** In ms; an object so a test can shorten it. */
 export const STOOD_STILL = { ms: 500 };
 
+/** After any press the next one waits this many times {@link STOOD_STILL}: one second. */
+const AFTER_PRESS = 2;
+
 /** How often the buttons are looked at. */
 const LOOK_MS = 100;
 /** Up to this is no move: some looks lift a button under the mouse and push it down under the press, 5 px in all. A button is 44 px high, so no other one comes under the finger. */
-const MOVED_PX = 8;
+export const MOVED_PX = 8;
 
 interface Stood {
   /** Its CENTRE: a look that draws a pressed button a little smaller moves its edges, never its middle. */
@@ -26,10 +33,12 @@ interface Stood {
 
 /** When a button watched here was last pressed, in any card. */
 let lastPress = Number.NEGATIVE_INFINITY;
+/** When one last came too soon, so that nothing was sent. */
+let lastEarly = Number.NEGATIVE_INFINITY;
 
 /** Whether nothing lies over its middle: a dialog, a sheet, a menu, a prompt. A part that takes no press yet (`inert`) shows what holds it, and that is
  * no cover; but the page itself (or its one root) is what shows where a dialog has switched the whole page off, and that is one. */
-const onTop = (button: Element, x: number, y: number): boolean => {
+export const onTop = (button: Element, x: number, y: number): boolean => {
   const hit = document.elementFromPoint?.(x, y) ?? null;
   if (hit === null) return false;
   if (button.contains(hit)) return true;
@@ -42,9 +51,17 @@ export function noteRequestPress(): void {
   lastPress = performance.now();
 }
 
+/** A press that came too soon, or fell where a yes may come next: the next one that lets something through waits for it. */
+export function noteEarlyPress(): void {
+  lastEarly = performance.now();
+}
+
 export interface StoodStill {
-  /** Whether a press on this button counts now. */
-  readonly may: (button: Element) => boolean;
+  /**
+   * Whether a press on this button counts now. Asked only for a press: one that does not count is noted, and the next one waits for it. `givesNothing`: an
+   * answer that lets nothing through waits only for its own half second.
+   */
+  readonly may: (button: Element, givesNothing?: boolean) => boolean;
   /** Whether nothing of this kind was pressed a moment ago: all that a press needs which lets nothing through. */
   readonly quiet: () => boolean;
   /** A press was let through: the next one, on any card, waits. */
@@ -60,9 +77,13 @@ export function useStoodStill(
   what: string | undefined,
   /** How long, where a place counts its own time (the window). */
   ms?: number,
+  /** How many times that long a button must have stood: where a card comes by itself under a finger, more than once. */
+  times = 1,
 ): StoodStill {
   const long = useRef(ms);
   long.current = ms;
+  const many = useRef(times);
+  many.current = times;
   const stood = useRef(new Map<Element, Stood>());
   const look = useCallback((): void => {
     const now = performance.now();
@@ -96,10 +117,19 @@ export function useStoodStill(
   }, [what, look]);
   const quiet = useCallback((): boolean => performance.now() - lastPress >= (long.current ?? STOOD_STILL.ms), []);
   const may = useCallback(
-    (button: Element): boolean => {
+    (button: Element, givesNothing = false): boolean => {
       look();
+      const still = long.current ?? STOOD_STILL.ms;
+      const now = performance.now();
       const since = stood.current.get(button)?.since;
-      return since !== undefined && performance.now() - since >= (long.current ?? STOOD_STILL.ms) && quiet();
+      const counts =
+        since !== undefined &&
+        quiet() &&
+        (givesNothing
+          ? now - since >= still
+          : now - since >= many.current * still && now - Math.max(lastPress, lastEarly) >= AFTER_PRESS * still);
+      if (!counts) noteEarlyPress();
+      return counts;
     },
     [look, quiet],
   );
@@ -156,4 +186,5 @@ export function useSlippedPress(onSlipped: () => void): {
 /** For tests: no button was pressed yet. */
 export function forgetStoodPress(): void {
   lastPress = Number.NEGATIVE_INFINITY;
+  lastEarly = Number.NEGATIVE_INFINITY;
 }
