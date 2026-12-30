@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
+import type { Elsewhere } from '../../../../app/features/deck/deck-end.ts';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
 import { resetSortPreferencesStore, SORT_PREFERENCES_SLOT } from '../../../../app/lib/sort-preferences.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -51,6 +52,8 @@ function Host({ start, onClose, children }: { start: readonly AskRow[]; onClose:
   );
 }
 let table: ReturnType<typeof tableOf>;
+/** What the page says is open outside the deck's rows. */
+let elsewhereNow: Elsewhere | undefined;
 function HostDeck({
   rows,
   start,
@@ -60,10 +63,21 @@ function HostDeck({
   start: readonly AskRow[];
   onClose: () => void;
 }) {
-  return <Deck after={after} onClose={onClose} place="Inbox" rows={rows} runtime={table.runtime} start={start} />;
+  return (
+    <Deck
+      after={after}
+      elsewhere={elsewhereNow}
+      onClose={onClose}
+      place="Inbox"
+      rows={rows}
+      runtime={table.runtime}
+      start={start}
+    />
+  );
 }
 
-const open = async (n: number, onClose: () => void = () => undefined, more = 0) => {
+const open = async (n: number, onClose: () => void = () => undefined, more = 0, elsewhere?: Elsewhere) => {
+  elsewhereNow = elsewhere;
   const world = askWorld();
   for (let each = 1; each <= n + more; each += 1) world.daemon.asks[`A${each}`] = choice(each);
   table = tableOf(world);
@@ -188,6 +202,40 @@ describe('the end of the deck: what is left open besides', () => {
     await answer(root);
     expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
     expect(labels(root)).toEqual(['Back to Inbox']);
+  });
+
+  const NOTHING: Elsewhere = { requests: 0, updates: 0, needs: 0, cut: false };
+  it('with a Request and updates open outside the deck it says "All sorted." and what is open, never empty', async () => {
+    const root = await open(1, () => undefined, 0, { ...NOTHING, requests: 2, updates: 3 });
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('All sorted.');
+    expect(done(root)?.querySelector('[data-deck-elsewhere]')?.textContent).toBe(
+      'Still open: 2 requests and 3 updates.',
+    );
+    expect(root.textContent).not.toContain('inbox is empty');
+    expect(labels(root)).toEqual(['Back to Inbox']);
+  });
+
+  it('with the other filter holding questions it says so', async () => {
+    const root = await open(1, () => undefined, 0, { ...NOTHING, needs: 1 });
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('All sorted.');
+    expect(done(root)?.querySelector('[data-deck-elsewhere]')?.textContent).toBe('Still open: 1 item that needs you.');
+  });
+
+  it('a cut read is never empty: there may be more in the list', async () => {
+    const root = await open(1, () => undefined, 0, { ...NOTHING, cut: true });
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('All sorted.');
+    expect(done(root)?.querySelector('[data-deck-elsewhere]')?.textContent).toBe('There may be more in the list.');
+    expect(root.textContent).not.toContain('inbox is empty');
+  });
+
+  it('says what is open even when something was skipped, and keeps the question', async () => {
+    const root = await open(1, () => undefined, 0, { ...NOTHING, requests: 1 });
+    await skipFrom(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 1. Look at it again?');
+    expect(done(root)?.querySelector('[data-deck-elsewhere]')?.textContent).toBe('Still open: 1 request.');
   });
 
   it('names an item that came in meanwhile and never says empty while it waits; its button is the filled one', async () => {

@@ -13,6 +13,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
 import { openRequest, topicAddress, useRequestCardAsks, useRouter } from '../../shell.ts';
+import { elsewhereOf } from '../deck/deck-end.ts';
 import { Deck } from '../deck/deck.tsx';
 import { AnswerQuicklyLine, InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
@@ -153,6 +154,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             setDeck(null);
             setDeckNote(note ?? null);
           }}
+          elsewhere={elsewhereOf(open.list.rows, requests.rows, deck.filter, cut)}
           place={deck.place}
           rows={inboxRows(open.list.rows, deck.filter)}
           runtime={runtime}
