@@ -340,3 +340,123 @@ test('a held read completing after stop or grant loss is never drawn', async () 
     control.stop();
   }
 });
+
+/** The daemon's event feed, driven by hand. */
+const eventFeed = () => {
+  let live = true;
+  const heard = new Set<(live: boolean) => void>();
+  return {
+    feed: {
+      isLive: () => live,
+      subscribeLive: (listener: (live: boolean) => void) => {
+        heard.add(listener);
+        return () => heard.delete(listener);
+      },
+    },
+    turn: (on: boolean) => {
+      live = on;
+      for (const listener of heard) listener(on);
+    },
+  };
+};
+
+test('a ferret at rest is read once a minute while the feed is live, and at the old pace whenever anything stirs', async () => {
+  const tab = browser();
+  const { feed, turn } = eventFeed();
+  let reads = 0;
+  let state = { status: 'running', turnState: 'your-turn' };
+  const control = startChatCompanions({
+    ferretId: 'f',
+    environment: tab.env,
+    feed,
+    api: {
+      get: async () => {
+        reads += 1;
+        return { config: { id: 'f' }, state } as never;
+      },
+      sends: async () => [],
+      queue: async () => [],
+    },
+    onSession: () => {},
+    onError: () => {},
+  });
+  await control.initial;
+  /** The beat for so many seconds, every 3 s; how many of the turns read. */
+  const over = async (seconds: number): Promise<number> => {
+    const before = reads;
+    for (let gone = 0; gone < seconds; gone += 3) {
+      tab.advance(3_000);
+      tab.beat();
+      await drained();
+    }
+    return reads - before;
+  };
+  // For 30 s after it opened the page keeps the pace it always had.
+  expect(await over(27)).toBe(9);
+  // Then the ferret rests: five minutes cost five reads, not a hundred.
+  expect(await over(300)).toBe(5);
+
+  // An event reads at once, and what follows it by some seconds is met by the next beat.
+  control.nudge();
+  tab.settle();
+  await drained();
+  expect(await over(27)).toBe(9);
+  expect(await over(60)).toBe(1);
+
+  // A feed that is away: today's pace. Its return is read for at once, for it repeats nothing.
+  turn(false);
+  expect(await over(30)).toBe(10);
+  const before = reads;
+  turn(true);
+  tab.settle();
+  await drained();
+  expect(reads - before).toBe(1);
+  expect(await over(27)).toBe(9);
+  expect(await over(60)).toBe(1);
+
+  // A ferret that works keeps the pace however quiet the feed is.
+  state = { status: 'running', turnState: 'working' };
+  control.nudge();
+  tab.settle();
+  await drained();
+  expect(await over(120)).toBe(40);
+  control.stop();
+});
+
+test('a read that failed keeps the old pace until one works', async () => {
+  const tab = browser();
+  const { feed } = eventFeed();
+  let failing = true;
+  let reads = 0;
+  const control = startChatCompanions({
+    ferretId: 'f',
+    environment: tab.env,
+    feed,
+    api: {
+      get: async () => ({ config: { id: 'f' }, state: { status: 'running', turnState: 'your-turn' } }) as never,
+      sends: async () => {
+        reads += 1;
+        if (failing) throw new Error('the line went');
+        return [];
+      },
+      queue: async () => [],
+    },
+    onSession: () => {},
+    onError: () => {},
+  });
+  await control.initial;
+  const beats = async (count: number): Promise<number> => {
+    const before = reads;
+    for (let n = 0; n < count; n += 1) {
+      tab.advance(3_000);
+      tab.beat();
+      await drained();
+    }
+    return reads - before;
+  };
+  expect(await beats(20)).toBe(20);
+  failing = false;
+  expect(await beats(1)).toBe(1);
+  expect(await beats(10)).toBe(0);
+  control.stop();
+});

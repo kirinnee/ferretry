@@ -4,7 +4,7 @@
  * built half over a scripted daemon client, with the poll driven by hand.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount } from '@ferretry/app/testing';
+import { installManualClock, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import app from '../../../app/index.ts';
@@ -236,5 +236,80 @@ describe('the budget-stop panel', () => {
     await view?.unmount();
     const noCauses = fakeClient({ [BUDGETS]: standing({ daily: period() }) });
     expect((await draw(noCauses)).textContent).toBe('');
+  });
+});
+
+/** The daemon's event feed, driven by hand. */
+const eventFeed = () => {
+  let live = true;
+  const heard = new Set<(live: boolean) => void>();
+  return {
+    feed: {
+      isLive: () => live,
+      subscribeLive: (listener: (live: boolean) => void) => {
+        heard.add(listener);
+        return () => heard.delete(listener);
+      },
+    },
+    turn: (on: boolean) => {
+      live = on;
+      for (const listener of heard) listener(on);
+    },
+  };
+};
+
+describe('the budget-stop panel beside a live feed', () => {
+  const flush = async () =>
+    await interact(async () => {
+      for (let turnOf = 0; turnOf < 20; turnOf += 1) await Promise.resolve();
+    });
+  const causesRead = (client: ReturnType<typeof fakeClient>): number =>
+    client.calls.filter(call => call.route === CAUSES).length;
+
+  it('asks once a minute for a ferret no budget stopped, at once when it changes, and on its old beat for a sentence on show', async () => {
+    const clock = installManualClock();
+    try {
+      for (const [causes, inTwoMinutes] of [
+        [{ causes: [] }, 2],
+        [stoppedByBudget, 8],
+      ] as const) {
+        const { feed, turn } = eventFeed();
+        let heard: (change: { ferret: string }) => void = () => undefined;
+        const client = {
+          ...fakeClient({ [CAUSES]: causes, [BUDGETS]: standing({ daily: period() }) }),
+          subscribe: (_event: unknown, listener: typeof heard) => {
+            heard = listener;
+            return () => undefined;
+          },
+          feed,
+        } as unknown as ReturnType<typeof fakeClient>;
+        const shown = await mount(
+          createElement(BudgetStopPanel, { client, subject: FERRET, zone: 'UTC', isHidden: () => false }),
+        );
+        await flush();
+        const over = async (seconds: number): Promise<number> => {
+          const before = causesRead(client);
+          for (let gone = 0; gone < seconds; gone += 15) {
+            await interact(() => clock.advance(15_000));
+            await flush();
+          }
+          return causesRead(client) - before;
+        };
+        await over(30);
+        expect(await over(120)).toBe(inTwoMinutes);
+        let before = causesRead(client);
+        await interact(() => heard({ ferret: 'another' }));
+        await interact(() => heard({ ferret: FERRET }));
+        await flush();
+        expect(causesRead(client) - before).toBe(1);
+        before = causesRead(client);
+        await interact(() => turn(true));
+        await flush();
+        expect(causesRead(client) - before).toBe(1);
+        await shown.unmount();
+      }
+    } finally {
+      clock.restore();
+    }
   });
 });

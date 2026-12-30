@@ -173,6 +173,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       api: chatCompanionApi(client),
       ferretId,
       environment: browserChatCompanionEnvironment,
+      ...(client.feed === undefined ? {} : { feed: client.feed }),
       // DISPLAY ONLY: the held tail, ledger and queue are drawn and nothing is sent for them. The held ledger's open
       // rows are marked unread from the moment the store saw them, so none claims the daemon's current word.
       onHeld: copy => {

@@ -57,3 +57,5 @@ export const readStoppedOn = async (client: ClaudeCodeClient, ferret: string): P
 /** How often a ferret stopped on a prompt is re-read, and how often one that is not (a wake-up from Ferrets comes first). */
 export const POLL_STOPPED_MS = 2_000;
 export const POLL_IDLE_MS = 10_000;
+/** The read still made at rest, feed live, while a card may be on show: it must not outlive the prompt by long. */
+export const STOPPED_NET_MS = 15_000;

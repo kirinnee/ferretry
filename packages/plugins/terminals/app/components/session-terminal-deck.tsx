@@ -40,6 +40,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -55,6 +56,8 @@ import {
   usePanelIntent,
   useViewPlace,
   useWorkspaceInstanceList,
+  type FeedLiveness,
+  restGate,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import {
@@ -136,6 +139,8 @@ export interface TerminalDeckDependencies {
    * pane waiting out its reopen backoff reopens at once. Absent means panes wait out the backoff.
    */
   onRecovered?(daemon: DaemonConnection, listener: () => void): () => void;
+  /** The daemon's event feed: while it is live, a deck that is not on screen lists its shells once a minute. Absent: every 5 s. */
+  readonly feed?: FeedLiveness;
   /**
    * "A shell of this session ended" (the daemon's `TerminalChanged` event, change `closed`: closed, reclaimed or its shell
    * exited); returns how to stop. It is how a shell that ends while ANOTHER tab is selected is heard: its own canvas is detached
@@ -763,7 +768,9 @@ export function SessionTerminalDeck({
   intent,
 }: SessionTerminalDeckProps) {
   // Not on screen is not attached: a hidden tab or a backgrounded page holds no stream.
-  const streaming = useDocumentVisible() && onScreen;
+  const pageShown = useDocumentVisible();
+  const streaming = pageShown && onScreen;
+  const rest = useMemo(() => restGate(dependencies.feed), [dependencies]);
   const [list, setList] = useState<TerminalListView | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [link, setLink] = useState<Record<string, TerminalLinkState>>({});
@@ -803,6 +810,7 @@ export function SessionTerminalDeck({
           ...lastSeenRef.current,
           ...next.terminals.map(item => [item.id, item] as const),
         ]);
+        rest.answered(true);
         setList(next);
         setActiveId(current =>
           current !== null && (next.terminals.some(terminal => terminal.id === current) || current in endedRef.current)
@@ -811,17 +819,22 @@ export function SessionTerminalDeck({
         );
         setError(null);
       } catch (caught) {
+        rest.answered(false);
         setError(failure(caught));
       }
     },
-    [connection, dependencies, scope],
+    [connection, dependencies, rest, scope],
   );
 
   useEffect(() => {
+    if (!pageShown) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), 5_000);
+    // On screen the short beat stays: a title, or who uses the shell, changes with no event.
+    const timer = setInterval(() => {
+      if (streaming || rest.due()) void refresh();
+    }, 5_000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [pageShown, refresh, rest, streaming]);
 
   // A shell that ended while another tab was selected: keep its last view as an ended tab (its canvas stays mounted, so the
   // scrollback stays readable) until the person clears it. A close this deck is doing itself is not an ended shell.
@@ -829,12 +842,13 @@ export function SessionTerminalDeck({
   useEffect(() => {
     if (onTerminalEnded === undefined) return;
     return onTerminalEnded(connection, scope, terminalId => {
+      rest.stir();
       const last = lastSeenRef.current.get(terminalId);
       if (last === undefined || closingRef.current.has(terminalId)) return;
       setEndedTerminals(current => (terminalId in current ? current : { ...current, [terminalId]: last }));
       setLink(current => (current[terminalId] === 'ended' ? current : { ...current, [terminalId]: 'ended' }));
     });
-  }, [connection, onTerminalEnded, scope]);
+  }, [connection, onTerminalEnded, rest, scope]);
 
   const listRef = useRef(list);
   listRef.current = list;
@@ -843,9 +857,10 @@ export function SessionTerminalDeck({
     if (onTerminalOpened === undefined) return;
     // A shell the deck already lists needs nothing: only an id it has not seen asks the daemon for the listing.
     return onTerminalOpened(connection, scope, id => {
+      rest.stir();
       if (!listRef.current?.terminals.some(terminal => terminal.id === id)) void refresh();
     });
-  }, [connection, onTerminalOpened, scope, refresh]);
+  }, [connection, onTerminalOpened, rest, scope, refresh]);
 
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];

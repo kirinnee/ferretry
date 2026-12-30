@@ -62,6 +62,8 @@ export class PhoneService {
     private readonly remotes: Pick<RemotesApi, 'linked' | 'onLinked' | 'offers'>,
     private readonly clock: Pick<Clock, 'after' | 'nowMs'>,
     private readonly log: Log,
+    /** Told after the list a screen would read changed: a phone came, went, opened, closed or changed hands. */
+    private readonly changed: () => void = () => undefined,
   ) {}
 
   /** Starts hearing workers link; workers already linked are taken up too. The cancel ends every channel. */
@@ -90,8 +92,10 @@ export class PhoneService {
       // The worker's answer took time: the phone may have been taken off its list or the link may have ended meanwhile.
       if (this.#linked.get(workerId) !== linked || !linked.phones.has(phoneId))
         throw new PhoneRefused(PHONE_REFUSALS.gone);
-      if (!linked.open.has(phoneId))
+      if (!linked.open.has(phoneId)) {
         linked.open.set(phoneId, { holder: 'free', controller: undefined, latest: undefined, viewers: new Set() });
+        this.changed();
+      }
     }
     return this.#view(linked, phone, by);
   }
@@ -113,6 +117,7 @@ export class PhoneService {
     if (open.holder === 'person' && open.controller !== by) throw new PhoneRefused(PHONE_REFUSALS.heldByOther);
     open.holder = act === 'take-over' ? 'person' : 'free';
     open.controller = act === 'take-over' ? by : undefined;
+    this.changed();
     return open.holder;
   }
 
@@ -160,6 +165,7 @@ export class PhoneService {
         over: () => {
           for (const phone of [...linked.open.keys()]) this.#finish(linked, phone, 'The worker disconnected.');
           if (this.#linked.get(worker.id) === linked) this.#linked.delete(worker.id);
+          this.changed();
         },
       }),
     };
@@ -175,6 +181,7 @@ export class PhoneService {
     linked.phones = new Map(kept.map(phone => [phone.id, phone]));
     for (const id of [...linked.open.keys()])
       if (!linked.phones.has(id)) this.#finish(linked, id, 'The phone stopped.');
+    this.changed();
   }
 
   /** A picture is kept (newest only) and shown only for a phone this machine opened: a worker cannot push pictures unasked. */
@@ -196,6 +203,7 @@ export class PhoneService {
     }
     open.viewers.clear();
     open.latest = undefined;
+    this.changed();
   }
 
   async #worker(linked: Linked, build: Parameters<WorkerChannel['ask']>[0]) {

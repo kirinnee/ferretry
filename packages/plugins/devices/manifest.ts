@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route, socket } from '@ferretry/kernel/manifest';
 import { RemotesPort } from '@ferretry/plugin-remotes/contract';
-import { CONFIGURE_DEVICE, PHONE_AUDIT, USE_DEVICE } from './contract/index.ts';
+import { CONFIGURE_DEVICE, PHONE_AUDIT, PhonesChanged, USE_DEVICE } from './contract/index.ts';
 
 const PERSON = { minimum: 'operator', caller: 'person', noStore: true } as const;
 const NO_SECRET_HERE = {
@@ -25,6 +25,7 @@ export default definePlugin({
   // Remotes lends who is linked and each link's bytes; with it off there are no workers and so no phones.
   uses: { remotes: RemotesPort },
   needs: { gate: GatePort },
+  data: { publishes: [PhonesChanged] },
 
   ui: {
     // The phone screen tab beside a ferret: the list of phones, and one tab per open phone (app/features/phones-panel.tsx).

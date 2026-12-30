@@ -216,6 +216,7 @@ export {
   startVisiblePoll,
   whileVisible,
 } from './poll/feed-aware-poll.ts';
+export { type FeedLiveness, REST_AFTER_MS, REST_NET_MS, type RestGate, restGate } from './poll/rest-gate.ts';
 
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';

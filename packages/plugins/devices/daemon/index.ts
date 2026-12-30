@@ -1,4 +1,5 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { PhonesChanged } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { PhoneService } from './lib/phones.ts';
 import { deviceRoutes, viewerSocket } from './lib/routes.ts';
@@ -23,6 +24,7 @@ export default implementDaemon(manifest, {
       },
       kernel.clock,
       kernel.log.child('devices'),
+      () => kernel.events.publish(PhonesChanged, {}),
     );
     return {
       routes: deviceRoutes(service, kernel.redaction, async draft => await needs.gate.audit(draft)),

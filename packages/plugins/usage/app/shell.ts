@@ -17,7 +17,7 @@ import { useMemo } from 'react';
 
 /** What a view reads and writes through: this daemon's client, already guarded by the inventory (§9.6). */
 export type UsageClient = Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'> &
-  Partial<Pick<PluginClient, 'subscribe'>>;
+  Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
 /** A daemon's durable paired id, as the shell keys it. */
 export type DaemonId = string;

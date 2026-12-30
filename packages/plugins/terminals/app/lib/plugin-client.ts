@@ -68,7 +68,7 @@ export const pluginTerminalDeckDependencies = (
     openPluginStream(client, scope.sessionId, TerminalIdSchema.parse(terminalId), handlers),
   onTerminalEnded: endedOn(client),
   onTerminalOpened: openedOn(client),
-  ...(client.feed === undefined ? {} : { onRecovered: recoveredOn(client.feed) }),
+  ...(client.feed === undefined ? {} : { feed: client.feed, onRecovered: recoveredOn(client.feed) }),
   ...host,
 });
 

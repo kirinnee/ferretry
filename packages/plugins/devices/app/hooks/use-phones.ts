@@ -1,11 +1,14 @@
-import { useDocumentVisible } from '@ferretry/app';
+import { restGate, useDocumentVisible } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PhoneView } from '../../contract/index.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PhonesChanged, type PhoneView } from '../../contract/index.ts';
 import { closePhone, listPhones, openPhone, type PhoneAddress, setHolder } from '../lib/devices-api.ts';
 import { refusalSentence } from '../lib/phone-model.ts';
 
-/** The daemon pushes no phone events, so the list is read on a slow beat while the page is on screen. */
+/**
+ * The daemon says when the list changed (`devices.phones-changed`); beside that it is read on this beat while the page is on
+ * screen, and once a minute while the feed is live and nothing stirs (`restGate`).
+ */
 const PHONE_LIST_POLL_MS = 5_000;
 
 export interface Phones {
@@ -25,6 +28,7 @@ export function usePhones(client: PluginClient, pollMs = PHONE_LIST_POLL_MS): Ph
   const [problem, setProblem] = useState<string | null>(null);
   const visible = useDocumentVisible();
   const alive = useRef(true);
+  const rest = useMemo(() => restGate(client.feed), [client]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -36,19 +40,35 @@ export function usePhones(client: PluginClient, pollMs = PHONE_LIST_POLL_MS): Ph
     try {
       const next = await listPhones(client);
       if (!alive.current) return;
+      rest.answered(true);
       setPhones(next);
       setProblem(null);
     } catch (error) {
+      rest.answered(false);
       if (alive.current) setProblem(refusalSentence(error));
     }
-  }, [client]);
+  }, [client, rest]);
 
   useEffect(() => {
     if (!visible) return;
-    void refresh();
-    const timer = setInterval(() => void refresh(), pollMs);
-    return () => clearInterval(timer);
-  }, [refresh, visible, pollMs]);
+    const stirred = (): void => {
+      rest.stir();
+      void refresh();
+    };
+    stirred();
+    const timer = setInterval(() => {
+      if (rest.due()) void refresh();
+    }, pollMs);
+    const cancel = client.subscribe(PhonesChanged, stirred);
+    const recovered = client.feed?.subscribeLive(on => {
+      if (on) stirred();
+    });
+    return () => {
+      clearInterval(timer);
+      cancel();
+      recovered?.();
+    };
+  }, [client, refresh, rest, visible, pollMs]);
 
   const act = useCallback(
     async (run: () => Promise<unknown>): Promise<boolean> => {

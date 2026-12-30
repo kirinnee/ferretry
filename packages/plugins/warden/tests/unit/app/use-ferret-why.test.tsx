@@ -2,7 +2,7 @@
  * `useFerretWhy`: one read that fails is a blip and the last chip stays; two in a row and the chip is stale, so it clears;
  * the next good read brings it back. The clock is the test's own (`manualEvery`), so nothing sleeps.
  */
-import { interact, mount } from '@ferretry/app/testing';
+import { installManualClock, interact, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { useFerretWhy } from '../../../app/features/warden/use-ferret-why.ts';
@@ -99,5 +99,98 @@ describe('useFerretWhy when the daemon stops answering', () => {
     await settle();
     expect(view.container.textContent).toBe('Stopped by you');
     await view.unmount();
+  });
+});
+
+/** The daemon's event feed, driven by hand. */
+const eventFeed = () => {
+  let live = true;
+  const heard = new Set<(live: boolean) => void>();
+  return {
+    feed: {
+      isLive: () => live,
+      subscribeLive: (listener: (live: boolean) => void) => {
+        heard.add(listener);
+        return () => heard.delete(listener);
+      },
+    },
+    turn: (on: boolean) => {
+      live = on;
+      for (const listener of heard) listener(on);
+    },
+  };
+};
+
+describe('useFerretWhy beside a live feed', () => {
+  it('reads once a minute at rest, and at once when Ferrets or the Warden says something about this ferret', async () => {
+    const clock = installManualClock();
+    try {
+      const { feed, turn } = eventFeed();
+      const heard: ((change: { ferret: string }) => void)[] = [];
+      let reads = 0;
+      let row = stoppedFerret;
+      const client = {
+        call: async (route: string) => {
+          if (route === 'GET /v1/ferrets') reads += 1;
+          if (route === 'GET /v1/warden/status') return { ladder: [] };
+          return route === 'GET /v1/ferrets' ? [row] : byYou;
+        },
+        subscribe: (_event: unknown, listener: (change: { ferret: string }) => void) => {
+          heard.push(listener);
+          return () => undefined;
+        },
+        feed,
+      } as unknown as PluginClient;
+      function Shown() {
+        useFerretWhy(client, MINE, { isHidden: visible });
+        return null;
+      }
+      const flush = async () =>
+        await interact(async () => {
+          for (let turnOf = 0; turnOf < 20; turnOf += 1) await Promise.resolve();
+        });
+      const over = async (seconds: number): Promise<number> => {
+        const before = reads;
+        for (let gone = 0; gone < seconds; gone += 15) {
+          await interact(() => clock.advance(15_000));
+          await flush();
+        }
+        return reads - before;
+      };
+      const view = await mount(<Shown />);
+      await flush();
+      expect(reads).toBe(1);
+      expect(heard).toHaveLength(3);
+      await over(30);
+      expect(await over(240)).toBe(4);
+
+      for (const listener of heard) {
+        const before = reads;
+        await interact(() => listener({ ferret: 'another' }));
+        await flush();
+        expect(reads - before).toBe(0);
+        await interact(() => listener({ ferret: MINE }));
+        await flush();
+        expect(reads - before).toBe(1);
+      }
+      const before = reads;
+      await interact(() => turn(true));
+      await flush();
+      expect(reads - before).toBe(1);
+      turn(false);
+      expect(await over(60)).toBe(4);
+      turn(true);
+      await over(30);
+      expect(await over(120)).toBe(2);
+
+      // A ferret that works can get a step with no event to say so: its chip keeps the old beat.
+      row = { ...stoppedFerret, state: 'working' };
+      await interact(() => heard[0]?.({ ferret: MINE }));
+      await flush();
+      expect(await over(120)).toBe(8);
+      await view.unmount();
+    } finally {
+      clock.restore();
+    }
   });
 });

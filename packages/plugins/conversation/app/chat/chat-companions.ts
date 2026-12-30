@@ -2,6 +2,7 @@
 import type { ChatSession } from './chat-session.ts';
 import { isDeletedFerret, isNoSuchFerret } from './follow-ferret.ts';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { type FeedLiveness, restGate } from '@ferretry/app';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 
 interface HeldCompanions {
@@ -22,6 +23,8 @@ interface CompanionInput {
   readonly api: ChatCompanionApi;
   readonly ferretId: string;
   readonly environment: ChatCompanionEnvironment;
+  /** The daemon's event feed: while it is live and the ferret rests, the 3 s beat reads once a minute. Absent: never relaxed. */
+  readonly feed?: FeedLiveness & { readonly subscribeLive: (listener: (live: boolean) => void) => () => void };
   readonly onSession: (session: ChatSession) => void;
   readonly onSends?: (rows: readonly unknown[]) => void;
   readonly onSendsFailed?: (reason: string) => void;
@@ -52,6 +55,9 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
   let refused = false;
   let heldSends = false;
   let heldQueue = false;
+  const rest = restGate(env.now === undefined ? undefined : input.feed, env.now);
+  /** The ferret starts or works, or was not read: its page keeps the short beat however quiet the feed is. */
+  let busy = true;
   const read = (afterCurrent: boolean, withQueue: boolean): Promise<void> => {
     if (stopped || !env.visible()) return Promise.resolve();
     if (pending !== undefined) return afterCurrent ? pending.then(() => read(false, withQueue)) : pending;
@@ -82,6 +88,9 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
           refused = true;
           input.onHeldDropped?.({ sends: heldSends && !liveSends, queue: heldQueue && !liveQueue });
         }
+        const working = session.status === 'fulfilled' && session.value.state?.turnState === 'working';
+        busy = working || session.status !== 'fulfilled' || session.value.state?.status === 'starting';
+        rest.answered([session, sends, queue].every(answer => answer.status === 'fulfilled'));
         if (session.status === 'fulfilled') {
           if (session.value.config.id === input.ferretId) {
             input.onSession(session.value);
@@ -101,8 +110,12 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
       });
     return pending;
   };
-  const refresh = (afterCurrent = false): Promise<void> => read(afterCurrent, true);
+  const refresh = (afterCurrent = false): Promise<void> => {
+    rest.stir();
+    return read(afterCurrent, true);
+  };
   const nudge = (): void => {
+    rest.stir();
     if (stopped || settle !== undefined) return;
     if (env.setTimeout === undefined) {
       void refresh(true);
@@ -114,6 +127,7 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
     }, 150);
   };
   const tick = (): void => {
+    if (!busy && watchers === 0 && failures === 0 && !rest.due()) return;
     const now = env.now?.();
     const withQueue =
       watchers > 0 ||
@@ -124,11 +138,16 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
   };
   const interval = env.setInterval(tick, 3_000);
   const visibility = env.onVisibility(() => void refresh());
+  // A feed that was away does not repeat what it missed, so its return is read for once.
+  const recovered = input.feed?.subscribeLive(live => {
+    if (live) nudge();
+  });
   function stop(): void {
     stopped = true;
     env.clearInterval(interval);
     if (settle !== undefined) env.clearTimeout?.(settle);
     visibility();
+    recovered?.();
   }
   void input.api
     .held?.(input.ferretId)

@@ -244,3 +244,24 @@ describe('the phone service: pictures', () => {
     expect(sink.chunks.length).toBe(1);
   });
 });
+
+test('says that the list changed for a phone that came, opened, changed hands, closed or went, and not for a picture', async () => {
+  const { link, open, service, told } = setup();
+  const toldBy = (act: () => unknown) => {
+    const before = told();
+    act();
+    return told() - before;
+  };
+  expect(told()).toBe(0);
+  const w = link('w1', 1);
+  expect(told()).toBe(1);
+  await open(w, 'p0');
+  expect(told()).toBe(2);
+  // Opening what is open changes nothing.
+  await service.open('w1', 'p0');
+  expect(told()).toBe(2);
+  expect(toldBy(() => service.control('w1', 'p0', 'take-over'))).toBe(1);
+  expect(toldBy(() => service.input('w1', 'p0', 'person', { t: 'key', key: 'home' }))).toBe(0);
+  expect(toldBy(() => w.drop())).toBeGreaterThan(0);
+  expect(service.list()).toEqual([]);
+});

@@ -126,7 +126,8 @@ export function phoneService(log: Log = recordingLog()) {
     },
     offers: id => fakes.get(id)?.worker.capabilities,
   };
-  const service = new PhoneService(remotes, clock, log);
+  let told = 0;
+  const service = new PhoneService(remotes, clock, log, () => (told += 1));
   const stop = service.start();
   const link = (id: string, phones: number) => {
     const fake = fakeWorker(id);
@@ -141,5 +142,5 @@ export function phoneService(log: Log = recordingLog()) {
     fake.autoYes()();
     return await opening;
   };
-  return { service, link, open, clock, stop, listeners };
+  return { service, link, open, clock, stop, listeners, told: () => told };
 }

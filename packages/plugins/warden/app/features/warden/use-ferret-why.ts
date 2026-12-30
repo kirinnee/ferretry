@@ -4,10 +4,12 @@
  * in place; two in a row clear it, since a chip nobody can re-prove is a guess. A header chip is never an error.
  */
 
+import { restGate } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
-import { endedWhy, FerretSummarySchema } from '@ferretry/core-ferrets/contract';
+import { endedWhy, FerretsChanged, FerretSummarySchema } from '@ferretry/core-ferrets/contract';
+import { WardenActed, WardenFlagged } from '../../../contract/index.ts';
 import { every as repeatEvery } from '../../lib/every.ts';
 import { wardenClientOf } from '../../lib/warden-client.ts';
 import type { FerretWhy } from './ferret-why.tsx';
@@ -31,9 +33,17 @@ const WHY_POLL_MS = 15_000;
 /** One failed read is a blip and the last chip stays; this many in a row and it is stale, so it goes. */
 const FAILED_READS_BEFORE_CLEAR = 2;
 
-/** One read: the ferret's state, then the cause or the step that goes with it. `null` is nothing to say. */
-export async function readFerretWhy(client: PluginClient, ferret: string): Promise<FerretWhy | null> {
+/**
+ * One read: the ferret's state, then the cause or the step that goes with it. `null` is nothing to say. `seen` hears whether
+ * the ferret works: a step can begin then with no event to say so.
+ */
+export async function readFerretWhy(
+  client: PluginClient,
+  ferret: string,
+  seen?: (working: boolean) => void,
+): Promise<FerretWhy | null> {
   const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
+  seen?.(row?.state === 'working' || row?.state === 'starting');
   if (row === undefined) return null;
   if (row.state === 'stopped') {
     // It never got going, and the chat under this header says so with the reason: a sentence that long is not said twice.
@@ -67,24 +77,51 @@ export function useFerretWhy(
     if (poll.ferret === '') return;
     let live = true;
     let failed = 0;
+    const rest = restGate(poll.client.feed);
+    let working = false;
+    /** A step on show moves and ends by the Warden's own clock, which not every event tells. */
+    let onStep = false;
     const read = (): void => {
       if (isHidden()) return;
-      readFerretWhy(poll.client, poll.ferret).then(
+      readFerretWhy(poll.client, poll.ferret, now => {
+        working = now;
+      }).then(
         why => {
+          onStep = why?.kind === 'step';
           failed = 0;
+          rest.answered(true);
           if (live) setHeld({ ferret: poll.ferret, why });
         },
         () => {
           failed += 1;
+          rest.answered(false);
           if (live && failed >= FAILED_READS_BEFORE_CLEAR) setHeld({ ferret: poll.ferret, why: null });
         },
       );
     };
     read();
-    const stop = every(read, WHY_POLL_MS);
+    const stop = every(() => {
+      if (working || onStep || rest.due()) read();
+    }, WHY_POLL_MS);
+    const stirred = (): void => {
+      rest.stir();
+      read();
+    };
+    const mine = (change: { readonly ferret?: string | undefined }): void => {
+      if (change.ferret === poll.ferret) stirred();
+    };
+    const cancels = [
+      poll.client.subscribe(FerretsChanged, mine),
+      poll.client.subscribe(WardenActed, mine),
+      poll.client.subscribe(WardenFlagged, mine),
+      poll.client.feed?.subscribeLive(on => {
+        if (on) stirred();
+      }),
+    ];
     return () => {
       live = false;
       stop();
+      for (const cancel of cancels) cancel?.();
     };
   }, [poll, every, isHidden]);
   return held !== null && held.ferret === ferret ? held.why : null;

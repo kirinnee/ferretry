@@ -7,7 +7,8 @@
  * It reads two things its own plugin owns or may read: the ferret's cause record and Usage's `GET /v1/usage/budgets`. A ferret
  * nobody stopped by a budget, a read that is refused, and Usage being off are all the same: nothing drawn, never an error.
  */
-import { viewerZoneName } from '@ferretry/app';
+import { restGate, viewerZoneName } from '@ferretry/app';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
 import { type BudgetStopWords, budgetStopOf, budgetStopWords, readBudgets } from '../lib/budget-stop-model.ts';
 import { browserClock, type UsageClient } from '../shell.ts';
@@ -48,23 +49,43 @@ export function BudgetStopPanel({
   useEffect(() => {
     if (ferret === '') return;
     let live = true;
+    const rest = restGate(client.feed);
+    /** A sentence on show may end with the clock (the hold lifts), which no event says: it keeps the short beat. */
+    let shown = false;
     const read = (): void => {
       if (isHidden()) return;
       readBudgetStop(client, ferret, where).then(
         words => {
+          shown = words !== null;
+          rest.answered(true);
           if (live) setHeld({ ferret, words });
         },
         // A refused or failed read is no sentence: this is a reason beside a button, not a place for an error.
         () => {
+          rest.answered(false);
           if (live) setHeld({ ferret, words: null });
         },
       );
     };
     read();
-    const stop = every(read, BUDGET_STOP_POLL_MS);
+    const stop = every(() => {
+      if (shown || rest.due()) read();
+    }, BUDGET_STOP_POLL_MS);
+    const stirred = (): void => {
+      rest.stir();
+      read();
+    };
+    const cancel = client.subscribe?.(FerretsChanged, change => {
+      if (change.ferret === ferret) stirred();
+    });
+    const recovered = client.feed?.subscribeLive(on => {
+      if (on) stirred();
+    });
     return () => {
       live = false;
       stop();
+      cancel?.();
+      recovered?.();
     };
   }, [client, ferret, where, every, isHidden]);
   const words = held !== null && held.ferret === ferret ? held.words : null;
