@@ -24,7 +24,7 @@ describe('the Topics instructions', () => {
 
   test('a topic keeps what stays true, its premise is one short line and its context tells somebody new, and it is split only on a yes', () => {
     for (const word of [
-      "facts, decisions, open questions. Read `fy topic ls` first; one fits, any ferret's: item on it; else new:",
+      'facts, decisions, open questions. Read `fy topic ls` first; one of yours fits: item on it; else new:',
       // The one that is left says where its subject went.
       'Two topics for one subject: write the older anew with all of both; the first sentence of the other says "Now in #T12"',
       '`premise`: one short line. `context`: 2 to 3 short sentences for somebody who knows NOTHING of it. Never the news.',
