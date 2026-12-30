@@ -9,6 +9,7 @@ import {
   withAgendas,
 } from '@ferretry/core-asks/contract/v2/testing';
 import type { NoPriceToday } from '../../../contract/index.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { DayLimitAsks } from '../../../daemon/adapters/day-limit-asks.ts';
 import { GO_ON, WAIT } from '../../../daemon/lib/work/day-limit.ts';
 
@@ -29,15 +30,17 @@ const world = (names: Readonly<Record<string, string>> = {}) => {
   const raised: AgendaRaise['agenda'][] = [];
   const asks = new DayLimitAsks(
     {
+      find: query => view.find(query),
+      show: ref => view.show(ref),
+      close: (ref, input, meta) => view.close(ref, input, meta),
+    },
+    doorTo({
       // The stand-in refuses an item that is not in the owner's words; the checks below say it again, in the open.
       raiseAgenda: async (input, meta) => {
         raised.push(input.agenda as AgendaRaise['agenda']);
         return (await view.raiseAgenda?.(input, meta)) as never;
       },
-      find: query => view.find(query),
-      show: ref => view.show(ref),
-      close: (ref, input, meta) => view.close(ref, input, meta),
-    },
+    }),
     async ferret => {
       if (ferret === 'unread') throw new Error('the names cannot be read');
       return names[ferret];

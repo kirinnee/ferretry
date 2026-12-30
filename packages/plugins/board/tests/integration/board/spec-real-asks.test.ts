@@ -17,12 +17,16 @@ import {
   type TriageRecord,
   requiredSections,
   triageDepth,
+  UNREAD_KIND,
+  unreadOf,
 } from '../../../contract/index.ts';
+import { boardDoor } from '../../../daemon/board-door.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { AsksThreads, allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
-import { AsksSpecAsks } from '../../../daemon/adapters/spec-asks.ts';
-import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
+import { isLineEntry } from '../../../daemon/lib/work/line-word.ts';
+import { doorTo, raiseOld } from '../../support/old-item.ts';
+import { roadRig } from '../../support/road.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
 import { leadLinesWiring } from '../../../daemon/lead-lines-wiring.ts';
@@ -207,8 +211,30 @@ const rigged = async (
   const state = new Map<unknown, unknown>();
   const stands = () =>
     options.loading === true ? ({ ended: 'gone', causes: { kind: 'absent' } } as const) : (options.ferret ?? 'running');
-  // The real rule, the real waiting lines and their question; only Ferrets and the disk are played.
+  // The real door over real Asks and the real road, on which no ferret can hear anything: what is said ends on the task.
+  const road = roadRig({ now: Date.parse('2027-01-01T00:00:00.000Z'), hears: new Set(), above: {}, names: {}, warned });
+  const door = boardDoor({ asks: view, above: async () => [], road: road.start() });
+  const left: { task: string; line: string; toRead: string; key: string }[] = [];
+  const marked = (task: TaskId, note?: string): void => {
+    const card = world.store.cards.get(task) as Task;
+    const others = (card.worldBlocks ?? []).filter(block => block.kind !== UNREAD_KIND);
+    const block = { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: NOW, note } as never;
+    world.store.cards.set(task, { ...card, worldBlocks: note === undefined ? others : [...others, block] });
+  };
+  const unread = {
+    put: async (task: TaskId, line: string, toRead: string, key: string) => {
+      left.push({ task, line, toRead, key });
+      marked(task, line);
+    },
+    /** The owner read it, or it is over. */
+    end: async (task: TaskId) => {
+      left.splice(0, left.length, ...left.filter(each => each.task !== task));
+      marked(task);
+    },
+  };
+  // The real rule and the real waiting lines; only Ferrets and the disk are played.
   const lead = leadLinesWiring({
+    ...{ door, unread },
     kernel: {
       state: {
         read: async (file: unknown) => ({ ok: true, value: state.get(file) }),
@@ -234,7 +260,6 @@ const rigged = async (
     } as never,
     store: world.store,
     names: { nameOf: async ferret => (options.nameless === true ? ferret : 'nova') },
-    machineId: world.ports.machineId as never,
     serial: new KeyedSerial(),
     diagnostics: { warn: message => void warned.push(message) },
     note,
@@ -257,7 +282,8 @@ const rigged = async (
       ...(options.loops === undefined ? {} : { loops: options.loops }),
     } as never,
     host: world.board,
-    asks: view,
+    ...{ asks: view, door },
+    effects: { leaveToRead: unread.put },
     dispatching: () => options.dispatching === true,
     rounds: { inUse: () => options.rounds === true, repositoryOf: async () => null },
     note,
@@ -323,12 +349,22 @@ const rigged = async (
     if (found === undefined) throw new Error(`no agenda ${key}`);
     return found.id;
   };
-  return { made, world, wiring, hooked, drain, reply, agendas, agendaOf, notes, view, lead, warned, options };
+  return { made, world, wiring, hooked, drain, reply, agendas, agendaOf, notes, view, lead, warned, options, left, unread };
 };
 
 describe('the topic’s word, through real Asks', () => {
+  /** The question an older build asked the owner about a topic. */
+  const askedBefore = async (topic: string): Promise<string> =>
+    await raiseOld(boardView(), `autonomy:${topic}`, {
+      ...{ task: { id: id(1), title: 'x', owner: 'lead' as never }, topic, title: 'How should this topic run?' },
+      presses: [
+        { id: 'ask', label: 'Ask me every time', detail: 'Every spec comes to you.' },
+        { id: 'own', label: 'Keep going on its own', detail: 'Specs a ferret thought of run on.' },
+      ],
+    });
+
   test('answering the autonomy agenda sets the topic’s word, and an agent spec on that topic then runs on with no ask', async () => {
-    const { made, world, wiring, hooked, drain, reply, agendas, agendaOf } = await rigged([
+    const { made, world, wiring, hooked, drain, reply, agendas, agendaOf, left } = await rigged([
       { id: id(1), askedBy: 'agent' },
       { id: id(2), askedBy: 'agent' },
     ]);
@@ -340,19 +376,16 @@ describe('the topic’s word, through real Asks', () => {
     expect(raised.map(each => each.key).sort()).toEqual(['board.spec:F1:v1', 'board.spec:F2:v1'].sort());
     expect(raised.find(each => each.key === 'board.spec:F1:v1')?.links).toEqual(['F1']);
     expect(raised.find(each => each.key === 'board.spec:F2:v1')?.links).toEqual(['F2']);
-    // The owner's yes to the FIRST plan asks nothing more; his yes to the SECOND raises the topic's question, once, as its own item.
+    // The owner's yes to the FIRST plan asks nothing more; his yes to the SECOND says it once, and raises no item.
     await wiring.service.approve(id(1), { version: 1 }, OWNER);
     expect((await agendas()).some(each => each.key === `board.autonomy:${made.id}`)).toBe(false);
     await wiring.service.approve(id(2), { version: 1 }, OWNER);
-    expect((await agendas()).find(each => each.key === `board.autonomy:${made.id}`)?.links).toEqual([]);
+    expect((await agendas()).some(each => each.key === `board.autonomy:${made.id}`)).toBe(false);
+    expect(left.map(each => [each.task, each.key])).toEqual([[id(2), `autonomy:${made.id}`]]);
     expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
-    // The question names the topic as it was called when it was asked.
-    const question = await agendaOf(`board.autonomy:${made.id}`);
-    const asked = await topics.readAgenda(question as never, { existing: false });
-    expect(asked?.agenda.premise).toStartWith(
-      `Work on the topic “${(await fields.topicFields(made.id))?.title}” needs one answer`,
-    );
 
+    // One that an older build asked stands in Asks still.
+    await askedBefore(made.id);
     await reply(await agendaOf(`board.autonomy:${made.id}`), 'own');
 
     // Asks accepted the answer: the hook checked it and wrote nothing.
@@ -394,6 +427,7 @@ describe('the topic’s word, through real Asks', () => {
       await wiring.service.write(task, { markdown: spec() }, OWNER);
       await wiring.service.approve(task, { version: 1 }, OWNER);
     }
+    await askedBefore(made.id);
     // A topic written with no word on it answers nothing.
     await heard();
     expect(await stands()).toBe(true);
@@ -421,151 +455,20 @@ describe('the topic’s word, through real Asks', () => {
     expect(await rows()).toHaveLength(1);
   });
 
-  test('a join ends the question about the joined topic’s word, each Undo asks it again as the next round, once, and an answer to a later round counts', async () => {
-    const { made, world, wiring, reply, agendaOf, drain } = await rigged([
-      { id: id(97), askedBy: 'agent' },
-      { id: id(971), askedBy: 'agent' },
-    ]);
-    const open = async (key: string) =>
-      (
-        await rig.store().rows<{ id: number }>({
-          sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
-          params: [key],
-        })
-      ).length;
-    const word = `board.autonomy:${made.id}`;
-    await wiring.service.write(id(97), { markdown: spec() }, OWNER);
-    await wiring.service.write(id(971), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(97), { version: 1 }, OWNER);
-    await wiring.service.approve(id(971), { version: 1 }, OWNER);
-    expect(await open(word)).toBe(1);
-
-    const other = (
-      await topics.createTopic(
-        'asks',
-        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
-        { ...meta(), by: 'host' },
-      )
-    ).id;
-    // One more plan on that topic, written and approved after the Undo that follows.
-    const plan = async (n: number) => {
-      world.store.cards.set(
-        id(n),
-        boardTask({
-          id: id(n),
-          askedBy: 'agent',
-          work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
-        }),
-      );
-      await wiring.service.write(id(n), { markdown: spec() }, OWNER);
-      // A plan on that topic still comes to the owner: nothing lets it go on by itself.
-      expect(await open(`board.spec:F${String(n)}:v1`)).toBe(1);
-      await wiring.service.approve(id(n), { version: 1 }, OWNER);
-    };
-
-    await topics.joinTopics('host', other, { from: [made.id] });
-    // The question was about the joined topic alone: it ended with the join.
-    expect(await open(word)).toBe(0);
-    await topics.unjoinTopic('host', made.id);
-    await plan(972);
-    // Asked again as the next round, under a key of its own; a further plan asks nothing more.
-    expect(await open(`${word}:r2`)).toBe(1);
-    await plan(973);
-    expect(await open(`${word}:r2`)).toBe(1);
-    expect(await open(`${word}:r3`)).toBe(0);
-    expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
-
-    // Joined and taken back again: the second round ends with the join, and the third is asked.
-    await topics.joinTopics('host', other, { from: [made.id] });
-    expect(await open(`${word}:r2`)).toBe(0);
-    await topics.unjoinTopic('host', made.id);
-    await plan(974);
-    expect(await open(`${word}:r3`)).toBe(1);
-
-    // The owner's answer to a later round is the topic's word.
-    await reply(await agendaOf(`${word}:r3`), 'own');
-    await drain();
-    expect((await fields.topicFields(made.id))?.autonomy).toBe('own');
-  });
-
-  test('a question about a topic’s word that the owner dismissed stays the last word: after a join and its Undo, a new plan asks nothing more', async () => {
-    const { made, world, wiring, agendaOf } = await rigged([
+  test('a question about a topic’s word that the owner dismissed stays the last word: a new plan says nothing more', async () => {
+    const { made, wiring, left } = await rigged([
       { id: id(98), askedBy: 'agent' },
       { id: id(981), askedBy: 'agent' },
     ]);
-    const word = `board.autonomy:${made.id}`;
-    const count = async () =>
-      (
-        await rig
-          .store()
-          .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] })
-      ).length;
-    await wiring.service.write(id(98), { markdown: spec() }, OWNER);
-    await wiring.service.write(id(981), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(98), { version: 1 }, OWNER);
-    await wiring.service.approve(id(981), { version: 1 }, OWNER);
-    expect(await count()).toBe(1);
+    const old = await askedBefore(made.id);
     await rig
       .service()
-      .close(
-        'host',
-        (await agendaOf(word)) as never,
-        { reason: 'dismissed' },
-        { requestId: crypto.randomUUID(), by: 'host' },
-      );
-
-    const other = (
-      await topics.createTopic(
-        'asks',
-        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
-        { ...meta(), by: 'host' },
-      )
-    ).id;
-    await topics.joinTopics('host', other, { from: [made.id] });
-    await topics.unjoinTopic('host', made.id);
-    world.store.cards.set(
-      id(982),
-      boardTask({
-        id: id(982),
-        askedBy: 'agent',
-        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
-      }),
-    );
-    await wiring.service.write(id(982), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(982), { version: 1 }, OWNER);
-    // The owner's dismissal is the last word: no second round is asked.
-    expect(await count()).toBe(1);
-  });
-
-  test('two plans on one topic approved at about the same time ask how the topic runs once, not as a second round', async () => {
-    const { made } = await rigged([{ id: id(99), askedBy: 'agent' }]);
-    const plans = new AsksSpecAsks(boardView());
-    const draft = { topic: { id: made.id } as never, title: 'Badges' };
-    // Both plans read "not asked yet", then each raises: the second must find the first one standing.
-    await plans.autonomy(draft);
-    await plans.autonomy(draft);
-    const word = `board.autonomy:${made.id}`;
-    const rows = await rig
-      .store()
-      .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] });
-    expect(rows).toHaveLength(1);
-    // After a join and its Undo the next round is asked once, however often two plans meet on it.
-    const other = (
-      await topics.createTopic(
-        'asks',
-        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
-        { ...meta(), by: 'host' },
-      )
-    ).id;
-    await topics.joinTopics('host', other, { from: [made.id] });
-    await topics.unjoinTopic('host', made.id);
-    await plans.autonomy(draft);
-    await plans.autonomy(draft);
-    const later = await rig.store().rows<{ raise_key: string }>({
-      sql: 'SELECT raise_key FROM asks WHERE raise_key LIKE ? ORDER BY id LIMIT 20',
-      params: [`${word}%`],
-    });
-    expect(later.map(row => row.raise_key)).toEqual([word, `${word}:r2`]);
+      .close('host', old as never, { reason: 'dismissed' }, { requestId: crypto.randomUUID(), by: 'host' });
+    for (const task of [id(98), id(981)]) {
+      await wiring.service.write(task, { markdown: spec() }, OWNER);
+      await wiring.service.approve(task, { version: 1 }, OWNER);
+    }
+    expect(left).toEqual([]);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
@@ -577,6 +480,7 @@ describe('the topic’s word, through real Asks', () => {
     await wiring.service.write(id(41), { markdown: spec() }, OWNER);
     await wiring.service.approve(id(4), { version: 1 }, OWNER);
     await wiring.service.approve(id(41), { version: 1 }, OWNER);
+    await askedBefore(made.id);
 
     // Before the fix the board called `setTopicAutonomy` from inside its apply hook, found no recorded answer and refused the owner.
     const failure = await reply(await agendaOf(`board.autonomy:${made.id}`), 'ask').then(
@@ -591,6 +495,22 @@ describe('the topic’s word, through real Asks', () => {
 });
 
 describe('a spec’s yes, through real Asks', () => {
+  test('a plan on a task a person holds, or whose ferret is nowhere, is in no list; it stands by its task and can be approved there', async () => {
+    for (const [n, owner] of [
+      [61, 'device:phone'],
+      [62, 'nobody-knows-it'],
+    ] as const) {
+      const { made, world, wiring, agendaOf, reply, drain } = await rigged([{ id: id(n), askedBy: 'person', owner }]);
+      await wiring.service.write(id(n), { markdown: spec() }, OWNER);
+      expect((await topics.readTopic(made.id, { existing: false }))?.agendas).toEqual([]);
+      const question = await agendaOf(`board.spec:F${String(n)}:v1`);
+      expect((await topics.readAgenda(question as never, { existing: false }))?.onItemOnly).toBe(true);
+      await reply(question, 'approve');
+      await drain();
+      expect(world.store.cards.get(id(n))?.work?.spec?.approved).toMatchObject({ via: 'owner' });
+    }
+  });
+
   test('the owner’s Approve, delivered twice, is ONE approval; his Change, delivered twice, is ONE note', async () => {
     const { world, wiring, drain, reply, agendaOf } = await rigged([
       { id: id(5), askedBy: 'person' },
@@ -804,7 +724,7 @@ describe('a task made the normal way reaches the owner’s approval in the real 
         reviews: world.reviews,
       } as never,
       host: world.board,
-      asks: view,
+      ...{ asks: view, door: doorTo(view) },
       projectName: async () => 'Ferretry',
     });
     let log = { format: 1 as const, cursor: null as string | null, answered: {}, retrying: null };
@@ -1250,24 +1170,15 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
   const ENDED = { ended: 'completed', causes: causes({ kind: 'ferret', id: 'lead-ended' }) } as const;
   const BY_OWNER = { ended: 'stopped', causes: causes({ kind: 'owner' }) } as const;
   const BY_WARDEN = { ended: 'stopped', causes: causes({ kind: 'warden' }) } as const;
+  /** What stands on the task about an answer that reached nobody; the Board raises no item for it. */
   const lineItems = async (set: Awaited<ReturnType<typeof rigged>>, task: TaskId) => {
-    const found = await set.view.find({ keyPrefix: `board.lead-line:${task}:`, state: ['open'] });
-    return await Promise.all(
-      found.rows.map(async row => {
-        const read = await topics.readAgenda(row.id as never, { existing: false });
-        return {
-          title: read?.agenda.title,
-          id: row.id,
-          etag: read?.etag,
-          context: read?.agenda.context ?? '',
-          round: read?.agenda.rounds.at(-1),
-        };
-      }),
-    );
+    expect((await set.view.find({ keyPrefix: 'board.lead-line:', state: ['open'] })).rows).toEqual([]);
+    const stands = unreadOf(set.world.store.cards.get(task) as Task) !== undefined;
+    return stands ? set.left.filter(each => each.task === task && isLineEntry(each.key)) : [];
   };
 
   // Each cell of the rule: who stopped it and what the owner said. `told`: how many lines went out (each starts a ferret that does not run); `items`: how
-  // many questions the owner has; `waits`: whether the words go out once it runs again.
+  // many things stand on the task for the owner; `waits`: whether the words go out once it runs again.
   const TOLD = { board: false, told: 1, items: 0, waits: false } as const;
   const KEPT = { board: false, told: 0, items: 0, waits: true } as const;
   const ASKED = { board: false, told: 0, items: 1, waits: true } as const;
@@ -1454,19 +1365,16 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     );
   });
 
-  test('the question shows the way by its page, starts nothing and does not come back after "Got it"; a second stop is a new one', async () => {
+  test('what stands there shows the way by its page, starts nothing and does not come back once it was read; a second stop is a new one', async () => {
     const task = id(320);
     const set = await raised(task, 'lead-320', { ferret: BY_WARDEN as never });
     await set.reply(set.agenda, 'approve');
     await set.drain();
     const [item] = await lineItems(set, task);
-    expect(item?.context).toContain('the Warden stopped its ferret');
-    expect(item?.round?.action).toEqual({ type: 'got-it' });
-    expect(item?.round?.after).toContain("Open Nova's page and press Resume: it then gets your answer");
-    expect(item?.title).toBe('Nova has stopped.');
-    const reply = { etag: item?.etag as never, reply: { type: 'got-it' } } as const;
-    await topics.answerAgenda('asks', item?.id as never, reply, { ...meta(), by: 'host' });
-    await set.drain();
+    expect(item?.line).toBe('You approved its plan, and no ferret goes on with it.');
+    expect(item?.toRead).toContain('the Warden stopped its ferret');
+    expect(item?.toRead).toContain("open Nova's page and press Resume: it then gets your answer");
+    await set.unread.end(task);
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     expect([await lineItems(set, task), await toldAbout(task)]).toEqual([[], []]);
     set.options.ferret = { ended: 'stopped', causes: causes({ kind: 'owner' }, '2026-12-19T18:00:00.000Z') };
@@ -1480,16 +1388,14 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.reply(set.agenda, 'change', 'make it smaller');
     await set.drain();
     const [first] = await lineItems(set, task);
-    expect(first?.context).toContain('the Warden stopped its ferret');
+    expect(first?.toRead).toContain('the Warden stopped its ferret');
     await set.wiring.service.approve(task, { version: 1 }, OWNER);
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     const open = await lineItems(set, task);
     expect(open).toHaveLength(1);
-    expect(open[0]?.id).not.toBe(first?.id);
-    // Closed by the owner now: it does not come back for this answer.
-    const reply = { etag: open[0]?.etag as never, reply: { type: 'got-it' } } as const;
-    await topics.answerAgenda('asks', open[0]?.id as never, reply, { ...meta(), by: 'host' });
-    await set.drain();
+    expect(open[0]?.key).not.toBe(first?.key);
+    // Read by the owner now: it does not come back for this answer.
+    await set.unread.end(task);
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     expect(await lineItems(set, task)).toEqual([]);
     set.options.ferret = 'running';
@@ -1503,26 +1409,21 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     const nameless = await raised(id(340), 'lead-340', { ferret: BY_WARDEN as never, nameless: true });
     await nameless.reply(nameless.agenda, 'approve');
     await nameless.drain();
-    expect((await lineItems(nameless, id(340))).map(each => each.title)).toEqual([
-      'The ferret of Task F340 has stopped.',
-    ]);
+    expect((await lineItems(nameless, id(340)))[0]?.toRead).toContain('but its ferret does not run.');
     const gone = { ended: 'gone', causes: { kind: 'absent' } };
     const lost = await raised(id(341), 'lead-341', { ferret: gone as never });
     await lost.reply(lost.agenda, 'approve');
     await lost.drain();
-    expect((await lineItems(lost, id(341)))[0]?.round?.after).not.toContain('Start');
-    expect((await lineItems(lost, id(341))).map(each => each.title)).toEqual(['Find a new ferret for Task F341']);
+    expect((await lineItems(lost, id(341)))[0]?.toRead).toContain('ask a ferret you started yourself in this project');
   });
 
-  test('they closed the question, and for one look nobody can tell who stopped it: the closed one does not come back', async () => {
+  test('they read it, and for one look nobody can tell who stopped it: it does not come back', async () => {
     const task = id(342);
     const set = await raised(task, 'lead-342', { ferret: BY_WARDEN as never });
     await set.reply(set.agenda, 'approve');
     await set.drain();
-    const [item] = await lineItems(set, task);
-    const reply = { etag: item?.etag as never, reply: { type: 'got-it' } } as const;
-    await topics.answerAgenda('asks', item?.id as never, reply, { ...meta(), by: 'host' });
-    await set.drain();
+    expect(await lineItems(set, task)).toHaveLength(1);
+    await set.unread.end(task);
     set.options.ferret = { ended: 'stopped', causes: { kind: 'unavailable' } } as never;
     await set.lead.look();
     set.options.ferret = BY_WARDEN as never;
@@ -1540,7 +1441,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     set.options.ferret = BY_WARDEN as never;
     for (let look = 0; look < 3; look += 1) await set.lead.look();
     const open = await lineItems(set, task);
-    expect(open.map(each => each.context.includes('the Warden stopped its ferret'))).toEqual([true]);
+    expect(open.map(each => each.toRead.includes('the Warden stopped its ferret'))).toEqual([true]);
   });
 
   test('the ferrets are not all read yet: nobody is told that one is gone, and the open question stays', async () => {
@@ -1559,7 +1460,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect([await lineItems(other, id(325)), await toldAbout(id(325))]).toEqual([[], []]);
     other.options.loading = false;
     await other.lead.look();
-    expect((await lineItems(other, id(325))).map(each => each.context.includes('the Warden'))).toEqual([true]);
+    expect((await lineItems(other, id(325))).map(each => each.toRead.includes('the Warden'))).toEqual([true]);
   });
 
   test('a yes to a task that waits on another one starts its stopped ferret once, when that is done; a stop after the yes is the newer word', async () => {

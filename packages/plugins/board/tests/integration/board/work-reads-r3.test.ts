@@ -15,6 +15,7 @@ import {
   WorkSpecSchema,
 } from '../../../contract/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
+import { UnreadTasks } from '../../../daemon/adapters/store/unread-tasks.ts';
 import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { PROJECT, world, boardTask, FakeProjects, findPorts } from '../../support/board.ts';
@@ -39,6 +40,7 @@ const open = async (projects: FakeProjects = new FakeProjects()) => {
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),
+    unread: async lane => await new UnreadTasks(rig.db).in(lane),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   return { rig, service, find, seed, ports };
