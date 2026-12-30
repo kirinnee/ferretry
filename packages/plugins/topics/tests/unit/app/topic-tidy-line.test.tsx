@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { ClosedFoot } from '../../../app/features/topic-closing.tsx';
+import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { TopicTidyLine } from '../../../app/features/topic-tidy-line.tsx';
-import { topicRead } from '../../support/app/topic-world.ts';
+import { mountShell, spin } from '../../support/app/topic-mount.tsx';
+import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -211,5 +213,46 @@ describe('the foot of Topics', () => {
     expect(presses).toEqual(['Closed (4)', 'Undo', 'Undo', 'Open again', 'Bring back']);
     await interact(() => [...root.querySelectorAll('button')].find(each => each.textContent === 'Undo')?.click());
     expect(reopened).toEqual(['A1']);
+  });
+});
+
+describe('a page that stands open while its topic is joined, and the topic it was joined into is joined again', () => {
+  it('says its OWN join (who, why) beside the link to the end of the chain, at each moment, with one mount', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ id: 'A9' as never });
+    const call = world.runtime.client.call as (
+      route: string,
+      init?: { query?: Record<string, string> },
+    ) => Promise<unknown>;
+    // What the daemon answers (the real answers are pinned in the asks unit `topic-tidy-chain`): T9's line is its own join all the way.
+    let tidy: unknown;
+    (world.runtime.client as { call: unknown }).call = async (
+      route: string,
+      init?: { query?: Record<string, string> },
+    ) => (route === 'GET /v1/tidy' ? { lines: tidy === undefined ? [] : [tidy] } : call(route, init));
+    mounted = await mountShell(
+      <TopicPage now={Date.now()} onBack={() => undefined} runtime={world.runtime} topic="A9" />,
+    );
+    await spin();
+    const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-topic-tidy-line]')).toBeNull();
+
+    // T9 into T4, why one.
+    tidy = line({ kind: 'joined', into: 'A4', why: 'WHY ONE', byName: 'Tal' });
+    world.topic = topicRead({ id: 'A9' as never, state: 'archived', joinedInto: 'A4' as never });
+    await interact(() => world.changed());
+    await spin();
+    expect(root.querySelector('[data-topic-tidy-line]')?.textContent).toContain('Joined into');
+    expect(root.querySelector('[data-topic-tidy-line]')?.textContent).toContain('#T4');
+    expect(root.querySelector('[data-topic-tidy-line]')?.textContent).toContain('by Tal: WHY ONE');
+
+    // T4 into T2, why two: T9 now leads to T2, and its own line is still the first join.
+    world.topic = topicRead({ id: 'A9' as never, state: 'archived', joinedInto: 'A2' as never });
+    await interact(() => world.changed());
+    await spin();
+    const words = root.querySelector('[data-topic-tidy-line]')?.textContent ?? '';
+    expect(words).toContain('#T2');
+    expect(words).toContain('by Tal: WHY ONE');
+    expect(words).not.toContain('WHY TWO');
   });
 });
