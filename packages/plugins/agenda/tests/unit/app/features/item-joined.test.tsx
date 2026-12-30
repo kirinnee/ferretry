@@ -137,7 +137,8 @@ describe('what another ferret brought, over the answers', () => {
   });
   const lines = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-also-here]')];
   const words = (root: HTMLElement) => lines(root).map(line => line.textContent);
-  const SAID = ['Also here: Which light for the pond?', `Also here: ${LONG}`];
+  // The number of the others is drawn on a low screen alone (also-here.css).
+  const SAID = ['Also here: Which light for the pond? and 1 more', `Also here: ${LONG}`];
 
   for (const [name, over, answer] of [
     ['a choice', item('choice', CHOICE), '[data-answer]'],
@@ -171,5 +172,10 @@ describe('what another ferret brought, over the answers', () => {
     await mounted?.unmount();
     mounted = null;
     expect(words((await open(item('choice', CHOICE, TABS.slice(0, 1)), 'open')).root)).toEqual([]);
+    await mounted?.unmount();
+    mounted = null;
+    // One alone counts nothing.
+    const one = await open(item('choice', CHOICE, TABS.slice(0, 2)), 'open');
+    expect(words(one.root)).toEqual(['Also here: Which light for the pond?']);
   });
 });

@@ -937,7 +937,7 @@ for (const [width, mode] of [
             const lines = [...document.querySelectorAll<HTMLElement>('[data-also-here]')];
             const answer = document.querySelector('[data-answer]')?.getBoundingClientRect();
             return {
-              words: lines.map(line => line.textContent),
+              words: lines.map(line => line.innerText.trim()),
               whole: lines.every(
                 line => line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight,
               ),
@@ -986,6 +986,34 @@ for (const [width, mode] of [
         expect(run.errors).toEqual([]);
       }),
   );
+
+check('on a low screen the first line stands alone and counts the others, and the item keeps room to read, at 390x420', () =>
+  scene.open({ width: 390, height: 420, scheme: 'light' }, async (page, run) => {
+    await run.goto('/?theme=watercolour-light&style=paint&item=3&joined=tabs');
+    await page.waitForSelector('[data-also-here]');
+    await settled(page);
+    const look = await page.evaluate(() => {
+      const drawn = [...document.querySelectorAll<HTMLElement>('[data-also-here]')].filter(
+        line => line.getClientRects().length > 0,
+      );
+      const box = (part: string) => document.querySelector(part)?.getBoundingClientRect();
+      const first = drawn[0]?.getBoundingClientRect();
+      return {
+        words: drawn.map(line => line.innerText.trim()),
+        toRead: (first?.top ?? 0) - (box('.fy-ask-head')?.bottom ?? 0),
+        over: (first?.bottom ?? 0) <= (box('[data-answer]')?.top ?? 0),
+      };
+    });
+    expect(look.words).toEqual(['Also here: Which light for the pond? and 1 more']);
+    expect(look.over).toBe(true);
+    expect(look.toRead).toBeGreaterThan(120);
+    await run.shot(page, 'item-also-here-390x420');
+    await page.click('[data-also-here]');
+    await settled(page);
+    expect(await page.textContent('[role="tab"][aria-selected="true"]')).toContain('^A5');
+    expect(run.errors).toEqual([]);
+  }),
+);
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
 check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
