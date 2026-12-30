@@ -36,28 +36,32 @@ describe('which imports cross', () => {
     ]);
   });
 
-  test.each([
-    [
-      'its door, with or without its end, and what stands under it',
-      "from '../stock/api'",
-      "from '../stock/api/index.ts'",
-      "from '../stock/api/free.ts'",
-    ],
-    ['its own folder, also from its second one', "from './line.ts'", "from '../../web/checkout/page.ts'"],
-    [
-      'a folder of no context, a package, and a path out of the project',
-      "from '../../shared/money.ts'",
-      "from 'stock'",
-      "from '../../../../x.ts'",
-    ],
-    ['a line that takes nothing in', "const path = '../payments/till.ts';", '// see ../payments/till.ts'],
-    [
-      'a comment',
-      '// import x from "../payments/till.ts";',
-      ' * import x from "../payments/till.ts";',
-      '# from services.payments.till import book',
-    ],
-  ])('%s is no crossing', (_what, ...lines) => {
+  test.each<{ readonly what: string; readonly lines: readonly string[] }>([
+    {
+      what: 'its door, with or without its end, and what stands under it',
+      lines: ["from '../stock/api'", "from '../stock/api/index.ts'", "from '../stock/api/free.ts'"],
+    },
+    {
+      what: 'its own folder, also from its second one',
+      lines: ["from './line.ts'", "from '../../web/checkout/page.ts'"],
+    },
+    {
+      what: 'a folder of no context, a package, and a path out of the project',
+      lines: ["from '../../shared/money.ts'", "from 'stock'", "from 'lodash/fp'", "from '../../../../x.ts'"],
+    },
+    {
+      what: 'a line that takes nothing in',
+      lines: ["const path = '../payments/till.ts';", '// see ../payments/till.ts'],
+    },
+    {
+      what: 'a comment',
+      lines: [
+        '// import x from "../payments/till.ts";',
+        ' * import x from "../payments/till.ts";',
+        '# from services.payments.till import book',
+      ],
+    },
+  ])('$what is no crossing', ({ lines }) => {
     expect(
       said('services/orders/order.ts', ...lines.map(line => (line.startsWith('from') ? `import x ${line};` : line))),
     ).toEqual([]);

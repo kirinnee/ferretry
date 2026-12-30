@@ -49,7 +49,7 @@ The ferret names it; the owner sees it in the plan and says in words when it is 
 
 **A review started by hand** (`fy new … "review the last commit"`) has no task that names a context, so every ferret is told at its start: where
 the project has a `CONTEXTS.yaml`, a use the file does not allow is a finding of its own, never minor, and the one who asked passes it on in its
-first words. A reviewer had found such a crossing, called it minor, and it sank into a second tab.
+first words. A reviewer had found such a crossing, called it minor, and it sank to a second page.
 
 ## Which imports cross
 
