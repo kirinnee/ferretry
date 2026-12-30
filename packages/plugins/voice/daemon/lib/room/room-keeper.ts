@@ -82,9 +82,11 @@ export const AT_THE_EDGE =
   'Your ferrets are at the edge of the memory they may use, so voice was not started. Stop a ferret you do not need and try again.';
 /** It would fit once the download that keeps a used program is through: neither a number nor a ferret to stop would be the reason. */
 export const STILL_DOWNLOADING = 'Voice is still downloading. Try again when the download is done.';
-/** It would fit without what voice itself still holds from before (a call's engines leave a minute after it, a voice that was tried in Settings ten): no ferret has to stop. */
-export const STILL_LEAVING =
-  'Voice is still giving back memory from before, so nothing was started. Try again in a few minutes.';
+/**
+ * It would fit without what voice itself holds: from before (a call's engines leave a minute after it, a voice that was tried in Settings ten), for
+ * another call or dictation that is open, or for an Install's test. No ferret has to stop.
+ */
+export const OWN_MEMORY = "Voice's own memory is still in use, so nothing was started. Try again in a few minutes.";
 export const STAYS_OFF =
   'Voice stopped twice within ten minutes because memory was short. Stop a ferret you do not need, then start voice again.';
 
@@ -112,8 +114,8 @@ export interface RoomKeeperParts {
   readonly room: (hostPid?: number) => Promise<VoiceRoom | undefined>;
   /** The running voice host, if there is one. */
   readonly hostPid: () => number | undefined;
-  /** What it holds open now. A model whose program is gone is gone. */
-  readonly programs: () => ReadonlySet<HostProgram>;
+  /** What it holds open now, `staying`: without what is on its way out. A model whose program is gone is gone. */
+  readonly programs: (staying?: boolean) => ReadonlySet<HostProgram>;
   /**
    * Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it.
    * It gives up after a while, and says so when a long download is why.
@@ -123,6 +125,8 @@ export interface RoomKeeperParts {
   readonly end: (sentence: string, forFerrets: boolean) => void;
   /** How many voice streams are open now: each of them needs hearing. */
   readonly streams?: () => number;
+  /** Lets go of what voice only keeps for the next time (the reply voice, the lock); answers whether anything left. */
+  readonly giveWay?: () => Promise<boolean>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly log: { info(event: string, fields?: Readonly<Record<string, string | number | boolean | undefined>>): void };
 }
@@ -142,6 +146,8 @@ export class RoomKeeper {
   /** The used program {@link LEFT_BEHIND} was counted for; what was let into it before is gone. */
   private usedPid: number | undefined;
   private callAt = Number.NEGATIVE_INFINITY;
+  /** How many other streams were open when somebody last pressed: what they use is not taken from under them. */
+  private others = 0;
   /** Resolves at hearing's next decision, whichever way it goes. */
   private hearing = Promise.withResolvers<void>();
   /** Decisions one after another: two loads asked at once must not both be given the same room. */
@@ -156,7 +162,7 @@ export class RoomKeeper {
 
   /** Room for one model, or a refusal in one sentence. The answer is called when the load is over, whichever way it ended. */
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
-    if (!hears(model)) await this.afterHearing();
+    if (!hears(model)) await this.hearingAnswered();
     if (test === undefined) return await this.ask(model, fastByInstall);
     let said = false;
     try {
@@ -191,20 +197,23 @@ export class RoomKeeper {
   /**
    * HEARING FIRST. A call loads its models at the same moment, and one without hearing is no call: whichever asks first, speaking and the
    * lock are only looked at once hearing has its answer. Outside of a call (an Install's proof, a voice that is tried) nobody waits.
+   * THE SOUND CODEC OF A CALL WAITS HERE TOO, though it asks for no room: opened while a resting voice leaves for hearing, it would keep the used
+   * program, and with it all the memory that was to come free.
    */
-  private async afterHearing(): Promise<void> {
+  async hearingAnswered(): Promise<void> {
     const { clock, streams, hostPid, settled } = this.parts;
     if ((streams?.() ?? 0) === 0 && clock.nowMs() - this.callAt >= OPENS_FOR) return;
     const { downloading } = await settled();
     const pid = hostPid();
-    if (pid !== undefined && (!downloading || pid === this.usedPid) && [...this.letIn].some(hears)) return;
+    if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present(true).some(hears)) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
-    await Promise.race([this.hearing.promise, late.promise]);
+    const answered = await Promise.race([this.hearing.promise.then(() => true), late.promise.then(() => false)]);
     cancel();
+    if (!answered) this.parts.log.info('voice.room.hearing_late', { waitedMs: HEARING_WAIT });
   }
 
-  private async decide(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
+  private async decide(model: VoiceModel, fastByInstall: boolean, gaveWay = false): Promise<() => void> {
     if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
     const { downloading } = await this.parts.settled();
     const pid = this.parts.hostPid();
@@ -217,23 +226,34 @@ export class RoomKeeper {
     if (room === undefined) {
       // Known all the same: what comes behind hearing must not wait for one that is there.
       this.letIn.add(model);
-      return () => undefined;
+      const unread = { model, bytes: 0 };
+      this.promised.add(unread);
+      return () => void this.promised.delete(unread);
     }
     const extra = (first ? HOST_NEEDS : 0) + (used ? LEFT_BEHIND : 0);
     const needs = MODEL_NEEDS[model] + extra;
     const kept = model === 'speaker' ? this.stillToCome() : 0;
     let free = room.bytes - (first || used ? 0 : this.toCome(model, pid === undefined ? 0 : room.held));
     if (room.over !== undefined || needs + kept > free) {
+      // What is free with every model of voice gone: hearing would fit then, and only voice's own memory is in the way.
+      const own = hears(model) && MODEL_NEEDS[model] + HOST_NEEDS <= room.bytes + (room.held ?? 0);
+      if (
+        own &&
+        room.over === undefined &&
+        !downloading &&
+        !gaveWay &&
+        this.nobodyElse() &&
+        (await this.parts.giveWay?.()) === true
+      ) {
+        this.parts.log.info('voice.room.gave_way', { model, needs, free: Math.max(0, free) });
+        return await this.decide(model, fastByInstall, true);
+      }
       free = Math.max(0, free);
       this.parts.log.info('voice.room.refused', { model, needs, free, over: room.over });
       if (room.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
       throw new VoiceEngineError(
         'no_memory',
-        downloading
-          ? STILL_DOWNLOADING
-          : hears(model) && needs <= free + this.leftOver(model, room.held)
-            ? STILL_LEAVING
-            : doesNotFit(model, needs, free, fastByInstall),
+        downloading ? STILL_DOWNLOADING : own ? OWN_MEMORY : doesNotFit(model, needs, free, fastByInstall),
       );
     }
     const promise = { model, bytes: needs };
@@ -247,11 +267,17 @@ export class RoomKeeper {
 
   /** What stands beside `model` now: loading, or loaded and its program still there. */
   private standing(model: VoiceModel): VoiceModel[] {
-    const programs = this.parts.programs();
+    return this.present().filter(other => !sameKind(other, model));
+  }
+
+  /**
+   * What is loading, or loaded and its program still there: a model that was let in once and has left is not. One that is just leaving
+   * is no answer to who waits for hearing (`staying`), but it still gives back what an Install's test waits for.
+   */
+  private present(staying = false): VoiceModel[] {
+    const programs = this.parts.programs(staying);
     const loads = [...this.promised].map(one => one.model);
-    return [...this.letIn].filter(
-      other => !sameKind(other, model) && (loads.includes(other) || programs.has(PROGRAM[other])),
-    );
+    return [...this.letIn].filter(model => loads.includes(model) || programs.has(PROGRAM[model]));
   }
 
   /** Whether another engine of this voice is loading or loaded. */
@@ -269,9 +295,14 @@ export class RoomKeeper {
     return Math.max(0, this.asked(model) - held);
   }
 
-  /** What voice holds beyond what the models beside this one were let in for: left by one that is gone, or by one this one replaces. */
-  private leftOver(model: VoiceModel, held = 0): number {
-    return Math.max(0, held - this.asked(model));
+  /**
+   * Whether what voice keeps loaded serves nobody but the call that asks: no stream is open, or only the one that is just opening. A dictation
+   * and a voice tried in Settings are streams too; "Read aloud" is the device's own voice and needs nothing here.
+   */
+  private nobodyElse(): boolean {
+    const { clock, streams } = this.parts;
+    const open = streams?.() ?? 0;
+    return open === 0 || (clock.nowMs() - this.callAt < OPENS_FOR && Math.min(this.others, open) === 0);
   }
 
   /** What the models beside this one were let in for, with the host's own part. */
@@ -297,9 +328,15 @@ export class RoomKeeper {
 
   /** Somebody pressed voice (never a page that opens the same call again by itself): what stopped before is forgotten, and it may try again. `call`: a call opens. */
   pressed(call = false): void {
-    if (call) this.callAt = this.parts.clock.nowMs();
+    if (call) this.opens(this.parts.streams?.() ?? 0);
     this.staysOff = false;
     this.endings = [];
+  }
+
+  /** A call or a dictation opens beside `others` open streams (a page that opens its call again by itself, too). */
+  opens(others: number): void {
+    this.callAt = this.parts.clock.nowMs();
+    this.others = others;
   }
 
   /** The voice host was ended for lack of memory, by {@link look} or by the system. */

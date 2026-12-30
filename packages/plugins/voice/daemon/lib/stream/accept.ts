@@ -44,6 +44,8 @@ export interface VoiceStreamDeps {
   readonly registry?: StreamRegistry;
   /** Somebody pressed voice (`StreamRegistry.isPress`): what was kept off for lack of memory may try again. */
   readonly pressed?: () => void;
+  /** Every stream that opens, a page that opens its call again by itself too: how many others are open. */
+  readonly opens?: (others: number) => void;
   /** Told what each stream is for and when it ends: how long the engines stay in memory follows from it. */
   readonly stay?: Pick<Stay, 'open'>;
   readonly nonce?: () => string;
@@ -180,6 +182,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         onStart: start => {
           // A press lets voice try again that was kept off for lack of memory.
           if (registry.isPress(start)) deps.pressed?.();
+          deps.opens?.(registry.streams - 1);
           left = deps.stay?.open(start.purpose);
         },
         onEnd: () => {

@@ -139,6 +139,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private cancelIdle: (() => void) | undefined;
   /** How many open voice streams keep the voice in memory: while any is open the idle timer does not run. */
   private holds = 0;
+  /** What the streams that hold the voice do when it made room for hearing: they ask for it anew. */
+  private readonly onGone = new Set<() => void>();
   /** Bumped by every {@link unload}: a load that began before it is superseded and ends its own thread. */
   private generation = 0;
   /** Why the native library is not what runs, once this process saw it fail; forgotten at a restart (the files are then gone or tried again). */
@@ -754,16 +756,18 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
 
   /**
    * Keeps the voice loaded while a voice stream is open, so the first line after a quiet spell does not pay the 1.4–2.8 s load.
-   * The returned function lets go (once); its idle time (`stay.ts`) starts from then.
+   * The returned function lets go (once); its idle time (`stay.ts`) starts from then. `gone`: the voice made room for hearing meanwhile.
    */
-  hold(): () => void {
+  hold(gone?: () => void): () => void {
     this.holds += 1;
+    if (gone !== undefined) this.onGone.add(gone);
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     let released = false;
     return () => {
       if (released) return;
       released = true;
+      if (gone !== undefined) this.onGone.delete(gone);
       this.holds -= 1;
       if (this.holds > 0) return;
       if (this.loaded !== undefined) this.touch();
@@ -774,6 +778,18 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   /** Nothing used it just now: it leaves after `after` from here (`stay.ts`). */
   rest(after: Duration): void {
     if (this.loaded !== undefined) this.touch(after);
+  }
+
+  /**
+   * Hearing needs the room (`room-keeper.ts` asks only when no other stream is open). A voice that is loading or on trial by an Install is not
+   * resting. It ends with `pick`: what it leaves behind in the voice host goes with the host.
+   */
+  async giveWay(): Promise<boolean> {
+    if (this.loaded === undefined || this.loading !== undefined || this.installing !== undefined) return false;
+    this.parts.log.info('voice.reply.gave_way');
+    await this.unload('pick');
+    for (const gone of [...this.onGone]) gone();
+    return true;
   }
 
   private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {

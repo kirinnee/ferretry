@@ -494,6 +494,31 @@ describe('the reply voice: use', () => {
     expect((await engine.speak('Yes.')).samples.length).toBeGreaterThan(0);
   });
 
+  test('one that only rests makes room for hearing, and the streams that hold it are told; one that loads, installs or is not there does not', async () => {
+    const { engine, threads, hold } = await ready();
+    expect(await engine.giveWay()).toBe(false);
+    hold.gate = new Promise<void>(resolve => {
+      hold.release = resolve;
+    });
+    const loading = engine.warm();
+    await Bun.sleep(0);
+    expect(await engine.giveWay()).toBe(false);
+    hold.release?.();
+    await loading;
+    const told: string[] = [];
+    const [first, second] = [engine.hold(() => void told.push('first')), engine.hold(() => void told.push('second'))];
+    first();
+    expect(await engine.giveWay()).toBe(true);
+    // Its own reason ends the voice host as well, and with it what the model leaves behind.
+    expect(threads.at(-1)).toMatchObject({ terminated: true, why: 'pick' });
+    expect([told, (await engine.view()).loaded]).toEqual([['second'], false]);
+    second();
+    await engine.warm();
+    await engine.install();
+    expect(await engine.giveWay()).toBe(false);
+    await engine.settled();
+  });
+
   test('an open voice stream keeps the voice loaded: no idle timer runs while it holds, and the ten minutes start when it lets go', async () => {
     const { engine, timers, threads } = await ready();
     const release = engine.hold();

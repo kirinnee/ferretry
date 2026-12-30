@@ -78,7 +78,13 @@ function badLine(
 }
 
 async function rig(
-  options: { text?: string; mayChat?: () => boolean; logged?: [string, object | undefined][]; badLine?: boolean } = {},
+  options: {
+    text?: string;
+    mayChat?: () => boolean;
+    logged?: [string, object | undefined][];
+    codecs?: ReturnType<typeof fakeCodecs>;
+    badLine?: boolean;
+  } = {},
 ) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
@@ -116,7 +122,7 @@ async function rig(
       })),
     },
     clock,
-    codecs: fakeCodecs(),
+    codecs: options.codecs ?? fakeCodecs(),
     downstream,
     streamId: 'abc123',
     nonce: () => (++counter).toString(16).padStart(16, '0'),
@@ -208,6 +214,25 @@ describe('dictation on the machine (V-6a)', () => {
       .filter(snapshot => snapshot.last !== undefined)
       .at(-1);
     expect(last?.last).toEqual({ turn: 1, outcome: 'heard' });
+  });
+
+  test('a Stop pressed while the sound codec still waits to be opened delivers the words all the same', async () => {
+    const codecs = fakeCodecs();
+    const held = codecs.holdDecodes();
+    const r = await rig({ codecs });
+    r.start(dictate);
+    await r.talk(1_000, { loud: true });
+    await r.talk(200, { control: 'muted' });
+    await r.talk(2_000);
+    expect(r.closes).toEqual([]);
+    expect(r.revisions()).toEqual([]);
+    held.release();
+    await settle();
+    await r.talk(1_000);
+    expect(r.revisions().filter(revision => revision.final)).toEqual([
+      { text: 'please check the build and tell me what failed', final: true },
+    ]);
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
   });
 
   test('a long dictation arrives whole: its last piece goes out in the same moment as the end of the stream', async () => {

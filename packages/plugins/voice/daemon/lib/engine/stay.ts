@@ -10,6 +10,8 @@ export const AFTER_CALL_UNLOAD = minutes(1);
 export interface Resting {
   /** Loaded and not in use, it leaves after this long; one that is not loaded does nothing. */
   rest(after: Duration): void;
+  /** Loaded and only kept for the next time, it leaves now and answers `true` once it is gone. Absent: it never makes room for another. */
+  giveWay?(): Promise<boolean>;
 }
 
 /**
@@ -32,6 +34,12 @@ export class Stay {
   /** How long an engine used just now may stay. */
   idle(): Duration {
     return this.wasCall && this.calls + this.others === 0 ? AFTER_CALL_UNLOAD : IDLE_UNLOAD;
+  }
+
+  /** HEARING FIRST: every engine that is only kept for the next time leaves now, for hearing that would not fit beside it. */
+  async giveWay(): Promise<boolean> {
+    const left = await Promise.all(this.engines.map(async ({ engine }) => (await engine.giveWay?.()) === true));
+    return left.includes(true);
   }
 
   /** A call begins to open: its engines load before its stream is there, which may never come. */
