@@ -81,7 +81,7 @@ export class WeeksReader {
     const worker = async (): Promise<void> => {
       for (let at = next++; at < wishes.length; at = next++) {
         const read = await this.#one(wishes[at] as Task, now);
-        ended.push(read.ended);
+        if (read.ended !== undefined) ended.push(read.ended);
         short ||= read.short;
       }
     };
@@ -98,7 +98,8 @@ export class WeeksReader {
     };
   }
 
-  async #one(task: Task, now: number): Promise<{ readonly ended: Ended; readonly short: boolean }> {
+  /** `ended`: `undefined` when it was dropped, or moved on meanwhile: nothing of it was finished. */
+  async #one(task: Task, now: number): Promise<{ readonly ended: Ended | undefined; readonly short: boolean }> {
     const key = `${task.id}:${String(task.history.at(-1)?.seq ?? 0)}`;
     const known = this.#known.get(key);
     if (known !== undefined) return { ended: known, short: false };
@@ -110,6 +111,7 @@ export class WeeksReader {
       whole: { from: Math.min(start, now), to: now },
     });
     const end = endOf(task, replies, now);
+    if (end.kind !== 'yes' && end.kind !== 'done') return { ended: undefined, short };
     const ended: Ended = {
       id: task.id,
       title: task.title,

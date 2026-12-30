@@ -88,6 +88,17 @@ describe('the last weeks', () => {
     expect(finds.filter(scope => scope === 'task:F3')).toHaveLength(2);
   });
 
+  test('a dropped wish was not finished', async () => {
+    const dropped = builtTask('F1', {
+      history: story([
+        { h: 0, type: 'created', laneId: 'new' },
+        { h: 3, type: 'dropped', reason: 'not needed' },
+      ]),
+      work: { kind: 'make', stage: 'dropped' },
+    });
+    expect((await world([dropped]).reader.read(F1)).weeks[0]?.finished).toBe(0);
+  });
+
   test('what was left out is said, and an older Board is named', async () => {
     const back = builtTask('F1', {
       history: story([

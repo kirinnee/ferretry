@@ -2,7 +2,7 @@
  * `GET /v1/dora/tasks/:taskId/weeks`: HOW THE LAST WEEKS WENT in the project this task is in: how many wishes were finished, how many of them the owner
  * said yes to, how long a wish took from the owner's words to its end, how often one came back, and how long a repair took.
  *
- * A wish is a public task that is part of no other one. Its start and its end are the ones its own page says (`wish.ts`), so a figure here
+ * A wish is a public task (one the owner asked for) that is part of no other one and was not dropped. Its start and its end are the ones its own page says (`wish.ts`), so a figure here
  * is never another one there. A week is seven days back from now, so no time zone cuts it. Money is on the task's page only: adding up every
  * ferret of every task reads too much for a page.
  */

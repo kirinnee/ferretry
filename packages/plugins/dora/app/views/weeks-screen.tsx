@@ -73,7 +73,8 @@ export const createWeeksScreen = (client: Client) =>
         </RouteLink>
         <h1>From your words to your yes: the last weeks</h1>
         <p className="fy-weeks__fact">
-          The finished tasks of this project. A part of another task is not counted for itself.
+          The tasks of this project that you asked for and that are done. What ferrets made for themselves is not
+          counted.
         </p>
         {read.value !== undefined ? (
           <Body weeks={read.value} />

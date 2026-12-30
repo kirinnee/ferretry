@@ -41,8 +41,8 @@ limits, so it can answer `time_busy`; a read a limit cut says `partial` and the 
 
 The section leads to a page for the project the task is in (`/dora/<task>`, `GET /v1/dora/tasks/:taskId/weeks`, a person's read): the last
 eight weeks, each seven days back from now, with how many tasks were finished, how many have the owner's yes, how long half of them took at
-most, how many came back, how long the repairs (kind bug) took, and the three that took longest. A task that is part of another is not
-counted for itself. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
+most, how many came back, how long the repairs (kind bug) took, and the three that took longest. Only the tasks
+the owner asked for count (public, `docs/board.md`): not a part of another task, not a dropped one. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
 most 200 finished tasks are read; the page says so when there were more.
 
 ## Declared gaps
