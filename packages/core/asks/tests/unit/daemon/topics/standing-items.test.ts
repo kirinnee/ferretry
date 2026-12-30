@@ -398,11 +398,11 @@ describe('the owner is asked once, and both hear the answer', () => {
   test('its ferret was cleared by the owner: the answer there is told to the other alone and starts nobody, nothing opens again, the tab stays', async () => {
     for (const end of ['answered', 'withdrawn'] as const) {
       const { mine, theirs } = await pair();
-      const tabs = (await read(theirs)).agenda.tabs.length;
+      const tabs = (await read(theirs)).page?.tabs ?? [];
       expect(await topics.endStanding(mine as AskId)).toBe(true);
       expect(await topics.endStanding(mine as AskId)).toBe(false);
       expect(await rig.service().standingItems('mara')).not.toContain(mine as AskId);
-      expect((await read(theirs)).agenda.tabs).toHaveLength(tabs);
+      expect((await read(theirs)).page?.tabs).toEqual(tabs);
       expect(await topics.joinedItemSentence(mine as AskId)).toContain('and that is over');
       if (end === 'answered') await answer(theirs);
       else await close(theirs, 'theo', 'withdrawn');
