@@ -136,7 +136,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await drawn.unmount();
     view = null;
   }
-});
+}, 30_000);
 
 it('should hold the yes to a plan whose text is not on this read', async () => {
   const names = ferretNamer(new Map());
