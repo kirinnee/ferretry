@@ -544,7 +544,9 @@ describe('nobody is stopped', () => {
     expect(await stand()).toEqual([{ id: 'F2' }, { id: 'F2' }]);
     expect([await w.merges.cameAlong('F2', 'child'), await w.merges.cameAlong('F2', 'worker')]).toEqual([true, false]);
 
+    expect([await w.merges.standsJoined('F8'), await w.merges.standsJoined('F2')]).toEqual([true, false]);
     await w.undo('F8');
+    expect(await w.merges.standsJoined('F8')).toBe(false);
     expect(w.told.slice(2).map(each => each.text)).toEqual(
       Array(2).fill(
         '&F8 stands by itself again, the join into &F2 was taken back. Go on with it where it was: fy task show F8',

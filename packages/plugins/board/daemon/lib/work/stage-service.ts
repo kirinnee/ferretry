@@ -135,6 +135,8 @@ export interface WorkHost {
   /** The task as a view; `after` are tasks a write in flight is about to store, which the view reads instead of the stored rows. */
   view(id: TaskId, after?: readonly Task[]): Promise<TaskResponse>;
   standing(caller: BoardCaller, task: Task): Promise<BoardStanding>;
+  /** Whether a ferret may take this task out of its drop, as the sentence that refuses it (one function for this door and the bring back). */
+  dropRefusal(caller: BoardCaller, task: Task): Promise<string | undefined>;
   afterWrite(caller: BoardCaller, task: Task, projects: readonly BoardProjectId[], anchor?: boolean): Promise<void>;
 }
 
@@ -754,7 +756,7 @@ export class WorkService {
   }
 
   /** What a ferret's correction gives the task: the rules with what the store says about it, on the row the write holds. */
-  private async correction(held: Task, request: WorkStageRequest, now: string, leave: boolean) {
+  private async correction(held: Task, request: WorkStageRequest, now: string, leave: boolean, caller?: BoardCaller) {
     const waiting = await waitingOn(held, this.ports);
     const holds = await this.holdsOn(held);
     const review =
@@ -762,7 +764,9 @@ export class WorkService {
         ? await reviewStandingOf(held, this.ports.reviews)
         : undefined;
     const parts = request.stage === 'done' ? await this.partsOf(held, waiting, holds) : [];
-    const decided = correctedWork(held, request, now, { waiting, holds, parts, review, leave });
+    // Out of a drop: the same rule as the bring back, from the row that was kept beside the drop (a caller of the daemon's own asks nothing).
+    const drop = caller === undefined ? undefined : ((await this.host.dropRefusal(caller, held)) ?? null);
+    const decided = correctedWork(held, request, now, { waiting, holds, parts, review, leave, drop });
     if (!decided.ok) throw refusal(decided.error);
     if (review === undefined) return decided.value;
     const holding = await missing(STILL_RUNS, async () => await this.requireNothingHolds(held));
@@ -867,7 +871,7 @@ export class WorkService {
           if (caller.kind === 'daemon') await designed();
           let decided: Omit<Correction, 'notes' | 'without'> & Partial<Pick<Correction, 'notes' | 'without'>>;
           if (ferret && !(request.stage === held.work.stage && request.discovery !== undefined))
-            decided = await this.correction(held, request, now, leave);
+            decided = await this.correction(held, request, now, leave, caller);
           else {
             // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
             const waiting = await waitingOn(held, this.ports);
@@ -952,7 +956,7 @@ export class WorkService {
     const left =
       isPhase(stage) && (on || rank(stage) < rank('spec') || (stage === 'done' && task.work.kind === 'find-out'));
     if (this.plans === undefined || !left || standsAt(task) !== 'spec' || task.dropped !== null) return undefined;
-    await this.correction(task, request, this.ports.clock.now(), false);
+    await this.correction(task, request, this.ports.clock.now(), false, caller);
     return await this.plans.leaving(task, caller, on).catch((error: unknown) => {
       // Asks cannot be reached: a lead goes on all the same, and the Board's clock takes the question back (`dropped-asks.ts`).
       if (error instanceof BoardError) throw error;
