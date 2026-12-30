@@ -281,6 +281,8 @@ interface Segment {
   /** The wall was gone AND the identity observer vouched for it since this recovery began. */
   readonly signedIn?: true;
   readonly request?: string;
+  /** The whole sign-in went to one request that the Vault's run carries: that run keeps its own way, so the order read here is not told to Accounts. */
+  readonly whole?: true;
 }
 
 /** A recovery under way for one (profile, sign-in root): `owner` once it waits on the owner's request. */
@@ -480,11 +482,14 @@ export class LoginRecovery {
 
   /** One stretch of steps, and then the order read is told to Accounts (once; never a value, never an error). */
   private async drive(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<Segment> {
+    let whole = false;
     try {
-      return await this.driveSteps(guide, ask, run);
+      const segment = await this.driveSteps(guide, ask, run);
+      whole = segment.whole === true;
+      return segment;
     } finally {
       const told = JSON.stringify(run.order);
-      if (run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
+      if (!whole && run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
         run.told = told;
         await guide
           .seen({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, steps: run.order })
@@ -603,7 +608,7 @@ export class LoginRecovery {
           .catch(() => undefined);
         if (whole !== undefined) {
           run.carded = true;
-          return { say: whole.sentence, until: whole.settled, request: whole.request };
+          return { say: whole.sentence, until: whole.settled, request: whole.request, whole: true };
         }
       }
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));

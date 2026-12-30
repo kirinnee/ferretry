@@ -35,7 +35,11 @@ const runner: LoginRecoveryPorts['act'] = async (_target, _op, work) => ({ ok: t
 const ask = { sessionId: 'f1', page: 'win', identity: 'work', from: 'site.example', origin: 'https://site.example' };
 
 /** Pages shown in turn: each raise (the Vault typed it) moves to the next; the guide answers by `script`. */
-function world(pages: BrowserLoginFacts[], script: (page: BrowserLoginFacts) => BrowserRecoveryAct) {
+function world(
+  pages: BrowserLoginFacts[],
+  script: (page: BrowserLoginFacts) => BrowserRecoveryAct,
+  extra: Partial<LoginRecoveryPorts> = {},
+) {
   const lifetime = new PageLifetime();
   let at = 0;
   const raised: { fields: { id: string; element: unknown }[] }[] = [];
@@ -79,6 +83,7 @@ function world(pages: BrowserLoginFacts[], script: (page: BrowserLoginFacts) => 
     sleep: async () => undefined,
     nowMs: () => 1000,
     profileOf: async () => 'work',
+    ...extra,
   };
   const control: RecoveryControl = { guard: () => undefined, handOver: async () => undefined, lifetime };
   return { recovery: new LoginRecovery(ports), control, raised, nexts, seen };
@@ -150,6 +155,30 @@ describe('the recovery acts on each step it reads', () => {
     await recovery.signIn(ask, control);
 
     expect(seen).toEqual([]);
+  });
+
+  it('should tell no order for a segment that gave the whole sign-in to the one request, and still tell the card road', async () => {
+    const whole = {
+      request: 'req-1',
+      sentence: 'One request is open.',
+      settled: Promise.resolve('refused' as const),
+    };
+    const press = world([split(USER, 'username')], () => ({ do: 'raise', signIn: 'si_1', whole: true }), {
+      whole: async () => whole,
+    });
+    expect((await press.recovery.signIn(ask, press.control)).kind).toBe('waiting');
+    expect(press.seen).toEqual([]);
+    expect(press.raised).toEqual([]);
+
+    // The same page when the whole sign-in cannot be opened: the card for this step is raised and the order read is told.
+    const card = world(
+      [split(USER, 'username')],
+      page => ({ do: 'raise', signIn: 'si_1', whole: true, fields: page.fields }),
+      { whole: async () => undefined },
+    );
+    await card.recovery.signIn(ask, card.control);
+    expect(card.raised).toHaveLength(1);
+    expect(card.seen).toEqual([[{ origin: 'https://site.example', kind: 'username' }]]);
   });
 
   it('should keep a consent screen’s lines in the order it tells', async () => {
