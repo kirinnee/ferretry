@@ -452,7 +452,7 @@ const MAX_ROUNDS = 50;
 async function withdrawWordQuestion(ctx: TopicsContext, topic: number): Promise<void> {
   try {
     // Every round of the question (the first, and `:r2` … asked after an Undo): the one that is open ends.
-    for (let round = 1; round <= MAX_ROUNDS; round += 1) {
+    for (let round = 1; round <= 1; round += 1) {
       const asked = await ctx.deps.store.keyed(
         'board',
         round === 1 ? `board.autonomy:${idText(topic)}` : `board.autonomy:${idText(topic)}:r${String(round)}`,
