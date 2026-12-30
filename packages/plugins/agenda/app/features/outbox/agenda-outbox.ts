@@ -24,6 +24,7 @@
  * where it goes. No credential, no token and nothing from the answer ever reaches a log from here.
  */
 
+import type { ToldReply } from '@ferretry/core-asks/contract/v2';
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { RECORD_FORMAT } from '../../shell.ts';
 import { HeldAnswers } from './held-answers.ts';
@@ -58,6 +59,8 @@ export interface AgendaOutboxEntry {
   /** The item's title, for a line about an answer whose item is in no list any more. */
   readonly title?: string;
   readonly request: AgendaOutboxRequest;
+  /** What a ferret will be told of it, worked out at the press from the item as it was read: drawn in that ferret's chat (`device-replies.ts`). */
+  readonly told?: ToldReply;
   /** The owner's own words and picks that went with it, by the key they are kept under on this device: put back when it is refused. */
   readonly drafts?: Readonly<Record<string, string>>;
   /** The daemon said no: in its words. The row is never sent again, and stays until the owner has seen it. */
@@ -164,6 +167,8 @@ export interface AgendaOutboxStanding extends AgendaOutboxEntry {
   readonly kept: boolean;
   /** It waits a few seconds for an Undo: that is no answer that cannot leave. */
   readonly held: boolean;
+  /** A try could not leave, or another tab sends first: it waits for the next one. */
+  readonly waits: boolean;
 }
 
 /** Where an entry stands with storage: being written, written (another tab can see it), or not storable. */
@@ -178,6 +183,8 @@ export interface AgendaOutboxRefusal {
   readonly title?: string;
   /** The daemon's own words. */
   readonly message: string;
+  readonly told?: ToldReply;
+  readonly createdAt: string;
   /** It was a further line on an item that stays answered. */
   readonly more?: true;
 }
@@ -273,6 +280,11 @@ export interface AgendaOutboxOptions {
    * the browser's Web Locks; `null` (or a browser without them) keeps the single-tab behaviour.
    */
   readonly locks?: AgendaOutboxLocks | null;
+  /**
+   * The try of an answer is over and its row is about to leave, told before anybody hears that it left. `sure`: the machine answered yes, with
+   * `answer`; else nobody knows (it may have applied, or another tab sent it). A refusal is not told here.
+   */
+  readonly onOver?: (entry: AgendaOutboxEntry, answer: unknown, sure: boolean) => void;
   /** An answer that reached the daemon with nobody waiting on it (it was queued before a reload): its machine's boards moved. */
   readonly onAcknowledged?: (entry: AgendaOutboxEntry, answer: unknown) => void;
   /** An answer whose caller is gone, or left at once, was refused: its item belongs back in the lists, with the words that went with it. */
@@ -288,6 +300,8 @@ export interface AgendaOutboxSubmit {
   readonly title?: string;
   readonly drafts?: Readonly<Record<string, string>>;
   readonly request: AgendaOutboxRequest;
+  /** What a ferret will be told of it, by the request id it goes under. */
+  readonly told?: (requestId: string) => ToldReply | undefined;
   /** The screen that gave it goes on at once: a refusal is kept on this device for the owner, whoever else hears it. */
   readonly leaves?: boolean;
   /** Keeps it on this device this long before it is sent, so it can be taken back. Never where nothing outlives the page. */
@@ -325,6 +339,7 @@ export class AgendaOutbox {
   readonly #sendTimeoutMs: number;
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;
+  readonly #onOver: ((entry: AgendaOutboxEntry, answer: unknown, sure: boolean) => void) | undefined;
   readonly #onAcknowledged: ((entry: AgendaOutboxEntry, answer: unknown) => void) | undefined;
   readonly #onRefused: ((entry: AgendaOutboxEntry) => void) | undefined;
   readonly #onTakenBack: ((entry: AgendaOutboxEntry) => void) | undefined;
@@ -371,6 +386,7 @@ export class AgendaOutbox {
     this.#sendTimeoutMs = options.sendTimeoutMs ?? OUTBOX_SEND_TIMEOUT_MS;
     this.#setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.#clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.#onOver = options.onOver;
     this.#onAcknowledged = options.onAcknowledged;
     this.#onRefused = options.onRefused;
     this.#locks = options.locks === undefined ? browserAgendaOutboxLocks() : options.locks;
@@ -458,15 +474,18 @@ export class AgendaOutbox {
   async submit(input: AgendaOutboxSubmit): Promise<AgendaOutboxSubmission> {
     await this.load();
     this.#seq += 1;
+    const id = this.#mintId();
+    const told = input.told?.(id);
     let entry: AgendaOutboxEntry = {
       format: input.request.route === 'act' ? RECORD_FORMAT : LATER_ROW_FORMAT,
-      id: this.#mintId(),
+      id,
       daemonId: input.daemonId,
       ferretId: input.ferretId,
       ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.drafts === undefined ? {} : { drafts: input.drafts }),
       request: input.request,
+      ...(told === undefined ? {} : { told }),
       ...(input.holdMs === undefined || this.#backend.durable === false
         ? {}
         : { notBefore: new Date(this.#clock() + input.holdMs).toISOString() }),
@@ -674,6 +693,7 @@ export class AgendaOutbox {
           const waiter = this.#waiters.get(next.id);
           this.#waiters.delete(next.id);
           waiter?.queued();
+          this.#onOver?.(next, undefined, false);
           if (waiter === undefined || waiter.leaves) await this.#keepRefused(next, NOT_SURE);
           else await this.#finish(next);
           waiter?.resolve(MAY_HAVE_APPLIED);
@@ -685,6 +705,7 @@ export class AgendaOutbox {
       this.#sending.delete(key);
       if (!this.#entries.has(next.id)) return;
       this.#failures.delete(key);
+      this.#onOver?.(next, answer, true);
       await this.#finish(next);
       const waiter = this.#waiters.get(next.id);
       this.#waiters.delete(next.id);
@@ -739,6 +760,7 @@ export class AgendaOutbox {
     for (const entry of [...this.#entries.values()]) {
       if (!mine(entry) || present.has(entry.id) || this.#commits.get(entry.id) !== 'saved') continue;
       // Stored once, gone now: another tab sent it (or its machine was unpaired there). There is no answer to apply here.
+      this.#onOver?.(entry, undefined, false);
       this.#entries.delete(entry.id);
       this.#commits.delete(entry.id);
       this.#gone.add(entry.id);
@@ -850,6 +872,11 @@ export class AgendaOutbox {
     this.#listeners.clear();
   }
 
+  /** Nothing of this ferret's goes out this moment: its next try is set for later, or another tab holds its lock. */
+  #stuck(key: string): boolean {
+    return this.#timers.has(key) || this.#busy.has(key);
+  }
+
   #publish(): void {
     const sending = new Set(this.#sending.values());
     this.#snapshot = [...this.#entries.values()].sort(order).map(entry => ({
@@ -857,6 +884,7 @@ export class AgendaOutbox {
       phase: sending.has(entry.id) ? ('sending' as const) : ('queued' as const),
       kept: this.#commits.get(entry.id) !== 'memory-only',
       held: this.#held.holds(entry),
+      waits: !sending.has(entry.id) && this.#stuck(ferretKey(entry.daemonId, entry.ferretId)),
     }));
     this.#refusals = [...this.#refused.values()].sort(order).map(entry => ({
       id: entry.id,
@@ -865,6 +893,8 @@ export class AgendaOutbox {
       ...(entry.itemId === undefined ? {} : { itemId: entry.itemId }),
       ...(entry.title === undefined ? {} : { title: entry.title }),
       message: entry.refused ?? '',
+      createdAt: entry.createdAt,
+      ...(entry.told === undefined ? {} : { told: entry.told }),
       ...(entry.request.route === 'more' ? { more: true as const } : {}),
     }));
     this.#notify();

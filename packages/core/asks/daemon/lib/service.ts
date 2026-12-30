@@ -84,8 +84,13 @@ import {
   requireVersionForRight,
   WARDEN_RAISER,
   doneStepsOf,
+  agendaAnswerId,
+  answerSendId,
   deliveryText,
+  moreSendId,
+  moreText,
   type StepsNote,
+  toldFerret,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
@@ -146,7 +151,6 @@ import {
 } from './topics/statements.ts';
 import {
   type PendingAnswer,
-  agendaAnswerId,
   etagTarget,
   pendingOf,
   pendingRefusal,
@@ -203,11 +207,25 @@ interface Decision {
   readonly answered?: { readonly answerId: AnswerId; readonly raiser: string };
 }
 
+/** What the giver of a reply hears back: the ferret its words go to, `null` when they go to none. An older machine says nothing. */
+export interface Told {
+  readonly told?: string | null;
+}
+
+/** The decision with whom its words go to as its answer, so a repeat of the request hears the same. */
+const sayingWhom = (decision: Decision): Decision => {
+  const [effect] = decision.outbox ?? [];
+  const told = effect === undefined ? null : (JSON.parse(effect.payload) as { readonly ferret: string }).ferret;
+  return { ...decision, result: { told } satisfies Told };
+};
+
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
 /** The most open items of one kind of neighbour a near check reads. */
 const NEAR_LIMIT = 50;
+
+const raisedOf = (row: AskDb) => ({ raisedBy: row.raised_by, from: row.from_ferret, kind: row.kind });
 
 const targetOf = (row: AskDb): AskTarget => ({
   ferret: row.from_ferret ?? undefined,
@@ -532,12 +550,12 @@ export class AsksService {
     etag: string,
     meta: RequestMeta,
     check: (row: AskDb) => void | Promise<void>,
-  ): Promise<void> {
+  ): Promise<Told> {
     const answer = AnswerInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     let round: RoundGate = { kind: 'fresh', answerId: agendaAnswerId(ref, 0) };
-    await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
+    return (await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
       via: 'agenda',
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering');
@@ -548,27 +566,30 @@ export class AsksService {
       // An agenda's round holds its attempt (open, answering, answered) in the same document the rewrite reads.
       decide: async row =>
         round.kind === 'recorded'
-          ? { statements: [] }
-          : await this.#saysWhatRests(
-              row,
-              await this.#decideAnswer(by, requestId, row, answer, {
-                ref,
-                etag,
-                durable: true,
-                answerId: round.answerId,
-              }),
+          ? // The round has this very reply already: its words went to the ferret this item has.
+            { statements: [], result: { told: toldFerret(raisedOf(row), answer) ?? null } satisfies Told }
+          : sayingWhom(
+              await this.#saysWhatRests(
+                row,
+                await this.#decideAnswer(by, requestId, row, answer, {
+                  ref,
+                  etag,
+                  durable: true,
+                  answerId: round.answerId,
+                }),
+              ),
             ),
-    });
+    })) as Told;
   }
 
   /**
    * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
    * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
    */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<Told> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
-    await this.#act(
+    return (await this.#act(
       by,
       requestId,
       'more',
@@ -589,21 +610,21 @@ export class AsksService {
         },
         decide: row => {
           const at = this.#deps.clock.now();
-          return {
+          return sayingWhom({
             statements: [insertMessage(row.id, by, words, at)],
             changes: [mark(row.id)],
             outbox: [
               {
-                effectId: `more:${receiptKey(ref, requestId)}`,
+                effectId: moreSendId(ref, requestId),
                 kind: 'deliver',
                 // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
-                payload: JSON.stringify({ ferret: row.from_ferret, text: `^${idText(row.id)} ${words}`, at }),
+                payload: JSON.stringify({ ferret: row.from_ferret, text: moreText(idText(row.id), words), at }),
               },
             ],
-          };
+          });
         },
       },
-    );
+    )) as Told;
   }
 
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
@@ -1419,14 +1440,14 @@ export class AsksService {
     steps?: StepsNote,
     choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
-    if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
-    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
+    const ferret = toldFerret(raisedOf(row), answer);
+    if (ferret === undefined) return [];
     return [
       {
-        effectId: `deliver:${answerId}`,
+        effectId: answerSendId(answerId),
         kind: 'deliver',
         payload: JSON.stringify({
-          ferret: row.from_ferret,
+          ferret,
           // "No answer is needed" is nothing to do: it waits for a ferret that is stopped and never starts it.
           ...(answer.effect === 'dismiss' ? { hold: true } : {}),
           text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel),
@@ -1870,16 +1891,18 @@ export class AsksService {
     };
     const message = pending.answer.text ?? pending.answer.choice;
     const talk = message === undefined ? [] : [insertMessage(row.id, pending.by, message, pending.at)];
-    const decision = this.#answered(
-      row,
-      pending.by,
-      pending.answer,
-      act,
-      talk,
-      true,
-      await this.#formFields(row, pending.answer),
-      await this.#stepsNote(row, pending.answer),
-      await this.#choiceLabel(row, pending.answer),
+    const decision = sayingWhom(
+      this.#answered(
+        row,
+        pending.by,
+        pending.answer,
+        act,
+        talk,
+        true,
+        await this.#formFields(row, pending.answer),
+        await this.#stepsNote(row, pending.answer),
+        await this.#choiceLabel(row, pending.answer),
+      ),
     );
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1887,7 +1910,7 @@ export class AsksService {
           caller: pending.by,
           requestId: receiptKey(ref, pending.requestId),
           digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
-          result: '{}',
+          result: JSON.stringify(decision.result),
         },
         statements: decision.statements,
         changes: decision.changes as ChangeMark[],

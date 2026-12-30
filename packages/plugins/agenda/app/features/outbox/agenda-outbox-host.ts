@@ -19,10 +19,13 @@ export const hostAgendaOutbox = (fleet: AgendaFleet, { daemon, client }: Backgro
   const id = daemonId(daemon);
   const withdraw = fleet.offerBackground(id, client);
   const live = client.feed?.subscribeLive(isLive => {
+    fleet.answers.replies.connected(id, isLive);
     if (isLive) void fleet.answers.outbox.drainDaemon(id);
   });
   return () => {
     live?.();
+    // Nobody says any more how the machine stands: nothing is held up by the last word.
+    fleet.answers.replies.connected(id, true);
     withdraw();
   };
 };

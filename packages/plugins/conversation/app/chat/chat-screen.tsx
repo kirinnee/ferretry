@@ -55,6 +55,7 @@ import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search
 import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
 import { chatCompanionApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
+import { useDeviceReplies } from './device-replies.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
@@ -306,10 +307,12 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
-  const joinedSends = useMemo(
+  const boxSends = useMemo(
     () => withoutSentAgain(joinOutbox(machineSends, outboxEntries, machineShown)),
     [machineSends, outboxEntries, machineShown],
   );
+  // An answer the owner gave on an agenda item stands here from the press, as the message it will be.
+  const joinedSends = useDeviceReplies(daemonId, ferretId, boxSends, machineShown);
   useEffect(() => {
     const landed = landedIdsShown(machineShown, outboxEntries);
     if (landed.length > 0) outbox?.confirm(landed);

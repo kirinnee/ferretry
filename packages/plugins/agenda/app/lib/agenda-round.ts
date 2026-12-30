@@ -20,7 +20,7 @@ export type AgendaRound = Pick<
 };
 
 /** Whether a read body is the shape the page draws (it never draws a body it could not read whole). */
-const isRound = (value: unknown): value is AgendaRound => {
+export const isRound = (value: unknown): value is AgendaRound => {
   const body = value as Partial<AgendaRound> | null;
   return (
     typeof body === 'object' &&

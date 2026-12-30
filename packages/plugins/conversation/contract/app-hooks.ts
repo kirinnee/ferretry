@@ -236,6 +236,53 @@ export const isConversationReadingMark = (value: unknown): value is Conversation
   isRecord(value) && typeof value.subscribe === 'function' && typeof value.current === 'function';
 
 /**
+ * `conversation.device-replies`: the owner's answers on agenda items that THIS DEVICE holds, as the messages they will be in the ferret's chat, from
+ * the press on (Kirin, 2026-12-29: "why does it take time to show up on the chat as a reply?"). The half that keeps them (Agenda) provides it over
+ * its own outbox; the chat draws each under the id the machine will send it as, until the machine's own row is there. With no provider the chat
+ * shows an answer when the machine does, as before.
+ */
+export const CONVERSATION_DEVICE_REPLIES_HOOK = 'conversation.device-replies' as const;
+
+/** One answer of this device, as the message its ferret gets. */
+export interface DeviceReply {
+  /** This answer alone: what {@link ConversationDeviceReplies.confirm} and `held` name. */
+  readonly key: string;
+  /** The send's id at the machine. It says which question was answered: another device's answer to the same one has the same id. */
+  readonly id: string;
+  readonly ferretId: string;
+  /** The very words the ferret is told. */
+  readonly message: string;
+  /** When the owner gave it (an ISO instant). */
+  readonly createdAt: string;
+  /**
+   * A request is out, or nobody knows how it ended (`sending`); nothing could leave yet (`waiting`); the machine took THIS answer and its own row
+   * is on the way (`sent`, never drawn as more than Sending).
+   */
+  readonly phase: 'sending' | 'waiting' | 'sent';
+  /** The machine said no, in its words: it is not sent again. */
+  readonly refused?: string;
+}
+
+export interface ConversationDeviceReplies {
+  /** Calls `listener` when a reply to `ferret` changes. Returns how to stop. A chat that listens is a chat that looks: see `held`. */
+  readonly subscribe: (ferret: string, listener: () => void) => () => void;
+  /** The replies to `ferret`, oldest first; the same array until one changes. */
+  readonly entries: (ferret: string) => readonly DeviceReply[];
+  /** The chat shows the machine's own row of these: they may go. Only a `sent` one does; what the machine has not answered stays. */
+  readonly confirm: (ferret: string, keys: readonly string[]) => void;
+  /** The machine holds these and will type them later (a busy ferret): every other `sent` one goes when no row of it comes for a while. */
+  readonly held: (ferret: string, keys: readonly string[]) => void;
+}
+
+/** Whether a provided value has the shape of a {@link ConversationDeviceReplies}. */
+export const isConversationDeviceReplies = (value: unknown): value is ConversationDeviceReplies =>
+  isRecord(value) &&
+  typeof value.subscribe === 'function' &&
+  typeof value.entries === 'function' &&
+  typeof value.confirm === 'function' &&
+  typeof value.held === 'function';
+
+/**
  * THE DECLARATION: every app hook Conversation offers, with the narrowing that says a provided value has its shape. The
  * `app-hooks` check pairs it with what the compiled-in halves provide.
  */
@@ -244,6 +291,7 @@ export const CONVERSATION_APP_HOOKS = {
   [CONVERSATION_WORK_PROJECT_HANDLES_HOOK]: isConversationNameList,
   [CONVERSATION_ASK_OWNERS_HOOK]: isConversationNameList,
   [CONVERSATION_READING_MARK_HOOK]: isConversationReadingMark,
+  [CONVERSATION_DEVICE_REPLIES_HOOK]: isConversationDeviceReplies,
   // One name per reference kind (`reference-proof.ts`): the proof of a `+project`, `&task`, … token, given by its owner.
   ...CONVERSATION_REFERENCE_PROOF_HOOKS,
 } as const;

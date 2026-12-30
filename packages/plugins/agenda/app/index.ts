@@ -173,7 +173,11 @@ export default provideToShell(half, {
   // His half-filled forms for that machine go too (hooks/use-kept.ts), as the message box's drafts do.
   forget: daemon =>
     Promise.all([
-      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => {
+        const { answers } = fleetIn(fleet);
+        answers.replies.forget(daemon);
+        return answers.outbox.wipe(daemon);
+      }),
       import('./hooks/use-kept.ts').then(({ forgetKeptFor }) => forgetKeptFor(daemon)),
     ]).then(([wiped]) => wiped),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
@@ -192,6 +196,8 @@ export default provideToShell(half, {
           .runtimeOf(client as RuntimeClient)
           .refresh(),
       ),
+    // An answer on an item stands in its ferret's chat at the press: Conversation draws what this device still holds of it.
+    'conversation.device-replies': ({ daemon }) => fleetIn(fleet).answers.replies.hookFor(daemon),
     ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),

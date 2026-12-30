@@ -19,21 +19,24 @@ import {
   type AgendaOutboxOptions,
   type AgendaOutboxRefusal,
   type AgendaOutboxRequest,
+  type AgendaOutboxSubmit,
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
   TAKEN_BACK,
 } from '../features/outbox/agenda-outbox.ts';
+import { DeviceReplies } from '../features/outbox/device-replies.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
-import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
+import { type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
 import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
+import { type RoundAsRead, toldOfAnswer, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
 /** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
@@ -83,6 +86,8 @@ const hides = (request: AgendaOutboxRequest): boolean =>
 
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
+  /** The same answers as their ferrets' chats draw them, from the press on. */
+  readonly replies: DeviceReplies;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
   /** The items whose last answer was taken back: their words are drafts again. */
@@ -103,6 +108,7 @@ export class AgendaAnswers {
       resolve: () => ({
         send: (entry, signal) => this.#send(entry, signal),
       }),
+      onOver: (entry, answer, sure) => this.replies.over(entry, answer, sure),
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
       onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
       onRefused: entry => this.#putBack(entry),
@@ -111,6 +117,7 @@ export class AgendaAnswers {
         this.#putBack(entry);
       },
     });
+    this.replies = new DeviceReplies(this.outbox);
   }
 
   /**
@@ -245,11 +252,12 @@ export class AgendaAnswers {
   reply(
     daemon: DaemonId,
     ask: Answered,
-    round: Pick<AgendaRound, 'etag'>,
+    round: RoundAsRead,
     reply: AgendaRoundReply,
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
-    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
+    const told = toldOfAnswer(ask, round, reply);
+    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts, undefined, () => told);
   }
 
   /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
@@ -257,7 +265,14 @@ export class AgendaAnswers {
     const key = moreWordsKey(daemon, ask.id);
     const kept = inLines(peekKept(this.store, key), words);
     putKept(this.store, key, kept);
-    return this.post(daemon, ask, { route: 'more', body: { more: words } }, { [key]: kept });
+    return this.post(
+      daemon,
+      ask,
+      { route: 'more', body: { more: words } },
+      { [key]: kept },
+      undefined,
+      toldOfMore(ask, words),
+    );
   }
 
   /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
@@ -287,6 +302,7 @@ export class AgendaAnswers {
     request: AgendaOutboxRequest,
     drafts?: AgendaOutboxEntry['drafts'],
     holdMs?: number,
+    told?: AgendaOutboxSubmit['told'],
   ): Promise<PostedAnswer> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && (request.route !== 'act' || carriesWords(request.body as AnswerBody)))
@@ -305,6 +321,7 @@ export class AgendaAnswers {
       ...(ask.title === undefined ? {} : { title: ask.title }),
       ...(drafts === undefined ? {} : { drafts }),
       request,
+      ...(told === undefined ? {} : { told }),
       leaves: true,
       ...(holdMs === undefined ? {} : { holdMs }),
     });
