@@ -28,6 +28,12 @@ export interface SessionSignalPorts {
   readonly completed?: (id: SessionId, message: string | undefined) => void;
 }
 
+/** A done carried out after the command that said it: why, and whether it still counts at the last moment. */
+interface KeptDone {
+  readonly reason: string;
+  readonly stands: () => Promise<boolean>;
+}
+
 /** What the session said about itself. `until`, `condition` and `peer` only mean anything on a wait. */
 export interface SessionSignalRequest {
   readonly id: SessionId;
@@ -72,6 +78,22 @@ export class SessionSignalService {
 
   async signal(request: SessionSignalRequest): Promise<SignalTarget> {
     return await this.ports.serial.run(request.id, async () => await this.locked(request));
+  }
+
+  /**
+   * Retires a session whose `done` was kept until its turn was over. `stands` is asked at the last moment, under the
+   * session's own queue; its no writes and stops nothing. Whether the session is finished now.
+   */
+  async finish(
+    id: SessionId,
+    message: string | undefined,
+    reason: string,
+    stands: () => Promise<boolean>,
+  ): Promise<boolean> {
+    return await this.ports.serial.run(id, async () => {
+      const done = await this.complete(await this.require(id), message, { reason, stands });
+      return done.finishedAt !== undefined || PROTECTED_SIGNAL_STATUSES.has(done.status);
+    });
   }
 
   /**
@@ -175,13 +197,25 @@ export class SessionSignalService {
    * A durable completion is a replay. A stopped launch may finish an interrupted write only when its durable end cause
    * is `completed`: an owner's stop or another verdict must never be certified by a late done.
    */
-  private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
+  private async complete(target: SignalTarget, message: string | undefined, kept?: KeptDone): Promise<SignalTarget> {
     if (target.finishedAt !== undefined) return target;
     if (PROTECTED_SIGNAL_STATUSES.has(target.status) && target.endCause !== 'completed') return target;
-    await this.ports.artifacts.writeSummary(target.id, message);
-    await this.ports.artifacts.markDone(target.id, target.turn);
-    await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'completion', 'completed');
+    const evidence = async (): Promise<void> => {
+      await this.ports.artifacts.writeSummary(target.id, message);
+      await this.ports.artifacts.markDone(target.id, target.turn);
+      await this.ports.terminal.snapshot(target.id);
+    };
+    if (kept === undefined) {
+      await evidence();
+      await this.ports.terminal.stop(target.id, 'completion', 'completed');
+    } else {
+      const stopped = await this.ports.terminal.stop(target.id, kept.reason, 'completed', async () => {
+        if (!(await kept.stands())) return false;
+        await evidence();
+        return true;
+      });
+      if (!stopped) return target;
+    }
     // The owner may have stopped it after the first read. Ferrets preserves that independent end cause.
     const stopped = await this.require(target.id);
     if (PROTECTED_SIGNAL_STATUSES.has(stopped.status) && stopped.endCause !== 'completed') return stopped;

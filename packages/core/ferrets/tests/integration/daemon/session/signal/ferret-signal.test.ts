@@ -55,7 +55,10 @@ const hostOf = (script: Script) => {
       calls.push(`history ${type}`);
       history.push({ type, data });
     },
-    stop: async (_ferret, reason, end) => void calls.push(`stop ${reason} as ${end}`),
+    stop: async (_ferret, reason, end) => {
+      calls.push(`stop ${reason} as ${end}`);
+      return true;
+    },
   };
   return { host, calls, saved, savedWork, history };
 };

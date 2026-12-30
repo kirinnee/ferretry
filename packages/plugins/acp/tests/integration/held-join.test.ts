@@ -128,6 +128,7 @@ describe('a restart in the middle of an answer', () => {
       // Every line the agent wrote is there to be read long before this one step of the join is over.
       began: async () => await Bun.sleep(150),
       end: async (_ferret, endAgent) => await endAgent(),
+      noteStarted: async () => undefined,
     });
     const handle = await started(w, script);
     await w.runner.deliver(handle, { text: 'go' });

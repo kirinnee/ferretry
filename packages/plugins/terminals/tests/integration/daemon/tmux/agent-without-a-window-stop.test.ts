@@ -77,6 +77,16 @@ function machine(rows: readonly Row[]) {
   const daemon = () => new SessionStop(options, async () => undefined);
   return { options, live, signals, said, kept, window, host, gone, daemon, stop: daemon() };
 }
+/** The port the runner of a windowless agent holds, over the terminals' own runner. */
+const placementOf = (w: ReturnType<typeof machine>) =>
+  new LimitsPlacement(
+    {
+      command: async (_ferret, command) => command,
+      voice: async () => ({ kind: 'open', because: 'not asked here' }),
+      voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
+    },
+    new TmuxRunner(w.options),
+  );
 const ended = (w: ReturnType<typeof machine>) =>
   w.signals.map(one => Number(one.split(':')[1])).toSorted((a, b) => a - b);
 
@@ -101,6 +111,40 @@ describe('the stop of a ferret without a window', () => {
       w.gone(10);
     });
     expect(ended(w)).toEqual([14]);
+  });
+
+  it('should end what was noted while its shell still ran, and no program that was given the number since', async () => {
+    const w = machine([
+      row(10, 1, '/user/shell'),
+      row(11, 10, '/user/shell'),
+      row(12, 11, '/user/shell'),
+      row(13, 11, '/user/shell'),
+    ]);
+    const port = placementOf(w);
+    await port.began('own' as never, { pid: 10, command: ['agent'] });
+    await port.noteStarted('own' as never);
+    expect(w.signals).toEqual([]);
+    // The turn is over: its shell is gone, and what that left hangs below nobody.
+    w.gone(11);
+    w.live.set(13, { ...row(13, 1, '/user/shell'), start: 999 });
+    await port.end('own' as never, async () => w.gone(10));
+    expect(ended(w)).toEqual([12]);
+    expect([...w.live.keys()]).toEqual([13]);
+  });
+
+  it('should keep the same note for a ferret in a window, and its stop by name ends it', async () => {
+    const w = machine([row(10, 1, '/user/shell'), row(11, 10, '/user/shell'), row(12, 11, '/user/shell')]);
+    const execute = async (args: readonly string[]) => {
+      if (args[0] === 'kill-session') w.gone(10);
+      return { code: 0, stdout: args.at(-1) === '#{pane_pid}' ? '10\n' : '0\n', stderr: '' };
+    };
+    const stop = new SessionStop({ ...(w.options as object), tmux: { execute } } as never, async () => undefined);
+    await stop.noteStarted('own');
+    w.gone(11);
+    expect([...w.live.keys()]).toEqual([10, 12]);
+    await stop.stop('%1' as never, 'now', 'own');
+    expect([...w.live.keys()]).toEqual([]);
+    expect(ended(w)).toEqual([12]);
   });
 
   it('should leave the browser of the person alone and name it once', async () => {
@@ -230,14 +274,7 @@ describe('the stop of a ferret without a window', () => {
 
   it('should be reached by the port that places an agent, through the runner of the windows', async () => {
     const w = machine([row(10), row(12), row(20, 1, at(OTHER))]);
-    const port = new LimitsPlacement(
-      {
-        command: async (_ferret, command) => command,
-        voice: async () => ({ kind: 'open', because: 'not asked here' }),
-        voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
-      },
-      new TmuxRunner(w.options),
-    );
+    const port = placementOf(w);
     await port.began('own' as never, { pid: 10, command: launch(OWN) });
     await port.end('own' as never, async () => w.gone(10));
     expect(ended(w)).toEqual([12]);

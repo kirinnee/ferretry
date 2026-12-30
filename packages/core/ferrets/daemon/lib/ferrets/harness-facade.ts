@@ -19,6 +19,8 @@ import {
   type HarnessPaneDelivery,
   type HarnessQueueOptions,
   type HarnessRefusal,
+  type HarnessStopRefusal,
+  type HarnessTurnLog,
   type QueueOutcome,
   type Runner,
   type RunnerComposerCleared,
@@ -213,6 +215,18 @@ export async function openReading(
   return transcriptMembers(() => registry.get(ferret), ports, ferret);
 }
 
+/** How long a pressed stop is given to show in the harness's own log, and how often that is read. */
+const STOP_TAKES_MS = 2_000;
+const STOP_READ_MS = 50;
+
+/** Why a stop pressed nothing, or `undefined` for a failure nobody could classify. */
+function stopRefusal(error: unknown): HarnessStopRefusal | undefined {
+  const failure = runnerDeliveryFailure(error);
+  if (failure?.kind === 'held') return { refused: failure.code };
+  if (failure?.kind !== 'not_ready' || failure.why === 'dialog') return undefined;
+  return { refused: failure.why === 'exited' ? 'no_pane' : 'pane_moved' };
+}
+
 /**
  * A ferret's harness seam (`FerretsApi.harness`): the pane side of message delivery (deliver, queue, interrupt, the
  * composer and question acts, the transcript), bound to ONE ferret. A caller that is a ferret reaches only itself and
@@ -252,6 +266,46 @@ export async function openHarness(
       if (failure === undefined) throw error;
       return err(harnessDeliveryFailure(failure));
     }
+  };
+  /** What the harness's own log says of its turn now; no such log, or one that cannot be read, says nothing. */
+  const turnNow = async (): Promise<HarnessTurnLog> => {
+    const record = registry.get(ferret);
+    const harness = record === undefined ? undefined : ports.harness(record.harness);
+    if (harness?.turnLog !== undefined) return await harness.turnLog(ferret).catch(() => ({}));
+    const gate = await harness?.queueGate?.(ferret).catch(() => undefined);
+    return gate === undefined ? {} : { gate };
+  };
+  /** Waits on the kernel clock; resolves at once where no clock is bound. */
+  const pause = async (ms: number): Promise<void> =>
+    ports.after === undefined ? undefined : await new Promise<void>(resolve => void ports.after?.(ms, resolve));
+  /**
+   * The log's word on a turn it had running (`before`) when the key was pressed: only "cut off" is a stop, and one that is new since
+   * the key counts though the next turn has begun already. One silent read can be a failed one. A harness that works writes "cut
+   * off" at once; where neither its log nor its screen moves after the key, no turn runs, whatever an unfinished log says.
+   */
+  const turnAfterKey = async (
+    before: HarnessTurnLog,
+    runner: Runner,
+    handle: RunnerHandle,
+  ): Promise<'stopped' | 'ended' | 'runs'> => {
+    const screen = async (): Promise<string | undefined> =>
+      await runner.lastScreen?.(handle, ferret).catch(() => undefined);
+    let silent = 0;
+    let seen: string | undefined;
+    let written: number | undefined;
+    for (let waited = 0; waited < STOP_TAKES_MS; waited += STOP_READ_MS) {
+      const log = await turnNow();
+      if (log.gate === 'shut' || (log.cut !== undefined && log.cut !== before.cut)) return 'stopped';
+      silent = log.gate === undefined ? silent + 1 : 0;
+      if (silent === 2) return 'ended';
+      if (waited === STOP_TAKES_MS / 2) {
+        seen = await screen();
+        written = log.written;
+      }
+      await pause(STOP_READ_MS);
+    }
+    const still = seen !== undefined && seen === (await screen()) && written === (await turnNow()).written;
+    return still ? 'ended' : 'runs';
   };
   /** The send-now chord this ferret's harness names, read from the harness itself on every ask (never a list of names). */
   const chord = (): SendNowChord | undefined => {
@@ -351,11 +405,8 @@ export async function openHarness(
       return delivered;
     },
     sendsNow: (): boolean => chord() !== undefined,
-    queueGate: async () => {
-      const record = registry.get(ferret);
-      const harness = record === undefined ? undefined : ports.harness(record.harness);
-      return await harness?.queueGate?.(ferret).catch(() => undefined);
-    },
+    queueGate: async () => (await turnNow()).gate,
+    turnLog: turnNow,
     queue: async (
       text: string,
       options?: HarnessQueueOptions,
@@ -413,7 +464,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret, text);
       return queued;
     },
-    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessStopRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -424,23 +475,26 @@ export async function openHarness(
       if (stop === undefined || stopTurn === undefined) return err({ refused: 'plugin_unavailable' });
       // Today's `shouldPressStopKey`: idle, the key is pressed only at an interactive pane whose harness it cannot harm.
       const whenIdle = record?.mode === 'interactive' && stop.safeWhenIdle;
+      // An unattended caller judges by the screen alone, as before.
+      const log = options?.refuseOverPrompt === true ? {} : await turnNow();
+      const runs = log.runs === true;
       try {
         // As `deliver`: the runner acts on this pane for its one keystroke, so it is NOT wrapped in a second act here.
-        return ok(
-          await stopTurn(
-            handle,
-            {
-              key: stop.key,
-              whenIdle,
-              ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
-            },
-            ferret,
-          ),
+        const outcome = await stopTurn(
+          handle,
+          {
+            key: stop.key,
+            whenIdle,
+            ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
+            ...(runs ? { turnRuns: true as const } : {}),
+          },
+          ferret,
         );
+        if (!runs || outcome.questionOpen === true) return ok(outcome);
+        return ok({ ...outcome, turn: outcome.pressed ? await turnAfterKey(log, runner, handle) : 'runs' });
       } catch (error) {
-        const failure = runnerDeliveryFailure(error);
-        if (failure?.kind === 'held') return err({ refused: failure.code });
-        if (failure?.kind === 'not_ready' && failure.why === 'exited') return err({ refused: 'no_pane' });
+        const refusal = stopRefusal(error);
+        if (refusal !== undefined) return err(refusal);
         throw error;
       }
     },
@@ -486,7 +540,7 @@ export async function openHarness(
       if (submit === undefined) return err({ refused: 'plugin_unavailable' });
       return await written(async () => await submit(handle, text, strict, ferret));
     },
-    stopActive: async (): Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>> => {
+    stopActive: async (): Promise<Result<RunnerPaneObservation | undefined, HarnessStopRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -498,11 +552,18 @@ export async function openHarness(
       // ACTIVE turn only. An idle press would answer a permission prompt or dismiss a question the person has not
       // decided; the runner presses only while the pane it reads shows work (`shouldPressStopKey`).
       try {
-        return ok(await stopActive(handle, { key: stop.key, whenIdle: false }, ferret));
+        const log = await turnNow();
+        const runs = log.runs === true;
+        const seen = await stopActive(
+          handle,
+          { key: stop.key, whenIdle: false, ...(runs ? { turnRuns: true as const } : {}) },
+          ferret,
+        );
+        // Words typed into a turn that goes on would land in the harness's own queue or steer it: the log has the last word.
+        return runs && (await turnAfterKey(log, runner, handle)) === 'runs' ? err({ refused: 'turn_runs' }) : ok(seen);
       } catch (error) {
-        const failure = runnerDeliveryFailure(error);
-        if (failure?.kind === 'held') return err({ refused: failure.code });
-        if (failure?.kind === 'not_ready' && failure.why === 'exited') return err({ refused: 'no_pane' });
+        const refusal = stopRefusal(error);
+        if (refusal !== undefined) return err(refusal);
         throw error;
       }
     },

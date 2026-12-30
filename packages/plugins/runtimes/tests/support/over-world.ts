@@ -31,6 +31,8 @@ interface Seen {
 /** The scripted model: it knows a ferret by the words it was started with, and remembers what each one was told. */
 export class ScriptedModel {
   readonly modes = new Map<string, Mode>();
+  /** What one ferret answers, by the test that owns it; `undefined` leaves the answer to its mode. */
+  readonly scripts = new Map<string, (kind: string) => Reply | undefined | Promise<Reply | undefined>>();
   readonly #held = Promise.withResolvers<void>();
   readonly #seen: Seen[] = [];
   readonly #prompts = new Map<string, string>();
@@ -68,11 +70,13 @@ export class ScriptedModel {
           : latest.includes('turn-001.md')
             ? 'first'
             : 'other';
-    this.#seen.push({ tag, kind, latest: latest.replaceAll(/\s+/gu, ' ').slice(0, 120) });
+    this.#seen.push({ tag, kind, latest: latest.replaceAll(/\s+/gu, ' ') });
     const n = this.#seen.length;
     const mode = this.modes.get(tag) ?? 'plain';
     // No model answers at once: the harness's report that a turn began is sent beside the turn, and an answer of 0 ms could overtake it.
     await Bun.sleep(1_000);
+    const scripted = await this.scripts.get(tag)?.(kind);
+    if (scripted !== undefined) return scripted;
     if (kind === 'question' && mode === 'hold') await this.#held.promise;
     if (kind === 'question' && mode === 'done') return { run: 'fy signal done "x"' };
     if (kind === 'question' && mode === 'asks') return { say: NEEDS_LEAD };
@@ -92,13 +96,18 @@ export class ScriptedModel {
     return this.#seen.filter(s => s.tag === tag).map(s => s.kind);
   }
 
+  /** Whether any ferret's newest message held `words`. */
+  told(words: string): boolean {
+    return this.#seen.some(s => s.latest.includes(words));
+  }
+
   questionsOf(tag: string): number {
     return this.kindsOf(tag).filter(kind => kind === 'question').length;
   }
 
   /** What it was asked, for the text of a failure. */
   story(): string {
-    return this.#seen.map(s => `  ${s.tag} ${s.kind}: ${s.latest}`).join('\n');
+    return this.#seen.map(s => `  ${s.tag} ${s.kind}: ${s.latest.slice(0, 160)}`).join('\n');
   }
 }
 

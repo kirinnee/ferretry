@@ -153,8 +153,9 @@ export interface SignalTerminal {
   /**
    * Stops the pane this daemon created for this session, and nothing else. The CALLER names how it ended: only a
    * `done` ends it `completed`; a failure by `help` is a `stopped` end, so a late done can never certify it.
+   * `stands` is asked right before the stop, where nothing can come between: its no answers `false`, nothing stopped.
    */
-  stop(id: SessionId, reason: string, end: SignalEnd): Promise<void>;
+  stop(id: SessionId, reason: string, end: SignalEnd, stands?: () => Promise<boolean>): Promise<boolean>;
 }
 
 /** A signal the daemon declined to act on. Distinct from one that was acted on and failed. */

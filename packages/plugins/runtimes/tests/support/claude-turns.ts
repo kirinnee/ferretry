@@ -31,8 +31,13 @@ import path from 'node:path';
 import { type Act, ClaudeActs, LIMIT_WORDS, limitRecord, QUESTIONS } from './claude-acts.ts';
 import { ASK_FOR_PASTE_MARKS, TypedBox } from './typed-box.ts';
 
+/** Words that end the turn; `writes` (the scripted Codex alone): line by line, and whether the last one was still taken. */
+interface Say {
+  readonly say: string;
+  readonly writes?: { readonly everyMs: number; readonly over: (whole: boolean) => void };
+}
 /** What the test's model answers: words that end the turn, a command to run first, or another thing Claude does (`claude-acts.ts`). */
-export type Reply = ({ readonly say: string } | { readonly run: string; readonly background?: boolean } | Act) & {
+export type Reply = (Say | { readonly run: string; readonly background?: boolean } | Act) & {
   readonly limits?: Limits;
 };
 /** `rate_limits` as Claude hands them to a status line: percent used, and the reset in epoch seconds. */

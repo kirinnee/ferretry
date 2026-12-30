@@ -144,6 +144,7 @@ export interface AcpDeps {
       agent: { readonly pid: number; readonly command?: readonly string[] },
     ) => Promise<void>;
     readonly end: (ferret: FerretId, endAgent: () => Promise<void>) => Promise<void>;
+    readonly noteStarted: (ferret: FerretId) => Promise<void>;
   };
   /**
    * Holds each agent in a holder of its own that outlives the daemon (Terminals' held pipes) and the journals of their runs. Absent,
@@ -1584,6 +1585,10 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.keeper !== undefined && live.view.phase !== 'exited') return;
     this.#byHandle.delete(handle);
     if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
+  }
+
+  async noteStarted(ferret: FerretId): Promise<void> {
+    await this.deps.ends?.noteStarted(ferret);
   }
 
   /** Ends the agent, and with it all it started. It throws when something still runs: the agent then stays named, for the next Stop. */

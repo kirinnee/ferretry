@@ -48,8 +48,11 @@ export interface FerretSignalHost {
   writeSummary(ferret: FerretId, text: string): Promise<void>;
   /** One event on the ferret's `history.jsonl`. */
   history(ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
-  /** Ends the ferret's process (`stopped`); it can resume. `end` is the cause the end is recorded with. */
-  stop(ferret: FerretId, reason: string, end: SignalEnd): Promise<void>;
+  /**
+   * Ends the ferret's process (`stopped`); it can resume. `end` is the cause the end is recorded with. With `stands` it is
+   * asked inside the ferret's own queue right before the stop; its no answers `false` and nothing was stopped.
+   */
+  stop(ferret: FerretId, reason: string, end: SignalEnd, stands?: () => Promise<boolean>): Promise<boolean>;
 }
 
 const asFerret = (id: SessionId): FerretId => id as unknown as FerretId;
@@ -168,7 +171,7 @@ export class FerretSignalTerminal implements SignalTerminal {
 
   async snapshot(): Promise<void> {}
 
-  async stop(id: SessionId, reason: string, end: SignalEnd): Promise<void> {
-    await this.host.stop(asFerret(id), reason, end);
+  async stop(id: SessionId, reason: string, end: SignalEnd, stands?: () => Promise<boolean>): Promise<boolean> {
+    return await this.host.stop(asFerret(id), reason, end, stands);
   }
 }

@@ -115,3 +115,8 @@
 39.8	packages/plugins/runtimes/tests/sit/move-at-the-limit.sit.test.ts
 # limit-question: one run on a test server (42.3 s; Dec 30), most of it the start of a real daemon with two logins. The first GitHub round replaces it.
 32.3	packages/plugins/runtimes/tests/sit/limit-question.sit.test.ts
+# done-at-turn-end and done-at-turn-end-claude (a done waits for the end of its turn): no row until now. Claude 58.0 s = its cases alone on a test server (Dec 30, load 75-100).
+# Codex 65.0 s is reckoned: 46.7 s were measured with three rows side by side, and one of the two added since writes for 18 s and then watches for 15 s. One real daemon each
+# (startFreshDaemon), so neither is a sit-heavy file. The first GitHub round replaces them.
+65.0	packages/plugins/runtimes/tests/sit/done-at-turn-end.sit.test.ts
+58.0	packages/plugins/runtimes/tests/sit/done-at-turn-end-claude.sit.test.ts

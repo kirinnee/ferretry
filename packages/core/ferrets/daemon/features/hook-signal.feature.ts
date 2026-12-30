@@ -62,7 +62,13 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       admit: (ferret, conversationReport) =>
         (conversationReport ? conversations : limiter).admit(ferret, kernel.clock.nowMs()),
       report: (ferret, kind, background) => {
-        if (kind === 'turn-done') f.late.over?.turnEnded(ferret, background);
+        if (kind === 'turn-done') {
+          f.late.over?.turnEnded(ferret, background);
+          // Before anybody else hears it: a done that stands is carried out first. The report itself never waits for that.
+          void f.late.doneSaid
+            ?.turnEnded(ferret)
+            .catch((error: unknown) => f.log.warn(`the end of a done turn was not looked at: ${String(error)}`));
+        }
         hooks.observe(FerretSignal, { ferret, kind, at: kernel.clock.now() });
       },
       began: ferret => f.late.over?.turnBegan(ferret),

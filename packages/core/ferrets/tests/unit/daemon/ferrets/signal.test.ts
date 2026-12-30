@@ -13,7 +13,7 @@ import {
   FerretWaitFiles,
 } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner, ferretId } from '../../../../contract/testing/index.ts';
-import { as, host, record } from './route-fixture.ts';
+import { as, host, record, turnEnds } from './route-fixture.ts';
 
 /**
  * R-0371 (today's `mounts/session-signal.ts`): a ferret says what it is doing, and the daemon records it. The
@@ -47,16 +47,42 @@ describe('signal done', () => {
     const id = await started(h);
     const answer = await say(h, id, { kind: 'done', message: 'shipped the thing' }, id);
     expect(answer.status).toBe(200);
-    expect(answer.json<FerretSummary>()).toMatchObject({ id, state: 'stopped' });
+    // Taken at once, carried out when its turn is over: until then it still reads what its own command answered.
+    expect(answer.json<FerretSummary>()).toMatchObject({ id, state: 'working' });
+    expect(await h.provided(FerretsPort).summary(ferretId(id))).toBeUndefined();
+    await turnEnds(h, id);
+    expect((await summary(h, id)).state).toBe('stopped');
     expect(await h.provided(FerretsPort).summary(ferretId(id))).toBe('shipped the thing\n');
-    expect(history(h, id).map(event => event.type)).toEqual(['session.stopped', 'session.completed']);
-    expect(history(h, id)[0]?.data).toEqual({ reason: 'completion' });
+    expect(history(h, id).map(event => event.type)).toEqual([
+      'session.working_declared',
+      'session.done_said',
+      'session.stopped',
+      'session.completed',
+    ]);
+    expect(history(h, id)[2]?.data).toEqual({ reason: 'completion' });
     const states = h.published
       .filter(event => event.event === FerretsChanged.name)
       .map(event => event.payload as { ferret: string; state: string })
       .filter(change => change.ferret === id)
       .map(change => change.state);
     expect(states.at(-1)).toBe('stopped');
+    await h.stop();
+  });
+
+  test('its stop waits out no grace: an answer to its last words is not kept behind the stop', async () => {
+    const asked: string[] = [];
+    class Harness extends FakeHarness {
+      override async stop(...[ferret, handle, runner, how]: Parameters<FakeHarness['stop']>) {
+        asked.push(how);
+        await super.stop(ferret, handle, runner, how);
+      }
+    }
+    const h = await host([], { harness: new Harness(), runner: new FakeRunner() });
+    const id = await started(h);
+    await say(h, id, { kind: 'done' }, id);
+    expect(asked).toEqual([]);
+    await turnEnds(h, id);
+    expect(asked).toEqual(['now']);
     await h.stop();
   });
 
@@ -194,6 +220,17 @@ describe('signal help', () => {
     await h.stop();
   });
 
+  test('a call for help after a done takes it back, and the row no longer says that it ends', async () => {
+    const h = await running();
+    const id = await started(h, { mode: 'interactive' });
+    await say(h, id, { kind: 'done' }, id);
+    expect(JSON.stringify(await summary(h, id))).toContain('it said done');
+    expect((await say(h, id, { kind: 'help', message: 'which database?' }, id)).status).toBe(200);
+    expect(JSON.stringify(await summary(h, id))).not.toContain('it said done');
+    expect(history(h, id).map(event => event.type)).toContain('session.done_taken_back');
+    await h.stop();
+  });
+
   test('R-0371 an automode ferret that asks a human has nobody to answer, so it fails loudly and is stopped', async () => {
     const h = await running();
     const id = await started(h, { mode: 'auto', prompt: 'do the work' });
@@ -257,6 +294,9 @@ describe('signal done tells `ferret.done` once per launch', () => {
     const id = await started(h);
     expect((await say(h, id, { kind: 'done', message: 'built and tested' }, id)).status).toBe(200);
     await settle();
+    expect(heard).toEqual([]);
+    await turnEnds(h, id);
+    await settle();
     expect(heard).toEqual([{ ferret: ferretId(id), message: 'built and tested' }]);
     await h.stop();
   });
@@ -271,6 +311,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
     await settle();
     expect(heard).toEqual([]);
     await say(h, id, { kind: 'done' }, id);
+    await turnEnds(h, id);
     await settle();
     expect(heard).toEqual([{ ferret: ferretId(id) }]);
     await h.stop();
@@ -281,6 +322,8 @@ describe('signal done tells `ferret.done` once per launch', () => {
     const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
     const id = await started(h);
     expect((await say(h, id, { kind: 'done', message: 'shipped' }, id)).status).toBe(200);
+    expect((await say(h, id, { kind: 'done' }, id)).status).toBe(200);
+    await turnEnds(h, id);
     expect((await say(h, id, { kind: 'done', message: 'shipped again' }, id)).status).toBe(200);
     await settle();
     expect(heard).toEqual([{ ferret: ferretId(id), message: 'shipped' }]);
@@ -343,6 +386,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
       say(h, id, { kind: 'done', message: 'built' }, id),
     ]);
     expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+    await turnEnds(h, id);
     await settle();
     expect(heard).toEqual([{ ferret: ferretId(id), message: 'built' }]);
     expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
@@ -354,9 +398,11 @@ describe('signal done tells `ferret.done` once per launch', () => {
     const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
     const id = await started(h);
     await say(h, id, { kind: 'done', message: 'first' }, id);
+    await turnEnds(h, id);
     await h.clock.advance(1_000);
     expect((await h.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(200);
     expect((await say(h, id, { kind: 'done', message: 'second' }, id)).status).toBe(200);
+    await turnEnds(h, id);
     await settle();
     expect(heard).toEqual([
       { ferret: ferretId(id), message: 'first' },

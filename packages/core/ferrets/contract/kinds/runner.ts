@@ -229,6 +229,11 @@ export interface RunnerStop {
   readonly key: HarnessStopKey;
   readonly whenIdle: boolean;
   /**
+   * The harness's own log says that a turn runs. Codex takes its status line away while it writes the answer, so its screen looks at rest then:
+   * the key goes there too, but never to a prompt, a dialog or a startup wait.
+   */
+  readonly turnRuns?: true;
+  /**
    * Press nothing when the pane the key would land on shows a blocking prompt or a startup wait, read INSIDE the act: a
    * permission that came up beneath a still-drawn work line would take Escape as "no". What an unattended caller asks for.
    */
@@ -246,12 +251,12 @@ export interface RunnerStopOutcome {
 }
 
 /**
- * Today's `shouldPressStopKey`, the rule every stop obeys: press only while the pane shows active work, or where the
- * key is harmless at an idle prompt. IT IS A SAFETY RULE: a stop key sent to a pane that was merely believed to be working
+ * Today's `shouldPressStopKey`, the rule every stop obeys: press only while the pane shows active work or the harness's
+ * own log says that a turn runs, or where the key is harmless at an idle prompt. IT IS A SAFETY RULE: a stop key sent to a pane that was merely believed to be working
  * can QUIT the agent it was asked to pause.
  */
 export function shouldPressStopKey(working: boolean, stop: RunnerStop): boolean {
-  return working || stop.whenIdle;
+  return working || stop.whenIdle || stop.turnRuns === true;
 }
 
 /** Why `attach` would not adopt a handle: nothing there, not a ferret of ours, or not the ferret named. */
@@ -297,6 +302,12 @@ export interface Runner {
    * it again only while such a row stands and the same program runs in the same pane; without one it waits its grace after the one press.
    */
   stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId, asksAgain?: readonly string[]): Promise<void>;
+  /**
+   * Additive (a done that waits for its turn to end): names NOW what `ferret` started, for its next {@link stop} to end. A program put in
+   * the background hangs below the shell that started it only while that shell runs; after the turn nothing leads to it any more where
+   * the ferret has no group of its own. Ends nothing. Rejects when it could not be read. Absent: the runner keeps no such note.
+   */
+  noteStarted?(ferret: FerretId): Promise<void>;
   resume(spec: RunSpec, harnessConversationId: string): Promise<Result<RunningFerret, StartRefusal>>;
   /** The harness owner supplies the reader. A persisted binding must also prove the pane belongs to `ferret`. */
   attach(

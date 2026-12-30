@@ -332,6 +332,21 @@ describe('fy signal', () => {
     ]);
   });
 
+  test('a done of a ferret that goes on until its turn is over says so; one that stopped it is only confirmed', async () => {
+    const said = async (state?: string) => {
+      const { io, presenter } = capturedPresenter();
+      const api = new RecordingApi({ signal: state === undefined ? {} : { state } });
+      await new SignalSessionController(api, presenter, {}).execute('done', undefined, { session: 'wren' });
+      return io.out;
+    };
+    const [words] = await said('working');
+    expect(words).toStartWith('done taken: you are stopped when this turn is over');
+    expect(words).toContain('say done again');
+    expect(words).toEndWith('A turn that goes on is ended after ten minutes.');
+    expect(await said('stopped')).toEqual(['done signal recorded']);
+    expect(await said()).toEqual(['done signal recorded']);
+  });
+
   test('a plain working signal sends no --for/--why and keeps the short confirmation', async () => {
     const api = new RecordingApi({ signal: {} });
     const { io, presenter } = capturedPresenter();

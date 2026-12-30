@@ -38,6 +38,19 @@ const standingFor = (request: ApiRequest): CallStanding => {
 };
 export const as = (ferret: string) => ({ headers: { [callerHeader]: `ferret:${ferret}` } });
 
+/** The harness reports that the ferret's turn is over, and what it said about itself in that turn is carried out. */
+export async function turnEnds(h: TestHost, ferret: string): Promise<void> {
+  const told = await h.request('POST', '/v1/ferrets/hook-event', { body: { kind: 'turn-done' }, ...as(ferret) });
+  if (told.status !== 202) throw new Error(`the turn's end was refused: ${String(told.status)}`);
+  for (let turn = 0; turn < 40; turn += 1) {
+    await h.settle();
+    const now = (await h.request('GET', `/v1/ferrets/${ferret}`)).json<{ state: string; finishedAt?: string }>();
+    if (now.finishedAt !== undefined) return;
+    await h.clock.advance(100);
+  }
+  throw new Error('its turn is over and it still runs');
+}
+
 export const record = (id: string, parent?: string, folder = `/work/${id}`): FerretRecord => ({
   format: 1,
   id: ferretId(id),

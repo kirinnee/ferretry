@@ -6,6 +6,7 @@ import type {
   FoundConversation,
   Harness,
   HarnessQueueGate,
+  HarnessTurnLog,
   HarnessTailRecord,
   HarnessTranscriptBytes,
   LaunchSpec,
@@ -32,8 +33,8 @@ import {
   type JsonValue,
   type Result,
 } from '@ferretry/std';
-import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
-import { lastTurnOf, rolloutRows } from '../lib/background-work.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
+import { type TurnWords, turnWords } from '../lib/background-work.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
 import { ProofCache } from '../lib/transcript/proof-cache.ts';
@@ -67,6 +68,12 @@ const TAIL_BYTES = 256 * 1024;
 const PROOF_REUSE_MS = 5_000;
 /** How much of the end of a rollout one tail read takes: a turn's records are near the end. */
 const TAIL_READ_BYTES = 512 * 1024;
+/** How far back the start of a long turn is looked for, once, when the tail names no turn. */
+const LONG_TURN_BYTES = 16 * 1024 * 1024;
+/** The longest line that names a turn: its end carries the last message. */
+const TURN_LINE_BYTES = 64 * 1024;
+/** After this long without a new line a log whose turn has no end is not believed any longer without the screen. */
+const QUIET_LOG_MS = 10 * 60_000;
 const decoder = new TextDecoder();
 /** How much of a reply's front a turn's newest reply keeps, masked: only its first sixty letters and digits are ever compared. */
 const REPLY_FRONT_CHARS = 400;
@@ -108,6 +115,23 @@ interface Rollout {
 
 interface OwnedRollout extends Rollout {
   readonly text: string;
+}
+
+/** The last turn word before `end`, looked for backwards, one window at a time, for at most {@link LONG_TURN_BYTES}. */
+async function lookBack(root: RootHandle, file: FencedPath, end: number): Promise<TurnWords> {
+  const stop = Math.max(0, end - LONG_TURN_BYTES);
+  // The line the caller's window begins inside is read whole here: its rest is short, or it is no word about a turn.
+  for (let to = end + TURN_LINE_BYTES; to > stop; ) {
+    const from = Math.max(stop, to - TAIL_READ_BYTES);
+    const bytes = await root.readBytes(file, { offset: from, length: to - from });
+    const words = turnWords(bytes, from);
+    if (words.last !== undefined) return words;
+    // The next window ends where this one's first whole line begins, so a line that lies across the two is read whole.
+    const newline = from === 0 ? -1 : bytes.indexOf(0x0a);
+    const next = newline === -1 ? from : from + newline + 1;
+    to = next < to ? next : from;
+  }
+  return { at: stop };
 }
 
 /** A rollout over {@link MAX_ROLLOUT_BYTES}: the transcript says so instead of showing nothing. */
@@ -599,11 +623,14 @@ export class CodexRollouts {
 
   /** The rollout proved to be the ferret's, found once and remembered: a stamp asked every half second must not walk the home. */
   readonly #proved = new ProofCache<FerretId, Rollout>(PROOF_REUSE_MS);
+  /** The last turn word each ferret's rollout named, for a turn whose start has left the window. */
+  readonly #turnWords = new Map<FerretId, { readonly id: string; readonly size: number; readonly words: TurnWords }>();
 
   /** Drops what was proved about this ferret (a relaunch, a stop): the next read proves it afresh. */
   forget(ferret: FerretId): void {
     this.#proved.forget(ferret);
     this.#turns.forget(ferret);
+    this.#turnWords.delete(ferret);
   }
 
   /**
@@ -728,23 +755,58 @@ export class CodexRollouts {
     }
   };
 
-  /**
-   * What Codex's own queue does with a message now, by what it wrote last about a turn at the end of the ferret's proved
-   * rollout. `after-turn`: the turn runs. A window that names no turn while the file goes on before it is one that has run for
-   * long: a resting Codex wrote the turn's end last. `shut`: the turn was cut off. `undefined`: the turn ended, or no rollout is
-   * proved or readable, and then nobody waits on a guess.
-   */
+  /** What Codex's own queue does with a message now ({@link turnLog}). */
   async queueGate(ferret: FerretId): Promise<HarnessQueueGate | undefined> {
+    return (await this.turnLog(ferret)).gate;
+  }
+
+  /**
+   * What Codex wrote last about a turn in the ferret's proved rollout. `after-turn`: a turn runs, as far as its end shows; a window
+   * that names no turn while the file goes on before it is one that has run for long. `shut`: the turn was cut off. No gate: the
+   * turn ended, or no rollout is proved or readable, and then nobody waits on a guess.
+   *
+   * `runs`: the log ALONE proves it. The start was read, THIS launch wrote it (one an earlier process left without an end died with
+   * it), and the log is not silent for {@link QUIET_LOG_MS}: a log that never gets its turn's end must not hold anybody for ever.
+   */
+  async turnLog(ferret: FerretId): Promise<HarnessTurnLog> {
     try {
       const found = await this.proved(ferret);
-      if (found === undefined) return undefined;
-      const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
-      const last = lastTurnOf(rolloutRows(decoder.decode(read.bytes)));
-      if (last === 'aborted') return 'shut';
-      return last === 'started' || (last === undefined && read.size > read.bytes.length) ? 'after-turn' : undefined;
+      if (found === undefined) return {};
+      const { file, id } = found.rollout;
+      const read = await found.root.readTail(file, TAIL_READ_BYTES);
+      const start = read.size - read.bytes.length;
+      let words = turnWords(read.bytes, start);
+      if (words.last === undefined && start > 0) {
+        // The turn wrote more than the window since its start: what was read before stands, else the file is looked through once.
+        const known = this.#turnWords.get(ferret);
+        words = known?.id === id && known.size >= start ? known.words : await lookBack(found.root, file, start);
+      }
+      this.#turnWords.set(ferret, { id, size: read.size, words });
+      const { last, at, cut } = words;
+      const said = { written: read.size, ...(cut === undefined ? {} : { cut }) };
+      if (last === 'aborted') return { gate: 'shut', ...said };
+      if (last === 'completed' || (last === undefined && start === 0)) return said;
+      const began = await this.#launchBegan(ferret, id);
+      if (last === undefined || began === undefined) return { gate: 'after-turn', ...said };
+      if (at < began) return said;
+      const silent = Date.parse(this.kernel.clock.now()) - Date.parse(found.rollout.modified) >= QUIET_LOG_MS;
+      return { gate: 'after-turn', ...(silent ? {} : { runs: true as const }), ...said };
     } catch {
-      return undefined;
+      return {};
     }
+  }
+
+  /**
+   * How long this conversation's file already was when the ferret was launched: another process wrote that part. A conversation the
+   * launch began itself has none. `undefined`: this launch resumed it and its record does not say (or is an earlier launch's).
+   */
+  async #launchBegan(ferret: FerretId, conversation: string): Promise<number | undefined> {
+    const binding = await this.binding(ferret);
+    if (binding?.native !== conversation) return 0;
+    const recorded = await this.kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+    const launch = recorded.ok ? recorded.value : undefined;
+    if (launch?.launchId === undefined || launch.launchId !== binding.launchId) return undefined;
+    return launch.rollout?.conversation === conversation ? launch.rollout.position : undefined;
   }
 
   /** Whether the object a handle holds is the rollout the proof chose: judged on what the DESCRIPTOR reads, not on a name. */

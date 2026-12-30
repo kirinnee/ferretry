@@ -670,11 +670,13 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 - **A Stop with limits off finds a program only below the ferret.** With limits on, everything a ferret started stands in its group and a Stop ends
   it there. Without that group a Stop ends what stands below the ferret's agent, and what that starts while the Stop is on. A program that had
   detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
-  A ferret without a window meets this more often: the shell of each of its commands ends with the command.
+  A ferret without a window meets this more often: the shell of each of its commands ends with the command. A ferret's own done is the
+  exception: what stands below it at that moment is noted and ended with it, unless the daemon was restarted in between; when the done is taken back, a later stop ends it.
 - **One Stop for every kind.** A ferret in a terminal window (Claude Code, Codex) and one whose agent speaks over a pipe (Antigravity, Copilot, Kiro,
   OpenCode, dsh, the built-in agent and every other ACP agent) end by the same rule, the same guards and the same words when something still runs.
-- **A done is a Stop.** `fy signal done` is answered when the ferret has been stopped, and the program that asked is one of the ferret's: it
-  ends with it. A command that stands after it (`fy signal done && …`) does not run; whatever has to happen comes before the done.
+- **A done ends the turn's programs with it.** A ferret's own `fy signal done` is taken at once and carried out as a Stop when its turn is over
+  ([pack-mode.md](pack-mode.md#a-done-waits-for-the-end-of-the-turn)), so a command that stands after it still runs. What the ferret left running in the background ends
+  with that Stop. A done said FOR a ferret, by its lead or by the owner, stops it before it is answered.
 - **A Stop leaves the person's own browser running.** When a ferret opened a page and no browser ran, the browser stands below the ferret. A program
   there that took a desktop's group (`app-….scope`, as Chrome does) is left with all it started, and the daemon's log names it. A browser that a
   test or a tool drives (`--headless`, `--remote-debugging-…`, `--enable-automation`) and one that takes no such group are ended with the ferret.

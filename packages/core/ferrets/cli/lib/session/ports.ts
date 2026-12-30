@@ -77,6 +77,8 @@ export interface SignalAnswer {
     readonly peerName?: string;
   };
   readonly working?: { readonly until: string; readonly why?: string };
+  /** The ferret's state after the signal: a done of its own is carried out when its turn is over. */
+  readonly state?: string;
 }
 
 /**

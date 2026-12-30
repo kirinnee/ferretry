@@ -31,11 +31,11 @@ describe.skipIf(!nixInstalled)('a ferret on a runtime with a built project shell
     expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
   });
 
-  it('a done is a stop: a command that stands after `fy signal done` does not run', async () => {
+  it('a done waits for the end of the turn: a command that stands after `fy signal done` still runs, and then the ferret ends', async () => {
     const started = await rig.startOn('claude-starter');
     const seen = await rig.probed(started.id);
     expect(seen.DONE, seen.SIGNAL_OUT).toBe('probe');
-    expect(await rig.wentOn(started.id)).toBe(false);
+    expect(await rig.wentOn(started.id)).toBe(true);
   });
 
   it('a shell that holds only its own folders: the ferret starts, finds the ferret’s fy and the tool server, and says it is done', async () => {

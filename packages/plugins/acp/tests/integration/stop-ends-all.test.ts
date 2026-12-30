@@ -27,6 +27,7 @@ async function open(held: boolean) {
       if (state.fails) throw new Error('pid 12 still runs');
       said.push('all ended');
     },
+    noteStarted: async ferret => void said.push(`noted ${ferret}`),
   };
   const w = await world(
     ...([undefined, [], undefined, false, undefined] as const),
@@ -57,6 +58,14 @@ describe.each([
       expect(await w.runner.alive(handle, FERRET)).toBe(false);
     },
   );
+
+  test('what it started is noted through the same end, and nothing ends', async () => {
+    const { w, said } = await open(held);
+    const handle = await start(w);
+    await w.runner.noteStarted(FERRET);
+    expect(said.slice(1)).toEqual([`noted ${FERRET}`]);
+    expect(await w.runner.alive(handle, FERRET)).toBe(true);
+  });
 
   test('what still runs is said, and a second stop goes on with it', async () => {
     const { w, said, state } = await open(held);

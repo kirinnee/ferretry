@@ -237,7 +237,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
 export class SendPathDeliveryView {
   constructor(
     private readonly repository: Pick<SendRepository, 'read'>,
-    private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow' | 'queueGate'>,
+    private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow' | 'turnLog'>,
     private readonly gate: Pick<SendLaunchGate, 'launching'>,
     private readonly stops?: Pick<InterruptCauseLog, 'ownerStoppedAt'>,
   ) {}
@@ -248,10 +248,11 @@ export class SendPathDeliveryView {
     const pane = await this.terminal.observe(id);
     // Asked only of a pane that is at work (an idle prompt is a plain submit whatever the harness); a seam that cannot say is no.
     const sendsNow = pane.activeWork ? await this.terminal.sendsNow?.(id).catch(() => false) : false;
-    // The screen AND the harness's own log must agree: words on a resting screen can look like work, and a log a crash cut off can.
-    const gate = await this.terminal.queueGate?.(id).catch(() => undefined);
+    const { gate, runs } = (await this.terminal.turnLog?.(id).catch(() => undefined)) ?? {};
+    // A log that PROVES a running turn is enough (Codex shows no work while it writes its answer). Else the screen AND the log must
+    // agree: words on a resting screen can look like work, and a log a crash cut off can.
     const own =
-      gate === 'after-turn' && pane.activeWork
+      runs === true || (gate === 'after-turn' && pane.activeWork)
         ? { waitsForTurn: true as const }
         : gate === 'shut' && !pane.activeWork
           ? { queueShut: true as const }
