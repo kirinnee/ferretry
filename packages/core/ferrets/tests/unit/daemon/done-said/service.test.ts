@@ -198,8 +198,10 @@ describe('what takes a done back', () => {
     const lives = [0, false, 'session.done_taken_back', false];
     expect(await at10(more, 'busy')).toEqual(lives);
     expect(await at10(more, 'unknown')).toEqual(lives);
+    expect(await at10({ pending: 'unknown' }, 'busy')).toEqual(lives);
     // Typed while the command that said done still ran: it is read after that.
     expect(await at10({ ...QUIET, lastWorkAt: at(-3_000) }, 'busy')).toEqual(lives);
+    expect(await at10({ pending: 'unknown' }, 'clear')).toEqual([1, false, 'session.done_said', true]);
     // Through with it and its report lost; nothing new, only a question of Ferretry's; work from long before: each ends.
     const ends = [1, false, 'session.done_said', true];
     expect(await at10(more, 'clear')).toEqual(ends);

@@ -204,14 +204,13 @@ export class DoneSaidService {
       return false;
     }
     // The limit ends a turn that will not end, never work the done said nothing of: handed over after it, or shortly before, for what
-    // is typed into a busy pane is read only once the command that said done has come back.
-    if (
-      why === 'limit' &&
-      after(mail.lastWorkAt, saidAt - DONE_LIMIT_MS) &&
-      (await this.ports.screen(ferret)) !== 'clear'
-    ) {
+    // is typed into a busy pane is read only once the command that said done has come back. Not known is not none.
+    const unread = mail.pending === 'unknown';
+    const more = unread || after(mail.lastWorkAt, saidAt - DONE_LIMIT_MS);
+    if (why === 'limit' && more && (await this.ports.screen(ferret)) !== 'clear') {
+      const what = unread ? 'whether it was handed more work could not be read' : 'it was handed more work';
       await this.#forget(ferret);
-      await this.#tell(ferret, 'session.done_taken_back', { reason: 'it was handed more work and is still at it' });
+      await this.#tell(ferret, 'session.done_taken_back', { reason: `${what}, and it is still at work` });
       return false;
     }
     // Not known whether the owner wrote: it waits, and the last limit bounds that.

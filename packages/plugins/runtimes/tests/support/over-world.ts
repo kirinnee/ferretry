@@ -70,7 +70,7 @@ export class ScriptedModel {
           : latest.includes('turn-001.md')
             ? 'first'
             : 'other';
-    this.#seen.push({ tag, kind, latest: latest.replaceAll(/\s+/gu, ' ').slice(0, 120) });
+    this.#seen.push({ tag, kind, latest: latest.replaceAll(/\s+/gu, ' ') });
     const n = this.#seen.length;
     const mode = this.modes.get(tag) ?? 'plain';
     // No model answers at once: the harness's report that a turn began is sent beside the turn, and an answer of 0 ms could overtake it.
@@ -96,13 +96,18 @@ export class ScriptedModel {
     return this.#seen.filter(s => s.tag === tag).map(s => s.kind);
   }
 
+  /** Whether any ferret's newest message held `words`. */
+  told(words: string): boolean {
+    return this.#seen.some(s => s.latest.includes(words));
+  }
+
   questionsOf(tag: string): number {
     return this.kindsOf(tag).filter(kind => kind === 'question').length;
   }
 
   /** What it was asked, for the text of a failure. */
   story(): string {
-    return this.#seen.map(s => `  ${s.tag} ${s.kind}: ${s.latest}`).join('\n');
+    return this.#seen.map(s => `  ${s.tag} ${s.kind}: ${s.latest.slice(0, 160)}`).join('\n');
   }
 }
 

@@ -87,15 +87,20 @@ export function doneRows(rows: () => Rows, skip = false): void {
     );
     expect((await result()).summary).toBe('it is built');
     // The owner answers its last words: a done is no wall, their own message starts it again.
-    const sent = await world.fy('send', id, 'GO_ON with the label').done(90_000);
+    const sent = await world.fy('send', id, 'and now the label').done(90_000);
     expect(sent.code, sent.err).toBe(0);
+    // A stopped ferret is started with it as its next turn, which it is told to read; it is not typed beside that.
+    const turn = `${id}/turns/turn-002.md`;
     await eventually(
       'the owner’s answer was read',
-      () => world.model.kindsOf('LEAD-1').includes('again'),
+      () => world.model.told(turn),
       () => world.model.story(),
       60_000,
     );
-    expect(world.model.kindsOf('LEAD-1').filter(kind => kind === 'again')).toHaveLength(1);
+    expect(await readFile(path.join(world.daemon.home, 'state/ferrets/sessions', turn), 'utf8')).toContain(
+      'and now the label',
+    );
+    expect(world.model.told('and now the label')).toBe(false);
   });
 
   row('a message of the owner takes the done back: it is read, and the ferret lives on', async () => {
