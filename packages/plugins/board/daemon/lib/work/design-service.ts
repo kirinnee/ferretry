@@ -263,7 +263,7 @@ export class DesignService {
     if (record.state === 'draft') next = `${name} is a draft: nobody is asked about it.`;
     else if (record.state === 'waits')
       next =
-        (await this.ask(task, record, caller)) ?? `${name} waits for the owner’s yes: ask nothing about it yourself.`;
+        (await this.ask(task, record, caller)) ?? `${name} waits for the owner’s yes. The question stands on your own item as soon as one of yours names the task (\`links: {tasks: [${id}]}\`): name it there, raise no second question about it.`;
     else if (record.state === 'approved') {
       const held = await this.goOn(task, version, caller, `board.design-on.${id}.v${String(version)}`);
       next = isPastSpec(task)
