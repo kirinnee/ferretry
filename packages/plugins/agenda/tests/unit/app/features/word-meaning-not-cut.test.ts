@@ -26,7 +26,12 @@ describe('the meaning of a word in the item', () => {
   });
 
   it('takes the fade off a cut text and a folded text while it is open', () => {
-    expect(blockOf(sheet('ask-page.css'), '.fy-ask-part__text[data-brief]:has(.dh-pop)')).toContain('mask-image: none');
-    expect(blockOf(sheet('item/now-text.css'), '.fy-now-text[data-folded]:has(.dh-pop)')).toContain('mask-image: none');
+    const cut = blockOf(sheet('ask-page.css'), '.fy-ask-part__text[data-brief]:has(.dh-pop)');
+    const folded = blockOf(sheet('item/now-text.css'), '.fy-now-text[data-folded]:has(.dh-pop)');
+    expect(cut).toContain('mask-image: none');
+    expect(folded).toContain('mask-image: none');
+    // The fold itself stays: on a computer the meaning opens while the mouse rests on the word, and a text that grew would jump under it.
+    expect(cut).not.toContain('max-height');
+    expect(folded).not.toContain('max-height');
   });
 });
