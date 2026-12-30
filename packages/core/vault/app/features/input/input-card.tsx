@@ -13,14 +13,13 @@
  * query cache, a URL or a log; every field is cleared on Send, when the card unmounts and when the page is hidden.
  *
  * SEND STANDS IN THE ROW OF ANSWERS (`RequestButtons`): in the Requests window that row is the foot, which never scrolls, so the box and its Send are
- * in sight together. Send is drawn there from the start, greyed until every field is filled. If the end of the card was not in sight by then, the way to
- * it takes Send's place. Cancel gives nothing, so it can be pressed at once.
+ * in sight together. Send is drawn there from the start, greyed until every field is filled. Cancel gives nothing, so it can be pressed at once.
  *
  * ENTER (I51): the tick starts on for an owner default and for a terminal secret, off for a browser page; the
  * agent presses it itself when it said so, and then there is no tick at all.
  */
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { RequestButtons, RequestEnd } from '@ferretry/app';
+import { RequestButtons } from '@ferretry/app';
 import { Button, SegmentedChoice } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
@@ -162,6 +161,18 @@ const risksOf = (request: InputRequest) => [
   ).values(),
 ];
 
+/** What the card warns of, once more as one short line right over its buttons: it must not stand only far above them. */
+const warningNote = (request: InputRequest): ReactNode => {
+  const lines = risksOf(request)
+    .filter(risk => risk.level === 'amber' || risk.level === 'red')
+    .map(risk => risk.reason);
+  return lines.length === 0 ? undefined : (
+    <span className="text-warn" data-request-warning="">
+      {lines.join(' ')}
+    </span>
+  );
+};
+
 /** The keyboard of a phone takes half the screen: the box one types into is brought back into sight each time the room for it changes. */
 function useTypedBoxInView(card: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -184,8 +195,6 @@ interface FieldInputProps {
   readonly revealed: boolean;
   readonly disabled: boolean;
   readonly many: boolean;
-  /** What must be read before an answer ends with this box. */
-  readonly isEnd: boolean;
   /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
   readonly pad?: boolean;
   readonly problem: string | undefined;
@@ -202,7 +211,6 @@ function FieldInput({
   revealed,
   disabled,
   many,
-  isEnd,
   pad = false,
   problem,
   said,
@@ -275,8 +283,6 @@ function FieldInput({
           {plainFlagWords(field)}
         </p>
       )}
-      {/* Who asks, where it goes, each warning, the picture and the boxes: that is what is read before a value goes. */}
-      {isEnd ? <RequestEnd /> : null}
     </div>
   );
 }
@@ -357,8 +363,6 @@ function InputForm({
   const [states, setStates] = useState<Readonly<Record<string, FieldState>>>({});
   const [revealed, setRevealed] = useState<Readonly<Record<string, boolean>>>({});
   const [submit, setSubmit] = useState(() => defaultSubmit(request));
-  // A tick that is on from the start does something with the value: it is read before Send too. One that is off holds nobody up.
-  const entersByItself = offersPressEnter(request) && defaultSubmit(request);
   const [sending, setSending] = useState(false);
   // The clipboard read is on its way: Paste code shows it and cannot be pressed twice.
   const [pasting, setPasting] = useState(false);
@@ -567,9 +571,8 @@ function InputForm({
           if (ready) void send();
         }}
       >
-        {fields.map((field, at) => (
+        {fields.map(field => (
           <FieldInput
-            isEnd={at === fields.length - 1 && !entersByItself}
             disabled={off}
             field={field}
             key={field.key}
@@ -614,6 +617,7 @@ function InputForm({
         )}
       </form>
       <RequestButtons
+        note={warningNote(request)}
         says={
           failure === null ? null : (
             <p className="m-0 text-meta text-err" data-input-failure="" role="alert">
@@ -622,28 +626,22 @@ function InputForm({
           )
         }
       >
-        {look => (
-          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="" ref={answers}>
-            {cancel}
-            {ready && look !== undefined ? (
-              look
-            ) : (
-              <Button
-                busy={sending}
-                busyLabel="Entering…"
-                className="min-h-[44px] justify-center"
-                data-input-send=""
-                disabled={off || !ready}
-                data-waits-for-typing={off ? undefined : ''}
-                form={formId}
-                type="submit"
-                variant="primary"
-              >
-                Enter it
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="" ref={answers}>
+          {cancel}
+          <Button
+            busy={sending}
+            busyLabel="Entering…"
+            className="min-h-[44px] justify-center"
+            data-input-send=""
+            disabled={off || !ready}
+            data-waits-for-typing={off ? undefined : ''}
+            form={formId}
+            type="submit"
+            variant="primary"
+          >
+            Enter it
+          </Button>
+        </div>
       </RequestButtons>
     </div>
   );
@@ -863,6 +861,7 @@ function SealedPasteSection({
       ) : null}
       {ended ? null : (
         <RequestButtons
+          note={warningNote(request)}
           says={
             failure === null ? null : (
               <p className="m-0 text-ui text-err" data-input-failure="" role="alert">
@@ -871,25 +870,21 @@ function SealedPasteSection({
             )
           }
         >
-          {look => (
-            <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
-              {cancel}
-              {look ?? (
-                <Button
-                  busy={sending}
-                  busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
-                  className="min-h-[44px]"
-                  data-input-allow=""
-                  disabled={off2}
-                  onClick={() => void allow()}
-                  type="button"
-                  variant={replacing ? 'danger' : 'primary'}
-                >
-                  {edit === undefined ? allowWords(request) : 'Save secret'}
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+            {cancel}
+            <Button
+              busy={sending}
+              busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
+              className="min-h-[44px]"
+              data-input-allow=""
+              disabled={off2}
+              onClick={() => void allow()}
+              type="button"
+              variant={replacing ? 'danger' : 'primary'}
+            >
+              {edit === undefined ? allowWords(request) : 'Save secret'}
+            </Button>
+          </div>
         </RequestButtons>
       )}
     </div>
@@ -982,7 +977,6 @@ function OneInputCard({
       busyLabel="Cancelling…"
       className="min-h-[44px]"
       data-input-cancel=""
-      data-request-at-once=""
       onClick={() => void cancel()}
       type="button"
     >

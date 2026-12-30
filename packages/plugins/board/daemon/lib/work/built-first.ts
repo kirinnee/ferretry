@@ -140,11 +140,8 @@ const step = (index: number, words: string): string => `${String(index + 1)}. ${
 const planSteps = (task: Task, facts: CaseFacts): string => {
   const file = `/tmp/plan-${task.id}.md`;
   const { press } = facts;
-  // With his press behind it the plan may be approved at once; the answer of `fy task spec` says which.
-  const wait =
-    press === undefined
-      ? "Wait for the owner's yes."
-      : "If the answer says approved, go on at once; else wait for the owner's yes.";
+  // It may be approved at once, its lead may say the yes, or the owner has to; the answer of `fy task spec` says which.
+  const wait = 'If the answer says approved, go on at once; else first get the yes it names.';
   const marks =
     press === undefined
       ? ''
@@ -165,7 +162,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
       ? []
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
     `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
-    `\`fy task spec ${task.id} --file ${file}\` (the owner is asked by itself; ask nothing about it yourself).`,
+    `\`fy task spec ${task.id} --file ${file}\` (its answer says who says yes, and how).`,
     facts.noLoop === true || facts.noRounds === 'off'
       ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
       : facts.noRounds === undefined

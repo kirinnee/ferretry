@@ -25,11 +25,14 @@ import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
 import { refuse } from './errors.ts';
 import type { BoardOutput, TextFiles } from './ports.ts';
+import { noteRequest, writeYesNote, yesNote } from './yes-note.ts';
 
 interface SpecGateway {
   write(id: string, request: WorkSpecRequest): Promise<WorkSpecResponse>;
   approve(id: string, request: WorkApproveRequest): Promise<WorkSpecResponse>;
   supersede(id: string, request: WorkSupersedeRequest): Promise<WorkSpecResponse>;
+  /** A line in the task's story. */
+  note(id: string, text: string): Promise<void>;
   /** The open-work list a plan must say how it fits; `all` lifts the cut. Nothing is written. */
   openWork(id: string, all: boolean): Promise<OpenWorkWire | null>;
 }
@@ -50,6 +53,10 @@ export class ClientSpecGateway implements SpecGateway {
         body: request,
       }),
     );
+  }
+
+  async note(id: string, text: string) {
+    await this.client.call('POST /v1/board/tasks/:taskId', { params: { taskId: id }, body: noteRequest(text) });
   }
 
   async openWork(id: string, all: boolean) {
@@ -79,6 +86,8 @@ export interface SpecFlags {
   readonly openWork?: boolean | undefined;
   readonly all?: boolean | undefined;
   readonly words?: string | undefined;
+  /** Beside a yes: who read the plan, and why it is right. */
+  readonly note?: string | undefined;
 }
 
 export interface SpecDeps {
@@ -120,7 +129,8 @@ const approvalLine = (response: WorkSpecResponse): string => {
       // Where the owner sees it, and what to do when no item shows it, is the daemon's to say: it stands on the next line.
       return `waiting for the owner's yes: ${why}. The question is up. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
     case 'waiting-lead':
-      return `waiting for the lead's yes (\`fy task approve\`): ${why}`;
+      // How the yes is said, and how the owner is shown the plan, is the daemon's to say: it stands on the next line.
+      return `waiting for a yes, and the lead of the task decides who says it (${why})`;
   }
 };
 
@@ -166,9 +176,13 @@ export class SpecController {
     const ref = requireTaskRef(idText);
     const version = flags.version === undefined ? undefined : Number(flags.version);
     if (version !== undefined && !Number.isInteger(version)) refuse('--version is the spec version number you read');
+    const words = yesNote(flags.note);
     const response = await explainingRefusals(async () => {
       return await this.deps.gateway.approve(ref.id, version === undefined ? {} : { version });
     });
+    const what = `spec version ${String(response.card.work?.spec?.version ?? 1)}`;
+    const unsaid = await writeYesNote(async text => await this.deps.gateway.note(ref.id, text), what, words);
+    if (unsaid !== undefined) this.deps.output.diagnostic(unsaid);
     if (flags.json === true) return this.deps.output.success(asJson(response));
     this.deps.output.success(`${formatTaskRef(response.card)} spec: ${approvalLine(response)}${nextLine(response)}`);
   }

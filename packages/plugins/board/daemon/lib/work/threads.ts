@@ -56,18 +56,6 @@ export const requireThread = async (
  */
 export const putOnTopicAt = (task: Pick<Task, 'facts'>): string | undefined => factsOf(task).topicAt;
 
-/**
- * Whether the owner named the topic of this TOP task and has said yes to no plan of it yet. What he said on that topic (its "keep going on its own", an idea he
- * pinned) was said to the ferret that raised it and about its work, so until his first yes here every plan of this task comes to him.
- */
-export const waitsForHisFirstYes = (top: Pick<Task, 'facts' | 'work' | 'history'>): boolean =>
-  factsOf(top).topicNamed === true &&
-  top.work.spec?.approved?.via !== 'owner' &&
-  !top.history.some(event => event.type === 'spec-approved' && event.via === 'owner');
-
-/** Why such a plan comes to the owner although the topic itself says to go on: the topic's own word is not the reason, and is not given as one. */
-export const NO_FIRST_YES = 'the owner has not said yes to a plan of this task yet';
-
 /** Whether the task stands on a topic its ferret did not raise: there only an item that NAMES the task is about it. */
 export const isOnNamedTopic = (task: Pick<Task, 'facts'>): boolean => factsOf(task).topicNamed === true;
 

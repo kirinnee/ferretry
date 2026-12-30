@@ -5,16 +5,13 @@
  */
 
 /** Pixels: a scroll position is a broken number on some screens, so an edge is met within these few. */
-export const EDGE_NEAR = 4;
+const EDGE_NEAR = 4;
 /** Pixels of a line that may be cut off: the room of its letters is a little higher than they are. */
 const LINE_OFF = 2;
 /** What a person reads last may stand under other parts (the last cells of a table), so this many of the outermost parts are looked at. */
 const PARTS = 40;
 /** Of a picture this much of its edge is asked for: the whole of a tall one never fits. */
 const PICTURE_EDGE = 24;
-/** A box has room when this much is left beside it: the way to the end leaves a gap under it. */
-const ROOM_LEFT = 48;
-
 const PICTURES = 'img, svg, canvas, video, iframe, object';
 /** Of words that stand in one piece only this many signs at the outer end are measured: thousands of lines cost time at every look. */
 const SIGNS = 2_000;
@@ -66,9 +63,9 @@ const leftOf = (picture: Element, text: Element): DOMRect => {
 
 /**
  * Whether that place is on the screen now: inside the window and inside every box around it that cuts off what is over its edge, with nothing of another part
- * lying over it. `off`: how many pixels of it may be cut off.
+ * lying over it.
  */
-const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off: number): boolean => {
+const isPlaceInSight = (place: Place, inside: Element | null, text: Element): boolean => {
   if (document.visibilityState === 'hidden') return false;
   const { top, bottom, left, right } = place;
   /** The part of the screen all those boxes leave. */
@@ -79,7 +76,7 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
   const isWithin = (low: number, high: number): boolean => {
     from = Math.max(from, low);
     to = Math.min(to, high);
-    return top >= low - off && bottom <= high + off;
+    return top >= low - LINE_OFF && bottom <= high + LINE_OFF;
   };
   for (const { box, x, y } of cuttersOf(inside)) {
     const edge = box.getBoundingClientRect();
@@ -121,26 +118,22 @@ const isPlaceInSight = (place: Place, inside: Element | null, text: Element, off
 };
 
 /**
- * The first or the last line a person reads in this text: the outermost drawn row of its words, or the edge of a picture beyond them. `undefined`: nothing in it
- * has a size (nothing is laid out, or there is nothing to read).
+ * The last line a person reads in this text: the lowest drawn row of its words, or the edge of a picture below them. `undefined`: nothing in it has a size
+ * (nothing is laid out, or there is nothing to read).
  */
-const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
+const lastLineOf = (text: Element): Line | undefined => {
   let found: Line | undefined;
   const take = (place: DOMRect, inside: Element, isDrawn: () => boolean): void => {
     if (place.width <= 1 || place.height <= 1) return;
-    const isFurther =
-      found === undefined || (which === 'last' ? place.bottom > found.place.bottom : place.top < found.place.top);
+    const isFurther = found === undefined || place.bottom > found.place.bottom;
     // What only a screen reader is given (words, or a table beside a chart) stands in a box of one pixel.
     if (isFurther && isDrawn()) found = { place, inside };
   };
   const parts = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  const next = (): Node | null => (which === 'last' ? parts.previousNode() : parts.nextNode());
   let at: Node | null = text;
-  if (which === 'last') {
-    while (at.lastChild !== null) at = at.lastChild;
-    parts.currentNode = at;
-  }
-  for (let left = PARTS; at !== null && left > 0; at = next()) {
+  while (at.lastChild !== null) at = at.lastChild;
+  parts.currentNode = at;
+  for (let left = PARTS; at !== null && left > 0; at = parts.previousNode()) {
     if (at === text) continue;
     const inside: Element | null = at instanceof Element ? at : at.parentElement;
     // What stands inside a picture is the picture's.
@@ -158,15 +151,15 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
       if (!at.matches(PICTURES)) continue;
       const { left: x, top, bottom, width } = leftOf(at, text);
       const edge = Math.min(bottom - top, PICTURE_EDGE);
-      take(new DOMRect(x, which === 'last' ? bottom - edge : top, width, edge), at.parentElement ?? text, isDrawn);
+      take(new DOMRect(x, bottom - edge, width, edge), at.parentElement ?? text, isDrawn);
     } else {
       const written = at.textContent ?? '';
       if (written.trim() === '') continue;
       const words = document.createRange();
       const begin = written.length - written.trimStart().length;
       const stop = written.trimEnd().length;
-      words.setStart(at, which === 'last' ? Math.max(begin, stop - SIGNS) : begin);
-      words.setEnd(at, which === 'last' ? stop : Math.min(stop, begin + SIGNS));
+      words.setStart(at, Math.max(begin, stop - SIGNS));
+      words.setEnd(at, stop);
       for (const row of words.getClientRects()) take(row, inside, isDrawn);
     }
     left -= 1;
@@ -174,117 +167,11 @@ const lineOf = (text: Element, which: 'first' | 'last'): Line | undefined => {
   return found;
 };
 
-const isLineInSight = (line: Line, text: Element): boolean => isPlaceInSight(line.place, line.inside, text, LINE_OFF);
-
 /** Nothing at all is laid out (a test): nothing can be asked of the eyes then. */
 const isNothingDrawn = (text: Element): boolean => text.getBoundingClientRect().width === 0;
 
 /** Whether the last line of this text stands whole on the screen now, with nothing over it. Where nothing to read is found it is not seen, unless nothing at all is laid out (a test). */
 export const lastLineInSight = (text: Element): boolean => {
-  const line = lineOf(text, 'last');
-  return line === undefined ? isNothingDrawn(text) : isLineInSight(line, text);
-};
-
-/** How high the room is that a box which scrolls has for what is brought into sight: a head that sticks at its top takes some of it, and the box says so. */
-const roomIn = (box: Element): number => {
-  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(box);
-  return box.clientHeight - (Number.parseFloat(scrollPaddingTop) || 0) - (Number.parseFloat(scrollPaddingBottom) || 0);
-};
-
-/** Whether the box this text stands in has room as a whole in all that scrolls around it: with the keyboard open a chat is much lower than the window. */
-export const boxHasRoom = (text: Element): boolean =>
-  cuttersOf(text.parentElement)
-    .filter(({ y }) => y)
-    .every(({ box }) => text.getBoundingClientRect().height + ROOM_LEFT <= roomIn(box)) &&
-  text.getBoundingClientRect().height + ROOM_LEFT <= window.innerHeight;
-
-/** Whether the first line stands whole on the screen now. */
-export const firstLineInSight = (text: Element): boolean => {
-  const first = lineOf(text, 'first');
-  return first !== undefined && isLineInSight(first, text);
-};
-
-/**
- * Whether the end of a text is what a person has before the eyes: the mark after it and its last line. `began`: its first line was in sight before; every text
- * asks for that, a long one too. Before, and not at the same moment: a head that stays over the text can take the room for both at once, and then the yes would
- * never come; scrolled up and down again it always does.
- */
-export const endInSight = (mark: Element, text: Element, began: boolean): boolean => {
-  if (!isPlaceInSight(mark.getBoundingClientRect(), mark.parentElement, text, EDGE_NEAR)) return false;
-  const last = lineOf(text, 'last');
-  if (last === undefined) return isNothingDrawn(text);
-  return isLineInSight(last, text) && (began || lineOf(text, 'first') === undefined);
-};
-
-/** Stands on the text as long as its first line counts as seen. */
-export const BEGAN_MARK = 'data-read-began';
-/** The longest a press on the way waits for the first line to count: the clock's looks for it take a third of a second. */
-const COUNTS_WITHIN = 1_500;
-/** What a person does to the page. The way's own move scrolls it too, so a scroll alone says nothing. */
-const BY_HAND = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
-
-/**
- * The first line stands in sight and does not count yet, so neither side is the right one now: `then` is called once it counts. Whatever the person does meanwhile
- * ends that, so the page never moves under a hand. `undefined`: there is nothing to wait for. Else the way to end it.
- */
-export const onceFirstCounts = (text: Element, then: () => void): (() => void) | undefined => {
-  if (text.hasAttribute(BEGAN_MARK) || !firstLineInSight(text) || typeof MutationObserver === 'undefined')
-    return undefined;
-  const marks = new MutationObserver(() => {
-    if (!text.hasAttribute(BEGAN_MARK)) return;
-    stop();
-    then();
-  });
-  const late = setTimeout(() => stop(), COUNTS_WITHIN);
-  const stop = (): void => {
-    clearTimeout(late);
-    marks.disconnect();
-    for (const kind of BY_HAND) document.removeEventListener(kind, stop, { capture: true });
-  };
-  marks.observe(text, { attributes: true, attributeFilter: [BEGAN_MARK] });
-  for (const kind of BY_HAND) document.addEventListener(kind, stop, { capture: true, passive: true });
-  return stop;
-};
-
-type Side = 'start' | 'end';
-
-/**
- * Where the way to the end leads: to the first line as long as that was not seen, and to the last one then; or to the `side` that is asked for.
- * What scrolls inside the text is brought there at once; the text itself is moved by who asks.
- */
-export const leadTo = (text: Element, side?: Side): Side => {
-  const first = lineOf(text, 'first');
-  const isFirstMissing = !text.hasAttribute(BEGAN_MARK) && first !== undefined && !isLineInSight(first, text);
-  const to = side ?? (isFirstMissing ? 'start' : 'end');
-  const line = to === 'start' ? first : lineOf(text, 'last');
-  for (const { box, y } of cuttersOf(line?.inside ?? null)) {
-    if (y && text.contains(box)) box.scrollTop = to === 'end' ? box.scrollHeight : 0;
-  }
-  return to;
-};
-
-/**
- * Brings a text to the side `leadTo` names, by `go`. A press on the way always changes something: where that side is already where it can be, the way goes to
- * the other one, so nobody presses a line that does nothing.
- */
-export const leadOn = (text: Element, go: (side: Side, isTry: boolean) => void): void => {
-  const moving: Element[] = [];
-  // From the last line outwards: a box inside the text can scroll too.
-  for (let box: Element | null = lineOf(text, 'last')?.inside ?? text; box !== null; box = box.parentElement) {
-    if (box.scrollHeight > box.clientHeight + EDGE_NEAR) moving.push(box);
-  }
-  const stood = moving.map(box => box.scrollTop);
-  /** Tried at once and put back before anything is drawn. */
-  const moves = (side: Side): boolean => {
-    leadTo(text, side);
-    go(side, true);
-    const isMoved = moving.some((box, nth) => Math.abs(box.scrollTop - (stood[nth] ?? 0)) > 1);
-    for (const [nth, box] of moving.entries()) box.scrollTop = stood[nth] ?? 0;
-    return isMoved;
-  };
-  const side = leadTo(text);
-  const other = side === 'start' ? 'end' : 'start';
-  const to = moving.length > 0 && !moves(side) && moves(other) ? other : side;
-  leadTo(text, to);
-  go(to, false);
+  const line = lastLineOf(text);
+  return line === undefined ? isNothingDrawn(text) : isPlaceInSight(line.place, line.inside, text);
 };

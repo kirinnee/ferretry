@@ -256,9 +256,7 @@ describe('a lead is refused nothing', () => {
     for (const [name, work] of STARTS)
       for (const to of ['work', 'built', 'done'] as const) {
         const w = world({ spec: PLAN(), ...work });
-        expect(`${name}: ${(await w.say(to)).next ?? ''}`).toContain(
-          `${name}: Moved without the owner’s yes to its plan`,
-        );
+        expect(`${name}: ${(await w.say(to)).next ?? ''}`).toContain(`${name}: Moved without a yes to its plan`);
         expect(`${name} ${w.stage()}`).toBe(`${name} ${to}`);
         expect(w.task().work.spec?.approved).toBeUndefined();
         expect(specApproved(w.task().work)).toBe(false);
@@ -269,7 +267,7 @@ describe('a lead is refused nothing', () => {
   test('a yes that was used, open parts, a proof: named, one line', async () => {
     const act = { kind: 'act' as const, triage: triage({ kind: 'act' }), spec: APPROVED_SPEC };
     const again = world({ ...act, stage: 'done' });
-    expect((await again.say('work')).next).toBe('Moved without a new yes from the owner.');
+    expect((await again.say('work')).next).toBe('Moved without a new yes.');
     expect(again.task().work.spec?.approved).toBeUndefined();
     const decided = correctedWork(
       workTask({ stage: 'built', triage: triage(), spec: APPROVED_SPEC }),
@@ -287,7 +285,7 @@ describe('a lead is refused nothing', () => {
       { seq: 2, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'dropped', reason: 'no' },
     ] as never;
     const w = world({ stage: 'dropped', spec: APPROVED_SPEC }, { dropped: { reason: 'no', at: NOW }, history });
-    expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
+    expect((await w.say('work')).next).toContain('Moved without a new yes');
     expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'work' } });
     expect(w.task().work.spec?.approved).toBeUndefined();
   });
@@ -309,7 +307,7 @@ describe('a lead is refused nothing', () => {
 
   test('nobody triaged it: it goes and says so', async () => {
     const w = world({ stage: 'triage', triage: undefined });
-    expect((await w.say('work')).next).toMatch(/without a triage, and without a plan the owner said yes to/u);
+    expect((await w.say('work')).next).toMatch(/without a triage, and without a plan with a yes/u);
     expect(w.stage()).toBe('work');
   });
 
@@ -328,7 +326,7 @@ describe('a lead is refused nothing', () => {
 
   test('the question about its plan cannot be taken back just now: it goes all the same', async () => {
     const w = world({ stage: 'spec', spec: PLAN() }, {}, { openFails: 'asks is down' });
-    expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
+    expect((await w.say('work')).next).toContain('Moved without a yes to its plan');
     expect(w.stage()).toBe('work');
   });
 
@@ -387,7 +385,7 @@ describe('the yes that counts', () => {
     const act = triage({ kind: 'act', risk: { level: 'high', tags: ['data'] } });
     const mitigation = { origin: { kind: 'mitigation' as const, of: 'F7' as TaskId } };
     expect((await world({ stage: 'triage', kind: 'act', triage: act, ...mitigation }).say('work')).next).toContain(
-      'Moved without a plan the owner said yes to',
+      'Moved without a plan with a yes',
     );
     expect(
       (await world({ stage: 'triage', kind: 'find-out', triage: triage({ kind: 'find-out' }) }).say('work')).next,
@@ -416,7 +414,7 @@ describe('a tiny task parked at work, and what the owner wrote since', () => {
     expect((await w.say('work')).next).toContain('a plan, and it is not tiny any more');
     await w.say('spec');
     expect(w.task().work.triage?.quick).toBeUndefined();
-    expect((await w.say('work')).next).toContain('Moved without a plan the owner said yes to');
+    expect((await w.say('work')).next).toContain('Moved without a plan with a yes');
   });
 
   test('harmless words: it goes on', async () => {
@@ -448,7 +446,7 @@ describe('his words "just do it, no plan"', () => {
     await w.say('work', GO);
     w.taken();
     await w.say('spec');
-    expect((await w.say('work')).next).toContain('Moved without a plan the owner said yes to');
+    expect((await w.say('work')).next).toContain('Moved without a plan with a yes');
   });
 
   test('a quote that a ferret put beside another road is no leave: only a move the Board looked up counts', () => {
@@ -481,7 +479,7 @@ describe('a yes to a deed serves once', () => {
     async (_name, work, over, end) => {
       const w = world(work, { ...HIS, ...over });
       await w.say(end);
-      expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
+      expect((await w.say('work')).next).toContain('Moved without a new yes');
       await w.say('spec');
       expect(w.task().work.spec?.approved).toBeUndefined();
       expect(w.raised.approvals.map(each => each.version)).toEqual([1]);
@@ -497,7 +495,7 @@ describe('a yes to a deed serves once', () => {
     await w.say('done');
     await w.say('parked');
     expect(standsAt(w.task())).toBe('done');
-    expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
+    expect((await w.say('work')).next).toContain('Moved without a new yes');
   });
 
   test('beside it: another task goes back to work and keeps its yes, and done to built is no second deed', async () => {
@@ -530,7 +528,7 @@ describe('a yes to a deed serves once', () => {
     await w.say('spec');
     found = false;
     await expect(w.say('work', GO)).rejects.toThrow('not his leave');
-    expect((await w.say('done')).next).toContain('Moved without a plan the owner said yes to');
+    expect((await w.say('done')).next).toContain('Moved without a plan with a yes');
   });
 });
 
@@ -801,7 +799,7 @@ describe('dropped', () => {
         expect(w.task().work.spec?.approved).toBeUndefined();
         await w.say('spec');
         await w.say('parked');
-        expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
+        expect((await w.say('work')).next).toContain('Moved without a yes to its plan');
       }
   });
 
@@ -983,7 +981,7 @@ describe('what a lead goes on without is said, and holds nothing', () => {
     });
     expect(await open.work.lacking(whole)).toEqual([
       'the end of its own part &F2',
-      'the owner’s yes to its design',
+      'a yes to its design',
       'the end of what still runs on it',
     ]);
     const alone = workTask({ stage: 'work' }, { id: ID });

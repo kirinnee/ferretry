@@ -417,7 +417,6 @@ export default implementDaemon(manifest, {
             row: ref => v2.row(ref),
             snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
             close: (ref, input, meta) => v2.close('asks', ref, input, meta),
-            showButton: (ref, meta) => v2.showButton('asks', ref, meta),
           },
           context.reach,
         ),

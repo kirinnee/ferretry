@@ -27,20 +27,8 @@ export type ItemAct = ItemActs['each'][number];
 
 const NONE: ItemActs = { each: [], several: false };
 
-/** A question that rests and stands alone (its item is gone, or shows it no longer): its own page has the same line and the same way back to its button. */
-const itself = (read: AgendaRound): ItemAct => ({
-  id: read.id,
-  kind: 'spec',
-  thing: read.id,
-  version: 1,
-  asked: Number(read.etag.split('.v')[1] ?? 1),
-  title: '',
-  state: 'resting',
-});
-
 /** The acts of a read of an item; none for an item without, and for a machine that knows of none yet. */
 export function itemActsOf(read: AgendaRound | undefined): ItemActs {
-  if (read?.rests === true) return { each: [itself(read)], several: false };
   const hung = read?.hung;
   if (read === undefined || !Array.isArray(hung) || hung.length === 0) return NONE;
   const shown = (itemPageOf(read)?.tabs ?? []).flatMap(tab =>
@@ -92,18 +80,15 @@ export const actEnd = (act: ItemAct): string | undefined => {
 };
 
 /**
- * What can be done with an act by what of it stands on the screen. `read`: open its tab first. `changed`: the text here is another version than the one asked
- * about. `newer`: the one asked about came while an older one is read, and the Board's view offers it. `no`: its owner takes no yes for it now. `press`: this very version was shown whole.
+ * What can be done with an act by what of it stands on the screen. `changed`: the text here is another version than the one asked
+ * about. `newer`: the one asked about came while an older one is read, and the Board's view offers it. `no`: its owner takes no yes for it now. `press`: the yes counts
+ * for the version the act names, whatever of the text was opened.
  */
-export const actStands = (
-  act: ItemAct,
-  seen: SpecSeen | null | undefined,
-): 'read' | 'changed' | 'newer' | 'no' | 'press' => {
-  if (seen === null || seen === undefined) return 'read';
+export const actStands = (act: ItemAct, seen: SpecSeen | null | undefined): 'changed' | 'newer' | 'no' | 'press' => {
+  if (seen === null || seen === undefined) return 'press';
   if (seen.newest === act.version && seen.version < act.version) return 'newer';
   if (seen.newest > act.version || seen.version !== act.version) return 'changed';
-  if (!seen.whole) return 'read';
-  return seen.canApprove ? 'press' : 'no';
+  return seen.whole && !seen.canApprove ? 'no' : 'press';
 };
 
 /** The tab of the item that shows the thing of an act. */

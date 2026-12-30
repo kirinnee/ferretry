@@ -44,10 +44,14 @@ export const seenOnItemOf = async (
   const also = (await above(leads).catch(() => [])).slice(0, MAX_ABOVE);
   return { onItemOnly: true, ...(also.length === 0 ? {} : { alsoOn: [...also] }) };
 };
-/** Where the owner sees an open question for a yes now; `undefined`: it stands alone, in sight. One that rests is seen by nobody. */
+/** Whether an item sleeps: the owner answered it, and it is off the agenda, with the Approve on it, until its ferret writes it again. */
+export const sleeps = async (asks: Pick<AsksApiV2, 'readAgenda'>, item: string): Promise<boolean> =>
+  (await asks.readAgenda?.(AskIdSchema.parse(item)))?.waiting === 'ferret';
+
+/** Where the owner sees an open question for a yes now; `undefined`: it stands alone, in sight. One on an item that sleeps is seen by nobody. */
 export const seenNow = async (asks: Pick<AsksApiV2, 'readAgenda'>, question: string): Promise<SeenNow | undefined> => {
   const read = await asks.readAgenda?.(AskIdSchema.parse(question));
-  if (read?.on !== undefined && read.rests !== true) return { item: read.on };
+  if (read?.on !== undefined && !(await sleeps(asks, read.on))) return { item: read.on };
   return read?.onItemOnly === true ? 'nowhere' : undefined;
 };
 /** The "Build it" an item asks of its own beside the plan on it: Asks takes it off where the ferret marked it as the same question, so what is left is told. */

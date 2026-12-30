@@ -18,7 +18,7 @@ import type { SeenNow } from './seen-words.ts';
 export interface DesignRow {
   readonly version: number;
   readonly state: DesignState;
-  /** Who had to say yes to it; `null` for a draft. */
+  /** `owner`: they have to say yes to it. `none`: nobody. `null`: a draft, or one its lead decides about (`docs/board.md` "Who says yes to a plan"). */
   readonly approver: DesignApprover | null;
   /** When it was handed over, or answered. */
   readonly at: string;
@@ -42,6 +42,8 @@ export interface DesignChange {
   readonly from: DesignState;
   readonly to: DesignState;
   readonly words?: string;
+  /** Whose yes it takes from now on, and why, where that changed: the owner said "Not now", or a rule of before asked them for it. */
+  readonly judged?: { readonly approver: DesignApprover | null; readonly reasons: StoredDesign['reasons'] };
 }
 
 /** Who asks for a write, so that the same request sent twice is one write. */
@@ -90,9 +92,11 @@ export interface DesignStore {
 }
 
 /** Whether, and why, the owner is asked about a design: the Board's own rules (`whoApproves`), over all of its pages. */
-interface DesignJudgement {
-  readonly approver: DesignApprover;
+export interface DesignJudgement {
+  readonly approver: DesignApprover | 'lead';
   readonly reasons: readonly { readonly code: string; readonly text: string }[];
+  /** What of the owner's cannot be read just now. */
+  readonly unread?: string;
 }
 
 export interface DesignApprovals {
@@ -103,8 +107,10 @@ export interface DesignApprovals {
     text: (page: DesignPage) => Promise<string>,
     newDecisions: boolean,
   ): Promise<DesignJudgement>;
-  /** The topic the owner's item is raised on, the project's standing one when the task has none; `undefined`: topics are off. */
-  topicFor(task: Task, caller: BoardCaller): Promise<{ readonly topic: Task['work']['topic'] } | 'none'>;
+  /** Refuses a yes `caller` may not say. */
+  requireMaySay(task: Task, judged: DesignJudgement, caller: BoardCaller): Promise<void>;
+  /** The topic the task lies on, for the question. */
+  topicOf(task: Task): Promise<Task['work']['topic']>;
 }
 
 /** What the owner's item about one version says. Every word of it is read from THAT version. */
@@ -117,6 +123,8 @@ export interface DesignItem {
   readonly body: StoredDesign;
   /** The approved version it would take the place of. */
   readonly inForce?: number;
+  /** The last question about it was taken back for its lead's yes, and that yes does not stand: ask once more. */
+  readonly again?: true;
 }
 
 export type DesignClose = 'approved' | 'changes-asked' | 'not-now' | 'withdrawn' | 'superseded';
@@ -149,6 +157,8 @@ export interface DesignTold {
   readonly holds?: string;
   /** The task is past its spec: it did not move, and the spec is looked at again. */
   readonly later?: true;
+  /** It came after the lead's own yes: nothing moved. */
+  readonly late?: true;
   readonly requestId?: string;
   /** When the owner answered, where that is known. */
   readonly answeredAt?: string;

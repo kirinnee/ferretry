@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { findNextPlan } from '../../../app/lib/next-plan.ts';
-import {
-  isPlanCopy,
-  newerThan,
-  planAskOf,
-  planCanBeApproved,
-  type PlanShown,
-  planShown,
-} from '../../../app/lib/plan-ask.ts';
+import { isPlanCopy, newerThan, planAskOf, type PlanShown, planShown } from '../../../app/lib/plan-ask.ts';
 import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
 
 const PLAN = { kind: 'spec', task: 'F12', version: 4 } as const;
@@ -45,40 +38,33 @@ describe('which item is the yes to a plan', () => {
   });
 });
 
-describe('what stands in the tab, and whether the yes can be pressed', () => {
-  it('waits for the panel, then the very version asked about frees the yes', () => {
-    expect(planCanBeApproved(PLAN, START, true)).toBe(false);
+describe('what stands in the tab, and which newer version is known', () => {
+  it('is the Board’s view where that shows the very version asked about', () => {
     const shown = planShown(PLAN, START, seen(4));
-    expect(shown.by).toBe('panel');
-    expect(planCanBeApproved(PLAN, shown, true)).toBe(true);
+    expect([shown.by, newerThan(PLAN, shown)]).toEqual(['panel', undefined]);
   });
 
-  it('shows its own copy where the Board has another version, and never frees the yes when that one is newer', () => {
+  it('is its own copy where the Board has another version', () => {
     const newer = planShown(PLAN, START, seen(5));
     expect(newer).toEqual({ by: 'copy', newest: 5 });
     expect(newerThan(PLAN, newer)).toBe(5);
-    expect(planCanBeApproved(PLAN, newer, true)).toBe(false);
     // An older one (a board that is read late) is no reason: the copy is the text asked about.
     const older = planShown(PLAN, START, seen(3));
-    expect(older.by).toBe('copy');
-    expect(planCanBeApproved(PLAN, older, true)).toBe(true);
+    expect([older.by, newerThan(PLAN, older)]).toEqual(['copy', undefined]);
   });
 
-  it('a version that comes while it is read takes the yes away, and the text on the screen stays', () => {
+  it('a version that comes while it is read is known at once, and the text on the screen stays', () => {
     const read = planShown(PLAN, START, seen(4));
     const moved = planShown(PLAN, read, seen(4, 5));
     expect(moved.by).toBe('panel');
     expect(newerThan(PLAN, moved)).toBe(5);
-    expect(planCanBeApproved(PLAN, moved, true)).toBe(false);
     // The reader opened the newer text in that view: this item's yes is not for it.
-    expect(planCanBeApproved(PLAN, planShown(PLAN, moved, seen(5)), true)).toBe(false);
+    expect(newerThan(PLAN, planShown(PLAN, moved, seen(5)))).toBe(5);
   });
 
-  it('a Board that cannot show it leaves the copy, and without a copy there is no yes', () => {
+  it('a Board that cannot show it leaves the copy', () => {
     const copy = planShown(PLAN, START, null);
     expect(copy).toEqual({ by: 'copy' });
-    expect(planCanBeApproved(PLAN, copy, true)).toBe(true);
-    expect(planCanBeApproved(PLAN, copy, false)).toBe(false);
     expect(planShown(PLAN, { by: 'copy', newest: 5 }, null)).toEqual({ by: 'copy', newest: 5 });
   });
 });
@@ -86,24 +72,16 @@ describe('what stands in the tab, and whether the yes can be pressed', () => {
 describe('the item of a design, which holds no text of its own', () => {
   const DESIGN = { kind: 'design', task: 'F12', version: 4 } as const;
 
-  it('stays with the Board’s view when a read fails, first or later; the yes waits for the very version', () => {
+  it('stays with the Board’s view when a read fails, first or later', () => {
     expect(planShown(DESIGN, START, null)).toEqual(START);
     const read = planShown(DESIGN, START, seen(4));
-    expect(planCanBeApproved(DESIGN, read, false)).toBe(true);
-    const lost = planShown(DESIGN, read, null);
-    expect(lost.by).toBe('panel');
-    expect(planCanBeApproved(DESIGN, lost, false)).toBe(false);
-    expect(planCanBeApproved(DESIGN, planShown(DESIGN, lost, seen(4)), false)).toBe(true);
+    expect(planShown(DESIGN, read, null).by).toBe('panel');
     // What was known of a newer version is not forgotten with a read that failed.
     expect(newerThan(DESIGN, planShown(DESIGN, planShown(DESIGN, read, seen(4, 5)), null))).toBe(5);
   });
 
-  it('gives no yes for another version that stands there, older or newer', () => {
-    for (const version of [3, 5]) {
-      const other = planShown(DESIGN, START, seen(version));
-      expect(other.by).toBe('panel');
-      expect(planCanBeApproved(DESIGN, other, false)).toBe(false);
-    }
+  it('stays with it for another version too, older or newer', () => {
+    for (const version of [3, 5]) expect(planShown(DESIGN, START, seen(version)).by).toBe('panel');
     expect(newerThan(DESIGN, planShown(DESIGN, START, seen(5)))).toBe(5);
   });
 });

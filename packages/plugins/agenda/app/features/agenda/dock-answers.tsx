@@ -5,9 +5,8 @@
  * ONE ROW exactly as wide as the box, equal parts, every answer filled alike (the badge alone says which one is recommended), 44 px high,
  * a label up to two lines, else all stand under each other. One exception: a yes that cannot be taken back is drawn as a danger, its no calm.
  *
- * {@link DockAct} is the one exception to the next line: a spec or a design on the item, whose button waits until it was read here.
- * What ALLOWS something stands here only where the page holds it until its whole text was read to the end; its yes that can last has four answers, which stand two
- * and two. Never here: a yes with a word to type and anything that needs more than one press. Those stay in the item, beside the words they are about.
+ * What ALLOWS something stands here only where the page holds it while its text is not loaded; its yes that can last has four answers, which stand two
+ * and two. Never here: anything that needs more than one press. That stays in the item, beside the words it is about.
  */
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Button, useStoodStill } from '../../shell.ts';

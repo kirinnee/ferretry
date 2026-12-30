@@ -48,12 +48,12 @@ export const taskEndOf = async (board: () => BoardApi | undefined, task: string)
   const stage = view.work?.stage;
   if (stage === 'dropped' || stage === 'done' || stage === 'superseded') return stage;
   if (view.dropped !== null) return 'dropped';
-  // `fy task supersede`: a plan the OWNER approved was replaced and the one that stands has no yes yet. A plan rewritten before anybody ever
+  // `fy task supersede`: a plan the owner or its lead approved was replaced and the one that stands has no yes yet. A plan rewritten before anybody ever
   // approved it (a later version, no yes in the history) is not this case. The history is the newest events: an approval older than that
   // window is not seen, and the watch goes on (it never rests on a guess).
   const spec = view.work?.spec;
   if (spec === undefined || spec.approved !== undefined) return undefined;
-  return view.history.some(event => event.type === 'spec-approved' && event.via === 'owner') ? 'rests' : undefined;
+  return view.history.some(event => event.type === 'spec-approved' && event.via !== 'none') ? 'rests' : undefined;
 };
 
 /** Whether the topic the task is on is closed (Asks archives it; a watch that runs keeps the machine from doing so by itself). */

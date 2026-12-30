@@ -71,9 +71,7 @@ import {
   digestOf,
   HUNG_ACTS_READ,
   type HungAct,
-  nothingPressed,
   PRESS_FIRST,
-  WORDS_FIRST,
   isOwner,
   isOwnerOrLead,
   LEAD_CANNOT_CLOSE,
@@ -112,14 +110,11 @@ import {
   planHeldOpen,
   planItemOf,
   planOpenActs,
-  planRests,
   planHomeless,
   planOffersOf,
   planSpentOffers,
   planStray,
-  restHung,
   settleHung,
-  showButton,
 } from './hung/statements.ts';
 import { actsRead } from './hung/reads.ts';
 import { KeyedQueue } from './keyed-queue.ts';
@@ -393,6 +388,30 @@ export class AsksService {
     return this.#sources.get(raiser)?.wordsWith?.(raiseKey) ?? [];
   }
 
+  /** Hands an answer of the owner's to the raiser of a question that was withdrawn before it came ({@link AskSourceV2.late}). */
+  async lateAnswer(
+    caller: string,
+    ref: AskRef,
+    input: AnswerInput,
+    meta: RequestMeta,
+  ): Promise<'applied' | { readonly ask: AskRef; readonly version: number } | undefined> {
+    const by = actorOf(caller, meta.by, 'answer');
+    const row = await this.#deps.store.ask(idNumber(ref));
+    if (!isOwner(by) || row === undefined || row.state === 'open' || row.close_reason !== 'withdrawn') return undefined;
+    const taken = await this.#sources.get(row.raiser)?.late?.({
+      answerId: requestAnswerId(by, meta.requestId),
+      ask: ref,
+      by,
+      answer: input,
+      at: this.#deps.clock.now() as Instant,
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    });
+    if (taken === undefined || taken === 'applied') return taken;
+    const ask = AskIdSchema.parse(taken.ask);
+    const again = await this.#deps.store.ask(idNumber(ask));
+    return again?.state === 'open' ? { ask, version: again.version } : undefined;
+  }
+
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
   view(caller: string): AsksApiV2 {
     const api: AsksApiV2 = {
@@ -589,15 +608,12 @@ export class AsksService {
           ? // The round has this very reply already: its words went to the ferret this item has.
             { statements: [], result: { told: toldFerret(raisedOf(row), answer) ?? null } satisfies Told }
           : sayingWhom(
-              await this.#saysWhatRests(
-                row,
-                await this.#decideAnswer(by, requestId, row, answer, {
-                  ref,
-                  etag,
-                  durable: true,
-                  answerId: round.answerId,
-                }),
-              ),
+              await this.#decideAnswer(by, requestId, row, answer, {
+                ref,
+                etag,
+                durable: true,
+                answerId: round.answerId,
+              }),
             ),
     })) as Told;
   }
@@ -822,7 +838,7 @@ export class AsksService {
             const freed = (await this.#deps.store.rows<{ id: number }>(planHeldOpen(row.id))).map(each => each.id);
             if (freed.length > 0)
               return {
-                statements: [...freed.map(showButton), ...settleHung(row.id, freed, true)],
+                statements: settleHung(row.id, freed, true),
                 changes: [mark(row.id)],
               };
           }
@@ -1625,12 +1641,7 @@ export class AsksService {
     }
     if (answer.effect === 'needs-info')
       return {
-        statements: [
-          moveAsk(row.id, row.version, { waiting: 'ferret' }),
-          ...insertAct(act),
-          ...talk,
-          ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
-        ],
+        statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],
         changes: [mark(row.id)],
         outbox: this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
       };
@@ -1750,8 +1761,6 @@ export class AsksService {
         ...insertAct(act),
         ...talk,
         ...(durable ? [clearAnswering(row.id)] : []),
-        // Its ferret reads this first: what else waits on the item rests until it has.
-        ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
       ],
       changes: [mark(row.id)],
       outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel, item),
@@ -2108,32 +2117,12 @@ export class AsksService {
     );
   }
 
-  /** The ferret hears with the words that they pressed nothing, and what it has to do for the button to be back. */
-  async #saysWhatRests(row: AskDb, decision: Decision): Promise<Decision> {
-    if (row.raised_by !== 'agent' || decision.outbox === undefined || decision.outbox.length === 0) return decision;
-    const waiting = (await this.#deps.store.rows(planHeldOpen(row.id))).length;
-    if (waiting === 0) return decision;
-    return {
-      ...decision,
-      outbox: decision.outbox.map(effect => {
-        const payload = JSON.parse(effect.payload) as { readonly text: string };
-        return {
-          ...effect,
-          payload: JSON.stringify({ ...payload, text: `${payload.text}\n${nothingPressed(waiting)}` }),
-        };
-      }),
-    };
-  }
-
-  /** An act that rests takes no yes until its button is shown again, and an item is not put away with a Got it while an act waits on it. */
+  /** An item is not put away with a Got it while an act waits on it. */
   async #actsAllow(row: AskDb, answer: AnswerInput): Promise<void> {
-    if (row.kind !== 'agenda' || answer.effect === 'reject' || answer.effect === 'dismiss') return;
-    if (row.raised_by === 'agent') {
-      if (answer.effect !== 'done' || answer.text !== undefined) return;
-      if (((await this.#deps.store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0) > 0)
-        throw new AskRefusedError(PRESS_FIRST, 'acts_wait');
-    } else if ((await this.#deps.store.one(planRests(row.id))) !== undefined)
-      throw new AskRefusedError(WORDS_FIRST, 'act_rests');
+    if (row.kind !== 'agenda' || row.raised_by !== 'agent' || answer.effect !== 'done' || answer.text !== undefined)
+      return;
+    if (((await this.#deps.store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0) > 0)
+      throw new AskRefusedError(PRESS_FIRST, 'acts_wait');
   }
 
   /** The yeses that wait on an item now: read before its ferret closes it, so that it can be told which of them nobody sees afterwards ({@link onNoItem}). */
@@ -2141,7 +2130,7 @@ export class AsksService {
     const row = await this.row(ref);
     if (row === undefined || row.kind !== 'agenda') return [];
     const held = await this.#deps.store.rows<HeldDb>(planHeld(row.id, HUNG_ACTS_READ));
-    return (actsRead(held, [], false).hung ?? []).filter(act => act.state !== 'ended');
+    return (actsRead(held, []).hung ?? []).filter(act => act.state !== 'ended');
   }
 
   /** Those of them that still wait and stand on no item. */
@@ -2152,24 +2141,6 @@ export class AsksService {
       if (row?.state === 'open' && (await this.#deps.store.one(planItemOf(row.id))) === undefined) left.push(act);
     }
     return left;
-  }
-
-  /** The person asks for the button of an act that rests: it may be pressed at once, whatever its ferret still reads. */
-  async showButton(caller: string, ref: AskRef, meta: RequestMeta): Promise<void> {
-    const { requestId } = RequestMetaSchema.parse(meta);
-    const by = actorOf(caller, meta.by, 'answer');
-    await this.#act(
-      by,
-      requestId,
-      'show-button',
-      ref,
-      {},
-      {
-        via: 'agenda',
-        authorize: () => requireOwner(by, 'Showing a button'),
-        decide: row => ({ statements: [showButton(row.id)], changes: [mark(row.id)] }),
-      },
-    );
   }
 
   /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again; one an open item would have goes onto it. */
