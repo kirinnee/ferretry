@@ -22,6 +22,7 @@
 
 import {
   isCarrierOutage,
+  TERMINAL_STATUSES,
   useChatScrollSlot,
   useDaemonControls,
   useDeviceSync,
@@ -60,7 +61,7 @@ import { useLiveFerretStream } from './live-ferret-stream.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
-import { type ChatSession, TERMINAL_STATUSES, unreadChatSession } from './chat-session.ts';
+import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineLandedIds, machineShownIds } from './waiting-fold.ts';
