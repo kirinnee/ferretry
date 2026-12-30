@@ -169,7 +169,7 @@ function TidyWords({ line }: { readonly line: TidyLineView | undefined }) {
   return (
     <span className="fy-topic__muted fy-topic-closed__why" data-topic-tidy="">
       {line.byName} {line.kind === 'deleted' ? 'deleted it' : 'closed it'}
-      {line.why === undefined ? '' : `: ${line.why}`}. Undo until {until}.
+      {line.why === undefined ? '' : `: ${line.why.replace(/[.\s]+$/u, '')}`}. Undo until {until}.
     </span>
   );
 }
