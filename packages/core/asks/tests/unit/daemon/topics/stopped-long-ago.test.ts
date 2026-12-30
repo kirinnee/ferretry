@@ -133,6 +133,32 @@ describe('a lead that stopped', () => {
     expect(await stateOf(mine)).toBe('open');
   });
 
+  test('its unanswered question is not closed by a join that says both ask the same; it, a ferret above it and the owner may', async () => {
+    const left = await topicOf('zeus');
+    const noras = await topicOf('nora');
+    const mine = await itemOf('nora', noras);
+    const joinSame = async (by: string, from: AskId) =>
+      await topics.joinItems(by, mine, { from: [from], why: 'the same question', same: true });
+    const question = await itemOf('zeus', left);
+    facts.zeus = stopped(1_000);
+    const answer = await joinSame('nora', question);
+    expect(answer.joined).toEqual([]);
+    expect(JSON.stringify(answer)).toContain('is not answered yet and Name-zeus can be started again: it stays open');
+    expect(JSON.stringify(answer)).not.toContain('--same');
+    expect(await stateOf(question)).toBe('open');
+    expect((await rig.store().ask(Number(question.slice(1))))?.waiting).toBe('owner');
+    // It went along to the topic of the other, and keeps that one open now.
+    expect(await topics.closeTopic('nora', left, 'nothing stands on it')).toEqual({ closed: true });
+    expect(await refusal(topics.closeTopic('nora', noras, 'x'))).toContain('holds an open question of Name-zeus');
+    // The owner says it themselves: closed as ever.
+    expect(await joinSame('host', question)).toMatchObject({ joined: [question] });
+    // A ferret above it, for its helper.
+    facts.pip = living({ parent: 'nora' });
+    const below = await itemOf('pip', await topicOf('pip'));
+    facts.pip = stopped(1, { parent: 'nora' });
+    expect(await joinSame('nora', below)).toMatchObject({ joined: [below] });
+  });
+
   test('deleting stays for one that ended for good', async () => {
     const left = await topicOf('zeus');
     facts.zeus = stopped(1_000);
@@ -215,6 +241,38 @@ describe('an open question of a ferret that stopped, whoever leads the topic', (
     expect(await refusal(topics.closeTopic('nora', mine, 'x'))).toContain('ask Name-hera, who is above it');
     expect(await stateOf(question)).toBe('open');
   });
+});
+
+test('a question that an Undo opened again after its ferret had ended for good keeps its topic open too', async () => {
+  const left = await topicOf('zeus');
+  const [question, mine] = [await itemOf('zeus', left), await itemOf('nora', await topicOf('nora'))];
+  facts.zeus = { ended: true, project: 'garden' };
+  const same = async () =>
+    await topics.joinItems('nora', mine, { from: [question], why: 'the same question', same: true });
+  expect(await same()).toMatchObject({ joined: [question] });
+  expect(await stateOf(question)).not.toBe('open');
+  expect(await topics.unjoinItem('nora', question)).toMatchObject({ undone: true });
+  expect(await stateOf(question)).toBe('open');
+  for (const act of [topics.closeTopic, topics.deleteTopic])
+    expect(await refusal(act.call(topics, 'nora', left, 'x'))).toContain(
+      `Name-zeus, who has ended (^${question}): the owner answers it first, or join the topic into another, the question goes along: fy topic merge T${left.slice(1)} --into`,
+    );
+  expect(await stateOf(left)).toBe('open');
+  // The way out it names: the topic is joined into another, the question goes along and waits for the owner still.
+  const listed = async () =>
+    (await rig.service().find('host', { in: 'me', state: ['open'], limit: 100 })).rows.map(row => String(row.id));
+  const noras = await topicOf('nora');
+  expect(await topics.joinTopics('nora', noras, { from: [left], why: 'one garden' })).toMatchObject({
+    joined: [left],
+    open: 1,
+  });
+  expect(await listed()).toContain(question);
+  expect(await topics.unjoinTopic('nora', left)).toMatchObject({ undone: true });
+  // Joined again and the topic closed: an Undo now opens the question on a closed topic, and it waits for the owner all the same.
+  await same();
+  expect(await topics.closeTopic('nora', left, 'nothing stands on it')).toEqual({ closed: true });
+  expect(await topics.unjoinItem('nora', question)).toMatchObject({ undone: true });
+  expect(await listed()).toContain(question);
 });
 
 test('a topic that looks like one of a stopped ferret: the words say so, and never to write to it', async () => {
