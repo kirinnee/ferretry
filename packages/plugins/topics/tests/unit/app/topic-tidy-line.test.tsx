@@ -65,6 +65,12 @@ const draw = async (
   return mounted.container as HTMLElement;
 };
 
+/** Takes the drawn page away (a function, so a later draw is not read as "still null"). */
+const leave = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
+
 describe('the line on a topic a ferret tidied away', () => {
   it('a joined topic says into which one, by whom, why and until when, links to the end of the chain, and Undo takes it back', async () => {
     const { client, posts } = machine(line({ kind: 'joined', into: 'A3', why: 'the same work.' }));
@@ -108,8 +114,7 @@ describe('the line on a topic a ferret tidied away', () => {
         `Zeus ${kind === 'closed' ? 'closed' : 'deleted'} it: a wrong start. Undo until Jan 29.`,
       );
       expect([...root.querySelectorAll('button')].some(each => each.textContent === press)).toBe(true);
-      await mounted?.unmount();
-      mounted = null;
+      await leave();
     }
   });
 
@@ -137,8 +142,7 @@ describe('the line on a topic a ferret tidied away', () => {
       await interact(() => undo?.click());
       await interact(() => undefined);
       expect(root.querySelector('[role="alert"]')?.textContent).toBe(shown);
-      await mounted?.unmount();
-      mounted = null;
+      await leave();
     }
   });
 
@@ -152,10 +156,9 @@ describe('the line on a topic a ferret tidied away', () => {
     };
     await draw(client, topicRead({ state: 'open' }));
     expect(asked).toEqual([]);
-    await mounted?.unmount();
-    mounted = null;
+    await leave();
     expect((await draw(client, topicRead({ state: 'open' }))).querySelector('[data-topic-tidy-line]')).toBeNull();
-    await mounted?.unmount();
+    await leave();
     const root = await draw(client, topicRead({ state: 'archived' }));
     expect(root.querySelector('[data-topic-tidy-line]')).toBeNull();
   });
@@ -204,7 +207,7 @@ describe('the foot of Topics', () => {
       'Zeus closed it: all done. Undo until Jan 29.',
       'Zeus deleted it. Undo until Jan 29.',
     ]);
-    const presses = [...root.querySelectorAll('button')].map(each => each.textContent);
+    const presses = [...root.querySelectorAll('button:not([data-topic-row])')].map(each => each.textContent);
     expect(presses).toEqual(['Closed (4)', 'Undo', 'Undo', 'Open again', 'Bring back']);
     await interact(() => [...root.querySelectorAll('button')].find(each => each.textContent === 'Undo')?.click());
     expect(reopened).toEqual(['A1']);
