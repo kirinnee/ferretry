@@ -447,7 +447,7 @@ describe('what is told and checked about a watch that began on its own', () => {
     expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
     r.setAlive('alive');
     r.setMode('ask');
-    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(true);
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe('free');
   });
 });
 
