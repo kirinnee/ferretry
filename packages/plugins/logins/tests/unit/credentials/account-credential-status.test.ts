@@ -11,6 +11,7 @@ import type {
   StoredCredentialResolution,
 } from '../../../daemon/lib/credentials/credentials.ts';
 import {
+  ASK_AGAIN_MS,
   activeUsageReadDueAt,
   activeUsageReading,
   CODEX_LAST_REFRESH_MAX_AGE_MS,
@@ -639,6 +640,7 @@ function harness(initial: Partial<State> = {}): Harness {
     },
   };
   const reads: { fresh: boolean }[] = [];
+  let clockMoved = 0;
   // One read of the store, as the adapter reduces it: the reading's own fields as a decided shape (the
   // clock is fixed here), Codex's facts from its material, and the reading's digest.
   const facts = (resolution: StoredCredentialResolution): LocalCredentialFacts => {
@@ -667,10 +669,20 @@ function harness(initial: Partial<State> = {}): Harness {
     },
     refresh,
     heads,
-    now: () => NOW,
+    now: () => NOW + clockMoved,
     usageIntervalMs: MINUTE,
   };
-  return { ports, heads, calls, reads, set: patch => Object.assign(state, patch) };
+  return {
+    ports,
+    heads,
+    calls,
+    reads,
+    set: patch => Object.assign(state, patch),
+    /** Moves the clock on: a login asked about less than half a minute ago is not asked again (the one rule). */
+    advance: (ms: number) => {
+      clockMoved += ms;
+    },
+  };
 }
 
 const subject = (resolution: CredentialStoreResolution, id = resolution.harness === 'codex' ? 'cx' : 'work') => ({
@@ -736,6 +748,7 @@ describe('CredentialStatusService', () => {
     });
     const service = new CredentialStatusService(world.ports);
     await service.observe(subject(CLAUDE));
+    world.advance(ASK_AGAIN_MS);
     const release = Promise.withResolvers<void>();
     gate = release.promise;
     const running = service.observe(subject(CLAUDE));

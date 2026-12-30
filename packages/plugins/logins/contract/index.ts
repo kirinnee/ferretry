@@ -17,6 +17,7 @@ import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { LoginRecordStateSchema } from './record-state.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import { budgetNote, budgetRefusal } from './budget-place.ts';
@@ -159,7 +160,7 @@ export interface LoginsApi {
   renewNow(id: string, options: RenewNowOptions): Promise<RenewNowAnswer>;
   /**
    * Reads these logins' usage NOW, once, for a caller that is about to move a ferret to one of them (Warden: a ferret stands near its
-   * limit and the number of its targets is too old). The free usage read only, at most once a minute for each login, never a token
+   * limit and the number of its targets is too old). The free usage read only, at most once in half a minute for each login (whoever asks), never a token
    * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is never read by it. Never throws: a login
    * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
    */
@@ -320,7 +321,7 @@ export const LoginsBudget = defineHook('logins.budget', {
 export interface LoginQuotas {
   /** The last reading of one login, or `undefined` when nobody has watched it yet. A cache read: never asks a provider. */
   peek(loginId: string): ProviderQuotaReading | undefined;
-  /** Reads the quotas that are due (at most once a minute each); resolves when they have been read. */
+  /** Reads the quotas that are due (at most once in half a minute each); resolves when they have been read. */
   watch(): Promise<void>;
 }
 
@@ -416,6 +417,23 @@ export const LOGINS_QUOTA_HISTORY = defineState({
     narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
   },
   schema: QuotaHistoryStateSchema,
+});
+
+/**
+ * The last free read of each login Ferretry holds (`state/logins/record.json`): its two windows, when it was read and by what.
+ * Written by Logins alone and read by Logins alone. Ids, percentages and instants only. A file that cannot be read reads as
+ * "never read" and the next read replaces it, so the plugin is never taken down for it.
+ */
+export const LOGINS_RECORD = defineState({
+  name: 'record',
+  path: 'record.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower:
+      'a damaged record reads as never read, so the numbers start again from the next read; the next write replaces it',
+  },
+  schema: LoginRecordStateSchema,
 });
 
 /**
