@@ -142,8 +142,8 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   enabled: true,
   when: ['rate_limited', 'login_ended'],
   targets: [],
-  forceStopBackground: false,
-  waitMinutes: 10,
+  forceStopBackground: true,
+  waitMinutes: 5,
   maxMovesPerHour: 1,
   minHeadroomPercent: 20,
   nearLimitPercent: 95,
@@ -313,25 +313,9 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
  * Reads the file as written, so a default never triggers it.
  */
 export function wardenNotes(written: unknown): readonly string[] {
-  const moving = (
-    written as
-      | { autoMove?: { when?: unknown; waitMinutes?: unknown; forceStopBackground?: unknown } }
-      | null
-      | undefined
-  )?.autoMove;
+  const moving = (written as { autoMove?: { when?: unknown } } | null | undefined)?.autoMove;
   const when = moving?.when;
-  // ONE warning per file: the sentences below share it. `waitMinutes` is in effect (a move the Warden makes by itself waits that long for
-  // the jobs to end); `forceStopBackground` stops nothing (the wiring's `stopsJobs` is false), so the Warden never stops a ferret's background
-  // jobs and does not move the ferret while they are still running after the wait.
-  const jobKeys = [
-    ...(moving?.forceStopBackground === true ? ['stopping background jobs (autoMove.forceStopBackground)'] : []),
-  ];
   const parts = [
-    ...(jobKeys.length === 0
-      ? []
-      : [
-          `Not in effect yet: ${jobKeys.join('; ')}. This version does not use it; a later update may, with the value that stands here. The Warden waits autoMove.waitMinutes for a ferret’s background jobs to end by itself, but does not stop them, and does not move a ferret while background jobs that block the move are still running after the wait.`,
-        ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [
           `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
@@ -494,7 +478,7 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
   const after = now.autoMove;
   return [
     ...(!(movesOn(was) && before.forceStopBackground) && movesOn(now) && after.forceStopBackground
-      ? ["The Warden may stop a ferret's background jobs to move it (not built yet)"]
+      ? ["The Warden may stop a ferret's background jobs to move it"]
       : []),
     // A trigger nothing acts on yet widens nothing: a file that still names it is never held for the owner.
     ...after.when

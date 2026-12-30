@@ -578,9 +578,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       should(w.ferrets.moves).have.length(1);
     });
 
-    it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
-      // A forced stop of the agent's jobs is not built (it needs a verified-identity signal adapter): the setting stays,
-      // and the Warden holds exactly as when stopping is not allowed.
+    it('should stop no job for a move the owner approved, also with force-stop on: the Yes waits', async () => {
       const w = worldWithJobs(true);
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
@@ -590,7 +588,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       should(refusal).be.undefined();
       should(status.actions.some(action => action.detail.includes('pid 4242 (bun)'))).be.true();
       should(w.ferrets.moves).eql([]);
-      should('stopBackgroundJobs' in w.ferrets).be.false();
+      should(await w.ferrets.backgroundJobs(ferretId('f1'))).eql([JOB]);
     });
 
     it("should reach the move's own gate when the job read is rejected: its decision (here: go) controls the result", async () => {

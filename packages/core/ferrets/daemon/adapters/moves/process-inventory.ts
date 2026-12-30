@@ -236,6 +236,7 @@ export class KernelProcessProbe implements ProcessProbePort {
           0,
           Math.floor(clock.nowSeconds - clock.bootSeconds - startTicks / CLOCK_TICKS_PER_SECOND),
         ),
+        start: String(startTicks),
         argv: argv === '' ? `[${comm}]` : argv,
         // The exact words, so a multi-line tool command is judged line by line rather than by its first (see ProcRow).
         ...(command === '' ? {} : { command }),
@@ -400,7 +401,12 @@ export class PaneProcessInventory implements ProcessInventoryPort {
         configuredServers,
       });
       // Only what provenance left unexplained: the harness and its own helpers are never servers to keep.
-      const jobs = identifyAgentJobs(rows, panePid, recognised);
+      const calls = new Set<number>();
+      for (const pid of unexplainedChildren(rows, panePid, recognised)) {
+        const path = await this.probe.stdoutPath?.(pid);
+        if (path !== undefined && claudeTaskId(path) !== undefined) calls.add(pid);
+      }
+      const jobs = identifyAgentJobs(rows, panePid, recognised, calls);
       // The keeper's registry proves which processes are attachments; a keeper that cannot answer proves none, so nothing
       // is ever wrongly called kept and the classifier decides alone, as it always did.
       const kept =
