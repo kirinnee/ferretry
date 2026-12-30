@@ -3,7 +3,14 @@ import { SIGN_IN_SAVED_HERE } from '@ferretry/core-vault/contract';
 import { holdSentence } from '../../../daemon/holds/index.ts';
 import should from 'should';
 import { DRIVE_WORDS } from '../../../daemon/tools/sign-in-drive.ts';
-import { FRESH_NO_STEP, OFFER_WORDS, SignInDoors, TabActs, WHOLE_WORDS } from '../../../daemon/tools/sign-in-doors.ts';
+import {
+  FRESH_NO_STEP,
+  FRESH_UNREAD,
+  OFFER_WORDS,
+  SignInDoors,
+  TabActs,
+  WHOLE_WORDS,
+} from '../../../daemon/tools/sign-in-doors.ts';
 import { actsSince, FakeRun, FakeTab, snapshot, StepClock } from '../../support/sign-in-run.ts';
 
 /**
@@ -300,6 +307,17 @@ describe('door 2: sign_in with no saved account', () => {
     const w = world({ pages: [snapshot('home')] });
     const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
     should(answer).eql({ status: 'stopped', why: FRESH_NO_STEP, noStep: true });
+    should(w.log.closed).eql(['win']);
+    should(w.log.opened).eql([]);
+  });
+
+  it('should not say "no step" of a page that could never be read', async () => {
+    const w = world();
+    w.tab.beforeRead = () => {
+      throw new Error('the page did not load');
+    };
+    const answer = await w.doors.fresh({ ferret: 'f1', profile: 'agent', url });
+    should(answer).eql({ status: 'stopped', why: FRESH_UNREAD });
     should(w.log.closed).eql(['win']);
     should(w.log.opened).eql([]);
   });

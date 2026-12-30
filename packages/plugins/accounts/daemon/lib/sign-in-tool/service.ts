@@ -231,6 +231,29 @@ export class SignInTool {
   }
 
   /**
+   * Whether a site the graph holds as signed in still is: the machine's own window at the ferret's address, asked with NO account, so
+   * the Vault types nothing and only says whose login page it is. `no-step`: the page was read and shows no sign-in step, and the answer
+   * says just that. `undefined`: the address cannot be looked at (not https, no such window in this build), so the graph's word stands.
+   * A login page of a saved account goes on as a sign-in that must run; any other end is told in its own words, never as "signed in".
+   */
+  async #look(
+    ferret: string,
+    call: Call,
+    host: string,
+    profile: string,
+  ): Promise<SignInResult | 'no-step' | undefined> {
+    const url = freshSignInUrl(call.site as string, host);
+    if (this.deps.fresh === undefined || url === undefined) return undefined;
+    const ran = await this.deps
+      .fresh({ ferret, profile, url })
+      .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
+    if (ran.status === 'signed-in') return undefined;
+    if (ran.status === 'waiting') return { status: 'waiting', request: ran.request, window: 'machine' };
+    if (ran.noStep === true) return 'no-step';
+    return await this.#goOn(ferret, call, host, ran, undefined);
+  }
+
+  /**
    * The address led to a page where a saved account signs in (`savedAt`): everything that holds for that host holds here (the pick with
    * the ferret's words, the switch, the rival, the chain, the route check), so the call runs again as if the ferret had named it, with
    * the ferret's OWN address kept for the one request. A second lead in the same call is a stop, never a circle.
@@ -331,6 +354,13 @@ export class SignInTool {
     );
     if (!drawn.ok) return stopped(host, 'chain', drawn.refusal.message);
     const { chain } = drawn;
+    // THE GRAPH SAYS SIGNED IN, BUT A SITE SIGNS OUT WITHOUT TELLING ANYBODY: the page is looked at before the ferret is told so.
+    let noStep = false;
+    if (own === undefined && chain.needs.length === 0) {
+      const looked = await this.#look(ferret, call, host, profile);
+      if (looked !== undefined && looked !== 'no-step') return looked;
+      noStep = looked === 'no-step';
+    }
     const routeCleared = chain.needs.length === 0 || routeIsCleared(links, list, host, chain);
     // ONE REQUEST FOR A SAVED ACCOUNT: the page is read first; when it is a password sign-in, the machine opens the one request that offers
     // this account, and the owner's one press answers it. A page with no sign-in step, or no window, goes on with today's road below.
@@ -373,7 +403,7 @@ export class SignInTool {
         }
         const node = chain.nodes.find(each => each.signIn === chain.target) ?? chain.nodes[chain.nodes.length - 1];
         const account = node?.account ?? { id: chosen.account, label: chosen.account };
-        return { status: 'signed-in', account, profile: chain.profile };
+        return { status: 'signed-in', account, profile: chain.profile, ...(noStep ? { noStep: true } : {}) };
       }
     }
   }

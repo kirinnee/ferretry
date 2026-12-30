@@ -262,6 +262,8 @@ export function SignInCard({
   // so it is read at the question, never once when the card opens.
   const [typedName, setTypedName] = useState<string | undefined>(undefined);
   const name = typedName ?? card?.save?.name ?? '';
+  // The answer to the Save question, once the machine took it: the question and both buttons are gone at that moment, only these words stay.
+  const [savedWords, setSavedWords] = useState<string | null>(null);
   const [codeFrom, setCodeFrom] = useState<CodeSource | undefined>(undefined);
   /** "Save for next time, if the sign-in works": off until the owner ticks it, for this sign-in alone. */
   const [keep, setKeep] = useState(false);
@@ -304,6 +306,7 @@ export function SignInCard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the request is another one
   useEffect(() => {
     setTypedName(undefined);
+    setSavedWords(null);
     setCodeFrom(undefined);
     setKeep(false);
     setTypeInstead(false);
@@ -481,6 +484,7 @@ export function SignInCard({
         ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
       onHold?.(false, result.sentence);
+      setSavedWords(result.sentence);
       onDone();
     } catch (cause) {
       setFailure(inputFailure(cause, 'sign-in').text);
@@ -709,7 +713,11 @@ export function SignInCard({
       ) : null}
       {failure === null || !(over || (save === undefined && card.phase === 'save')) ? null : refused}
 
-      {save?.failed === true ? (
+      {savedWords !== null ? (
+        <p className="m-0 text-ui text-fg" data-sign-in-save-answered="" role="status">
+          {savedWords}
+        </p>
+      ) : save?.failed === true ? (
         <div className="flex min-w-0 flex-col gap-3" data-sign-in-save-failed="">
           <p className="m-0 text-ui text-fg" role="alert">
             {SAVE_FAILED_WORDS}
@@ -739,6 +747,8 @@ export function SignInCard({
             <input
               className="min-h-[48px] w-full min-w-0 rounded-panel border border-border-strong bg-surface px-2 text-ui text-fg"
               data-sign-in-save-name=""
+              // Untouched, it is the card's own words and not the owner's: the window may give way to an answer given elsewhere.
+              data-request-prefilled={typedName === undefined ? '' : undefined}
               disabled={sending || over}
               maxLength={120}
               onChange={event => setTypedName(event.currentTarget.value)}

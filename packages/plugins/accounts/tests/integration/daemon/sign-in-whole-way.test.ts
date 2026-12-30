@@ -1,10 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { AccountSummarySchema, SignInSummarySchema } from '../../../contract/routes/index.ts';
 import {
   ACCOUNT,
   FERRET,
   NAME,
   PROFILE,
+  readByTheVault,
   SECOND,
   SITE,
   type Stop,
@@ -200,5 +202,58 @@ describe('one press on a saved account, the whole way', () => {
     should(next.signIn?.saved).equal(undefined);
     await w.stop();
     should(page.typed).eql([]);
+  });
+});
+
+describe('the saved accounts the Vault is told of', () => {
+  const AT = '2026-12-29T09:00:00.000Z';
+  const steps = [
+    { kind: 'username', origin: SITE },
+    { kind: 'password', origin: SITE },
+  ];
+  const proposal = {
+    id: 'rp_0123456789abcdef',
+    recipe: 'Signs in step by step: username, password.',
+    hosts: [SITE],
+    steps,
+    why: 'The machine read these steps.',
+    sessionId: 's1',
+    agendaItemId: 'A7',
+    agendaSession: 's2',
+    proposedAt: AT,
+    pin: 'a'.repeat(64),
+  };
+  const account = AccountSummarySchema.parse({
+    id: ACCOUNT,
+    label: 'Garden club',
+    username: NAME,
+    kind: 'login',
+    fields: { password: true },
+    factors: [],
+    signIns: ['si_0000000000000001'],
+    createdAt: AT,
+    updatedAt: AT,
+  });
+  const signIn = (extra: object) =>
+    SignInSummarySchema.parse({
+      id: 'si_0000000000000001',
+      account: ACCOUNT,
+      place: { kind: 'site', domains: [new URL(SITE).host], match: [new URL(SITE).host] },
+      method: { kind: 'password' },
+      createdAt: AT,
+      updatedAt: AT,
+      ...extra,
+    });
+
+  it('should still be read whole while a suggestion with steps waits, and after the owner approved one', async () => {
+    for (const extra of [
+      {},
+      { proposals: [proposal] },
+      { recipe: proposal.recipe, recipeVersion: 1, recipeHosts: [SITE], recipeSteps: steps },
+    ]) {
+      const read = await readByTheVault({ accounts: [account], signIns: [signIn(extra)] });
+      should(read.signIns.map(each => each.id as string)).eql(['si_0000000000000001']);
+      should(read.accounts.map(each => each.id as string)).eql([ACCOUNT]);
+    }
   });
 });

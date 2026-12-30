@@ -200,6 +200,8 @@ export const WHOLE_WORDS =
 /** What a sign-in with no saved account says when the page it opened shows no sign-in step. */
 export const FRESH_NO_STEP =
   "No sign-in step was showing at that address. Call sign_in again with the address of the site's login page itself, or ask the owner.";
+export const FRESH_UNREAD =
+  'The page at that address could not be read, so nothing is known about its sign-in. Open it with browser_open and look.';
 const FRESH_OFF = 'The machine could not open a window to sign in. Open the site with browser_open or ask the owner.';
 const FRESH_BUSY = 'A sign-in is already under way on this browser profile. Wait for it, then call sign_in again.';
 
@@ -413,8 +415,10 @@ export class SignInDoors {
     try {
       const steady = await this.steady(ferret, pageId, profile);
       if (steady === undefined) {
+        // "No step" is said of a page that was READ. One that never loaded, or cannot be read, says nothing about the sign-in.
+        const read = (await this.look(ferret, pageId, profile)) !== undefined;
         await close();
-        return { status: 'stopped', why: FRESH_NO_STEP, noStep: true };
+        return read ? { status: 'stopped', why: FRESH_NO_STEP, noStep: true } : stopped(FRESH_UNREAD);
       }
       const { first, read } = steady;
       const lease = await guide.beginSignIn({ ferret, page: pageId }).catch(() => undefined);
