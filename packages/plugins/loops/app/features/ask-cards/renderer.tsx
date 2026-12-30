@@ -7,7 +7,6 @@ import type { PluginClient, RendererProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { loopsAskCardOf } from '../../../contract/ask-keys.ts';
 import { watchNameOf } from '../../lib/ask-words.ts';
-import { AloneCard } from './alone-card.tsx';
 import { WatchCard } from './watch-card.tsx';
 
 /** One text out of what the Agenda handed over (`RendererValue`), or `undefined` for anything else. */
@@ -19,17 +18,8 @@ const textOf = (value: unknown, name: 'raiseKey' | 'subject'): string | undefine
 export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
   return function LoopsAsk({ value }: RendererProps): ReactNode {
     const card = loopsAskCardOf(textOf(value, 'raiseKey'));
-    if (card === undefined || card.kind === 'held') return null;
+    if (card?.kind !== 'watch') return null;
     // Keyed by the whole card so a different watch is a fresh card.
-    if (card.kind === 'alone')
-      return (
-        <AloneCard
-          card={card}
-          client={client}
-          key={`${card.task}:g${String(card.generation)}`}
-          name={watchNameOf(textOf(value, 'subject'))}
-        />
-      );
     return (
       <WatchCard
         card={card}

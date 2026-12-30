@@ -140,6 +140,7 @@ import { builtFirstWiring } from './built-first-wiring.ts';
 import { type BoardAsks, boardDoor } from './board-door.ts';
 import { OldItems } from './adapters/old-items.ts';
 import { roadWiring } from './one-road-wiring.ts';
+import { othersWords } from './others-words.ts';
 import { unreadWiring } from './unread-wiring.ts';
 import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
@@ -233,6 +234,8 @@ export interface BoardWorld {
   readonly leadNews: LeadNewsWiring;
   readonly pulls: PullsWiring;
   readonly notices: Notices;
+  /** What Loops has to say about a ferret's work. */
+  readonly othersWords: ReturnType<typeof othersWords>;
   readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
@@ -778,6 +781,24 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
   stackKeeper = stack;
+  const waitsForYes: Parameters<typeof startWiring>[0]['waitsForYes'] = async id => {
+    const owner = { kind: 'owner' } as const;
+    // With nobody as its lead the yes starts a new ferret, and a stopped lead is started again. A task that waits on another one starts nobody
+    // yet; only the lead that is there goes on from a design, for the spec it writes next waits for nothing.
+    const starts = async (plan: 'spec' | 'design') => {
+      const task = await store.get(id);
+      if (task === undefined) return 'waits';
+      const free = (await waitingOn(task, workPorts)).length === 0;
+      if (await nobodyLeads(leadNow, task)) return free ? 'starts' : 'waits';
+      if (!free && plan === 'spec') return 'waits';
+      return yesWakes(await leadNow(task.owner).catch(() => 'unread' as const)) ? { wakes: task.owner } : 'waits';
+    };
+    if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner')
+      return boardStarts() ? 'waits' : await starts('spec');
+    const design = await designs.service.view(id, owner);
+    if (design?.state !== 'waits' || !design.canApprove) return 'no';
+    return (await store.get(id))?.work.kind === 'find-out' ? 'waits' : await starts('design');
+  };
   const { start, startState, takenBefore, holder } = startWiring({
     service,
     stack,
@@ -788,24 +809,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     projects: needs.projects,
     ...{ names, tell: tellFerret },
     runtimes: needs.runtimes ?? (() => undefined),
-    waitsForYes: async id => {
-      const owner = { kind: 'owner' } as const;
-      // With nobody as its lead the yes starts a new ferret, and a stopped lead is started again. A task that waits on another one starts nobody
-      // yet; only the lead that is there goes on from a design, for the spec it writes next waits for nothing.
-      const starts = async (plan: 'spec' | 'design') => {
-        const task = await store.get(id);
-        if (task === undefined) return 'waits';
-        const free = (await waitingOn(task, workPorts)).length === 0;
-        if (await nobodyLeads(leadNow, task)) return free ? 'starts' : 'waits';
-        if (!free && plan === 'spec') return 'waits';
-        return yesWakes(await leadNow(task.owner).catch(() => 'unread' as const)) ? { wakes: task.owner } : 'waits';
-      };
-      if ((await specs.service.approvalState(id, owner)).state === 'waiting-owner')
-        return boardStarts() ? 'waits' : await starts('spec');
-      const design = await designs.service.view(id, owner);
-      if (design?.state !== 'waits' || !design.canApprove) return 'no';
-      return (await store.get(id))?.work.kind === 'find-out' ? 'waits' : await starts('design');
-    },
+    waitsForYes,
     log: kernel.log,
   });
 
@@ -1140,6 +1144,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     leadNews,
     pulls,
     notices,
+    othersWords: othersWords({ door, unread }),
     loopNow,
     relane,
     topics: assembleTopics({
@@ -1237,7 +1242,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     heldBy,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
-      return { cards: views };
+      // A plan that waits for a yes waits for nobody to work on it. One that cannot be read stays named, and hides no other.
+      const waits = await Promise.all(views.map(async ({ id }) => (await waitsForYes(id).catch(() => 'no')) !== 'no'));
+      return { cards: views.filter((_, at) => waits[at] !== true) };
     },
     focusCard: async ferret => {
       const ref = await focus.focusOf(ferret);

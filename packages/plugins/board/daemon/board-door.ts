@@ -30,6 +30,9 @@ export const BOARD_KINDS = {
   'lead-line': 'road',
   /** Pull requests that wait for a merge, or that no ferret took. */
   'pull-notices': 'road',
+  /** What Loops has to say (`others-words.ts`). */
+  'loop-result': 'road',
+  'loop-stuck': 'road',
 } as const satisfies Record<string, 'money' | 'yes' | 'road'>;
 
 type Kinds = typeof BOARD_KINDS;

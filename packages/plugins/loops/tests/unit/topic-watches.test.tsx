@@ -264,10 +264,11 @@ describe('the Watches panel', () => {
 });
 
 describe('the half', () => {
-  it('builds the two panels over the machine’s client', () => {
+  it('builds the panels over the machine’s client', () => {
     expect(Object.keys(createSurfaces({ call: async () => ({}) } as never).panels)).toEqual([
       'topic-watches',
       'topic-checks',
+      'task-watch',
     ]);
   });
 });

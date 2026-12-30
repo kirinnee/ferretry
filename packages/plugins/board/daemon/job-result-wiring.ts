@@ -74,7 +74,11 @@ export interface UnreadMarks {
   readonly put: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
   readonly end: (task: TaskId, why: string) => Promise<void>;
   /** Ends each that says one of these lines and nothing else, and whose task is no longer among those it is true of. */
-  readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  readonly over: (
+    mine: (line: string) => boolean,
+    still: Pick<ReadonlySet<string>, 'has'>,
+    why: string,
+  ) => Promise<void>;
 }
 
 /** The newest items a ferret raised itself, open or not. One that is asked with another ferret's open one is open here: the owner is asked it there. */
