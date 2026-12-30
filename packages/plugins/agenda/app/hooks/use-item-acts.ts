@@ -1,11 +1,12 @@
 /**
  * THE PRESS OF AN ACT ON AN ITEM. It goes to the question itself, by the route every answer goes, and WAITS for the machine: it is never kept in the outbox and
- * never sent later by itself, for it gives a right. It names the version that was read, so a question that changed meanwhile refuses it.
+ * never sent later by itself, for it gives a right. It names the version that was read, so a question that changed meanwhile refuses it. What stands in the
+ * message box goes with it (`ActAlong`), as with every other answer.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SpecSeen } from '../../contract/slots.ts';
 import { agendaCall, DaemonResponseError, requestIdHeaders } from '../lib/agenda-call.ts';
-import type { AgendaRound } from '../lib/agenda-round.ts';
+import { type AgendaRound, goesWithWords, readAgendaRound } from '../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AGENDA_ANSWER } from '../lib/agenda-wire.ts';
 import { actStands, type ItemAct, type ItemActs, itemActsOf } from '../lib/item-acts.ts';
@@ -15,6 +16,16 @@ import { useMayAnswer } from './use-may-answer.ts';
 const STILL_MS = 500;
 
 type ActPress = 'approve' | 'not-now';
+
+/** What stands in the message box of the page, for the press of an act. */
+export interface ActAlong {
+  /** Why it cannot go now, in one sentence. */
+  readonly holds: () => string | undefined;
+  /** `inAnswer`: the question takes words with this very answer. `said` goes in it; `counted` sends the rest as a message once the answer was taken. */
+  readonly take: (inAnswer: boolean) => { readonly said: string; readonly counted?: (() => void) | undefined };
+  /** These words went in the answer: they leave the box. */
+  readonly went: (said: string) => void;
+}
 
 /** What the page knows of one act beside what the machine says. */
 export interface ActState {
@@ -54,6 +65,7 @@ export function useItemActs(
   item: AgendaRound | undefined,
   /** Reads the item again. */
   again: () => void,
+  along: ActAlong,
   still: number = STILL_MS,
 ): ActsOnPage {
   const acts = useMemo(() => itemActsOf(item), [item]);
@@ -100,20 +112,55 @@ export function useItemActs(
   }, []);
 
   const { client } = runtime;
+  const box = useRef(along);
+  box.current = along;
+  /**
+   * The questions of the acts, by version. Only a question knows which of its answers take words, and it is read before the press: what stands in the box is taken
+   * at the press itself, for a page that is left a moment later has no box any more.
+   */
+  const questions = useRef(new Map<string, AgendaRound>());
+  const asking = acts.each
+    .filter(act => act.state !== 'ended')
+    .map(act => `${act.id} ${keyOf(act)}`)
+    .join('\n');
+  useEffect(() => {
+    if (asking === '') return;
+    for (const each of asking.split('\n')) {
+      const [id = '', key = ''] = each.split(' ');
+      if (questions.current.has(key)) continue;
+      readAgendaRound(client, id).then(
+        question => question !== undefined && questions.current.set(key, question),
+        // Not known: the words follow as a message.
+        () => undefined,
+      );
+    }
+  }, [client, asking]);
   const press = useCallback(
     (act: ItemAct, what: ActPress): void => {
       if (giving.current) return;
-      giving.current = true;
       const key = keyOf(act);
+      const held = box.current.holds();
+      if (held !== undefined) {
+        setRefused(before => ({ ...before, [key]: held }));
+        return;
+      }
+      giving.current = true;
       setPressing({ key, what });
       setRefused(({ [key]: _gone, ...others }) => others);
       const headers = requestIdHeaders();
+      const choice = { type: 'choice', choice: what } as const;
+      const question = questions.current.get(key);
+      const { said, counted } = box.current.take(question !== undefined && goesWithWords(question, choice));
       const sent = agendaCall(client, AGENDA_ANSWER, {
         params: { id: act.id },
-        body: { etag: key, reply: { type: 'choice', choice: what } },
+        body: { etag: key, reply: said === '' ? choice : { ...choice, text: said } },
         headers,
       });
       void sent
+        .then(() => {
+          if (said !== '') box.current.went(said);
+          counted?.();
+        })
         .catch((failure: unknown) => {
           if (live.current) setRefused(held => ({ ...held, [key]: actRefusal(failure) }));
         })
