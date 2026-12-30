@@ -500,6 +500,18 @@ describe('the door of a ferret’s agenda: the close alone', () => {
     expect(await row(about)).not.toMatchObject({ state: 'archived' });
   });
 
+  test('the plain command on its own board: a ferret beside reads that nothing is there; a lead above reads the sentence of the owner’s words', async () => {
+    const mine = await item(await topic());
+    const beside = await act(agentIn('ferret-b'), { action: 'dismiss', id: mine, note: 'x' }, 'ferret-b');
+    expect(beside.status).toBe(404);
+    expect(await stateOf(mine)).toBe('open');
+    await answer(mine);
+    const held = await act(agentIn('lead-up'), { action: 'dismiss', id: mine, note: 'x' }, 'lead-up');
+    expect(held.status).toBe(403);
+    expect(String(held.body)).toContain('holds words of the owner');
+    expect(await stateOf(mine)).toBe('answered');
+  });
+
   test('a ferret of another board, a helper and a wrong board learn nothing; the owner’s press is as it always was', async () => {
     const mine = await item(await topic());
     const stranger = await act(agentIn('ferret-c'), { action: 'dismiss', id: mine, note: 'x' });
