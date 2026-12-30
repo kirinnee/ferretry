@@ -298,6 +298,23 @@ describe('what stays', () => {
     for (const id of [holds, request, plan]) expect(await stateOf(id)).toBe('open');
   });
 
+  test('what the owner asked back stays until its ferret has answered; a gone ferret does not hold it', async () => {
+    const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
+    for (const id of [near, far1]) {
+      await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(id));
+      await write(
+        "INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, by, effect, answer_json, at) VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM ask_acts), ?, 'asks', 'host', 'needs-info', '{}', '2026-12-27T10:00:00.000Z')",
+        crypto.randomUUID(),
+        num(id),
+      );
+    }
+    const before = await row(near);
+    expect(await refusal(close('lead-up', near))).toContain('asked something back');
+    expect(await row(near)).toEqual(before);
+    gone('ferret-b');
+    expect(await close('lead-up', far1)).toMatchObject({ closed: true });
+  });
+
   test('a helper, a living lead beside, and a lead of another project learn nothing and close nothing', async () => {
     const mine = await item(await topic());
     expect(await refusal(close('helper-1', mine))).toContain('helper');
@@ -389,6 +406,19 @@ describe('the Undo', () => {
     const again = await item(await topic());
     await write("UPDATE asks SET raise_key = 'same-key' WHERE id = ?", num(again));
     expect(await refusal(undo('lead-up', same))).toContain('asked the same again');
+  });
+
+  test('the ferret does not take its lead’s close back by itself, and a closed topic holds the Undo', async () => {
+    const [on, other] = [await topic(), await item(await topic())];
+    const mine = await item(on);
+    await close('lead-up', mine);
+    await close('lead-up', other);
+    expect(await refusal(undo('ferret-a', other))).toContain('only Name-lead-up, a lead above or the owner');
+    tick += 1;
+    await topics.closeTopic('ferret-a', on, 'all done');
+    expect(await refusal(undo('lead-up', mine))).toContain('is closed: open it again first');
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await undo('lead-up', other)).toMatchObject({ undone: true });
   });
 
   test('day 29 still works, day 31 not; the owner’s own close is no Undo of a lead, and a helper cannot', async () => {

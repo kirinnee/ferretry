@@ -11,7 +11,13 @@
  *  - THE LINE: the lead's name and why stand on the item as the line the owner's page shows beside "withdrawn"; the ferret is told once, quietly.
  *  - UNDO: the same address as the join's. It opens the item as it was, unless something was written on it since.
  */
-import { AskForbiddenError, AskRefusedError, type AskRef, type ItemUnjoinResult } from '../../../contract/v2/index.ts';
+import {
+  AskForbiddenError,
+  AskRefusedError,
+  type AskRef,
+  type ItemUnjoinResult,
+  topicReference,
+} from '../../../contract/v2/index.ts';
 import { planOpenActs } from '../hung/statements.ts';
 import { idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
@@ -53,6 +59,17 @@ type Kept = Moved & { readonly lines: number; readonly stood?: readonly number[]
 
 const refused = (text: string): AskRefusedError => new AskRefusedError(text, 'invalid');
 
+/** Whether the owner said something back (a question, a line) after the last real answer, and its ferret has not answered since. */
+async function askedBack(ctx: TopicsContext, id: number): Promise<boolean> {
+  const found = await ctx.deps.store.one<{ n: number }>({
+    sql: `SELECT count(*) AS n FROM ask_acts
+           WHERE ask_id = ?1 AND effect IN ('needs-info', 'clarify') AND (by = 'host' OR by LIKE 'device:%')
+             AND seq > coalesce((SELECT max(seq) FROM ask_acts WHERE ask_id = ?1 AND effect NOT IN ('needs-info', 'clarify')), 0)`,
+    params: [id],
+  });
+  return (found?.n ?? 0) > 0;
+}
+
 /** Closes the item `ref` for `by`; a ferret says why. Nothing is changed when it is closed already (by the owner too): that is no error. */
 export async function closeItem(
   ctx: TopicsContext,
@@ -85,12 +102,13 @@ export async function closeItem(
     const lead = leadOf(row);
     const above = ferret !== undefined && lead !== undefined && (await ctx.deps.isLeadOf?.(ferret, lead)) === true;
     const stranger = ferret !== undefined && lead !== ferret && !above;
-    if (
-      row.state === 'answered' &&
-      lead !== undefined &&
-      ['living', 'stopped'].includes((await standing(ctx, lead)).state)
-    )
+    // What its ferret can still act on stays: an answer it has not finished, and what the owner asked back (it is the ferret's turn, and the owner's
+    // words are on no list of theirs once the item is closed).
+    const canAct = lead !== undefined && ['living', 'stopped'].includes((await standing(ctx, lead)).state);
+    if (row.state === 'answered' && canAct)
       throw refused(`${item} is answered and its ferret still has to act on it: it stays until the ferret is done`);
+    if (row.state === 'open' && row.waiting === 'ferret' && canAct && (await askedBack(ctx, id)))
+      throw refused(`the owner asked something back on ${item}: it stays until its ferret has answered`);
     const asking =
       row.state === 'open' &&
       (await ctx.deps.store.one({
@@ -185,6 +203,17 @@ export async function takeBack(ctx: TopicsContext, by: string, ref: AskRef): Pro
       throw refused(`there is no close of ${item} to take back: it was not closed so, or the 30 days have passed`);
     if (ferret !== undefined && closed.by === 'owner')
       throw new AskForbiddenError(`the close of ${item} was made by the owner: only the owner takes it back`);
+    // The ferret whose item it is does not take its lead's close back by itself: the two would go to and fro.
+    if (ferret !== undefined && ferret === row.from_ferret && closed.by !== ferret)
+      throw new AskForbiddenError(
+        `${item} was closed by ${closed.byName}: only ${closed.byName}, a lead above or the owner takes it back`,
+      );
+    // An open item on a closed topic is seen by nobody.
+    const topic = side.object.topic_id === null ? undefined : await ctx.deps.store.ask(side.object.topic_id);
+    if (topic !== undefined && topic.kind === 'topic' && topic.state !== 'open')
+      throw refused(
+        `the topic ${topicReference(idText(topic.id))} of ${item} is closed: open it again first, then take the close back`,
+      );
     const kept = closed.moved as Kept;
     if (side.lines !== kept.lines)
       throw refused(`something was written on ${item} after it was closed: read it again, it stays closed`);
