@@ -234,7 +234,7 @@ describe('the spec tab', () => {
   });
 
   it('a text that was only opened is not called read; one that was read to its end is, and says so at the next opening', async () => {
-    const { end, restore } = withSight();
+    const { end, pass, restore } = withSight();
     try {
       const open = async (markdown = V2, daemon?: string) => {
         await view?.unmount();
@@ -243,6 +243,8 @@ describe('the spec tab', () => {
       };
       expect(await open()).toBeUndefined();
       expect(await open()).toBeUndefined();
+      // The text stands whole only after its half second; then its end is looked at.
+      await pass(APPROVE_SETTLE_MS);
       await end(true);
       expect(await open()).toBe('You read this version here before.');
       // Another text under the same number, and the same task on another machine: nobody read those.
