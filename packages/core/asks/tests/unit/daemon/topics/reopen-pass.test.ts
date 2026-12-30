@@ -707,6 +707,56 @@ describe('what cannot be read is waited for also by items only tied', () => {
   });
 });
 
+describe('where the opened question stands', () => {
+  test('an item on no topic (stored as its own number) opens where it is', async () => {
+    const { mine } = await pair();
+    await write('UPDATE ask_objects SET topic_id = ? WHERE ask_id = ?', num(mine), num(mine));
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await topicOfItem(mine)).toBe(num(mine));
+  });
+
+  test('a topic its own ferret closed wakes with the question; one the owner closed stays shut', async () => {
+    const topic = await freshTopic('mara');
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    await join('mara', mine, theirs);
+    await putOn(mine, topic);
+    tick += 1;
+    await topics.closeTopic('mara', topic, 'it is over');
+    expect(await stateOf(topic)).toBe('archived');
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await stateOf(topic)).toBe('open');
+  });
+
+  test('the other became a Request or a yes hangs on it: mine opens, and its version and its tabs stay as they are', async () => {
+    const asRequest = await pair();
+    const hanging = await pair();
+    const plan = await item('theo');
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
+      num(asRequest.theirs),
+      JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
+    );
+    await write(
+      'INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES (?, ?, ?)',
+      '#holds',
+      `${String(num(hanging.theirs))}/${String(num(plan)).padStart(12, '0')}/yes`,
+      num(plan),
+    );
+    const before = [asRequest.theirs, hanging.theirs].map(async each => (await read(each)).etag);
+    const etags = await Promise.all(before);
+    expect(await pass()).toBe(2);
+    expect(await stateOf(asRequest.mine)).toBe('open');
+    expect(await stateOf(hanging.mine)).toBe('open');
+    expect(await Promise.all([asRequest.theirs, hanging.theirs].map(async each => (await read(each)).etag))).toEqual(
+      etags,
+    );
+    await write("DELETE FROM raise_keys WHERE raiser = '#holds'");
+  });
+});
+
 describe('its own ferret asked the same again', () => {
   test('under the same key: the owner has it once, and the old one stays joined', async () => {
     const { mine } = await pair();

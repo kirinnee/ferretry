@@ -116,14 +116,15 @@ async function topicInSight(
 ): Promise<{ readonly topic: number; readonly wake: boolean } | undefined> {
   const end = await endOf(ctx, topic);
   const row = await ctx.deps.store.ask(end);
-  if (row?.kind !== 'topic') return undefined;
+  if (row === undefined) return undefined;
+  // An item on no topic is stored as its own number, and an old item can stand as a topic: it opens where it is.
+  if (row.kind !== 'topic') return { topic, wake: false };
   if (row.state === 'open') return { topic: end, wake: false };
-  if (
-    row.state !== 'archived' ||
-    (await closedOf(ctx, row)) !== undefined ||
-    (await tidyFactOf(ctx, end)) !== undefined
-  )
-    return undefined;
+  if (row.state !== 'archived') return undefined;
+  // Only a topic the owner closed, or anybody deleted, stays shut; one its ferret or a lead closed wakes with the question that comes back to it.
+  if ((await closedOf(ctx, row))?.by === 'owner') return undefined;
+  const fact = await tidyFactOf(ctx, end);
+  if (fact?.kind === 'deleted' || (fact?.kind === 'closed' && fact.by === 'owner')) return undefined;
   return { topic: end, wake: true };
 }
 
@@ -350,7 +351,11 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean, late
     // An answer is being applied: looked at again when it stands.
     if (typeof there?.object.answering === 'string') return nothing('waits');
     const keys = itemKeysOf(await store.one(planItemKeys(direct.id)));
-    const off = there === undefined ? undefined : withoutTab(from, there, moved.tab).write;
+    // A Request, or an item a yes hangs on, is not written again (its words are what the yes is given to): it keeps its tab and its version.
+    const off =
+      there === undefined || !(await givesNoRight(store, there.row, there.object))
+        ? undefined
+        : withoutTab(from, there, moved.tab).write;
     return {
       statements: [
         holds(from),
