@@ -174,6 +174,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private readonly debtLooks = new Map<SessionId, number>();
   /** When this process last pressed Enter for an unconfirmed send seen late in the composer, by send id (B187). */
   private readonly pressedAt = new Map<string, number>();
+  /** When the look somebody asked for (`track`) is due, per session, until its timer fires. */
+  private readonly askedAt = new Map<SessionId, number>();
   /** Set by a disarm: nothing is scheduled, and no scheduled look fires, until `arm` runs again. */
   private disarmed = false;
 
@@ -183,13 +185,26 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   ) {}
 
   track(id: SessionId): void {
+    if (this.disarmed) return;
+    this.askedAt.set(id, Date.parse(this.ports.clock.now()) + this.settings.firstCheckMs);
     this.scheduleLook(id, this.settings.firstCheckMs);
+  }
+
+  /**
+   * A look's own next look. One timer is kept per session, so this one REPLACES a look asked for while the look ran — a
+   * message it typed asks for one — and that one is then kept when it is the sooner. A look that FAILED does not come here: it
+   * waits its whole minute, or a ledger that cannot be written would be tried every few seconds.
+   */
+  private scheduleNext(id: SessionId, delayMs: number): void {
+    const asked = (this.askedAt.get(id) ?? 0) - Date.parse(this.ports.clock.now());
+    this.scheduleLook(id, asked > 0 ? Math.min(delayMs, asked) : delayMs);
   }
 
   /** The one place a look is scheduled, so a disarmed tracker cannot be restarted by a look still in flight. */
   private scheduleLook(id: SessionId, delayMs: number): void {
     if (this.disarmed) return;
     this.ports.scheduler.schedule(id, delayMs, () => {
+      this.askedAt.delete(id);
       if (!this.disarmed) void this.check(id).catch(() => undefined);
     });
   }
@@ -290,7 +305,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (!this.disarmed) {
         const debtDelay = this.debtDelay(id, owed);
         const delay = lookDelay === undefined ? debtDelay : Math.min(lookDelay, debtDelay ?? lookDelay);
-        if (delay !== undefined) this.scheduleLook(id, delay);
+        if (delay !== undefined) this.scheduleNext(id, delay);
       }
     }
   }
@@ -356,6 +371,12 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         permitted == null
           ? ordinary
           : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+      // Before the proof gate's "not yet": the runner's word is about this very send, and a gate that cannot tell never will.
+      const proved = permitted !== null && verdict?.delivered !== undefined;
+      if (!proved && isOpenSend(record) && (await this.letGoUnsent(id, record))) {
+        await this.settle(id, record, 'timed_out', 'not_delivered');
+        return;
+      }
       if (permitted === null) {
         const queued =
           ordinary?.queuedAt !== undefined && record.fate === 'accepted'
@@ -380,10 +401,6 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
         return;
       }
-      if (await this.letGoUnsent(id, record)) {
-        await this.settle(id, record, 'timed_out', 'not_delivered');
-        return;
-      }
       if (record.path === 'channel') {
         const look = await this.channelStep(id, record, verdict, claimed, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
@@ -406,15 +423,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         }
         return;
       }
-      // A send this look re-typed is looked at again soon, like any fresh transport.
+      // A send this look typed is looked at again soon, like any fresh transport. Its FIRST typing keeps the attempt's number.
+      const typedNow = after.attempt !== current.attempt || (current.untyped === true && after.untyped !== true);
       const due = deadlineOf(after, this.settings);
       const composerLook = hold === 'composer' ? this.composerLookAt(after, now) : undefined;
-      const at =
-        after.attempt !== current.attempt
-          ? now + this.settings.firstCheckMs
-          : composerLook === undefined
-            ? due
-            : Math.min(due, composerLook);
+      const at = typedNow
+        ? now + this.settings.firstCheckMs
+        : composerLook === undefined
+          ? due
+          : Math.min(due, composerLook);
       next = next === undefined ? at : Math.min(next, at);
     };
     for (const record of watched) {
@@ -611,7 +628,9 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    * arrived". Asked at every look, before a pane is read: the ferret may be back, and the words must not be typed by themselves.
    */
   private async letGoUnsent(id: SessionId, record: SendRecord): Promise<boolean> {
-    if (record.fate !== 'queued' || record.queueProof !== 'pane') return false;
+    // Whatever the row says of it: a runner that takes a message at once leaves it `accepted`, not `queued`. One nothing was typed for is
+    // the queue's own to type.
+    if (record.untyped === true) return false;
     const asked = this.ports.terminal.neverSent?.(id, record.sendId);
     return (await asked?.catch(() => false)) === true;
   }
@@ -731,7 +750,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       // Gone from the composer: the flag the app and the Warden read is dropped, so neither calls it stuck.
       if (seen) await this.patch(id, record, { typedNotSent: undefined });
       this.pressedAt.delete(record.sendId);
-      return seen ? undefined : now + this.unseenLookDelay(age);
+      return seen ? undefined : now + this.unseenLookDelay(record, now);
     }
     // There: said so on the record, so the Warden reads a fresh fact rather than a guess from the turn clock.
     let current = record;
@@ -775,12 +794,16 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   }
 
   /**
-   * How long until the next look at an unconfirmed send never yet seen in the composer, given its age: the fast
-   * cadence while its keys may still be arriving, then a wait that doubles from that cadence to the back-off
+   * How long until the next look at an unconfirmed send never yet seen in the composer: twice within seconds of its
+   * settling (`unseenLooksMs`), then by its age: the fast cadence while its keys may still be arriving, then a wait that doubles from that cadence to the back-off
    * ceiling (each look waits as long as the send has been past the fast window).
    */
-  private unseenLookDelay(age: number): number {
-    const past = age - this.settings.strandedWatchMs;
+  private unseenLookDelay(record: SendRecord, now: number): number {
+    const settled = Date.parse(record.fateAt ?? record.attemptAt ?? record.acceptedAt);
+    const soon = this.settings.unseenLooksMs.find(offset => settled + offset > now);
+    // A clock set back puts the settling ahead of now; the wait is never longer than it was without these looks.
+    if (soon !== undefined) return Math.min(settled + soon - now, this.settings.busyExtensionMs);
+    const past = now - this.typedSince(record) - this.settings.strandedWatchMs;
     if (past <= 0) return this.settings.busyExtensionMs;
     return Math.min(this.settings.strandedBackoffMaxMs, Math.max(this.settings.busyExtensionMs, past));
   }
