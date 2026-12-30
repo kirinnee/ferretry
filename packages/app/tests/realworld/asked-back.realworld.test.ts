@@ -329,6 +329,43 @@ test('ask-forgotten: the ferret never answers; after the hour the item comes bac
   await until('answered', async () => (await read(item)).state === 'answered');
 });
 
+test('ask-done: he asks, the ferret answers by finishing the item: nothing is reminded, the item stands as a new answer', async () => {
+  const item = await choice('Lamp for the desk', 'a desk lamp');
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('a window is needed');
+  await phone.goto(itemUrl(item));
+  await phone.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
+  await typeAndSend(phone, item, 'Can you just take the small one?');
+  await shows(phone, item, '[data-ask-asked-you]');
+  expect((await read(item)).waiting).toBe('ferret');
+  // The ferret takes it and finishes the item, the way its own words tell it to: no reply on the item.
+  await call(
+    'POST',
+    `/v1/ferrets/${TALK_FERRET}/agenda`,
+    { action: 'resolve', id: item, result: 'I took the small one.' },
+    TALK_FERRET,
+  );
+  await until('the item is back with him', async () => (await read(item)).waiting === 'owner');
+  await shows(phone, item, '[data-ask-asked-answer]');
+  const line = await phone.locator('[data-ask-asked-answer]').first().innerText();
+  say(`done line: ${line}`);
+  expect(line).toContain('wrote the item anew');
+  expect(await phone.locator('[data-ask-asked-waits]').count()).toBe(0);
+  await shot(phone, '6-asked-done');
+});
+
+test('ask-order: an order that ends with a small closing word is no question: it answers the item as words always did', async () => {
+  const item = await choice('Rope for the shed', 'a shed rope');
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('a window is needed');
+  await phone.goto(itemUrl(item));
+  await phone.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
+  await typeAndSend(phone, item, 'ok keep going ok?');
+  await until('the words answered the item', async () => (await read(item)).state === 'answered');
+  expect((await read(item)).asked).toBeUndefined();
+  say('ask-order: the order answered the item');
+});
+
 // ─── ask-on-a-plan: an item with a yes hanging on its spec ──────────────────────────────────────────────────────────────
 
 const spec = (what: string): string =>

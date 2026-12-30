@@ -68,6 +68,18 @@ const planStand = (id: number): Plan => ({
 });
 
 /** What the item's own lines say after the first question of the stand: the ferret's answers and the daemon's give-back, oldest first. */
+/** The writes of the item by its OWN ferret (put or done) since then: a join, a tab that comes off or an undo is written by another name. */
+const planWrites = (id: number, since: string): Plan => ({
+  sql: `SELECT v.at AS at FROM ask_versions v
+        WHERE v.ask_id = ? AND v.at >= ? AND json_extract(v.content_json, '$.by') = (SELECT a.from_ferret FROM asks a WHERE a.id = ?)
+          AND json_extract(v.content_json, '$.program') IS NULL
+        ORDER BY v.v LIMIT 200`,
+  params: [id, since, id],
+});
+
+/** The words a write of the item stands for among the ferret's lines: the ferret answered by writing the item anew. */
+const WROTE_ANEW = 'wrote the item anew';
+
 const planLines = (id: number, since: string): Plan => ({
   sql: 'SELECT seq, who, text, at FROM ask_messages WHERE ask_id = ? AND at >= ? ORDER BY seq LIMIT 200',
   params: [id, since],
@@ -107,6 +119,8 @@ export interface AskedBack {
     readonly at: string;
     /** The daemon gave the item back because no answer came: `words` says so, the last thing the ferret wrote is in the chat. */
     readonly lost?: true;
+    /** The ferret answered by writing the item anew (put or done); `words` says so. */
+    readonly wrote?: true;
     /** …and the ferret is stopped: it could not answer, and he may press or start it. */
     readonly stopped?: true;
   };
@@ -130,8 +144,17 @@ async function standOf(ctx: TopicsContext, id: number): Promise<Stand | undefine
   const acts = await ctx.deps.store.rows<ActDb>(planStand(id));
   if (acts.length === 0) return undefined;
   const asked = acts.map(act => ({ seq: act.seq, at: act.at, words: wordsOf(act.answer_json) }));
-  const lines = await ctx.deps.store.rows<MessageDb>(planLines(id, (asked[0] as { at: string }).at));
-  return { asked, lines };
+  const since = (asked[0] as { at: string }).at;
+  const lines = await ctx.deps.store.rows<MessageDb>(planLines(id, since));
+  // The ferret that puts or finishes the item after a question has answered it in the only way it could: every question that stands then.
+  const ferret = (await ctx.deps.store.ask(id))?.from_ferret;
+  const writes =
+    ferret === null || ferret === undefined
+      ? []
+      : (await ctx.deps.store.rows<{ at: string }>(planWrites(id, since))).map(
+          write => ({ seq: 0, who: ferret, text: WROTE_ANEW, at: write.at }) as MessageDb,
+        );
+  return { asked, lines: [...lines, ...writes].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq)) };
 }
 
 /** One line of the ferret that answers a question of the stand, or the daemon's give-back. */
@@ -233,9 +256,16 @@ export async function askedOfRead(ctx: TopicsContext, row: AskDb): Promise<{ rea
   const given = settled.pairs[at];
   const answer: Said | undefined = given ?? settled.lost;
   const nameOf = async (by: string): Promise<string | undefined> => await ctx.deps.nameOf?.(by);
-  const named = async (said: Said): Promise<{ by: string; name?: string; words: string; at: string }> => {
+  const named = async (said: Said): Promise<{ by: string; name?: string; words: string; at: string; wrote?: true }> => {
     const name = await nameOf(said.by);
-    return { by: said.by, ...(name === undefined ? {} : { name }), words: said.words, at: said.at };
+    const wrote = said.words === WROTE_ANEW;
+    return {
+      by: said.by,
+      ...(name === undefined ? {} : { name }),
+      words: wrote ? `${name ?? 'The ferret'} wrote the item anew` : said.words,
+      at: said.at,
+      ...(wrote ? { wrote: true as const } : {}),
+    };
   };
   const earlier = await Promise.all(
     stand.asked.slice(0, -1).map(async ({ words, at: askedAt }, place) => {

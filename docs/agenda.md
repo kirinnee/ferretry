@@ -1519,7 +1519,15 @@ doubt it is no question and the words answer, as before). A press with words bes
   can still choose. His press is the answer, and what the ferret writes later is refused (it brings nothing back).
 - **The ferret answers ON the item**: `fy agenda reply ^A3 "…"` (`POST /v1/agendas/:id/reply`, declared by this plugin like `merge`, done by Asks). Its words stand
   beside the item (**<name> answered: …**), `now` is not touched, the turn goes to the owner, first in what waits, and the plan's button is back. Taking his words as an
-  answer, it finishes the item as before (`fy agenda done`). Asked three times, it stands three times, in order; the page shows the newest, the rest are counted.
+  answer, it finishes the item as before (`fy agenda done`). **Questions and answers go in pairs, in the order of time** (`settle` in `daemon/lib/topics/asked-back.ts`): each
+  question takes the first line of the ferret written at or after it that no earlier question took, a reply is taken while the ferret has fewer answers than he has questions, and a
+  give-back between two questions ends the older one (what the ferret writes after the newer question is for the newer). The page shows the newest three pairs open, the rest in History;
+  one answer written for two questions leaves the second open, and `fy agenda reply` says so. **A put or a done by the item's own ferret answers every question standing then**
+  (found by who wrote the version; a join and a tab that comes off are written by the program and answer nothing); the page says **<name> wrote the item anew**, and a done after a
+  question comes to the owner as a new answer, as after typed words. Only the owner's own acts make a question: a request that ran out of time never reads as one.
+- **A small closing word is no question** (`question-words.ts`): "ok keep going ok?", "faster ok? i need it asap" and "yes do it, right?" are orders. The closing word (ok, okay, yeah, yes,
+  please, yknw, you know) needs two words before it or more written after the mark, and the sentence must not begin like a question (small words in front — and, but, wait, ok… — are stepped over;
+  apostrophes are ignored: isn’t, isn't, isnt). "right" frees only a sentence that begins with a word of an order. Alone ("ok?") and in doubt it stays a question.
 - **Never stuck, never lost** (`daemon/lib/asked-back-watch.ts`). At the first turn end after the ledger shows the ferret was handed the question, it is reminded
   ONCE, in one line, and that moment starts the clock. The first turn end at least ten minutes after it gives the item back by itself, with the same options and the line
   **No answer on the item; the last thing <name> wrote is in the chat** (a link to it); a ferret that does not run again within the hour is given the same by the sweep.
@@ -1528,6 +1536,7 @@ doubt it is no question and the words answer, as before). A press with words bes
   Nothing lives only in the process: every update restarts the daemon, and the watch then finds the open questions again in Asks' rows and the start of its clock in the send ledger (the reminder's own send), else in the time of his question,
   so the hour never begins anew; at most two reminders are ever sent for one question.
 - **In lists** such an item reads **You asked, <name> is on it** under "Waiting on a ferret": "New answers" is for results (its round is a Got it, `gotIt` on the row); one that still asks and waits on its ferret is no result.
+  On a topic's page it is listed as waiting for the owner (he can still choose), never as a new answer.
 - **Nothing new is stored.** His words are the act row of the answer, the ferret's a line of the item, and the read says both in one key beside `agenda`
   (`asked`: the newest question, how many stand, the answer). An older build reads the row as open and waiting on its ferret.
 

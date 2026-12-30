@@ -65,7 +65,7 @@ const read = async (id: string): Promise<Read> =>
 const itemOf = async (title: string): Promise<string> => {
   const wren = agentIn(WREN);
   const topic = await made('/v1/topics', wren, { topic: { title, premise: `${title}.`, context: '', tabs: [] } });
-  return await made('/v1/agendas', wren, {
+  const id = await made('/v1/agendas', wren, {
     item: itemFile({
       topic,
       title,
@@ -84,6 +84,17 @@ const itemOf = async (title: string): Promise<string> => {
       after: 'It will be done.',
     }),
   });
+  topicsOf.set(id, { topic, title });
+  return id;
+};
+const topicsOf = new Map<string, { topic: string; title: string }>();
+
+const answers = async (id: string) => {
+  const standing = (await read(id)).asked;
+  return [
+    ...(standing?.earlier ?? []).map(each => [each.words, each.answer?.words]).reverse(),
+    [standing?.words, standing?.answer?.words],
+  ];
 };
 
 const words = async (id: string, text: string) => {
@@ -299,14 +310,6 @@ describe('a ferret that never answers', () => {
 });
 
 describe('two questions before the ferret writes', () => {
-  const answers = async (id: string) => {
-    const standing = (await read(id)).asked;
-    return [
-      ...(standing?.earlier ?? []).map(each => [each.words, each.answer?.words]).reverse(),
-      [standing?.words, standing?.answer?.words],
-    ];
-  };
-
   test('Q1 Q2 A1 A2: both answers are taken and each stands under its own question, in order', async () => {
     const id = await itemOf('Pick a scarf');
     await words(id, 'Is it warm?');
@@ -474,5 +477,118 @@ describe('whether a question back stands', () => {
     expect(await topics.askedBackStands(await rowOf(id))).toBe(true);
     expect((await reply(id, 'Hot for a day, and it does not leak.')).status).toBe(200);
     expect(await topics.askedBackStands(await rowOf(id))).toBe(false);
+  });
+});
+
+describe('the ferret answers by writing the item, not by replying', () => {
+  /** The same item written again by its own ferret with a third option: the way "Is there one in between?" is answered. */
+  const putAgain = async (id: string, by: object = agentIn(WREN)) => {
+    const there = topicsOf.get(id) as { topic: string; title: string };
+    return await send('PUT', `/v1/agendas/${id}`, by, {
+      etag: (await read(id)).etag,
+      item: itemFile({
+        topic: there.topic,
+        title: there.title,
+        type: 'choice',
+        about: 'Why it matters.',
+        context: 'We are choosing a stove for the workshop and the two on the list differ in size.',
+        where: 'Two shops have both of them, and the older one went out of stock this week.',
+        need: 'Which one?',
+        options: [
+          { label: 'Small one', detail: 'It costs less.' },
+          { label: 'Middle one', detail: 'It is in between.' },
+          { label: 'Large one', detail: 'It lasts longer.' },
+        ],
+        recommended: 'Middle one',
+        why: 'It is in between.',
+        tabs: 'not-needed',
+        after: 'It will be done.',
+      }),
+    });
+  };
+  const finish = async (id: string, result: string) =>
+    await topics.finishAgenda(id as never, result, { requestId: crypto.randomUUID(), by: WREN });
+
+  test('a put after a question answers it: nothing is pending, nothing is given back, and the page says the ferret wrote the item anew', async () => {
+    const id = await itemOf('Pick a drum');
+    await words(id, 'Is there one in between?');
+    expect((await pendingOn(id)).length).toBe(1);
+    expect((await putAgain(id)).status).toBe(200);
+    expect(await pendingOn(id)).toEqual([]);
+    const seen = (await read(id)).asked;
+    expect(seen?.answer).toMatchObject({ by: WREN, wrote: true, words: 'Wren wrote the item anew' });
+    expect(
+      await topics.askedBackStands(
+        (
+          await rig
+            .store()
+            .rows<never>({ sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [Number(id.slice(1))] })
+        )[0] as never,
+      ),
+    ).toBe(false);
+  });
+
+  test('a done after a question answers it, and the item comes to the owner as a new answer', async () => {
+    const id = await itemOf('Pick a bell');
+    await words(id, 'Can you just take the small one?');
+    const done = await finish(id, 'I took the small one.');
+    expect(done.finished).toBe(true);
+    expect(await pendingOn(id)).toEqual([]);
+    const after = await read(id);
+    expect(after.waiting).toBe('owner');
+    const mine = (await rig.service().find('owner', { in: `ferret:${WREN}`, type: ['agenda'], limit: 200 })).rows.find(
+      each => String(each.id) === id,
+    );
+    expect(mine?.waiting).toBe('owner');
+  });
+
+  test('Q1, a put, Q2: only the second question is pending', async () => {
+    const id = await itemOf('Pick a gong');
+    await words(id, 'Is it loud?');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect((await putAgain(id)).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await words(id, 'Is it heavy?');
+    expect((await pendingOn(id)).length).toBe(1);
+    expect(await answers(id)).toEqual([
+      ['Is it loud?', 'Wren wrote the item anew'],
+      ['Is it heavy?', undefined],
+    ]);
+  });
+
+  test('a write of the program (a join) between is no answer', async () => {
+    const id = await itemOf('Pick a horn');
+    const other = await itemOf('Pick a flute');
+    await words(id, 'Is it brass?');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await topics.joinItems(WREN, id as never, { from: [other as never], why: 'the same subject' });
+    expect((await pendingOn(id)).length).toBe(1);
+    expect((await read(id)).asked?.answer).toBeUndefined();
+  });
+
+  test('a write of another ferret is no answer either', async () => {
+    const id = await itemOf('Pick a lyre');
+    await words(id, 'Is it old?');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect((await putAgain(id, agentIn('f-other'))).status).toBeGreaterThanOrEqual(400);
+    expect((await pendingOn(id)).length).toBe(1);
+  });
+});
+
+describe('the page of the topic', () => {
+  test('lists an item with a question back as waiting for the owner, not as a new answer; an item that sleeps with words stays one', async () => {
+    const id = await itemOf('Pick a kite');
+    const topic = (topicsOf.get(id) as { topic: string }).topic;
+    const listed = async () =>
+      (
+        (jsonBody(await send('GET', `/v1/topics/${topic}`, human)) as { agendas: { id: string; waiting: string }[] })
+          .agendas ?? []
+      ).find(each => each.id === id)?.waiting;
+    expect(await listed()).toBe('owner');
+    await words(id, 'Is it red?');
+    expect((await read(id)).waiting).toBe('ferret');
+    expect(await listed()).toBe('owner');
+    expect((await reply(id, 'It is red.')).status).toBe(200);
+    expect(await listed()).toBe('owner');
   });
 });

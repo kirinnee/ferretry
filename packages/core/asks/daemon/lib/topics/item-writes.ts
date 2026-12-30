@@ -75,6 +75,7 @@ import { closedSentenceOf } from './closing.ts';
 import { nothingMade, orNothingMade } from './nothing-made.ts';
 import { type BornItem, standsAtBirth, theirsOf } from './same-as.ts';
 import { followedTopic } from './joining.ts';
+import { askedBackStands } from './asked-back.ts';
 import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { openBeside } from './open-beside.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
@@ -578,10 +579,13 @@ export async function replaceItem(
       // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
       const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
       // The answer that stands on the last answered round: the row's while it is answered, else the one filed with its round.
+      // A question back that stands on the item is words of the owner nobody has read back to them: what is written now comes to them, as after typed words.
       const theirs =
         answered && row.answer_json !== null
           ? (JSON.parse(row.answer_json) as AnswerInput)
-          : stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer;
+          : (await askedBackStands(ctx, row))
+            ? ({ effect: 'clarify' } as AnswerInput)
+            : stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer;
       const then = { title: row.title, where: stored.whereWeAre, need: needOfStored(stored) };
       const now = {
         title: item.title,

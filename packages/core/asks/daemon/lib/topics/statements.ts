@@ -161,7 +161,15 @@ const carryJoinKeys = (id: number, version: number): Statement[] =>
   });
 
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
-function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
+function versionOf(
+  id: number,
+  version: number,
+  at: string,
+  write: ObjectWrite,
+  by: string,
+  /** The program wrote it (a join, a tab that comes off): it stands in the version, so no reader takes it for a write of the item's own ferret. */
+  program = false,
+): Statement[] {
   return [
     {
       sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
@@ -176,6 +184,7 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite, 
           context: write.context,
           document: write.document,
           ...(write.kind === 'agenda' ? { by } : {}),
+          ...(write.kind === 'agenda' && program ? { program: true } : {}),
         }),
       ],
     },
@@ -239,7 +248,7 @@ export function rewriteObject(input: {
       params: [JSON.stringify(write.document), at, actionOf(write), id],
       expectChanges: 1,
     },
-    ...versionOf(id, version + 1, at, write, input.by),
+    ...versionOf(id, version + 1, at, write, input.by, input.rests === true),
     // Its ferret has read what the person wrote: the buttons of what it still shows are back.
     ...(write.kind === 'agenda' && input.rests !== true ? [wakeHung(id)] : []),
   ];
@@ -401,6 +410,13 @@ const ENDED_SQL = 'COALESCE(a.closed_at, a.raised_at)';
 export type AgendasBefore = number | { readonly at: string; readonly id: number };
 
 /**
+ * What a list says of whose turn an item is: while the owner's question back stands on an item that waits for its ferret, he can still choose on it, so
+ * the list shows it as waiting for him ("New answer" is for an item that sleeps with words of its ferret on it, nothing asked). Only his own acts count.
+ */
+const waitingSql = (table: string): string =>
+  `CASE WHEN ${table}.state = 'open' AND ${table}.waiting = 'ferret' AND EXISTS (SELECT 1 FROM ask_acts c WHERE c.ask_id = ${table}.id AND c.effect = 'needs-info' AND (c.by = 'host' OR c.by LIKE 'device:%') AND c.seq > COALESCE((SELECT max(x.seq) FROM ask_acts x WHERE x.ask_id = ${table}.id AND x.effect <> 'needs-info'), 0)) THEN 'owner' ELSE ${table}.waiting END`;
+
+/**
  * The agendas on a topic, one page (`ask_objects_topic`, each joined to its ask by primary key). A LIST ROW is summary
  * columns and the current action's type (a column of its own): never a document, so a page weighs rows, not what they hold.
  * `state` is one state, or `closed` for every state but `open`. A single state is newest id first (`before` is an id, keyset); `closed`
@@ -416,7 +432,7 @@ export const planAgendasOf = (
   const closed = state === 'closed';
   const place = typeof before === 'object' ? before : undefined;
   return {
-    sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action,
+    sql: `SELECT a.id, a.title, a.state, ${waitingSql('a')} AS waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action,
           CASE WHEN a.raised_by = 'agent' AND a.from_ferret IS NOT t.from_ferret THEN a.from_ferret END AS theirs
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id LEFT JOIN asks t ON t.id = o.topic_id
         WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${

@@ -61,7 +61,13 @@ export function AskAskedBack({
             </p>
             {said === undefined ? null : (
               <p className="fy-ask-asked__line" data-ask-asked-answer="">
-                <span className="fy-ask-asked__lead">{said.name ?? name} answered:</span> {said.words}
+                {said.wrote === true ? (
+                  said.words
+                ) : (
+                  <>
+                    <span className="fy-ask-asked__lead">{said.name ?? name} answered:</span> {said.words}
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -85,7 +91,13 @@ export function AskAskedBack({
         </p>
       ) : (
         <p className="fy-ask-asked__line" data-ask-asked-answer="">
-          <span className="fy-ask-asked__lead">{name} answered:</span> {answer.words}
+          {answer.wrote === true ? (
+            answer.words
+          ) : (
+            <>
+              <span className="fy-ask-asked__lead">{name} answered:</span> {answer.words}
+            </>
+          )}
         </p>
       )}
     </section>
@@ -97,6 +109,7 @@ const OPEN_PAIRS = 3;
 
 interface AnswerLike {
   readonly name?: string | undefined;
+  readonly wrote?: true | undefined;
   readonly words: string;
 }
 
