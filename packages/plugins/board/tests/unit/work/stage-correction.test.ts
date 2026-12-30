@@ -306,6 +306,25 @@ describe('a lead is refused nothing', () => {
     expect(w.stage()).toBe('work');
   });
 
+  test('it says no reason: it goes, and the story says that none was given', async () => {
+    const w = world({ stage: 'failed', resumeTo: 'work', spec: APPROVED_SPEC });
+    expect((await w.work.move(ID, { stage: 'work' }, LEAD)).next).toContain('Moved without a reason');
+    expect(w.stage()).toBe('work');
+  });
+
+  test('words it takes for the owner’s and nobody finds: it goes, and says that they were not found', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() });
+    const { next } = await w.say('work', 'the owner said "just do it"');
+    expect(next).toContain('without the owner’s own word (what the reason quotes was not found)');
+    expect(w.task().work.spec?.approved).toBeUndefined();
+  });
+
+  test('the question about its plan cannot be taken back just now: it goes all the same', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, {}, { openFails: 'asks is down' });
+    expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
+    expect(w.stage()).toBe('work');
+  });
+
   test('what stays a no: what the owner dropped, what a newer task replaced, a stage the task cannot have', async () => {
     const refused = async (w: ReturnType<typeof world>, to: CardStage) => await w.wall(to);
     expect(await refused(world({ stage: 'superseded' }), 'work')).toContain('newer task');
