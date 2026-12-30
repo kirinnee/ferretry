@@ -1,0 +1,11 @@
+/** THROWAWAY: a real older Ferretry over a voice.yaml that a newer one wrote. */
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'; import { join } from 'node:path';
+import { startCompiledDaemon } from '../packages/app/tests/realworld/bad-network/compiled-daemon.ts';
+const d = await startCompiledDaemon({ binary: process.argv[2]!, path: process.env.PATH ?? '' }); const token = await d.adminToken(); const file = join(d.home, 'config', 'voice.yaml');
+const get = async (p: string) => { const r = await fetch(d.url + p, { headers: { authorization: `Bearer ${token}`, 'x-ferretry-client': 'cli' } }); return `${r.status} ${await r.text()}`; };
+const show = async (what: string) => { await Bun.sleep(3000); console.log(`== ${what}`); console.log('STATUS', JSON.stringify(((t) => { try { const j = JSON.parse(t.slice(4)); const list = j.files ?? j.items ?? j; return Array.isArray(list) ? list.filter((x: { path?: string }) => x.path === 'voice.yaml') : j; } catch { return t.slice(0, 500); } })(await get('/v1/config/status'))).slice(0, 900)); console.log('FILE', (await get('/v1/config/file?path=voice.yaml')).slice(0, 900)); console.log('ENGINE', (await get('/v1/voice/engine')).slice(0, 260)); };
+mkdirSync(join(d.home, 'config'), { recursive: true }); writeFileSync(file, 'machineEngine: google-small\nsendShortWords: true\n'); await show('its own words: google-small, short words on');
+writeFileSync(file, 'machineEngine: tiny\nsendShortWords: true\n'); await show('a newer Ferretry wrote tiny while this one runs'); await d.restart(); await show('started again over it');
+writeFileSync(file, 'machineEngine: fast\nsendShortWords: true\n'); await show('fast, also a new word'); writeFileSync(file, 'machineEngine: google-small\n'); await show('put right'); await d.stop();
+const e = await startCompiledDaemon({ binary: process.argv[2]!, path: process.env.PATH ?? '', seed: async home => { writeFileSync(join(home, 'config', 'voice.yaml'), 'machineEngine: tiny\nsendShortWords: true\n'); } });
+const t2 = await e.adminToken(); console.log('== a home where tiny was written before its first look'); await Bun.sleep(2000); for (const p of ['/v1/config/file?path=voice.yaml', '/v1/voice/engine']) console.log((await (await fetch(e.url + p, { headers: { authorization: `Bearer ${t2}`, 'x-ferretry-client': 'cli' } })).text()).slice(0, 900)); await e.stop();
