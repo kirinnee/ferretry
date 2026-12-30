@@ -21,8 +21,9 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   judged like every loosening ([config-files.md](config-files.md), rule 2): the owner's own edit takes effect at once; an
   edit by a ferret, a job, a member or a hand edit on the disk is **held** until the owner confirms it, and the login
   stays out meanwhile. Deleting the whole file is held as every removal is, so nobody lets a login in by making its file anew.
-- **It is said once on a computer**, by one quiet notice with the way to the switch, when two logins of one tool are allowed and nobody ever set one of
-  them (`daemon/lib/notices/moves-allowed.ts` in Logins): a login that must stay apart, for example one of a company, is to be easy to take out.
+- **It is said once on a computer**, by one quiet notice that names the logins nobody ever set and the way to the switch, when two logins of one tool are allowed and nobody ever set one of
+  them (`daemon/lib/notices/moves-allowed.ts` in Logins): a login that must stay apart, for example one of a company, is to be easy to take out. Until this was the
+  default, switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same

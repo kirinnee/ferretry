@@ -13,7 +13,7 @@ import {
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
-import { MOVES_ALLOWED_MEMORY, MOVES_ALLOWED_WORDS, movesAllowedMatters } from './moves-allowed.ts';
+import { MOVES_ALLOWED_MEMORY, movesAllowedWords } from './moves-allowed.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
@@ -189,11 +189,12 @@ export class LoginNotices {
 
   /** Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. */
   async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
-    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined || !movesAllowedMatters(rows)) return false;
+    const words = memory.raised[MOVES_ALLOWED_MEMORY] === undefined ? movesAllowedWords(rows) : undefined;
+    if (words === undefined) return false;
     try {
       const latest = await this.#latest(asks, MOVES_ALLOWED_KEY);
       if (latest === undefined) {
-        await this.#standing(asks, MOVES_ALLOWED_KEY, latest, MOVES_ALLOWED_WORDS, ENDED_QUIET_URGENCY, null);
+        await this.#standing(asks, MOVES_ALLOWED_KEY, latest, words, ENDED_QUIET_URGENCY, null);
       }
       memory.raised[MOVES_ALLOWED_MEMORY] = 1;
       return latest === undefined;

@@ -3,7 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { NoticesState } from '../../../../contract/index.ts';
 import { ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { LoginNotices, type LoginNoticeRow } from '../../../../daemon/lib/notices/index.ts';
-import { MOVES_ALLOWED_WORDS, movesAllowedMatters } from '../../../../daemon/lib/notices/moves-allowed.ts';
+import { movesAllowedWords } from '../../../../daemon/lib/notices/moves-allowed.ts';
 
 const login = (id: string, moves?: LoginNoticeRow['moves'], harness = 'claude-code'): LoginNoticeRow => ({
   ...{ id, harness, signInCounter: 1 },
@@ -41,9 +41,19 @@ describe('the one line about ferrets that move by themselves now', () => {
     expect((await w.pass()).raised).toBe(0);
     const [line, ...more] = await w.lines();
     expect(more).toEqual([]);
-    expect(line).toMatchObject({ title: MOVES_ALLOWED_WORDS.subject, state: 'open', urgency: ENDED_QUIET_URGENCY });
+    expect(line).toMatchObject({
+      title: 'Ferrets may now move between your logins',
+      state: 'open',
+      urgency: ENDED_QUIET_URGENCY,
+    });
     const whole = await w.asks.show(line?.id as never);
-    expect(whole?.context).toContain('turn off "Allow automatic moves"');
+    expect(whole?.context?.split('\n')).toEqual([
+      'You never set this for these logins, so they are allowed now:',
+      '- home',
+      '- work',
+      'If you had switched one off before, switch it off once more.',
+      'To keep a login out, for example one of a company, open it in Settings › Logins and turn off "Allow automatic moves".',
+    ]);
   });
 
   it('never comes back: not when it was put away, not when a login goes, and not when only Asks or only Logins remembers it', async () => {
@@ -67,8 +77,6 @@ describe('the one line about ferrets that move by themselves now', () => {
   });
 
   it('is not said where it changes nothing', () => {
-    expect(movesAllowedMatters(TWO)).toBe(true);
-    expect(movesAllowedMatters([login('home', 'set'), login('work', 'unset')])).toBe(true);
     for (const rows of [
       [],
       [login('home', 'unset')],
@@ -77,7 +85,21 @@ describe('the one line about ferrets that move by themselves now', () => {
       [login('home', 'unset'), login('work')],
       [login('home', 'unset'), login('work', 'unset', 'codex')],
     ])
-      expect(movesAllowedMatters(rows)).toBe(false);
+      expect(movesAllowedWords(rows)).toBeUndefined();
+  });
+
+  it('names by its own name each login nobody answered for, and no other: twenty at most, then how many more', () => {
+    const named = (rows: readonly LoginNoticeRow[]) =>
+      movesAllowedWords(rows)
+        ?.context?.split('\n')
+        .filter(line => line.startsWith('- '));
+    const work = { ...login('a1', 'unset'), label: 'The work login' };
+    expect(named([login('home', 'set'), work, login('out'), login('alone', 'unset', 'codex')])).toEqual([
+      '- The work login',
+    ]);
+    const many = named(Array.from({ length: 23 }, (_, index) => login(`l${String(index)}`, 'unset')));
+    expect(many).toHaveLength(21);
+    expect(many?.at(-1)).toBe('- and 3 more');
   });
 
   it('is tried again at the next pass when Asks cannot take it, and that is warned about', async () => {
