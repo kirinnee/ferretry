@@ -45,6 +45,7 @@ import {
   readFerretQueuePage,
   refreshQueueHistory,
 } from './send-queue.ts';
+import { isTooLate, savingLate, wordsToBox } from './late-edit.ts';
 import { QueueProse } from './queue-prose.tsx';
 import { QueueNoMatch, QueueSearch, QueueSearchStatus } from './queue-search.tsx';
 import './queue-page.css';
@@ -88,7 +89,8 @@ const sendCopy = (send: RowSend, lead: string): string => {
 const sendKey = (send: RowSend): string => ('due' in send ? 'due' : 'turn' in send ? 'turn' : send.at);
 
 export interface QueueRowHandlers {
-  readonly edit: (row: QueueRow, text: string) => Promise<void>;
+  /** `text` is the whole message; `words` are the person's own in it, when they changed them. */
+  readonly edit: (row: QueueRow, text: string, words?: string) => Promise<void>;
   readonly cancel: (row: QueueRow) => Promise<void>;
   /** Sends a message nothing proves arrived once more, after its warning; only the All-queues page lists such a message. */
   readonly sendAgain?: (row: QueueRow) => Promise<void>;
@@ -283,7 +285,16 @@ function QueueRowView({
               data-variant="primary"
               disabled={pending || (text.trim().length === 0 && (files === null || files.list === ''))}
               onClick={() =>
-                void act(() => handlers.edit(row, edit.saved(text.trim()))).then(done => done && setEditing(false))
+                void act(async () => {
+                  const mine = text.trim();
+                  try {
+                    await handlers.edit(row, edit.saved(mine), mine === words.trim() ? undefined : mine);
+                  } catch (error) {
+                    // Too late for ever: the new words are in the message box, and a second Save would put them there twice.
+                    if (isTooLate(error) && mine !== words.trim()) setEditing(false);
+                    throw error;
+                  }
+                }).then(done => done && setEditing(false))
               }
               type="button"
             >
@@ -731,8 +742,11 @@ function QueuePage({
   const handlers = useMemo<QueueRowHandlers>(() => {
     const actions = queueActions(client, ferretId, refresh, outboxStore ?? undefined);
     return {
-      edit: async (row, text) => {
-        await actions.edit({ sendId: row.id }, text);
+      edit: async (row, text, words) => {
+        await savingLate(
+          async () => await actions.edit({ sendId: row.id }, text),
+          () => wordsToBox(row, words),
+        );
       },
       cancel: async row => {
         await actions.cancel({ sendId: row.id });

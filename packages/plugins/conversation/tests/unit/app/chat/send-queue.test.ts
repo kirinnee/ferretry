@@ -857,6 +857,40 @@ describe('queueActions', () => {
     expect(takenBackIds().has('not-cancelled')).toBe(false);
   });
 
+  test('a 409 for an edit that was made already, its answer lost, is "saved": the words the ferret got are looked at first', async () => {
+    const LOOK = 'GET /v1/ferrets/:ferretId/sends/:sendId';
+    const refuse: CallHandler = () => {
+      throw new DaemonCallError(409, 'refused', 'server words');
+    };
+    const edit = async (look: CallHandler, outbox?: Parameters<typeof queueActions>[3]) =>
+      await queueActions(fakeClient({ [PATCH]: refuse, [LOOK]: look }), 's', () => undefined, outbox)
+        .edit({ sendId: 'm1' }, ' new words ')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+    const has =
+      (message: string, fate = 'delivered') =>
+      (): unknown => ({ sendId: 'm1', message, fate });
+    expect(await edit(has('new words'))).toBe(true);
+    expect(await edit(has('old words'))).toBe('typed');
+    // It did not go: "saved" would hide that.
+    expect(await edit(has('new words', 'cancelled'))).toBe('typed');
+    expect(await edit(has('new words', 'timed_out'))).toBe('typed');
+    expect(
+      await edit(() => {
+        throw new DaemonCallError(503, 'unreachable', 'server words');
+      }),
+    ).toBe('typed');
+    // The same behind this device's own copy, which puts what the message is about in front of the words.
+    const outbox = {
+      edit: async (_id: string, text: string, ask?: (whole: string) => Promise<unknown>) => {
+        await ask?.(`^A3 ${text.trim()}`);
+        return 'typed' as const;
+      },
+      cancel: async () => 'gone' as const,
+    };
+    expect(await edit(has('^A3 new words'), outbox)).toBe(true);
+    expect(await edit(has('^A3 old words'), outbox)).toBe('typed');
+  });
+
   test('any other failure is passed on as it came, and no client answers false', async () => {
     const { client } = recorder(500);
     const actions = queueActions(client, 's', () => undefined);

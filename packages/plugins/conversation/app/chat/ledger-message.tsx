@@ -48,7 +48,8 @@ import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { KeptHerePanel, NotSentPanel } from './not-sent-panel.tsx';
 import { isNotSent } from '../queue/not-sent.ts';
-import { effectiveQueueState, QueueActionError } from '../queue/send-queue.ts';
+import { isTooLate, LEFT_WHILE_EDITED_COPY, savingLate, UNSURE_WHILE_EDITED_COPY } from '../queue/late-edit.ts';
+import { effectiveQueueState, type QueueActions } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
 import { Textarea } from '@ferretry/app/ui';
 import { useQueueActions } from '../queue/queue-actions-context.tsx';
@@ -110,6 +111,10 @@ interface Note {
   readonly kind: 'cancel' | 'enter' | 'edit';
   readonly result: 'done' | 'error';
   readonly message?: string | undefined;
+  /** The message left while its editor stood open: said on the row it became as well, where nothing else is offered any more. */
+  readonly left?: true;
+  /** Nobody knows whether the edit was made: the sentence stands alone, without "was not saved" before it. */
+  readonly unsure?: true;
 }
 
 const refusal = (error: unknown): string | undefined =>
@@ -346,6 +351,10 @@ function useLedgerActions({
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  /** The words the editor opened with: only words that differ are new ones. */
+  const opened = useRef('');
+  /** The last edit that was sent to the computer: its answer may have been lost, and then the message may hold it. */
+  const tried = useRef<{ readonly words: string; readonly text: string } | null>(null);
   const actionHeld = useRef(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const keepRef = useRef<HTMLButtonElement | null>(null);
@@ -439,20 +448,60 @@ function useLedgerActions({
     }
   };
 
+  /** Hands the editor's new words to the message box; `false` when there are none, or no box to take them. */
+  const newWordsBack = (): boolean => {
+    const words = draft.trim();
+    if (words === '' || words === opened.current.trim() || queueApi?.wordsBack === undefined) return false;
+    // The message holds them already: they went with it.
+    if (words === editOf(record.message, readOwnMessageFiles(record.message, record))?.words.trim()) return false;
+    queueApi.wordsBack(words);
+    return true;
+  };
+
+  // The message was taken while its editor stood open: there is nothing left to save, and the new words must not go with it.
+  const settled = record.fate !== 'accepted' && record.fate !== 'queued';
+  // In the conversation (`enabled` is off there) counts as taken, before the last proof of it.
+  const leftWhileEdited = editing && busy === null && (!enabled || (edit === undefined && settled));
+  useEffect(() => {
+    if (!leftWhileEdited) return;
+    setEditing(false);
+    setNote(null);
+    const last = tried.current;
+    if (last !== null && last.words === draft.trim() && queueApi !== null) void askAboutTried(queueApi, last.text);
+    else if (newWordsBack()) setNote({ kind: 'edit', result: 'error', message: LEFT_WHILE_EDITED_COPY, left: true });
+  });
+
+  /** These very words were saved once without an answer: the computer is asked again, and an edit it did make is answered as made. */
+  const askAboutTried = async (api: QueueActions, text: string): Promise<void> => {
+    try {
+      if (await api.edit(record, text)) return;
+    } catch (error) {
+      if (isTooLate(error)) {
+        if (newWordsBack()) setNote({ kind: 'edit', result: 'error', message: LEFT_WHILE_EDITED_COPY, left: true });
+        return;
+      }
+    }
+    if (newWordsBack())
+      setNote({ kind: 'edit', result: 'error', message: UNSURE_WHILE_EDITED_COPY, left: true, unsure: true });
+  };
+
   const saveEdit = async (): Promise<void> => {
     const text = draft.trim();
     if (queueApi === null || edit === undefined || text.length === 0 || actionHeld.current) return;
+    const whole = edit.saved(text);
+    tried.current = { words: text, text: whole };
     setBusy('edit');
     setNote(null);
     try {
-      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, edit.saved(text)));
+      const done = await runResendOnce(actionHeld, () => savingLate(() => queueApi.edit(record, whole), newWordsBack));
       if (done !== undefined) setNote({ kind: 'edit', result: done ? 'done' : 'error' });
       if (done === true) setEditing(false);
     } catch (error) {
       // Typed in the meantime, or gone: this row is stale, and the refresh it triggered fixes it. Anything else (no answer, a
       // passkey not given, any other refusal) changed nothing: the box stays open, with the new words in it.
-      if (error instanceof QueueActionError && error.kind !== 'other') setEditing(false);
-      setNote({ kind: 'edit', result: 'error', message: refusal(error) });
+      const late = isTooLate(error);
+      if (late) setEditing(false);
+      setNote({ kind: 'edit', result: 'error', message: refusal(error), ...(late ? { left: true } : {}) });
     } finally {
       setBusy(null);
     }
@@ -517,6 +566,8 @@ function useLedgerActions({
         hint: 'Change the words before they are typed in',
         icon: <Pencil aria-hidden="true" size={16} />,
         onSelect: () => {
+          opened.current = edit.words;
+          tried.current = null;
           setDraft(edit.words);
           setEditing(true);
         },
@@ -570,7 +621,24 @@ function useLedgerActions({
     );
 
   const again = queueApi?.sendAgain;
-  const panels = !enabled ? null : (
+  const failure =
+    note?.result === 'error' ? (
+      <div className="mx-panel mb-2 text-[11px] text-err" role="alert">
+        {note.unsure === true
+          ? ''
+          : note.kind === 'cancel'
+            ? 'Cancel did not go through — '
+            : note.kind === 'edit'
+              ? 'The edit was not saved — '
+              : 'Enter was not pressed — '}
+        {note.message ?? 'check this row before trying again.'}
+      </div>
+    ) : null;
+  const panels = !enabled ? (
+    note?.left === true ? (
+      failure
+    ) : null
+  ) : (
     <>
       {again !== undefined && queueApi !== null && record.outbox?.refused === true && !reply ? (
         <KeptHerePanel
@@ -621,6 +689,7 @@ function useLedgerActions({
             aria-label="Edit message"
             className="w-full"
             onChange={event => setDraft(event.target.value)}
+            readOnly={busy === 'edit'}
             rows={3}
             value={draft}
           />
@@ -676,16 +745,7 @@ function useLedgerActions({
               : 'Enter pressed — this row updates when the agent has it.'}
         </div>
       ) : null}
-      {note?.result === 'error' ? (
-        <div className="mx-panel mb-2 text-[11px] text-err" role="alert">
-          {note.kind === 'cancel'
-            ? 'Cancel did not go through'
-            : note.kind === 'edit'
-              ? 'The edit was not saved'
-              : 'Enter was not pressed'}{' '}
-          — {note.message ?? 'check this row before trying again.'}
-        </div>
-      ) : null}
+      {failure}
     </>
   );
 
