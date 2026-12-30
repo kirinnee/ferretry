@@ -43,6 +43,64 @@ describe('proseWords', () => {
     ]);
   });
 
+  it('draws where a word is from as plain text: what Durian would read in a def (a link, bold, italic, code) is taken out, nothing else is touched', () => {
+    const line = (from: string): string | undefined =>
+      readWords(proseWords([{ ...CACHE, from }]))[0]
+        ?.def.split('\n')
+        .at(-1);
+    // A part named like a link: the two signs that make a link are parted, so the name stays letters.
+    expect(line('From Pay <b>[x](https://evil.test)</b>')).toBe('From Pay <b>[x]\u200B(https://evil.test)</b>');
+    expect(line('From **bold** and *it* and `code`')).toBe(
+      'From \u2217\u2217bold\u2217\u2217 and \u2217it\u2217 and \u02CBcode\u02CB',
+    );
+    // Everything else stands as it was written: no backslash, no change of a name with a dash or a bracket.
+    for (const same of [
+      'From the project',
+      'From Check-out & Pay (EU)',
+      'From _under_ ~x~ | y # z !',
+      'From https://evil.test and a@b.co',
+      'From Pay\\',
+    ])
+      expect(line(same)).toBe(same);
+  });
+
+  it('is cut as written, and each changed sign is one letter, so the card keeps its length', () => {
+    const [word] = readWords(proseWords([{ ...CACHE, meaning: 'm'.repeat(2_000), from: '*'.repeat(500) }]));
+    expect(word?.def.length).toBeLessThanOrEqual(WORD_LIMITS.glossaryDef);
+    expect(word?.def.split('\n').at(-1)).toBe(`${'\u2217'.repeat(119)}…`);
+  });
+
+  it("is drawn by Durian's own parse as plain text: no link, no bold, no italic, no code comes out of a part's name", () => {
+    const drawn = (from: string): string =>
+      JSON.stringify(
+        mustRead('the cache is warm', 'p-', false, undefined, false, readWords(proseWords([{ ...CACHE, from }]))).doc,
+      );
+    const hostile = drawn('From Pay <b>[x](https://evil.test)</b> **bold** *it* `code`');
+    // The name reaches the card (its letters are there) ...
+    expect(hostile).toContain('evil.test');
+    expect(hostile).toContain('Pay');
+    // ... and nothing of it is a form: no address standing by itself, no segment of bold, italic or code.
+    expect(hostile).not.toContain('"href"');
+    expect(hostile).not.toContain('"https://evil.test"');
+    // Durian writes a form of a def as a flag on its segment: b, i, code, href.
+    for (const flag of ['"b":true', '"i":true', '"code":true']) expect(hostile).not.toContain(flag);
+    // The same line written with those signs left in, as the card got it before, IS read as forms: the row can see them.
+    const before = JSON.stringify(
+      mustRead(
+        'the cache is warm',
+        'p-',
+        false,
+        undefined,
+        false,
+        readWords(
+          JSON.stringify([{ term: 'cache', def: 'saved work\nFrom [x](https://evil.test) **bold** *it* `code`' }]),
+        ),
+      ).doc,
+    );
+    for (const flag of ['"b":true', '"i":true', '"code":true', '"href"']) expect(before).toContain(flag);
+    expect(before).toContain('"https://evil.test"');
+  });
+
   it('cuts a long meaning instead of losing the word, and keeps where it is from', () => {
     const [word] = readWords(proseWords([{ ...CACHE, meaning: 'm'.repeat(2_000) }]));
     expect(word?.def.length).toBeLessThanOrEqual(WORD_LIMITS.glossaryDef);

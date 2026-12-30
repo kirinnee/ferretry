@@ -8,7 +8,7 @@ import { deadlineIn, err } from '@ferretry/std';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
-import { TaskSearch } from '../../../daemon/adapters/store/task-search.ts';
+import { TaskSearch, taskAlikePlan } from '../../../daemon/adapters/store/task-search.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -256,5 +256,76 @@ describe('the board task index job', () => {
     should(await search.find(request)).deepEqual({ rows: [], more: false, partial: true, building: true });
     await search.settled();
     should((await search.find(request)).rows.map(row => row.id)).deepEqual(['F1']);
+  });
+});
+
+describe('the open tasks a new one may repeat', () => {
+  const PROJECT = boardTask().projectId;
+  const alike = async (rig: BoardDbRig, title: string) => {
+    const search = new TaskSearch(rig.db, options);
+    search.kick();
+    await search.settled();
+    return await search.alike({ title, project: PROJECT, deadline: deadlineIn(5_000) });
+  };
+
+  it('should find an open task by any form of any word of the new one, the best first, with whose it is and its words', async () => {
+    const rig = await open();
+    const fence = { text: 'which wood for the fence?', source: 'owner' };
+    await put(rig, boardTask({ id: 'F1', title: 'Fencing the garden', ask: fence, owner: 'f1', assignee: 'f2' }));
+    await put(rig, boardTask({ id: 'F2', title: 'Berries', brief: 'by the fence' }));
+    await put(rig, boardTask({ id: 'F3', title: 'Owl house' }));
+    const found = await alike(rig, 'New garden fences');
+    // The indexed text goes on after the ask with the task's other words.
+    should(found.map(row => ({ ...row, ask: row.ask.replace(/\s+/gu, ' ').trim() }))).deepEqual([
+      { id: 'F1', title: 'Fencing the garden', ask: 'which wood for the fence?', owner: 'f1', assignee: 'f2' },
+      { id: 'F2', title: 'Berries', ask: 'build the board by the fence', owner: boardTask().owner, assignee: null },
+    ]);
+    should((await alike(rig, 'A berry')).map(row => row.id)).deepEqual(['F2']);
+  });
+
+  it('should leave out a dropped one, one of another project, an archived one and a part of a task', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1', title: 'garden fence' }));
+    await put(
+      rig,
+      boardTask({ id: 'F2', title: 'garden fence', parent: { machineId: boardTask().machineId, id: 'F1' as TaskId } }),
+    );
+    await put(
+      rig,
+      boardTask({
+        id: 'F3',
+        title: 'garden fence',
+        dropped: { reason: 'no', at: '2026-12-01T00:00:00.000Z' } as never,
+      }),
+    );
+    await put(rig, boardTask({ id: 'F4', title: 'garden fence', projectId: '22222222-2222-4222-8222-222222222222' }));
+    should((await alike(rig, 'garden fence')).map(row => row.id)).deepEqual(['F1']);
+  });
+
+  it('should answer none, and never an error, with nothing to look for, an index not made yet, or no time left', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1', title: 'garden fence' }));
+    const before = rig.calls.length;
+    const search = new TaskSearch(rig.db, options);
+    const ask = { title: 'garden fence', project: PROJECT };
+    should(await search.alike({ ...ask, title: 'Approve it', deadline: deadlineIn(5_000) })).deepEqual([]);
+    should(rig.calls.length).equal(before);
+    should(await search.alike({ ...ask, deadline: deadlineIn(5_000) })).deepEqual([]);
+    search.kick();
+    await search.settled();
+    should(await search.alike({ ...ask, deadline: deadlineIn(0) })).deepEqual([]);
+    should(await search.alike({ ...ask, deadline: deadlineIn(5_000) })).have.length(1);
+  });
+
+  it('should plan through the full-text index and rows by their number, never a scan of the tasks', async () => {
+    const rig = await open();
+    await put(rig, boardTask({ id: 'F1' }));
+    const plan = taskAlikePlan({ title: 'The garden fences', project: PROJECT });
+    should(plan?.params[0]).equal('{title body}: ("garden"* OR "fenc"*)');
+    const read = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan?.sql ?? ''}`, plan?.params);
+    const steps = read.ok ? read.value.map(row => row.detail) : [];
+    should(steps.filter(step => step.includes('VIRTUAL TABLE INDEX'))).have.length(2);
+    should(steps.filter(step => step.startsWith('SEARCH t '))).have.length(1);
+    should(steps.filter(step => /^SCAN t\b/u.test(step))).deepEqual([]);
   });
 });

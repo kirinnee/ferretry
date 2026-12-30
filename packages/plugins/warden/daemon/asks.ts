@@ -335,14 +335,19 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   /**
    * Closes the open question "Move X to Y?" of a ferret whose login ENDED, because the login works again: what it asked about no longer holds.
-   * An answer already given is never touched, and a question of another trigger or another login is left as it is.
+   * An answer already given is never touched, and a question of another trigger or another login is left as it is. With `askId`: that one question of
+   * this ferret and login, whatever asked it (the hour it was asked in is over).
    */
-  async withdrawMove(sessionId: string, from: string): Promise<void> {
+  async withdrawMove(sessionId: string, from: string, askId?: string): Promise<void> {
     const rows = await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: ['open'] });
     const own: { readonly id: AskId }[] = [];
     for (const row of rows) {
       const proposal = proposalOfKey((await this.asks.show(row.id))?.raiseKey);
-      if (proposal?.sessionId === sessionId && proposal.from === from && proposal.trigger === 'login_ended')
+      if (
+        proposal?.sessionId === sessionId &&
+        proposal.from === from &&
+        (askId === undefined ? proposal.trigger === 'login_ended' : row.id === askId)
+      )
         own.push(row);
     }
     await this.close(own);

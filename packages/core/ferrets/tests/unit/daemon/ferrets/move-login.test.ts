@@ -914,6 +914,47 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
     expect(ctx.runner.starts).toBe(0);
   });
 
+  describe('a ferret started with no model named that has not answered yet: its first turn met a full login', () => {
+    const port = (ctx: Awaited<ReturnType<typeof boot>>) => ctx.h.provided(FerretsPort, 'warden');
+
+    test('is kept on the model its runtime launched it with, also where the other login has another default', async () => {
+      const ctx = await boot({ warden: true }, warden);
+      expect(await port(ctx).launchFacts(ferretId(ctx.id))).toBeUndefined();
+      const keep = await port(ctx).moveKeep?.(ferretId(ctx.id));
+      expect(keep).toEqual({ model: SONNET });
+      const moved = await via(ctx, { model: SONNET }, { agent: 'claude-big', model: SONNET });
+      expect(moved?.ok).toBe(true);
+      expect(ctx.harness.launched.at(-1)).toMatchObject({ runtime: 'claude-big', model: SONNET });
+    });
+
+    test('is not moved when its runtime launches another model by then: nothing is stopped', async () => {
+      const ctx = await boot({ warden: true }, warden);
+      const before = documents(ctx.h, ctx.id);
+      const result = await via(ctx, { model: OPUS }, { model: OPUS });
+      expect(result).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
+      expect(documents(ctx.h, ctx.id)).toEqual(before);
+      expect(ctx.runner.starts).toBe(0);
+    });
+
+    test('is not known where no list says what its runtime launches, or the list cannot be read', async () => {
+      const silent = await boot({ warden: true, source: runtimeSource({ catalog: false }) });
+      expect(await port(silent).moveKeep?.(ferretId(silent.id))).toBeUndefined();
+      await silent.h.stop();
+      const broken = await boot({
+        warden: true,
+        source: { ...runtimeSource(), catalog: async () => await Promise.reject(new Error('unreadable')) },
+      });
+      expect(await port(broken).moveKeep?.(ferretId(broken.id))).toBeUndefined();
+      await broken.h.stop();
+    });
+  });
+
+  test('what a move has to keep is what the ferret was started on where that was named, with its effort', async () => {
+    const ctx = await boot({ warden: true, start: { model: OPUS, effort: 'high' } }, warden);
+    const keep = await ctx.h.provided(FerretsPort, 'warden').moveKeep?.(ferretId(ctx.id));
+    expect(keep).toEqual({ model: OPUS, effort: 'high' });
+  });
+
   test('a keep without a reported effort compares only the exact model', async () => {
     const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const moved = await via(ctx, { model: SONNET }, { model: SONNET });

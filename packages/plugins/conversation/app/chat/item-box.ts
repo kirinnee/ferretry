@@ -1,25 +1,23 @@
 /**
  * ONE MESSAGE BOX for a ferret's page. An item that stands over its own ferret's chat brings no second box: the chat lends the place of its own,
- * at its own foot, and the item's sheet ends above it. A press on the line over the box ("To: …", box-to.tsx) says whom the words go to, the item or the chat.
+ * at its own foot, and the item's sheet ends above it. ONE BOX, ONE ARROW (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is
+ * automatically a reply to agenda"): while an item stands there the words are a reply to it; closing it is the way to write about something else.
  *
- * Each of the two keeps its own words, files, dictation and send, and the one out of sight lives on, out of reach. So nothing typed for the item can go
- * to the chat, or the other way round, whatever happens to the item meanwhile.
+ * Each of the two keeps its own words, files, dictation and send, and the one out of sight lives on, out of reach. So what waits in the chat's box when an
+ * item opens is never taken along by it, whatever happens to the item meanwhile.
  *
  * What stands where is a fact of the page on the screen: kept in memory, by computer and ferret.
  */
 import { useCallback, useSyncExternalStore } from 'react';
 
-export type BoxTo = 'item' | 'chat';
-
 export interface ItemBox {
   /** Where the item's box is drawn, at the foot of its ferret's chat. */
   readonly place?: HTMLElement | undefined;
-  /** The item that stands over the chat, by its number and its title; none while the chat is alone. */
-  readonly item?: { readonly id: string; readonly topic: string } | undefined;
-  readonly to: BoxTo;
+  /** The item that stands over the chat, by its number; none while the chat is alone. */
+  readonly item?: string | undefined;
 }
 
-const NONE: ItemBox = { to: 'item' };
+const NONE: ItemBox = {};
 const boxes = new Map<string, ItemBox>();
 const listeners = new Set<() => void>();
 
@@ -53,22 +51,12 @@ export const beforePlaceGoes = (key: string, leave: () => void): (() => void) =>
   };
 };
 
-/** An item stands over the chat: the words go to it until the person says otherwise. */
+/** An item stands over the chat: the words are a reply to it. */
 export const takeItemBox = (key: string, id: string): (() => void) => {
-  set(key, { ...boxOf(key), item: { id, topic: `^${id}` }, to: 'item' });
+  set(key, { ...boxOf(key), item: id });
   return () => {
-    if (boxOf(key).item?.id === id) set(key, { ...boxOf(key), item: undefined, to: 'item' });
+    if (boxOf(key).item === id) set(key, { ...boxOf(key), item: undefined });
   };
-};
-
-/** The title the item wears now. A new one changes nothing of whom the words go to. */
-export const nameItemBox = (key: string, id: string, topic: string): void => {
-  const held = boxOf(key);
-  if (held.item?.id === id && held.item.topic !== topic) set(key, { ...held, item: { id, topic } });
-};
-
-export const setBoxTo = (key: string, to: BoxTo): void => {
-  if (boxOf(key).item !== undefined && boxOf(key).to !== to) set(key, { ...boxOf(key), to });
 };
 
 const subscribe = (listener: () => void): (() => void) => {

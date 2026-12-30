@@ -1136,181 +1136,66 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     });
   });
 
-  test('a pull request that waits for an earlier repo’s PR is refused with the sentence naming it, even with the owner’s grant, and nothing runs', async () => {
+  test('what the board has before a pull request is a line in the answer of the merge, and holds nothing back', async () => {
     const w = world();
     await w.grant();
     const asked: unknown[] = [];
     const gh = ferretRunner(w, {
       order: async (repo, number) => {
         asked.push([repo, number]);
-        return {
-          kind: 'held',
-          words:
-            'Not yet: this pull request ships after acme/argon#12 (the project’s repo order). Merge that one first.',
-        };
-      },
-    });
-    for (const argv of [
-      ['pr', 'merge', '12', '--squash'],
-      ['pr', 'merge', 'feature', '--squash'],
-    ]) {
-      expect(await gh.ferret(argv)).toEqual({
-        refused: expect.stringContaining('acme/argon#12'),
-      });
-    }
-    expect(asked[0]).toEqual([{ owner: 'acme', name: 'app' }, 12]);
-    expect(gh.ran).toEqual([]);
-    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
-    // The owner's question was never raised for a pull request that must wait.
-    expect(w.store.asks.size).toBe(0);
-  });
-
-  test('a board that cannot be read is no yes: the merge is refused and nothing runs', async () => {
-    const w = world();
-    await w.grant();
-    const gh = ferretRunner(w, {
-      order: async () => {
-        throw new Error('board down');
+        return { kind: 'held', words: 'on the board &F2 waits on &F1 (stack-after).' };
       },
     });
     expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({
-      refused: expect.stringContaining("board's waits"),
+      exitCode: 0,
+      stderr: expect.stringMatching(/(?:^|\n)For you to know: on the board &F2 waits on &F1 \(stack-after\)\.\n$/u),
     });
-    expect(gh.ran).toEqual([]);
-    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
-  });
-
-  test('a pull request nothing holds back merges on the grant as before', async () => {
-    const w = world();
-    await w.grant();
-    const gh = ferretRunner(w, { order: async () => FREE });
-    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
+    expect(asked).toEqual([[{ owner: 'acme', name: 'app' }, 12]]);
     expect(gh.ran).toHaveLength(1);
+    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'succeeded' });
   });
 
-  test('a wait the board gains between consent and dispatch refuses at dispatch, saying which, and nothing runs', async () => {
-    const w = world();
-    await w.grant();
-    // Free when first read (before consent); held when read again at the dispatch boundary (a stack made meanwhile).
-    const reads: unknown[] = [];
-    const gh = ferretRunner(w, {
-      order: async (repo, number) => {
-        reads.push([repo, number]);
-        return reads.length === 1
-          ? FREE
-          : {
-              kind: 'held',
-              words:
-                'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after). It merges once that wait is freed.',
-            };
-      },
-    });
-    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toEqual({
-      refused: expect.stringContaining('&F2 waits on &F1 (stack-after)'),
-    });
-    expect(reads).toHaveLength(2);
+  test('a merge that fails, or that the owner refuses, says nothing of the order', async () => {
+    const gh = ferretRunner(world(), { order: async () => ({ kind: 'held', words: 'on the board &F2 waits.' }) });
+    const refused = await gh.ferret(['pr', 'merge', '12', '--squash']);
+    expect(refused).toHaveProperty('refused');
+    expect(JSON.stringify(refused)).not.toContain('For you to know');
     expect(gh.ran).toEqual([]);
-    expect(gh.poked).toEqual([]);
-    expect(gh.audits.at(-1)).toMatchObject({
-      outcome: 'refused',
-      detail: { reason: 'repo-order', consent: 'topic-grant' },
-    });
-    // The wait freed, the same merge goes out: the refusal spent nothing.
-    reads.length = 0;
-    const free = ferretRunner(w, { order: async () => FREE });
-    expect(await free.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
   });
 
-  test('a board that cannot be read at dispatch is no yes either: the merge is refused and nothing runs', async () => {
-    const w = world();
-    await w.grant();
-    let reads = 0;
-    const gh = ferretRunner(w, {
-      order: async () => {
-        reads += 1;
-        if (reads > 1) throw new Error('board down');
-        return FREE;
-      },
-    });
-    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({
-      refused: expect.stringContaining("board's waits"),
-    });
-    expect(gh.ran).toEqual([]);
-    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
-  });
-
-  test('a wait recorded while the merge-intent audit is pending refuses: the gate is the last thing read before the send', async () => {
-    const w = world();
-    await w.grant();
-    let held = false;
-    const reads: string[] = [];
-    const gh = ferretRunner(w, {
-      duringAudit: async event => {
-        if (event.includes('merge')) held = true;
-      },
-      order: async () => {
-        reads.push(held ? 'held' : 'free');
-        return held
-          ? { kind: 'held', words: 'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after).' }
-          : FREE;
-      },
-    });
-    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toEqual({
-      refused: expect.stringContaining('&F2 waits on &F1 (stack-after)'),
-    });
-    // The first read, the one before the owner's yes is spent, and the last one, after every await before the send.
-    expect(reads).toEqual(['free', 'free', 'held']);
-    expect(gh.ran).toEqual([]);
-    expect(gh.poked).toEqual([]);
-    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
-  });
-
-  test('a gate that is unavailable is not a gate that is clear: unknown refuses, saying the waits could not be read', async () => {
-    const w = world();
-    await w.grant();
-    for (const unknown of [
-      { kind: 'unknown' as const },
-      { kind: 'unknown' as const, words: 'The board could not read 1 task, so it cannot tell.' },
-    ]) {
-      const gh = ferretRunner(w, { order: async () => unknown });
-      const answer = await gh.ferret(['pr', 'merge', '12', '--squash']);
-      expect(answer).toEqual({ refused: unknown.words ?? WAITS_UNREADABLE });
-      expect(gh.ran).toEqual([]);
-      expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
-    }
-  });
-
-  test('Pulls absent with a Board there and a judged head refuses and says so; with no Board it is free; a present Pulls is asked', async () => {
+  test('waits that cannot be read are never "nothing waits": the merge goes out and says so', async () => {
     const w = world();
     await w.grant();
     const board = () => ({ mergeGate: async () => ({}) });
-    const absent = ferretRunner(w, { order: mergeOrderVia({ pulls: () => undefined, board }) });
-    expect(await absent.ferret(['pr', 'merge', '12', '--squash'])).toEqual({ refused: WAITS_UNREADABLE });
-    expect(absent.ran).toEqual([]);
-    expect(absent.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+    const words = 'The board could not read 1 task, so it cannot tell.';
+    for (const [order, said] of [
+      [async () => ({ kind: 'unknown' as const }), WAITS_UNREADABLE],
+      [async () => ({ kind: 'unknown' as const, words }), words],
+      [async () => await Promise.reject(new Error('board down')), WAITS_UNREADABLE],
+      [mergeOrderVia({ pulls: () => undefined, board }), WAITS_UNREADABLE],
+    ] as const) {
+      const gh = ferretRunner(w, { order });
+      expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({
+        exitCode: 0,
+        stderr: expect.stringContaining(said),
+      });
+    }
+  });
 
-    const noBoard = ferretRunner(w, { order: mergeOrderVia({ pulls: () => undefined, board: () => undefined }) });
-    expect(await noBoard.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
-
+  test('with no Board there is nothing to say, and a present Pulls is asked', async () => {
+    const w = world();
+    await w.grant();
+    const none = ferretRunner(w, { order: mergeOrderVia({ pulls: () => undefined, board: () => undefined }) });
+    const quiet = await none.ferret(['pr', 'merge', '12', '--squash']);
+    expect(quiet).toMatchObject({ exitCode: 0 });
+    expect(JSON.stringify(quiet)).not.toContain('For you to know');
     const asked: number[] = [];
+    const pulls = () => ({ mergeOrder: async (_repo: unknown, number: number) => (asked.push(number), FREE) });
     const present = ferretRunner(w, {
-      order: mergeOrderVia({
-        pulls: () => ({
-          mergeOrder: async (_repo, number) => {
-            asked.push(number);
-            return {
-              kind: 'held',
-              words: 'Not yet: the board holds this pull request: &F2 waits on &F1 (stack-after).',
-            };
-          },
-        }),
-        board,
-      }),
+      order: mergeOrderVia({ pulls, board: () => ({ mergeGate: async () => ({}) }) }),
     });
-    expect(await present.ferret(['pr', 'merge', '12', '--squash'])).toEqual({
-      refused: expect.stringContaining('&F2 waits on &F1'),
-    });
-    expect(asked[0]).toBe(12);
+    expect(await present.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
+    expect(asked).toEqual([12]);
   });
 
   test('a merge the tool ran pokes the repository (P10); a refused one pokes nothing', async () => {

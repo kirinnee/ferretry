@@ -1,8 +1,7 @@
 /**
- * NOBODY ELSE HAS LOOKED: the rule that a task is not built on a ferret's word alone. A `make` task that is not `quick` goes
- * `work → built` by a FERRET's move only when a round PASSED for the spec version that stands (the mark `passed()` writes). The
- * rounds' own pass, a merged green pull request, a quick task, the owner and the daemon's own moves are not asked: each of them is
- * its own caller of `stagedWork` and hands it no standing. A task that already stands at built keeps today's way (no hang).
+ * NOBODY ELSE HAS LOOKED: what the story says of a `make` task that is not `quick` and that its lead moves `work → built` before a round PASSED for
+ * the spec version that stands (the mark `passed()` writes). It holds no move back. The rounds' own pass, a quick task, the owner and the daemon's own
+ * moves are not asked: each is its own caller of `stagedWork` and hands it no standing. A task that already stands at built is not asked again.
  *
  * Pure: the standing is read by the caller (one read of the mark file) and handed in. `unreadable` is never taken for a pass.
  */
@@ -16,7 +15,7 @@ export type NoRoundsWhy = 'no-plan' | 'one-runtime' | 'no-git' | 'empty-part';
 export type WhyNoRounds = (task: TaskId) => Promise<NoRoundsWhy | undefined>;
 
 /** `unseen`: it is one of the four and no loop looks at it, so only the owner ends it (`unseen.ts`). */
-export type AskedWhy = NoRoundsWhy | 'unseen';
+type AskedWhy = NoRoundsWhy | 'unseen';
 
 export const NO_ROUNDS_REASON: Readonly<Record<NoRoundsWhy, string>> = {
   'no-plan': 'it has no plan with the owner’s yes, so there is nothing to review it against',
@@ -42,21 +41,6 @@ export type ReviewStanding =
 export const roundStartLine = (id: string): string =>
   `fy round start ${id} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`;
 
-/** The one next step, in words a lead may act on before it reads anything else. */
-export const nobodyLookedWords = (id: string): string =>
-  `nobody else has looked at &${id} yet: start its rounds, they move it to built when they pass (${roundStartLine(id)}). If your change is already committed, take back your own commits of this task first (git revert, by name; never a reset, push nothing unsaid; if a revert clashes, leave everything as it is and say so): the rounds build it from the plan`;
-
-/** A plan that the merge builds: no rounds read it, so the one next step is the merge, and no commit is taken back. */
-const mergeBuildsWords = (id: string): string =>
-  `&${id}'s plan is built by the merge: wait for its pull request to be merged green`;
-
-/** The refusal when it is KNOWN that no review can run: the owner gets an item, the ferret raises none. */
-const noRoundsWords = (id: string, why: NoRoundsWhy): string =>
-  `nobody else has looked at &${id} yet and no review can run here: ${NO_ROUNDS_REASON[why]}. The owner is asked by itself to accept it without a review: ask nothing about it yourself`;
-
-/** One of the four, and nobody else has looked: no word of a loop here, there is none. */
-const unseenWords = (id: string): string =>
-  `nobody else has looked at &${id} yet, so only the owner finishes it. The owner is asked by itself to accept it: ask nothing about it yourself`;
 const isUnseen = (standing: ReviewStanding): boolean => standing.kind === 'none' && standing.noRounds === 'unseen';
 
 /** Whether this task is one a ferret must not build alone: a make task at work that rounds build (`needsRounds`: every make task but a quick one). */
@@ -66,39 +50,12 @@ const heldAtWork = (task: Task): boolean => task.work.stage === 'work' && needsR
 const passedFor = (task: Task, standing: ReviewStanding): boolean =>
   standing.kind === 'passed' && task.work.spec !== undefined && standing.specVersion === task.work.spec.version;
 
-/** The sentence that refuses a ferret's move of `task` to `to`, or `null` when the move is not held back by this rule. */
-export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStanding): string | null => {
+/** Whether `task` goes to `to` without the look, or the merge, that is asked for it: its lead moves it all the same, and the story says so. */
+export const isUnreviewed = (task: Task, to: CardStage, standing: ReviewStanding): boolean => {
   // Every kind and every way to the end: an act (a deletion, going live) is never built, it is done.
-  if (isUnseen(standing))
-    return task.work.stage === 'work' && (to === 'built' || to === 'done') ? unseenWords(task.id) : null;
-  if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
-  if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
-  if (standing.kind === 'unreadable')
-    return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined && standing.noRounds !== 'unseen')
-    return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
-  return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
+  if (isUnseen(standing)) return task.work.stage === 'work' && (to === 'built' || to === 'done');
+  if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return false;
+  if (standing.kind === 'merge-built') return !standing.merged;
+  if (standing.kind === 'none' && standing.noRounds !== undefined) return !tinyAndClear(task.work.triage);
+  return !passedFor(task, standing);
 };
-
-/**
- * A tiny, clear task where no review can run has no loop to wait for, but a done moves only a QUICK task: this one stays at work until
- * its ferret moves it. The done says that, so the job never stands still unsaid.
- */
-const needsNoReviewWords = (id: string): string =>
-  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, tell the owner why none could run: "You asked for a loop. None could run: <why>."`;
-
-/** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
-export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
-  if (isUnseen(standing)) return task.work.stage === 'work' ? unseenWords(task.id) : null;
-  if (!heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
-  if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
-  if (standing.kind === 'unreadable')
-    return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined && standing.noRounds !== 'unseen')
-    return tinyAndClear(task.work.triage) ? needsNoReviewWords(task.id) : noRoundsWords(task.id, standing.noRounds);
-  return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
-};
-
-/** The kind of answer a standing gives, with the reason when one is known: the same done is told again when the answer is another. */
-export const standingKey = (standing: ReviewStanding): string =>
-  standing.kind === 'none' && standing.noRounds !== undefined ? `none-${standing.noRounds}` : standing.kind;

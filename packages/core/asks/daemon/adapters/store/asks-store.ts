@@ -19,6 +19,11 @@ export class AsksStore implements AsksStorePort {
     readonly db: SnapshotWorkerDb,
     /** Told of each ask that a committed write moved beside the one it was about: an item whose act was answered, a question that came onto an item. */
     private readonly moved: (ask: AskId) => void = () => {},
+    /**
+     * Told AFTER a commit that really wrote at least one outbox row (never inside the transaction, never on a replay): the delivery
+     * is due now, not at the next tick of the drain job. It is a wake-up only, so a throw here never turns a stored write into an error.
+     */
+    private readonly wrote: () => void = () => {},
   ) {}
 
   /** The store's write counter: the last `changes` version (every committed write counts). */
@@ -148,11 +153,21 @@ export class AsksStore implements AsksStorePort {
     );
   }
 
+  /** The write is stored: a wake-up that fails costs only the seconds the drain job's own tick would have cost anyway. */
+  #wake(): void {
+    try {
+      this.wrote();
+    } catch {
+      // Never an error of the act: the outbox row is durable and the drain job's tick is still the net under it.
+    }
+  }
+
   /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. What it changes among the acts on items goes with it. */
   async commit(mutation: Mutation): Promise<DbResult<MutationAnswer>> {
     const whole = await withActs(mutation, async plans => await this.together(plans));
     const done = await this.db.mutate(whole.mutation);
     if (done.ok && !done.value.replayed) for (const ask of whole.moved) this.moved(ask);
+    if (done.ok && !done.value.replayed && (mutation.outbox?.length ?? 0) > 0) this.#wake();
     return done;
   }
 }

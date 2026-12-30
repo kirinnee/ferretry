@@ -20,7 +20,8 @@ import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
-import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
+import { AnsweredInChat } from '../components/answered-line.tsx';
+import { ChatAnswers, type ItemAtBox } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useItemComes } from '../hooks/use-item-comes.ts';
@@ -62,10 +63,12 @@ function AgendaLine({
   runtime,
   ferret,
   inItem,
+  itemAtBox,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
   readonly inItem: boolean;
+  readonly itemAtBox: ItemAtBox | undefined;
 }) {
   const daemon = runtime.connection.daemonId;
   const { open: openAgenda } = useAgendaOverlay();
@@ -210,14 +213,18 @@ function AgendaLine({
       {answersPlace === null
         ? null
         : createPortal(
-            <ChatAnswers
-              ferret={ferret}
-              onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
-              // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
-              // A list this device only held, or one cut short, does not know that it is the only one.
-              row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
-              runtime={runtime}
-            />,
+            <>
+              <AnsweredInChat ferret={ferret} onBack={({ ask }) => openAgenda({ daemon, ferret, ask, alone: true })} />
+              <ChatAnswers
+                ferret={ferret}
+                itemAtBox={itemAtBox}
+                onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
+                // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
+                // A list this device only held, or one cut short, does not know that it is the only one.
+                row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
+                runtime={runtime}
+              />
+            </>,
             answersPlace,
           )}
       {drawn && lead !== undefined
@@ -270,8 +277,9 @@ export function createAgendaLinePanel(runtime: AgendaRuntime) {
     const { subject } = props;
     if (subject === undefined || subject === '') return null;
     // The panel is also drawn in an item's own box (with the item): nothing opens by itself there.
-    const inItem = (props as { readonly item?: string }).item !== undefined;
+    const { item, itemAtBox } = props as { readonly item?: string; readonly itemAtBox?: ItemAtBox };
+    const inItem = item !== undefined;
     // A list left open belongs to that ferret: another chat starts closed.
-    return <AgendaLine inItem={inItem} key={subject} ferret={subject} runtime={runtime} />;
+    return <AgendaLine inItem={inItem} itemAtBox={itemAtBox} key={subject} ferret={subject} runtime={runtime} />;
   };
 }

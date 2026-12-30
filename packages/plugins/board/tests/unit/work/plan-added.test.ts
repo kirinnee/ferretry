@@ -61,4 +61,17 @@ describe('what other plugins add to a plan', () => {
     should(shown).containEql(`\n\n${STAYS.text}\n\n**Before you say yes:**`);
     should(shown.split(REACHES.text).length - 1).equal(1);
   });
+
+  it('should keep the first page short: plain lines past 600 letters are counted, not shown', () => {
+    const long = ['a', 'b', 'c'].map(letter => ({ text: letter.repeat(290) }));
+    const { whereWeAre } = planItemWords({
+      name: 'Delivery day',
+      goal: '',
+      markdown: withAdded(PLAN, long),
+      riskTags: [],
+      reasons: ['new-decision'],
+    });
+    should(whereWeAre).containEql(`${'b'.repeat(290)}\n\n1 more under "${ADDED_SECTION}" in the spec.`);
+    should(whereWeAre).not.containEql('ccc');
+  });
 });

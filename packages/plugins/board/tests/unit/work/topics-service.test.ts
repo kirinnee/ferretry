@@ -86,6 +86,7 @@ const rig = (tasks: Task[], options: { failAnnounce?: boolean } = {}): Rig => {
     topic: async id => state.topics.get(id),
     agenda: async id => state.agendas.get(id),
     openAgendas: async () => state.open,
+    joinedAll: async id => [id],
     get available() {
       return state.available;
     },
@@ -95,12 +96,12 @@ const rig = (tasks: Task[], options: { failAnnounce?: boolean } = {}): Rig => {
   const service = new TopicsService({
     asks,
     rows: {
-      idsOn: async (id, limit) =>
+      idsOn: async (ids, limit) =>
         [...store.cards.values()]
           .filter(
             task =>
-              topicAskOf(task) === id ||
-              (task.parent !== null && topicAskOf(store.cards.get(task.parent.id) as Task) === id),
+              ids.includes(topicAskOf(task) as string) ||
+              (task.parent !== null && ids.includes(topicAskOf(store.cards.get(task.parent.id) as Task) as string)),
           )
           .map(task => task.id)
           .slice(0, limit + 1),

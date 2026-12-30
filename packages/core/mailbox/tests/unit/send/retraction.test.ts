@@ -307,6 +307,15 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
     should(log.stoppedSince(ID, 500)).equal('person');
   });
 
+  it('knows the owner’s own stop while it is the newest, and no other', () => {
+    const log = new InterruptCauseLog();
+    log.stopped(ID, 1_000, 'speech-wins', 1_000);
+    should(log.ownerStoppedAt(ID)).equal(1_000);
+    should(log.stoppedSince(ID, 0)).equal('speech-wins');
+    log.stopped(ID, 2_000, undefined);
+    should(log.ownerStoppedAt(ID)).be.undefined();
+  });
+
   it('puts the earlier stop back when a stop was refused, so a refused one never stands in for the one that rewound', () => {
     const log = new InterruptCauseLog();
     log.stopped(ID, 1_000, 'speech-wins');

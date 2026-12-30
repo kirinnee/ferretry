@@ -2,7 +2,7 @@
  * EVERY WISH GETS ITS TASK (docs/board.md), the two words the Board says to a ferret at the moments its harness asks (`ferret.work-rule`):
  *
  * - beside a message of the owner's: triage a wish that is work before the first command, with the one command for it;
- * - before a commit, a push, a pull request or a helper: that no task of the ferret is triaged, with the command that cures it.
+ * - before a commit, a push or a pull request: that no task of the ferret is triaged, with the command that cures it.
  *
  * It is said only to a ferret the owner started, where the board is on and the ferret may make tasks. It never holds what it cannot judge:
  * a helper and a loop's ferret count by the work they were given, a task that ended on the owner's last wish still covers what it

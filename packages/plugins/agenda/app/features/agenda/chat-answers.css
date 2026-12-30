@@ -7,11 +7,16 @@
   min-width: 0;
   padding-top: var(--gap-xs);
 }
+.fy-chat-answers__head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .fy-chat-answers__ask {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 100%;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 28px;
   margin: 0;
@@ -46,6 +51,7 @@
   background: var(--hover-fill);
 }
 .fy-chat-answers__ask:focus-visible,
+.fy-chat-answers__away:focus-visible,
 .fy-chat-answers__refused > button:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
   outline-offset: -2px;
@@ -59,7 +65,7 @@
 .fy-chat-answers__content {
   display: flow-root;
 }
-.fy-chat-answers__stays {
+.fy-chat-answers__goes {
   margin: 0;
   padding: 0 4px;
   color: var(--muted);
@@ -79,6 +85,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.fy-chat-answers__away,
 .fy-chat-answers__refused > button {
   display: inline-flex;
   flex: none;
@@ -98,6 +105,7 @@
   .fy-chat-answers__ask {
     min-height: 44px;
   }
+  .fy-chat-answers__away,
   .fy-chat-answers__refused > button {
     min-width: 44px;
     min-height: 44px;

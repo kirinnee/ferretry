@@ -3,6 +3,7 @@ import {
   BoardPort,
   MAX_MERGE_HOLD_LISTED,
   mergeHoldWords,
+  mergeOrderNote,
   repoWaitWords,
   taskWaitWords,
 } from '../../../contract/index.ts';
@@ -85,6 +86,19 @@ describe('taskWaitWords and mergeHoldWords', () => {
     expect(mergeHoldWords({ waits: [stack], repoWaits: [] })).toBe(taskWaitWords([stack]));
     expect(mergeHoldWords({ waits: [], repoWaits: [repo] })).toBe(repoWaitWords([repo]));
     expect(mergeHoldWords({ waits: [], repoWaits: [] })).toBeUndefined();
+  });
+
+  test('beside a merge the same waits are a plain fact, for they held nothing back', () => {
+    expect(mergeOrderNote({ waits: [stack], repoWaits: [repo] })).toBe(
+      "on the board &F2 waits on &F1 (stack-after); the project's repo order has octo/argon#12 before this pull request.",
+    );
+    expect(mergeOrderNote({ waits: [clash], repoWaits: [] })).toBe('on the board &F3 waits on &F4 (shipped).');
+    expect(mergeOrderNote({ waits: [], repoWaits: [] })).toBeUndefined();
+    const prs = Array.from({ length: 12 }, (_, index) => ({
+      first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
+    }));
+    expect(mergeOrderNote({ waits: [stack], repoWaits: prs as never })).toContain('octo/argon#9 before');
+    expect(mergeOrderNote({ waits: [stack], repoWaits: prs as never })).toContain('and 3 more.');
   });
 
   test('lists at most ten waits and says how many more, so no sentence outgrows a route’s limit', () => {

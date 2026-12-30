@@ -3,7 +3,7 @@ import { requiredSections, type Task, type TaskId, type TriageRecord } from '../
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { neverTinyBeside, neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 import { planFirst } from '../../../daemon/lib/work/never-tiny.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -467,10 +467,13 @@ describe('a ferret does not call such a task tiny or low risk', () => {
                 ...{ kind: 'make', size: 'tiny', risk: 'low', route: 'spec', made: [], lane: 'new' },
               },
             ] as Task['history'],
+            // `child` only holds the card.
+            assignee: 'child',
             ...over,
           }),
         ],
         {
+          helpers: DIRECTORY,
           loops: new MemoryLoopDecisions('on'),
           beside: async (_task, since) => {
             asked.push(since);
@@ -481,37 +484,27 @@ describe('a ferret does not call such a task tiny or low risk', () => {
       );
     const go = { stage: 'work', reason: 'it is small' } as const;
 
-    const held = waits('and delete the old accounts');
-    await expect(held.work.move(F8, go, LEAD)).rejects.toThrow(
-      '&F8 is about deleting something ("delete the old accounts"), which always gets a plan first',
-    );
-    expect(held.store.cards.get(F8)?.work.stage).toBe('triage');
+    // Its lead goes on, and the answer says what is missing: a plan.
+    const lead = waits('and delete the old accounts');
+    expect((await lead.work.move(F8, go, LEAD)).next).toContain('plan');
+    expect(lead.store.cards.get(F8)?.work.stage).toBe('work');
     // Only what came after the triage: the rest was judged with it.
     expect(asked).toEqual([TRIAGED]);
-    await expect(waits(new Error('Asks is down')).work.move(F8, go, LEAD)).rejects.toThrow(
-      'run the same command again',
-    );
+    // What was written beside cannot be read: it is no "still tiny".
+    expect((await waits(new Error('Asks is down')).work.move(F8, go, LEAD)).next).toContain('plan');
 
     for (const harmless of ['in blue, please', undefined]) {
-      const small = waits(harmless);
-      const moved = await small.work.move(F8, go, LEAD).then(
-        () => 'moved',
-        (error: unknown) => String(error),
-      );
-      // It wants its plan then; that is another sentence, and not about his words.
-      expect(moved).toContain('has no approved spec');
-      expect(moved).not.toContain('always gets a plan first');
+      const led = waits(harmless);
+      expect((await led.work.move(F8, go, LEAD)).next).toContain('Moved without');
+      expect(led.store.cards.get(F8)?.work.stage).toBe('work');
     }
     // One that was at work, was parked and goes on: a triage is not taken there, so it gets its plan; with harmless words it goes on.
     const goesOn = async (words: string) =>
       await waits(words, { work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never })
         .work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD)
-        .then(
-          () => 'moved',
-          (error: unknown) => String(error),
-        );
-    expect(await goesOn('and delete the old accounts')).toContain('fy task stage F8 spec');
-    expect(await goesOn('in blue, please')).toBe('moved');
+        .then(answer => answer.next);
+    expect(await goesOn('and delete the old accounts')).toContain('it is not tiny any more');
+    expect(await goesOn('in blue, please')).toBeUndefined();
 
     // The owner moves their own task as they like.
     const his = await waits('and delete the old accounts')

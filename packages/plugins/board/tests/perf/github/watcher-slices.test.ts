@@ -1,5 +1,4 @@
 import { afterEach, describe, it } from 'bun:test';
-import {} from '../../support/board.ts';
 import should from 'should';
 import type { Task, PrLink } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
@@ -40,7 +39,7 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
 const rigged = async (): Promise<BoardDbRig> => {
-  const rig = await boardDbRig();
+  const rig = await boardDbRig(undefined, { realTime: true });
   rigs.push(rig);
   return rig;
 };
@@ -97,7 +96,7 @@ describe('GitHubWatcher: one tick on a very large board', () => {
       sessions: { cwdOf: async () => null },
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
-      nudges: { send: async () => undefined },
+      pulls: { followed: async () => [], owe: async () => undefined, look: async () => undefined },
       clock: { now, random: () => 0.5, yieldToLoop: afterIo },
       diagnostics,
       unfiled: new UnfiledRefiler({

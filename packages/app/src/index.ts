@@ -679,6 +679,7 @@ export * from './compose/live-markdown.ts';
 export * from './compose/live-markdown-editor.tsx';
 export * from './compose/md-compose.ts';
 export * from './compose/quote.ts';
+export * from './compose/command-words.ts';
 export * from './compose/ferret-scope.ts';
 export * from './compose/composer-keybinding.ts';
 export * from './compose/controls.ts';

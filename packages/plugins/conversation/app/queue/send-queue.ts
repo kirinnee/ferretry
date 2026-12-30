@@ -12,6 +12,7 @@ import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
+import { messageText } from '../composer/seam.ts';
 import { markTakenBack } from './taken-back.ts';
 import {
   type OutboxEntry,
@@ -197,23 +198,25 @@ const joinedFate = (row: LedgerSendRecord, state: QueuedMessage['state']): Ledge
   return row.fate === 'timed_out' || row.fate === 'unaccounted' ? 'accepted' : row.fate;
 };
 
-/** The person's own spoken words: sent by the owner, no ferret or Ferretry feature behind it, and the voice markers on it. */
-const isOwnSpoken = (message: QueuedMessage): boolean =>
+/** The owner's own message: typed, spoken, or an answer on an item; no ferret and nothing of Ferretry behind it. */
+const isOwners = (message: QueuedMessage): boolean =>
   message.sender === 'human' &&
   message.from === undefined &&
   message.fromName === undefined &&
-  (message.by === undefined || message.by.kind === 'owner') &&
-  readVoiceMessage(message.text) !== null;
+  (message.by === undefined || message.by.kind === 'owner');
+
+/** The person's own spoken words: the owner's message with the voice markers on it. */
+const isOwnSpoken = (message: QueuedMessage): boolean => isOwners(message) && readVoiceMessage(message.text) !== null;
 
 /**
  * The ledger row as the queue's word leaves it. A tombstone ("nothing was typed": the ferret was busy, so the typing was
- * refused) on a SPOKEN message of the person's, while the queue still holds the same message as waiting or has delivered it, is
+ * refused) on a message of the person's, while the queue still holds the same message as waiting or has delivered it, is
  * not a take-back: the queue goes on with it. Without this the tombstone kept its flag, the queue message counted as seen,
- * and the fold dropped the row, so the person's words stood nowhere. A message this device just took back never revives, and
- * a queue that cancelled the message keeps the tombstone (one it gave up: {@link givenBack}). A typed message keeps today's rule.
+ * and the fold dropped the row, so the person's words stood nowhere, not even on the device that sent them. A message this device just took back never revives, and
+ * a queue that cancelled the message keeps the tombstone (one it gave up: {@link givenBack}).
  */
 const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
-  if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
+  if (row.withdrawn !== true || !isOwners(message) || takenBack.has(row.sendId)) return row;
   const live = message.state === 'queued' || message.state === 'typing' || isQueueArrived(message.state);
   if (!live) return row;
   const { withdrawn: _withdrawn, ...open } = row;
@@ -238,7 +241,12 @@ const joinedRow = (
   message: QueuedMessage,
   takenBack: ReadonlySet<string>,
 ): LedgerSendRecord => {
-  const row = givenBack(revived(held, message, takenBack), message, takenBack);
+  const live = givenBack(revived(held, message, takenBack), message, takenBack);
+  // The ledger's row is made anew at every try of typing, so its time moves; a typed message that waits stands at the time it was sent.
+  const row =
+    isQueueWaiting(message.state) && isOwners(message) && !isOwnSpoken(message)
+      ? { ...live, acceptedAt: message.enqueuedAt }
+      : live;
   const view: QueueView = {
     ...viewOf(message),
     ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state))
@@ -255,11 +263,16 @@ const joinedRow = (
       queue: view,
     };
   }
-  // NEVER SENT, and the row is a TURN OF SEVERAL (it names a part of Ferretry where the message names none): the queue gives each of
-  // them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
-  if (fate === 'timed_out' && row.by?.feature !== undefined && view.by?.feature === undefined)
+  // NEVER SENT, OR STILL WAITING, and the row is a TURN OF SEVERAL (it names another part of Ferretry than the message does): the queue
+  // gives each of them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
+  if (
+    (fate === 'timed_out' || (isQueueWaiting(message.state) && row.withdrawn !== true)) &&
+    row.by?.feature !== undefined &&
+    row.by.feature !== view.by?.feature
+  )
     return {
       ...synthesize(message),
+      queue: view,
       fate,
       ...(row.unaccountedReason === undefined ? {} : { unaccountedReason: row.unaccountedReason }),
     };
@@ -334,6 +347,8 @@ type QueueCancel = (record: { readonly sendId: string }) => Promise<boolean>;
 export interface QueueActions {
   readonly edit: QueueEdit;
   readonly cancel: QueueCancel;
+  /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
+  readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.
@@ -370,7 +385,7 @@ export const queueActions = (
   client: QueueClient | null,
   ferretId: string,
   refresh: () => void,
-  outbox?: Pick<SendOutbox, 'edit' | 'cancel'>,
+  outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
   const run = async (
@@ -395,6 +410,15 @@ export const queueActions = (
   };
   return {
     ...(watch === undefined ? {} : { watch }),
+    ...(outbox?.sendAgain === undefined
+      ? {}
+      : {
+          sendAgain: async record => {
+            const went = (await outbox.sendAgain?.(record.sendId)) === true;
+            refresh();
+            return went;
+          },
+        }),
     edit: async (record, text) => {
       if ((await outbox?.edit(record.sendId, text)) === 'edited') {
         refresh();
@@ -436,6 +460,8 @@ export interface OutboxView {
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
+  /** An answer on an agenda item, not a message of the box: it is changed and taken back on the item, never here. */
+  readonly reply?: true;
 }
 
 /**
@@ -486,7 +512,8 @@ export const joinOutbox = (
       return {
         sendId: entry.id,
         acceptedAt: entry.createdAt,
-        message: entry.message,
+        // As the ferret will get it, so its card is whole at the press; Edit takes the person's own words out of it.
+        message: messageText(entry.message, entry.references ?? [], entry.about),
         attachmentIds: [...entry.attachmentIds],
         fate: delivered ? 'delivered' : 'accepted',
         // The machine's own word that it has it, so the row is held as "landing" until the transcript carries it.

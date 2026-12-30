@@ -90,6 +90,7 @@ import type {
   MoveFailure,
   MoveOptions,
   AgentJob,
+  StoppedAgentJobs,
   ResumeOptions,
   FerretStartedPayload,
   FerretId,
@@ -417,9 +418,12 @@ export interface FerretsPorts {
    * with `replaceLiveTerminal`. Unbound, a move answers `plugin_unavailable`.
    */
   move?(ferret: FerretId, runtime: string, options: MoveOptions): Promise<unknown>;
+  /** The moves module's read of what a move must not change (`FerretsApi.moveKeep`). Unbound: not known. */
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /** The moves module's read of the agent's own background jobs (the Warden's, through its port). Unbound: none. */
   agentJobs?: {
     blocking(ferret: FerretId): Promise<readonly AgentJob[]>;
+    stop(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   };
   /**
    * The ferret's private session folder on the internal `sessions` root and its spawn stamp (U2). Unbound, neither

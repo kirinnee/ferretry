@@ -1,4 +1,4 @@
-import { FERRET_CHANNEL_FOLDER } from '../../../contract/sessions-root.ts';
+import { FERRET_CHANNEL_FOLDER, queuedMessageName } from '../../../contract/sessions-root.ts';
 
 /**
  * How the daemon hands an agent a message through a FILE, and how the app reads that hand-off back.
@@ -70,17 +70,10 @@ export function isFileBackedQueue(payload: string): boolean {
 }
 
 /**
- * A send id that may name a queued-message file: inside the protocol's closed grammar (`queued-[\w-]{1,128}`), and in
- * LOWER case only. On a filesystem that ignores case (macOS by default) two ids that differ only by case would name one
- * file, so the later send would overwrite the earlier one still waiting in the queue; an id with a capital takes a fresh
- * (lower-case) id instead, which only loses the link from the file to its send's row. Send ids are lower case in practice.
- */
-const QUEUED_NAME = /^[a-z0-9_-]{1,128}$/u;
-
-/**
- * The queued-message file for `sendId`, relative to the ferret's own session folder: `channel/queued-<send id>.md`, the
- * name the app reads back out of the pointer (`turn-handoff.ts`). An id outside the grammar names no file.
+ * The queued-message file for `sendId`, relative to the ferret's own session folder: `channel/queued-<name>.md`, whose id is read back out of
+ * the pointer ({@link queuedMessageName}). An id that makes no name names no file.
  */
 export function queuedPayloadFile(sendId: string): string | undefined {
-  return QUEUED_NAME.test(sendId) ? `${FERRET_CHANNEL_FOLDER}/queued-${sendId}.md` : undefined;
+  const name = queuedMessageName(sendId);
+  return name === undefined ? undefined : `${FERRET_CHANNEL_FOLDER}/queued-${name}.md`;
 }

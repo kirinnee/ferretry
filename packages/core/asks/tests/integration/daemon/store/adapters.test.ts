@@ -82,6 +82,39 @@ describe('every way the database can fail says so in words', () => {
   });
 });
 
+describe('the wake after a commit that wrote an outbox row', () => {
+  const sending = (requestId: string) => ({
+    request: { caller: 'c', requestId, digest: requestDigest(requestId), result: '{}' },
+    statements: [],
+    outbox: [{ effectId: `deliver:${requestId}`, kind: 'deliver', payload: '{}' }],
+  });
+
+  test('it comes once, after the commit; a replay and a write with no outbox row give none; a wake that throws changes nothing', async () => {
+    const rig = await fresh();
+    let woken = 0;
+    const store = new AsksStore(rig.db(), undefined, () => {
+      woken += 1;
+      throw new Error('the job host is gone');
+    });
+    expect((await store.commit(sending('one'))).ok).toBe(true);
+    expect(woken).toBe(1);
+    expect((await store.commit(sending('one'))).ok).toBe(true);
+    expect(woken).toBe(1);
+    const quiet = { ...sending('two'), outbox: [] };
+    expect((await store.commit(quiet)).ok).toBe(true);
+    expect(woken).toBe(1);
+    // The row the throwing wake could not hurry is stored and waits for the drain's own tick.
+    const claimed = unwrap(await rig.db().claim(10, 1_000));
+    expect(claimed.effects.map(effect => effect.effectId)).toEqual(['deliver:one']);
+  });
+
+  test('a store built with no wake commits an outbox row as it always did', async () => {
+    const rig = await fresh();
+    const store = new AsksStore(rig.db());
+    expect((await store.commit(sending('plain'))).ok).toBe(true);
+  });
+});
+
 describe('the lazy database a half builds over the open that is still running', () => {
   test('every call waits for the open, then goes to the real worker', async () => {
     const rig = await fresh();

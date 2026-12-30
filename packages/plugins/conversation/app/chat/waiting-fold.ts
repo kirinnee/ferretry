@@ -64,6 +64,22 @@ export const machineShownIds = (
   return ids;
 };
 
-/** The messages this device kept drawn after the machine accepted them, whose own row the chat now shows: let go. */
-export const landedIdsShown = (shown: ReadonlySet<string>, entries: readonly OutboxEntry[]): readonly string[] =>
-  entries.filter(entry => entry.phase === 'sent' && shown.has(entry.id)).map(entry => entry.id);
+/**
+ * Of those, the ids whose machine row STAYS: the transcript carries it, or its fate is final. A row that is only being typed is drawn too, but a ferret
+ * at work may refuse the typing, and then it waits again and is hidden: this device must not have let go of its own by then.
+ */
+export const machineLandedIds = (
+  transcript: readonly TranscriptEntry[],
+  machineRows: readonly LedgerSendRecord[],
+  nowMs: number,
+): ReadonlySet<string> => {
+  const open = new Set(
+    machineRows.filter(row => row.fate === 'accepted' || row.fate === 'queued').map(row => row.sendId),
+  );
+  const worn = new Set(placeLedgerRows(transcript, machineRows, nowMs).flatMap(entry => entry.send?.sendId ?? []));
+  return new Set([...machineShownIds(transcript, machineRows, nowMs)].filter(id => worn.has(id) || !open.has(id)));
+};
+
+/** The messages this device kept drawn after the machine accepted them, whose own row the chat now shows for good: let go. */
+export const landedIdsShown = (landed: ReadonlySet<string>, entries: readonly OutboxEntry[]): readonly string[] =>
+  entries.filter(entry => entry.phase === 'sent' && landed.has(entry.id)).map(entry => entry.id);

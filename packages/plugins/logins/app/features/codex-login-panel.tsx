@@ -33,7 +33,7 @@
 import type { CodexLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
 import { Check, CheckCircle2, Copy, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { cn, SignInCode } from '../ui.ts';
+import { cn, lateWords, SentValue, SignInCode, takenWords } from '../ui.ts';
 import { ActionRow, Button } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui.ts';
 import { SignInDemo } from './sign-in-demo.tsx';
@@ -334,6 +334,7 @@ export function CodexLoginPanel({
               kind="address"
               link={flow.verificationUrl}
               send={onSubmitAddress}
+              asks="ChatGPT"
               disabled={busy}
               problem={refusal ?? undefined}
             />
@@ -428,6 +429,7 @@ export function CodexLoginPanel({
                   kind="address"
                   link={flow.verificationUrl}
                   send={onSubmitAddress}
+                  asks="ChatGPT"
                   disabled={busy}
                   problem={refusal ?? undefined}
                 >
@@ -445,9 +447,7 @@ export function CodexLoginPanel({
 
         {flow?.state === 'finishing' ? (
           <div className="flex flex-col gap-3">
-            <p className="m-0 text-ui leading-base text-muted" role="status">
-              Codex is finishing the sign-in…
-            </p>
+            <SentValue label="The address you pasted" words={takenWords('ChatGPT')} late={lateWords('ChatGPT')} />
             <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
           </div>
         ) : null}

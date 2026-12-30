@@ -45,6 +45,7 @@ export function WithSlotPanels({
       // A page that asks what this device may do, with a client that names its machine: it may.
       authority: () => OPEN,
       pluginOff: () => false,
+      partClosed: () => false,
       reach: () => ({}),
       place: () => null,
       half: (_daemon: string, plugin: string) => ({
