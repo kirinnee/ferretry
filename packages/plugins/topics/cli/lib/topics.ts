@@ -6,7 +6,9 @@ import {
   TopicJoinResultSchema,
   type TopicRead,
   TopicReplaceSchema,
+  TidyLinesSchema,
   TopicUnjoinResultSchema,
+  askReference,
   changesText,
   topicChanges,
   topicReference,
@@ -54,6 +56,8 @@ const whose = (item: { readonly from?: string }): string =>
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 50;
+/** How many more lines a read for one ferret has than it sent: read apart from the contract's own schema, which does not carry it. */
+const MORE = z.looseObject({ more: z.number().int().nonnegative().optional() });
 
 /** The daemon calls the topic verbs need; the controller never sees a status code. */
 export interface TopicsClient {
@@ -281,7 +285,33 @@ export class TopicsController {
     }
     if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
     if (more) lines.push('the list goes on: more topics exist than were read');
+    lines.push(...(await this.#tidiedByOthers(ferret)));
     this.io.success(lines.join('\n'));
+  }
+
+  /**
+   * What other ferrets closed, deleted or joined of this ferret's own things in the last 30 days (the daemon keeps the five newest and counts the rest):
+   * one line each, and NOTHING at all, not even a heading, when there is none or the read fails. What was taken back is not in it.
+   */
+  async #tidiedByOthers(ferret: string): Promise<string[]> {
+    const read = await this.client.call('GET /v1/tidy', { query: { ferret } }).then(
+      answer => TidyLinesSchema.safeParse(answer),
+      () => undefined,
+    );
+    if (read === undefined || !read.success || read.data.lines.length === 0) return [];
+    const reference = (what: 'topic' | 'item', id: string): string =>
+      what === 'topic' ? topicReference(id) : askReference(id);
+    const rows = read.data.lines.map(line => {
+      const act =
+        line.kind === 'joined' && line.into !== undefined
+          ? `joined into ${reference(line.what, line.into)}`
+          : line.kind === 'deleted'
+            ? 'deleted'
+            : 'closed';
+      return `${reference(line.what, line.ask)} '${line.title}' ${act} by ${line.byName}${line.why === undefined ? '' : `: ${line.why}`}`;
+    });
+    const more = MORE.safeParse(read.data).data?.more ?? 0;
+    return ['Tidied by other leads:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
   }
 
   /** `fy topic items <id> [--state S] [--before ID]`: the items on a topic, newest first; the closed ones go on by `--before`. */

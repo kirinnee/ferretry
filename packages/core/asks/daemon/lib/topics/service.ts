@@ -16,6 +16,7 @@ import * as askedBack from './asked-back.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
+import * as onePress from './one-press.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
@@ -83,9 +84,13 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
+  async raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
     // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
-    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), ferret);
+    const make: typeof this.createAgenda = (...args) => this.createAgenda(...args);
+    const made = await agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, make, ferret);
+    // The question is asked, whatever becomes of the other one: the clock looks again.
+    if (ferret !== undefined) await onePress.foldAll(this.#ctx).catch(() => undefined);
+    return made;
   }
 
   oneOff(
@@ -142,6 +147,15 @@ export class TopicsService {
 
   giveBackAsked(...args: Rest<typeof askedBack.giveBack>) {
     return askedBack.giveBack(this.#ctx, ...args);
+  }
+
+  /** The item's own "Build it?" gives way to the Approve of the plan on it (`one-press.ts`): what its ferret is told, and the etag when it was written. */
+  onePress(ref: AskRef) {
+    return onePress.foldOne(this.#ctx, ref);
+  }
+
+  onePressAll() {
+    return onePress.foldAll(this.#ctx);
   }
 
   addFact(...args: Rest<typeof itemWrites.addFact>) {

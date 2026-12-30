@@ -212,6 +212,29 @@ describe('the reader’s own send', () => {
     await view.unmount();
   });
 
+  it('lands through a queued file before the ledger said so: its own words stand in the very frame it lands', async () => {
+    const handoffs = source();
+    const pointer = queuedMessageInstruction('/s/channel/queued-send-1.md');
+    const lands = (send: LedgerSendRecord) =>
+      landed(send, { text: pointer, handoff: parseHandoffPointer(pointer) ?? undefined });
+    const send = record({ path: undefined, message: ATTACHED, attachmentIds: ['att_1'] });
+    const view = await mount(inSession(handoffs.value, [travelling(send)]));
+    const bubble = bubbleOf(view);
+    expect(bubble.textContent).toContain('Continue');
+
+    await view.render(inSession(handoffs.value, [lands(send)]));
+    expect(bubbleOf(view)).toBe(bubble);
+    expect(bubble.textContent).toContain('Continue');
+    expect(bubble.textContent).not.toContain('Opening the message');
+    expect(bubble.textContent).not.toContain('Read the queued message');
+    await view.unmount();
+
+    // A file that is another send's holds other words: they are not guessed.
+    const other = await mount(inSession(handoffs.value, [lands(record({ sendId: 'send-2', path: undefined }))]));
+    expect(other.container.textContent).toContain('Opening the message');
+    await other.unmount();
+  });
+
   it('reads the same through a turn file: its own copy while it travels and while the file is read', async () => {
     const handoffs = source();
     const send = record({ path: 'turn-file', turn: 9, message: ATTACHED, attachmentIds: ['att_1'] });

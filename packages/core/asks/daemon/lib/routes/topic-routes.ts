@@ -10,6 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import {
   type AgendaCreate,
+  type AskId,
   AgendaCreateSchema,
   type RequestMeta,
   AgendaReplaceSchema,
@@ -139,6 +140,10 @@ export function topicRoutes(
       throw new NoEffectError(400, why.join('. '), 'invalid');
   };
 
+  /** The item is written: a look at its own question beside a plan that fails takes nothing back. */
+  const pressed = async (by: string, id: AskId): Promise<{ readonly etag?: string; readonly hint?: string }> =>
+    isOwner(by) ? {} : await service.onePress(id).catch(() => ({}));
+
   /**
    * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
@@ -152,12 +157,13 @@ export function topicRoutes(
     await contextHeld(by, body.item, true);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
-    return await service.createItem(
+    const made = await service.createItem(
       'asks',
       body,
       { requestId, by },
       { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
     );
+    return { ...made, ...(await pressed(by, made.id)) };
   };
 
   return {
@@ -215,6 +221,7 @@ export function topicRoutes(
     'GET /v1/tidy': guarded(async call => {
       const ask = queryValue(call.request, 'ask');
       const limit = queryValue(call.request, 'limit');
+      const ferret = queryValue(call.request, 'ferret');
       const number = ask === undefined ? undefined : Number(ask.replace(/^[A-Za-z#]+/u, ''));
       if (number !== undefined && !Number.isSafeInteger(number))
         throw new ApiError(400, `ask must be the number of a topic, as A12: "${ask ?? ''}" is not`, 'invalid');
@@ -225,6 +232,7 @@ export function topicRoutes(
         await service.tidyLines({
           ...(number === undefined ? {} : { ask: number }),
           ...(count === undefined ? {} : { limit: count }),
+          ...(ferret === undefined ? {} : { ferret, by: actorId(call) }),
         }),
       );
     }),
@@ -342,11 +350,10 @@ export function topicRoutes(
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
         await contextHeld(meta.by, either.body.item);
-        return jsonResponse(
-          await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
-            ferret: checks && !isOwner(meta.by),
-          }),
-        );
+        const written = await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
+          ferret: checks && !isOwner(meta.by),
+        });
+        return jsonResponse({ ...written, ...(await pressed(meta.by, pathId(call) as never)) });
       }
       const body = either.body;
       return jsonResponse(
