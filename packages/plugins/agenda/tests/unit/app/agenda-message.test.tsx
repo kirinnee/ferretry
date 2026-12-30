@@ -398,6 +398,29 @@ describe('the reply card holds the item: the question, the choices and what was 
     expect(root.querySelector('.fy-agenda-msg-raw')).toBeNull();
   });
 
+  it('the press keeps the focus on the SAME button, and a second press folds the list again', async () => {
+    const { root } = await draw(picked(itemOf(NINE), 'Ferns'));
+    const before = root.querySelector('.fy-agenda-msg-more') as HTMLButtonElement;
+    before.focus();
+    expect(document.activeElement).toBe(before);
+    await click(root, '.fy-agenda-msg-more');
+    const after = root.querySelector('.fy-agenda-msg-more') as HTMLButtonElement;
+    expect(after).toBe(before);
+    expect(document.activeElement).toBe(before);
+    expect(after.textContent).toBe('Show fewer');
+    await click(root, '.fy-agenda-msg-more');
+    expect(root.querySelector('.fy-agenda-msg-more')).toBe(before);
+    expect(before.textContent).toBe('and 8 more');
+    expect(before.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('one long choice that is the only one has nothing to fold: no "and 0 more"', async () => {
+    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const { root } = await draw(picked(itemOf([long]), long));
+    expect(lines(root)).toEqual([`${long} Picked`]);
+    expect(root.querySelector('.fy-agenda-msg-more')).toBeNull();
+  });
+
   it('a list the text itself cut off ("and 3 more") says so, folded or shown', async () => {
     const many = Array.from({ length: 15 }, (_, at) => `Bed number ${at + 1}`);
     const { root } = await draw(picked(itemOf(many), 'Bed number 2'));

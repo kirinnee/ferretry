@@ -41,10 +41,12 @@ export function foldChoices(
 ): { readonly shown: AskedQuestion['choices']; readonly hidden: number; readonly foldable: boolean } {
   const { choices } = asked;
   const folds = choices.length > FOLD_OVER || choices.some(choice => choice.label.length > LONG_CHOICE);
-  if (!folds || open) return { shown: choices, hidden: asked.more ?? 0, foldable: folds };
   const picked = choices.filter(choice => choice.picked === true);
-  const shown = picked.length > 0 ? picked : choices.slice(0, FOLDED_FIRST);
-  return { shown, hidden: choices.length - shown.length + (asked.more ?? 0), foldable: true };
+  const closed = folds ? (picked.length > 0 ? picked : choices.slice(0, FOLDED_FIRST)) : choices;
+  // Something is only "foldable" when folding leaves something behind: one long choice that is the only one has nothing to fold.
+  const foldable = closed.length < choices.length;
+  if (!foldable || open) return { shown: choices, hidden: asked.more ?? 0, foldable };
+  return { shown: closed, hidden: choices.length - closed.length + (asked.more ?? 0), foldable };
 }
 
 /** The title of an item the text did not name, when the app holds it; `undefined` when it does not. */
@@ -117,38 +119,24 @@ function AskedBlock({ asked }: { readonly asked: AskedQuestion }) {
           ))}
         </ul>
       )}
-      {foldable && (!open || hidden > 0) ? (
+      {foldable ? (
         <div className="fy-agenda-msg-fold">
-          {!open && hidden > 0 ? (
-            <button
-              aria-controls={listId}
-              aria-expanded={false}
-              className="fy-agenda-msg-more"
-              onClick={event => {
-                event.stopPropagation();
-                setOpen(true);
-              }}
-              type="button"
-            >
-              and {hidden} more
-            </button>
-          ) : null}
+          {/* What the text itself cut off stays said when all is shown. The note and the button keep their places, so the button is the SAME
+              element before and after a press: the focus stays on it and a second press folds the list again. */}
           {open && hidden > 0 ? <span className="fy-agenda-msg-more-note">and {hidden} more</span> : null}
+          <button
+            aria-controls={listId}
+            aria-expanded={open}
+            className="fy-agenda-msg-more"
+            onClick={event => {
+              event.stopPropagation();
+              setOpen(shown => !shown);
+            }}
+            type="button"
+          >
+            {open ? 'Show fewer' : `and ${hidden} more`}
+          </button>
         </div>
-      ) : null}
-      {foldable && open ? (
-        <button
-          aria-controls={listId}
-          aria-expanded
-          className="fy-agenda-msg-more"
-          onClick={event => {
-            event.stopPropagation();
-            setOpen(false);
-          }}
-          type="button"
-        >
-          Show fewer
-        </button>
       ) : null}
     </div>
   );

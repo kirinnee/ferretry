@@ -209,9 +209,13 @@
   color: var(--bubble-fg, var(--fg));
   font-weight: var(--weight-strong);
 }
+/* "Picked" is a smaller, lighter word set apart from the label, so the two do not read as one name. */
 .fy-agenda-msg-picked {
   color: var(--accent-strong);
   flex: 0 0 auto;
+  font-size: 0.9em;
+  font-weight: var(--weight-normal, 400);
+  margin-left: var(--gap-sm);
   white-space: nowrap;
 }
 .fy-agenda-msg-fold {
@@ -239,6 +243,7 @@
 }
 .fy-agenda-msg-more-note {
   color: var(--muted);
+  margin-right: var(--gap-sm);
 }
 .fy-message .fy-agenda-msg-nothing {
   color: var(--muted);
@@ -256,10 +261,22 @@
 .fy-message-user:has(> .fy-agenda-msg) {
   row-gap: 4px;
 }
+/* THE TIME STANDS ON THE CARD'S FIRST LINE: that line is one height (the blue pill is the tallest thing on it) with all of it centred, and
+   the foot beside it is the same height centred, so the time, the title and the sign share one middle line with or without a pill. */
+.fy-agenda-msg-row {
+  align-items: center;
+  min-height: 2rem;
+}
+.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
+  align-items: center;
+  min-height: 2rem;
+}
 /* A finger gets its 44px without the line growing: the hit area is laid over the small words. */
 @media (pointer: coarse) {
   .fy-agenda-msg-more {
-    margin: -12px 0;
-    padding: 12px 0;
+    align-items: center;
+    display: inline-flex;
+    margin: -14px 0;
+    min-height: var(--target-floor, 44px);
   }
 }
