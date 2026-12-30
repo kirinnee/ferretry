@@ -1,0 +1,293 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { answer, askedNumbers, prNode, prUrl } from '../../unit/github/support.ts';
+import { triage } from '../../unit/work/fixtures.ts';
+import { TOPIC } from '../../support/work.ts';
+import { child, top } from '../../support/work-dispatch-world.ts';
+import { okay, refused, world, type World } from './flow-world.ts';
+import { boot } from './harness.ts';
+
+setDefaultTimeout(60_000);
+
+/**
+ * ONLY A LEAD MOVES A TASK (docs/board.md), over the real Board half: its store, its routes, its hooks and its GitHub watch. `f1` leads, `h1` is its helper.
+ */
+const PR = 41;
+const PLAN = { version: 1, markdown: '# Spec\n\nThe water comes at six.\n' };
+const YES = { ...PLAN, approved: { via: 'owner', at: '2026-11-06T09:00:00.000Z' } };
+
+/** What stands beside the next message of a ferret, and why its commit waits: every word the Board has at that moment. */
+const rules = (w: Pick<World, 'contribution'>) =>
+  w.contribution('ferret.work-rule') as readonly {
+    readonly item: {
+      note(ferret: string): Promise<string | undefined>;
+      handOver(ferret: string): Promise<string | undefined>;
+    };
+  }[];
+const news = async (w: Pick<World, 'contribution'>, ferret = 'f1'): Promise<string> =>
+  (await Promise.all(rules(w).map(async rule => await rule.item.note(ferret))))
+    .filter(line => line?.startsWith('Since your last turn') === true)
+    .join('\n');
+const story = async (w: World, id: string): Promise<string> => JSON.stringify((await w.get(id))?.history ?? []);
+
+/** A planned task at work in the hands of `f1`. */
+const planned = async (w: World, work: object = {}, rest: object = {}): Promise<string> => {
+  const id = await w.wish('Garden water', 'The garden gets water at six.');
+  await w.change(id, { stage: 'work', triage: triage({ size: 'medium' }), spec: YES, ...work }, rest);
+  return id;
+};
+const focus = async (w: World, id: string, who = 'f1'): Promise<void> =>
+  okay(await w.send(`ferret:${who}`, `/${id}`, { action: 'focus' }));
+const link = async (w: World, id: string, who = 'f1'): Promise<void> =>
+  okay(await w.send(`ferret:${who}`, `/${id}`, { action: 'link', pr: prUrl(PR) }));
+
+/** A world whose GitHub answers `pr.state` for the one pull request; `looks` lets the watch look until `seen`. */
+const withGitHub = async () => {
+  const pr = { state: 'OPEN' as 'OPEN' | 'MERGED' };
+  const w = await world(undefined, (program, args) =>
+    program === 'gh'
+      ? {
+          stdout: answer({
+            prs: Object.fromEntries(
+              askedNumbers(args).map(number => [
+                number,
+                prNode(number, { state: pr.state, base: 'main', rollup: 'SUCCESS', mergedAt: null }),
+              ]),
+            ),
+            branches: [],
+            releases: [],
+          }),
+          ...{ stderr: '', exitCode: 0, signal: null },
+        }
+      : { stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null },
+  );
+  const watching = w.host.runJob('board-github-watch').catch(() => undefined);
+  return {
+    w,
+    pr,
+    /** The watch goes on until the task says `seen` of itself, at most two hours of the test's clock. */
+    looks: async (id: string, seen: (story: string) => boolean): Promise<void> => {
+      for (let turn = 0; turn < 240 && !seen(JSON.stringify(await w.get(id))); turn += 1) {
+        await w.host.clock.advance(30_000);
+        await w.host.settle();
+      }
+    },
+    stop: async (): Promise<void> => {
+      await w.host.stop();
+      await watching;
+    },
+  };
+};
+
+describe('a lead says done', () => {
+  test('its planned task is done with it, and what it lacked stands in the story', async () => {
+    const w = await world();
+    const id = await planned(w, { stage: 'spec', spec: undefined });
+    await focus(w, id);
+    await w.done('f1', 'the water comes at six');
+    expect((await w.flow(id)).stage).toBe('done');
+    expect(await story(w, id)).toContain('moved without a plan the owner said yes to');
+    await w.host.stop();
+  });
+
+  test('a plan that waits for the owner stays open: a done is no answer to it', async () => {
+    const w = await world();
+    const id = await planned(w, { stage: 'spec', spec: PLAN });
+    await focus(w, id);
+    await w.done('f1', 'the plan is written');
+    expect(await w.flow(id)).toMatchObject({ stage: 'spec', spec: { version: 1 } });
+    expect(await story(w, id)).toContain('the plan is written');
+    await w.host.stop();
+  });
+
+  test('an open pull request keeps it open, and the merge ends it then', async () => {
+    const { w, pr, looks, stop } = await withGitHub();
+    const id = await planned(w);
+    await focus(w, id);
+    await link(w, id);
+    await looks(id, seen => seen.includes('"state":"open"'));
+    await w.done('f1', 'the water comes at six');
+    expect(await w.flow(id)).toMatchObject({ stage: 'work', doneSignalledAt: expect.any(String) });
+    pr.state = 'MERGED';
+    await looks(id, seen => seen.includes('"stage":"done"'));
+    expect((await w.flow(id)).stage).toBe('done');
+    expect(await news(w)).toBe('');
+    await stop();
+  });
+
+  test('an open wait keeps it open, and its end ends it', async () => {
+    const w = await world();
+    const first = await planned(w);
+    const id = await planned(w);
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'depend', task: { id: first }, until: 'done-after' }));
+    await focus(w, id);
+    await w.done('f1', 'the water comes at six');
+    expect((await w.flow(id)).stage).toBe('work');
+    okay(await w.stage(first, 'done'));
+    await w.host.settle();
+    expect((await w.flow(id)).stage).toBe('done');
+    await w.host.stop();
+  });
+});
+
+describe('a helper moves nothing', () => {
+  test('its stage move is refused with "tell your lead"; its note, its link and its claim go through', async () => {
+    const w = await world();
+    const id = await planned(w, {}, { assignee: 'h1' });
+    for (const to of ['built', 'spec', 'work'])
+      expect(refused(await w.stage(id, to, 'ferret:h1'))).toMatch(/tell your lead: fy send \S+ /u);
+    okay(await w.send('ferret:h1', `/${id}`, { action: 'note', text: 'the pipe is laid' }));
+    await link(w, id, 'h1');
+    okay(await w.send('ferret:h1', `/${id}`, { action: 'claim' }));
+    expect((await w.flow(id)).stage).toBe('work');
+    okay(await w.stage(id, 'built'));
+    await w.host.stop();
+  });
+
+  test('its done moves nothing and is one line for its lead, beside the next message, once', async () => {
+    const w = await world();
+    const id = await planned(w, { triage: triage({ size: 'tiny', quick: true } as never) }, { assignee: 'h1' });
+    await focus(w, id, 'h1');
+    await w.done('h1', 'the pipe is laid');
+    expect((await w.flow(id)).stage).toBe('work');
+    expect(await story(w, id)).toContain('the pipe is laid');
+    expect(await w.heard('f1')).toBe('');
+    expect(await news(w, 'h1')).toBe('');
+    expect(await news(w)).toMatch(
+      new RegExp(`^Since your last turn: \\S+ says &${id} is done \\(next: fy task stage ${id} done\\)\\.$`, 'u'),
+    );
+    expect(await news(w)).toBe('');
+    await w.host.stop();
+  });
+});
+
+describe('no event moves a task', () => {
+  test('a merge is a line in the story and one for the lead; two stand in one', async () => {
+    const { w, pr, looks, stop } = await withGitHub();
+    const id = await planned(w, { spec: { ...YES, markdown: '# Spec\n\n## Built check\n\nmerged green\n' } });
+    const other = await planned(w, {}, { assignee: 'h1' });
+    await focus(w, other, 'h1');
+    await link(w, id);
+    pr.state = 'MERGED';
+    await looks(id, seen => seen.includes('#41 merged'));
+    expect((await w.flow(id)).stage).toBe('work');
+    await w.done('h1', 'the pipe is laid');
+    expect(await w.heard('f1')).toBe('');
+    const said = await news(w);
+    expect(said).toContain(`&${id} merged (next: fy task stage ${id} built).`);
+    expect(said).toContain(`says &${other} is done`);
+    expect(said.split('\n')).toHaveLength(1);
+    await stop();
+  });
+
+  test('where the lead has ended for good, its own lead reads the line', async () => {
+    const w = await world();
+    w.ferrets.add({ id: ferretId('b1'), parent: ferretId('h1') });
+    const id = await planned(w, {}, { owner: 'h1', assignee: 'b1' });
+    await focus(w, id, 'b1');
+    await w.done('b1', 'the pipe is laid');
+    w.ferrets.add({
+      id: ferretId('h1'),
+      parent: ferretId('f1'),
+      state: 'stopped',
+      cause: { kind: 'completed' },
+    } as never);
+    expect(await news(w)).toContain(`says &${id} is done`);
+    await w.host.stop();
+  });
+
+  test('a line whose task moved meanwhile is no news', async () => {
+    const w = await world();
+    const id = await planned(w, {}, { assignee: 'h1' });
+    await focus(w, id, 'h1');
+    await w.done('h1', 'the pipe is laid');
+    okay(await w.stage(id, 'built'));
+    expect(await news(w)).toBe('');
+    await w.host.stop();
+  });
+
+  test('a built task with nothing left to prove stays built on the Board’s clock, and its lead reads it', async () => {
+    const { w, pr, looks, stop } = await withGitHub();
+    pr.state = 'MERGED';
+    const id = await planned(w);
+    await link(w, id);
+    await looks(id, seen => seen.includes('#41 merged'));
+    okay(await w.stage(id, 'built'));
+    await news(w);
+    await w.host.runJob('board-sweep');
+    await w.host.settle();
+    expect((await w.flow(id)).stage).toBe('built');
+    expect(await news(w)).toContain(`(next: fy task stage ${id} done)`);
+    await stop();
+  });
+});
+
+describe('a start', () => {
+  test('a helper under a wish nobody triaged goes through, and the lead reads what is left to do', async () => {
+    const w = await world();
+    const id = await w.wish('Garden water', 'The garden gets water at six.');
+    await focus(w, id);
+    expect(await w.admits({ by: 'ferret', parent: 'f1' })).toMatchObject({ allow: true });
+    await w.started('n1', { by: 'ferret', parent: 'f1', brief: 'Lay the pipe.' });
+    expect(await news(w)).toContain(`fy task triage ${id}`);
+    await w.host.stop();
+  });
+});
+
+test('the owner’s "no plan" is a mark on the task: it stands however long the story gets', async () => {
+  const w = await world();
+  const id = await planned(w, { stage: 'triage', spec: undefined });
+  await w.talk.send(ferretId('f1'), { kind: 'owner' }, { message: 'Just do it, no plan.' });
+  await w.host.clock.advance(1_000);
+  okay(await w.stage(id, 'work', 'ferret:f1', { reason: 'the owner said: "just do it, no plan"' }));
+  const since = (await w.get(id))?.facts as { leaveAt?: string } | undefined;
+  expect(since?.leaveAt).toEqual(expect.any(String));
+  for (let at = 0; at < 8; at += 1)
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'note', text: `step ${String(at)}` }));
+  expect((await w.get(id))?.facts).toMatchObject({ leaveAt: since?.leaveAt as string });
+  okay(await w.stage(id, 'triage'));
+  expect((await w.get(id))?.facts).not.toHaveProperty('leaveAt');
+  await w.host.stop();
+});
+
+test('a ferret whose lead cannot be read is no lead', async () => {
+  const w = await world();
+  const id = await planned(w, {}, { owner: 'f2', assignee: 'h1' });
+  await focus(w, id, 'h1');
+  const { get } = w.ferrets;
+  w.ferrets.get = async ferret => {
+    if (ferret === ferretId('h1')) throw new Error('its record cannot be read');
+    return await get.call(w.ferrets, ferret);
+  };
+  await w.done('h1', 'the pipe is laid');
+  w.ferrets.get = get;
+  expect((await w.flow(id)).stage).toBe('work');
+  await w.host.stop();
+});
+
+test('the Board starts nobody by itself on a task with no yes: it waits, and its lead reads why', async () => {
+  const w = await boot({
+    config: { 'board.yaml': { work: { dispatch: 'on' } } },
+    uses: {
+      projects: { list: async () => [], find: async () => ({ path: '/work/p' }), settings: async () => undefined },
+    },
+  });
+  w.ferrets.add({ id: ferretId(TOPIC.ferret), folder: '/work/p' });
+  const unsaid = triage({ size: 'medium' });
+  for (const task of [
+    top(),
+    child('F2', { kind: 'make', triage: unsaid, spec: { ...PLAN, bytes: 32 } as never }),
+    child('F3', { kind: 'make', triage: unsaid, spec: { ...YES, bytes: 32 } as never }),
+  ])
+    await w.store.write(task.id, async () => ({ task, result: null }));
+  for (let beat = 0; beat < 3; beat += 1) {
+    await w.host.runJob('board-work-plan');
+    await w.host.settle();
+  }
+  expect(w.ferrets.starts.map(start => start.title)).toEqual(['Work &F3']);
+  expect(await news(w, (await w.store.get('F2' as never))?.owner)).toContain(
+    '&F2 waits: the owner has not said yes to its plan',
+  );
+  expect(w.everyAsk().filter(ask => ask.raiseKey?.includes('F2') === true)).toEqual([]);
+  await w.host.stop();
+});

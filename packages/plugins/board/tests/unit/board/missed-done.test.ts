@@ -6,7 +6,6 @@ import {
   finishOf,
   isMissed,
   LOOK_AGAIN_MS,
-  type MakeUp,
   type MissedDonePorts,
   MissedDones,
   TRY_AGAIN_MS,
@@ -14,7 +13,6 @@ import {
 } from '../../../daemon/lib/board/missed-done.ts';
 import { SLOT_WAIT_PREFIX, waitsForSlot } from '../../../daemon/lib/work/slot-wait.ts';
 import { quickRecord } from '../../../daemon/lib/work/quick-path.ts';
-import { askedNote } from '../../../daemon/lib/work/outgrown.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import { boardTask } from './support.ts';
 
@@ -63,13 +61,6 @@ describe('whether the Board missed a done', () => {
     expect(missed(story(CREATED, CLAIMED, note('09:10', nova, 'done: first half')))).toBe(true);
     expect(missed(story(CREATED, CLAIMED, note('10:05', lead, 'done: mine')))).toBe(true);
     expect(missed(story(CREATED, CLAIMED, note('10:05', nova, 'done it')))).toBe(true);
-  });
-
-  test('its ferret was asked whether the task is still tiny: told again, the done would count as its answer', () => {
-    const asked = askedNote({ files: [{ path: 'a.ts', added: 90, removed: 0 }], lines: 90 } as never);
-    expect(missed(story(CREATED, CLAIMED, note('10:00', daemon, asked)))).toBe(false);
-    expect(missed(story(CREATED, CLAIMED, note('09:20', daemon, asked)))).toBe(true);
-    expect(missed(story(CREATED, CLAIMED, note('10:00', daemon, asked)), {}, { judged: 2 })).toBe(true);
   });
 
   test('another ferret held it all the time, and this one only wrote on it: no', () => {
@@ -196,7 +187,7 @@ describe('how far back a start looks', () => {
 });
 
 const world = (over: Partial<MissedDonePorts> = {}, tasks: Record<string, Task> = {}) => {
-  const told: { ferret: string; words: string | undefined; how: MakeUp }[] = [];
+  const told: { ferret: string; words: string | undefined; still: (task: Task) => boolean }[] = [];
   const log: string[] = [];
   const slept: number[] = [];
   const finishes = new Map<string, Finish>([['nova', { ferret: 'nova', at: FINISH }]]);
@@ -210,8 +201,8 @@ const world = (over: Partial<MissedDonePorts> = {}, tasks: Record<string, Task> 
     task: async id => held[id],
     readOnly: async () => false,
     answered: async () => false,
-    signalled: async (ferret, words, how) => {
-      told.push({ ferret, words, how });
+    signalled: async (ferret, words, still) => {
+      told.push({ ferret, words, still });
       return {};
     },
     lastRan: async () => FINISH,
@@ -226,18 +217,18 @@ const world = (over: Partial<MissedDonePorts> = {}, tasks: Record<string, Task> 
 };
 
 describe('the look of a start', () => {
-  test('makes a missed done up with the ferret’s words, wakes nobody, and looks once however often it is asked', async () => {
+  test('makes a missed done up with the ferret’s words, and looks once however often it is asked', async () => {
     const w = world();
     await Promise.all([w.subject.look(), w.subject.through(), w.subject.look()]);
     expect(w.told).toHaveLength(1);
-    expect(w.told[0]).toMatchObject({ ferret: 'nova', words: 'built', how: { wakes: false } });
+    expect(w.told[0]).toMatchObject({ ferret: 'nova', words: 'built' });
     expect(w.log).toEqual(['info the Board made up 1 done it had missed']);
   });
 
   test('the write asks again whether it is still missed, of the task as it is stored then', async () => {
     const w = world();
     await w.subject.look();
-    const still = w.told[0]?.how.still;
+    const still = w.told[0]?.still;
     expect(still?.(taskOf(story(CREATED, CLAIMED)))).toBe(true);
     expect(still?.(taskOf(story(CREATED, CLAIMED, note('10:01', nova, 'done: built'))))).toBe(false);
     expect(still?.(taskOf(story(CREATED, CLAIMED, staged('10:01', owner))))).toBe(false);
@@ -254,7 +245,7 @@ describe('the look of a start', () => {
     const waits = taskOf(noted, { work: { ...work, stage: 'stalled', resumeTo: 'work' } } as Partial<Task>);
     const w = world({}, { nova: waits });
     await w.subject.look();
-    const still = w.told[0]?.how.still;
+    const still = w.told[0]?.still;
     expect(still?.(waits)).toBe(true);
     expect(still?.(taskOf(noted, { work: { ...work, stage: 'work' } } as Partial<Task>))).toBe(false);
   });
@@ -406,17 +397,10 @@ describe('the look of a start', () => {
 });
 
 describe('a live done whose write failed', () => {
-  test('is tried again after 1, 5 and 30 s, may wake its ferret as any live one, and then is said', async () => {
-    const hows: boolean[] = [];
-    const w = world({
-      signalled: async (_ferret, _words, how) => {
-        hows.push(how.wakes);
-        return { unavailable: 'still full' };
-      },
-    });
+  test('is tried again after 1, 5 and 30 s, and then is said', async () => {
+    const w = world({ signalled: async () => ({ unavailable: 'still full' }) });
     await w.subject.again('nova', 'the disk is full');
     expect(w.slept).toEqual([1_000, 5_000, 30_000]);
-    expect(hows).toEqual([true, true, true]);
     expect(w.log).toEqual(["warn could not record nova's done on its task: still full"]);
   });
 

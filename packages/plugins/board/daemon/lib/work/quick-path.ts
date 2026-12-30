@@ -69,9 +69,6 @@ export const changedUnasked = (task: Task): boolean =>
   task.work.spec?.approved === undefined &&
   livePrs(task).some(pr => pr.state !== 'closed');
 
-export const changedUnaskedSentence = (task: Pick<Task, 'id'>): string =>
-  `${formatTaskRef(task)} is a Discovery, and a pull request hangs on it, so it changed something: it ends with a yes like every change. Say what it changed in its plan (\`fy task stage ${task.id} spec --reason "it changed something"\`, then \`fy task spec ${task.id} --file <plan>\`), or put the pull request on a task of its own (a helper asks its lead to).`;
-
 /** The task nobody has triaged: at `triage` with no record, and still open. */
 export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;

@@ -62,8 +62,8 @@ export const endedByLead = (
     ...(task.work.kind === 'find-out' && task.work.answer === undefined ? ['a word on what it found'] : []),
   ]);
   let ended = task;
-  for (const stage of roadTo(task, 'done', true)) {
-    const decided = correctedWork(ended, { stage, reason: REASON }, context.now, { review, leads: true });
+  for (const stage of roadTo(task, 'done')) {
+    const decided = correctedWork(ended, { stage, reason: REASON }, context.now, { review });
     if (!decided.ok) return task;
     const { work, from, to, reason } = decided.value;
     for (const each of decided.value.notes) notes.add(each);

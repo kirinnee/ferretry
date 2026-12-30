@@ -35,7 +35,6 @@ import {
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
-import type { AlertAbout } from './alert-sends.ts';
 import { effectiveAssignee } from './authority.ts';
 import { FIRST_MESSAGE } from './held-ready.ts';
 import { BoardError } from './errors.ts';

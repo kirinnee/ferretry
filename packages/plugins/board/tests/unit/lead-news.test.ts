@@ -1,0 +1,110 @@
+/** WHAT HAPPENED WAITS FOR THE LEAD'S NEXT MESSAGE: several in one, each once, to who leads the task now, and never about a task that moved on. */
+import { describe, expect, it } from 'bun:test';
+import type { NewsLine, Task, TaskId } from '../../contract/index.ts';
+import { LeadNews } from '../../daemon/lib/lead-news/service.ts';
+import {
+  begunLine,
+  endedLine,
+  helperDoneLine,
+  helperUnderLine,
+  mergedLine,
+  newsWords,
+  toldLine,
+  waitsLine,
+} from '../../daemon/lib/lead-news/words.ts';
+import { boardTask } from '../support/board.ts';
+
+const task = (id: string, over: Partial<Task> = {}): Task =>
+  boardTask({ id: id as TaskId, work: { kind: 'make', stage: 'work' }, ...over });
+
+const rig = (tasks: readonly Task[], hears: (owner: string) => string | undefined = owner => owner) => {
+  const world = { tasks: [...tasks], lines: [] as readonly NewsLine[], writes: 0, asked: [] as string[] };
+  const news = new LeadNews({
+    serial: { run: async (_key, work) => await work() },
+    lines: async () => world.lines,
+    keep: async lines => {
+      world.writes += 1;
+      world.lines = lines;
+    },
+    tasks: async ids => world.tasks.filter(each => ids.includes(each.id)),
+    hears: async owner => {
+      world.asked.push(owner);
+      return hears(owner);
+    },
+  });
+  return { world, news };
+};
+
+describe('the lines that wait', () => {
+  it('should go to the lead of their tasks in one, once', async () => {
+    const [one, two] = [task('F1'), task('F2')];
+    const { world, news } = rig([one, two]);
+    await news.add(one, 'merged', mergedLine(one));
+    await news.add(two, 'merged', mergedLine(two));
+    expect(await news.take('stranger')).toBeUndefined();
+    expect(world.lines).toHaveLength(2);
+    expect(await news.take('lead')).toBe(
+      'Since your last turn: &F1 merged (next: fy task stage F1 built). &F2 merged (next: fy task stage F2 built).',
+    );
+    expect(world.asked).toEqual(['lead', 'lead']);
+    expect(await news.take('lead')).toBeUndefined();
+  });
+
+  it('should be one for the same thing about a task, the newest', async () => {
+    const { world, news } = rig([task('F1')]);
+    await news.add(task('F1'), 'done-child', 'first.');
+    await news.add(task('F1'), 'done-child', 'second.');
+    expect(world.lines.map(line => line.line)).toEqual(['second.']);
+  });
+
+  it('should be dropped once the task moved, was dropped or is gone, or somebody is on it', async () => {
+    const [moved, dropped, gone, held] = [task('F1'), task('F2'), task('F3'), task('F4')];
+    const { world, news } = rig([]);
+    for (const each of [moved, dropped, gone]) await news.add(each, 'merged', 'a line.');
+    await news.add(held, 'begun', begunLine(held), true);
+    world.tasks = [
+      task('F1', { work: { kind: 'make', stage: 'built' } }),
+      task('F2', { dropped: { at: '2026-11-06T09:00:00.000Z', by: { kind: 'owner' }, reason: 'no' } as never }),
+      task('F4', { assignee: 'child' }),
+    ];
+    expect(await news.take('lead')).toBeUndefined();
+    expect(world.lines).toEqual([]);
+  });
+
+  it('should wait while nobody can hear them, and come eight at a time', async () => {
+    const tasks = Array.from({ length: 10 }, (_, at) => task(`F${String(at + 1)}`));
+    let who: string | undefined;
+    const { world, news } = rig(tasks, () => who);
+    for (const each of tasks) await news.add(each, 'merged', `${each.id}.`);
+    const writes = world.writes;
+    expect(await news.take('lead')).toBeUndefined();
+    expect(world.writes).toBe(writes);
+    who = 'lead';
+    expect(await news.take('lead')).toBe('Since your last turn: F1. F2. F3. F4. F5. F6. F7. F8.');
+    expect(await news.take('lead')).toBe('Since your last turn: F9. F10.');
+  });
+});
+
+describe('what a line says', () => {
+  it('should be what happened and the one command that is the lead’s own', () => {
+    const f12 = task('F12');
+    expect(mergedLine(f12, ' with red checks', 'run the check its plan names')).toBe(
+      '&F12 merged with red checks (next: run the check its plan names, then fy task stage F12 built).',
+    );
+    expect(mergedLine(task('F12', { work: { kind: 'act', stage: 'work' } }))).toBe(
+      '&F12 merged (next: fy task stage F12 done).',
+    );
+    expect(endedLine(f12)).toBe(
+      '&F12 is built and merged, and its plan asks for no proof (next: fy task stage F12 done).',
+    );
+    expect(toldLine(f12)).toBe('The owner has the result of &F12 (next: fy task stage F12 done).');
+    expect(begunLine(f12)).toBe('&F12 has your first change and nobody is on it (next: fy task claim F12).');
+    expect(helperDoneLine(f12, 'brisa')).toBe('brisa says &F12 is done (next: fy task stage F12 done).');
+    const open = { ...f12, links: { ...f12.links, prs: [{ state: 'open' }] } } as unknown as Task;
+    expect(helperDoneLine(open, 'brisa')).toContain('is done, and its pull request is still open (next:');
+    expect(helperUnderLine(f12, 'brisa')).toStartWith('brisa started for &F12 with no task of its own. ');
+    expect(helperUnderLine(f12, 'brisa')).toContain('fy task triage F12');
+    expect(waitsLine(f12, 'no yes')).toBe('&F12 waits: no yes.');
+    expect(newsWords(['a.', 'b.'])).toBe('Since your last turn: a. b.');
+  });
+});
