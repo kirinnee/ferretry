@@ -51,6 +51,11 @@ describe('the producers that put a message in the queue', () => {
       { terminals: true as const, notice: true as const, unnamedAgent: false },
       { kind: 'ferretry', feature: 'Terminals' },
     ],
+    [
+      'a guest’s device',
+      { guest: true as const, by: { kind: 'ferretry', feature: 'Guest', name: 'Anna’s phone' }, unnamedAgent: false },
+      { kind: 'ferretry', feature: 'Guest', name: 'Anna’s phone' },
+    ],
     ['the daemon’s notices', { notice: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Delivery' }],
     ['an agent that names no ferret', { unnamedAgent: true }, { kind: 'ferretry' }],
   ])('should chip %s as the daemon’s own', async (_name, flags, by) => {
