@@ -85,9 +85,12 @@ describe('one look', () => {
 });
 
 it('what is left is a row of the item, by its number', () => {
-  expect(pullNoticeRows([{ n: 4, line: 'acme/app#1: two checks fail.', since: 's' }])).toEqual([
+  expect(
+    pullNoticeRows([{ n: 4, title: 'Pull request 1 waits', line: 'acme/app#1: two checks fail.', since: 's' }]),
+  ).toEqual([
     {
       key: 'pull-notice:4',
+      title: 'Pull request 1 waits',
       line: 'acme/app#1: two checks fail.',
       since: 's',
     },

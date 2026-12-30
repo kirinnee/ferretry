@@ -251,6 +251,7 @@ export function afterComputerRestart(bootNow: string | undefined, bootSeen: stri
 /** One ferret that is stuck NOW with no lead left to tell: a row of the one "Stuck work" item (its keeper adds the rows, this only names them). */
 export interface IdleAloneRow {
   readonly key: string;
+  readonly title: string;
   readonly line: string;
   readonly since: string;
 }
@@ -378,6 +379,7 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (lead === undefined) {
       rows.push({
         key: `idle:${id}`,
+        title: `${callsign(child)} stopped and never said done`,
         line: rowWords(child, sayAgo(overMinutes), reads.endedInError, endedMs !== undefined && endedMs > pushedMs),
         since: child.state.turnStateAt ?? isoFromMs(pushedMs),
       });

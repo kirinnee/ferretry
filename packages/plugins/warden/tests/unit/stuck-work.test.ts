@@ -6,7 +6,6 @@ import {
   FIRST_LOOK_GRACE_MS,
   ITEM_PERIOD_MS,
   planStuckWork,
-  stuckTitle,
   type RestingItem,
   type StuckMemory,
   type StuckPlanInput,
@@ -120,6 +119,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell).be.empty();
     should(due.list).have.length(1);
     should(due.list[0]?.line).containEql('&F1');
+    should(due.list[0]?.title).match(/^“.+” waits: .+ does not move it$/u);
     should(due.list[0]?.line).containEql(
       'a ferret without a name has not moved it since Jul 30, 5:00 PM PDT (in Doing).',
     );
@@ -707,20 +707,21 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
 });
 
 describe('the "Stuck work" item', () => {
-  const row = (key: string, since: string, line = `${key} is stuck.`) => ({ key, line, since });
+  const row = (key: string, since: string, line = `${key} is stuck.`) => ({ key, title: `${key} waits`, line, since });
 
   it('should close when nothing is stuck', () => {
     should(stuckItem([])).be.undefined();
   });
 
-  it('should say one thing in the singular and name its row', () => {
+  it('should name the one thing in its title and say its whole line in the box that is never cut', () => {
     // Act
     const item = stuckItem([row('task:F1', at(0), '&F1 “A” is stuck.')]);
 
     // Assert
-    should(item?.subject).equal('One thing is stuck');
-    should(item?.why).equal('Nobody below you moved it on. The line says who has it and since when.');
-    should(item?.context).equal('- &F1 “A” is stuck.');
+    should(item?.subject).equal('task:F1 waits');
+    should(item?.why).equal('&F1 “A” is stuck.');
+    should(item?.howToResolve).equal('Tell the ferret to go on, or that it can drop it.');
+    should(item?.context).containEql('goes away by itself');
   });
 
   it('should count several, oldest first, and say how many are not shown', () => {
@@ -731,8 +732,8 @@ describe('the "Stuck work" item', () => {
     const item = stuckItem(rows);
 
     // Assert
-    should(item?.subject).equal(stuckTitle(15));
-    should(item?.why).equal('Nobody below you moved them on. Each line says who has it and since when.');
+    should(item?.subject).equal('15 things are stuck. The oldest: task:F15 waits');
+    should(item?.why).equal('Nobody below you moved them on. Each line says what it is and who has it.');
     should(item?.howToResolve).containEql('tell it to go on, or that it can drop it');
     should(item?.howToResolve).not.containEql('close it');
     const lines = item?.context.split('\n') ?? [];

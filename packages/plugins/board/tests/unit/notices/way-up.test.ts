@@ -83,7 +83,10 @@ describe('a notice nobody takes, with no Warden there', () => {
         lines: [
           {
             n: 1,
-            line: `[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” has red checks. Whoever leads it was told and did not take it.`,
+            title: 'Pull request 12 of acme/app waits: :boss does not take it',
+            line: expect.stringMatching(
+              /^\[Pull request 12 of acme\/app\]\(.*\) for “Water the garden” has red checks\. :boss was told on .* P[SD]T and did not take it\.$/u,
+            ),
           },
         ],
       },

@@ -30,14 +30,22 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
   const shown = ordered.slice(0, MAX_LISTED_STUCK).map(row => `- ${clipAtWord(row.line, MAX_ROW_LENGTH)}`);
   while (shown.length > 1 && bodyOf(shown, ordered.length - shown.length).length > MAX_AGENDA_DETAIL_LENGTH)
     shown.pop();
-  const one = ordered.length === 1;
+  const subject = clipAtWord(stuckTitle(ordered), MAX_AGENDA_SUBJECT_LENGTH);
+  const [first] = ordered;
+  // One thing: its line stands in the box that is always whole. Beside a long instruction it lay cut behind "More" on a phone.
+  if (ordered.length === 1 && first !== undefined)
+    return {
+      subject,
+      why: clipAtWord(first.line, MAX_ROW_LENGTH),
+      howToResolve: 'Tell the ferret to go on, or that it can drop it.',
+      context:
+        'If the ferret has ended, start it again or tell its lead who takes it over. This goes away by itself when the work moves.',
+    };
   return {
-    subject: clipAtWord(stuckTitle(ordered.length), MAX_AGENDA_SUBJECT_LENGTH),
-    why: one
-      ? 'Nobody below you moved it on. The line says who has it and since when.'
-      : 'Nobody below you moved them on. Each line says who has it and since when.',
+    subject,
+    why: 'Nobody below you moved them on. Each line says what it is and who has it.',
     howToResolve:
-      'Open the ferret in the line and tell it to go on, or that it can drop it. If it has ended, start it again or tell its lead who takes it over. A line goes away by itself when the work moves.',
+      'Open the ferret in a line and tell it to go on, or that it can drop it. If it has ended, start it again or tell its lead who takes it over. A line goes away by itself when the work moves.',
     context: bodyOf(shown, ordered.length - shown.length),
   };
 }

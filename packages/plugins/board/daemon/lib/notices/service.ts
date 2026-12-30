@@ -30,7 +30,7 @@ import type { SerialRun } from '../projects/serial.ts';
 import type { HeldPull, PullLook, PullNotices } from '../pulls/types.ts';
 import { heldOf, isOwners, isWaiting, reconciled, reopened, taken, takenAgainSince } from './model.ts';
 import { type FerretNow, type NoticeFate, outOfTime, RESEND_MS, stepAfter, WAKES_AN_HOUR, wakesNow } from './way-up.ts';
-import { noticeMessage, ownerLine, type ToldLine } from './words.ts';
+import { type LastTold, noticeMessage, ownerLine, ownerTitle, type ToldLine } from './words.ts';
 
 const QUEUE = 'pull-notices';
 /** How often it is looked who still waits. */
@@ -256,19 +256,29 @@ export class Notices implements PullNotices {
     return await this.ports.tasksOf([...new Set(notices.flatMap(each => each.task ?? []))]);
   }
 
+  /** The ferret a notice that is left was told to last, by the name the owner knows and can press; an id is no name for a person. */
+  private async lastTold(notice: PullNotice): Promise<LastTold | undefined> {
+    const last = lastOf(notice)?.step === 'owner' ? notice.told.findLast(({ step }) => step !== 'owner') : undefined;
+    if (last === undefined) return undefined;
+    const name = await this.ports.nameOf(last.to);
+    return { name: name === last.to ? 'its ferret' : `:${name.replace(/^:/u, '')}`, at: last.at };
+  }
+
   /** How the owner reads them, in the same order. */
   private async forOwner(notices: readonly PullNotice[]): Promise<readonly OwnerLine[]> {
     const tasks = await this.tasksOf(notices);
-    return notices.map(each => {
+    const told = await Promise.all(notices.map(async each => await this.lastTold(each)));
+    return notices.map((each, at) => {
       const last = lastOf(each);
       const isLeft = last?.step === 'owner' && isWaiting(each);
       const again = isLeft ? undefined : takenAgainSince(each);
       const line = ownerLine(each, {
+        told: told[at],
         title: each.task === undefined ? undefined : tasks.get(each.task)?.title,
         story: isLeft ? 'nobody' : again === undefined ? undefined : 'again',
       });
       return {
-        ...{ n: each.n, line, url: each.url },
+        ...{ n: each.n, title: ownerTitle(each.url, told[at]), line, url: each.url },
         ...(each.task === undefined ? {} : { task: each.task }),
         since: each.since ?? each.openedAt,
         at: again ?? last?.at ?? each.openedAt,

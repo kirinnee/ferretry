@@ -28,6 +28,7 @@ export const pullNoticeStep = (
 export const pullNoticeRows = (left: readonly PullNoticeLeft[]): readonly StuckRow[] =>
   left.map(each => ({
     key: `pull-notice:${String(each.n)}`,
+    title: each.title,
     line: each.line,
     since: each.since,
   }));

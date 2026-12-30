@@ -90,15 +90,27 @@ describe('a pull request nobody took, through the real subsystem', () => {
       await pass(4);
       should(asked).be.within(3, 5);
       should(steps).deepEqual([{ n: 7, next: 'lead' }]);
-      left = [{ n: 7, line: 'acme/app#12: two checks fail.', since: '2026-12-22T08:00:00.000Z' }];
-      should(await pass(6)).containEql('One thing is stuck');
+      left = [
+        {
+          n: 7,
+          title: 'Pull request 12 of acme/app waits: :nora does not take it',
+          line: 'acme/app#12: two checks fail.',
+          since: '2026-12-22T08:00:00.000Z',
+        },
+      ];
+      should(await pass(6)).containEql('Pull request 12 of acme/app waits: :nora does not take it');
       left = [];
-      should(await pass(6)).not.containEql('One thing is stuck');
+      should(await pass(6)).not.containEql('Pull request 12 of acme/app waits: :nora does not take it');
     } finally {
       disarm();
     }
   });
 });
+
+/** The item names what is stuck and with whom, alone or as the oldest of several. */
+const ONE = /^“.+” waits: .+ does not move it$/u;
+const TWO = /^2 things are stuck\. The oldest: “.+” waits: .+ does not move it$/u;
+const has = (titles: readonly string[], title: RegExp): boolean => titles.some(each => title.test(each));
 
 describe('the way up for stuck work, through the real subsystem', () => {
   it('should say nothing in the first hour, raise one quiet item after it, and close it when the tasks move', async () => {
@@ -108,10 +120,10 @@ describe('the way up for stuck work, through the real subsystem', () => {
     const disarm = subsystem.arm();
     try {
       // Act + Assert
-      should(await pass(30)).not.containEql('2 things are stuck');
-      should([...(await pass(40)), ...said()]).containEql('2 things are stuck');
+      should(has(await pass(30), TWO)).be.false();
+      should(has([...(await pass(40)), ...said()], TWO)).be.true();
       tasks = [];
-      should(await pass(11)).not.containEql('2 things are stuck');
+      should(has(await pass(11), TWO)).be.false();
     } finally {
       disarm();
     }
@@ -125,14 +137,14 @@ describe('the way up for stuck work, through the real subsystem', () => {
     const disarm = subsystem.arm();
     try {
       // Act + Assert: stuck, and listed after the first hour
-      should([...(await pass(70)), ...said()]).containEql('One thing is stuck');
+      should(has([...(await pass(70)), ...said()], ONE)).be.true();
       // the board no longer calls it stale (its ferret woke for a reminder), the card has not moved: the row stays
       tasks = [];
       woken = taskView({ owner: 'nora', assignee: 'nora', id: 'F1' as never }, { activity: 'active' });
-      should(await pass(11)).containEql('One thing is stuck');
+      should(has(await pass(11), ONE)).be.true();
       // the card moves (it is gone from the board): the row leaves and the item closes
       woken = undefined;
-      should(await pass(11)).not.containEql('One thing is stuck');
+      should(has(await pass(11), ONE)).be.false();
     } finally {
       disarm();
     }

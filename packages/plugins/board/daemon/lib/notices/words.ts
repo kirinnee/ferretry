@@ -59,16 +59,41 @@ const TITLE_LENGTH = 60;
 /** The owner reads every time in this zone. */
 const OWNER_ZONE = 'America/Los_Angeles';
 
+const pullName = (url: string): string => {
+  const parts = prUrlParts(url);
+  return parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+};
+
+/** The ferret that was told last and did not take it; absent when none was left to tell. */
+export interface LastTold {
+  readonly name: string;
+  readonly at: string;
+}
+
+/** The pull request nobody takes, as a title. */
+export const ownerTitle = (url: string, told: LastTold | undefined): string =>
+  `${pullName(url)} waits: ${told === undefined ? 'nobody takes it' : `${told.name} does not take it`}`;
+
 /** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
 export const ownerLine = (
   { url, state, since, openedAt }: Pick<PullNotice, 'url' | 'state' | 'since' | 'openedAt'>,
-  { title, story }: { readonly title: string | undefined; readonly story: 'nobody' | 'again' | undefined },
+  {
+    title,
+    story,
+    told,
+  }: {
+    readonly title: string | undefined;
+    readonly story: 'nobody' | 'again' | undefined;
+    readonly told?: LastTold | undefined;
+  },
 ): string => {
-  const parts = prUrlParts(url);
-  const name = parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+  const name = pullName(url);
   const task = title === undefined ? '' : ` for “${clipAtWord(title, TITLE_LENGTH)}”`;
   const line = `[${name}](${url})${task} ${FOR_OWNER[state]}`;
-  if (story === 'nobody') return `${line}. Whoever leads it was told and did not take it.`;
+  if (story === 'nobody')
+    return told === undefined
+      ? `${line}. There is no ferret left that could take it.`
+      : `${line}. ${told.name === 'its ferret' ? 'Its ferret' : told.name} was told on ${zonedWords(Date.parse(told.at), OWNER_ZONE, true)} and did not take it.`;
   if (story === undefined) return `${line}.`;
   const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
   return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;

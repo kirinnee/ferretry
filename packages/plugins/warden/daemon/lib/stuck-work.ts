@@ -97,6 +97,8 @@ export interface StuckMemory {
 /** One row of the machine item "Stuck work". */
 export interface StuckRow {
   readonly key: string;
+  /** What is stuck and with whom, short: the item's title while it is the only one, or the oldest of several. */
+  readonly title: string;
   readonly line: string;
   readonly since: string;
 }
@@ -239,6 +241,9 @@ const lineOf = (ref: string, title: string, ending: string): string => {
   return `${ref} “${clipAtWord(title, room)}”${ending}`;
 };
 
+/** How much of a task's or an item's own title stands in the title of the machine item. */
+const TITLE_NAME_LENGTH = 60;
+
 /** The facts of a row, in the words of the owner: who has it, since when, and (only when it really happened) that its lead was told. */
 const rowOf = (
   thing: Stuck,
@@ -259,7 +264,13 @@ const rowOf = (
       : ended
         ? `you replied, but ${who} has ended.`
         : `you replied, and ${who} has not gone on with it since at least ${when(seen.since)}.`;
-  return { key: thing.key, line: lineOf(thing.ref, thing.title, `: ${facts}${told}`), since: seen.since };
+  const name = `“${clipAtWord(thing.title, TITLE_NAME_LENGTH)}”`;
+  const title = ended
+    ? `${name} waits: ${who} has ended`
+    : thing.kind === 'task'
+      ? `${name} waits: ${who} does not move it`
+      : `Your answer to ${name} waits: ${who} does not go on`;
+  return { key: thing.key, title, line: lineOf(thing.ref, thing.title, `: ${facts}${told}`), since: seen.since };
 };
 
 /** One line of the message to a lead: the thing, its ferret (id for the commands) and what stands. */
@@ -291,9 +302,11 @@ const leadMessage = (lines: readonly string[], hidden: number, cli: string): str
     `If the work is done, move the task on. Otherwise ask a ferret what stands in the way (\`${cli} send <id> "<message>"\`), start an ended one again (\`${cli} resume <id>\`), or take the work over.`,
   ].join('\n');
 
-/** The title of the machine item: one thing, or how many. */
-export const stuckTitle = (count: number): string =>
-  count === 1 ? 'One thing is stuck' : `${String(count)} things are stuck`;
+/** The title of the machine item: the one thing by its name, or how many and the oldest, so nobody presses Got it without knowing for what. */
+export const stuckTitle = (rows: readonly Pick<StuckRow, 'title'>[]): string =>
+  rows.length === 1
+    ? (rows[0]?.title ?? '')
+    : `${String(rows.length)} things are stuck. The oldest: ${rows[0]?.title ?? ''}`;
 
 /**
  * Whom to tell about each stuck thing this sweep, which rows the machine item lists, and what to remember. Deterministic: the
