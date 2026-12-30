@@ -280,7 +280,7 @@ describe('a pull request nobody takes, with no Warden there', () => {
 
   it('should tell the ferret of a pull request that names no task, once, and start nobody for it', async () => {
     const { notices, pass, sent, left } = world();
-    const none = look({}, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 5);
+    const none = look({ follower: String(LEAD) }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 5);
     await notices.reconcile([none]);
     await pass(1);
     await pass(1);

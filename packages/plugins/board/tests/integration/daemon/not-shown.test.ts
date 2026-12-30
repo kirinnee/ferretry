@@ -165,7 +165,8 @@ describe('a plan no item shows', () => {
   test('stands alone, as it always did, where the Agenda is off: no ferret has an item to show it on, and nobody is told to', async () => {
     const w = await world(LEAD, false);
     expect(w.metas.get(w.question.id)).toMatchObject({ raiseKey: w.question.raiseKey });
-    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    // A yes never stands by itself, also when nobody shows it: the task's page has it.
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBe(true);
     await w.later(60);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.host.stop();
@@ -387,9 +388,9 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('a task a person holds: its question needs no item', async () => {
+  test('a task a person holds: its question stands on no item, and the task’s page has it', async () => {
     const w = await world('device:phone');
-    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBe(true);
     await w.host.stop();
   });
 });

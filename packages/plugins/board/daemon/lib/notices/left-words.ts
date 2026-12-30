@@ -15,7 +15,7 @@ import type { RoadEnd, RoadWord } from '../work/one-road.ts';
 import type { OwnerItem, OwnerLine } from './service.ts';
 
 /** The first word of the key, as the door asks for it. */
-export const PULL_KIND = 'pull-notices';
+const PULL_KIND = 'pull-notices';
 
 export interface LeftPorts {
   /** Puts a line on the task: what the list says, what he reads there. Twice must be as once. */
@@ -48,7 +48,7 @@ const forFerret = (line: OwnerLine): string =>
   `${line.line} It waits for the owner's merge, which is not yours to do: nothing is asked of you, unless something holds it that is yours.`;
 
 /** One word for a line of what is left. A new line, or the same one that came again later, is an occasion of its own. */
-export const wordFor = (
+const wordFor = (
   about: OwnerItem['about'],
   line: OwnerLine,
   task: TaskId,

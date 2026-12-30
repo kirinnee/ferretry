@@ -55,13 +55,11 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
   const looks: RoadWord[][] = [];
   const left: string[] = [];
   const over: { readonly still: string[]; readonly marks: string[] }[] = [];
-  const kept: string[][] = [];
   const warned: string[] = [];
   const ports: NotShownPorts = {
     questions: {
       open: async () => held.questions,
       ledBy: async () => held.moved,
-      keepOnly: async ids => void kept.push([...ids]),
     },
     get: async () => held.task,
     lead: async () => lead,
@@ -82,7 +80,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
     nowMs: () => held.now,
     warn: message => void warned.push(message),
   };
-  return { rule: new NotShown(ports), held, looks, left, over, kept, warned, ports };
+  return { rule: new NotShown(ports), held, looks, left, over, warned, ports };
 };
 
 describe('the road for a plan nobody shows', () => {
@@ -114,10 +112,9 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks).toEqual([]);
   });
 
-  test('a question that stands on an item says nothing, and only the hidden ones keep an item of before', async () => {
+  test('a question that stands on an item says nothing, and only the hidden ones go the road', async () => {
     const w = world([{ ...QUESTION, id: 'A10', stands: 'seen' }, QUESTION], stopped(0));
     await w.rule.look();
-    expect(w.kept).toEqual([['A12']]);
     expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown.A12.${String(ASKED)}`]);
   });
 
@@ -228,7 +225,7 @@ describe('the road for a plan nobody shows', () => {
 
   test('the road is the only way out: no word is raised for the owner beside it', async () => {
     const w = world([QUESTION]);
-    expect(Object.keys(w.ports.questions).sort()).toEqual(['keepOnly', 'ledBy', 'open']);
+    expect(Object.keys(w.ports.questions).sort()).toEqual(['ledBy', 'open']);
   });
 
   test('a mark of the task stays only while nobody shows the question: shown, answered or gone takes it off', async () => {
