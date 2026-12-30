@@ -1,5 +1,6 @@
 import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { StateEngineFiles } from '../adapters/state-engine-files.ts';
+import { readTinyLibrary } from '../adapters/tiny-library.ts';
 import { KWS_DIR } from '../lib/engine/catalog.ts';
 import { DetectorEngine } from '../lib/engine/detector-engine.ts';
 import { KeywordEngine } from '../lib/engine/keyword-engine.ts';
@@ -8,6 +9,7 @@ import { KEYWORD_LINES } from '../lib/stream/keyword-spotter.ts';
 import type { KeywordThread, SpeechThread } from '../lib/engine/ports.ts';
 import { GOOGLE_MODEL, GOOGLE_SMALL_MODEL, googleTargetFor } from '../lib/google/catalog.ts';
 import type { GoogleThread } from '../lib/google/turns.ts';
+import { tinyLibraryFile, tinyTargetFor, tinyThreads } from '../lib/tiny/catalog.ts';
 import { engineRoutes } from '../routes/engine.ts';
 import { type VoiceFeature, built } from './types.ts';
 
@@ -48,6 +50,8 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    const native = built(f.late.native, 'native parts');
+    const tiny = tinyTargetFor(kernel.hostFacts.platform, process.arch);
     const engine = new SpeechEngine({
       http,
       idle,
@@ -57,7 +61,13 @@ export default {
       room: async (model, fast, test) => await built(f.late.room, 'room keeper').take(model, fast, test),
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
-      native: built(f.late.native, 'native parts'),
+      native,
+      // The light one: our own library, carried in this program, its models from the maker.
+      tiny: {
+        library: tiny === undefined ? undefined : tinyLibraryFile(tiny),
+        read: readTinyLibrary,
+        threads: () => tinyThreads(native.threads()),
+      },
       // Google's engine, tried first: its library (from the official mediapipe wheel) runs in a child of its own.
       google: {
         target: googleTargetFor(kernel.hostFacts.platform, process.arch),
@@ -65,7 +75,7 @@ export default {
         small: { model: GOOGLE_SMALL_MODEL },
         platform: `${kernel.hostFacts.platform}-${process.arch}`,
       },
-      // Which Google model runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent: nothing was picked.
+      // Which engine runs is the person's pick in voice.yaml (`machineEngine`), read at each use; absent: nothing was picked.
       choice: () => kernel.config.file(VOICE_CONFIG)?.machineEngine,
       startGoogle: () => host.channel('google', 'speech engine') as GoogleThread,
       // Every engine, native or WebAssembly, is a channel of the one host: a fault in a native library ends the host and not this daemon.

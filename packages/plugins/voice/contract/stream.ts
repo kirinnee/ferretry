@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SpeakerLevelSchema, SpeakerLockRequestSchema, SpeakerSnapshotSchema } from './speaker.ts';
+import { TinyLanguageSchema } from './tiny.ts';
 
 /**
  * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, v2 since V-2): the phone or browser sends
@@ -159,6 +160,11 @@ const StartBase = {
    * it always had.
    */
   behind: z.literal(1).optional(),
+  /**
+   * OPTIONAL (additive): the language this person speaks, when TinyASR has it (`tiny.ts`), or `other`: TinyASR hears one language and never guesses
+   * which. Absent is English. A machine that does not know the key never gets it (the voice contract hash, as for `speakerLevel`).
+   */
+  language: z.union([TinyLanguageSchema, z.literal('other')]).optional(),
 } as const;
 
 export const StreamStartSchema = z.discriminatedUnion('purpose', [
