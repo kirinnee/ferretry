@@ -59,7 +59,21 @@ const planned = async (wish: string, on = daemon, mover = 'f1'): Promise<string>
   await shop.plan(id);
   return id;
 };
-const show = async (title: string, id: string, who = 'f1', on = daemon) => {
+/** The parts of an item that asks whether to build it, with the plan of `id` in a tab (`shows`) or only named. */
+const asking = (id: string, shows: boolean): readonly string[] => [
+  'type: choice',
+  'now: "Your guests asked about it last week, so I looked at how the garden works today. It takes them a long way round, and I wrote down what I will change. Nothing is built yet, and all of it stays open meanwhile.\\n\\nPick whether I change the garden."',
+  'options: [{label: Build it, detail: "About an hour."}, {label: "No", detail: "All stays as it is."}]',
+  'recommended: Build it',
+  'why: "It is the smallest change that helps."',
+  shows ? `tabs: [{id: plan, from-work: spec, task: ${id}}]` : 'tabs: not-needed',
+];
+const TELLING = [
+  'type: got-it',
+  'now: "Your guests asked about it last week, so I looked at how it works today, and I wrote down what I will change."',
+  'tabs: not-needed',
+];
+const show = async (title: string, id: string, who = 'f1', on = daemon, parts: readonly string[] = TELLING) => {
   const file = join(mkdtempSync(join(tmpdir(), 'item-')), 'item.yaml');
   writeFileSync(
     file,
@@ -68,9 +82,7 @@ const show = async (title: string, id: string, who = 'f1', on = daemon) => {
       `newTopic: "${title} topic"`,
       'overview: [{label: "Context", text: "Your shop."}]',
       'after: "I build it after your yes."',
-      'type: got-it',
-      'now: "Your guests asked about it last week, so I looked at how it works today, and I wrote down what I will change."',
-      'tabs: not-needed',
+      ...parts,
       `links: {tasks: [${id}]}`,
     ].join('\n'),
   );
@@ -115,6 +127,31 @@ it('the answer of the command that writes a plan says whether the owner sees it 
   expect((await show('Rose arch', id)).code).toBe(0);
   const item = await itemOf('Rose arch');
   expect((await steps(daemon).plan(id)).out).toContain(`The owner sees it now, with Approve, on the item ^${item}`);
+});
+
+it('an item that shows the plan and asks "Build it?" too: one Approve is all, and the item goes back to its ferret', async () => {
+  const id = await planned('Bird bath');
+  const said = await show('Bird bath', id, 'f1', daemon, asking(id, true));
+  expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
+  expect(said.out).toContain('asks nothing of its own any more');
+  const item = await itemOf('Bird bath');
+  const read = async () =>
+    await json<{ readonly action: { readonly type: string }; readonly waiting: string; readonly hung?: readonly { readonly state: string }[] }>(`/v1/agendas/${item}`);
+  expect(await read()).toMatchObject({ action: { type: 'got-it' }, waiting: 'owner', hung: [{ state: 'open' }] });
+  const yes = await daemon.fy('owner', ['task', 'approve', id]);
+  expect(yes.code === 0 ? 'ok' : yes.out + yes.err).toBe('ok');
+  expect((await spec(id)).state).toBe('approved');
+  expect(await read()).toMatchObject({ waiting: 'ferret', hung: [{ state: 'ended', ended: { said: 'yes' } }] });
+});
+
+it('an item that only names the task keeps its "Build it?", and both commands say so to the ferret', async () => {
+  const id = await planned('Herb bed');
+  const said = await show('Herb bed', id, 'f1', daemon, asking(id, false));
+  expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
+  expect(said.out).toContain('asks "Build it" of its own beside the Approve of the plan');
+  const item = await itemOf('Herb bed');
+  expect(await json(`/v1/agendas/${item}`)).toMatchObject({ action: { type: 'choice' } });
+  expect((await steps(daemon).plan(id)).out).toContain(`on the item ^${item}, and that item asks "Build it" of its own`);
 });
 
 it('its ferret has ended and another one took the task over: the plan leaves the old item and stands on the item of the new lead', async () => {

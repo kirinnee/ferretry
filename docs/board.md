@@ -2518,7 +2518,7 @@ in Triage for good. So the end of a LEAD's turn is read first by this rule (`dae
     are allowed.", and he can write "change it" there. Without a press a new decision asks him, as ever.
 
   The other order (the plan first, then an item of the ferret's own) asks once too: the yes stands on that item as soon as it names the task ([agenda.md](agenda.md), "An item holds the yes to what it shows"),
-  and `fy task spec` answers just that. Only when the task's history says that the question could not be raised does the ferret ask itself: the Board does not try again by itself (GAP). GAP: a "Build it" pressed on such an item while the plan waits is not read as its yes.
+  and `fy task spec` answers just that. Only when the task's history says that the question could not be raised does the ferret ask itself: the Board does not try again by itself (GAP). A "Build it" pressed on such an item while the plan waits is not read as its yes, on purpose: the end of the plan was perhaps not on the screen. An item that shows the plan loses that question instead, and of any other `fy task spec` tells the ferret ([agenda.md](agenda.md), "One press for one plan").
   GAP: that an item was used for another plan is read from the newest line of that task's history, so a later line there hides it; the rules
   above cover the ordinary ways. GAP: what he writes on the topic after the press, and not on the item or in the chat, is not seen.
   GAP: no program can see whether the plan goes further than the item showed, or takes something away from it. The ferret is told to ask him on the item about what the
