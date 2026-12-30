@@ -3,7 +3,7 @@
  * both the claim-time queue (`clash-queue.ts`) and the merge gate (`merge-gate.ts`) use, so they cannot disagree.
  *
  * - A task SHIPS ITS OWN work when it links a PR that is open, not polled yet, or merged. Otherwise it is a PR-free
- *   task (the same test `isPrFreeHelper` closes a helper by, plus a just-linked PR): a helper, or an umbrella lead.
+ *   task (nothing of its own is open, not polled yet or merged): a helper, or an umbrella lead.
  * - Its SHIPPING TASK is itself when it ships its own work or has no parent here, else its parent's shipping task: a
  *   helper's work merges in its lead's PR. Shipping tasks that link a PR in common that is still in flight merge
  *   together, so they are ONE unit: its KEY is the first such task's id (store order), the same for every one of them.

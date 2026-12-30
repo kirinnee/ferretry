@@ -72,8 +72,8 @@ export interface DesignServicePorts {
   readonly designs: DesignStore;
   readonly approvals: DesignApprovals;
   readonly asks: DesignAsks;
-  /** Moves the task by the stage service's own checks: after the yes to its spec (a find-out: to done), after "Not now" aside. */
-  readonly move: (task: Task, to: 'spec' | 'done' | 'parked', caller: BoardCaller, requestId: string) => Promise<void>;
+  /** Moves the task by the stage service's own checks: after the yes to its spec (a find-out: to done). */
+  readonly move: (task: Task, to: 'spec' | 'done', caller: BoardCaller, requestId: string) => Promise<void>;
   /** Why the task could not leave its Discovery now, a yes given or not; `undefined`: it could. */
   readonly holds: (task: Task) => Promise<string | undefined>;
   /** Tells the task's ferret what the owner decided. It rejects when that has to be tried again. */
@@ -415,18 +415,14 @@ export class DesignService {
     });
   }
 
-  /** "Not now": nothing is decided. The version waits on, and a task that has no approved design yet is put aside; one that is done stays done. */
+  /** "Not now": nothing is decided. The version may still get its yes on the task's page, and the task stays where it stands: its lead is told. */
   async park(id: TaskId, version: number, caller: BoardCaller, requestId: string): Promise<void> {
     await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const task = await this.requireTask(id);
       this.requireOwner(task, caller);
       const standing = designStanding(await this.ports.designs.rows(id));
-      // A dropped task is not put aside: that would bring it back.
       if (standing?.waits?.version !== version || task.dropped !== null) throw this.notWaiting(task, version);
-      if (standing.inForce === undefined && !['parked', 'done'].includes(task.work.stage))
-        await this.ports.move(task, 'parked', caller, requestId);
-      // Done stays done: nothing waits on it any more, and the version may still get its yes on the task's page.
-      if (task.work.stage === 'done') await this.freed(id, version, caller);
+      await this.freed(id, version, caller);
       await this.closeItem(id, version, 'not-now');
       await this.ports.told({
         verb: 'park',

@@ -181,7 +181,7 @@ describe('board daemon half: the spec and its yes (Work E3p)', () => {
     expect(world.openAsks().map(each => each.raiseKey)).toContain(`board.spec:${id}:v2`);
   });
 
-  test('Change is noted once and the spec stays waiting; Not now parks the task once; a replayed wake-up writes nothing twice', async () => {
+  test('Change is noted once and the spec stays waiting; Not now is noted once and moves nothing; a replayed wake-up writes nothing twice', async () => {
     const world = await boot({ through: through() });
     const id = await atSpec(world);
     await write(world, id);
@@ -204,10 +204,12 @@ describe('board daemon half: the spec and its yes (Work E3p)', () => {
     await world.ownerAnswer(next.id, 'not-now');
     await deliver(world, next.id);
     await deliver(world, next.id);
-    const parked = await world.store.get(id as never);
-    expect(parked?.work?.stage).toBe('parked');
-    expect(parked?.history.filter(event => event.type === 'staged' && event.to === 'parked')).toHaveLength(1);
-    expect(parked?.worldBlocks?.every(block => block.freedAt !== undefined)).toBe(true);
+    const later = await world.store.get(id as never);
+    expect(later?.work?.stage).toBe('spec');
+    expect(later?.history.filter(event => event.type === 'note' && event.text.includes('said not now'))).toHaveLength(
+      1,
+    );
+    expect(later?.worldBlocks?.every(block => block.freedAt !== undefined)).toBe(true);
   });
 
   test('an answer to a version that was replaced moves nothing', async () => {

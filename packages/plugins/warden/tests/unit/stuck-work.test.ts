@@ -44,8 +44,6 @@ const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
   planStuckWork({
     tasks: [],
     held: [],
-    woken: [],
-    reminders: {},
     items: [],
     fleet: [withParent('lead'), lead],
     memory: undefined,
@@ -84,7 +82,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(early.list).be.empty();
   });
 
-  it('should tell the ferret’s lead once, after two reminder periods past its first look', () => {
+  it('should tell the ferret’s lead once, after two periods past its first look', () => {
     // Arrange
     const memory = memoryOf({ 'task:F1': { since: at(0) } });
 
@@ -127,6 +125,27 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.list[0]?.line).containEql('Its lead a ferret without a name was told at Jul 30, 9:00 PM PDT.');
     should(due.list[0]?.line).not.containEql('worker');
     should(due.list[0]?.since).equal(at(0));
+  });
+
+  it('should tell the lead above the one that was told, a period later, and the owner only after the last of them', () => {
+    // Arrange: worker < lead < top
+    const fleet = [withParent('lead'), withParent('top', { id: 'lead' }), session({ id: 'top' })];
+    const told = (who: string, minutes: number) =>
+      memoryOf({ 'task:F1': { since: at(0), lead: at(minutes), told: who } });
+    const look = (minutes: number, memory: StuckMemory) => plan({ minutes, tasks: [stale()], memory, fleet });
+
+    // Act
+    const early = look(3 * PERIOD - 1, told('lead', 2 * PERIOD));
+    const above = look(3 * PERIOD, told('lead', 2 * PERIOD));
+    const last = look(4 * PERIOD, told('top', 3 * PERIOD));
+
+    // Assert
+    should([early.tell, early.list]).eql([[], []]);
+    should(above.tell.map(each => each.sessionId)).eql(['top']);
+    should(above.tell[0]?.message).containEql('Its lead a ferret without a name was told at Jul 30, 9:00 PM PDT.');
+    should(above.list).be.empty();
+    should(last.tell).be.empty();
+    should(last.list.map(row => row.key)).eql(['task:F1']);
   });
 
   it('should keep a listed task listed while it stays stuck, and drop it the moment it moves', () => {
@@ -342,7 +361,7 @@ const named = (base: ReturnType<typeof session>, teammate: string) => ({
   config: { ...base.config, teammate },
 });
 
-describe('stuck work: a card whose ferret only woke for a reminder is not forgotten', () => {
+describe('stuck work: a card whose ferret only woke for a message is not forgotten', () => {
   const quiet = (id = 'F1') =>
     taskView({ owner: 'worker', assignee: 'worker', id: id as never }, { activity: 'active' });
 
@@ -359,7 +378,7 @@ describe('stuck work: a card whose ferret only woke for a reminder is not forgot
     should(early.memory.things['task:F1']).eql({ since: at(0) });
   });
 
-  it('should tell the lead ONCE for a task stale, woken by a reminder, stale again, and woken again', () => {
+  it('should tell the lead ONCE for a task stale, woken by a message, stale again, and woken again', () => {
     // Arrange
     const first = plan({ minutes: 0, tasks: [stale()] });
     const woken = plan({ minutes: PERIOD + 10, held: [quiet()], memory: first.memory });
@@ -406,93 +425,6 @@ describe('stuck work: a card whose ferret only woke for a reminder is not forgot
     should(moved.tell).be.empty();
     should(moved.list).be.empty();
     should(moved.memory.things['task:F1']).eql({ since: at(3 * PERIOD) });
-  });
-
-  it('should take a task the board reminded as a new thing, and tell its lead after two periods like a stale one', () => {
-    // Arrange
-    const first = plan({ minutes: 60, woken: [quiet()], memory: memoryOf({}) });
-
-    // Act: the board reminded it again, one period after the first sight
-    const due = plan({
-      minutes: 60 + PERIOD + 2,
-      woken: [quiet()],
-      reminders: { 'task:F1': at(60 + PERIOD + 1) },
-      memory: first.memory,
-    });
-
-    // Assert
-    should(first.memory.things['task:F1']).eql({ since: at(60) });
-    should(first.tell).be.empty();
-    should(due.tell.map(tell => tell.sessionId)).eql(['lead']);
-  });
-
-  it('should take up a woken task only while its ferret is alive: an ended one is left to the board and the orphan report', () => {
-    // Arrange
-    const ended = withParent('lead', { id: 'worker', status: 'stopped' });
-    const memory = memoryOf({ 'task:F1': { since: at(60) } });
-
-    // Act
-    const due = plan({
-      minutes: 60 + PERIOD + 2,
-      woken: [quiet()],
-      reminders: { 'task:F1': at(60 + PERIOD + 1) },
-      memory,
-      fleet: [ended, lead],
-    });
-
-    // Assert
-    should(due.tell).be.empty();
-    should(due.list).be.empty();
-    should(due.memory.things['task:F1']).be.undefined();
-  });
-
-  it('should tell nobody about a woken task reminded twice that then works for six hours: the old mark counts for nothing', () => {
-    // Arrange
-    const memory = memoryOf({ 'task:F1': { since: at(60) } });
-
-    // Act
-    const due = plan({
-      minutes: 60 + PERIOD + 1 + 360,
-      woken: [quiet()],
-      reminders: { 'task:F1': at(60 + PERIOD + 1) },
-      memory,
-    });
-
-    // Assert
-    should(due.tell).be.empty();
-    should(due.list).be.empty();
-  });
-
-  it('should wait for a reminder one period after the first sight, however long the card has lain', () => {
-    // Arrange
-    const memory = memoryOf({ 'task:F1': { since: at(60) } });
-
-    // Act: the only reminder came before one period had passed
-    const early = plan({
-      minutes: 60 + 3 * PERIOD,
-      woken: [quiet()],
-      reminders: { 'task:F1': at(60 + PERIOD - 10) },
-      memory,
-    });
-    const none = plan({ minutes: 60 + 3 * PERIOD, woken: [quiet()], memory });
-
-    // Assert
-    should(early.tell).be.empty();
-    should(none.tell).be.empty();
-  });
-
-  it('should list a woken task for the owner only on a reminder later than the one the lead was told on', () => {
-    // Arrange
-    const told = { since: at(60), lead: at(200), told: 'lead' };
-    const memory = memoryOf({ 'task:F1': told });
-
-    // Act
-    const same = plan({ minutes: 202, woken: [quiet()], reminders: { 'task:F1': at(199) }, memory });
-    const later = plan({ minutes: 330, woken: [quiet()], reminders: { 'task:F1': at(325) }, memory });
-
-    // Assert
-    should(same.list).be.empty();
-    should(later.list.map(row => row.key)).eql(['task:F1']);
   });
 
   it('should say a held row has not moved "since at least" the first sight, never the slid-forward last touch', () => {
@@ -688,7 +620,7 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     // Assert
     should(gone.tell[0]?.message).containEql('your ferret :alvina (id worker) has ended, and the task is still open.');
     should(idle.tell[0]?.message).containEql(
-      'your ferret :alvina (id worker) has not moved it since Jul 30, 5:00 PM PDT, and reminders did not help.',
+      'your ferret :alvina (id worker) has not moved it since Jul 30, 5:00 PM PDT.',
     );
   });
 

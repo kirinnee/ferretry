@@ -10,7 +10,7 @@ import { type LeadStop, type StoppedLead, stopOf } from './lead-stop.ts';
 
 export interface LineFacts {
   readonly verb: 'approve' | 'change' | 'park';
-  /** The yes leaves this ferret nothing to do: the board itself starts the approved work, or the task is done with it. */
+  /** The answer leaves this ferret nothing to do: the board itself starts the approved work, or the task is done with it. */
   readonly nothingToDo: boolean;
   /** The approved task still waits on another one: there is work in it only once that is done. */
   readonly waits: boolean;
@@ -41,8 +41,8 @@ const takesBack = (stop: LeadStop, newest: boolean, answeredAt: string | undefin
 export const lineRule = ({ verb, nothingToDo, waits, lead, newest, answeredAt }: LineFacts): LineRule => {
   if (lead === 'running') return { do: 'tell' };
   const gone = lead !== 'unread' && lead.ended === 'gone';
+  if (verb !== 'change' && nothingToDo) return { do: 'note' };
   if (verb === 'park') return { do: gone ? 'note' : 'hold' };
-  if (verb === 'approve' && nothingToDo) return { do: 'note' };
   if (lead === 'unread') return { do: 'hold' };
   if (gone) return { do: 'hold', stop: { code: 'gone', why: 'its ferret is gone and cannot go on' } };
   if (verb === 'approve' && waits) return { do: 'hold' };
