@@ -114,8 +114,8 @@ export interface RoomKeeperParts {
   readonly room: (hostPid?: number) => Promise<VoiceRoom | undefined>;
   /** The running voice host, if there is one. */
   readonly hostPid: () => number | undefined;
-  /** What it holds open now. A model whose program is gone is gone. */
-  readonly programs: () => ReadonlySet<HostProgram>;
+  /** What it holds open now, `staying`: without what is on its way out. A model whose program is gone is gone. */
+  readonly programs: (staying?: boolean) => ReadonlySet<HostProgram>;
   /**
    * Resolves when no voice host is on its way out any more: what one still holds is about to be free, and must not refuse the call behind it.
    * It gives up after a while, and says so when a long download is why.
@@ -205,7 +205,7 @@ export class RoomKeeper {
     if ((streams?.() ?? 0) === 0 && clock.nowMs() - this.callAt >= OPENS_FOR) return;
     const { downloading } = await settled();
     const pid = hostPid();
-    if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present().some(hears)) return;
+    if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present(true).some(hears)) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
     const answered = await Promise.race([this.hearing.promise.then(() => true), late.promise.then(() => false)]);
@@ -270,9 +270,12 @@ export class RoomKeeper {
     return this.present().filter(other => !sameKind(other, model));
   }
 
-  /** What is loading, or loaded and its program still there: a model that was let in once and has left is not. */
-  private present(): VoiceModel[] {
-    const programs = this.parts.programs();
+  /**
+   * What is loading, or loaded and its program still there: a model that was let in once and has left is not. One that is just leaving
+   * is no answer to who waits for hearing (`staying`), but it still gives back what an Install's test waits for.
+   */
+  private present(staying = false): VoiceModel[] {
+    const programs = this.parts.programs(staying);
     const loads = [...this.promised].map(one => one.model);
     return [...this.letIn].filter(model => loads.includes(model) || programs.has(PROGRAM[model]));
   }

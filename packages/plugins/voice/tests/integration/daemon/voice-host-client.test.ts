@@ -104,7 +104,10 @@ describe('a host answering and being ended', () => {
     const speech = open(host, 'speech');
     await Promise.all([reply.call(speak('hi')), speech.call(speak('hi'))]);
     expect([...host.programs()].sort()).toEqual(['reply', 'speech']);
-    await reply.terminate();
+    const leaving = reply.terminate();
+    expect([...host.programs()].sort()).toEqual(['reply', 'speech']);
+    expect([...host.programs(true)]).toEqual(['speech']);
+    await leaving;
     expect([...host.programs()]).toEqual(['speech']);
     await host.terminate();
     expect(host.programs().size).toBe(0);
@@ -493,7 +496,7 @@ describe('deadlines', () => {
       const keeper = new RoomKeeper({
         clock,
         hostPid: () => host.pid,
-        programs: () => host.programs(),
+        programs: staying => host.programs(staying),
         settled: async () => await host.settled(),
         // What the used program holds is only free once it is gone, whatever has left it.
         room: async pid => ({
