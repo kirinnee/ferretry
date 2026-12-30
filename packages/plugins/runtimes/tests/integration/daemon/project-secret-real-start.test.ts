@@ -108,7 +108,7 @@ const register = async (dir: string): Promise<string> => {
   return (made.json.project?.id ?? made.json.id) as string;
 };
 const ids = async (): Promise<string[]> =>
-  (await readdir(path.join(daemon.home, 'state/ferrets'))).filter(name => !name.includes('.') && name !== 'sessions');
+  (await readdir(path.join(daemon.home, 'state/ferrets'))).filter(name => /^[a-z0-9]{8}-[a-f0-9]{8}$/u.test(name));
 
 it('a ferret of the real start gets its own project’s secrets, a helper told another project’s folder only its lead’s', async () => {
   const p1dir = daemon.project;
@@ -156,7 +156,9 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
   await writeFile(path.join(root, 'helper-dir'), p2dir);
   all = await until(6);
   const helper = (await ids()).find(id => id !== a);
-  expect(helper).toBeDefined();
+  // On a red, say what the helper's own `fy new` printed.
+  const newOut = await readFile(`${results}.new`, 'utf8').catch(() => '(nothing)');
+  expect({ helper: helper !== undefined, said: newOut.slice(0, 500) }).toMatchObject({ helper: true });
   if (helper === undefined) return;
   const held = await record(helper);
   expect(held.parent).toBe(a);
