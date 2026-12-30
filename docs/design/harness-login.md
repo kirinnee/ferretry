@@ -419,6 +419,18 @@ closing (`lastCode: expired`), and Codex exiting after the address was delivered
 "Codex could not finish signing in with that address"). On a desktop host Codex may also open the page
 in that machine's own browser; finishing there completes the flow directly, with nothing to paste.
 
+**Codex ends only when its last page is asked for.** It redeems the code, saves the login, and redirects to its own
+`/success` on the same listener; the program exits when that page is requested (read in the source of 0.156.1, 0.163.0
+and 0.170.0, seen running at 0.170.0). A browser requests it by itself. So the delivery makes that one request too, once,
+only for exactly that page on this machine and port, and without the query Codex puts on it (it holds the person's
+identity token, and Codex does not read it back). No other redirect is followed.
+
+**A saved login is never waited for, nor thrown away.** Codex empties the store when a sign-in begins and saves the new
+login before it answers, so once the address is with Codex a usable login in the store is the one this sign-in made. The
+daemon looks for it five seconds after an answer that did not end the program, and before a Cancel, a start-over or
+the end of the window takes effect; when it is there, the sign-in is complete. The request that carried the address is
+answered after at most five seconds, as `finishing`, however slow the provider is.
+
 ### 4.3 Does a re-login flow need to reach the operator when a token expires?
 
 **Mostly no, and the mechanism people reach for does not exist for this.**
