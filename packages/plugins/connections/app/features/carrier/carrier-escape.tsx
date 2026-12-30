@@ -67,7 +67,7 @@ function EscapeFor({ daemon, ports }: { readonly daemon: PairedDaemon; readonly 
     >
       <span className="min-w-0">
         {tunnel
-          ? `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”: it cannot open the tunnel’s address, though the machine says its tunnel is up. A network or filter on this device may block it.`
+          ? `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”. ${daemon.machine} may be off or asleep, or something on this device’s network blocks the tunnel.`
           : `This device can’t reach ${daemon.machine} over “${CARRIER_PREFERENCE_LABEL[stuck]}”.`}
       </span>
       <Button

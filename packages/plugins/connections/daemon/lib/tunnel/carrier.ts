@@ -149,6 +149,8 @@ export class TunnelCarrier {
   #announced = false;
   /** The next look at the tunnel's name, while it is not announced for want of one. */
   #nameTimer: ScheduledAction | undefined;
+  /** Names announced before (a held one from an earlier boot, or one announced in this run): never looked for again. */
+  readonly #namesKnown = new Set<string>();
   #state: TunnelState;
   #reason: string | undefined;
 
@@ -331,6 +333,8 @@ export class TunnelCarrier {
   async #provisioned(provision: TunnelProvision): Promise<void> {
     this.#attempts = 0;
     // `#origin` was set beside the client this answer came through.
+    const held = await this.deps.holding.read();
+    if (held?.tunnelUrl === provision.tunnelUrl) this.#namesKnown.add(provision.tunnelUrl);
     await this.deps.holding.record({ origin: this.#origin as string, tunnelUrl: provision.tunnelUrl });
     if (this.#stopped || this.#down) return;
     if (!this.#announced || this.#tunnelUrl !== provision.tunnelUrl)
@@ -372,31 +376,40 @@ export class TunnelCarrier {
       registered &&
       this.#published === undefined &&
       this.deps.resolves !== undefined &&
-      this.#tunnelUrl !== undefined
+      this.#tunnelUrl !== undefined &&
+      !this.#namesKnown.has(this.#tunnelUrl)
     ) {
-      this.#track(this.#awaitName(this.#tunnelUrl, 0));
+      this.#watchName(this.#tunnelUrl, 0);
       return;
     }
     this.#publishCurrent();
   }
 
-  async #awaitName(tunnelUrl: string, looked: number): Promise<void> {
-    const resolves = this.deps.resolves;
-    if (resolves === undefined) return;
-    const found = await resolves(new URL(tunnelUrl).host).catch(() => false);
-    if (this.#stopped || this.#down || this.#supervisor?.registered !== true) return;
-    if (found || looked + 1 >= NAME_WAIT_ATTEMPTS) {
-      if (!found)
+  /**
+   * One look now and one every second, by the CLOCK: a look is never waited for, so a resolver that is slow or blocked (an office
+   * that blocks the public resolver) cannot stretch the wait past {@link NAME_WAIT_ATTEMPTS} seconds. A late answer still announces.
+   */
+  #watchName(tunnelUrl: string, looked: number): void {
+    this.#track(this.#lookAtName(tunnelUrl));
+    this.#nameTimer = this.deps.scheduler.after(NAME_LOOK_EVERY_MS, () => {
+      this.#nameTimer = undefined;
+      if (this.#stopped || this.#down || this.#published !== undefined || this.#supervisor?.registered !== true) return;
+      if (looked + 1 >= NAME_WAIT_ATTEMPTS) {
         this.deps.notices.state(
           'tunnel name not visible in public DNS yet — announced anyway; a device that asks too early may be told no such name for a while',
         );
-      this.#publishCurrent();
-      return;
-    }
-    this.#nameTimer = this.deps.scheduler.after(NAME_LOOK_EVERY_MS, () => {
-      this.#nameTimer = undefined;
-      if (!this.#stopped) this.#track(this.#awaitName(tunnelUrl, looked + 1));
+        this.#publishCurrent();
+        return;
+      }
+      this.#watchName(tunnelUrl, looked + 1);
     });
+  }
+
+  async #lookAtName(tunnelUrl: string): Promise<void> {
+    const found = await this.deps.resolves?.(new URL(tunnelUrl).host).catch(() => false);
+    if (found !== true) return;
+    if (this.#stopped || this.#down || this.#published !== undefined || this.#supervisor?.registered !== true) return;
+    this.#publishCurrent();
   }
 
   /** Published exactly while the connector is registered and a hostname is provisioned. */
@@ -414,6 +427,7 @@ export class TunnelCarrier {
   #publishAs(url: string | undefined): void {
     if (url === this.#published) return;
     this.#published = url;
+    if (url !== undefined) this.#namesKnown.add(url);
     this.deps.publish(url);
   }
 

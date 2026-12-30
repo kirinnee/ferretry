@@ -901,7 +901,7 @@ describe('the tunnel is announced when its name can be found', () => {
     // Act
     world.processes.latest.say(registered(0));
     await settle();
-    for (let look = 1; look < NAME_WAIT_ATTEMPTS; look += 1) {
+    for (let look = 1; look <= NAME_WAIT_ATTEMPTS; look += 1) {
       world.scheduler.fire();
       await settle();
     }
@@ -927,5 +927,69 @@ describe('the tunnel is announced when its name can be found', () => {
     // Assert
     should(world.published).deepEqual([]);
     should(world.scheduler.armed).deepEqual([]);
+  });
+
+  it('should announce a name it announced before at once, whatever the resolver says (a held name, after a restart)', async () => {
+    // Arrange — the previous boot held this very tunnel, and the machine's network blocks the public resolver.
+    await world.holding.record({ origin: ORIGIN, tunnelUrl: 'https://quiet-otter.tunnels.example' });
+    let asked = 0;
+    await started({
+      resolves: async () => {
+        asked += 1;
+        return false;
+      },
+    });
+
+    // Act
+    world.processes.latest.say(registered(0));
+    await settle();
+
+    // Assert
+    should(world.published).deepEqual(['https://quiet-otter.tunnels.example']);
+    should(asked).equal(0);
+  });
+
+  it('should announce the same name at once when the connector comes back in the same run', async () => {
+    // Arrange
+    let asked = 0;
+    await started({
+      resolves: async () => {
+        asked += 1;
+        return true;
+      },
+    });
+    world.processes.latest.say(registered(0));
+    await settle();
+
+    // Act — the edge connection is lost and registers again
+    world.processes.latest.say(unregistered(0));
+    await settle();
+    world.processes.latest.say(registered(0));
+    await settle();
+
+    // Assert
+    should(world.published).deepEqual([
+      'https://quiet-otter.tunnels.example',
+      undefined,
+      'https://quiet-otter.tunnels.example',
+    ]);
+    should(asked).equal(1);
+  });
+
+  it('should wait for a new name no longer than the looks by the clock, even when the resolver never answers', async () => {
+    // Arrange — a resolver that is blocked answers nothing, ever.
+    await started({ resolves: () => new Promise<boolean>(() => undefined) });
+    world.processes.latest.say(registered(0));
+    await settle();
+    should(world.published).deepEqual([]);
+
+    // Act — one tick a second, NAME_WAIT_ATTEMPTS of them
+    for (let look = 1; look <= NAME_WAIT_ATTEMPTS; look += 1) {
+      world.scheduler.fire();
+      await settle();
+    }
+
+    // Assert
+    should(world.published).deepEqual(['https://quiet-otter.tunnels.example']);
   });
 });
