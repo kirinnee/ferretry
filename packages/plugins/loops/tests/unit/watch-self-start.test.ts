@@ -464,7 +464,7 @@ describe('a watch that cannot run says so once, and ends', () => {
     expect((await r.store.get('F1'))?.state).toBe('stopped');
     expect(r.woke).toHaveLength(1);
     expect(r.woke[0]?.message).toContain('start it anew for the new folder');
-    expect(r.woke[0]?.message).toContain('fy watch start F1 --probe command');
+    expect(r.woke[0]?.message).toContain("fy watch start F1 --probe 'command'");
     r.time.advance(60_000);
     await r.fire();
     expect(r.woke).toHaveLength(1);
