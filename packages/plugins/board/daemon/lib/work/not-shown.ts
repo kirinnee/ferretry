@@ -12,7 +12,7 @@
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
  * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
- * nothing. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
+ * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
  *
  * Nothing here says yes, moves a task or raises a question itself.
  */
@@ -90,8 +90,14 @@ const leftLine = (question: Pick<YesQuestion, 'of'>): string =>
   `A ${question.of} waits for your yes. Approve is on this page.`;
 const leftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
   `No ferret showed you the ${question.of} (version ${String(question.version)}) when it was written. The whole ${question.of} is on this page, with Approve while it is open.`;
+/** The same where the yes is its lead's to give, and no ferret can be told. */
+const leadLeftLine = (question: Pick<YesQuestion, 'of'>): string =>
+  `A ${question.of} waits for a yes, and no ferret runs that could say it. Approve is on this page.`;
+const leadLeftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
+  `The ferret that leads this task decides who says yes to the ${question.of} (version ${String(question.version)}), and neither it nor one above it can be told now. Say yes yourself, or start a ferret for the task. The whole ${question.of} is on this page, with Approve while it is open.`;
 /** Whether a mark says that a plan or a design waits, and nothing else. */
-const isMark = (line: string): boolean => line === leftLine({ of: 'spec' }) || line === leftLine({ of: 'design' });
+const isMark = (line: string): boolean =>
+  (['spec', 'design'] as const).some(of => line === leftLine({ of }) || line === leadLeftLine({ of }));
 const noYesYet = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | 'version'>): string =>
   `The ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) has no yes yet`;
 /** What the lead hears about a yes that is its own to give. `items`: a ferret has items to show it on. */
@@ -213,9 +219,10 @@ export class NotShown {
 
   /** The word about a yes that is its lead's to give: said once, whatever becomes of its item, and nothing is waited for. `old`: nobody is started for it. */
   private leads(question: YesQuestion, task: Task, old: boolean): RoadWord {
+    const key = `not-shown:whose-yes:${question.id}`;
     return {
       task: task.id,
-      key: `not-shown:whose-yes:${question.id}`,
+      key,
       since: new Date(question.askedAt).toISOString(),
       ferret: task.owner,
       what: `the ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) has no yes yet, and its lead decides who says it`,
@@ -225,7 +232,10 @@ export class NotShown {
       onlyToRead: true,
       ...(old ? { startsNobody: true } : {}),
       settled: async () => !(await this.ports.questions.open()).some(each => each.id === question.id),
-      leave: async () => undefined,
+      leave: async () => {
+        if (question.stands !== 'seen')
+          await this.ports.leave(task.id, leadLeftLine(question), leadLeftText(question), key);
+      },
     };
   }
 
