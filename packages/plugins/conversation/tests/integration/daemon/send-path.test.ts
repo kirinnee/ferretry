@@ -2381,7 +2381,7 @@ describe('an answer through the real mailbox is typed once, and only when it was
       [],
       toldBeside(
         [{ id: 9, ferret: 'f3', heard: 0, v: 1, done: false, tells: false }],
-        { id: 7, ferret: 'f1', name: 'Theo' },
+        { id: 7, ferret: 'f1', name: 'Theo', asks: true },
         { what, text: 'FIXTURE the sweet ones', sendId: 'deliver:an_70', at: '2026-11-07T09:30:00.000Z' },
       ),
     );
