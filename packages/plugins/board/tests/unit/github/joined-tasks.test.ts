@@ -5,6 +5,7 @@ import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { GitHubWatcher, type GitHubWatcherPorts, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
 import { NOW, PROJECT, world } from '../../support/board.ts';
 import { joinWorld, task } from '../../support/merge.ts';
+import { pullWorld } from '../../support/pulls.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, prNode, prUrl, REPO } from './support.ts';
 
@@ -25,12 +26,12 @@ const watched = (tasks: readonly Task[], joinedBranches?: GitHubWatcherPorts['jo
   const service = new BoardService(world({ store: w.store }));
   const asked: string[] = [];
   const warnings: string[] = [];
-  const told: string[] = [];
   const github: { prs: Record<number, unknown>; branches: (readonly unknown[])[] } = { prs: {}, branches: [] };
   const time = { ms: Date.parse(NOW) };
   const now = () => new Date(time.ms).toISOString();
   const projects = { projects: async () => [{ id: PROJECT, name: 'Garden', path: '/p' }] };
   const copies = { repositoryOf: async () => REPO, branchOf: async () => null };
+  const pulls = pullWorld({ now, began: NOW, tasks: async ids => await w.store.many(ids) });
   const diagnostics = { warn: (message: string) => void warnings.push(message) };
   const watcher = new GitHubWatcher({
     ...{ board: service, copies, projects, diagnostics },
@@ -42,7 +43,7 @@ const watched = (tasks: readonly Task[], joinedBranches?: GitHubWatcherPorts['jo
     },
     sessions: { cwdOf: async () => null },
     transcripts: { tail: async () => ({ kind: 'unresolved' }) },
-    nudges: { send: async (of, message, reason) => void told.push(`${of.id} ${reason}: ${message}`) },
+    pulls: pulls.looks,
     clock: { now, random: () => 0.5 },
     unfiled: new UnfiledRefiler({
       ...{ board: service, projects, copies, diagnostics, clock: { now } },
@@ -55,11 +56,11 @@ const watched = (tasks: readonly Task[], joinedBranches?: GitHubWatcherPorts['jo
     await watcher.tick();
   };
   const stages = () => ['F8', 'F2'].map(id => w.get(id).work.stage);
-  return { ...w, tick, stages, github, asked, warnings, told };
+  return { ...w, tick, stages, github, asked, warnings, told: () => pulls.notices.states };
 };
 const merged = (number: number) => prNode(number, { state: 'MERGED', rollup: 'SUCCESS' });
-/** What the lead of the task that goes on reads of a merge: one line, and the task stays where it is. */
-const F2_MERGED = 'F2 merged: &F2 merged (next: fy task stage F2 built).';
+/** What the lead of the task that goes on is woken with. */
+const F2_MERGED = '&F2 merged';
 const stories = (of: Task): number =>
   of.history.filter(event => event.type === 'note' && /merged: its lead says/u.test(JSON.stringify(event))).length;
 
@@ -71,7 +72,7 @@ describe('a pull request of a task that was joined', () => {
     await w.tick();
     await w.tick();
     expect(w.stages()).toEqual(['dropped', 'work']);
-    expect(w.told).toEqual([F2_MERGED]);
+    expect(w.told()).toEqual([F2_MERGED]);
     expect([stories(w.get('F8')), stories(w.get('F2'))]).toEqual([0, 1]);
   });
 
@@ -85,7 +86,7 @@ describe('a pull request of a task that was joined', () => {
     w.github.prs = { 1: merged(1) };
     await w.tick();
     expect(w.stages()).toEqual(['dropped', 'done']);
-    expect(w.told).toEqual([]);
+    expect(w.told()).toEqual([F2_MERGED]);
     const { left } = await w.undo('F8');
     expect(left).toEqual([`Pull request ${prUrl(1)} merged since: it stands on both tasks, and &F2 is done with it.`]);
     expect(w.stages()).toEqual(['work', 'done']);
@@ -102,7 +103,7 @@ describe('a pull request of a task that was joined', () => {
     expect(w.get('F8').links.prs[0]?.state).toBe('merged');
     await w.tick();
     await w.tick();
-    expect(w.told).toEqual([F2_MERGED]);
+    expect(w.told()).toEqual([F2_MERGED]);
   });
 
   test('one that has work of its own open is not merged yet, so nobody is told', async () => {
@@ -110,10 +111,10 @@ describe('a pull request of a task that was joined', () => {
     await w.join('F8', 'F2');
     w.github.prs = { 1: merged(1), 2: prNode(2) };
     await w.tick();
-    expect(w.told).toEqual([]);
+    expect(w.told()).toEqual([]);
     w.github.prs = { 1: merged(1), 2: merged(2) };
     await w.tick();
-    expect(w.told).toEqual([F2_MERGED]);
+    expect(w.told()).toEqual([F2_MERGED]);
   });
 
   test('opened later from the branch of the old task: it is linked to the one that goes on', async () => {

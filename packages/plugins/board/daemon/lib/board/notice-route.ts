@@ -33,7 +33,7 @@ const lineOf = (roster: FerretRoster, ferret: string): readonly string[] => {
  * The first live session in the assignee's line, then the owner's; an automatic one before any interactive
  * one. `null` when no session is alive in either line, or when the assignee itself could not be read: this
  * function never picks somebody else then. What a caller does with `null` is its own call — the stale sweep
- * sends nothing, a PR alert goes to {@link alertFallback}.
+ * sends nothing.
  */
 export const noticeRecipient = (
   roster: FerretRoster,
@@ -52,14 +52,3 @@ export const noticeRecipient = (
   }
   return interactive;
 };
-
-/** The alerts a PR raises about a task. */
-export type PrAlertReason = 'ci-failing' | 'closed-unmerged' | 'merged';
-
-/**
- * Who a PR alert goes to when {@link noticeRecipient} found nobody: the same session it went to before routing
- * existed — the task's working ferret for a red CI, its owner for a PR closed unmerged. The sender then lets a
- * helper's lead stand in for it (`nudgeTarget`), and the send path revives an ended session.
- */
-export const alertFallback = (task: Pick<Task, 'owner' | 'assignee'>, reason: PrAlertReason): string =>
-  reason === 'ci-failing' ? (task.assignee ?? task.owner) : task.owner;

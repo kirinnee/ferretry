@@ -25,6 +25,8 @@ export * from './work-plan.ts';
 export * from './work-events.ts';
 export * from './work-lanes.ts';
 export * from './work-moves.ts';
+export * from './work/on-merge.ts';
+export * from './work/pulls.ts';
 export * from './work-topics.ts';
 export * from './work-window.ts';
 export * from './work-wire.ts';

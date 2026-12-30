@@ -6,11 +6,13 @@ import { checkMergeGate } from './lib/merge-gate.ts';
 import { mergeTasks } from './lib/task-merge.ts';
 import { boardPlan } from './lib/plan-command.ts';
 import { boardUnits } from './lib/units-command.ts';
+import { listNotices, takeNotices } from './lib/notices-command.ts';
 import { boardTrains } from './lib/trains-command.ts';
 import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientProjectGateway } from './lib/gateway.ts';
+import { FollowCommands } from './lib/follow-commands.ts';
 import { ClientTopicsGateway } from './lib/topics-gateway.ts';
 import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
@@ -87,6 +89,7 @@ export default implementCli(manifest, {
       related: new RelatedCheck(gateway, output, own),
       designLine: async id => await design.line(id),
     });
+    const follows = new FollowCommands(client, output);
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
     const work = new WorkController({
@@ -282,6 +285,20 @@ export default implementCli(manifest, {
           },
           { verb: 'task stage', options: ['reason'], files: ['discoveryFile'] },
         ),
+        'task on-merge': verb(async invocation => {
+          await work.onMerge(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            from: text(invocation, 'from'),
+            pr: text(invocation, 'pr'),
+            off: on(invocation, 'off'),
+          });
+        }),
+        'notice follow': verb(async invocation => {
+          await follows.follow(first(invocation), text(invocation, 'on'), json(invocation) === true);
+        }),
+        'notice unfollow': verb(async invocation => {
+          await follows.unfollow(first(invocation), json(invocation) === true);
+        }),
         'task spec': verb(async invocation => {
           await spec.spec(first(invocation), {
             json: json(invocation),
@@ -440,6 +457,19 @@ export default implementCli(manifest, {
             reason: text(invocation, 'reason'),
           });
         }),
+        'notice ls': verb(async invocation => {
+          await listNotices(client, output, { json: json(invocation) });
+        }),
+        'notice take': verb(
+          async invocation => await takeNotices(client, output, invocation.args, { json: json(invocation) }),
+        ),
+        'notice wait': verb(
+          async invocation =>
+            await takeNotices(client, output, invocation.args, {
+              json: json(invocation),
+              wait: { until: text(invocation, 'until'), why: text(invocation, 'why') },
+            }),
+        ),
         'board plan': verb(async invocation => {
           await boardPlan(client, output, { json: json(invocation) });
         }),

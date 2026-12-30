@@ -21,6 +21,7 @@ import {
 import { taskVisibility } from '../../lib/board/visibility.ts';
 import { storedWork } from './work-rows.ts';
 import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
+import { type MergeFact, MergeFactSchema } from '../../../contract/work/merge-story.ts';
 
 /** The most bytes of an event's text kept in its `text` column (the exact event is in `data`). */
 const EVENT_TEXT_BYTES = 4096;
@@ -187,7 +188,7 @@ export type LinkRow = readonly [string, string, string, string | null, string | 
 /**
  * Every row other cards are looked up by: PRs (with their state), branch, commits, docs, dependencies (`state` =
  * {@link CLAIM_WAIT_STATE} when the daemon wrote it as a claim landed), file claims (`state_at` = when it was claimed) and
- * the waits a ferret released on purpose (`undepended`), and three moments (`asked-at`, `topic-at`, `leave-at`: `state_at`, with no `ref`). All facts but one live in these rows.
+ * the waits a ferret released on purpose (`undepended`), and five moments (`asked-at`, `topic-at`, `leave-at`, `merge-at`, `closed-at`: `state_at`, with no `ref`). All facts but one live in these rows.
  */
 export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const facts = factsOf(task);
@@ -219,6 +220,11 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   if (facts.topicAt !== undefined)
     rows.push([task.id, 'topic-at', '', facts.topicNamed === true ? TOPIC_NAMED_STATE : null, facts.topicAt]);
   if (facts.leaveAt !== undefined) rows.push([task.id, 'leave-at', '', null, facts.leaveAt]);
+  if (facts.merge !== undefined) {
+    const { at, ...came } = facts.merge;
+    rows.push([task.id, 'merge-at', '', JSON.stringify(came), at]);
+  }
+  if (facts.closedAt !== undefined) rows.push([task.id, 'closed-at', '', null, facts.closedAt]);
   return rows;
 }
 
@@ -230,6 +236,12 @@ export interface FactLink {
   readonly state_at: string | null;
 }
 
+/** What a merge came to, as its row holds it. This program alone writes the row. */
+const mergeOf = (link: FactLink | undefined): MergeFact | undefined =>
+  link === undefined
+    ? undefined
+    : MergeFactSchema.safeParse({ ...(JSON.parse(link.state ?? '{}') as object), at: link.state_at }).data;
+
 /** The facts the links hold, over the ones the body keeps. */
 const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): CardFacts => {
   const claims: Record<string, string> = {};
@@ -238,6 +250,8 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
   const askedAt = momentOf('asked-at');
   const topicAt = momentOf('topic-at');
   const leaveAt = momentOf('leave-at');
+  const closedAt = momentOf('closed-at');
+  const merge = mergeOf(links.find(link => link.kind === 'merge-at'));
   const topicNamed = links.some(link => link.kind === 'topic-at' && link.state === TOPIC_NAMED_STATE);
   return {
     ...(body ?? NO_FACTS),
@@ -250,6 +264,8 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
     ...(topicAt === undefined ? {} : { topicAt }),
     ...(topicNamed ? { topicNamed: true as const } : {}),
     ...(leaveAt === undefined ? {} : { leaveAt }),
+    ...(merge === undefined ? {} : { merge }),
+    ...(closedAt === undefined ? {} : { closedAt }),
   };
 };
 
