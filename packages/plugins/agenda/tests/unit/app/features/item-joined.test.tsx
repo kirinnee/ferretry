@@ -1,6 +1,6 @@
 /** AN ITEM THAT WAS JOINED WITH ANOTHER says so on its own page: where it went, with a press there and an Undo, or which one it goes together with. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -52,7 +52,7 @@ const open = async (over: Record<string, unknown>, state = 'archived') => {
   );
   await spin();
   const root = mounted.container;
-  return { root, went, calls: world.daemon.asked, line: () => root.querySelector('[data-ask-joined]') };
+  return { world, root, went, calls: world.daemon.asked, line: () => root.querySelector('[data-ask-joined]') };
 };
 
 describe('an item that was joined with another', () => {
@@ -61,6 +61,23 @@ describe('an item that was joined with another', () => {
     expect(page.line()?.textContent).toContain('Joined into ^A3. What you write here goes there.');
     await click(page.root, '[data-ask-joined-open="A3"]');
     expect(page.went).toEqual(['A3']);
+  });
+
+  it('says it on a page that was open before the join, with no reload', async () => {
+    const page = await open({}, 'open');
+    expect(page.line()).toBeNull();
+    const { daemon } = page.world;
+    daemon.asks.A7 = full(7, { type: 'agenda', state: 'archived' } as never);
+    daemon.agendas.A7 = {
+      ...(daemon.agendas.A7 as Record<string, unknown>),
+      etag: 'A7.v4',
+      state: 'archived',
+      closedAs: 'dismissed',
+      joinedInto: 'A3',
+    } as never;
+    await interact(() => page.world.changed());
+    await spin(30);
+    expect(page.line()?.textContent).toContain('Joined into ^A3. What you write here goes there.');
   });
 
   it('takes the join back with one press', async () => {

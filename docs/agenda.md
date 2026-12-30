@@ -1428,6 +1428,7 @@ Their prompt carries no Agenda mode section even when the switch is on
   known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
+  The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
 - **The other gains one tab**: the old title, its words, what the owner answered and wrote in the order of time, its links, and where it all came from. A reply stands there as the reply to
   the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
   item; no word is cut. An item without pages gets the same words as a section of its context.
