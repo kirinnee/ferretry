@@ -40,4 +40,13 @@ describe('the exact git common directory, with a real git', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test('a program that cannot be started at all is not known (a real spawn failure), never none', async () => {
+    const run = async (_command: string, args: readonly string[]) => {
+      const child = Bun.spawn(['fy-no-such-program-for-this-row', ...args], { stdout: 'pipe', stderr: 'pipe' });
+      return { exitCode: await child.exited, stdout: '', stderr: '' };
+    };
+    const real = kernelExactCommonDirectory({ spawn: { run } } as unknown as Pick<KernelPorts, 'spawn'>);
+    await expect(real(tmpdir())).rejects.toThrow('git could not be asked');
+  });
 });

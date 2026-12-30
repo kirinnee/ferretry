@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
-import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
@@ -9,7 +9,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.t
  * values are made up. The owner's start in a project's folder is of that project; a helper told ANOTHER project's folder is of its lead's
  * project and never the folder's; an owner's start in a folder no project owns is of none.
  */
-setDefaultTimeout(400_000);
+setDefaultTimeout(200_000);
 const ROOT = path.resolve(import.meta.dir, '../../../../../..');
 const FAKE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-claude-tui.sh');
 const FY = `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'packages/cli/bin/fy.ts')}" "$@"\n`;
@@ -62,8 +62,6 @@ probe() {
   wait
 }
 probe
-( while [ ! -e ${root}/helper-dir ]; do sleep 1; done
-  if mkdir ${root}/helper-started 2>/dev/null; then fy new --runtime claude-starter --cwd "$(cat ${root}/helper-dir)" --allow-scratch --name helper go >> ${results}.new 2>&1; fi ) &
 exec sh ${fake} "$@"
 `.replaceAll('@ARG@', '${1:-}');
       await writeFile(path.join(where.bin, 'claude'), script, { mode: 0o755 });
@@ -94,8 +92,7 @@ afterAll(async () => {
 const lines = async (): Promise<string[]> =>
   (await readFile(results, 'utf8').catch(() => '')).split('\n').filter(line => line !== '');
 const until = async (count: number): Promise<string[]> => {
-  // 240 s: a helper started by a ferret is an UNATTENDED start and waits in the machine's own start line while a server is busy (kernel MachineLoadGuard: fixed lines, no switch); alone and on a quiet machine the whole file takes 14 to 20 s. Do not shorten it.
-  for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(500)) {
+  for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(500)) {
     const got = await lines();
     if (got.length >= count) return got;
   }
@@ -110,18 +107,7 @@ const register = async (dir: string): Promise<string> => {
   const made = await daemon.call('POST', '/v1/projects', { kind: 'existing-folder', path: dir });
   return (made.json.project?.id ?? made.json.id) as string;
 };
-// A ferret is a folder that holds a `ferret.json` (the state folder also holds others, such as `conversation-leases`).
-const ids = async (): Promise<string[]> => {
-  const base = path.join(daemon.home, 'state/ferrets');
-  const held = await Promise.all(
-    (await readdir(base)).map(async name =>
-      (await Bun.file(path.join(base, name, 'ferret.json')).exists()) ? [name] : [],
-    ),
-  );
-  return held.flat();
-};
-
-it('a ferret of the real start gets its own project’s secrets, a helper told another project’s folder only its lead’s', async () => {
+it('a ferret of the real start gets its own project’s secrets, a helper made for it in another project’s folder only its lead’s', async () => {
   const p1dir = daemon.project;
   const p2dir = await repo('project-two');
   const nodir = await repo('no-project');
@@ -166,14 +152,20 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
   let all = await until(3);
   expect(answers(all, a)).toEqual(['FAKE_MACHINE_Q1 GOT', 'FAKE_P1_Q2 GOT', 'FAKE_P2_Q3 NOT GOT']);
 
-  // H: a helper A starts with the folder of project TWO: its lead's project, never the folder's.
-  await writeFile(path.join(root, 'helper-dir'), p2dir);
+  // H: a helper made for A with the folder of project TWO: its lead's project, never the folder's. It is the OWNER's start naming its
+  // lead (--parent): a person's start never waits in the machine's start line. A helper an AGENT starts (`fy new` inside a ferret) is
+  // an unattended start and does wait there while a machine is busy, so a real helper by an agent would make this file's seconds those
+  // of the machine; that origin is covered by the unit rows of project-stamp.test.ts (origin agent takes the stamp of the ferret behind it).
+  const made = await daemon.call('POST', '/v1/ferrets', {
+    folder: p2dir,
+    harness: 'claude-code',
+    mode: 'interactive',
+    runtime: 'claude-starter',
+    parent: a,
+  });
+  if (made.status !== 201) throw new Error(`helper start ${made.status} ${made.text.slice(0, 300)}`);
+  const helper = made.json.id as string;
   all = await until(6);
-  const helper = (await ids()).find(id => id !== a);
-  // On a red, say what the helper's own `fy new` printed.
-  const newOut = await readFile(`${results}.new`, 'utf8').catch(() => '(nothing)');
-  if (helper === undefined) throw new Error(`the helper was not started: ${newOut.slice(0, 500)}`);
-  if (helper === undefined) return;
   const held = await record(helper);
   expect(held.parent).toBe(a);
   expect(held.projectId).toBe(p1);
@@ -181,7 +173,7 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
     // The helper's own probe did not report: say where its start stood.
     const err = await readFile(`${results}.err`, 'utf8').catch(() => '(none)');
     throw new Error(
-      `the helper never reported: state=${String(held.state)} ${newOut.slice(0, 300)} | lines=${all.join(' / ').slice(0, 600)} | err=${err.slice(0, 300)}`,
+      `the helper never reported: state=${String(held.state)} | lines=${all.join(' / ').slice(0, 600)} | err=${err.slice(0, 300)}`,
     );
   }
   expect(answers(all, helper)).toEqual(['FAKE_MACHINE_Q1 GOT', 'FAKE_P1_Q2 GOT', 'FAKE_P2_Q3 NOT GOT']);
