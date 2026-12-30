@@ -33,6 +33,7 @@ export function warmRoutes({ engine, reply, log, pressed, stay }: WarmDeps) {
   let running = false;
   return {
     'POST /v1/voice/warm': async () => {
+      if ((await import('node:fs')).existsSync('/tmp/fy-no-warm')) return jsonResponse({ loading: false }, 202);
       pressed?.();
       const loading = (await engine.view()).state === 'ready';
       if (loading && !running) {
