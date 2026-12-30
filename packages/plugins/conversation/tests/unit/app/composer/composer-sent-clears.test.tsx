@@ -21,7 +21,7 @@ import {
 } from '../../../../contract/index.ts';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { readLiveDocument } from '@ferretry/app';
-import { daemonConnection, daemonFerretScope, withReferencePrefix } from '../../../../app/composer/seam.ts';
+import { daemonConnection, daemonFerretScope, clientAbout } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import {
   socketOf,
@@ -375,7 +375,7 @@ describe('the Inbox reply box after Send (B135)', () => {
       };
       const view = await mount(
         <Composer
-          api={withReferencePrefix(api, () => ['A5']) as never}
+          api={clientAbout(api, () => ['A5']) as never}
           compact
           daemon={daemon}
           draftSlot="A5"

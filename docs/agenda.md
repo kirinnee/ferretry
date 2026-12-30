@@ -116,9 +116,12 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when what is written about an answer (its detail, the question, what happens after it) says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
    the chat's box **go along** (the owner, 2026-12-29), a line over the answers says so before the press, and the box is empty afterwards; a file that is still uploading holds the press and says so. A refusal puts the words and the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). **Over its own ferret's chat the chat and its item share ONE message box** (the owner, 2026-12-28; `chat/item-box.ts` of Conversation): the item ends above the box at the foot of the chat, and
-   a line over it says whom the words go to ("To: ‹the item›" or "To: the chat"). One press changes that and the item stays open; a pencil on it says that unsent words wait on the other side. Each side keeps
-   its own words, files and dictation, so nothing written for one goes to the other. Words for the item that are out of sight never go with a pressed answer: the press brings them back and says so, the next one
-   sends both. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
+   **there is one arrow and no switch** (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda, with all info and choices of the agenda included").
+   Every message stands in the chat. While an item is in sight, open over the chat or with its answers right above the box, what is typed is a reply to it by itself: the ferret gets the item's sign, its title, what
+   it asked, every choice, the pressed one and the words. With no item in sight it is a plain message; closing the item, or the **✕** beside the question over the box, is the way to write about something else (the number at the box stays,
+   and the answers stand there again when the item asks something else). **What waits in the chat's box when an item opens is never taken along**: an open item has its own words, files and dictation, and a pencil on its box says that
+   unsent words wait in the chat; when the answers come over a box that holds words, the arrow sends those to the chat, and a line says so, until the box was empty once. **Typed words never allow anything**: about a permission, a plan, a
+   spec, a design or a Request they reach the ferret as words about that item, with the sentence that nothing was answered. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
    or over another ferret's chat the item keeps a box under itself. **Talk** can be started there too: the call is the chat's, its keys are in the call
    bar and never in this box, so nothing added to the answer is sent by the call. Not in Answer quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
@@ -148,9 +151,9 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
 
 - **No words that say nothing** (the owner, 2026-12-26): "What this is about" and "What I need from you" are headings for a screen reader only, no part has a button beside it, and the ferret
-  is named by the message box ("Reply to Nova…"). **"Ask about this"** in "…" puts a one-line quote of the item into the box, so what is typed is a question and never the answer.
-- **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
-  small chip with the topic, which can be taken off for one plain message. Words
+  is named by the message box ("Reply to Nova…"). **"Ask about this"** in "…" puts a one-line quote of the item into the box.
+- **A message sent from there is an ordinary message** in the conversation that names the ask (`The owner wrote about ^A3 (title):`); the ask stays open. It carries the whole item: its title, its question
+  and every choice. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
@@ -164,8 +167,8 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **The title is the item's `title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
-- **Words that quote a part are a question** (that is what "Ask about this" writes): Send sends them as a message and the item stays open, also where Send is
-  otherwise the answer. "It is my answer" beside the box says otherwise.
+- **Words that quote a part** (that is what "Ask about this" writes) are a reply like any other; nobody is asked whether they are a question or the answer. Only where a part of the program takes
+  the words themselves as its answer (a name, a branch) a quote keeps them from it: they go to the ferret as a message, one line says "Send asks your question; this stays open.", and the item stays.
 - **One send takes everything** (the owner, 2026-12-26: "we can always answer the form AND type in the composer. when sending, it should include the forms answer + the composer
   answer. the ferret will decide what to do"). Whatever is pressed on what a ferret asked, the answer carries the pick or the fields, the words in the message box and what is attached.
   A file goes as its `%attachment:` token and the send hands the file itself over with it, in the same message (`composer/answer-extras.ts` of Conversation, `withNamedFiles` of Mailbox); one that is
@@ -1382,8 +1385,8 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 - A part of the machine and a Request keep their way: their next round is the owner's.
 
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
-so the item sleeps and the ferret gets them once, by the item's own delivery. Three things stay a chat message and leave the item open: a question asked with **Ask** on a part of it, a message whose
-"Reply to" was taken off, and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+so the item sleeps and the ferret gets them once, by the item's own delivery. Words that no answer can take stay a chat message about the item and leave it open: a quoted part of what a part of the program asks in words,
+and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
 
 History keeps what he answered: the finishing row of an old-kind item stores the answer and the row it finished, so the Log shows the answer (and when he gave it) on the version he answered, before and after he taps Got it; a `needs info` reply is not an answer.
 

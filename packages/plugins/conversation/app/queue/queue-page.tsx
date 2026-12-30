@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { absoluteTime, clockOfInstant } from '@ferretry/app';
 import { Button, Loading, useBusyAction } from '@ferretry/app/ui';
+import { ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
@@ -209,7 +210,9 @@ function QueueRowView({
       }),
     [row.text, row.ferretId, row.attachmentIds, row.uploaded],
   );
-  const words = files === null ? row.text : files.message;
+  // A reply keeps the item it is about: Edit changes the person's own words in it and nothing else.
+  const message = files === null ? row.text : files.message;
+  const words = ownWordsOf(message);
   const source = useMemo(
     () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
     [row.daemonId, row.ferretId],
@@ -279,7 +282,7 @@ function QueueRowView({
               data-variant="primary"
               disabled={pending || (text.trim().length === 0 && (files === null || files.list === ''))}
               onClick={() =>
-                void act(() => handlers.edit(row, files === null ? text.trim() : `${text.trim()}${files.list}`)).then(
+                void act(() => handlers.edit(row, `${withOwnWords(message, text.trim())}${files?.list ?? ''}`)).then(
                   done => done && setEditing(false),
                 )
               }

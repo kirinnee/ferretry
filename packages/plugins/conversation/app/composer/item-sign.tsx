@@ -1,13 +1,11 @@
 /**
  * THE BOX OF AN AGENDA ITEM SAYS WHERE ITS WORDS GO. It stands on the very place of the chat's box and is the same composer, so it wears a
  * sign: the tray, and the small word "Item" once there are words. And because the chat's own box is hidden meanwhile, "Draft" (a pencil on
- * a phone) says that something unsent waits there: words, a file or a place. A press on it closes the item. Where the chat and its item share one
- * box (`chat/item-box.ts`) the line over the box says all of that, and this sign is not drawn.
+ * a phone) says that something unsent waits there: words, a file or a place. A press on it closes the item.
  */
 import { useCloseOverlay, useOverlayOwnChat } from '@ferretry/app';
 import { Inbox, Pencil } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { itemBoxKey, useItemBox } from '../chat/item-box.ts';
 import { daemonConnection, daemonFerretKey, daemonFerretScope } from './seam.ts';
 
 /** The sign in front of the first line; the field's first line is indented by its width (chat.css), so the second has the whole width. */
@@ -70,8 +68,7 @@ export function WaitsInChat({ daemonId, ferretId }: { readonly daemonId: string;
   const close = useCloseOverlay();
   const key = daemonFerretKey(daemonFerretScope(daemonConnection(daemonId), ferretId));
   const waits = useWordsWait(key);
-  const oneBox = useItemBox(itemBoxKey(daemonId, ferretId)).item !== undefined;
-  if (!over || !waits || oneBox || close === undefined) return null;
+  if (!over || !waits || close === undefined) return null;
   return (
     <button
       aria-label="Unsent words wait in the chat"

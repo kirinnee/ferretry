@@ -372,15 +372,14 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
   const itemId = ask?.id;
-  const itemAway = ask?.oneBox?.away === true;
   const lent = useItemBox(itemBoxKey(daemonId, ferretId));
-  const chatBehind = itemId === undefined && !embedded && lent.item !== undefined && lent.to === 'item';
+  const chatBehind = itemId === undefined && !embedded && lent.item !== undefined;
   useEffect(() => {
-    if (itemAway || chatBehind) return undefined;
+    if (chatBehind) return undefined;
     const front = itemId === undefined ? scope : { ...scope, item: itemId };
     setForegroundPinScope(front);
     return () => clearForegroundPinScope(front);
-  }, [scope, itemId, itemAway, chatBehind]);
+  }, [scope, itemId, chatBehind]);
 
   const refresh = useCallback(() => {
     if (questionFailed.current) setQuestionTick(tick => tick + 1);

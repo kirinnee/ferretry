@@ -8,6 +8,7 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { AskFull, AskRow } from '../../../../contract/index.ts';
+import type { ItemAtBox } from '../../../../app/features/agenda/chat-answers.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
@@ -129,10 +130,15 @@ const worldOf = (asks: readonly AskFull[], next: string | null = null): World =>
   };
 };
 
+type AtBox = Parameters<ItemAtBox>[0];
 /** The chat's foot as Conversation draws it: the panel, the answers' place, the box and its row. `item`: the box of an opened item, which keeps no such place. */
 const draw = async (
   { table }: Pick<World, 'table'>,
-  { covered = false, item = false }: { covered?: boolean; item?: boolean } = {},
+  {
+    covered = false,
+    item = false,
+    itemAtBox,
+  }: { covered?: boolean; item?: boolean; itemAtBox?: (item: AtBox | undefined) => void } = {},
 ): Promise<HTMLElement> => {
   const Panel = createAgendaLinePanel(table.runtime);
   mounted = await mountShell(
@@ -140,7 +146,7 @@ const draw = async (
       <div>
         <div data-beside="" />
         <div className="fy-chat-input">
-          <Panel {...({ subject: FERRET } as unknown as PanelProps)} />
+          <Panel {...({ subject: FERRET, itemAtBox } as unknown as PanelProps)} />
           {item ? null : <div data-dock-place="chat-answers" />}
           <textarea aria-label="Message" />
           <span data-dock-place="agenda" />
@@ -153,12 +159,7 @@ const draw = async (
   return mounted.container;
 };
 /** The chat's own box, as Conversation publishes it: every way into it is counted. */
-const boxOf = (state: {
-  draft: string;
-  more?: boolean;
-  extras?: { words: string } | { wait: string };
-  away?: boolean;
-}) => {
+const boxOf = (state: { draft: string; more?: boolean; extras?: { words: string } | { wait: string } }) => {
   const touched: string[] = [];
   const target: ComposerQuoteTarget = {
     ...daemonFerretScope({ daemonId: DAEMON }, FERRET),
@@ -168,7 +169,6 @@ const boxOf = (state: {
       touched.push('extras');
       return state.extras ?? { wait: 'A file is still on its way.' };
     },
-    unseen: () => (state.away === true ? 'Something stands in the box.' : undefined),
     clearExtras: () => {
       state.more = false;
       touched.push('clearExtras');
@@ -629,7 +629,9 @@ describe('what stands in the box', () => {
     const touched = boxOf(state);
     const world = worldOf([question()]);
     const root = await draw(world);
-    expect(root.querySelector('[data-box-goes="words"]')?.textContent).toBe('Your words go with your answer.');
+    expect(root.querySelector('[data-box-goes="words"]')?.textContent).toBe(
+      'An answer takes this along, the arrow does not.',
+    );
     await click(root, answer('choice-0'));
     expect(world.sent).toHaveLength(1);
     expect(noteOf(world)).toBe('and buy bread');
@@ -683,7 +685,7 @@ describe('what stands in the box', () => {
     boxOf(wait);
     let world = worldOf([question()]);
     let root = await draw(world);
-    expect(root.querySelector('[data-box-goes="more"]')?.textContent).toBe('What is in the box goes with your answer.');
+    expect(root.querySelector('[data-box-goes="more"]')).not.toBeNull();
     await click(root, answer('choice-0'));
     expect(world.sent).toEqual([]);
     expect(refusedWords(root)).toContain('A file is still on its way.');
@@ -700,19 +702,15 @@ describe('what stands in the box', () => {
     expect(touched).toContain('clearExtras');
   });
 
-  it('never unseen, and never cut: the press is held, says why, and the words stay', async () => {
-    for (const state of [{ draft: 'x'.repeat(2_050) }, { draft: 'words', away: true }]) {
-      const was = state.draft;
-      boxOf(state);
-      const world = worldOf([question()]);
-      const root = await draw(world);
-      await click(root, answer('choice-0'));
-      expect(world.sent).toEqual([]);
-      expect(refusedWords(root)).toMatch(/2 characters too long|Something stands in the box/u);
-      expect(state.draft).toBe(was);
-      await mounted?.unmount();
-      release?.();
-    }
+  it('never cut: the press is held, says why, and the words stay', async () => {
+    const state = { draft: 'x'.repeat(2_050) };
+    boxOf(state);
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    expect(world.sent).toEqual([]);
+    expect(refusedWords(root)).toContain('2 characters too long');
+    expect(state.draft).toHaveLength(2_050);
   });
 
   it('is said as soon as something is typed, and no more when the box is empty again', async () => {
@@ -750,5 +748,93 @@ describe('what stands in the box', () => {
       root.querySelector(answer('choice-0'))?.dispatchEvent(new Event('touchmove', { bubbles: true })),
     );
     expect(world.sent).toEqual([]);
+  });
+});
+
+describe('the arrow of the chat’s box', () => {
+  /** An item in its own round, with the chat's box and what it is told. */
+  const over = async (state: { draft: string; more?: boolean }, id = 1) => {
+    boxOf(state);
+    const world = worldOf([question(id, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas[`A${id}`] = roundOf({ id: `A${id}` });
+    const told: AtBox[] = [];
+    const root = await draw(world, { itemAtBox: item => void told.push(item) });
+    const type = async (words: string) => {
+      state.draft = words;
+      await interact(() => {
+        root.querySelector('textarea')?.dispatchEvent(new Event('input', { bubbles: true }));
+        clock.advance(1);
+      });
+      await spin();
+    };
+    const send = async () => {
+      await interact(() => told.at(-1)?.send());
+      await spin();
+    };
+    return { world, root, told, type, send };
+  };
+  const goes = (root: ParentNode) => root.querySelector('[data-box-goes]');
+
+  it('is a reply to the item that stands over it: the words go to its round, once, and the box is empty', async () => {
+    const state = { draft: '' };
+    const { world, root, told, type, send } = await over(state);
+    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
+    expect(() => told.at(-1)?.send(), 'nothing to send').toThrow('Write your answer first.');
+    await type('Neither, please');
+    expect(goes(root)?.textContent).toBe('Your words go with your answer.');
+    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+    await send();
+    expect(world.sent).toEqual([
+      {
+        route: 'POST /v1/agendas/:id/answer',
+        body: { etag: 'etag-1', reply: { type: 'words', text: 'Neither, please' } },
+      },
+    ]);
+    expect(state.draft).toBe('');
+    expect(told.at(-1), 'gone at the send: the box is the chat’s again').toBeUndefined();
+  });
+
+  it('never takes along what stood in the box before the answers came by themselves, until the box was empty once', async () => {
+    const { root, told, type } = await over({ draft: 'about something else' }, 2);
+    expect(told.at(-1)).toBeUndefined();
+    expect(goes(root)?.textContent).toBe('An answer takes this along, the arrow does not.');
+    await type('about something else, and more');
+    expect(told.at(-1)).toBeUndefined();
+    await type('');
+    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
+    await type('Monday is fine');
+    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+  });
+
+  it('knows words begun under the item when the chat was left and is opened again', async () => {
+    const state = { draft: '' };
+    const { type } = await over(state, 3);
+    await type('Half a sen');
+    await mounted?.unmount();
+    release?.();
+    const again = await over(state, 3);
+    expect(again.told.at(-1)?.title).toBe('Tonight or Monday?');
+  });
+
+  it('writes to the chat again once the answers were put away; the item stays, and stands there anew when it asks something else', async () => {
+    const { world, root, told } = await over({ draft: '' }, 4);
+    await click(root, '[data-chat-answers-away]');
+    expect(strip(root)).toBeNull();
+    expect(told.at(-1)).toBeUndefined();
+    expect(world.sent, 'nothing is answered').toEqual([]);
+    expect(root.querySelector('[data-agenda-line]'), 'the number stays').not.toBeNull();
+    world.table.world.daemon.agendas.A4 = roundOf({ id: 'A4', etag: 'etag-2' }, { recommended: 'tonight' });
+    world.list(question(4, { type: 'agenda', options: undefined, version: 5 }));
+    await spin();
+    expect(strip(root)).not.toBeNull();
+    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
+  });
+
+  it('under an older kind of question, which takes a press alone, it writes to the chat', async () => {
+    boxOf({ draft: 'and buy bread' });
+    const told: AtBox[] = [];
+    const root = await draw(worldOf([question(5)]), { itemAtBox: item => void told.push(item) });
+    expect(told.filter(item => item !== undefined)).toEqual([]);
+    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('chat');
   });
 });

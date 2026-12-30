@@ -9,10 +9,10 @@
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatScreen } from '../chat/chat-screen.tsx';
-import { beforePlaceGoes, itemBoxKey, nameItemBox, setBoxTo, takeItemBox, useItemBox } from '../chat/item-box.ts';
+import { beforePlaceGoes, itemBoxKey, takeItemBox, useItemBox } from '../chat/item-box.ts';
 import type { AskReply } from '../chat/session-chat-page.tsx';
 import { useOverItsChat } from '../composer/item-sign.tsx';
 import { useConversationDaemon } from '../client.ts';
@@ -26,7 +26,7 @@ import { moveBox } from './moved-box.ts';
 export interface AgendaConversationProps {
   readonly ferret: string;
   readonly ask: string;
-  /** What the ask is about, for the chip on the message box. */
+  /** What the ask is about, for a screen reader. */
   readonly topic?: string;
   readonly onReplied?: AskReply['onReplied'];
   readonly restore?: string;
@@ -41,8 +41,8 @@ export interface AgendaConversationProps {
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: (words: string) => void;
-  /** Bumped when a part of the ask is asked about: the chip is back. */
-  readonly asked?: number;
+  /** The item as the page shows it: a message typed under it carries all of it to the ferret. */
+  readonly about?: AskReply['about'];
   /** Who gets an answer pressed on the ask: this ferret or the plugin that raised it. Absent: it has no button to press. */
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: the box says "Reply to <ferret>". */
@@ -60,34 +60,16 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
 }
 
 /** The place of the box at the foot of the item's own chat, and what goes with it; nothing where the item stands over another page. */
-function useOneBox({ ferret, ask, topic, asked }: AgendaConversationProps) {
+function useOneBox({ ferret, ask }: AgendaConversationProps) {
   const daemon = useConversationDaemon() ?? '';
   const key = itemBoxKey(daemon, ferret);
   const box = useItemBox(key);
   const place = useOverItsChat(daemon, ferret) ? box.place : undefined;
   const here = place !== undefined;
-  const title = typeof topic === 'string' && topic.trim() !== '' ? topic : `^${ask}`;
   useLayoutEffect(() => (here ? takeItemBox(key, ask) : undefined), [here, key, ask]);
-  useLayoutEffect(() => {
-    if (here) nameItemBox(key, ask, title);
-  }, [here, key, ask, title]);
-  // A part of the item was asked about: the question stands in the item's box, so that one comes back.
-  const last = useRef(asked);
-  useEffect(() => {
-    if (last.current === asked) return;
-    last.current = asked;
-    setBoxTo(key, 'item');
-  }, [asked, key]);
   // The box moves in once the chat has opened that place for it (an element that is still inert would take the caret away).
-  const open = here && box.item?.id === ask;
-  const away = open && box.to === 'chat';
-  return useMemo(
-    () =>
-      place === undefined || !open
-        ? undefined
-        : { key, place, oneBox: { away, toChat: () => setBoxTo(key, 'chat'), toItem: () => setBoxTo(key, 'item') } },
-    [place, open, away, key],
-  );
+  const open = here && box.item === ask;
+  return useMemo(() => (place === undefined || !open ? undefined : { key, place }), [place, open, key]);
 }
 
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
@@ -133,7 +115,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     formChanges,
     onUsable,
     onDraft,
-    asked,
+    about,
     answersGoTo,
     closed,
     fields,
@@ -155,12 +137,11 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
         ...(typeof says === 'string' && says !== '' ? { says } : {}),
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
-        ...(typeof asked === 'number' ? { asked } : {}),
+        ...(typeof about === 'object' && about !== null ? { about } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
         ...(closed === true ? { closed } : {}),
         ...(Array.isArray(tasks) ? { tasks } : {}),
         ...(yes === true ? { yes } : {}),
-        ...(shared === undefined ? {} : { oneBox: shared.oneBox }),
       }}
       embedded
       params={{ ferret: props.ferret }}

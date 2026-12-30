@@ -1,3 +1,4 @@
+import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
 import { taskTitleFor } from '@ferretry/core-ferrets/contract';
 import { SECRET_TOKEN_SOURCE, shownWord } from '@ferretry/std/credential-words';
 import { CONVERSATION_NAME_MAX, CONVERSATION_PREVIEW_MAX } from '../../../contract/index.ts';
@@ -342,7 +343,9 @@ const GREETING_TITLE = 'New conversation';
  * words (`taskTitleFor`'s rule), from the text AFTER the scrub. The made title is scrubbed once more, as any title is.
  * `undefined` when nothing readable is left (the caller's fallback shows the message's own opening instead).
  */
-export function deriveTitle(firstMessage: string, scrub: ScrubText): string | undefined {
+export function deriveTitle(message: string, scrub: ScrubText): string | undefined {
+  // A reply to an agenda item brings the item's question along: the title is made of the person's own words in it, never of the program's or the ferret's.
+  const firstMessage = ownWordsOf(message);
   // FAIL CLOSED: a message that names a credential makes no heuristic title (the masking below is the second layer, not the first).
   if (hasCredentialCue(firstMessage)) return undefined;
   // Masked from the WHOLE message, then cut to what a title reads: a value that crosses the cut is gone before it.

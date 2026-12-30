@@ -30,7 +30,6 @@ import { Button, escapeCloses, readInputModality, Spinner, useInputModality, use
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
@@ -86,6 +85,7 @@ import {
   daemonFerretScope,
   type FerretContext,
   REINSERT_TRANSCRIPTION_EVENT,
+  aboutOf,
   referencesOf,
   reinsertTranscriptionText,
 } from './seam.ts';
@@ -168,7 +168,7 @@ export interface ComposerProps {
   readonly daemon?: DaemonConnection;
   /**
    * The composer's calls. Absent is {@link composerApi} over the half's client. A host hands in its own to change what
-   * a send carries (the "re:" chips of an Agenda reply, `withReferencePrefix`), or a suite a fake; `resolveComposerDraft`
+   * a send carries (the item of an Agenda reply, `clientAbout`), or a suite a fake; `resolveComposerDraft`
    * lets a person send or clear text stuck in the agent's own box, and `submitSend`, `cancelSend` and `retrySend`
    * finish a message the agent never showed as typed.
    */
@@ -194,14 +194,10 @@ export interface ComposerProps {
   readonly draftSlot?: string;
   /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
   readonly answering?: string;
-  /**
-   * This box is not the one on the screen (the words go to the chat now, `chat/item-box.ts`). What stands in it never goes with an answer unseen:
-   * the press brings the box back (`onWanted`) and says so, and the next press sends it.
-   */
-  readonly outOfSight?: boolean | undefined;
-  readonly onWanted?: (() => void) | undefined;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
+  /** Told at the press, as soon as the message stands in the chat (this device's outbox holds it); without an outbox, once the machine took it. */
+  readonly onInChat?: () => void;
   /**
    * Told the moment a send STARTS — the press has been accepted, nothing has been awaited yet. A host that
    * must tell "the reply to this message" from earlier turns (Auto-read replies) needs this instant, not
@@ -496,10 +492,9 @@ export function Composer({
   draftStore = documentDraftStore,
   draftSlot,
   answering,
-  outOfSight = false,
-  onWanted,
   account,
   onSent,
+  onInChat,
   onSending,
   onSendFailed,
   restore,
@@ -846,20 +841,6 @@ export function Composer({
   useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
-  const sight = useRef({ away: false, wanted: onWanted });
-  sight.current = { away: outOfSight, wanted: onWanted };
-  const target = useMemo(
-    () => ({
-      ...extras.target,
-      unseen: () => {
-        if (!sight.current.away || (draftRef.current.trim() === '' && !extras.target.holdsMore())) return undefined;
-        sight.current.wanted?.();
-        return 'You wrote something for this item. It is in the box again: press once more to send both.';
-      },
-    }),
-    [extras.target],
-  );
-
   // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
     () =>
@@ -868,11 +849,8 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            ...target,
+            ...extras.target,
             replaceDraft: appNote.around(next => {
-              // Words for a box that is out of sight are typed on there: it stands on the screen before it takes the caret.
-              const { away, wanted } = sight.current;
-              if (away && wanted !== undefined) flushSync(wanted);
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
@@ -896,7 +874,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around, target],
+    [scope, setDraft, isDetached, appNote.around, extras.target],
   );
 
   useEffect(() => {
@@ -1089,6 +1067,7 @@ export function Composer({
         files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
         interrupt,
         references: referencesOf(api),
+        about: aboutOf(api),
         // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
         // at all (the send still goes) if it is not. The row is on screen before it is known.
         clear: shared.sendClear(mark),
@@ -1099,7 +1078,10 @@ export function Composer({
       if (end.ok) {
         // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
         lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
-        if (!instant) emptyBox(mark, sentScope, end.requestId);
+        if (!instant) {
+          emptyBox(mark, sentScope, end.requestId);
+          onInChat?.();
+        }
         onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
         return;
       }
@@ -1121,6 +1103,7 @@ export function Composer({
       } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {
+      onInChat?.();
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
       // second press on the same words is no second message.
       sentFrom.current = draft;

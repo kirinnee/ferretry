@@ -31,7 +31,6 @@ interface Box {
   /** What it says of them; absent: a box that cannot say them as words. */
   extras?: { readonly words: string } | { readonly wait: string };
   /** The words stand in it while another box has its place on the screen; asked once, it is back in sight. */
-  away?: boolean;
   /** How often the page asked to be closed. */
   closed: number;
   /** What the composer says of itself. */
@@ -89,11 +88,6 @@ const open = async (
     draft: () => box.draft,
     holdsMore: () => box.more,
     extras: () => box.extras ?? { wait: 'not now' },
-    unseen: () => {
-      if (box.away !== true) return undefined;
-      box.away = false;
-      return 'It is in the box again: press once more to send both.';
-    },
     clearExtras: () => {
       box.more = false;
     },
@@ -838,32 +832,19 @@ describe('the composer under an open ask', () => {
     expect(box.closed).toBe(1);
   });
 
-  it('sends a question about the item as a message, never as the answer, until the owner says it is the answer', async () => {
-    const { root, box, type, table } = await open({ type: 'reply', context: 'They go back to 2014.' });
+  it('sends a question about a part of what the program asks in words as a message, never as the answer; without the quote it is the answer', async () => {
+    const { root, box, type } = await open({ type: 'reply', context: 'They go back to 2014.' });
     await askAbout(root);
+    await type(box.draft);
     expect(box.props.answerForm).toBeUndefined();
-    expect(root.querySelector('[data-ask-asking]')?.textContent).toContain('this stays open');
-    await click(root, { text: 'It is my answer' });
+    expect(root.querySelector('[data-ask-asking]')?.textContent).toBe('Send asks your question; this stays open.');
+    expect(root.querySelector('[data-ask-asking] button'), 'no switch').toBeNull();
+    // It goes with the item and its question, and nothing in it says that a press is missing: words are its answer.
+    expect(box.props.about).toMatchObject({ item: { id: 'A1' } });
+    expect(box.props.about).not.toHaveProperty('needsPress');
+    await type('All of them.');
     expect(box.props.answerForm).toBeDefined();
-    await askAbout(root);
-    expect(box.props.answerForm).toBeUndefined();
-    // Every question puts the chip back.
-    expect(box.props.asked).toBe(2);
-    // The receipt of an EARLIER message changes nothing: this is still a question.
-    await interact(() => (box.props.onReplied as () => void)());
-    expect(box.props.answerForm).toBeUndefined();
-    // The quote taken out of a question does not make it the answer.
-    await type('All of them?');
-    expect(box.props.answerForm).toBeUndefined();
-    release?.();
-    await mounted?.unmount();
-    // Nor does closing the page and opening it again, with the draft still in the box.
-    const again = await open({ type: 'reply' }, undefined, { table });
-    await again.type('All of them?');
-    expect(again.box.props.answerForm).toBeUndefined();
-    await click(again.root, { text: 'It is my answer' });
-    await again.type('> Background: old\n\nAll of them.');
-    expect(again.box.props.answerForm).toBeDefined();
+    expect(root.querySelector('[data-ask-asking]')).toBeNull();
   });
 
   it('knows a question that was written before by its quote, and an emptied box is for the answer again', async () => {
@@ -1738,15 +1719,22 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.closed).toBe(1);
   });
 
-  it('stay a message while a part is asked about, and an answer again when the owner says so', async () => {
-    const { root, box, type } = await open(ITEM, undefined, colour());
+  it('are its reply also when they quote a part of it: no line and no button asks what they are', async () => {
+    const { root, box, type, posts } = await open(ITEM, undefined, colour());
     await type('> The door is bare.\n\nWhich side?');
-    expect(box.props.answerForm).toBeUndefined();
-    await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('This stays open until you answer it.');
-    const answer = [...root.querySelectorAll('button')].find(each => each.textContent === 'It is my answer');
-    await interact(() => answer?.click());
-    expect(box.props.answerForm).toBeDefined();
+    expect(root.querySelector('[data-ask-asking]')).toBeNull();
+    await send(box);
+    await spin();
+    expect(posts().map(each => (each.body as { reply: unknown }).reply)).toEqual([
+      { type: 'words', text: '> The door is bare.\n\nWhich side?' },
+    ]);
+  });
+
+  it('the box is told the whole item, so a message that is no answer carries its question and all its choices', async () => {
+    const { box } = await open(ITEM, undefined, colour());
+    const about = box.props.about as { item: { questions: { choices: { label: string }[] }[] } };
+    expect(about.item).toMatchObject({ id: 'A1', questions: [{ choices: [{ label: 'Green' }, { label: 'Blue' }] }] });
+    expect(about).not.toHaveProperty('needsPress');
   });
 
   it('are kept in the box when they are too long, with how much is too much; nothing is sent', async () => {
@@ -1788,20 +1776,6 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.more, 'the file leaves the box with the answer').toBe(false);
   });
 
-  it('words that are out of sight never go with a pressed option unseen: the press brings them back and says so, the next one sends both', async () => {
-    const { root, type, posts, box } = await open(ITEM, undefined, colour());
-    await type('Only the left half.');
-    box.away = true;
-    await click(root, '[data-answer="green"]');
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('press once more to send both');
-    expect(posts()).toEqual([]);
-    expect(box.draft).toBe('Only the left half.');
-    await click(root, '[data-answer="green"]');
-    expect(posts().map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'green', text: 'Only the left half.' } },
-    ]);
-  });
-
   it('too long beside a pressed option: how much is too much, and nothing leaves', async () => {
     const { root, type, posts, box } = await open(ITEM, undefined, colour());
     await type('x'.repeat(2_050));
@@ -1825,8 +1799,8 @@ describe('words typed on an item a ferret raised', () => {
     const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.answerForm).toBeUndefined();
     await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toMatch(
-      /^Your words went to .+\. The answer needs the button\.$/u,
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(
+      'Your words are in the chat. The answer needs the button.',
     );
   });
 });

@@ -19,8 +19,6 @@ const extrasOf = (box: Box, files: boolean) => (box?.holdsMore?.() === true && f
 
 /** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. `files`: the asker can open what is attached. */
 export const boxHolds = (box: Box, files: boolean): string | undefined => {
-  const unseen = box?.unseen?.();
-  if (unseen !== undefined) return unseen;
   if (box?.holdsMore?.() !== true) return undefined;
   const more = extrasOf(box, files);
   return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;

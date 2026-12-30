@@ -4,7 +4,7 @@ import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/tes
 import type { ReactElement } from 'react';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import type { ComposerAttachmentUploader } from '../../../../app/composer/composer-attachments.ts';
-import { type AgendaId, daemonConnection, withReferencePrefix } from '../../../../app/composer/seam.ts';
+import { type AgendaId, daemonConnection, clientAbout } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { MemoryOutboxBackend, type OutboxBackend, type OutboxSender } from '../../../../app/composer/send-outbox.ts';
 import {
@@ -88,7 +88,7 @@ const mount = async (
   };
   const composer = (
     <Composer
-      api={chips.length === 0 ? client : withReferencePrefix(client, () => chips)}
+      api={chips.length === 0 ? client : clientAbout(client, () => chips)}
       daemon={daemon}
       draftStore={new DaemonDraftStore(new Memory())}
       ferretId="s1"

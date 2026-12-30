@@ -39,6 +39,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
 import { useInputModality } from '@ferretry/app/ui';
 import { UPLOAD_DEFERRED_COPY } from '../composer/attachments.ts';
+import { ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { type LedgerBlockPlacement, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant } from '@ferretry/app';
@@ -439,7 +440,7 @@ function useLedgerActions({
     setBusy('edit');
     setNote(null);
     try {
-      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, text));
+      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, withOwnWords(record.message, text)));
       if (done !== undefined) setNote({ kind: 'edit', result: done ? 'done' : 'error' });
       if (done === true) setEditing(false);
     } catch (error) {
@@ -510,7 +511,7 @@ function useLedgerActions({
           hint: 'Change the words before they are typed in',
           icon: <Pencil aria-hidden="true" size={16} />,
           onSelect: () => {
-            setDraft(record.message);
+            setDraft(ownWordsOf(record.message));
             setEditing(true);
           },
         },

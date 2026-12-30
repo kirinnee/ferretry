@@ -231,6 +231,19 @@ export interface ConversationSendAcceptance {
 }
 
 /**
+ * AN ITEM IN SIGHT RIGHT ABOVE THE FERRET'S OWN MESSAGE BOX: what is typed is then a reply to it, by itself. A panel names it through
+ * {@link ConversationAboveComposerProps.itemAtBox} for as long as it draws it, and takes it back when it no longer does.
+ */
+export interface ConversationItemAtBox {
+  /** Its whole title: the box wears the item's sign, and a screen reader hears what the words answer. */
+  readonly title: string;
+  /** What the empty box says in grey. */
+  readonly says?: string;
+  /** The box's Send is this: the panel takes what stands in the box as the answer. It may throw the one sentence the box shows. */
+  readonly send: () => void;
+}
+
+/**
  * The props every panel in `conversation.above-composer` receives, beside its `subject` (the ferret). Additive: a panel
  * that reads none of them (Claude Code's permission and dialog cards) is untouched.
  *
@@ -257,6 +270,8 @@ export interface ConversationAboveComposerProps {
   readonly needsInput: ConversationNeedsInput;
   /** The daemon's send ledger for this ferret, oldest accepted first. */
   readonly sends: readonly ConversationSendAcceptance[];
+  /** Tells the box what stands above it; `undefined` takes it back. Absent where the box answers an item already. */
+  readonly itemAtBox?: (item: ConversationItemAtBox | undefined) => void;
 }
 
 /**
