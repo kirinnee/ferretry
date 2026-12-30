@@ -48,7 +48,9 @@ derived runtime into a file writes a real profile and model set holding its pinn
 generated one.
 
 A credential's status is one of **Ready**, **Refresh due**, **Needs sign-in** or **Checking**. Ferretry
-never refreshes a login on a timer and never spends a model turn to learn a status. History is one pool
+never refreshes a login on a timer and never spends a model turn to learn a status. A Claude login whose short access
+token ran out while it still holds its renewal token is **resting**, not due for anything: Claude Code renews it itself on next use,
+so no surface asks a person for it (a login with no renewal token, or one the provider refused, still says sign in). History is one pool
 per harness, shared by every runtime of that harness.
 
 An `environment` credential is no sign-in at all: a named set of variables put into the CLI at launch,

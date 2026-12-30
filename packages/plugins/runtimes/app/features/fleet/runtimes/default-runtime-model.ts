@@ -7,7 +7,7 @@
  * so BEFORE it is picked, so a broken default is visible at a glance.
  */
 
-import { keyRefused, type LoginView } from '@ferretry/plugin-logins/contract';
+import { isResting, keyRefused, type LoginView, RESTING_LABEL } from '@ferretry/plugin-logins/contract';
 import type { RuntimeWords } from '../../../../contract/index.ts';
 import { type MachineView, type RuntimeView, terminalSignInWords } from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
@@ -37,6 +37,8 @@ export const runtimeStateWords = (runtime: RuntimeView, machine: MachineView | n
   const word = runtime.credential.status ?? 'checking';
   if (word === 'needs_sign_in' && runtime.credential.store === 'environment') return 'needs a key';
   if (login !== undefined && keyRefused(login)) return 'key refused';
+  if (isResting({ harness: runtime.harness, status: { word, reason: 'access_expired_refreshable' } }))
+    return RESTING_LABEL.toLowerCase();
   return terminalSignInWords(runtime.credential.store, word)?.toLowerCase() ?? LOGIN_WORDS[word];
 };
 
