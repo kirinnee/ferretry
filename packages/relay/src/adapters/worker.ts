@@ -45,6 +45,7 @@ import {
   RENDEZVOUS_SESSION_ID,
   type RelayCrypto,
   type RelayFeature,
+  type RelayFrame,
   type RendezvousEvent,
   type RendezvousState,
   type RendezvousStep,
@@ -206,6 +207,14 @@ const RESERVATION_HEADER = 'x-ferretry-relay-reservation';
 export const HOSTED_CONTROL_OUTAGE_GRACE_MS = 120_000;
 
 /**
+ * How long after the last frame the credit windows held in memory are written, by the alarm.
+ *
+ * Cloudflare hibernates an idle object after 10 seconds and its memory is gone then, so this leaves 5 for an
+ * alarm that comes late. Not a `setTimeout`: a pending one keeps the object awake, and awake time is billed.
+ */
+export const WINDOW_SETTLE_MS = 5_000;
+
+/**
  * How often a live rendezvous tells the control object which reservations its sockets still carry.
  *
  * That report is what keeps a reservation leased (§13, "Reservations are leases"): the control object
@@ -232,6 +241,9 @@ export const HOSTED_RESERVATION_RENEW_MS = 60_000;
  * of it — a cost guard, not a security boundary, and still counted in full.
  */
 export const HOSTED_METER_INTERVAL_MS = 5_000;
+
+/** How much before its time an alarm that fires anyway may report a batch or write the credit windows. */
+const ALARM_EARLY_MS = 1_000;
 
 /**
  * How long after a report the meter could not take the rendezvous asks again, by alarm, when nothing else
@@ -462,6 +474,16 @@ interface SocketAttachment {
   readonly claim?: { readonly features?: readonly RelayFeature[]; readonly handover?: string };
 }
 
+/** The stored state. `windowsHeld`: its credit windows are out of date, the true ones were in an object's memory. */
+type StoredRendezvousState = RendezvousState & { readonly windowsHeld?: true };
+
+/** The storage refused a read or a write, so nothing this object was asked to carry can be judged. */
+class RendezvousStorageError extends Error {
+  constructor(cause: unknown) {
+    super('the rendezvous storage is unavailable', { cause });
+  }
+}
+
 /** Frames this rendezvous forwarded that the hosted meter has not been told about yet. */
 interface UnmeteredBatch {
   daemonId: string;
@@ -471,6 +493,10 @@ interface UnmeteredBatch {
 
 export class RendezvousDurableObject {
   private queue: Promise<void> = Promise.resolve();
+  /** The state whose credit windows moved since it was written, while frames flow. See {@link holdWindows}. */
+  private held: RendezvousState | undefined;
+  /** When a frame last moved a window. */
+  private heldAt = 0;
   /**
    * THE HOSTED METER IS NEVER ON A FRAME'S PATH.
    *
@@ -581,24 +607,49 @@ export class RendezvousDurableObject {
     }
     const decoded = decodeFrame(new Uint8Array(message));
     if (!decoded.ok) return this.closeSocket(socket, decoded.code, decoded.reason);
-    this.enqueue(async () => {
+    this.enqueue(() => this.carry(socket, attachment, decoded.frame, message.byteLength));
+    await this.queue;
+  }
+
+  /**
+   * Carry one frame. A storage that refuses loses the frame, and a lost frame can leave both ends waiting for
+   * each other on sockets that look open. So every socket is closed and told why, which needs no storage.
+   */
+  private async carry(
+    socket: RelaySocket,
+    attachment: SocketAttachment,
+    frame: RelayFrame,
+    byteLength: number,
+  ): Promise<void> {
+    try {
       const stored = await this.load();
       if (stored === null) return this.closeSocket(socket, RELAY_CLOSE_CODES.relayInternal, 'rendezvous state is lost');
       const state = await this.reconciled(stored);
       const step = reduceRendezvous(state, {
         kind: 'frame',
         socketId: attachment.socketId,
-        frame: decoded.frame,
+        frame,
         at: this.runtime.now(),
       });
-      const relayedBytes = step.effects.some(effect => effect.kind === 'send' && effect.frame === decoded.frame)
-        ? message.byteLength
-        : 0;
+      const relayed = step.effects.some(effect => effect.kind === 'send' && effect.frame === frame);
       await this.applyStep(step, state);
       // A probe is the rendezvous talking to itself about the slot; it carries nobody's traffic.
-      if (!isClaimProbe(decoded.frame)) this.meter(state.daemonId, relayedBytes);
-    });
-    await this.queue;
+      if (!isClaimProbe(frame)) this.meter(state.daemonId, relayed ? byteLength : 0);
+    } catch (error) {
+      if (error instanceof RendezvousStorageError)
+        await this.refuseEverySocket(RELAY_CLOSE_CODES.relayInternal, error.message);
+      throw error;
+    }
+  }
+
+  private async refuseEverySocket(code: number, reason: string): Promise<void> {
+    for (const socket of this.objectState.getWebSockets()) {
+      // One socket too far gone to close must not shield the rest; its reservation is already back
+      // (`closeSocket` releases in a `finally`), and the failure is still said out loud.
+      await this.refuseSocketClearly(socket, code, reason).catch((error: unknown) => {
+        console.error('relay refusal could not close a socket', error);
+      });
+    }
   }
 
   /**
@@ -628,11 +679,11 @@ export class RendezvousDurableObject {
    * not take is NOT restarted from here — that would ask an unreachable object in a tight loop — but by
    * the next forwarded frame or the next sweep.
    */
-  private startMeterReport(): void {
+  private startMeterReport(early = 0): void {
     if (this.metering !== undefined || this.unmetered === undefined) return;
     const now = this.runtime.now();
     const due = this.meterReportedAt === undefined ? now : this.meterReportedAt + HOSTED_METER_INTERVAL_MS;
-    if (due > now) {
+    if (due > now + early) {
       this.armMeterFlush(due);
       return;
     }
@@ -650,7 +701,6 @@ export class RendezvousDurableObject {
     const arming: Promise<void> = this.settledAlarm(due)
       .catch((error: unknown) => {
         // The batch is still held, and the next frame or sweep reports it; only the timeliness is lost.
-        this.alarmAt = undefined;
         console.warn('relay rendezvous could not arm its meter flush', error);
       })
       .finally(() => {
@@ -660,12 +710,12 @@ export class RendezvousDurableObject {
   }
 
   /**
-   * Arm the rendezvous's one alarm for `at`, or for a held-back meter batch's due time if that is sooner:
-   * Cloudflare keeps ONE alarm per object, so a sweep scheduled after a flush would otherwise replace it.
+   * Arm the rendezvous's one alarm for `at`, or for a held-back meter batch or held windows if they are due
+   * sooner: Cloudflare keeps ONE alarm per object, so a sweep scheduled later would otherwise replace it.
    */
   private async armAlarm(at: number): Promise<void> {
-    const wanted = this.meterFlushAt === undefined ? at : Math.min(at, this.meterFlushAt);
-    await this.settledAlarm(wanted);
+    const settleAt = this.held === undefined ? at : this.heldAt + WINDOW_SETTLE_MS;
+    await this.settledAlarm(Math.min(at, this.meterFlushAt ?? at, settleAt));
   }
 
   /**
@@ -683,7 +733,13 @@ export class RendezvousDurableObject {
       return;
     }
     this.alarmAt = wanted;
-    await this.objectState.storage.setAlarm(wanted);
+    try {
+      await this.objectState.storage.setAlarm(wanted);
+    } catch (error) {
+      // Never believe in an alarm that was refused: the next caller asks the storage.
+      this.alarmAt = undefined;
+      throw error;
+    }
   }
 
   /**
@@ -715,15 +771,7 @@ export class RendezvousDurableObject {
     }
     if (decision.ok) return true;
     this.unmetered = undefined;
-    this.enqueue(async () => {
-      for (const socket of this.objectState.getWebSockets()) {
-        // One socket too far gone to close must not shield the rest; its reservation is already back
-        // (`closeSocket` releases in a `finally`), and the failure is still said out loud.
-        await this.refuseSocketClearly(socket, decision.code, decision.reason).catch((error: unknown) => {
-          console.error('relay meter refusal could not close a socket', error);
-        });
-      }
-    });
+    this.enqueue(() => this.refuseEverySocket(decision.code, decision.reason));
     await this.queue.catch(() => undefined);
     return false;
   }
@@ -742,10 +790,13 @@ export class RendezvousDurableObject {
     this.enqueue(async () => {
       const stored = await this.load();
       if (stored === null) return;
+      // First, and a failure ends this alarm: Cloudflare then runs it again, with a growing pause.
+      await this.settleWindows();
       const state = await this.reconciled(stored);
       // A batch the meter could not take is offered again on every sweep, so an idle rendezvous that
-      // stopped forwarding still settles its count — or reaches the outage bound — on schedule.
-      this.startMeterReport();
+      // stopped forwarding still settles its count — or reaches the outage bound — on schedule. A batch
+      // that is almost due goes now, so that frames that flow need one alarm and not two.
+      this.startMeterReport(ALARM_EARLY_MS);
       // AN ORPHAN DOES NOT WAKE AGAIN. A rendezvous whose daemon has gone holds no socket and kept no live
       // state; asking the control object about it only learns "reservation lost", and re-arming after that
       // answer would wake every daemon id that ever connected, for ever. Nothing is re-armed: the next
@@ -780,7 +831,7 @@ export class RendezvousDurableObject {
         return;
       }
       try {
-        await this.applyStep(this.sweep(state));
+        await this.applyStep(this.sweep(state), state);
       } finally {
         // After the sweep, so the sockets it evicted have already given their reservations back, and in a
         // `finally` because a sweep whose peer effect threw still holds whatever sockets it holds.
@@ -832,7 +883,58 @@ export class RendezvousDurableObject {
   }
 
   private async load(): Promise<RendezvousState | null> {
-    return (await this.objectState.storage.get<RendezvousState>(STATE_KEY)) ?? null;
+    if (this.held !== undefined) return this.held;
+    const read = () => this.objectState.storage.get<StoredRendezvousState>(STATE_KEY);
+    const stored = await read().catch(read).catch(storageFailed);
+    if (stored === undefined) return null;
+    const { windowsHeld, ...state } = stored;
+    if (windowsHeld !== true) return state;
+    // Another instance held the windows and ended, or slept because its alarm was late, before it wrote them.
+    console.warn(`relay rendezvous lost its credit windows; ending ${state.sessions.length} session(s)`);
+    const step = reduceRendezvous(state, { kind: 'windows-lost', at: this.runtime.now() });
+    await this.applyStep(step);
+    return step.state;
+  }
+
+  /**
+   * KEEP THE CREDIT WINDOWS IN MEMORY WHILE FRAMES FLOW.
+   *
+   * Every relayed frame moves one, and a write for each was nearly all this object wrote. So the first
+   * frame after a pause writes the state, marked `windowsHeld`; the frames after it write nothing; and
+   * {@link WINDOW_SETTLE_MS} after the last one the alarm writes the state again, exact and without the
+   * mark. An object that ends or sleeps before that leaves the mark behind, and the next one ends the
+   * sessions ({@link load}) instead of trusting old windows.
+   *
+   * The mark is CONFIRMED before the first frame leaves, so no frame ever crosses without it. The frames
+   * after it wait for no write of their own.
+   */
+  private async holdWindows(state: RendezvousState): Promise<void> {
+    if (this.held === undefined) await this.write({ ...state, windowsHeld: true });
+    this.held = state;
+    this.heldAt = this.runtime.now();
+    await this.armSettling();
+  }
+
+  /** Make sure the alarm comes for the held windows. Usually one is pending that is early enough. */
+  private async armSettling(): Promise<void> {
+    await this.settledAlarm(this.heldAt + WINDOW_SETTLE_MS).catch((error: unknown) => {
+      // The windows are safe in memory and the mark is in storage, so this must not cost the frame.
+      console.warn('relay rendezvous could not arm the alarm for its credit windows', error);
+    });
+  }
+
+  private async write(state: StoredRendezvousState, options?: RelayStoragePutOptions): Promise<void> {
+    await this.objectState.storage.put(STATE_KEY, state, options).catch(storageFailed);
+  }
+
+  private async settleWindows(): Promise<void> {
+    // Too early when this alarm came for something else, or when frames still flow. The mark stays, and the
+    // sweep that ends every such wake arms the next alarm no later than the windows need ({@link armAlarm}).
+    // Almost due is due: frames that came within a second of each other need one alarm and not two.
+    if (this.held === undefined || this.heldAt + WINDOW_SETTLE_MS > this.runtime.now() + ALARM_EARLY_MS) return;
+    // Nothing this object sends depends on this write: if it is lost, the mark is still there.
+    await this.write(this.held, { allowUnconfirmed: true });
+    this.held = undefined;
   }
 
   private async departed(socket: RelaySocket): Promise<void> {
@@ -1031,21 +1133,20 @@ export class RendezvousDurableObject {
    * swallowed, and a genuine forwarding failure is still an error, just not one that also costs the
    * caller its accounting.
    *
-   * THE WRITE IS WHAT A RELAYED FRAME WAITED FOR. Every forwarded frame moves a credit window, and the
-   * Workers runtime holds a message an object sends after a storage write until that write is confirmed
-   * durable — so every keystroke and every redraw used to cross the rendezvous only after a durable
-   * write had been confirmed. A step that changed nothing but a window (`windowOnly`) is therefore
-   * written `allowUnconfirmed`: the frame leaves at once and the counter is persisted behind it. What
-   * that gives up is stated in `docs/relay-protocol.md` §9 ("Forwarding does not wait for the
-   * write"): if the runtime fails to confirm such a write it resets the object, and a session that
-   * outlives the reset holding counters older than its traffic is ended (`4430`) by the first frame
-   * the restored window disagrees with. Nothing about the end-to-end channel depends on the counters.
-   * Every step that admits, ends or reshapes anything is still written confirmed, and a step that
+   * A relayed frame changes nothing but a credit window (`windowOnly`) and goes through
+   * {@link holdWindows}. Every step that admits, ends or reshapes anything is still written confirmed, and a step that
    * changed nothing at all — `unchangedFrom` is the state it was reduced from — is not written.
    */
   private async applyStep(step: RendezvousStep, unchangedFrom?: RendezvousState): Promise<void> {
-    if (step.windowOnly === true) await this.objectState.storage.put(STATE_KEY, step.state, { allowUnconfirmed: true });
-    else if (step.state !== unchangedFrom) await this.objectState.storage.put(STATE_KEY, step.state);
+    if (step.windowOnly === true) await this.holdWindows(step.state);
+    else if (step.state !== unchangedFrom) {
+      // In the middle of a run of frames the mark stays, so the next frame has nothing to write.
+      await this.write(this.held === undefined ? step.state : { ...step.state, windowsHeld: true });
+      if (this.held !== undefined) {
+        this.held = step.state;
+        await this.armSettling();
+      }
+    }
     const sockets = this.socketsById();
     this.markHolder(step.state, sockets);
     const failures: unknown[] = [];
@@ -1096,6 +1197,10 @@ export class RendezvousDurableObject {
     );
     return { kind: 'claim-verdict', socketId: effect.socketId, verdict, at };
   }
+}
+
+function storageFailed(cause: unknown): never {
+  throw new RendezvousStorageError(cause);
 }
 
 function attachmentOf(socket: RelaySocket): SocketAttachment | null {
