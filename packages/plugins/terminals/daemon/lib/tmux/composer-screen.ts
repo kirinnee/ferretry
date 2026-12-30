@@ -53,6 +53,7 @@
  * Every function here is pure; the cursor comes from tmux beside the capture.
  */
 
+import { isMenuRow } from '@ferretry/std/claude-box';
 import { composerTransport, lonePasteOf, PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
@@ -87,8 +88,6 @@ export interface ComposerReading {
 }
 
 const PROMPT_LINE = /^\s*[│|]?\s*([>›❯»])(?:[\s ](.*))?$/u;
-/** A numbered selector row (`› 1. Yes`) is a dialog, never a composer. */
-const SELECTOR_ROW = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
 /** Box and rule rows that close a boxed composer. */
 const CLOSER = /^\s*(?:[╰└]|[─━]{3,})/u;
 const BORDER = /\s*[│|]\s*$/u;
@@ -135,7 +134,7 @@ const FLUSH_PROMPT = /^[❯>](?:[\s ].*)?$/u;
 function lineIndexOfComposer(lines: readonly string[]): number | undefined {
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const line = lines[index] as string;
-    if (PROMPT_LINE.test(line) && !SELECTOR_ROW.test(line)) return promptRowOfRuledDraft(lines, index);
+    if (PROMPT_LINE.test(line) && !isMenuRow(lines, index)) return promptRowOfRuledDraft(lines, index);
   }
   return undefined;
 }
