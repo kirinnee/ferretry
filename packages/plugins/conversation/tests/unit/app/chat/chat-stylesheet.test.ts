@@ -151,8 +151,10 @@ describe("the chat's own stylesheet", () => {
     const coarse = css.slice(css.indexOf('@media (pointer: coarse) {\n  .fy-receipt-line button.fy-receipt::after'));
     const block = coarse.slice(0, coarse.indexOf('\n}\n'));
     expect(block).toContain(
-      "  .fy-message .dh-doc :is(a[href], [data-dh-slot='term'], .cite-mark) {\n    position: relative;\n    z-index: 1;\n  }",
+      "  .fy-message .dh-doc :is(a[href]:not(.h-anchor, .kt-btn, .dh-pop-act), [data-dh-slot='term'], .cite-mark) {\n    position: relative;\n    z-index: 1;\n  }",
     );
+    // Durian's three placed links are left out: a relative one would fall into the line (its own sheet names the same three)
+    for (const name of ['.h-anchor', '.kt-btn', '.dh-pop-act']) expect(block).toContain(name);
     expect(block).toContain('  .fy-jump-latest-shell {\n    z-index: 2;\n  }');
     // the time keeps its area: the rule that draws it is still there
     expect(block).toContain('height: var(--target-floor, 44px);');
