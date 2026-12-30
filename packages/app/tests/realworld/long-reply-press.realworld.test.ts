@@ -51,9 +51,9 @@ type Call = (
 const asTalk = (method: string, path: string, body?: unknown) =>
   (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
 
-const raiseForm = async (title: string): Promise<string> => {
+const raiseForm = async (title: string, topicTitle: string, premise: string): Promise<string> => {
   const topic = await asTalk('POST', '/v1/topics', {
-    topic: { title: `${title} topic`, premise: `The ${title} is a made-up topic.`, context: '', tabs: [] },
+    topic: { title: topicTitle, premise, context: '', tabs: [] },
   });
   expect(topic.status, topic.text.slice(0, 300)).toBe(200);
   const made = await asTalk('POST', '/v1/agendas', {
@@ -158,7 +158,7 @@ const pressForm = async (id: string): Promise<void> => {
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 60_000 });
   await sleep(1_000);
   console.log(
-    `FORM seen: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[data-form-field]')].map(el => ({ field: el.getAttribute('data-form-field'), html: el.outerHTML.slice(0, 700), text: (el as HTMLElement).innerText.slice(0, 240) }))))}`,
+    `FORM seen: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[data-form-field]')].map(el => ({ field: el.getAttribute('data-form-field'), html: el.outerHTML.slice(700, 1700), text: (el as HTMLElement).innerText.slice(280, 700) }))))}`,
   );
   for (const [q, pick] of PICKS.entries())
     await page.locator(`[data-form-field="f${q}"]`).getByText(choiceLabel(q, pick), { exact: true }).first().click();
@@ -256,7 +256,7 @@ const pictures = async (name: string): Promise<void> => {
 describe('a long form answered in the page, from the press to read', () => {
   test('a free ferret: one row, the card all the way, the file read', async () => {
     const title = 'Plan the free garden';
-    const id = await raiseForm(title);
+    const id = await raiseForm(title, 'Shed shelves', 'The seedlings need a shelf in the shed.');
     await pressForm(id);
     await toChat();
     await page.waitForFunction(() => document.querySelector('[data-handoff-state="read"]') !== null, null, {
@@ -287,7 +287,7 @@ describe('a long form answered in the page, from the press to read', () => {
       body: JSON.stringify({ message: 'Go on with the garden.', sendId }),
     });
     await sleep(2_500);
-    const id = await raiseForm(title);
+    const id = await raiseForm(title, 'Sprinkler hose', 'The sprinkler wants a longer hose for the back lawn.');
     await pressForm(id);
     await toChat();
     await page
