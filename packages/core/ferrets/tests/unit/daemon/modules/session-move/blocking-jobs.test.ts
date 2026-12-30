@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import type { HarnessTailRecord } from '../../../../../contract/index.ts';
+import { eventOfRecord } from '../../../../../daemon/adapters/session/live/harness-transcript.ts';
+import type { TranscriptEvent } from '../../../../../daemon/lib/session/peers/transcript.ts';
 import { MovePreflight } from '../../../../../daemon/lib/moves/preflight-service.ts';
 import type { MovePane, ProcessInventoryPort } from '../../../../../daemon/lib/moves/process-inventory-port.ts';
 import type { ProcessObservation } from '../../../../../daemon/lib/moves/inflight-report.ts';
 import { sessionMoveModule } from '../../../../../daemon/modules/session-move.ts';
 import { sessionView } from '../../../../support/daemon/session-view.ts';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { sessionMoveNeedsForTest } from './fixture.ts';
 
 /**
@@ -43,10 +47,13 @@ const claudeShellRows: ProcessObservation = {
   ],
 };
 
+const AT_NOW = '2026-11-01T12:00:00.000Z';
+
 function subsystem(
   observation: ProcessObservation,
   state: Readonly<Record<string, unknown>> = {},
   pane: Partial<MovePane> = {},
+  records?: () => Promise<readonly TranscriptEvent[] | undefined>,
 ) {
   const view = sessionView('wren', {}, { status: 'rate_limited', turnState: 'your-turn', ...state });
   const inventory: ProcessInventoryPort = { collect: async () => observation };
@@ -59,6 +66,8 @@ function subsystem(
     pane: () => pane as never,
     preflight: new MovePreflight(inventory, () => undefined),
     transcripts: { tail: async () => [] } as never,
+    clock: fixedClock(AT_NOW),
+    ...(records === undefined ? {} : { turnRecords: records }),
   });
   return sessionMoveModule.build(needs, undefined, undefined).provides;
 }
@@ -123,6 +132,88 @@ describe('blockingJobs', () => {
       reason: 'the runner could not say which process the pane runs',
     });
     expect(jobs).toEqual([]);
+  });
+});
+
+/** Claude at its limit asks "What do you want to do?": its turn is over there, as at its prompt, and under no other question. */
+describe('blockingJobs of a ferret at the question about its limit', () => {
+  const NOW = Date.parse(AT_NOW);
+  const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString() as HarnessTailRecord['at'];
+  const said: HarnessTailRecord = { kind: 'message', role: 'user', at: at(-3) };
+  const limit = (resetsInMinutes = 60, minutes = -2): readonly HarnessTailRecord[] => [
+    { kind: 'message', role: 'assistant', at: at(minutes), inputSource: 'harness' },
+    { kind: 'turn', state: 'completed', at: at(minutes) },
+    {
+      kind: 'error',
+      at: at(minutes),
+      code: 'usage_limit_reached',
+      notice: `The login hit its 5-hour usage limit\nuntil-ms: ${String(NOW + resetsInMinutes * 60_000)}`,
+    },
+  ];
+  const dialog = (kind: string) => ({
+    id: '0123456789abcdef',
+    harness: 'claude',
+    kind,
+    title: 'What do you want to do?',
+    options: [{ number: 1, label: 'Stop and wait for limit to reset', grantsTrust: false }],
+    selected: 1,
+  });
+  const asking = { turnState: 'needs-input', harnessDialog: dialog('usage-limit') };
+  const named = async (state: Readonly<Record<string, unknown>>, records: readonly HarnessTailRecord[] | 'unread') => {
+    const read = async () => {
+      if (records === 'unread') throw new Error('the file is gone');
+      return records.map(record => eventOfRecord('claude', record));
+    };
+    return (await subsystem(claudeShellRows, state, {}, read).blockingJobs('wren')).map(job => job.pid);
+  };
+
+  test('names its job when the limit is what ended the newest turn', async () => {
+    expect(await named(asking, [said, ...limit()])).toEqual([210]);
+  });
+
+  test.each([
+    ['another question', { ...asking, harnessDialog: dialog('other') }],
+    ['no question that could be read', { turnState: 'needs-input' }],
+    ['a turn that runs', { ...asking, turnState: 'working' }],
+    ['a question of the agent', { ...asking, pendingQuestion: { toolUseId: 'q', questions: [{ question: 'Which one?' }] } }],
+    [
+      'a permission prompt',
+      {
+        ...asking,
+        permissionRequest: {
+          id: '0123456789abcdef',
+          harness: 'claude',
+          tool: 'Bash',
+          action: 'run',
+          question: 'Do you want to proceed?',
+          options: [
+            { number: 1, label: 'Yes', kind: 'allow' },
+            { number: 2, label: 'No', kind: 'deny' },
+          ],
+          selected: 1,
+        },
+      },
+    ],
+  ])('names nothing under %s, whatever the record says', async (_name, state) => {
+    expect(await named(state, [said, ...limit()])).toEqual([]);
+  });
+
+  test.each<[string, readonly HarnessTailRecord[] | 'unread']>([
+    ['an older limit with a turn after it', [...limit(), { kind: 'turn', state: 'started', at: at(-1) }, said]],
+    ['a limit with a call after it', [...limit(), { kind: 'work', at: at(-1) }]],
+    ['a limit that has ended', [said, ...limit(-1)]],
+    ['no limit at all', [said, { kind: 'turn', state: 'completed', at: at(-2) }]],
+    ['a record that cannot be read', 'unread'],
+  ])('names nothing over %s: the question alone is words on a screen', async (_name, records) => {
+    expect(await named(asking, records)).toEqual([]);
+  });
+
+  test('names nothing over a limit from before its last launch', async () => {
+    expect(await named({ ...asking, launchedAt: at(-1) }, [said, ...limit()])).toEqual([]);
+  });
+
+  test('names nothing where the record cannot be asked for', async () => {
+    expect(await blocking(claudeShellRows, asking)).toEqual([]);
   });
 });
 
