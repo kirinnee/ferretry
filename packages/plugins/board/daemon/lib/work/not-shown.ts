@@ -12,11 +12,12 @@
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
  * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
- * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
+ * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. When
+ * its lead runs again it hears that once more, and the line goes off the task. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
  *
  * Nothing here says yes, moves a task or raises a question itself.
  */
-import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId, unreadOf } from '../../../contract/index.ts';
 import { ROAD_OLD_MS, type Road, type RoadWord } from './one-road.ts';
 import { putItUp, yoursToSay } from './seen-words.ts';
 
@@ -131,11 +132,21 @@ export interface NotShownPorts {
   /** Puts a line on the task, where the owner finds it: `line` is what the list says, `toRead` what he reads there. Twice must be as once. */
   readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
   /** Ends every mark that says one of these lines and nothing else, on every task but these. */
-  readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  readonly over: (
+    mine: (line: string) => boolean,
+    still: Pick<ReadonlySet<string>, 'has'>,
+    why: string,
+  ) => Promise<void>;
   /** Whether the Agenda is on: where it is off no ferret has an item to show a plan on, so none is told to. */
   readonly itemsOn: () => boolean;
   readonly nowMs: () => number;
   readonly warn: (message: string) => void;
+}
+
+/** A word for the road, and what is done as soon as somebody has it. */
+interface Said {
+  readonly word: RoadWord;
+  readonly heard?: () => Promise<void>;
 }
 
 export class NotShown {
@@ -166,19 +177,23 @@ export class NotShown {
       // What the owner reads on a task is true only while nobody shows the question: a yes, or an item that shows it after all, takes the mark off.
       const still = new Set<string>(open.filter(question => question.stands !== 'seen').map(question => question.task));
       await this.ports.over(isMark, still, 'it is shown now').catch((error: unknown) => this.failed('any task', error));
-      const words: RoadWord[] = [];
+      const said: Said[] = [];
       for (const question of open) {
-        const word = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
-        if (word !== undefined) words.push(word);
+        const one = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
+        if (one !== undefined) said.push(one);
       }
-      if (words.length > 0) await this.ports.road(words);
+      if (said.length === 0) return;
+      const ends = await this.ports.road(said.map(({ word }) => word));
+      for (const { word, heard } of said)
+        if (ends.get(word.key) === 'settled')
+          await heard?.().catch((error: unknown) => this.failed(`&${word.task}`, error));
     } catch (error) {
       this.failed('any task', error);
     }
   }
 
   /** What the road has to say about one question, when it is due. */
-  private async one(question: YesQuestion): Promise<RoadWord | undefined> {
+  private async one(question: YesQuestion): Promise<Said | undefined> {
     const task = await this.ports.get(question.task);
     // One whose task is dropped or gone is taken back elsewhere (`dropped-asks.ts`).
     if (task === undefined || task.dropped !== null) return undefined;
@@ -192,6 +207,8 @@ export class NotShown {
     if (changed === true) this.nowTheirs.add(question.id);
     const news = this.nowTheirs.has(question.id);
     if (question.stands === 'seen' && !news) return undefined;
+    const again = yes === 'lead' ? await this.runsAgain(question, task) : undefined;
+    if (again !== undefined) return again;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
     // With the Agenda off nobody can show it on an item: one that is the owner's goes to the task at once.
     const forNobody = yes === 'owner' && !this.ports.itemsOn();
@@ -199,10 +216,10 @@ export class NotShown {
       return undefined;
     // Out of sight for long: whoever runs hears it, and nobody is started for it.
     const stale = this.ports.nowMs() - hiddenSince > ROAD_OLD_MS;
-    if (yes === 'lead') return this.leads(question, task, news || stale);
+    if (yes === 'lead') return { word: this.leads(question, task, news || stale) };
     // Every time it goes out of sight is an occasion of its own.
     const key = `not-shown:${question.id}:${String(hiddenSince)}`;
-    return {
+    const word: RoadWord = {
       task: task.id,
       key,
       since: new Date(hiddenSince).toISOString(),
@@ -214,6 +231,30 @@ export class NotShown {
       // A word is made only for a hidden question, and the road runs right after this look: nothing is read again for it.
       settled: async () => false,
       leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
+    };
+    return { word };
+  }
+
+  /**
+   * The task says that no ferret runs that could say this yes, and its lead runs: it hears once more that it decides, and then the line goes. The word is
+   * counted from that line, so a restart says it no second time.
+   */
+  private async runsAgain(question: YesQuestion, task: Task): Promise<Said | undefined> {
+    const line = leadLeftLine(question);
+    const left = unreadOf(task);
+    if (left?.note !== line) return undefined;
+    const lead = await this.ports.lead(task.owner);
+    if (lead?.is !== 'working' && lead?.is !== 'resting') return undefined;
+    const first = this.leads(question, task, true);
+    return {
+      word: {
+        ...first,
+        key: `${first.key}:again:${left.since}`,
+        since: left.since,
+        what: `${first.what}; it runs again`,
+      },
+      heard: async () =>
+        await this.ports.over(each => each === line, { has: id => id !== task.id }, 'its lead runs again and decides'),
     };
   }
 

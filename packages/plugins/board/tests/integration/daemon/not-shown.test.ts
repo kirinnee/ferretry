@@ -26,7 +26,9 @@ const SPEC = [
 const LEAD = 'f1';
 const MINUTE = 60_000;
 
-const world = async (owner = LEAD, agenda = true) => {
+/** `said`: what the owner said on its topic; `null`: nothing, so the yes is its lead's to give. */
+const world = async (owner = LEAD, agenda = true, said: 'ask' | null = 'ask') => {
+  const autonomy = said ?? undefined;
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
   /** The item every question stands on, and what that item asks itself. */
@@ -59,9 +61,9 @@ const world = async (owner = LEAD, agenda = true) => {
                 });
               return id;
             };
-          // The owner said "Ask me first" on the topic: every plan of it is theirs.
-          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
-          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+          // "Ask me first" on the topic: every plan of it is the owner's.
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy } });
+          if (name === 'topicFields') return async () => ({ autonomy, pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => ({
               id,
@@ -378,6 +380,28 @@ describe('a plan no item shows', () => {
     await w.later(11);
     expect(w.notices()).toHaveLength(0);
     expect(await w.waits()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('a yes that is its lead’s, and no ferret runs: the task says so; the lead runs again: it hears that it decides, once, and the line goes', async () => {
+    const w = await world('f9', true, null);
+    await w.later(11);
+    expect((await w.waits()).map(block => block.note)).toEqual([
+      'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.',
+    ]);
+    await w.later(30);
+    expect(await w.waits()).toHaveLength(1);
+    w.ferrets.add({ id: ferretId('f9') });
+    const heard = async () =>
+      (await w.talk.sends(ferretId('f9'))).sends.filter(each => each.message.includes('You decide who says yes'));
+    await w.later(1);
+    await w.later(1);
+    expect(await heard()).toHaveLength(1);
+    expect(await w.waits()).toEqual([]);
+    await w.later(30);
+    expect(await heard()).toHaveLength(1);
+    expect(await w.waits()).toEqual([]);
+    expect(w.plans()).toEqual(['open']);
     await w.host.stop();
   });
 

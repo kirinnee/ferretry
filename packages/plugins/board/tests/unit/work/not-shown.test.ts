@@ -9,6 +9,7 @@ import {
 } from '../../../daemon/lib/work/not-shown.ts';
 import type { RoadEnd, RoadWord } from '../../../daemon/lib/work/one-road.ts';
 import { boardTask } from '../../support/board.ts';
+import { UNREAD_KIND } from '../../../contract/index.ts';
 
 const MINUTE = 60_000;
 const ASKED = Date.parse('2026-11-06T09:00:00.000Z');
@@ -60,6 +61,8 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
   const left: string[] = [];
   const over: { readonly still: string[]; readonly marks: string[] }[] = [];
   const warned: string[] = [];
+  /** The line of a spec that no ferret could say yes to, each time it was taken off by itself. */
+  const ended: string[] = [];
   const ports: NotShownPorts = {
     questions: {
       open: async () => held.questions,
@@ -73,21 +76,24 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
       return new Map(words.map(word => [word.key, held.end]));
     },
     leave: async (task, line, toRead, key) => void left.push(`${task} ${key}: ${line} | ${toRead}`),
-    over: async (mine, still) =>
-      void over.push({
-        still: [...still],
+    over: async (mine, still, why) => {
+      const line = 'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.';
+      if (why.startsWith('its lead runs again') && mine(line)) ended.push(line);
+      over.push({
+        still: ['F3', 'F4'].filter(id => still.has(id)),
         marks: [
           'A spec waits for your yes. Approve is on this page.',
           'A design waits for your yes. Approve is on this page.',
           'A design waits for a yes, and no ferret runs that could say it. Approve is on this page.',
           'something else',
         ].filter(mine),
-      }),
+      });
+    },
     itemsOn: () => held.itemsOn,
     nowMs: () => held.now,
     warn: message => void warned.push(message),
   };
-  return { rule: new NotShown(ports), held, looks, left, over, warned, ports };
+  return { rule: new NotShown(ports), held, looks, left, over, ended, warned, ports };
 };
 
 describe('the road for a plan nobody shows', () => {
@@ -242,6 +248,42 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks.at(-1)?.[0]?.startsNobody).toBe(true);
     w.held.questions = [];
     expect(await word?.settled()).toBe(true);
+  });
+
+  test('the task said that no ferret runs, and its lead runs again: it hears once more that it decides, and then the line goes', async () => {
+    const LINE = 'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.';
+    const mark = { kind: UNREAD_KIND, on: null, since: '2026-11-06T09:20:00.000Z', note: LINE };
+    const w = world([QUESTION], WORKING, { worldBlocks: [mark] } as never);
+    w.held.whose = { yes: 'lead' };
+    await w.rule.look();
+    const [word] = w.looks[0] ?? [];
+    expect(word).toMatchObject({
+      key: 'not-shown:whose-yes:A12:again:2026-11-06T09:20:00.000Z',
+      since: '2026-11-06T09:20:00.000Z',
+      ferret: 'f1',
+      onlyToRead: true,
+      startsNobody: true,
+    });
+    expect(word?.what).toEndWith('; it runs again');
+    expect(word?.line).toContain('You decide who says yes');
+    // Not heard yet: the line stays. Heard: it goes, and nothing else on any task.
+    expect(w.over).toHaveLength(1);
+    w.held.end = 'settled';
+    await w.rule.look();
+    expect(w.over.at(-1)).toEqual({ still: ['F4'], marks: [] });
+    expect(w.ended).toEqual([LINE]);
+    // Its lead does not run, or nobody can tell: the line is still true, and the first word is what counts.
+    for (const lead of [stopped(0), OVER, undefined]) {
+      w.held.lead = lead;
+      await w.rule.look();
+      expect(w.looks.at(-1)?.[0]?.key).toBe('not-shown:whose-yes:A12');
+    }
+    expect(w.ended).toHaveLength(1);
+    // The owner's own yes to give: another line, and the road of before.
+    w.held.lead = WORKING;
+    w.held.whose = { yes: 'owner' };
+    await w.rule.look();
+    expect(w.looks.at(-1)?.[0]?.key).toBe(`not-shown:A12:${String(ASKED)}`);
   });
 
   test('one that was the owner’s until now: its lead hears it, also while the item stands', async () => {
