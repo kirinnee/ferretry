@@ -23,6 +23,7 @@ import {
   agendaAnswerId,
   type AnswerInput,
   answeredInChat,
+  closedWithOthers,
   askReference,
   deliveryText,
   isOwner,
@@ -194,7 +195,7 @@ type Done = 'opened' | 'handed' | 'stays' | 'later' | 'waits';
  * question, so it is no answer. Clear all (`agenda.clear:<id>`) and the owner's own Not needed carry other request ids and count.
  */
 const withStopWindow = (act: ActDb): boolean =>
-  act.answer_id === requestAnswerId(act.by, `agenda.stopped:${idText(act.ask_id)}`);
+  act.answer_id === requestAnswerId(act.by, closedWithOthers.stopped(idText(act.ask_id)));
 
 /** What the owner asked back or added to: it settles nothing. Any other act of theirs (an answer, Not needed, Clear all) does. */
 const asksBack = (act: ActDb): boolean => act.effect === 'needs-info';

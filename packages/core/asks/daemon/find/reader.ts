@@ -27,14 +27,12 @@ import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, idText, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
-import { STANDS_MARKS } from '../lib/topics/standing-items.ts';
 import {
   cursorKey,
   findsByKey,
   LIST_ROWS_PER_READ,
   MESSAGES_PER_READ,
   OPEN_TASK_LINKS_SQL,
-  STANDING_OF_SQL,
   VERSIONS_PER_READ,
   type Keyset,
   planAskExists,
@@ -76,8 +74,6 @@ export interface FindReaderDeps {
 
 /** The most pairs one read of {@link FindReader.openTaskLinks} gives. */
 const OPEN_TASK_LINKS_PAGE = 200;
-/** The most standing questions of one ferret a read gives: it may have 20 open, and each may be joined. */
-const STANDING_READ = 100;
 
 interface OpenTaskLinkRow {
   readonly id: number;
@@ -160,7 +156,7 @@ export class FindReader {
     const part = [after?.id ?? 0, after?.task ?? '', size + 1];
     const read = await store.rows<OpenTaskLinkRow>({
       sql: OPEN_TASK_LINKS_SQL,
-      params: [...part, ...part, ...part, STANDS_MARKS, ...part, size + 1],
+      params: [...part, ...part, ...part, size + 1],
     });
     const now = clock.now();
     const rows = read.slice(0, size).map(row => ({
@@ -174,19 +170,6 @@ export class FindReader {
     }));
     const last = rows.at(-1);
     return { rows, next: read.length > size && last !== undefined ? { id: last.id, task: last.task } : null };
-  }
-
-  /**
-   * The items of a ferret that are asked WITH another ferret's open one, so none of them is open and each still waits for the owner. The one rule for
-   * everybody who asks whether a ferret has a question open: a joined one is no reason to ask, tell or close anything in its place.
-   */
-  async standingItems(ferret: string): Promise<readonly AskId[]> {
-    const { store } = this.deps;
-    const rows = await store.rows<{ id: number }>({
-      sql: STANDING_OF_SQL,
-      params: [STANDS_MARKS, ferret, STANDING_READ],
-    });
-    return rows.map(row => idText(row.id));
   }
 
   async #page(

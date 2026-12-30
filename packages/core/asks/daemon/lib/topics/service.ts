@@ -22,7 +22,6 @@ import * as closing from './closing.ts';
 import * as joining from './joining.ts';
 import * as items from './joining-items.ts';
 import * as reopening from './reopen-pass.ts';
-import * as ending from './end-standing.ts';
 import * as deleting from './deleting.ts';
 import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
@@ -65,9 +64,6 @@ export class TopicsService {
     return topicWrites.nearOpen(this.#ctx, ...args);
   }
 
-  ownStanding(...args: Rest<typeof ownAgendaParts.ownStanding>) {
-    return ownAgendaParts.ownStanding(this.#ctx, ...args);
-  }
   ownAgendas(...args: Rest<typeof ownAgendaParts.ownAgendas>) {
     return ownAgendaParts.ownAgendas(this.#ctx, ...args);
   }
@@ -267,9 +263,6 @@ export class TopicsService {
     return items.joinItems(this.#ctx, ...args);
   }
 
-  endStanding(...args: Rest<typeof ending.endStanding>) {
-    return ending.endStanding(this.#ctx, ...args);
-  }
   unjoinItem(...args: Rest<typeof items.unjoinItem>) {
     return items.unjoinItem(this.#ctx, ...args);
   }

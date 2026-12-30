@@ -60,8 +60,6 @@ const world = async (
   /** What the Board put on an item of the ferret. */
   const facts: { readonly item: string; readonly line?: string; readonly by: string; readonly requestId: string }[] =
     [];
-  /** The items of nova that are asked with another ferret's open one. */
-  const standing = new Set<string>();
   const base = await boot({
     store: new StubAsksV2Store(),
     through: view =>
@@ -69,14 +67,12 @@ const world = async (
         get: (target, name) =>
           name === 'readAgenda'
             ? async (id: string) => agendas.get(id)
-            : name === 'standingItems'
-              ? async (ferret: string) => (ferret === 'f1' ? [...standing] : [])
-              : name === 'addFact'
-                ? async (item: string, fact: { line?: string }, meta: { by: string; requestId: string }) => {
-                    facts.push({ item, ...(fact.line === undefined ? {} : { line: fact.line }), ...meta });
-                    return true;
-                  }
-                : (Reflect.get(target, name) as unknown),
+            : name === 'addFact'
+              ? async (item: string, fact: { line?: string }, meta: { by: string; requestId: string }) => {
+                  facts.push({ item, ...(fact.line === undefined ? {} : { line: fact.line }), ...meta });
+                  return true;
+                }
+              : (Reflect.get(target, name) as unknown),
       }),
     spawn: gitSaying(uncommitted, committed) as never,
     uses: { conversation: talk },
@@ -164,9 +160,8 @@ const world = async (
     });
     return id;
   };
-  /** Its question closes; `beside`: because it is asked with another ferret's open one. */
-  const closes = async (id: Awaited<ReturnType<typeof raisesItself>>, beside: boolean) => {
-    if (beside) standing.add(id);
+  /** Its question closes. */
+  const closes = async (id: Awaited<ReturnType<typeof raisesItself>>) => {
     await base.asks.view('f1').close(id, { reason: 'withdrawn' }, { requestId: `closes:${id}` as never });
   };
   const read = async () => (await talk.sends(NOVA)).sends.map(sent => sent.message);
@@ -210,16 +205,15 @@ const world = async (
 };
 
 describe('a job whose ferret asked something', () => {
-  for (const beside of [true, false])
-    test(`its question ${beside ? 'is asked with another ferret’s open one: the Board tells nothing beside it' : 'was only taken back: the Board tells the result as ever'}`, async () => {
-      const w = await world();
-      w.says('The word is right now. I read the page again.');
-      await w.closes(await w.raisesItself(true, 'choice'), beside);
-      await w.stage('built');
-      await w.turnEnds();
-      await w.late();
-      expect(w.items()).toHaveLength(beside ? 0 : 1);
-    });
+  test('its question was only taken back: the Board tells the result as ever', async () => {
+    const w = await world();
+    w.says('The word is right now. I read the page again.');
+    await w.closes(await w.raisesItself(true, 'choice'));
+    await w.stage('built');
+    await w.turnEnds();
+    await w.late();
+    expect(w.items()).toHaveLength(1);
+  });
 });
 
 describe('a tiny job', () => {

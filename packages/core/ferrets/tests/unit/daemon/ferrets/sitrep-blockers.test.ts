@@ -29,7 +29,7 @@ const record: FerretRecord = {
 };
 
 /** The real service over the real registry, asking the given Asks. */
-function service(asks: Pick<AsksApiV2, 'find' | 'standingItems'>) {
+function service(asks: Pick<AsksApiV2, 'find'>) {
   const ports: FerretsPorts = {
     now: () => T0,
     newId: () => ferretId('unused'),
@@ -88,9 +88,6 @@ test('a topic is what stays true, never a blocker', async () => {
     }),
   };
   expect((await service(asks).sitrep(ferretId('f1')))?.blockers).toEqual(['A2']);
-  // One that is asked with another ferret's open one is not open itself, and its ferret waits for that answer.
-  const joined = { ...asks, standingItems: async (ferret: string) => (ferret === 'f1' ? ['A9' as never] : []) };
-  expect((await service(joined).sitrep(ferretId('f1')))?.blockers).toEqual(['A2', 'A9']);
 });
 
 test("a sitrep reads ONE bounded page of the ferret's open asks, never its whole board", async () => {

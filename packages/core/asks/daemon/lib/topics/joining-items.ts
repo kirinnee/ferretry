@@ -10,7 +10,7 @@
  *    owner has not answered. Nothing of it is written but the topic it stands on; the two name each other (`item-keys.ts`), and its version does not
  *    move, so a press that is on its way still counts. Only `same` closes a question of the ferret's own, and only while the other still asks it.
  *
- * An item belongs to its ferret: none joins one of a ferret that is not below it (`mayJoin`). What an older build joined so (`standing-items.ts`) goes on being answered to both.
+ * An item belongs to its ferret: none joins one of a ferret that is not below it (`mayJoin`). What an older build joined so opens again at its own ferret (`reopen-pass.ts`).
  *
  * WHERE A LINE FINDS IT: an item the owner answered ended when they answered, and that time is their reply's too, so it is left alone and says
  * nothing of the join. The mark is `ask_objects.verify_pending` (`joined:<instant>`), a column with an index in every build, which every build reads
@@ -53,7 +53,6 @@ import { OWNER_SPOKE, planOwnerSpoke } from '../store/queries.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
-import { wakes } from './standing-items.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
   joinedBody,
@@ -105,12 +104,8 @@ interface ItemJoinFact {
   readonly at: string;
   readonly until: string;
   readonly moved: Moved;
-  /** The question of the item stands with the other's, or did until it was answered. */
-  readonly stands: boolean;
-  /** That has ended: it was answered there, or the owner put away all its ferret has. */
+  /** An older build asked its question with another ferret's, and that was answered or ended there. */
   readonly over: boolean;
-  /** It only tells, and asks nothing. */
-  readonly tells: boolean;
 }
 
 /** The join of this item that still counts, or `undefined`. */
@@ -128,9 +123,7 @@ async function joinOf(
     at: fact.at,
     until: fact.until,
     moved: fact.moved as Moved,
-    stands: fact.stands !== undefined,
     over: fact.stands?.done === true,
-    tells: fact.stands?.tells === true,
   };
 }
 
@@ -186,8 +179,6 @@ export async function joinedItemSentence(ctx: TopicsContext, ref: AskRef): Promi
     return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that one does not wait for the owner any more. What came of it: fy topic agenda show ${end}`;
   if (join.over)
     return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that is over. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
-  if (join.stands)
-    return `${refOf(row.id)} stands with ${askReference(end)} of another ferret: the owner's answer there comes to you too. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   return `${refOf(row.id)} was joined into ${askReference(end)}: write there (fy agenda show ${end} --yaml), or take the join back with fy agenda merge --undo ${idText(row.id)}`;
 }
 
@@ -777,8 +768,8 @@ export async function unjoinItem(ctx: TopicsContext, by: string, ref: AskRef): P
     if (ferret !== undefined && join.by === 'owner')
       throw new AskForbiddenError(`the join of ${refOf(id)} was made by the owner: only the owner takes it back`);
     const into = await sideOf(ctx, join.into);
-    // Its own question that stood with another ferret's, or that it joined itself, comes back whoever holds the other one now.
-    const own = ferret !== undefined && leadOf(from.row) === ferret && (fact?.stands === true || join.by === ferret);
+    // Its own item that it joined itself comes back whoever holds the other one now.
+    const own = ferret !== undefined && leadOf(from.row) === ferret && join.by === ferret;
     if (!own) await mayJoin(ctx, by, into.row);
     const further = await joinOf(ctx, into.row);
     if (fact !== undefined && further !== undefined)
@@ -924,13 +915,6 @@ async function sayAtEnd(
     const text = await ctx.deps.asks.replyText(from.row, said, by, titleAfterJoin(from.row.title, end));
     const send = moreSendId(ref, stamp.requestId);
     const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
-    // Its own ferret asked this: when the question stands with another's, it hears the words whole and not only that there were some.
-    const asker = join.stands && from.row.from_ferret !== ferret ? from.row.from_ferret : null;
-    const name =
-      asker === null || ferret === null
-        ? ''
-        : ((await ctx.deps.nameOf?.(ferret).catch((): undefined => undefined)) ?? 'another ferret');
-    const wake = join.tells ? {} : wakes(refOf(from.row.id), askReference(end), name, at);
     const done = await ctx.deps.store.commit({
       request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: JSON.stringify(sent) },
       statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
@@ -944,15 +928,6 @@ async function sayAtEnd(
                 kind: 'deliver',
                 payload: JSON.stringify({ ferret, text, at }),
               },
-              ...(asker === null
-                ? []
-                : [
-                    {
-                      effectId: `stands:${idText(id)}:${send}`,
-                      kind: 'deliver',
-                      payload: JSON.stringify({ ferret: asker, text, hold: true, ...wake, from: ferret }),
-                    },
-                  ]),
             ],
     });
     if (!done.ok && done.error.kind === 'stale') continue;
@@ -961,7 +936,7 @@ async function sayAtEnd(
     if (stored.replayed) return JSON.parse(stored.result) as Sent;
     ctx.deps.publish.changed({ ask: end });
     // The ferret that asked there hears of it too, where it is another one.
-    if (from.row.from_ferret !== ferret && asker === null)
+    if (from.row.from_ferret !== ferret)
       await tellLeads(
         ctx,
         undefined,

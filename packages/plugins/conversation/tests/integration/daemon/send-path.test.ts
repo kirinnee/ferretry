@@ -33,7 +33,6 @@ import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
 import { OutboxDrainer } from '../../../../../core/asks/daemon/lib/drainer.ts';
 import { START_TRIES } from '../../../../../core/asks/daemon/lib/store/outbox-tries.ts';
-import { toldBeside } from '../../../../../core/asks/daemon/lib/topics/standing-items.ts';
 import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import {
   AGENDA_NOTES,
@@ -2363,12 +2362,16 @@ describe('an answer through the real mailbox is typed once, and only when it was
     });
 
   /**
-   * The ferret F3 gave its question up for one of F1, and the owner said something on that: the row Asks writes, in its real outbox. Each `look` is a
-   * drainer of its own, as after a restart of the daemon in between, on the real mailbox, which lets no message of another ferret start one that is stopped.
+   * The question of the ferret F3 had been joined into an item of F1, and the owner answered there: the row Asks writes when it hands that answer over,
+   * in its real outbox. Only one with `wake` (a real answer to a question) starts a stopped ferret. Each `look` is a drainer of its own, as after a
+   * restart of the daemon in between, on the real mailbox, which lets no message of another ferret start one that is stopped.
    */
-  const standing = async (built: Parameters<typeof hookOf>[0], what: 'answered' | 'back' | 'away' | 'more') => {
+  const standing = async (built: Parameters<typeof hookOf>[0], what: 'answered' | 'back' | 'away') => {
     const rig = await asksRig();
-    const commit = async (statements: { sql: string; params: never[] }[], outbox: ReturnType<typeof toldBeside> = []) =>
+    const commit = async (
+      statements: { sql: string; params: never[] }[],
+      outbox: readonly { effectId: string; kind: 'deliver'; payload: string }[] = [],
+    ) =>
       expect(
         await rig.store().commit({
           request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
@@ -2379,11 +2382,21 @@ describe('an answer through the real mailbox is typed once, and only when it was
       ).toMatchObject({ ok: true });
     await commit(
       [],
-      toldBeside(
-        [{ id: 9, ferret: 'f3', heard: 0, v: 1, done: false, tells: false }],
-        { id: 7, ferret: 'f1', name: 'Theo', asks: true },
-        { what, text: 'FIXTURE the sweet ones', sendId: 'deliver:an_70', at: '2026-11-07T09:30:00.000Z' },
-      ),
+      [
+        {
+          effectId: HANDED,
+          kind: 'deliver',
+          payload: JSON.stringify({
+            ferret: 'f3',
+            hold: true,
+            from: 'f1',
+            ...(what === 'answered'
+              ? { at: '2026-11-07T09:30:00.000Z', wake: '^A9 was answered with ^A7, which it stood with.' }
+              : {}),
+            text: 'The owner answered ^A7, and your ^A9 stood with it.\n\nFIXTURE the sweet ones',
+          }),
+        },
+      ],
     );
     const look = async (times: number, advance: (ms: number) => Promise<void>) => {
       for (let n = 0; n < times; n += 1) {
@@ -2400,7 +2413,8 @@ describe('an answer through the real mailbox is typed once, and only when it was
     };
     return { look, dispose: async () => await rig.dispose() };
   };
-  const WAKE = 'tell:asks:wake:stands:A9:deliver:an_70';
+  const HANDED = 'reopen-heard:A9:70';
+  const WAKE = `tell:asks:wake:${HANDED}`;
   const early = '2026-11-07T09:00:00.000Z';
   const late = '2026-11-07T09:45:00.000Z';
   for (const row of [
@@ -2409,7 +2423,6 @@ describe('an answer through the real mailbox is typed once, and only when it was
     { when: 'was stopped by the owner after the answer', what: 'answered', at: late, cause: 'stopped', starts: false },
     { when: 'sleeps while the owner asks something back', what: 'back', at: early, cause: 'ended', starts: false },
     { when: 'sleeps while the owner puts it away', what: 'away', at: early, cause: 'ended', starts: false },
-    { when: 'sleeps while a line is added', what: 'more', at: early, cause: 'ended', starts: false },
   ] as const)
     test(`J7 the ferret of a question that stood with another ${row.when}: ${row.starts ? 'started once' : 'not started'}; once it runs it has the words once, as the other ferret's`, async () => {
       const { host, ferrets, built, api, advance } = await conversation(f =>

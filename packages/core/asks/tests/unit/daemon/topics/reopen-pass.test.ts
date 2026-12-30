@@ -295,14 +295,14 @@ describe('what the owner said on the end', () => {
 
   test('an answer there that its ferret did not hear is handed over once and the item stays closed with it', async () => {
     const { mine, theirs } = await pair();
-    await answer(theirs);
-    await write("DELETE FROM outbox WHERE effect_id LIKE 'stands:%'");
-    await unheard(mine);
+    await answer(theirs, { type: 'choice', choice: 'south', text: 'the lock is hunter2-secret' });
     expect(await pass()).toBe(1);
     expect(await stateOf(mine)).toBe('archived');
     const told = (await sentTo('mara', `^${theirs}`)).filter(each => each.id.startsWith('reopen-heard:'));
     expect(told).toHaveLength(1);
     expect(told[0]?.text).toContain('nothing is asked twice');
+    // A secret value reaches the ferret that asked there, and no other.
+    expect(told[0]?.text).toContain('the lock is [secret]');
     expect(await pass()).toBe(0);
     expect((await sentTo('mara', `^${theirs}`)).filter(each => each.id.startsWith('reopen-heard:'))).toHaveLength(1);
   });
@@ -310,13 +310,14 @@ describe('what the owner said on the end', () => {
   test('an answer that was handed over already is not handed over again, and "Not needed" by the owner is an answer too', async () => {
     const { mine, theirs } = await pair();
     await answer(theirs);
+    expect(await pass()).toBe(1);
     const heardBefore = (await sentTo('mara', `^${theirs}`)).length;
     expect(await pass()).toBe(0);
     expect((await sentTo('mara', `^${theirs}`)).length).toBe(heardBefore);
     expect(await stateOf(mine)).toBe('archived');
     const away = await pair();
     await close(away.theirs, 'device:phone', 'dismissed');
-    expect(await pass()).toBe(0);
+    expect(await pass()).toBe(1);
     expect(await stateOf(away.mine)).toBe('archived');
     // Clear all by the owner on the end counts the same, and so does Not needed on a ferret that is stopped: nothing is asked twice.
     facts.theo = { project: 'garden', stoppedAt: new Date(START).toISOString() };
@@ -336,7 +337,7 @@ describe('what the owner said on the end', () => {
     const notNeededMine = await item('mara');
     await join('mara', notNeededMine, notNeeded);
     await close(notNeeded, 'device:phone', 'dismissed');
-    expect(await pass()).toBe(0);
+    expect(await pass()).toBe(2);
     expect(await stateOf(clearedMine)).toBe('archived');
     expect(await stateOf(notNeededMine)).toBe('archived');
   });
@@ -357,7 +358,7 @@ describe('what the owner said on the end', () => {
     await rig.service().close(
       'asks',
       swept.theirs as AskId,
-      { reason: 'dismissed', withItsFerret: true },
+      { reason: 'dismissed' },
       {
         requestId: `agenda.stopped:${swept.theirs}` as never,
         by: 'host',

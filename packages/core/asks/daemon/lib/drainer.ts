@@ -62,7 +62,7 @@ interface Delivered {
   /** A notice that waits for the ferret to run (`hold: true` in the payload): never starts it, from the first try, and says nothing on an item. */
   readonly hold: boolean;
   /**
-   * The line that starts a stopped ferret before this message can reach it (an answer to the item its question stands with: `topics/standing-items.ts`). The
+   * The line that starts a stopped ferret before this message can reach it (an answer to the item its question stood with: `topics/reopen-pass.ts`). The
    * message itself is another ferret's, and only the owner's or Ferretry's own may start one, so this line goes by itself and says nothing the owner said.
    * Only with `at`, the time of the owner's act: a stop that came after it stays a stop.
    */

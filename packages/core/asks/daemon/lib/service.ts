@@ -177,7 +177,6 @@ import {
   roundsIn,
   sameReply,
 } from './agenda-answers.ts';
-import { besideTheAnswer } from './topics/standing-items.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
@@ -225,8 +224,6 @@ interface Decision {
   readonly outbox?: readonly { readonly effectId: string; readonly kind: string; readonly payload: string }[];
   readonly result?: unknown;
   readonly answered?: { readonly answerId: AnswerId; readonly raiser: string };
-  /** The item was closed with all its ferret had: what the owner did was not about this one. */
-  readonly withItsFerret?: true;
 }
 
 /** What the giver of a reply hears back: the ferret its words go to, `null` when they go to none. An older machine says nothing. */
@@ -783,8 +780,7 @@ export class AsksService {
     meta: RequestMeta,
     only: { readonly revision: number; readonly state: { consumed: boolean } } | undefined,
   ): Promise<unknown> {
-    const { withItsFerret, ...words } = input;
-    const closing = CloseInputSchema.parse(words);
+    const closing = CloseInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'close');
     return await this.#act(
@@ -874,7 +870,6 @@ export class AsksService {
             changes: [mark(row.id)],
             outbox,
             result: { consumed: true },
-            ...(withItsFerret === undefined ? {} : { withItsFerret }),
           };
         },
       },
@@ -1428,9 +1423,7 @@ export class AsksService {
             if (pending !== undefined) throw pendingRefusal();
           }
           await step.authorize(row);
-          const alone = await step.decide(row);
-          // The last try goes without the second message: the owner's answer is never refused for it, and the pass tells it.
-          const decision = attempt < ATTEMPTS - 1 ? await this.#toBoth(row, by, alone) : alone;
+          const decision = await step.decide(row);
           const done = await store.commit({
             request: { caller: by, requestId: key, digest, result: JSON.stringify(decision.result ?? {}) },
             statements: decision.statements,
@@ -1490,38 +1483,6 @@ export class AsksService {
       answer,
       at,
     };
-  }
-
-  /**
-   * What the owner says on an item reaches the ferrets whose own question stands with it too, in the SAME commit (`topics/standing-items.ts`). Asked
-   * here and not on each road of an answer: whatever is delivered passes one of the two commits.
-   */
-  async #toBoth(row: AskDb, by: string, decision: Decision, at = this.#deps.clock.now()): Promise<Decision> {
-    const effect = decision.outbox?.[0];
-    if (row.kind !== 'agenda' || effect?.kind !== 'deliver') return decision;
-    const held = (JSON.parse(effect.payload) as { readonly hold?: true }).hold === true;
-    // Only what the owner puts away is held (`#deliver`); on an item that is over they only add a line; an answer that
-    // leaves it open says no `answered`: they asked something back.
-    const open = decision.answered === undefined ? 'back' : 'answered';
-    const what = decision.withItsFerret === true ? 'swept' : held ? 'away' : row.state === 'open' ? open : 'more';
-    const { store, nameOf, redaction } = this.#deps;
-    const mask = async (text: string): Promise<string> =>
-      await redaction.read(async scope => await (scope.textAsync?.(text) ?? scope.text(text)));
-    try {
-      const object = await store.one<ObjectDb>(planObject(row.id));
-      const beside = await besideTheAnswer({ store, nameOf, mask }, row, object, by, effect, what, at);
-      return beside === undefined
-        ? decision
-        : {
-            ...decision,
-            statements: [...decision.statements, ...beside.statements],
-            outbox: [...(decision.outbox ?? []), ...beside.outbox],
-          };
-    } catch (error) {
-      // The owner's answer never waits for the second ferret: the pass tells it.
-      this.#deps.warn?.(`asks: who else hears of ${idText(row.id)} could not be read: ${String(error)}`);
-      return decision;
-    }
   }
 
   /**
@@ -2042,7 +2003,7 @@ export class AsksService {
         await this.#itemOf(row),
       ),
     );
-    const settle = async (whole: Decision) =>
+    const done = unwrap(
       await this.#deps.store.commit({
         request: {
           caller: pending.by,
@@ -2050,13 +2011,11 @@ export class AsksService {
           digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
           result: JSON.stringify(decision.result),
         },
-        statements: whole.statements,
-        changes: whole.changes as ChangeMark[],
-        outbox: whole.outbox as NonNullable<Decision['outbox']>,
-      });
-    const both = await settle(await this.#toBoth(row, pending.by, decision, pending.at));
-    // A question that stood with it was taken back in this moment: the answer lands alone, and who still stands there hears it by the pass.
-    const done = unwrap(!both.ok && both.error.kind === 'stale' ? await settle(decision) : both);
+        statements: decision.statements,
+        changes: decision.changes as ChangeMark[],
+        outbox: decision.outbox as NonNullable<Decision['outbox']>,
+      }),
+    );
     if (!done.replayed) {
       this.#deps.publish.changed({ ask: ref });
       this.#deps.publish.answered({ ask: ref, ...(decision.answered as NonNullable<Decision['answered']>) });
@@ -2298,11 +2257,6 @@ export class AsksService {
   /** Every open agenda an agent raised, as (item, task) pairs, one page after the pair last read (`FindReader.openTaskLinks`). */
   openTaskLinks(after: { readonly id: number; readonly task: string } | undefined, limit: number) {
     return this.#reader.openTaskLinks(after, limit);
-  }
-
-  /** The items of a ferret that are asked with another ferret's open one (`FindReader.standingItems`). */
-  standingItems(ferret: string) {
-    return this.#reader.standingItems(ferret);
   }
 
   /** What waits on the owner about these tasks (`FindReader.waitingAbout`). */

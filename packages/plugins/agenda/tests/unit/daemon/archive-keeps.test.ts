@@ -34,7 +34,7 @@ const ferretsOffering = definePlugin({
 
 const id = (ferret: string) => ferret as FerretId;
 
-const asked = (asks: Pick<AsksApiV2, 'find' | 'standingItems'>) => {
+const asked = (asks: Pick<AsksApiV2, 'find'>) => {
   const source = agendaArchiveKeeps(asks);
   if (source.kind !== 'agenda') throw new Error('Agenda contributed something other than an agenda source');
   return async (ferret: string) => await source.hasOpenItem(id(ferret));
@@ -96,15 +96,6 @@ describe('AK-A Agenda answers the archive: an open ask about the ferret', () => 
       }),
     )('f2');
     expect(seen).toEqual([{ in: 'ferret:f2', state: ['open'], limit: 1 }]);
-  });
-
-  test('AK-A5 a question that is asked with another ferret’s open one keeps its ferret: the answer there is for it too', async () => {
-    const joined = {
-      ...stub(async () => []),
-      standingItems: async (ferret: string) => (ferret === 'f1' ? ['A9' as never] : []),
-    };
-    expect(await asked(joined)('f1')).toBe(true);
-    expect(await asked(joined)('f2')).toBe(false);
   });
 
   test('AK-A6 a read that fails rejects (keep live), never answers "nothing open"', async () => {

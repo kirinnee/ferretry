@@ -477,7 +477,7 @@ export interface FerretsPorts {
   /** Says, in a closed word and the ferret's id only, what a resume did about a first task a refused start left owed. */
   owedFirst?(ferret: FerretId, outcome: OwedFirstTask): void;
   vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
-  asks: Pick<AsksApiV2, 'find' | 'standingItems'>;
+  asks: Pick<AsksApiV2, 'find'>;
 }
 
 /**
@@ -2316,11 +2316,7 @@ export class FerretsService
     ).flat();
     const blockers = await this.ports.asks
       .find({ in: `ferret:${ferret}`, state: ['open'], type: BLOCKER_KINDS, limit: SITREP_BLOCKERS_MAX })
-      .then(async page => [
-        ...page.rows.map(ask => ask.id as string),
-        // Asked with another ferret's open one: it waits for that answer too.
-        ...((await this.ports.asks.standingItems?.(ferret)) ?? []),
-      ])
+      .then(page => page.rows.map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
   }

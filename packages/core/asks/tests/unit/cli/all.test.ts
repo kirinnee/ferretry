@@ -72,7 +72,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
-  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string; standing?: object } = {},
+  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
   /** The machine's list of questions was cut at its hundred: the answer says there are more. */
@@ -91,7 +91,6 @@ function world(
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
           ...(extra.agendaMode === undefined ? {} : { agendaMode: extra.agendaMode }),
-          ...(extra.standing === undefined ? {} : { standing: extra.standing }),
           ...(extra.topicsOff === true
             ? { topicsOff: true }
             : {
@@ -1384,15 +1383,10 @@ describe('the verb', () => {
   });
 });
 
-describe('a question that is asked on another ferret’s item', () => {
-  test('is named with it, so that it is not asked again; nothing that another ferret has open is on the page', async () => {
+describe('what another ferret has open', () => {
+  test('is not on the page', async () => {
     const options = { ferret: ME, helper: false, nowMs: NOW, signal: new AbortController().signal };
-    const standing = [{ id: 'A23', title: 'Rent of\nthe cold room', with: 'A17', of: 'zoe' }];
-    const text = await agendaAll(world([], undefined, { standing }).client, options);
-    expect(text).toContain('do not ask it again.\n  A23 «Rent of the cold room» stands with A17 of zoe');
-    const plain = await agendaAll(world([]).client, options);
-    expect(plain).not.toContain('stands with');
-    expect(plain).not.toContain('Other ferrets');
+    expect(await agendaAll(world([]).client, options)).not.toMatch(/stands with|Other ferrets/u);
   });
 });
 

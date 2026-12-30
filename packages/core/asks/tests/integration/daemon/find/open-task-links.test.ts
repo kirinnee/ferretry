@@ -2,7 +2,6 @@ import { afterAll, expect, test } from 'bun:test';
 import { OPEN_TASK_LINKS_SQL } from '../../../../daemon/find/plans.ts';
 import { markOf } from '../../../../contract/v2/index.ts';
 import { asksTheOwner } from '../../../../daemon/lib/topics/new-need.ts';
-import { STANDS_MARKS } from '../../../../daemon/lib/topics/standing-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -273,16 +272,12 @@ test('reads by its index and looks into one document a row: no scan of asks or a
     .db()
     .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [
       ...[0, '', 201, 0, '', 201, 0, '', 201],
-      ...[STANDS_MARKS, 0, '', 201, 201],
+      201,
     ]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
   const lines = read.value.map(row => row.detail);
   const bad = lines.filter(
-    // The index of the marked rows holds nothing else, so to walk it is to read just those.
-    line =>
-      /^SCAN /u.test(line) &&
-      !/^SCAN o USING INDEX ask_objects_verify$/u.test(line) &&
-      !/^SCAN (linked|json_each|s|d) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
+    line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each|s|d) .*VIRTUAL TABLE|^SCAN \(subquery-\d+\)$/u.test(line),
   );
   expect({ lines, bad }).toEqual({ lines, bad: [] });
 });

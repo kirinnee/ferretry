@@ -49,7 +49,7 @@ export interface ResultNeeds {
   readonly whyNoRounds?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
-  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact' | 'standingItems'>;
+  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact'>;
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
   readonly asks: Pick<UnreviewedAsks, 'raise' | 'state'>;
@@ -70,16 +70,15 @@ export interface ResultNeeds {
   readonly warn: (message: string) => void;
 }
 
-/** The newest items a ferret raised itself, open or not. One that is asked with another ferret's open one is open here: the owner is asked it there. */
+/** The newest items a ferret raised itself, open or not. */
 export const ownItems =
-  (find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'>) =>
+  (find: Pick<AsksApiV2, 'find' | 'readAgenda'>) =>
   async (ferret: string, task: TaskId): Promise<readonly OwnItem[]> => {
     const pages = await Promise.all(
       ([`ferret:${ferret}`, `task:${task}`] as const).map(
         async scope => await find.find({ in: scope, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS }),
       ),
     );
-    const standing = new Set((await find.standingItems?.(ferret)) ?? []);
     const rows = new Map(pages.flatMap(page => page.rows).map(row => [row.id, row]));
     const items: OwnItem[] = [];
     for (const row of rows.values()) {
@@ -106,7 +105,7 @@ export const ownItems =
         tasks: read.agenda.links.tasks,
         by: row.raiser,
         at: row.at,
-        open: row.state === 'open' || standing.has(row.id),
+        open: row.state === 'open',
         gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,
       });
     }

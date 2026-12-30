@@ -46,7 +46,7 @@ export interface TidyFact {
   readonly into?: string;
   /** For a join: what moved, by number and kind only (never text); Undo reads it. */
   readonly moved?: unknown;
-  /** For a join: the question of the item stands with the other's, up to which act of the owner its ferret heard, and whether it only tells (`standing-items.ts`). */
+  /** For a join an older build made of two ferrets' questions: up to which act of the owner its ferret heard, and whether it only told (`reopen-pass.ts`). */
   readonly stands?: { readonly heard: number; readonly tells?: true; readonly done?: true };
 }
 

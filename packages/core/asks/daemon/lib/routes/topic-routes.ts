@@ -283,18 +283,13 @@ export function topicRoutes(
         const caller = ferretOf(call);
         if (caller !== undefined && caller !== ferret)
           throw new NoEffectError(403, 'a ferret reads only its own items', 'forbidden');
-        const [agendas, standing, own] = await Promise.all([
-          service.ownAgendas(ferret),
-          service.ownStanding(ferret),
-          service.ownTopics(ferret),
-        ]);
+        const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
         // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
         // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
         // The page of `fy agenda all` is printed after a compaction, where the words of the start stand again: it says how the switch is NOW.
         const mode = await agendaOn?.(ferret).catch(() => undefined);
         return jsonResponse({
           agendas,
-          ...(standing.length === 0 ? {} : { standing }),
           ...(mode === undefined ? {} : { agendaMode: mode ? 'on' : 'off' }),
           ...(own === undefined
             ? { topicsOff: true }

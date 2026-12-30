@@ -353,26 +353,6 @@ interface OwnItem {
   said?: string;
 }
 
-/** A question of the ferret that is asked on another ferret's item; an older daemon says nothing of it. */
-interface Standing {
-  readonly id: string;
-  readonly title: string;
-  readonly with: string;
-  readonly of: string;
-}
-
-/** Without these lines a ferret whose memory was cut thinks it never asked, and asks again. */
-const standingLines = (standing: readonly Standing[]): readonly string[] =>
-  standing.length === 0
-    ? []
-    : [
-        "Asked together with another ferret's question. The owner is asked once, there, and the answer reaches you too: do not ask it again.",
-        ...standing.map(
-          each =>
-            `  ${plain(each.id, 20)} «${plain(each.title, 80)}» stands with ${plain(each.with, 20)} of ${plain(each.of, 40)}`,
-        ),
-      ];
-
 /** What the one read of the ferret's own items and topics gives (`GET /v1/agendas?ferret=`, a CORE route, so no route of the Topics plugin is called). */
 interface OwnRead {
   readonly items: readonly OwnItem[];
@@ -380,8 +360,6 @@ interface OwnRead {
   readonly topics?: readonly (TopicReadShape & { readonly id: string })[];
   readonly unread: readonly TopicRow[];
   readonly more: boolean;
-  /** Its questions that are asked on another ferret's item, in lines for the page. */
-  readonly standing: readonly string[];
   /** `off`: the daemon says topics are off; `absent`: an older daemon that gives no topics at all. */
   readonly topicsState: 'on' | 'off' | 'absent';
   /** How the ferret's agenda switch stands, in a line for the page; none from an older daemon. */
@@ -400,7 +378,6 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     topicsOff?: boolean;
     topicsUnread?: readonly TopicRow[];
     topicsMore?: boolean;
-    standing?: readonly Standing[];
   };
   const items: OwnItem[] = [];
   for (const row of read.agendas ?? [])
@@ -425,7 +402,6 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     ...(read.topics === undefined ? {} : { topics: read.topics }),
     unread: read.topicsUnread ?? [],
     more: read.topicsMore === true,
-    standing: standingLines(read.standing ?? []),
     topicsState: read.topics !== undefined ? 'on' : read.topicsOff === true ? 'off' : 'absent',
   };
 }
@@ -706,11 +682,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
     `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ` ${onNone}` : ''}`}` +
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
-  // What it asks beside another question stands right under it, never cut: a page is often read by its first lines alone.
-  for (const line of [summary, ...ownList.standing]) {
-    lines.push(line);
-    used += Buffer.byteLength(`\n${line}`);
-  }
+  lines.push(summary);
+  used += Buffer.byteLength(`\n${summary}`);
   for (const question of questions.slice(0, ASKED_LISTED))
     fit([
       `The Board has asked the owner: ${plain(question.title, 120)} (your task &${plain(question.tasks[0] ?? '', 30)}). Raise nothing for it.`,

@@ -207,19 +207,6 @@ describe('the words of the items a ferret raised itself', () => {
     };
     const rows = [{ id: 'A2', raiser: 'nova', at: T(2), state: 'open' }];
     const find = { find: async () => ({ rows, nextCursor: null }), readAgenda: async () => read } as never;
-    // A question that is asked with another ferret's open one is archived, and the owner is asked it all the same.
-    const question = {
-      ...read,
-      agenda: { ...read.agenda, rounds: [{ action: { type: 'choice', options: [] }, after: 'x' }] },
-    };
-    const joined = (stands: readonly string[]) =>
-      ({
-        find: async () => ({ rows: [{ ...rows[0], state: 'archived' }], nextCursor: null }),
-        readAgenda: async () => question,
-        standingItems: async (ferret: string) => (ferret === 'nova' ? stands : []),
-      }) as never;
-    should((await ownItems(joined(['A2']))('nova', ID))[0]?.open).be.true();
-    should((await ownItems(joined([]))('nova', ID))[0]?.open).be.false();
     const [item] = await ownItems(find)('nova', ID);
     should(item?.words.split('\n').filter(line => line !== '')).deepEqual([
       'The shop',
