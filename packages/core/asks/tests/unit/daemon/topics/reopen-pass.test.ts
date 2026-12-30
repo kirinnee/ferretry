@@ -9,6 +9,7 @@ import { type AskId, AskFerretStoppedError, type ItemDocument } from '../../../.
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { joinedByAnOlderBuild } from '../../../support/daemon/joined-by-an-older-build.ts';
 
 /** The ledger's name for a question that hangs on an item (`hung/statements.ts`). */
 const HOLDS = '#holds';
@@ -128,12 +129,15 @@ const answer = async (id: string, reply: unknown = { type: 'choice', choice: 'so
   const { etag } = await read(id);
   return await topics.answerAgenda('asks', id as AskId, { etag, reply } as never, meta());
 };
-const join = async (by: string, mine: string, into: string, same = true) => {
+/** What an older build left: the question of one ferret joined into an item of another (no command makes it any more). */
+const join = async (by: string, mine: string, into: string, tells = false) => {
   tick += 1;
-  return await topics.joinItems(by, into as AskId, {
-    from: [mine as AskId],
-    why: 'the same question',
-    ...(same ? { same: true } : {}),
+  await joinedByAnOlderBuild(topics, rig.store(), {
+    mine,
+    theirs: into,
+    by,
+    byName: `Name-${by}`,
+    ...(tells ? { tells: true } : {}),
   });
 };
 const undo = async (by: string, id: string) => {
@@ -167,7 +171,7 @@ const sentTo = async (ferret: string, words: string): Promise<readonly Sent[]> =
 const pair = async (mineShape: Shape = {}, theirShape: Shape = {}) => {
   const theirs = await item('theo', theirShape);
   const mine = await item('mara', mineShape);
-  expect(await join('mara', mine, theirs)).toMatchObject({ joined: [mine], open: [], tabs: 1 });
+  await join('mara', mine, theirs, mineShape === TELLS);
   return { mine, theirs };
 };
 /** What is told to Mara about the item of Theo. */
