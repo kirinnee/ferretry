@@ -41,9 +41,9 @@ describe('the one line about ferrets that move by themselves now', () => {
     expect((await w.pass()).raised).toBe(0);
     const [line, ...more] = await w.lines();
     expect(more).toEqual([]);
-    expect(line).toMatchObject({ title: MOVES_ALLOWED_WORDS.title, state: 'open', urgency: ENDED_QUIET_URGENCY });
+    expect(line).toMatchObject({ title: MOVES_ALLOWED_WORDS.subject, state: 'open', urgency: ENDED_QUIET_URGENCY });
     const whole = await w.asks.show(line?.id as never);
-    expect(whole?.howToResolve).toContain('turn off "Allow automatic moves"');
+    expect(whole?.context).toContain('turn off "Allow automatic moves"');
   });
 
   it('never comes back: not when it was put away, not when a login goes, and not when only Asks or only Logins remembers it', async () => {

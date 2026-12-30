@@ -193,15 +193,7 @@ export class LoginNotices {
     try {
       const latest = await this.#latest(asks, MOVES_ALLOWED_KEY);
       if (latest === undefined) {
-        const { title, why, howToResolve } = MOVES_ALLOWED_WORDS;
-        await this.#standing(
-          asks,
-          MOVES_ALLOWED_KEY,
-          latest,
-          { subject: title, why },
-          ENDED_QUIET_URGENCY,
-          howToResolve,
-        );
+        await this.#standing(asks, MOVES_ALLOWED_KEY, latest, MOVES_ALLOWED_WORDS, ENDED_QUIET_URGENCY, null);
       }
       memory.raised[MOVES_ALLOWED_MEMORY] = 1;
       return latest === undefined;

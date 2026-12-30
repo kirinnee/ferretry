@@ -1,6 +1,6 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless the owner marked both logins "allowed for automatic moves"
- * (`auto-move-allowed.ts`): a login carries no kind label, so without that mark the Warden has no licence to move a
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless both logins are allowed for automatic moves
+ * (`auto-move-allowed.ts`): a login carries no kind label, so with one the owner took out the Warden has no licence to move a
  * ferret off its login by itself.
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it

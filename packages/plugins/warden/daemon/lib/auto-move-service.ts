@@ -1025,7 +1025,7 @@ export class WardenAutoMoveService {
         const why = asked.rejected
           ? `of your No on ${dayTimeOf(instantMs(asked.rejectedAt ?? asked.at) ?? nowMs)}`
           : 'the move approval is still unanswered';
-        const detail = `Automatic moves off ${subject.agent} stay off because ${why}. ${resolve} Both logins must be marked "Allow automatic moves" for future automatic moves.`;
+        const detail = `Automatic moves off ${subject.agent} stay off because ${why}. ${resolve} Both logins must have "Allow automatic moves" on for future automatic moves.`;
         return {
           moved: false,
           memory: withSession(resolved, subject.id, entry => ({ ...entry, vetoTold: episode })),
