@@ -121,6 +121,8 @@ export interface RoundFerrets {
    * in a COMPLETE roster) may; `unknown` (the records are still loading, or one cannot be read) waits for the next tick.
    */
   leadStanding(lead: string): Promise<LeadStanding>;
+  /** Whether the lead's session lives NOW: a message to one that ended would start it again. */
+  leadAlive(lead: string): Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
 }
 
 export interface RoundGit {

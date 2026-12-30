@@ -24,7 +24,7 @@ export function buildOwnerItems(input: {
   readonly kernel: KernelPorts;
   readonly watches: Pick<WatchService, 'waiting' | 'facts' | 'startedAlone' | 'startAlone' | 'turnedAway'>;
   readonly board: Pick<RoundBoard, 'about'>;
-  readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
+  readonly ferrets: Pick<RoundFerrets, 'leadStanding' | 'leadAlive'>;
   readonly asks: () => AsksApiV2 | undefined;
   readonly conversation: () => ConversationApi | undefined;
 }): OwnerItemsWiring {
@@ -46,6 +46,7 @@ export function buildOwnerItems(input: {
     board: input.board,
     tell: (ferret, sendId, message) => wake.send(ferret, sendId, message),
     leadStanding: ferret => input.ferrets.leadStanding(ferret),
+    leadAlive: ferret => input.ferrets.leadAlive(ferret),
     warn,
   });
   kernel.jobs.add({

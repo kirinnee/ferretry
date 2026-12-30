@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
-import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
 
@@ -24,6 +24,7 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon', urgency: 2 });
     expect(input).not.toHaveProperty('from');
     expect(String(input.title)).not.toContain('fy ');
+    checkItemWords({ title: String(input.title), why: String(input.why), context: String(input.context) });
   });
 
   test('an approved watch is not asked about, and an item whose watch was approved tells the lead then closes as approved', async () => {
@@ -158,6 +159,20 @@ describe('the owner items: the questions an earlier build asked about a stopped 
     expect(r.told[1]?.message).toBe(
       'F12: nobody is asked any more about its loop that stopped, so wait for no answer. The task stays where it is: you decide (more rounds, a new plan, or drop it). Read them: fy round show F12',
     );
+  });
+
+  test('stay while their lead has ended or is not known to live, and nothing is sent that would start it', async () => {
+    const r = await old(['loops.held:F12:g2:3']);
+    r.world.tasks.set('F12', { stage: 'stalled', lead: 'fy-lead' });
+    for (const state of ['ended', 'waiting', 'unknown'] as const) {
+      r.world.leadState = state;
+      await r.items.reconcile();
+      expect(states(r)).toEqual(['open']);
+      expect(r.told).toHaveLength(0);
+    }
+    r.world.leadState = 'alive';
+    await r.items.reconcile();
+    expect(states(r)).toEqual(['superseded']);
   });
 
   test('stay while no lead is there to hear it, and say so to him who answers one', async () => {

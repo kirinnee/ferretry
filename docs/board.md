@@ -1254,7 +1254,7 @@ A task whose triage put it in Spec, with no word of its plan written and no ferr
 as long as one in Triage, is never `orphaned`, and the owner's start gives it a ferret though its
 lead is alive ([Start a ferret on a task](#start-a-ferret-on-a-task)). It stands in Spec all the same.
 
-**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret that has it, then the ones above). **One exception:** where the owner set a limit (how many
+**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret that has it, then the ones above; not while that ferret said it waits). **One exception:** where the owner set a limit (how many
 ferrets run at once, or what a day may cost), a task at work waits for a free slot and goes on by itself when there is one.
 
 The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go

@@ -107,6 +107,7 @@ export class Fakes {
       this.stopped.push(ferret);
       this.standings.set(ferret, 'ended');
     },
+    leadAlive: async lead => (this.leads.has(lead) ? 'alive' : 'ended'),
     leadStanding: async lead => (this.leads.has(lead) ? 'live' : this.rosterComplete ? 'gone' : 'unknown'),
   };
   /** Who started whom, for the end of a run (a role's own parent, the lead, is not needed here). */

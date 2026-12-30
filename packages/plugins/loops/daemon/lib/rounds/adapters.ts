@@ -28,6 +28,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { leadAliveOf } from '../watch/lead-state.ts';
 import type { RoundFamily } from './run-family.ts';
 import { standingAfterRestart } from './restart-wait.ts';
 import { ownerWordsOf } from './owner-words.ts';
@@ -227,6 +228,7 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
     leadStanding: lead => leadStandingOf(ferrets, lead),
+    leadAlive: lead => leadAliveOf(ferrets)(lead as FerretId),
   };
 }
 
