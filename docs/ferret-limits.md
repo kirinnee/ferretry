@@ -113,8 +113,8 @@ Install goes on from there. When only the reply voice does not fit, this device'
 the whole call and one sentence says why; when it stops fitting in the middle, the call goes on as text. The
 device's own voice never takes over in the middle ([One voice, always](voice/reply-voice.md)); `reply-out.ts` is the one place that says why
 there is no speaking (`reply_voice_no_room`, and `replyWhy: no_memory` on the stream: a call that begins so is read by this device from its first word). No ferret is ever stopped for voice.
-**Hearing comes before a voice that only rests.** Engines stay loaded for a while after their last use (a minute after a call, ten after a
-message read aloud or a test). When hearing does not fit but would without them, and no other call, dictation or read-aloud is open, the reply voice
+**Hearing comes before a voice that only rests.** Engines stay loaded for a while after their last use (a minute after a call, ten after
+"Hear it" or another test in Settings). When hearing does not fit but would without them, and no other call, dictation or test is open, the reply voice
 and the voice lock leave at once and hearing loads; the call then decides anew whose voice reads, before its first line. A voice that somebody
 uses, that is loading or that an Install has on trial never leaves for this.
 

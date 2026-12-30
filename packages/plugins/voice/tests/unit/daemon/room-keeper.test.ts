@@ -222,7 +222,7 @@ describe('before a model is loaded', () => {
       expect(opened.state.askedToGo).toBe(1);
     });
 
-    test('takes nothing from under another call, a dictation or a message that is read aloud, and says that voice needs a few minutes', async () => {
+    test('takes nothing from under another call, a dictation or a voice that is tried in Settings, and says that voice needs a few minutes', async () => {
       for (const open of [
         // A second device presses while one is open: before its stream is there, and after.
         (w: Awaited<ReturnType<typeof resting>>) => {

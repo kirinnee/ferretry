@@ -283,8 +283,8 @@ export class RoomKeeper {
   }
 
   /**
-   * Whether what voice keeps loaded serves nobody but the call that asks: no stream is open, or only the one that is just opening. A message that
-   * is read aloud, a dictation and a voice tried in Settings are streams too.
+   * Whether what voice keeps loaded serves nobody but the call that asks: no stream is open, or only the one that is just opening. A dictation
+   * and a voice tried in Settings are streams too; "Read aloud" is the device's own voice and needs nothing here.
    */
   private nobodyElse(): boolean {
     const { clock, streams } = this.parts;
