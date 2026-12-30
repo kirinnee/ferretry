@@ -181,6 +181,17 @@ export function topicRoutes(
     'POST /v1/topics/:id/open': guarded(async call =>
       jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
     ),
+    // What ferrets tidied up by themselves, newest first, each with whether Undo can still take it back.
+    'GET /v1/tidy': guarded(async call => {
+      const ask = queryValue(call.request, 'ask');
+      const limit = queryValue(call.request, 'limit');
+      return jsonResponse(
+        await service.tidyLines({
+          ...(ask === undefined ? {} : { ask: Number(ask.replace(/^[A-Za-z#]+/u, '')) }),
+          ...(limit === undefined ? {} : { limit: Number(limit) }),
+        }),
+      );
+    }),
     // A lead ferret deletes a topic of its own (or of a ferret below it), the owner any: out of every list at once, back for 30 days.
     'POST /v1/topics/:id/delete': guarded(async call => {
       const body = await parseBody(call.request, TopicCloseSchema);

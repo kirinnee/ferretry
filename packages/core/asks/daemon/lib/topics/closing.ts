@@ -21,7 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { insertTidy, takeLineBack } from './tidy.ts';
+import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
 export interface ClosedFact {
@@ -100,18 +100,11 @@ export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: numb
   const sentence = await closedSentenceOf(ctx, topic);
   if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
   // A topic that stands deleted takes no new work from a ferret either: it is out of every list (the owner's own write wakes it).
-  const row = await ctx.deps.store.ask(topic);
-  if (row?.kind === 'topic' && row.state === 'archived') {
-    const lines = await ctx.deps.store.rows<{ n: number }>({
-      sql: "SELECT 1 AS n FROM ask_tidy WHERE ask_id = ? AND kind = 'deleted' AND undone_at IS NULL AND until > ? AND v = ? LIMIT 1",
-      params: [topic, ctx.deps.clock.now(), row.version],
-    });
-    if (lines.length > 0)
-      throw new AskRefusedError(
-        `#T${String(topic)} was deleted: ask the owner or the lead above you to bring it back`,
-        'invalid',
-      );
-  }
+  if ((await tidyFactOf(ctx, topic))?.kind === 'deleted')
+    throw new AskRefusedError(
+      `#T${String(topic)} was deleted: ask the owner or the lead above you to bring it back`,
+      'invalid',
+    );
 }
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
@@ -231,16 +224,18 @@ export async function closeTopic(
       ...(ferret === undefined
         ? []
         : [
-            insertTidy({
-              ask: row.id,
-              kind: 'closed',
-              what: 'topic',
-              by: ferret,
-              byName: fact.name,
-              ...(fact.why === undefined ? {} : { why: fact.why }),
-              at,
-              v: fact.v,
-            }),
+            writeTidy(
+              row.id,
+              tidyFact({
+                kind: 'closed',
+                what: 'topic',
+                by: ferret,
+                byName: fact.name,
+                ...(fact.why === undefined ? {} : { why: fact.why }),
+                at,
+                v: fact.v,
+              }),
+            ),
           ]),
     ],
     changes: [mark(row.id)],
@@ -277,8 +272,8 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
       digest: digestOf('open-topic', ref),
       result: '{}',
     },
-    // Opening takes the line of the act back in the SAME commit (a close or a delete by a ferret): the line stays, struck.
-    statements: [openClosedStatement(row, at), takeLineBack(row.id, row.version, at, by)],
+    // Opening moves the version, which ends the fact of a ferret's close or delete by itself: nothing to erase.
+    statements: [openClosedStatement(row, at)],
     changes: [mark(row.id)],
   });
   if (!done.ok && done.error.kind === 'stale')

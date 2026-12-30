@@ -121,6 +121,8 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
+      // What ferrets tidied up by themselves (a close, a delete, a join), with Undo for 30 days.
+      route('GET /v1/tidy', read),
       // A lead ferret's or the owner's: delete a topic (out of every list at once, back for 30 days with open).
       route('POST /v1/topics/:id/delete', {
         ...read,

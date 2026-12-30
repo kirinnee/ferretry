@@ -1,38 +1,23 @@
 /**
  * DELETING A TOPIC (the owner, 2026-12-29: "allow them to ... delete topics"). A deleted topic is out of every list at once and can be brought
- * back for 30 days (`fy topic open`, the Undo on its line); after that the clean-up takes it for good. Deleting NEVER deletes an item, a task or
- * an answer: they stand without a topic and go back with it.
+ * back for 30 days (`fy topic open`, the Undo on its line). Deleting NEVER deletes an item, a task or an answer: they stand without a topic and
+ * go back with it. Bytes of a topic past its day stay in the store, out of reach of every list.
  *
- * The topic's row stays `archived` (the one word every build reads) and one line of kind `deleted` is written in the SAME commit
- * (`tidy.ts`). An older build ignores the line and shows an ordinary archived topic again: nothing lost, nothing opened, no crash.
- * A line counts only while the topic is still at the version the delete made, so a write by anybody after it ends the hiding by itself.
+ * The topic's row stays `archived` (the one word every build reads) and the fact `tidy` (kind `deleted`, `tidy.ts`) is written in the SAME commit
+ * into its newest words row: no table. An older build ignores the key and shows an ordinary archived topic again: nothing lost, nothing
+ * opened, no crash. The fact counts only while the topic is still at the version the delete made, so a write by anybody after it ends the hiding.
  *
- * A ferret may not delete (like close): a topic the program still waits on (a plan, a design, a watch: an open question the program raised),
- * and none that something was joined into while that can still be undone. The owner is refused only the second.
+ * A ferret may not delete a topic the program still waits on (a plan, a design, a watch: an open question the program raised), and nobody a
+ * topic something was joined into while that can still be taken back.
  */
 import { type AskRef, AskRefusedError, digestOf } from '../../../contract/v2/index.ts';
+import type { Statement } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store/ports.ts';
 import { idText } from '../store/rows.ts';
-import type { Statement } from '@ferretry/kernel/worker-db';
 import { mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
-import { insertTidy } from './tidy.ts';
-
-/** True while a delete line of this topic is live: not taken back, not past its day, the topic still at the version the delete made. */
-export const deletedLiveSql = (table: string, now: string): { readonly sql: string; readonly params: string[] } => ({
-  sql: `EXISTS (SELECT 1 FROM ask_tidy d WHERE d.ask_id = ${table}.id AND d.kind = 'deleted' AND d.undone_at IS NULL AND d.until > ? AND d.v = ${table}.version)`,
-  params: [now],
-});
-
-/** Whether this topic stands deleted now. */
-export async function isDeleted(ctx: TopicsContext, id: number, version: number): Promise<boolean> {
-  const rows = await ctx.deps.store.rows<{ n: number }>({
-    sql: "SELECT 1 AS n FROM ask_tidy WHERE ask_id = ? AND kind = 'deleted' AND undone_at IS NULL AND until > ? AND v = ? LIMIT 1",
-    params: [id, ctx.deps.clock.now(), version],
-  });
-  return rows.length > 0;
-}
+import { joinedIntoLive, tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
 /** The open questions the PROGRAM raised on this topic (a plan, a design, a watch): a ferret leaves them a place, so it may not delete it. */
 const programWaits = async (ctx: TopicsContext, topic: number): Promise<boolean> =>
@@ -41,15 +26,6 @@ const programWaits = async (ctx: TopicsContext, topic: number): Promise<boolean>
       sql: `SELECT 1 AS n FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
               WHERE c.topic_id = ? AND a.state = 'open' AND a.raised_by = 'daemon' LIMIT 1`,
       params: [topic],
-    })
-  ).length > 0;
-
-/** Something joined into this topic that Undo can still take back. */
-const joinedInto = async (ctx: TopicsContext, topic: number): Promise<boolean> =>
-  (
-    await ctx.deps.store.rows<{ n: number }>({
-      sql: "SELECT 1 AS n FROM ask_tidy WHERE into_ask_id = ? AND kind = 'joined' AND undone_at IS NULL AND until > ? LIMIT 1",
-      params: [topic, ctx.deps.clock.now()],
     })
   ).length > 0;
 
@@ -63,8 +39,8 @@ export async function deleteTopic(
   const row = await ctx.deps.store.ask(numberOf(ref));
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
   const ferret = await mayTidy(ctx, by, row, 'Deleting a topic', why);
-  if (await isDeleted(ctx, row.id, row.version)) return { deleted: false };
-  if (await joinedInto(ctx, row.id))
+  if ((await tidyFactOf(ctx, row.id))?.kind === 'deleted') return { deleted: false };
+  if (await joinedIntoLive(ctx, row.id))
     throw new AskRefusedError(
       `${ref} has something joined into it that can still be taken back: take that back first`,
       'invalid',
@@ -85,16 +61,18 @@ export async function deleteTopic(
     },
     // A delete owes no second look: an older build's look at the start would wake it.
     { sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?', params: [row.id] },
-    insertTidy({
-      ask: row.id,
-      kind: 'deleted',
-      what: 'topic',
-      by,
-      byName: name,
-      ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
-      at,
-      v: row.version + 1,
-    }),
+    writeTidy(
+      row.id,
+      tidyFact({
+        kind: 'deleted',
+        what: 'topic',
+        by: ferret ?? 'owner',
+        byName: name,
+        ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
+        at,
+        v: row.version + 1,
+      }),
+    ),
   ];
   const done = await ctx.deps.store.commit({
     request: {
@@ -113,28 +91,17 @@ export async function deleteTopic(
 }
 
 /**
- * A page of topics without the ones that stand deleted: one read of the lines for the page's ids. A page may come back shorter than asked
- * (its cursor still goes on), never with a deleted topic in it.
+ * A page of topics without the ones that stand deleted: one read of the facts for the page's ids. A page may come back shorter than asked (its
+ * cursor still goes on), never with a deleted topic in it.
  */
 export async function withoutDeleted<T extends { readonly rows: readonly { readonly id: string }[] }>(
   ctx: TopicsContext,
   page: T,
 ): Promise<T> {
-  const numbers = page.rows.map(row => numberOf(row.id as never));
-  if (numbers.length === 0) return page;
-  const marks = numbers.map(() => '?').join(',');
-  const lines = await ctx.deps.store.rows<{ ask_id: number; v: number }>({
-    sql: `SELECT ask_id, v FROM ask_tidy WHERE kind = 'deleted' AND undone_at IS NULL AND until > ? AND ask_id IN (${marks})`,
-    params: [ctx.deps.clock.now(), ...numbers],
-  });
-  if (lines.length === 0) return page;
-  const asks = await Promise.all(
-    lines.map(async line => [line.ask_id, await ctx.deps.store.ask(line.ask_id)] as const),
+  const found = await tidyFactsOf(
+    ctx,
+    page.rows.map(row => numberOf(row.id as never)),
   );
-  const hidden = new Set(
-    asks
-      .filter(([id, ask]) => ask !== undefined && lines.some(l => l.ask_id === id && l.v === ask.version))
-      .map(([id]) => id),
-  );
-  return { ...page, rows: page.rows.filter(row => !hidden.has(numberOf(row.id as never))) };
+  const hidden = new Set([...found].filter(([, fact]) => fact.kind === 'deleted').map(([id]) => id));
+  return hidden.size === 0 ? page : { ...page, rows: page.rows.filter(row => !hidden.has(numberOf(row.id as never))) };
 }

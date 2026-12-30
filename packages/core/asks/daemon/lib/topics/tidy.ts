@@ -1,118 +1,194 @@
 /**
  * THE LINE OF A TIDY-UP (the owner, 2026-12-29: "allow them to close topics, delete topics, merge ..."). A ferret that closes, deletes or joins a
- * topic or item by itself leaves ONE line in `ask_tidy` (schema.ts): who, what, why, when, until when Undo is there (30 days), and for a join
- * what moved. The row of the ask itself stays as it is read by every build (`archived`); an older build ignores this table and sees an ordinary
- * archived topic: nothing lost, nothing opened, no crash.
+ * topic by itself leaves ONE fact on the old thing: a single key, `tidy`, in the NEWEST `ask_versions` row's content, beside `closed` (no table,
+ * no column, no schema statement: a store whose schema a build does not know is refused whole, so the fact lives in what every build has).
  *
- * A line counts only while its ask is still at the version the act made (`v`): any later write by anybody (Undo included) ends it by itself, so
- * an Undo never lands on something that changed since. The 30-day clean-up deletes a line only while it is still marked live, in the same
- * statement that deletes it, so a line Undo has just taken back is never removed.
+ * The fact counts only while the thing is still at the version the act made (`v`): any later write by anybody, an Undo included, moves the version
+ * and ends it by itself. An older build ignores the key and shows an ordinary archived topic: nothing lost, nothing opened, no crash.
+ *
+ * The lists that must hide a deleted topic read the key for the ids of ONE page. The lines with Undo look only at the archived topics of the last
+ * 30 days, by the time they ended: never the whole store.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
+import type { TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
+import { idText } from '../store/rows.ts';
+import type { TopicsContext } from './context.ts';
 
-/** What the act was. A later kind is a new word here, never a new column. */
-export type TidyKind = 'closed' | 'deleted' | 'joined';
+/** What the act was. A later kind is a new word here, never a new place. */
+type TidyKind = 'closed' | 'deleted' | 'joined';
 
 /** What a ferret's act was done to. */
-export type TidyWhat = 'topic' | 'item';
+type TidyWhat = 'topic' | 'item';
 
 /** Undo is there this long, in milliseconds (30 days). */
-export const TIDY_UNDO_MS = 30 * 24 * 60 * 60 * 1000;
+const TIDY_UNDO_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** The most the reason of a ferret stored on a line: it is read whole by the owner, and no word of an item or topic goes in. */
-export const TIDY_WHY_MAX = 400;
+/** The most the reason of a ferret stored on a fact: it is read whole by the owner, and no word of an item or topic goes in. */
+const TIDY_WHY_MAX = 400;
 
-/** One line as the table keeps it. */
-export interface TidyRow {
-  readonly id: number;
-  readonly ask_id: number;
+/** The one key. */
+export interface TidyFact {
   readonly kind: TidyKind;
   readonly what: TidyWhat;
-  readonly into_ask_id: number | null;
-  readonly project: string | null;
+  /** The ferret that acted, or `owner`. */
   readonly by: string;
-  readonly by_name: string;
-  readonly why: string | null;
-  readonly at: string;
-  readonly until: string;
-  readonly v: number;
-  readonly moved_json: string | null;
-  readonly undone_at: string | null;
-  readonly undone_by: string | null;
-}
-
-/** What is written for one act. */
-export interface TidyLine {
-  readonly ask: number;
-  readonly kind: TidyKind;
-  readonly what: TidyWhat;
-  readonly by: string;
+  /** How a sentence says it (the call name, never the id). */
   readonly byName: string;
   readonly why?: string;
   readonly at: string;
-  /** The asks.version the act made. */
+  /** Undo is there until this instant: `at` + 30 days. */
+  readonly until: string;
+  /** The asks.version the act made: the fact counts only while the row is still at it. */
   readonly v: number;
-  readonly into?: number;
-  readonly project?: string;
+  /** For a join: where it went, as `A9`. */
+  readonly into?: string;
   /** For a join: what moved, by number and kind only (never text); Undo reads it. */
   readonly moved?: unknown;
 }
 
 /** The instant Undo ends, from the instant of the act. */
-export const undoUntil = (at: string): string => new Date(Date.parse(at) + TIDY_UNDO_MS).toISOString();
+const undoUntil = (at: string): string => new Date(Date.parse(at) + TIDY_UNDO_MS).toISOString();
 
-/** The statement that writes the line: in the SAME commit as the act itself. */
-export const insertTidy = (line: TidyLine): Statement => ({
-  sql: `INSERT INTO ask_tidy (ask_id, kind, what, into_ask_id, project, by, by_name, why, at, until, v, moved_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  params: [
-    line.ask,
-    line.kind,
-    line.what,
-    line.into ?? null,
-    line.project ?? null,
-    line.by,
-    line.byName,
-    line.why === undefined ? null : line.why.slice(0, TIDY_WHY_MAX),
-    line.at,
-    undoUntil(line.at),
-    line.v,
-    line.moved === undefined ? null : JSON.stringify(line.moved),
-  ],
+/** Makes the fact of an act. `v` is the version the act makes. */
+export const tidyFact = (input: Omit<TidyFact, 'until'>): TidyFact => ({
+  ...input,
+  ...(input.why === undefined ? {} : { why: input.why.slice(0, TIDY_WHY_MAX) }),
+  until: undoUntil(input.at),
+});
+
+/** The statement that writes the fact into the newest words row: in the SAME commit as the act itself. */
+export const writeTidy = (ask: number, fact: TidyFact): Statement => ({
+  sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy', json(?))
+        WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+  params: [JSON.stringify(fact), ask, ask],
   expectChanges: 1,
 });
 
-/** The newest line of an ask that Undo can still take back: not undone, not past its day, and the ask still at the version the act made. */
-export const liveLineOf = (ask: number, kind: TidyKind, version: number, now: string): Plan => ({
-  sql: 'SELECT * FROM ask_tidy WHERE ask_id = ? AND kind = ? AND undone_at IS NULL AND until > ? AND v = ? ORDER BY id DESC LIMIT 1',
-  params: [ask, kind, now, version],
+/** Reads a fact out of the text of the key; a wrong shape counts as no fact at all. */
+function tidyOf(text: string | null | undefined): TidyFact | undefined {
+  if (text === null || text === undefined || text === '') return undefined;
+  let found: Partial<TidyFact> | null;
+  try {
+    found = JSON.parse(text) as Partial<TidyFact> | null;
+  } catch {
+    return undefined;
+  }
+  if (found === null || typeof found !== 'object') return undefined;
+  const shaped =
+    (found.kind === 'closed' || found.kind === 'deleted' || found.kind === 'joined') &&
+    (found.what === 'topic' || found.what === 'item') &&
+    typeof found.by === 'string' &&
+    typeof found.byName === 'string' &&
+    typeof found.at === 'string' &&
+    typeof found.until === 'string' &&
+    typeof found.v === 'number';
+  return shaped ? (found as TidyFact) : undefined;
+}
+
+/** What a read of the facts of some asks answers: the row's version and state, and the text of its key. */
+interface FactRead {
+  readonly id: number;
+  readonly version: number;
+  readonly state: string;
+  readonly title: string;
+  readonly closed_at: string | null;
+  readonly tidy: string | null;
+}
+
+/** The newest words row's `tidy` key, for these asks only (a page of ids). */
+const factsOfIds = (ids: readonly number[]): Plan => ({
+  sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
+               (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
+          FROM asks a WHERE a.id IN (${ids.map(() => '?').join(',')})`,
+  params: [...ids],
 });
 
-/** Every line of an ask, newest first: what its own page shows. */
-export const linesOf = (ask: number): Plan => ({
-  sql: 'SELECT * FROM ask_tidy WHERE ask_id = ? ORDER BY id DESC LIMIT 20',
-  params: [ask],
+/** The archived topics that ended since `since`, newest end first: the window the lines with Undo look at (the index walks only the topics). */
+const recentArchived = (since: string, limit: number): Plan => ({
+  sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
+               (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
+          FROM asks a INDEXED BY asks_topics
+         WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?
+         ORDER BY a.closed_at DESC LIMIT ?`,
+  params: [since, limit],
 });
 
-/** Marks a line taken back, only while it is still live (the same write as the Undo it belongs to). */
-export const markUndone = (id: number, at: string, by: string): Statement => ({
-  sql: 'UPDATE ask_tidy SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL',
-  params: [at, by, id],
-  expectChanges: 1,
-});
+/** The fact that counts for a row: archived, and still at the version the act made. */
+const standing = (row: FactRead): TidyFact | undefined => {
+  if (row.state !== 'archived') return undefined;
+  const fact = tidyOf(row.tidy);
+  return fact !== undefined && fact.v === row.version ? fact : undefined;
+};
 
-/** Takes back the live close or delete line of an ask that was at version `v` (an open of it): the line stays, struck. No line: nothing changes. */
-export const takeLineBack = (ask: number, v: number, at: string, by: string): Statement => ({
-  sql: "UPDATE ask_tidy SET undone_at = ?, undone_by = ? WHERE ask_id = ? AND v = ? AND undone_at IS NULL AND kind IN ('closed', 'deleted')",
-  params: [at, by, ask, v],
-});
+/** The facts that count now for these asks. */
+export async function tidyFactsOf(ctx: TopicsContext, ids: readonly number[]): Promise<ReadonlyMap<number, TidyFact>> {
+  const found = new Map<number, TidyFact>();
+  if (ids.length === 0) return found;
+  for (const row of await ctx.deps.store.rows<FactRead>(factsOfIds(ids))) {
+    const fact = standing(row);
+    if (fact !== undefined) found.set(row.id, fact);
+  }
+  return found;
+}
 
-/**
- * The 30-day clean-up of lines: only a line still marked live and past its day, looked at in the statement that deletes it. A line Undo took
- * back a moment ago has `undone_at` and is kept as the struck line the owner reads.
- */
-export const sweepLines = (now: string): Statement => ({
-  sql: 'DELETE FROM ask_tidy WHERE undone_at IS NULL AND until <= ?',
-  params: [now],
+/** The fact that counts for one ask, or none. */
+export async function tidyFactOf(ctx: TopicsContext, id: number): Promise<TidyFact | undefined> {
+  return (await tidyFactsOf(ctx, [id])).get(id);
+}
+
+/** The window of the lines with Undo: the topics that ended in the last 30 days. */
+const TIDY_WINDOW_MAX = 200;
+
+/** Every fact of the last 30 days that counts now, newest end first, with the ask it belongs to. */
+async function recentFacts(
+  ctx: TopicsContext,
+  limit: number,
+): Promise<readonly { readonly row: FactRead; readonly fact: TidyFact }[]> {
+  const since = new Date(Date.parse(ctx.deps.clock.now()) - TIDY_UNDO_MS).toISOString();
+  const rows = await ctx.deps.store.rows<FactRead>(recentArchived(since, Math.min(limit, TIDY_WINDOW_MAX)));
+  return rows.flatMap(row => {
+    const fact = standing(row);
+    return fact === undefined ? [] : [{ row, fact }];
+  });
+}
+
+/** Whether something joined into this topic can still be taken back (it must stay while that can be undone). */
+export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise<boolean> {
+  const now = ctx.deps.clock.now();
+  const target = idText(topic);
+  return (await recentFacts(ctx, TIDY_WINDOW_MAX)).some(
+    ({ fact }) => fact.kind === 'joined' && fact.into === target && fact.until > now,
+  );
+}
+
+/** What `GET /v1/tidy` reads: the lines of the last 30 days, newest end first, each with whether Undo can still take it back. */
+export async function readLines(
+  ctx: TopicsContext,
+  query: { readonly ask?: number; readonly limit?: number },
+): Promise<TidyLinesView> {
+  const limit = Math.min(Math.max(query.limit ?? 50, 1), TIDY_WINDOW_MAX);
+  const now = ctx.deps.clock.now();
+  if (query.ask !== undefined) {
+    const fact = await tidyFactOf(ctx, query.ask);
+    const row = (await ctx.deps.store.rows<FactRead>(factsOfIds([query.ask])))[0];
+    return {
+      lines: fact === undefined || row === undefined ? [] : [lineOf(row, fact, now)],
+    };
+  }
+  return { lines: (await recentFacts(ctx, limit)).slice(0, limit).map(({ row, fact }) => lineOf(row, fact, now)) };
+}
+
+const lineOf = (row: FactRead, fact: TidyFact, now: string): TidyLinesView['lines'][number] => ({
+  id: row.id,
+  ask: idText(row.id),
+  title: row.title,
+  kind: fact.kind,
+  what: fact.what,
+  ...(fact.into === undefined ? {} : { into: fact.into }),
+  byName: fact.byName,
+  ...(fact.why === undefined ? {} : { why: fact.why }),
+  at: fact.at,
+  until: fact.until,
+  live: fact.until > now,
 });

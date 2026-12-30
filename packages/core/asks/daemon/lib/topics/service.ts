@@ -9,6 +9,7 @@ import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as deleting from './deleting.ts';
+import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
 import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
@@ -159,6 +160,10 @@ export class TopicsService {
 
   closeTopic(...args: Rest<typeof closing.closeTopic>) {
     return closing.closeTopic(this.#ctx, ...args);
+  }
+
+  tidyLines(...args: Rest<typeof tidy.readLines>) {
+    return tidy.readLines(this.#ctx, ...args);
   }
 
   deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
