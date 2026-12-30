@@ -28,16 +28,20 @@ export interface DeckLap {
   readonly back: ReadonlySet<string>;
   /** An id answered or put off here: the list has not dropped it yet. */
   readonly handle: (id: string) => void;
-  /** Ids put off by a Later the machine took and no Undo took back. */
-  readonly putOff: ReadonlySet<string>;
-  readonly putOffAdd: (id: string) => void;
+  /** Ids put off by a Later the machine took and no Undo took back, with the time each comes back, until the list shows them so under Later. */
+  readonly putOff: ReadonlyMap<string, Date>;
+  readonly putOffAdd: (id: string, at: Date) => void;
   readonly putOffDrop: (id: string) => void;
 }
 
-export function useDeckLap(start: readonly AskRow[], rows: readonly Pick<AskRow, 'id'>[]): DeckLap {
+export function useDeckLap(
+  start: readonly AskRow[],
+  rows: readonly Pick<AskRow, 'id'>[],
+  later: readonly Pick<AskRow, 'id' | 'snoozedUntil'>[] = [],
+): DeckLap {
   const [opened, setOpened] = useState<readonly Id[]>(() => [...openDeck(start)]);
   const [pass, setPass] = useState<readonly Id[] | null>(null);
-  const [putOff, setPutOff] = useState<ReadonlySet<string>>(new Set());
+  const [putOff, setPutOff] = useState<ReadonlyMap<string, Date>>(new Map());
   const [handled, setHandled] = useState<ReadonlySet<string>>(new Set());
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const handle = useCallback((id: string) => {
@@ -86,16 +90,21 @@ export function useDeckLap(start: readonly AskRow[], rows: readonly Pick<AskRow,
     setGone(without);
   }, []);
   const startPass = useCallback((ids: readonly Id[]) => setPass(ids), []);
-  const putOffAdd = useCallback((id: string) => setPutOff(held => new Set(held).add(id)), []);
+  const putOffAdd = useCallback((id: string, at: Date) => setPutOff(held => new Map(held).set(id, at)), []);
   const putOffDrop = useCallback(
     (id: string) =>
       setPutOff(held => {
         if (!held.has(id)) return held;
-        const next = new Set(held);
+        const next = new Map(held);
         next.delete(id);
         return next;
       }),
     [],
   );
+  // The list shows it under Later with that very time: from here on the list knows best, also when its ferret closes it.
+  useEffect(() => {
+    for (const [id, at] of putOff)
+      if (later.some(row => row.id === id && Date.parse(row.snoozedUntil ?? '') === at.getTime())) putOffDrop(id);
+  }, [later, putOff, putOffDrop]);
   return { opened, order: pass ?? opened, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop };
 }

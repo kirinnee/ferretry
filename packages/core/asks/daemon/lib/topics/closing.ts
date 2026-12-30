@@ -22,6 +22,7 @@ import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { howItStands, noOthersQuestionGuard, refuseIfOthersQuestion, standing } from './other-questions.ts';
+import { tellWhileStopped } from './tidied-while-stopped.ts';
 import { tidyFact, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
@@ -151,9 +152,12 @@ async function tellLead(
   row: Pick<AskDb, 'id' | 'from_ferret'>,
   text: string,
   sendId: string,
+  by?: string,
 ): Promise<void> {
   const lead = row.from_ferret;
   if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead)) return;
+  // A lead that was stopped hears ONE line for all that other ferrets did meanwhile, not one for each (`tidied-while-stopped.ts`).
+  if (await tellWhileStopped(ctx, lead, by)) return;
   try {
     await ctx.deps.tell(lead, text, sendId);
   } catch {
@@ -322,7 +326,7 @@ export async function closeTopic(
     ctx.deps.publish.changed({ ask: idText(row.id) });
     // The lead is told, unless it is the one that closed it.
     if (ferret === undefined || ferret !== row.from_ferret)
-      await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
+      await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`, ferret);
   }
   return { closed: true };
 }

@@ -23,3 +23,29 @@ export const readGrants = async (client: Pick<PluginClient, 'call'>): Promise<Gr
     })),
   };
 };
+
+/**
+ * Whether the next LOOSENING save from this device will ask for a passkey now: the machine governs this caller and the call did not arrive
+ * on the host (each such act is asked for its own passkey). Read BEFORE the press so the page can say it at once; `false` when it cannot be read (the
+ * save then says what happened, as before). It cannot say whether the device HAS a passkey (that list is Access's own route, which this
+ * page does not consume): the sentence says "may" and where to go without one.
+ */
+export interface PasskeyAhead {
+  readonly asked: boolean;
+  /** The three facts the answer rests on (booleans only), for the page's own marker: an owner can read WHY a line is or is not there. */
+  readonly seen: string;
+}
+
+export const readPasskeyAsked = async (client: Pick<PluginClient, 'call'>): Promise<PasskeyAhead> => {
+  try {
+    const view = GrantsViewSchema.parse(await client.call<unknown>(GRANTS_ROUTE, { quiet: true }));
+    return {
+      // A governed device that is not at the host is asked for a passkey for EACH loosening act, whether or not it holds a recent unlock:
+      // a freshly paired device reads steppedUp=true and was still asked (walked). So the unlock window is not part of the test.
+      asked: view.governed && !view.hostLocal,
+      seen: `governed=${String(view.governed)} host=${String(view.hostLocal)} steppedUp=${String(view.steppedUp)}`,
+    };
+  } catch {
+    return { asked: false, seen: 'unreadable' };
+  }
+};

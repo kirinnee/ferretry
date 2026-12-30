@@ -1073,11 +1073,24 @@ autoMigrate:
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
   forceStopBackground: true # after the wait, stop the background jobs that Ferretry does not keep; false: the ferret stays
   waitMinutes: 5 # a move by itself waits this long for the ferret’s background jobs to end
-  maxMovesPerHour: 1 # 1 to 6, per ferret
+  maxMovesPerHour: 3 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
   nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
+  nearLimitWorkingPercent: 98 # 50 to 100: the same for its WORKING ferrets, at a break between two steps; 100 = off. By hand only, for the same reason
 ```
 
+- **Before the limit.** A ferret at rest leaves a login that is `nearLimitPercent` full at the next sweep. A ferret at **work** leaves
+  one that is `nearLimitWorkingPercent` full at its next **break between two steps**: every tool call it made is answered and it has not
+  begun the next one. The Warden looks every 15 seconds, waits up to 12 of them for a break, and reads the break once more as the last
+  thing before the pane goes; a step that has begun by then keeps the ferret where it is, and the next break is tried. The move itself
+  is the cut: the ferret is never asked to stop, so nobody hears that it finished, and on the other login it is told to go on where it
+  was. Nothing is moved while a message is only in its pane, a program of its own runs, or anything of the owner's is open on it, and only between
+  two logins allowed for automatic moves (a working ferret is never asked about). No break before the limit: the limit's own rule has it.
+  **GAP (declared):** a tool call that begins in the moment between that last look and the end of the pane is cut. It is never passed over: the
+  conversation is read once more when the pane is gone, and the ferret is told which call that was and to look whether it was done before
+  it makes it again. The call is named by its first words, masked.
+  A move that is refused before the ferret was touched (a helper it started may still be running, say) is told to nobody: it works on where
+  it is, the move is tried again after a look, and at the limit the limit's own rule speaks.
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
   or was rejected. `budget_exceeded` is **not active yet**: the budget check ([budgets.md](budgets.md)) stops a ferret at its hard
   limit and never offers it to the Warden to move, so no surface offers this one and the defaults leave it out. A file that still
@@ -1100,7 +1113,8 @@ autoMigrate:
   full login) runs on the model its runtime launches with, and keeps that one; where nothing says which that is, it is not moved.
 - **Never** while the ferret has an input open, a sign-in waiting on your phone,
   holds a secure copy, handed a terminal or browser to the owner, or waits on a permission prompt or a dialog; never a Warden or anything a Warden started; never more than
-  `maxMovesPerHour` times an hour.
+  `maxMovesPerHour` times an hour, and not for a limit seen within 5 minutes of its last move: the conversation goes along and still ends on the
+  limit of the login it left, until its first turn on the new one.
 - **Headroom.** A target with less than `minHeadroomPercent` of its tightest window left is refused, with the
   reason, so a ferret is never moved onto a login that is about to run out too. A login whose usage is unknown
   is not refused on this rule. The same check applies to a login the Warden's Jev names for a move.
@@ -1117,9 +1131,13 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
   approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
-  it is not held, since it can only make more logins unknown. The Usage plugin's own read cadence is not part of this
-  rule (declared GAP: today a login's number is read about every 5 minutes, so a login that nobody has just read shows
-  as unknown until the Usage plugin reads busy logins at least every 30 s). Two more declared GAPs: the Warden's own
+  it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
+  works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
+  writes it into its log, read every 30 s. The end of a turn starts a look of the Warden, so a resting ferret is moved seconds after the turn that
+  brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once a minute.
+  Declared GAPs: a login nobody works on is read by no timer and shows as unknown until a move or a person asks; a Codex login that holds an API key
+  has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; a number Codex wrote before Ferretry
+  first looked at a ferret's turns is left out, and that ferret's next turn brings one. Two more declared GAPs: the Warden's own
   account failover (`failover.ts`, `confirmedUsableAccount`) restores a demoted account from a feed row with no age
   (it needs a timestamp on the row), and `fy recommend` (`packs/daemon/lib/quota.ts`, `recommend.ts`) still ranks an
   unmeasured login as 100 % left, so the two copies of the quota reading have drifted.
@@ -1164,7 +1182,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   job is stopped, the ferret stays where it is and no notice speaks of its jobs; and a ferret that you resume yourself after a refused move is not told by the Warden which jobs it stopped.
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
-  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
+  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` or `nearLimitWorkingPercent` (more moves, earlier), and raising
   `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
@@ -1248,6 +1266,21 @@ and the blessing, joins the queue ahead of the sweep's own flags, and still wait
 against today's cap — even with the LLM layer off, because the owner asked. `GET /v1/warden/agenda` (the Warden's notifications route) is
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
+
+### Whether a person answered the setup
+
+The Warden keeps one tiny record of whether a **person** answered its setup question (the page in New machine setup, or
+`fy daemon setup`): `state/warden/setup-answer.json` (`{ format: 1, answer, at }`, at most 512 bytes). `answer` is one of
+three words: `saved` (a person saved a choice), `skipped` (a person pressed Skip: rules only) or `declined` (a person said
+No to the one offer). A machine **without** the record has had no answer, whatever `warden.yaml` says: **this record is the
+only thing that tells a person's answer from the default's**, and no `warden.yaml` is converted or guessed from. It survives
+restarts and updates. A damaged file reads as no answer (the one quiet offer may be shown once more; never an error), and
+the next answer written repairs it.
+
+- `GET /v1/warden/setup-answer` (`warden.use`) answers `{ answer: "none" | "saved" | "skipped" | "declined", at? }`.
+- `PUT /v1/warden/setup-answer` (`warden.configure`) takes `{ answer: "saved" | "skipped" | "declined" }` and nothing else; an
+  answer replaces the record, and the same answer twice changes nothing (the first instant stays). Only a person calls either:
+  a ferret and a connector are refused (`owner_only`). The audit log names the act and nothing more.
 
 ## Settings that are saved but not in effect
 

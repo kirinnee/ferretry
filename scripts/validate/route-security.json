@@ -6546,6 +6546,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/warden/setup-answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/warden/status",
       "minimum": "authenticated",
       "caller": "any",
@@ -14414,6 +14430,22 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/warden/setup-answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "warden",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "warden",
+        "axis": "configure"
+      }
     },
     {
       "table": "route",

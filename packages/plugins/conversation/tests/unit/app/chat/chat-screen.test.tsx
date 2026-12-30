@@ -21,7 +21,7 @@ import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../../../.
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { QueueChanged } from '@ferretry/core-mailbox/contract';
+import { QueueChanged, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
@@ -89,7 +89,7 @@ const daemon = (log: () => string, absent: boolean | (() => boolean) = false, cr
           version: { epoch: 1, seq: index + 1 },
           kind: match[2] === 'user' ? 'user' : 'assistant-text',
           text: match[3]!,
-          at: '2026-12-20T' + match[1] + '.000Z',
+          at: match[1]!.includes('T') ? match[1]! : '2026-12-20T' + match[1] + '.000Z',
         };
       });
     value = {
@@ -234,6 +234,83 @@ describe('the chat screen', () => {
     await waitFor(() => client.callsTo(SEND).length > 0 && again().length === 0, 'the new message in its place', text);
     expect(client.callsTo(SEND).map(call => (call.body as { sendId?: string }).sendId)).toEqual(['waited-1-again-1']);
     expect(text().split('and run the tests')).toHaveLength(2);
+  });
+
+  test('an answer nothing was typed of says that the ferret is stopped, by the ferret’s own state; at one that runs, only that it is not there yet', async () => {
+    const client = daemon(() => '[10:20:00] assistant/message: I went on');
+    let state: 'stopped' | 'working' = 'stopped';
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state }));
+    const sentAt = new Date().toISOString();
+    client.on(QUEUE, () => ({
+      messages: [
+        {
+          v: 1,
+          id: 'deliver:an_1',
+          sender: 'human',
+          by: { kind: 'owner', feature: 'Asks' },
+          text: 'the ferns by the wall',
+          attachmentIds: [],
+          enqueuedAt: sentAt,
+          state: 'failed',
+          stateAt: sentAt,
+          revision: 1,
+          failure: 'the ferret is stopped, so nothing was typed',
+        },
+      ],
+    }));
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('waits, the ferret is stopped'), 'the answer that waits', text);
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+
+    state = 'working';
+    await runAsync(async () => emit(FerretsChanged.name, { ferret: 'shared', change: 'state' }));
+    await waitFor(() => text().includes('not delivered yet'), 'the same answer at a ferret that runs', text);
+    expect(text()).not.toContain('waits, the ferret is stopped');
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+  });
+
+  test('a row that landed through a file nobody has named yet is kept back three seconds, and then shows by itself, with nothing new read', async () => {
+    const landed = new Date().toISOString();
+    const client = daemon(() => `[${landed}] user/message: ${turnFileInstruction('/s/turns/turn-008.md')}`);
+    const sentAt = new Date(Date.now() - 1_000).toISOString();
+    // Every read answers once and then hangs: nothing but the chat's own clock can draw it anew.
+    const once = <T,>(value: T) => {
+      let asked = false;
+      return () => {
+        if (asked) return new Promise<T>(() => undefined);
+        asked = true;
+        return value;
+      };
+    };
+    client.on(
+      SENDS,
+      once({
+        sends: [
+          {
+            v: 1,
+            sendId: 'own-1',
+            acceptedAt: sentAt,
+            message: 'the ferns by the wall',
+            attachmentIds: [],
+            senderKind: 'human',
+            fate: 'accepted',
+          },
+        ],
+      }) as never,
+    );
+    client.on(QUEUE, once({ messages: [] }) as never);
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('the ferns by the wall'), 'the message on its way', text);
+    const row = () => view.container.querySelector('[data-handoff="turn-008"]');
+    expect(row()).toBeNull();
+    await clock.wait(Math.max(0, Date.parse(landed) + 2_800 - Date.now()));
+    expect(row()).toBeNull();
+    await clock.wait(500);
+    expect(row()).not.toBeNull();
+    expect(text()).toContain('the ferns by the wall');
   });
 
   test('opens an ended ferret from the log when it has no live window', async () => {

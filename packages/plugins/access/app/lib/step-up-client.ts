@@ -82,15 +82,25 @@ export async function minuteConfirm(
   origin: string,
   act: StepUpAct,
   subject: StepUpSubject,
+  signal?: AbortSignal,
 ): Promise<StepUpGranted> {
   return await client.request('/v1/step-up/minute', StepUpGrantedSchema, {
     ...json({ origin, act, subject }),
     quiet: true,
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 
-export async function submitStepUp(client: StepUpClient, assertion: StepUpAssertion): Promise<StepUpGranted> {
-  return await client.request('/v1/step-up', StepUpGrantedSchema, json(assertion));
+/** The assertion, posted. With a signal that aborts first, nothing is posted: a proof nobody waits for is never made. */
+export async function submitStepUp(
+  client: StepUpClient,
+  assertion: StepUpAssertion,
+  signal?: AbortSignal,
+): Promise<StepUpGranted> {
+  return await client.request('/v1/step-up', StepUpGrantedSchema, {
+    ...json(assertion),
+    ...(signal === undefined ? {} : { signal }),
+  });
 }
 
 /** Options for the passkey confirmation that opens the app (`unlockOnOpen`): same shape as a step-up's. */

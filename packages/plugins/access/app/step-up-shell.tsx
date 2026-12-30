@@ -206,7 +206,7 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
 
   const handler: PasskeyHandler = {
     need: passkeyNeed,
-    confirm: async (daemon, need, origin) => {
+    confirm: async (daemon, need, origin, signal) => {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
@@ -219,6 +219,9 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
         gateOrigin(origin),
         actId?.success === true ? actId.data : undefined,
         subject?.data,
+        undefined,
+        // Only a step-up lets its asker leave: the unlock's list of locked machines must not lose a machine because a page went.
+        signal,
       );
     },
     ask: async (daemon: PairedDaemon, request: PasskeyAsk) => {

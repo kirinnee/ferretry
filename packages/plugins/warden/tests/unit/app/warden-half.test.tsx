@@ -157,6 +157,7 @@ describe('the Warden half, bound to the shell', () => {
       'ask-warden-row',
       'ferret-warden',
       'ferret-why',
+      'onboarding-offer',
       'onboarding-step',
       'warden-foot',
       'warden-needs',

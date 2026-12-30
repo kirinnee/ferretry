@@ -7,6 +7,7 @@ import {
 import { type ReactNode, useState } from 'react';
 import { isBoardNudge } from '../transcript/board-nudge.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
+import { decidedLine, heldBack } from './decided-line.ts';
 import { parseInstructionsUpdate } from '../transcript/instructions-update.ts';
 import { handedOverDraft, isFerretryNoticeSend, isOwnSend, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant, useShownWords } from '@ferretry/app';
@@ -270,9 +271,12 @@ function OwnSendRow({
   readonly onDismiss?: SendDismiss | undefined;
   readonly onCollapse?: SendExpand | undefined;
 }) {
-  const pointer = entry.kind === 'user' ? entry.handoff : undefined;
+  // What the owner decided is said in their own words here; the sentence the ferret got is not theirs, whichever way it travelled.
+  const decided = decidedLine(record);
+  const pointer = entry.kind === 'user' && decided === undefined ? entry.handoff : undefined;
   const { reading, source } = useHandoffReading(pointer?.name);
-  const draft = handedOverDraft(record);
+  const draft = decided === undefined ? handedOverDraft(record, pointer) : undefined;
+  const held = decided === undefined ? undefined : heldBack(record);
   const travelling = entry.kind === 'ledger';
   const boundary = travelling ? ledgerPlacementCopy(entry.placement ?? 'chronological') : undefined;
   const viaFile = pointer !== undefined || draft !== undefined;
@@ -290,6 +294,7 @@ function OwnSendRow({
         <OwnMessageRow
           actions={actions}
           answered={answered}
+          decided={decided}
           entry={entry}
           record={record}
           rhythm={rhythm}
@@ -311,12 +316,21 @@ function OwnSendRow({
               id={entry.id}
               onItsWay={travelling}
               record={record}
-              text={travelling ? record.message : entry.text}
+              text={decided ?? (travelling ? record.message : entry.text)}
             >
-              <OwnWords id={entry.id} onItsWay={travelling} text={travelling ? record.message : entry.text} />
+              <OwnWords
+                id={entry.id}
+                onItsWay={travelling}
+                text={decided ?? (travelling ? record.message : entry.text)}
+              />
             </OwnMessageBody>
           )}
           <OutboxFiles record={record} />
+          {held === undefined ? null : (
+            <p className="m-0 pt-1 text-meta text-muted" data-held-back="">
+              {held}
+            </p>
+          )}
           {boundary === undefined ? null : (
             <span className="sr-only" data-ledger-boundary>
               {boundary}
@@ -442,6 +456,7 @@ function OwnMessageRow({
   receipt,
   actions,
   sendRow,
+  decided,
 }: {
   readonly entry: TranscriptEntry;
   readonly rhythm: Record<string, string | undefined>;
@@ -458,9 +473,11 @@ function OwnMessageRow({
   readonly sendRow?: 'travelling' | 'landed';
   /** The receipt when the ledger holds no `record` of the send but its state is known another way. */
   readonly receipt?: SendReceipt | undefined;
+  /** What the owner decided, when the message is that ({@link decidedLine}): what Copy gives, as on the screen. */
+  readonly decided?: string | undefined;
 }) {
   const [viaOpen, setViaOpen] = useState(false);
-  const copyText = useOwnWords(entry.text, record);
+  const copyText = useOwnWords(decided ?? entry.text, record);
   return (
     <article
       className="fy-message fy-message-user"

@@ -116,7 +116,8 @@ export const joinDeviceReplies = (
       continue;
     }
     if (machines.some(row => machineShown.has(row.sendId))) {
-      if (machines.some(row => landed.has(row.sendId))) shown.push(reply.key);
+      // One that waits for its next try is hidden for a moment when that one is made: this device keeps its own until then.
+      if (latest.answerWaits === undefined && machines.some(row => landed.has(row.sendId))) shown.push(reply.key);
       else held.push(reply.key);
       continue;
     }

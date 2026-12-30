@@ -61,14 +61,7 @@ const COMMON: readonly FakeStep[] = [
   ...stepsOf('claude-code', CLAUDE, 'Claude Code'),
   // What both tools keep on this computer, and a copy from another machine: ONE page, after both tools' sign-ins (runtimes.your-setup).
   { plugin: 'runtimes', id: 'your-setup', title: 'Bring your setup over?', order: 50, group: 'Your setup' },
-  {
-    plugin: 'warden',
-    id: 'warden',
-    title: 'Let the Warden watch your ferrets?',
-    order: 60,
-    group: 'Warden',
-    asked: false,
-  },
+  // The Warden's page is ASKED in the real rail now (it is walked by its own tests in the Warden and Onboarding packages), so it is not a default here.
   { plugin: 'lessons', id: 'lessons', title: 'Lessons', order: 70, asked: false },
   { plugin: 'shells', id: 'nix', title: 'Shells', order: 80, group: 'Shells', asked: false },
   // A real page of the run, before the first ferret (the real manifest: order 89, asked).

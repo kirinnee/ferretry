@@ -50,6 +50,23 @@ const Actions = (props: Omit<Parameters<typeof LedgerActionsHost>[0], 'children'
 const clock = pageClock();
 
 describe('the one-line note for a terminal send', () => {
+  it('says what the owner decided in their words, never the line its ferret was told', async () => {
+    const view = await mount(
+      <SettledSendNote
+        record={record({
+          sendId: 'tell:board:design-answer-a1',
+          fate: 'unaccounted',
+          message:
+            'The owner wants changes to the design of &F2 (version 1): a red tap. Find out what that needs, then hand over a new version (fy task design F2 --from <folder>).',
+        })}
+      />,
+    );
+    const said = must(view.container.querySelector('.fy-settled-text'), 'the words').textContent;
+    expect(said).toBe('You asked for changes to the design of &F2: a red tap.');
+    expect(view.container.innerHTML).not.toContain('fy task');
+    await view.unmount();
+  });
+
   it('reads "Cancelled · hi there · 09:00" and opens or dismisses on a tap', async () => {
     const opened: [string, boolean][] = [];
     const dismissed: string[] = [];
