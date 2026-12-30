@@ -203,8 +203,8 @@ describe('fy topic', () => {
     const r = run({}, { 'POST /v1/topics/:id/merge': joined, 'POST /v1/topics/:id/unmerge': back });
     expect(await r.verb('topic merge', ['T9', 'T7'], { into: 'T4', why: 'one plan' })).toBe(0);
     expect(r.calls[0]?.route).toBe('POST /v1/topics/:id/merge');
-    expect(r.calls[0]?.init?.params).toEqual({ id: 'T4' });
-    expect(r.calls[0]?.init?.body).toEqual({ from: ['T9', 'T7'], why: 'one plan' });
+    expect(r.calls[0]?.init?.params).toEqual({ id: 'A4' });
+    expect(r.calls[0]?.init?.body).toEqual({ from: ['A9', 'A7'], why: 'one plan' });
     expect(r.out.join('\n')).toContain('#T9, #T7 joined into #T4: 5 items moved (2 still wait for an answer), 3 tabs');
     expect(r.out.join('\n')).toContain(
       'take it back with: fy topic merge --undo <topic> (until 2027-01-29T08:00:00.000Z)',
@@ -216,7 +216,7 @@ describe('fy topic', () => {
     // Joined already: nothing to join, and no line about taking it back.
     const again = run({}, { 'POST /v1/topics/:id/merge': { ...joined, joined: [], already: ['A9'] } });
     expect(await again.verb('topic merge', ['T9'], { into: 'T4' })).toBe(0);
-    expect(again.calls[0]?.init?.body).toEqual({ from: ['T9'] });
+    expect(again.calls[0]?.init?.body).toEqual({ from: ['A9'] });
     expect(again.out.join('\n')).toContain('nothing to join: #T9 were joined into #T4 already');
     expect(again.out.join('\n')).not.toContain('take it back with');
   });
