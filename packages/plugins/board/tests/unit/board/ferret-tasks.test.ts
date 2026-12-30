@@ -159,7 +159,7 @@ describe('a fy new under the owner’s untriaged ask', () => {
     const ask = { text: 'fix the footer link', source: 'owner' };
     const { subject, focus, ports } = build({ news, cards: [boardTask({ id: 'F1', owner: 'lead', ask, ...over })] });
     await focus.setFocus('lead', { id: 'F1' }, 'Footer', { anchor: true });
-    await subject.open({ ferret: 'child', parent: 'lead', brief: 'look at the footer', name: 'brisa', cwd: '/work' });
+    await subject.open({ ferret: 'child', parent: 'lead', brief: 'look at the footer', name: 'brisa' });
     return { news, ports };
   };
 

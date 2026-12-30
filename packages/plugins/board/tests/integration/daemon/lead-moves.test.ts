@@ -370,7 +370,7 @@ test('the Board starts nobody by itself on a task with no yes: it waits, and its
     await w.host.runJob('board-work-plan');
     await w.host.settle();
   }
-  expect(w.ferrets.starts.map(start => start.title)).toEqual(['Work &F3']);
+  expect(w.ferrets.starts.map(start => start.options?.title)).toEqual(['Work &F3']);
   expect(await news(w, (await w.store.get('F2' as never))?.owner)).toContain(
     '&F2 waits: the owner has not said yes to its plan',
   );

@@ -149,6 +149,8 @@ export interface BoardServiceDependencies {
   readonly broughtBack?: (task: Task) => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
+  /** Whether a ferret came to the task with another one that was joined into it: its done ends nothing there. Absent: none did. */
+  readonly cameAlong?: (id: TaskId, ferret: string) => Promise<boolean>;
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -697,8 +699,11 @@ export class BoardService {
         if (current === undefined || isHeldReady(current)) return { task: null, result: null };
         if (still !== undefined && !still(current)) return { task: null, result: null };
         await refuseArchived(this.ports.archived, current.projectId);
-        const context = await this.context(current, caller);
-        const leads = await leadsTask(context.standing, async () => context.helper);
+        const own = await this.context(current, caller);
+        // One that came with a task that was joined into this one says here what it did: a lead there is none here.
+        const along = own.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
+        const context = along ? { ...own, standing: 'assignee' as const } : own;
+        const leads = !along && (await leadsTask(own.standing, async () => own.helper));
         // The done of an older Board stands there already, as a note that moved nothing: it is not written twice.
         const isNoted = still !== undefined && isOnlyNoted(current, ferret);
         if (!leads && isNoted) return { task: null, result: null };

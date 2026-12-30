@@ -309,7 +309,7 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('a plan with its yes stands in Ready until its ferret changes a file: then it is on it, once', async () => {
+  test('a plan with its yes stands in Ready also when its ferret changes a file: its lead reads that once, and puts itself on it', async () => {
     const w = await world({ stage: 'work', triage: triage(), spec: APPROVED_SPEC });
     const now = async () => await w.store.get(w.id as never);
     // The ferret has it in focus and owns it; nobody is on it.
@@ -325,13 +325,17 @@ describe('a lead that builds before its task is at work', () => {
     await w.turn('look at it', [shell('rg card src')]);
     expect((await now())?.assignee).toBeNull();
     await w.turn('go on', [edit('src/card.ts')]);
-    expect((await now())?.assignee).toBe('f1');
-    expect((await now())?.laneId).toBe('doing');
-    const events = (await now())?.history.filter(event => event.type === 'assigned') ?? [];
     await w.again();
     await w.turn('go on', [edit('src/card.ts')]);
-    expect((await now())?.history.filter(event => event.type === 'assigned')).toEqual(events);
-    expect(events.at(-1)?.actor).toEqual({ kind: 'daemon' });
+    expect((await now())?.assignee).toBeNull();
+    const said = 'its ferret changed a file for it, and nobody is on it';
+    expect((await now())?.history.filter(event => event.type === 'note' && event.text === said)).toHaveLength(1);
+    const rules = w.contribution('ferret.work-rule') as readonly {
+      readonly item: { note(ferret: string): Promise<string | undefined> };
+    }[];
+    const beside = async () => (await Promise.all(rules.map(async rule => await rule.item.note(LEAD)))).join('');
+    expect(await beside()).toContain(`has your first change and nobody is on it (next: fy task claim ${w.id})`);
+    expect(await beside()).not.toContain('Since your last turn');
     await w.host.stop();
   });
 
