@@ -1586,6 +1586,6 @@ describe('a loop that stopped is begun again by its lead alone', () => {
       expect(report.intents ?? []).toEqual([]);
       expect(report.resumed).toEqual([]);
     }
-    expect(intentOf(r, 'F1')).toBeUndefined();
+    expect(r.tasks.get('F1')?.work?.intent).toBeUndefined();
   });
 });

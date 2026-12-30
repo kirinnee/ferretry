@@ -12,7 +12,11 @@ setDefaultTimeout(120_000);
 let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
-    ['iris', 'moss', 'reed', 'fern'].map(id => ({ id, mode: 'auto' as const })),
+    [
+      ...['iris', 'moss', 'reed', 'fern'].map(id => ({ id, mode: 'auto' as const })),
+      // One the owner chats with, as they do with most leads.
+      { id: 'sage', mode: 'interactive' as const },
+    ],
     {},
     { workOn: true, background: true, preload: join(import.meta.dir, 'support/quick-sweep-preload.ts') },
   );
@@ -190,7 +194,8 @@ describe('the Board moves nothing by itself', () => {
       '--json',
     ];
     const above = ((await ran('owner', 'task', 'new', 'Plan the feast', ...own)).json as Shown).task.id;
-    const flags = ['--kind', 'chore', '--ask', 'Count the chairs.', '--parent', above, '--assignee', 'fern', '--json'];
+    const asked = ['--kind', 'chore', '--ask', 'Count the chairs.', '--ask-source', 'the owner'];
+    const flags = [...asked, '--parent', above, '--assignee', 'fern', '--json'];
     const piece = ((await ran('reed', 'task', 'new', 'Count the chairs', ...flags)).json as Shown).task.id;
     const before = (await shown(piece)).work.stage;
 
@@ -200,5 +205,27 @@ describe('the Board moves nothing by itself', () => {
     expect((await shown(piece)).work.stage).toBe(before);
     await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'fern counts them now');
     expect((await shown(piece)).work.stage).toBe('work');
+  });
+
+  it('the lead of a task that waited hears once that it can go ahead, also one the owner chats with, and moves it itself', async () => {
+    const waiting = await wish('sage', 'Put the bench out', 'act', 'tiny');
+    const first = await wish('sage', 'Dry the paint', 'act', 'tiny');
+    await ran('sage', 'task', 'depend', waiting, first);
+    const { stage } = (await shown(waiting)).work;
+    // The board looks every second here: it has seen the task wait.
+    await Bun.sleep(3_000);
+    const heard = async (): Promise<number> => {
+      const read = await daemon.call('GET', '/v1/ferrets/sage/queue');
+      expect(read.status, read.text).toBe(200);
+      return read.text.split(`&${waiting} can go ahead: &${first} `).length - 1;
+    };
+    expect(await heard()).toBe(0);
+
+    await ran('sage', 'task', 'stage', first, 'done', '--reason', 'it is dry');
+
+    expect(await until(async () => (await heard()) > 0), await daemon.warnings()).toBe(true);
+    await Bun.sleep(3_000);
+    expect(await heard()).toBe(1);
+    expect((await shown(waiting)).work.stage).toBe(stage);
   });
 });
