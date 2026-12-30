@@ -36,4 +36,20 @@ describe('a damaged file of words', () => {
       code: 'store_damaged',
     });
   });
+
+  test('a good file is read, and an update gives the changed words, from the words that stand or from none', async () => {
+    let held: unknown;
+    const files = new WordFiles({
+      read: async () => ok(held),
+      update: async (_kind: unknown, change: (current: unknown) => unknown) => {
+        held = change(held);
+        return ok(held);
+      },
+    } as unknown as StatePort);
+    const space = { kind: 'topic', id: 'A2' } as const;
+    const word = { term: 'NAS', meaning: 'The disk at home' };
+    expect(await files.update(space, words => [...words, word])).toEqual([word]);
+    expect(await files.read(space)).toEqual([word]);
+    expect(await files.update(space, words => words.filter(kept => kept.term !== 'NAS'))).toEqual([]);
+  });
 });

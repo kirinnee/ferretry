@@ -86,6 +86,34 @@ describe('the words of a project, from the UL.yaml of its repository', () => {
   });
 });
 
+describe('a project that cannot be read', () => {
+  test('a folder lookup that throws, and a file that throws, leave their words out, are said, and never throw', async () => {
+    const said: string[] = [];
+    const broken = new ProjectWordFiles(
+      { root: () => ({}) as RootHandle },
+      async () => {
+        throw new Error('projects are down');
+      },
+      what => said.push(what),
+    );
+    expect(await broken.read('garden')).toEqual([]);
+    const handle = {
+      resolve: (relative: string) => ({ ok: true, value: relative }),
+      openBytes: async () => {
+        throw new Error('the disk is gone');
+      },
+    } as unknown as RootHandle;
+    const unreadable = new ProjectWordFiles(
+      { root: () => handle },
+      async () => '/work/garden',
+      what => said.push(what),
+    );
+    expect(await unreadable.read('garden')).toEqual([]);
+    expect(said.some(what => what.includes('project could not be read'))).toBe(true);
+    expect(said.some(what => what.includes('word list of a project could not be read'))).toBe(true);
+  });
+});
+
 describe('a project of several repositories', () => {
   /** Each folder of the project holds its own files; every call says what folder it was scoped to. */
   const tree = (folders: Record<string, Record<string, Held>>) => {
