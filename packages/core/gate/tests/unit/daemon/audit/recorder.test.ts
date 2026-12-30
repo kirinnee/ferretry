@@ -11,7 +11,7 @@ import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { AUDIT_KINDS, type AuditDraft, AuditLogFile, auditKind } from '../../../../contract/index.ts';
 import { StateAuditJournal } from '../../../../daemon/adapters/audit/state-audit-journal.ts';
 import { isOwnersOwnRecord } from '../../../../daemon/lib/audit/policy.ts';
-import { recordedCallDraft, secretSentDraft } from '../../../../daemon/lib/audit/recorder.ts';
+import { configReturnedDraft, recordedCallDraft, secretSentDraft } from '../../../../daemon/lib/audit/recorder.ts';
 import { AUDITED_ROUTES, type AuditedRouteRule } from '../../../../daemon/lib/audit/routes.ts';
 import { AuditKeptFile, AuditKeptRotatedFile, AuditRotatedFile } from '../../../../manifest.ts';
 
@@ -451,5 +451,52 @@ describe('c58-22 a kernel secret send is a secrets.used record, by names only', 
     const draft = secretSentDraft({ ...note, outcome: 'network' });
     expect(Object.keys(draft.detail ?? {}).sort()).toEqual(['host', 'outcome', 'plugin']);
     expect(JSON.stringify(draft)).not.toMatch(/sk-|bearer|authorization/iu);
+  });
+});
+
+describe('a change a ferret asked for, put back or kept: ids and titles in the log, never a value', () => {
+  test('the return by itself is a fleet.configured record of the machine acting on its own', () => {
+    expect(configReturnedDraft({ ask: 'ask-7', names: ['layout.yaml'], outcome: 'returned' })).toEqual({
+      event: auditKind('fleet.configured'),
+      actor: { kind: 'host' },
+      subject: 'ask-7',
+      outcome: 'succeeded',
+      detail: { action: 'ferret-ask-return', names: 'layout.yaml' },
+      cause: 'daemon',
+    });
+  });
+
+  test('a file that stayed is named and the record is a failure', () => {
+    const draft = configReturnedDraft({
+      ask: 'ask-7',
+      names: ['layout.yaml', 'themes/night.yaml'],
+      outcome: 'stayed',
+      stayed: ['themes/night.yaml'],
+    });
+    expect(draft.outcome).toBe('failed');
+    expect(draft.detail).toEqual({
+      action: 'ferret-ask-return',
+      names: 'layout.yaml,themes/night.yaml',
+      stayed: 'themes/night.yaml',
+    });
+  });
+
+  test('the press of Undo or Keep names its outcome and the titles, and nothing else of the answer', () => {
+    const answer = {
+      outcome: 'undone',
+      restartNeeded: false,
+      says: 'Put back: night as before.',
+      names: ['layout.yaml'],
+    };
+    const draft = recordedCallDraft(told('POST', '/v1/config/asks/undo', { body: answer }));
+    expect(draft?.detail).toEqual({
+      action: 'ferret-ask-undo',
+      outcome: 'undone',
+      names: 'layout.yaml',
+      status: 200,
+    });
+    const kept = recordedCallDraft(told('POST', '/v1/config/asks/undo', { body: { ...answer, outcome: 'kept' } }));
+    expect(kept?.detail).toMatchObject({ outcome: 'kept' });
+    expect(JSON.stringify(draft)).not.toContain('Put back');
   });
 });
