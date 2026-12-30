@@ -197,11 +197,18 @@ const NOTICE_WALL =
     5,
   );
 const noticeScene = new URLSearchParams(location.search).get('item') === '6';
-const wall = new URLSearchParams(location.search).get('wall') === '1';
+const wall = Number(new URLSearchParams(location.search).get('wall') ?? 0);
 const NOTICE = {
   ...row(60, { type: 'notice', raisedBy: 'daemon', title: 'The garden login has to sign in again', from: undefined }),
-  why: wall ? NOTICE_ABOUT + NOTICE_WALL : NOTICE_ABOUT,
-  context: wall ? NOTICE_CONTEXT + NOTICE_WALL : NOTICE_CONTEXT,
+  why: wall > 0 ? NOTICE_ABOUT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_ABOUT,
+  context: wall > 0 ? NOTICE_CONTEXT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_CONTEXT,
+  // `&need=1`: the program also says what to do ("Sign in again on Settings, then press Got it"): those words are its ask.
+  ...(new URLSearchParams(location.search).get('need') === '1'
+    ? {
+        howToResolve:
+          'Sign in again on Settings: open Logins, press Sign in beside the garden login, finish the steps in the window, and then press Got it here so the item can go.',
+      }
+    : {}),
   version: 1,
 };
 
@@ -411,8 +418,16 @@ const CHANGES: ChangeReads = {
 
 /** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
-/** The item was joined into another (`into`), or stands open beside one (`beside`). */
+/** The item was joined into another (`into`), stands open beside one (`beside`), or carries what two other ferrets brought (`tabs`). */
 const joined = params.get('joined');
+const BROUGHT = [
+  { id: 'from-a5', title: '^A5 · Which light for the pond?', body: 'It is dark at the pond in the evening.' },
+  {
+    id: 'from-a12',
+    title: '^A12 · Which chairs do we put round the long table under the old apple tre…',
+    body: 'From ^A12 «Which chairs do we put round the long table under the old apple trees this year?», joined here on Dec 30, 2026, 8:00 AM by nova. It stays whole under ^A12.',
+  },
+];
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -438,6 +453,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       ...itemOf(),
       ...(joined === 'into' ? { state: 'archived', closedAs: 'dismissed', joinedInto: 'A3' } : {}),
       ...(joined === 'beside' ? { beside: ['A3'] } : {}),
+      ...(joined === 'tabs' ? { page: { ...PAGED.page, tabs: [...PAGED.page.tabs, ...BROUGHT] } } : {}),
     };
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')

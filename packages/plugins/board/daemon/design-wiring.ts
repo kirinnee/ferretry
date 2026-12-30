@@ -104,6 +104,9 @@ const answerLine = (told: DesignTold): string => {
   const { id } = told.task;
   const ref = formatTaskRef({ id });
   const design = `the design of ${ref} (version ${String(told.version)})`;
+  const done = told.task.work.stage === 'done';
+  if (told.verb === 'park' && done)
+    return `The owner does not decide on ${design} now: ${told.later === true ? 'the version before it counts, ' : ''}${ref} stays done, and there is nothing to do.`;
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`
@@ -118,9 +121,15 @@ const answerLine = (told: DesignTold): string => {
     return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>). ${namePages(id)}`;
   }
   const words = (told.words ?? '').trim();
+  const again = `hand over a new version (fy task design ${id} --from <folder>).`;
+  // A design is taken only from a task at its Discovery: the way out of Done is said with the wish, not first in a refusal. Behind the rest: the chat
+  // knows the owner's words by what stands after them.
+  const first = done
+    ? ` ${ref} is done: take it out of Done first (fy task stage ${id} ${told.task.work.kind === 'find-out' ? 'work' : 'discovery'} --reason "<why>").`
+    : '';
   return words === ''
-    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then hand over a new version (fy task design ${id} --from <folder>).`
-    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then hand over a new version (fy task design ${id} --from <folder>).`;
+    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then ${again}${first}`
+    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then ${again}${first}`;
 };
 
 export function designWiring(wiring: DesignWiringPorts) {

@@ -241,7 +241,7 @@ async function itemCreatedOf(
           ctx,
           nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
           'item',
-          item.type,
+          item,
         ));
       if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
@@ -322,7 +322,7 @@ async function itemCreatedOf(
                 ctx,
                 nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
                 'item',
-                item.type,
+                item,
               ),
           },
         }

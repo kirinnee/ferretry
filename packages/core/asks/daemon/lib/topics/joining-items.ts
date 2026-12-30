@@ -52,6 +52,7 @@ import { type AskDb, idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import { mayTidyGone } from './closing.ts';
+import { type AskedPart, storedParts, whyItLosesAPart } from './asked-parts.ts';
 import { howItStands, standing } from './other-questions.ts';
 import type { TopicsContext } from './context.ts';
 import {
@@ -836,6 +837,14 @@ async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0):
   const [mine, theirs] = [await plainKind(store, from.row, from.object), await plainKind(store, into.row, into.object)];
   if (mine !== undefined && !standsWith(mine, theirs))
     return `${refOf(from.row.id)} asks and ${refOf(into.row.id)} only tells, so a Got it there would be no answer`;
+  const apart =
+    mine === 'asks'
+      ? whyItLosesAPart(
+          { name: refOf(from.row.id), parts: storedParts(from.stored) },
+          { name: refOf(into.row.id), parts: storedParts(into.stored) },
+        )
+      : undefined;
+  if (apart !== undefined) return apart;
   // Beside a notice the title of a notice is read on the same page as the press; beside a question it lies in a tab, under another title.
   if (mine === 'tells' && theirs === 'asks' && titleSaysHeavy(from.row.title)) return tooHeavy(from.row.id);
   if ((await standingOn(store, into.row.id)).length + along + 1 > MAX_STANDING)
@@ -848,6 +857,14 @@ async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0):
 /** By the rules of the join itself, for whoever offers it: whether this item may stand with another's, and whether `id` takes it. */
 export const mayStand = async (ctx: TopicsContext, id: number): Promise<boolean> =>
   (await whyItCannotStand(ctx, await sideOf(ctx, id))) === undefined;
+/** The same for a question that is not made yet and wants these `parts`. */
+export const takesQuestion = async (ctx: TopicsContext, id: number, parts: readonly AskedPart[]): Promise<boolean> => {
+  const theirs = await sideOf(ctx, id);
+  return (
+    whyItLosesAPart({ name: '', parts }, { name: '', parts: storedParts(theirs.stored) }) === undefined &&
+    (await whyItCannotStand(ctx, theirs)) === undefined
+  );
+};
 export const hasRoomForOneMore = async (ctx: TopicsContext, id: number, mine: number): Promise<boolean> =>
   (await whyNoRoom(ctx, await sideOf(ctx, mine), await sideOf(ctx, id))) === undefined;
 
