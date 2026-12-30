@@ -379,6 +379,48 @@ const machineSays = async (label: string): Promise<void> => {
       `MACHINE ${label} GET${path || ' ferret'}: ${look.text.replace(/\s+/gu, ' ').slice(0, path === '' ? 260 : 900)}`,
     );
   }
+  // The ledger file's LAST line per send (the fate, whether it was typed, how the queue proved it), without the words.
+  const ledger = await readFile(
+    join(world.daemon.home, 'state', 'conversation', TALK_FERRET, 'sends.jsonl'),
+    'utf8',
+  ).catch(() => '');
+  const lastOf = new Map<string, Record<string, unknown>>();
+  for (const line of ledger.split('\n')) {
+    try {
+      const row = JSON.parse(line) as Record<string, unknown>;
+      if (typeof row.sendId === 'string') lastOf.set(row.sendId, row);
+    } catch {
+      /* a line that is not JSON */
+    }
+  }
+  for (const [id, row] of lastOf) {
+    const { message: _words, ...rest } = row;
+    console.log(`MACHINE ${label} LEDGER LAST LINE of ${id.slice(-10)}: ${JSON.stringify(rest).slice(0, 700)}`);
+  }
+  // The pane itself: what the stand-in's screen shows now.
+  const socket = join(world.daemon.home, 'state', 'terminals', 'tmux.sock');
+  const panes = Bun.spawnSync(['tmux', '-S', socket, 'list-panes', '-a', '-F', '#{pane_id}'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  for (const pane of new TextDecoder()
+    .decode(panes.stdout)
+    .split('\n')
+    .filter(each => each !== '')) {
+    const shot = Bun.spawnSync(['tmux', '-S', socket, 'capture-pane', '-p', '-t', pane], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    console.log(
+      `MACHINE ${label} PANE ${pane}: ${JSON.stringify(
+        new TextDecoder()
+          .decode(shot.stdout)
+          .split('\n')
+          .filter(each => each.trim() !== '')
+          .slice(-8),
+      )}`,
+    );
+  }
   const lines: string[] = [];
   for (const entry of await readdir(world.daemon.home, { recursive: true })) {
     if (!/\.(log|jsonl)$/u.test(String(entry)) || /projects|transcript/u.test(String(entry))) continue;
