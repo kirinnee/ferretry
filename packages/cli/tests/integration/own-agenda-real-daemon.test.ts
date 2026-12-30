@@ -165,7 +165,9 @@ describe('a question the owner answered or put away', () => {
     const stopped = await add('oven-third', 'Buy the second oven?', 'Heat');
     expect(stopped.code).not.toBe(0);
     expect(stopped.err + stopped.out).toContain('which the owner put away as not needed');
-    expect(stopped.err + stopped.out).toContain(`What they said: fy agenda show ${second}. Do not ask it again.`);
+    expect(stopped.err + stopped.out).toContain(
+      `What they said: fy agenda show ${second}. Do not ask it again, unless they asked for it.`,
+    );
 
     const next = await add('oven-next', 'Buy the second oven used, for half the price?', 'Used things');
     expect([next.code, next.err]).toEqual([0, '']);

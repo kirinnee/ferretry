@@ -500,7 +500,7 @@ describe('a second item beside the one they answered', () => {
       const [status, said] = await refusal(pick(title));
       expect([title, status]).toEqual([title, 400]);
       expect(said).toContain(`^${id} «Where do we put the rain barrel?», which the owner put away as not needed`);
-      expect(said).toContain(`What they said: fy agenda show ${id}. Do not ask it again.`);
+      expect(said).toContain(`What they said: fy agenda show ${id}. Do not ask it again, unless they asked for it.`);
       expect(said).not.toContain('agenda done');
     }
     await ok(

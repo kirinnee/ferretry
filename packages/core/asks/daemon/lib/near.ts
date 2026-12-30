@@ -280,7 +280,7 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
       : '';
   const rewrite = `${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
   if (verdict.item.putAway === true)
-    return `This looks like ${what}. What they said: ${binary} ${read} ${id}. Do not ask it again. If something is new that they could not know then, or it is a different question: ${again} with --new --reason "<what is new>".`;
+    return `This looks like ${what}. What they said: ${binary} ${read} ${id}. Do not ask it again, unless they asked for it. If something is new that they could not know then, or it is a different question: ${again} with --new --reason "<what is new>".`;
   if (answered)
     return `This looks like ${what}. What they said, to that question alone: ${binary} ${read} ${id}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
   return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
@@ -309,7 +309,7 @@ export function nearRefusal(
     const whose = `yours, ${item.putAway === true ? 'put away by the owner as not needed' : item.answered === true ? 'answered by the owner' : 'open'}`;
     const way =
       item.putAway === true
-        ? `what they said: ${binary} ${read} ${id}; do not ask it again`
+        ? `what they said: ${binary} ${read} ${id}; do not ask it again, unless they asked for it`
         : item.answered === true
           ? `what they said: ${binary} ${read} ${id}; what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
           : door === 'item' && noun === 'topic'
