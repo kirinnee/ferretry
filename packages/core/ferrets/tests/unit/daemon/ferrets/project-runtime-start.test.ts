@@ -54,7 +54,7 @@ function fixture(
     harness: () => new FakeHarness('claude-code'),
     harnessKeys: () => ['claude-code'],
     runner: () => new FakeRunner(),
-    decide: async input => {
+    decide: async (input: Parameters<FerretsPorts['decide']>[0]) => {
       decided.push({
         ...(input.runtime === undefined ? {} : { runtime: input.runtime }),
         ...(input.login === undefined ? {} : { login: input.login }),
