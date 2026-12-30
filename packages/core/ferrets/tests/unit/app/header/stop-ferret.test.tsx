@@ -239,4 +239,12 @@ describe('the one window that stops a ferret', () => {
     expect(did).toEqual(['count w1', 'aside w1', STOP, 'back', 'read again']);
     expect(pageSays('refused')).toEqual(['Willow was stopped, but its agenda items are still open: it did not answer']);
   });
+
+  it('a closing whose answer was lost may be done: that is not known, and it is said so', async () => {
+    await open({ closeAll: lost('unknown') });
+    await click('[data-stop-and-close]');
+    expect(pageSays('refused')).toEqual([
+      'Willow was stopped, but its agenda items may still be open: the connection was lost',
+    ]);
+  });
 });

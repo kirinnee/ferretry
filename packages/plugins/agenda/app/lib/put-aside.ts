@@ -65,8 +65,9 @@ export class PutAside {
     return () => void this.#listeners.delete(listener);
   }
 
+  /** What a read sent then may still hold. The read after a closing starts in the very millisecond the closing ended: it is a later one. */
   #during(daemon: DaemonId, sentAt: number): readonly Aside[] {
-    return [...(this.#asides.get(daemon) ?? [])].filter(each => each.closedAt === undefined || sentAt <= each.closedAt);
+    return [...(this.#asides.get(daemon) ?? [])].filter(each => each.closedAt === undefined || sentAt < each.closedAt);
   }
 
   #tell(daemon: DaemonId, back: boolean): void {

@@ -11,7 +11,7 @@ const LOOKS = 10;
 const LOOK_MS = 2_000;
 
 /** What the app's client puts on a call that died on the way: `delivery` is `unsent` when it surely never left. */
-const answerLost = (reason: unknown): boolean => {
+export const answerLost = (reason: unknown): boolean => {
   const { carrier, delivery } = (reason ?? {}) as { readonly carrier?: unknown; readonly delivery?: unknown };
   return carrier === true && delivery !== 'unsent';
 };

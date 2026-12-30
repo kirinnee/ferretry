@@ -21,7 +21,7 @@ import {
 import type { FerretsClient } from '../../lib/client.ts';
 import { Button, Dialog } from '../../ui.ts';
 import { DetailedFailure, stopFerret } from './ferret-operations.ts';
-import { whatCameOfStop } from './lost-stop.ts';
+import { answerLost, whatCameOfStop } from './lost-stop.ts';
 import { failureSentence } from './use-action-menu.ts';
 
 /** The window never waits longer than this for the number of items: a slow machine must not keep a person from stopping a ferret. */
@@ -183,7 +183,7 @@ export function useStopFerret(
       pageLines.say(about, {
         kind: 'refused',
         name,
-        says: ` was stopped, but its agenda items are still open: ${failureSentence(reason)}`,
+        says: ` was stopped, but its agenda items ${answerLost(reason) ? 'may still be open' : 'are still open'}: ${failureSentence(reason)}`,
       });
       return false;
     }

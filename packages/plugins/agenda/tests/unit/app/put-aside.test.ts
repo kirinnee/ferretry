@@ -90,12 +90,13 @@ describe('the items of a ferret that is being stopped', () => {
     t.time.at = 2_000;
     // It leaves now, with the item still open, and lands after the closing.
     const early = t.store.refresh(D, t.world.client());
+    t.time.at = 2_010;
     end(true);
     await early;
     await Promise.all(t.reads);
     expect(t.ids()).toEqual(['A3']);
     // Started again, the ferret raises a new one: it shows.
-    t.time.at = 2_001;
+    t.time.at = 2_011;
     t.world.daemon.pages[''] = page([of(5, 'w1'), of(3, 'other')]);
     await t.store.refresh(D, t.world.client());
     expect(t.ids()).toEqual(['A5', 'A3']);
@@ -120,6 +121,12 @@ describe('the items of a ferret that is being stopped', () => {
     end(false);
     await Promise.all(t.reads);
     expect(t.store.list(D, AGENDA_QUERY).total).toBe(2);
+    // Closed: the read that follows in the same moment brings the machine's own count back.
+    const closed = t.aside.put(D, 'w1');
+    t.world.daemon.pages[''] = page([of(3, 'other')], null, { total: { n: 1, exact: true } } as never);
+    closed(true);
+    await Promise.all(t.reads);
+    expect(t.store.list(D, AGENDA_QUERY).total).toBe(1);
   });
 
   it('the page this device held from before does not show them either', async () => {
