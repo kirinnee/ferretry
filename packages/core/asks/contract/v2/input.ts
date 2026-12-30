@@ -250,6 +250,8 @@ export const OUTCOME_REASONS: readonly CloseReason[] = ['approved', 'refused', '
 export const CloseInputSchema = z.strictObject({
   reason: CloseReasonSchema,
   note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+  /** Closed because its ferret was stopped, with all it had: nobody judged this one, so a question of another ferret that stands with it asks again. */
+  withItsFerret: z.literal(true).optional(),
 });
 export type CloseInput = z.infer<typeof CloseInputSchema>;
 
