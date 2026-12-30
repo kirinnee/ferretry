@@ -234,9 +234,7 @@ export class AsksSpecAsks implements SpecAsks {
     const own = await this.asks.find({ key, state });
     const later = await this.asks.find({ keyPrefix: `${key}${AFTER}`, state });
     // The later rounds of a topic's question (`:r2` …) are the same question asked again.
-    const rounds = entry.startsWith('autonomy:')
-      ? await this.asks.find({ keyPrefix: `${key}${ROUND}`, state })
-      : { rows: [] };
+    const rounds = { rows: [] as AskRow[] };
     return [...own.rows, ...later.rows, ...rounds.rows];
   }
 
