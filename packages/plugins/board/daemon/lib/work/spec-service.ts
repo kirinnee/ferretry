@@ -702,7 +702,7 @@ export class SpecService {
     if (done.current && done.stopped.length > 0) await this.effects.pause?.(done.stopped);
     await this.asks.withdraw(specEntry(done.task.id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
   }
 
   /**
