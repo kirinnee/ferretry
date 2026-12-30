@@ -243,7 +243,6 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
     [ask, daemon],
   );
   const projectRules = useMemo(() => projectRuleKind(client, ruleProof), [client, ruleProof]);
-  useRegisterRequestKind(daemon, 'accounts.project-rule-fill', projectRules, 'POST /v1/sign-in-rules/stages');
   useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants, 'POST /v1/sign-in-grants/:ask/answer');
   // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
   const stops = useMemo(() => signInStopKind(client), [client]);
@@ -259,5 +258,6 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   // A ferret's request to use an SSH key (W3-3b, Ask first): one yes for one server.
   const sshGrants = useMemo(() => sshGrantKind(client), [client]);
   useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants, 'POST /v1/ssh-grants/:ask/answer');
+  useRegisterRequestKind(daemon, 'accounts.project-rule-fill', projectRules, 'POST /v1/sign-in-rules/stages');
   return null;
 }

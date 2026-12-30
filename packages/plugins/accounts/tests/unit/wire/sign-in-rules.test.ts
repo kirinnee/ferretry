@@ -46,6 +46,7 @@ const KEY = `L${'A'.repeat(24)}`;
 const FACTOR = 'tf_0123456789ab';
 const NONCE = 'A'.repeat(43);
 const PROJECT = '0b8a6c1e-6f0a-4c43-9d55-5d7bb3f5b1a2';
+const OTHER_PROJECT = '0b8a6c1e-6f0a-4c43-9d55-5d7bb3f5b1a3';
 const CREATED = '2026-11-01T14:00:00.000Z';
 const EXPIRES = '2026-12-01T14:00:00.000Z';
 const HOUR = 3_600_000;
@@ -180,6 +181,7 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
     pins: { ...base.pins, factor: undefined },
   },
   'codes absent': { ...base, codes: undefined },
+  'projectFill absent': { ...base, projectFill: undefined },
   'pins.accountKey': { ...base, pins: { ...base.pins, accountKey: `L${'B'.repeat(24)}` } },
   'pins.account': { ...base, pins: { ...base.pins, account: 'GITHUB_WORK' } },
   'pins.username': { ...base, pins: { ...base.pins, username: 'sam' } },
@@ -190,7 +192,7 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
   'pins.identities': { ...base, pins: { ...base.pins, identities: ['0123456789abcdef', '1111111111111111'] } },
   'pins.factors': { ...base, pins: { ...base.pins, factors: 'e'.repeat(64) } },
   'pins.factor': { ...base, pins: { ...base.pins, factor: 'tf_ba9876543210' } },
-  'scope: project': { ...base, scope: { kind: 'project', project: PROJECT } },
+  'scope: project': { ...base, scope: { kind: 'project', project: OTHER_PROJECT } },
   'scope: session': { ...base, scope: { kind: 'session', session: 'mvx-1' } },
   createdAt: { ...base, createdAt: '2026-11-01T15:00:00.000Z' },
   expiresAt: { ...base, expiresAt: '2026-11-30T14:00:00.000Z' },
@@ -646,7 +648,7 @@ describe('standing sign-in rules: the bytes the passkey is bound to', () => {
 
   it('should change the subject and the challenge when any one part of the body changes', () => {
     // Arrange — the full rule, every optional part present, and each part changed on its own
-    const base = totpBody({ uses: 20 });
+    const base = totpBody({ uses: 20, scope: { kind: 'project', project: PROJECT }, projectFill: true });
     const changes = bodyChanges(base);
     const subject = signInRuleSubject(STAGE, canonicalOf(base));
     const challenge = hex(signInRuleChallenge(NONCE, subject));
@@ -663,7 +665,9 @@ describe('standing sign-in rules: the bytes the passkey is bound to', () => {
 
   it('should cover every body and pins key in that table, so a field added later fails until it is covered', () => {
     // Arrange — the table's own names: `key`, `key: variant`, `pins.key` or `pins.key variant`
-    const names = Object.keys(bodyChanges(totpBody({ uses: 20 })));
+    const names = Object.keys(
+      bodyChanges(totpBody({ uses: 20, scope: { kind: 'project', project: PROJECT }, projectFill: true })),
+    );
     const keyOf = (name: string): string => (name.split(' ')[0] ?? name).replace(/:$/u, '');
 
     // Act
@@ -682,7 +686,7 @@ describe('standing sign-in rules: the bytes the passkey is bound to', () => {
 
   it('should sign every key of the body, so a field added later is never left out', () => {
     // Arrange
-    const full = totpBody({ uses: 20 });
+    const full = totpBody({ uses: 20, scope: { kind: 'project', project: PROJECT }, projectFill: true });
 
     // Act
     const signed = JSON.parse(canonicalOf(full)) as Record<string, unknown> & { pins: Record<string, unknown> };
@@ -1303,14 +1307,12 @@ describe('standing sign-in rules: the words of a rule', () => {
 
   it('should name a narrower scope in the line and in Who', () => {
     // Act
-    const project = words({ scope: { kind: 'project', project: PROJECT } });
+    const project = words({ scope: { kind: 'project', project: PROJECT }, projectName: 'Maple' });
     const session = words({ scope: { kind: 'session', session: 'mvx-1' }, place: sudo, fields: ['password'] });
 
     // Assert
-    should(project.does).equal(
-      `Ferretry signs in to github.com as GitHub for ferrets in board project ${PROJECT}, without asking.`,
-    );
-    should(project.rows.find(row => row.label === 'Who')?.value).equal(`Ferrets in board project ${PROJECT}`);
+    should(project.does).equal('Ferretry signs in to github.com as GitHub for every ferret of Maple, without asking.');
+    should(project.rows.find(row => row.label === 'Who')?.value).equal('Every ferret of Maple');
     should(session.does).equal(
       "Ferretry types your sudo password for one session's ferrets on studio-box, without asking.",
     );
