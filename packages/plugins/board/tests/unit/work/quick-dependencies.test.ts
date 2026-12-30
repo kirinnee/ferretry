@@ -7,7 +7,16 @@ import { doneAwaiting, mayFreeRecordedDone } from '../../../daemon/lib/work/reco
 import { quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
 import { SLOT_WAIT_PREFIX } from '../../../daemon/lib/work/slot-wait.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import { AGENT_ASK, boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
+import {
+  AGENT_ASK,
+  boardTask,
+  DIRECTORY,
+  FakeFocus,
+  MemoryBoardStore,
+  NOW,
+  PROJECT,
+  world,
+} from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 
 /** What the untriaged tasks here are a part of: a triaged task at work. */
@@ -65,9 +74,9 @@ const merging = {
 };
 
 describe('a quick start keeps the dependency rule of an explicit stage move', () => {
-  it('should refuse a claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
+  it('should refuse a helper’s claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
     const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
-    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]) });
+    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]), helpers: DIRECTORY });
     const service = new BoardService(ports);
 
     const refused = await service.act('F2', CardActionRequestSchema.parse({ action: 'claim' }), helper).then(
@@ -79,6 +88,19 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
     const kept = await ports.store.get('F2');
     expect(kept?.work.stage).toBe('triage');
     expect(kept?.assignee).toBeNull();
+  });
+
+  it('should let a lead claim that card back from its helper: it has it, and the card stays in Triage while it waits', async () => {
+    const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', assignee: 'child', dependsOn: [dependency] });
+    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]), helpers: DIRECTORY });
+
+    await new BoardService(ports).act('F2', CardActionRequestSchema.parse({ action: 'claim' }), {
+      kind: 'ferret',
+      ferret: 'lead',
+    });
+
+    const kept = await ports.store.get('F2');
+    expect([kept?.assignee, kept?.work.stage]).toEqual(['lead', 'triage']);
   });
 
   it('should refuse a quick start of that card with the stage rules’ own reason, and write nothing', async () => {
