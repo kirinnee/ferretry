@@ -186,6 +186,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           : null}
         <div
           className={pinned ? FOOT : 'contents'}
+          data-press-calm={decides || match !== undefined ? undefined : ''}
           data-press-of={id}
           data-press-version={etag}
           data-question-foot={pinned ? '' : undefined}

@@ -1,7 +1,8 @@
 /** The row of answers over the message box: one row, every answer filled alike, a label up to two lines, else all under each other. */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { ensureDom, mount } from '@ferretry/app/testing';
+import { noteRequestPress } from '@ferretry/app';
+import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import { DockAnswers } from '../../../../app/features/agenda/dock-answers.tsx';
 
 ensureDom();
@@ -127,6 +128,33 @@ describe('the answers over the message box', () => {
 });
 
 describe('"My pick"', () => {
+  it('never hold back an answer that allows nothing: three of them within a second, and one right after a yes', async () => {
+    const sent: string[] = [];
+    const choice = (label: string, allows = false) => ({
+      key: label,
+      label,
+      detail: undefined,
+      recommended: false,
+      allows,
+      onPress: () => void sent.push(label),
+    });
+    const view = await mount(<DockAnswers choices={[choice('Got it')]} disabled={false} pressed={null} />);
+    const press = async (label: string) =>
+      await interact(() =>
+        [...view.container.querySelectorAll('button')].find(each => each.textContent?.includes(label))?.click(),
+      );
+    for (let item = 0; item < 3; item += 1) await press('Got it');
+    expect(sent).toEqual(['Got it', 'Got it', 'Got it']);
+    noteRequestPress();
+    await view.render(
+      <DockAnswers choices={[choice('Allow', true), choice('Blue')]} disabled={false} pressed={null} still="A1:1" />,
+    );
+    await press('Allow');
+    await press('Blue');
+    expect(sent.slice(3)).toEqual(['Blue']);
+    await view.unmount();
+  });
+
   it('is not drawn when the only answer is the recommended one', async () => {
     await withWidths(
       () => 200,
