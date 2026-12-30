@@ -110,7 +110,7 @@ describe('Codex runtime switch, over a ferret pane', () => {
         .catch((error: unknown) => {
           failure = error;
         });
-      should(String(failure)).match(/consumed the picker command as a model turn/u);
+      should(String(failure)).match(/took \/model for a message instead of opening its model list/u);
       should(pane.pressed).eql([]);
     });
 

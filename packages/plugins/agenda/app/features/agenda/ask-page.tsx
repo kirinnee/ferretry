@@ -35,6 +35,7 @@ import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreen
 import { useNow } from '@ferretry/app/ui';
 import {
   AGENDA_CONVERSATION_SLOT,
+  AGENDA_ITEM_NOTES_SLOT,
   AGENDA_ITEM_WORK_SLOT,
   type AgendaConversationSlotProps,
   type AskRow,
@@ -1600,7 +1601,7 @@ export function AskPage({
             ? {}
             : {
                 about: {
-                  item: itemOnScreen({ id: subject.id, title: plainTitle(subject.title), answers }, readyRound).item,
+                  item: itemOnScreen(shown, readyRound),
                   ...(open && !wordsAnswer && inWords === undefined ? { needsPress: true } : {}),
                 },
               }),
@@ -2056,6 +2057,16 @@ export function AskPage({
             </p>
           ) : null}
         </div>
+        {/* Short notes from any plugin, on a ferret's own item alone: a note may hold a ferret's words, and none stand above a yes Ferretry asks for. */}
+        {ferretsOwn ? (
+          <PanelSlot
+            daemon={daemon}
+            props={{ stamp: String(shown?.version ?? 0) }}
+            quietWhenOff
+            slot={AGENDA_ITEM_NOTES_SLOT}
+            subject={subject.id}
+          />
+        ) : null}
         <AskReferences ferret={subject.from} runtime={runtime} shown={shownText}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>

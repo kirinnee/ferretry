@@ -81,6 +81,12 @@ describe('what the person heard of the holes (the tally)', () => {
     expect(tally.counts().unseen).toBe(1);
   });
 
+  test('a piece that would not decode is told as unseen, never as nothing', () => {
+    const tally = new PlayTally(0.15);
+    tally.undecodable();
+    expect(tally.counts().unseen).toBe(1);
+  });
+
   test('a new stream starts over', () => {
     const tally = new PlayTally(0.15);
     tally.scheduled(0, 10, 0.2, false);
@@ -91,7 +97,7 @@ describe('what the person heard of the holes (the tally)', () => {
 });
 
 /** The real stream client and the real player, on a clock the row sets. */
-const rig = (state: { value: string } = { value: 'running' }) => {
+const rig = (state: { value: string } = { value: 'running' }, decoding: 'works' | 'fails' = 'works') => {
   const clock = { now: 10 };
   const context: PlayerContext = {
     get currentTime() {
@@ -117,7 +123,10 @@ const rig = (state: { value: string } = { value: 'running' }) => {
   };
   const decoder: PacketDecoder = {
     engine: 'wasm',
-    decode: async () => new Float32Array(UNIT_SAMPLES),
+    decode: async () => {
+      if (decoding === 'fails') throw new Error('this packet will not decode');
+      return new Float32Array(UNIT_SAMPLES);
+    },
     close: () => undefined,
   };
   const player = createReplyPlayer(context, async () => decoder);
@@ -233,6 +242,14 @@ describe('the page tells the machine what the person heard', () => {
     await r.arrive(0, 2, true);
     r.handle.stop();
     expect(r.played()).toMatchObject({ unseen: 2 });
+  });
+
+  test('a decoder that fails on every packet makes the count unseen (not known), never 0 holes', async () => {
+    const r = rig({ value: 'running' }, 'fails');
+    r.handle.speak('A line.');
+    await r.arrive(0, 2, true);
+    r.handle.stop();
+    expect(r.played()).toMatchObject({ gaps: 0, pauses: 0, unseen: 2 });
   });
 
   test('a stream that is cut by a stop of the person says what was heard before the stop', async () => {

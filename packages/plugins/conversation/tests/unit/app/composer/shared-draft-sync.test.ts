@@ -23,6 +23,7 @@ import {
   initialSharedDraftState,
   type SharedDraftSyncState,
   splitTextOp,
+  textsOnTheWay,
 } from '../../../../app/composer/shared-draft-sync.ts';
 
 const G = 'gen-1';
@@ -111,6 +112,7 @@ describe('applyServerFrame', () => {
 
     expect(empty.state).toEqual({
       text: 'from the phone',
+      serverText: 'from the phone',
       items: [],
       serverItems: [],
       position: { generation: G, epoch: 0, rev: 4 },
@@ -334,6 +336,7 @@ describe('applyServerFrame', () => {
     );
     expect(idle.state).toEqual({
       text: 'abc',
+      serverText: 'abc',
       items: [],
       serverItems: [],
       position: { generation: G, epoch: 0, rev: 3 },
@@ -753,5 +756,42 @@ describe('files and places with edits split for the wire', () => {
     expect(resync.lost).toEqual([photo('a')]);
     expect(applyServerFrame(resync, snapshot('', 0, 1), ids).send).toMatchObject([{ edit: { add: [photo('a')] } }]);
     expect(applyResync(synced('a')).lost).toBeUndefined();
+  });
+});
+
+describe('textsOnTheWay: where the machine may be left when this device stops now', () => {
+  test('names the confirmed words, those with the edit in flight, and all of them; nothing once all is answered', () => {
+    const ids = counter('e');
+    const one = applyLocalText(synced('a', 1), 'ab', ids).state;
+    const two = applyLocalText(one, 'abcd', ids).state;
+    const acked = applyServerFrame(
+      two,
+      { kind: 'ack', id: 'e1', applied: applied([1, 'b'], 2), epoch: 0, rev: 2 },
+      ids,
+    ).state;
+    const idle = applyServerFrame(
+      acked,
+      { kind: 'ack', id: 'e2', applied: applied([2, 'cd'], 3), epoch: 0, rev: 3 },
+      ids,
+    ).state;
+
+    expect(textsOnTheWay(two)).toEqual(['a', 'ab', 'abcd']);
+    expect(textsOnTheWay(acked)).toEqual(['ab', 'abcd']);
+    expect(textsOnTheWay(idle)).toBeUndefined();
+    expect(textsOnTheWay(initialSharedDraftState('typed before any answer'))).toBeUndefined();
+  });
+
+  test('follows an edit of another device, and forgets words it cannot follow', () => {
+    const ids = counter('e');
+    const mine = applyLocalText(synced('a', 1), 'ab', ids).state;
+    const both = applyServerFrame(mine, { kind: 'edit', applied: applied(['> ', 1], 2), epoch: 0, rev: 2 }, ids).state;
+    expect(both.text).toBe('> ab');
+    expect(textsOnTheWay(both)).toEqual(['> a', '> ab']);
+    const lost = applyServerFrame(
+      { ...mine, serverText: 'not what it was' },
+      { kind: 'edit', applied: applied(['> ', 1], 2), epoch: 0, rev: 2 },
+      ids,
+    ).state;
+    expect(textsOnTheWay(lost)).toBeUndefined();
   });
 });

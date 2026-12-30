@@ -32,7 +32,7 @@ function fakeApi(first: AntigravitySignIn) {
     submit: async code => {
       codes.push(code);
       calls.push('submit');
-      state = { state: 'starting', expiresAt: EXPIRES };
+      state = { state: 'confirming', expiresAt: EXPIRES };
       return state;
     },
     cancel: async () => {
@@ -81,6 +81,15 @@ describe('the Antigravity sign-in panel', () => {
     // The code is in no attribute and no text of the page, and the field is empty.
     expect(view.container.innerHTML).not.toContain('4/0AVeryPrivateCode');
     expect(input.value).toBe('');
+    // Never an empty box, nor the first line again: the code was taken, and Cancel is still there.
+    expect(text()).toContain('Got it. Asking Google, this usually takes a few seconds.');
+    expect(view.container.querySelector('[data-sent-value]')).not.toBeNull();
+    expect(view.container.querySelector('[data-sign-in-open]')).toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-antigravity-cancel]'), 'cancel').click(),
+    );
+    await settle();
+    expect(f.calls).toEqual(['submit', 'cancel']);
   });
   it('Cancel ends the sign-in', async () => {
     const f = fakeApi({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: URL_OUT });

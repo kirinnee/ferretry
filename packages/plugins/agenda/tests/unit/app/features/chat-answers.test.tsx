@@ -818,7 +818,7 @@ describe('the arrow of the chat’s box', () => {
   it('says before the press that more than an answer holds goes as a message, and gives the chat the item for it', async () => {
     const { root, told, type } = await over({ draft: '' }, 7);
     await type('x'.repeat(2_049));
-    expect(goes(root)?.textContent).toBe('Too long for an answer: the arrow sends it as a message about this.');
+    expect(goes(root)?.textContent).toBe('Too long: the arrow sends it as a message.');
     expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
     expect(told.at(-1)?.longer).toMatchObject({ than: 2_048, item: { id: 'A7', title: 'Tonight or Monday?' } });
   });

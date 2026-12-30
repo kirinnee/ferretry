@@ -328,6 +328,18 @@ describe('THE BUTTON RULE: the link is two real buttons in its line, never a sma
 });
 
 describe('C59 O5 item 5: Check at the field answers, and a refusal shakes', () => {
+  it('shows the code as taken while Claude is asked with it, and the field again when Claude refuses it', async () => {
+    const awaiting = claudeFlow('awaiting-code') as Extract<ClaudeLoginFlow, { state: 'awaiting-code' }>;
+    const view = await mount({ flow: { ...awaiting, checking: true } });
+    expect(view.container.querySelector('[data-sent-value]')?.textContent).toContain('Got it. Asking Claude');
+    expect(view.container.querySelector('input')).toBeNull();
+    await view.render(panelWith({ flow: { ...awaiting, lastCode: 'rejected' }, wording: WORDING }));
+    expect(view.container.querySelector('[data-sent-value]')).toBeNull();
+    expect(codeField(view.container).value).toBe('');
+    expect(view.container.querySelector('[data-sign-in-code-said]')?.textContent).toContain('didn’t accept that code');
+    await view.unmount();
+  });
+
   it('keeps Check and the field still while the code is on its way, and says Checking…', async () => {
     const submitted: string[] = [];
     const view = await mount({

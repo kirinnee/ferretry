@@ -224,6 +224,27 @@ export class TalkTranscript {
     return written;
   }
 
+  /** Appends `texts` as the OWNER's messages (one `user` record each), in the same chain as the replies. */
+  appendOwner(texts: readonly string[]): number {
+    let written = 0;
+    for (const text of texts) {
+      this.#serial += 1;
+      const uuid = `bn-${Date.now().toString(36)}-${this.#serial}`;
+      const line = `${JSON.stringify({
+        type: 'user',
+        sessionId: this.session(),
+        uuid,
+        parentUuid: this.#last,
+        timestamp: new Date().toISOString(),
+        message: { role: 'user', content: text },
+      })}\n`;
+      appendFileSync(this.file(), line);
+      this.#last = uuid;
+      written += Buffer.byteLength(line);
+    }
+    return written;
+  }
+
   /** The file's size now. */
   size(): number {
     return statSync(this.file()).size;

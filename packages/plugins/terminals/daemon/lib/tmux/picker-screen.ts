@@ -43,6 +43,14 @@ const PICKER_TITLES: readonly {
  *  item is a quoted list, not a prompt. */
 const COMPOSER_PROMPT = /^\s*[│|]?\s*[>›❯»](?!\s*\d+[.)])(?:[\s ].*)?$/u;
 
+/**
+ * Codex 0.180 draws no number past the ninth row, so its cursor there (`›     GPT-5.6 Luna`) is shaped like a composer holding
+ * a draft that starts with spaces. The line of keys that closes every list tells them apart: under a composer Codex draws its
+ * status, never those keys. Read as a composer, the list of a ferret running such a model never counted as open.
+ */
+const UNNUMBERED_MARKED_ROW = /^\s*›\s{3,}(?!\d+\.\s)\S/u;
+const LIST_KEYS = /^\s*(?:press\s+)?enter\b.*\besc\b/iu;
+
 /** `1. gpt-5-codex   fast and cheap` — the digit, then the row name. */
 const PICKER_ROW = /^\s*(?:[›>]\s*)?(\d+)\.\s+(.+?)\s*$/u;
 
@@ -90,7 +98,9 @@ function parseCodexPickerScreen(pane: string): CodexPickerScreen {
   if (titleIndex < 0) return NOTHING_OPEN;
 
   const below = lines.slice(titleIndex + 1);
-  if (below.some(line => COMPOSER_PROMPT.test(line))) return NOTHING_OPEN;
+  const listOpen = LIST_KEYS.test(below.findLast(line => line.trim() !== '') ?? '');
+  if (below.some(line => COMPOSER_PROMPT.test(line) && !(listOpen && UNNUMBERED_MARKED_ROW.test(line))))
+    return NOTHING_OPEN;
 
   const rows: CodexPickerRow[] = [];
   for (const line of below) {
