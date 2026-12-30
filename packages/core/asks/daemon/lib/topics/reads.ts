@@ -35,7 +35,7 @@ import {
   storedTopic,
   topicAndGoal,
 } from './existing.ts';
-import { endOf, joinLineOf } from './joining.ts';
+import { endOf, joinFactOf } from './joining.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -94,7 +94,7 @@ export async function readTopic(
     (object as ObjectDb).updated_at,
   );
   // A topic joined into another leads to the END of the chain; its own words stay as they were.
-  const end = (await joinLineOf(ctx, row)) === undefined ? undefined : await endOf(ctx, row.id);
+  const end = (await joinFactOf(ctx, row)) === undefined ? undefined : await endOf(ctx, row.id);
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),

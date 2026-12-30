@@ -74,13 +74,15 @@ const made = async (
 ) => {
   tick += 1;
   counter += 1;
-  return await topics.createTopic(
-    'asks',
-    { topic: { title: `Subject ${String(counter)} ${signs()}`, premise: `About ${signs()}`, tabs: [...tabs] } },
-    meta(by),
-    undefined,
-    { near: false },
-  );
+  return (
+    await topics.createTopic(
+      'asks',
+      { topic: { title: `Subject ${String(counter)} ${signs()}`, premise: `About ${signs()}`, tabs: [...tabs] } },
+      meta(by),
+      undefined,
+      { near: false },
+    )
+  ).id;
 };
 const agenda = (on: AskId, action: 'got-it' | 'choice' = 'got-it'): AgendaCreate => ({
   agenda: {
@@ -111,7 +113,7 @@ const agenda = (on: AskId, action: 'got-it' | 'choice' = 'got-it'): AgendaCreate
 });
 const itemOn = async (topic: AskId, action: 'got-it' | 'choice' = 'got-it', by = 'ferret-a') => {
   tick += 1;
-  return await topics.createAgenda('asks', agenda(topic, action), meta(by));
+  return (await topics.createAgenda('asks', agenda(topic, action), meta(by))).id;
 };
 const answered = async (id: AskId) => {
   const read = await topics.readAgenda(id, { existing: false });
