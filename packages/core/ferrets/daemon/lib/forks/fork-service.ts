@@ -160,6 +160,7 @@ export class ForkService {
         // The cut is already in the harness's history: there is nothing to stage from the owner's own computer.
         {
           conversationInPool: true,
+          stampFrom: from,
           ...(plan.spendFromOffset === undefined ? {} : { spendFromOffset: plan.spendFromOffset }),
         },
       )
