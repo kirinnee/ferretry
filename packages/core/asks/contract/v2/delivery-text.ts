@@ -53,12 +53,15 @@ export function deliveryText(
     choiceLabel === undefined ? undefined : lineOf(choiceLabel),
   );
   if (item === undefined) return text;
-  const values = Object.values(answer.values ?? {}).flatMap(value =>
-    typeof value === 'string' ? [value] : [...value],
+  const valueOf = (id: string): readonly string[] => {
+    const value = answer.values?.[id];
+    return value === undefined ? [] : typeof value === 'string' ? [value] : [...value];
+  };
+  // A permission is pressed as Approve or Reject (its effect), a choice by its id; a form's pick belongs to ITS field alone (two fields may share a label).
+  const pressed = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect];
+  const added = askedLines(item, question =>
+    question.id === undefined ? [...pressed, ...Object.values(answer.values ?? {}).flat()] : valueOf(question.id),
   );
-  // A permission is pressed as Approve or Reject (its effect), a choice by its id, a form's pick by its label.
-  const picked = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect, ...values];
-  const added = askedLines(item, picked);
   return added.length === 0 ? text : [text, '', ...added].join('\n');
 }
 
@@ -95,11 +98,16 @@ function told(
     ...(fields !== undefined && answer.values !== undefined && steps === undefined
       ? [
           formWords(
-            fields,
+            // A field's name and the label of an option are a ferret's: ONE line each (a name may hold U+2028 or U+2029), so none of them starts a line of its own.
+            fields.map(field => ({ ...field, name: lineOf(formFieldName(field)) })),
             // A blank single value is a field left empty (the daemon accepts it as that), so it is no answer here.
             Object.entries(answer.values)
               .filter(([, picked]) => typeof picked !== 'string' || picked.trim() !== '')
-              .map(([id, picked]) => ({ id, picked: typeof picked === 'string' ? picked : [...picked] })),
+              .map(([id, picked]) => {
+                const ferrets = fields.find(field => field.id === id)?.type !== 'text';
+                const one = (value: string): string => (ferrets ? lineOf(value) : value);
+                return { id, picked: typeof picked === 'string' ? one(picked) : picked.map(one) };
+              }),
           ),
         ]
       : Object.entries(answer.values ?? {})
@@ -117,7 +125,7 @@ function told(
       : answer.effect === 'done' && steps !== undefined && steps.open.length > 0
         ? 'sent, not everything is done'
         : answer.effect;
-  const words = (list: readonly string[]): string => list.map(each => `«${each}»`).join(', ');
+  const words = (list: readonly string[]): string => list.map(each => `«${lineOf(each)}»`).join(', ');
   const ticks =
     steps === undefined
       ? ''
