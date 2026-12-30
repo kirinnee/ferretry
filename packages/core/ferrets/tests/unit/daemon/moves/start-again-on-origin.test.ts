@@ -157,6 +157,20 @@ describe('the last look before the live pane is let go', () => {
   test('no sentence lets it go on as ever', async () => {
     expect((await asked(undefined)).calls).toBe(2);
   });
+
+  test('the look once the pane is gone goes with the relaunch, and a second start on the old login is told the same', async () => {
+    const w = world({ commits: true });
+    const afterPane = async () => 'one call may have been cut';
+    await relaunchInPlace(
+      w.ctx,
+      ID,
+      { ...(request as object), afterPane } as never,
+      config,
+      shapeOf({ runtime: 'two', model: 'model-two', conversation: 'conv-1' }),
+    ).catch(() => undefined);
+    expect((w.calls[0] as { afterPane?: unknown }).afterPane).toBe(afterPane);
+    expect(w.calls[1]?.message).toEndWith('one call may have been cut');
+  });
 });
 
 describe('a change of model on the runtime the ferret is already on', () => {

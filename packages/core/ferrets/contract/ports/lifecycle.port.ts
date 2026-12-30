@@ -285,6 +285,12 @@ export interface MoveOptions {
    * process only: no route sets it.
    */
   readonly lastLook?: () => Promise<string | undefined>;
+  /**
+   * Asked once the old pane is gone and before the ferret is told anything on its new login: words that join what it is told, for what
+   * only shows then (a step that began after `lastLook` and was cut). It cannot refuse any more; one that throws adds nothing. In this
+   * process only: no route sets it.
+   */
+  readonly afterPane?: () => Promise<string | undefined>;
   /** `warden` for the Warden's own moves, so the turn is drawn as theirs. */
   readonly actor?: 'warden';
   /** Who asked, as history records it: `owner`, `session:<id>`, or `warden`. */

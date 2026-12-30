@@ -58,7 +58,7 @@ describe('which working ferrets leave their login before the limit', () => {
       view('rests', 'your-turn'),
       view('asked', 'needs-input'),
       view('cut', 'working', 'rate_limited'),
-      view('ended', 'working', 'done'),
+      view('ended', 'working', 'stopped'),
       view('warden', 'working', 'running', { wardenLineage: true }),
     ];
     expect(workingNearSubjects(others, config(), at(99))).toEqual([]);

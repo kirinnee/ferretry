@@ -16,6 +16,8 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
     let world: TwoLoginsWorld;
     /** Rests on the second login, and is the lead of the ferret at work. */
     let lead = '';
+    /** Every ferret of an earlier row: a script plays only for the one its row is about, whatever the others are told meanwhile. */
+    const others = new Set<string>();
     const met = async (what: string, is: () => boolean | Promise<boolean>) => await world.met(what, is);
     const knows = async (login: 'first' | 'second', percent: number) =>
       await met(`${String(percent)} is known`, async () => (await world.known(login)) === percent);
@@ -24,23 +26,27 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
     beforeAll(async () => {
       world = await TwoLoginsWorld.start(tool);
       lead = await world.ferret('second', 'begin');
-      await knows('second', 10);
-      await world.state(lead, 'idle');
+      others.add(lead);
+      await world.settles(lead, 'second', 10);
     });
     afterAll(async () => {
       await world?.stop();
     });
 
     it('at rest: the number its own turn brought moves it to the login with room, and nobody asks the maker for that number', async () => {
+      // The maker is asked once when a login is added; what counts is what is asked from here on.
+      const asked = world.makerAsked.length;
       await world.uses('first', 96);
       const id = await world.ferret('first', 'begin');
-      await knows('first', 96);
-      await world.state(id, 'idle');
+      others.add(id);
+      await world.settles(id, 'first', 96);
+      await world.freshens(lead, 'second');
       await world.look();
       await met('it is on the other login', async () => (await world.loginOf(id)) === 'second');
       await world.send(id, 'Say hello again.');
       await met('it works there', () => heard(id).some(each => each.login === 'second'));
-      expect(world.makerAsked).not.toContain('first');
+      await world.state(id, 'idle');
+      expect(world.makerAsked.slice(asked)).not.toContain('first');
     });
 
     it('at work: it stays at 97, stays inside a step at 98, goes at the break, does no step twice, and its lead hears of no end before the end', async () => {
@@ -52,7 +58,7 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       let begun = 0;
       let heardAtTheEnd = -1;
       world.model.script = async ({ ferret, login }) => {
-        if (ferret === lead) return undefined;
+        if (others.has(ferret)) return undefined;
         const done = (await steps()).length;
         // It thinks after step 1 until the test lets it go on; its thought after step 2 has no end on the first login.
         if (done === 1) await think.promise;
@@ -66,7 +72,6 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
         return { run: `${wait}echo ${String(begun)} >> steps.txt` };
       };
       await world.uses('first', 97);
-      const before = heard(lead).length;
       const id = await world.ferret('first', 'begin', { parent: lead });
       await letGo(1);
       await met('step 1 is done', async () => (await steps()).length === 1);
@@ -83,23 +88,27 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       await Bun.sleep(ONE_ROUND_MS);
       expect(await world.loginOf(id)).toBe('first');
 
+      await world.freshens(lead, 'second');
+      const before = heard(lead).length;
       await letGo(2);
       await met('it is on the other login', async () => (await world.loginOf(id)) === 'second');
       await met('the work is done', async () => (await steps()).length === 3);
       await world.state(id, 'idle');
       never.resolve();
+      others.add(id);
       expect(await steps()).toEqual(['1', '2', '3']);
       expect(heardAtTheEnd).toBe(before);
-      expect(
-        heard(id).filter(each => each.login === 'second' && each.latest.includes('do none of them again')),
-      ).not.toEqual([]);
+      // What it was told on the other login: a long message goes by a file its pointer names.
+      const [first] = heard(id).filter(each => each.login === 'second');
+      const told = /(\/[^\s"\\]+\.md)/u.exec(first?.latest ?? '')?.[1] ?? '';
+      expect(await readFile(told, 'utf8')).toContain('do none of them again, and go on with your task where you were');
     });
 
     it('at work with every login full: it stays, works on, and that is said once', async () => {
       const go = Promise.withResolvers<void>();
       let thinks = '';
       world.model.script = async ({ ferret, called }) => {
-        if (ferret === lead) return undefined;
+        if (others.has(ferret)) return undefined;
         if (!called) return { run: 'true' };
         thinks = ferret;
         await go.promise;
@@ -114,7 +123,9 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
       await knows('first', 98);
       await met('it is said', async () => (await world.wardenSaid(id)).length > 0);
       await Bun.sleep(ONE_ROUND_MS);
-      expect(await world.wardenSaid(id)).toHaveLength(1);
+      expect((await world.wardenSaid(id)).map(each => each.detail)).toEqual([
+        expect.stringContaining('Nothing is cut yet; it carries on where it is'),
+      ]);
       go.resolve();
       await world.state(id, 'idle');
       expect(await world.loginOf(id)).toBe('first');

@@ -69,6 +69,8 @@ export interface RestartRelaunch {
    * is released: where the session document is restamped, so a refusal before it writes nothing at all.
    */
   readonly committed: () => Promise<void>;
+  /** Called once the live pane is gone: words that join `message`. */
+  readonly afterPane?: () => Promise<string | undefined>;
   /**
    * A MOVE: the runtime (and so the login) the relaunch is on, with the model and effort the move planned and the
    * conversation to resume (absent for a fresh one). Absent for a Restart, which stays on the record's own.
@@ -353,12 +355,14 @@ export async function relaunchInPlace(
     const earlier = shape.back?.conversation ?? shape.onto.conversation;
     if (earlier === undefined) return ' It was not started again: the conversation it was bound to is not known.';
     await rollBack();
+    // The pane is gone here too: what was cut with it is said on the login it goes back to.
+    const cut = await request.afterPane?.().catch(() => undefined);
     try {
       const again = await ctx.restart.relaunch({
         id,
         origin: request.origin,
         ...(request.actor === undefined ? {} : { actor: request.actor }),
-        message: handover,
+        message: cut === undefined ? handover : [handover, cut].filter(Boolean).join('\n\n'),
         expectHandle: undefined,
         conversation,
         committed: async () => {},
@@ -399,6 +403,7 @@ export async function relaunchInPlace(
         await restamp();
         await jobsHandOff.detach();
       },
+      ...(request.afterPane === undefined ? {} : { afterPane: request.afterPane }),
       ...(shape.onto === undefined ? {} : { onto: shape.onto }),
     })
     .catch(async (error: unknown) => {

@@ -1022,6 +1022,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.lastLook === undefined ? {} : { lastLook: options.lastLook }),
+        ...(options.afterPane === undefined ? {} : { afterPane: options.afterPane }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
         ...(options.movedBy === undefined ? {} : { movedBy: options.movedBy }),
         origin: options.origin,

@@ -13,7 +13,7 @@ import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { BreakPassedError } from '../lib/auto-move-working.ts';
 import { gated } from '../lib/offline-guard.ts';
-import { ferretAtBreak } from '../step-break.ts';
+import { cutByTheMove, ferretAtBreak } from '../step-break.ts';
 import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
@@ -195,6 +195,7 @@ function register({
     stopJobs: stopJobsNotBuilt,
     move: async (sessionId, request) => {
       let passed = false;
+      let lookedAt = 0;
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
         return await ferrets.move(sessionId as FerretId, request.agent, {
@@ -206,8 +207,16 @@ function register({
             ? {}
             : {
                 lastLook: async () => {
+                  lookedAt = kernel.clock.nowMs();
                   passed = !(await ferretAtBreak(conversation, sessionId));
                   return passed ? 'it had begun its next step' : undefined;
+                },
+                // The look and the end of the pane are two moments: a call that began between them is named to the ferret, never silent.
+                afterPane: async () => {
+                  const gapMs = kernel.clock.nowMs() - lookedAt;
+                  const cut = await cutByTheMove(conversation, sessionId);
+                  kernel.log.info('fleet.warden_working_move_gap', { sessionId, gapMs, cut: cut !== undefined });
+                  return cut;
                 },
               }),
           expectedAgent: request.from,

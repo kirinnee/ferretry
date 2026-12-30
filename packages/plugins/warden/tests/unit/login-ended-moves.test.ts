@@ -1278,7 +1278,9 @@ describe('a harness that EXITED on its dead login', () => {
 });
 
 describe('a login_ended ferret that is held is parked, never told, and resumed once its login is back', () => {
-  const recentlyMoved = (id: string): AutoMoveMemory => recordMove(EMPTY_AUTO_MOVE_MEMORY, id, NOW - 10 * 60_000);
+  /** Moved as often in the last hour as the settings allow by default. */
+  const recentlyMoved = (id: string): AutoMoveMemory =>
+    [30, 20, 10].reduce((memory, minutes) => recordMove(memory, id, NOW - minutes * 60_000), EMPTY_AUTO_MOVE_MEMORY);
   const parkedPhases = (r: Rig) => Object.values(ends(r)).map(end => `${end.ferret}:${end.phase}`);
 
   it('should park a ferret held by the hourly cap without a notice, keeping the first instant', async () => {

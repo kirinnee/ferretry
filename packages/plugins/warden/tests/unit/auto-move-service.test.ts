@@ -709,7 +709,7 @@ describe('WardenAutoMoveService.run', () => {
     const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 20 * MINUTE) });
 
     // Act
-    const result = await sweep();
+    const result = await sweep(NOW, config({ maxMovesPerHour: 1 }));
 
     // Assert
     should(recorded.moves).deepEqual([]);
@@ -979,7 +979,7 @@ describe('WardenAutoMoveService: one ledger for the sweep and the budget stop', 
     const now = { ...overBudget, agent: 'claude-b-wrapper' };
 
     // Act
-    const result = await service.relocate(now, config(), NOW + 10 * MINUTE);
+    const result = await service.relocate(now, config({ maxMovesPerHour: 1 }), NOW + 10 * MINUTE);
 
     // Assert
     should(recorded.moves).have.length(1);
@@ -1455,7 +1455,7 @@ describe('WardenAutoMoveService.failover', () => {
           source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
-        config(),
+        config({ maxMovesPerHour: 1 }),
         NOW + 10 * MINUTE,
       )
       .catch((error: Error) => error);

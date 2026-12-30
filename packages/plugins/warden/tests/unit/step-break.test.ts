@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { ferretAtBreak } from '../../daemon/step-break.ts';
-import { betweenSteps, type StepEvent } from '../../daemon/lib/step-break.ts';
+import { cutByTheMove, ferretAtBreak } from '../../daemon/step-break.ts';
+import { betweenSteps, cutCallWords, type StepEvent } from '../../daemon/lib/step-break.ts';
 
 const told: StepEvent = { kind: 'message', role: 'user' };
 const said: StepEvent = { kind: 'message', role: 'assistant' };
@@ -30,11 +30,40 @@ describe('the break between two steps', () => {
   });
 });
 
+describe('a call that began between the last look and the end of the pane', () => {
+  const named = (id: string, input: unknown): StepEvent => ({ ...call(id), call: { id, name: 'Bash', input } });
+
+  it('should be named to the ferret, with the advice to look before it is made again', () => {
+    const words = cutCallWords([call('1'), answer('1'), named('2', { command: 'make release' })]) ?? '';
+    expect(words).toContain('this call began just as you were moved');
+    expect(words).toContain('Bash {"command":"make release"}');
+    expect(words).toContain('Look whether it was done before you make it again.');
+  });
+
+  it('should name each of several, a nameless one too, and no more of one than tells which it was', () => {
+    const words = cutCallWords([named('1', { command: 'x'.repeat(5_000) }), call('2')]) ?? '';
+    expect(words).toContain('these calls began');
+    expect(words).toContain('a tool {}');
+    expect(words.length).toBeLessThan(600);
+  });
+
+  it('should be nothing when every call is answered', () => {
+    expect(cutCallWords([call('1'), answer('1')])).toBeUndefined();
+  });
+
+  it('should be said as not checked when the conversation cannot be read, never passed over', async () => {
+    const unread = { transcriptEvents: async () => ({ ok: false, error: {} }) } as never;
+    expect(await cutByTheMove(unread, 'f')).toContain('could not be checked');
+    const read = { transcriptEvents: async () => ({ ok: true, value: { events: [call('1')] } }) } as never;
+    expect(await cutByTheMove(read, 'f')).toContain('may have been cut');
+  });
+});
+
 describe('the break as it is read of a ferret', () => {
-  const conversation = (sends: readonly object[] | Error, events: readonly StepEvent[] | undefined = [answer('1')]) =>
+  const conversation = (sends: readonly object[] | Error, events: readonly StepEvent[] | 'unread' = [answer('1')]) =>
     ({
       transcriptEvents: async () =>
-        events === undefined ? { ok: false, error: {} } : { ok: true, value: { v: 1, ferret: 'f', events } },
+        events === 'unread' ? { ok: false, error: {} } : { ok: true, value: { v: 1, ferret: 'f', events } },
       sends: async () => {
         if (sends instanceof Error) throw sends;
         return { sends };
@@ -50,7 +79,7 @@ describe('the break as it is read of a ferret', () => {
 
   it('should be no break when the conversation or the messages cannot be read', async () => {
     expect(await ferretAtBreak(conversation(new Error('unread')), 'f')).toBe(false);
-    expect(await ferretAtBreak(conversation([], undefined), 'f')).toBe(false);
+    expect(await ferretAtBreak(conversation([], 'unread'), 'f')).toBe(false);
     expect(await ferretAtBreak(conversation([], [call('1')]), 'f')).toBe(false);
   });
 });

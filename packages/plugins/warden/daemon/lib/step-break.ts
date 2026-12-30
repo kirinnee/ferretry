@@ -11,7 +11,7 @@
 export interface StepEvent {
   readonly kind: 'message' | 'tool-call' | 'tool-result';
   readonly role?: string;
-  readonly call?: { readonly id: string };
+  readonly call?: { readonly id: string; readonly name?: string; readonly input?: unknown };
   readonly result?: { readonly callId: string };
   /** Codex: a later turn superseded this call, so nothing will ever answer it. */
   readonly turnEnded?: boolean;
@@ -21,6 +21,31 @@ export function betweenSteps(events: readonly StepEvent[]): boolean {
   const newest = events.at(-1);
   if (newest === undefined || newest.kind === 'tool-call') return false;
   if (newest.kind === 'message' && newest.role !== 'user') return false;
+  return openCalls(events).length === 0;
+}
+
+/** The calls nothing has answered, but for those whose turn is over. */
+function openCalls(events: readonly StepEvent[]): readonly NonNullable<StepEvent['call']>[] {
   const answered = new Set(events.flatMap(event => (event.result === undefined ? [] : [event.result.callId])));
-  return events.every(event => event.call === undefined || event.turnEnded === true || answered.has(event.call.id));
+  return events.flatMap(({ call, turnEnded }) =>
+    call === undefined || turnEnded === true || answered.has(call.id) ? [] : [call],
+  );
+}
+
+/** How much of a call is named: enough to know it again. */
+const CALL_WORDS = 160;
+
+/**
+ * What a moved ferret is told of a step that began after the last look and went with its pane: the break and the end of the pane are two
+ * moments, so a call can fall between them, done, half done or not at all. `undefined`: every call is answered. Unread (`events` absent):
+ * said too, never silent.
+ */
+export function cutCallWords(events: readonly StepEvent[] | undefined): string | undefined {
+  if (events === undefined)
+    return 'One thing could not be checked: whether a call you had just begun was cut by the move. If your conversation ends in a call without an answer, look whether it was done before you make it again.';
+  const open = openCalls(events).map(call =>
+    `${call.name ?? 'a tool'} ${JSON.stringify(call.input ?? {})}`.slice(0, CALL_WORDS),
+  );
+  if (open.length === 0) return undefined;
+  return `One thing may have been lost after all: ${open.length === 1 ? 'this call began' : 'these calls began'} just as you were moved and may have been cut, done or half done: ${open.join('; ')}. Look whether it was done before you make it again.`;
 }
