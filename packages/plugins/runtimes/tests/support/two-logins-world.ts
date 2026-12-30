@@ -20,6 +20,7 @@ const runtimeOf = (login: LoginName): string => `on-${login}`;
 
 /** One thing the model was asked: on which login, how many messages the tool held, and the newest one. */
 export interface Asked {
+  readonly ferret: string;
   readonly login: LoginName | undefined;
   readonly latest: string;
   readonly called: boolean;
@@ -37,9 +38,9 @@ class TwoLoginsModel extends ScriptedModel {
     super();
   }
 
-  override async answer(messages: readonly string[], called: boolean, store = ''): Promise<Reply> {
+  override async answer(messages: readonly string[], called: boolean, store = '', ferret = ''): Promise<Reply> {
     const login = LOGINS.find(each => store.split(path.sep).includes(each));
-    const asked: Asked = { login, latest: messages.at(-1) ?? '', called };
+    const asked: Asked = { ferret, login, latest: messages.at(-1) ?? '', called };
     this.asked.push(asked);
     // No model answers at once: the harness's report that a turn began is sent beside the turn.
     await Bun.sleep(300);
@@ -113,9 +114,14 @@ export class TwoLoginsWorld {
     for (const end of this.ends) await end();
   }
 
-  /** What is used of the 5-hour window of a login from now on, in percent: the tool says it after its next turn, the maker when asked. */
-  uses(login: LoginName, percent: number): void {
+  /**
+   * What is used of the 5-hour window of a login from now on, in percent: the tool says it after its next answer, the maker when asked.
+   * A ferret's status line starts `fy` once in 30 seconds; its stamp is made old here, so no test waits for that.
+   */
+  async uses(login: LoginName, percent: number): Promise<void> {
     this.used.set(login, percent);
+    for await (const stamp of new Bun.Glob('state/**/usage-stamp').scan({ cwd: this.daemon.home, absolute: true }))
+      await writeFile(stamp, '0');
   }
 
   async ok(method: string, route: string, body?: unknown, requestId?: string): Promise<any> {

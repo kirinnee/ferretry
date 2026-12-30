@@ -9,7 +9,7 @@
  *   - it shows a working line while a turn runs and a ready prompt (`> `) when it is over;
  *   - what is typed stands in its box until a key sends it, a pasted text of several lines as one message (`typed-box.ts`), and is drawn again
  *     with every new screen;
- *   - it writes both sides into the transcript at the path of this launch;
+ *   - it writes both sides into the transcript at the path of this launch, a command it runs as a tool call before and its result after;
  *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
  *     submitted anything (what the real one does there is not measured).
  *
@@ -57,10 +57,10 @@ const messages: string[] = [];
 const background = new Set<string>();
 let last: string | null = null;
 
-async function record(role: 'user' | 'assistant', content: readonly unknown[]): Promise<void> {
+async function record(role: 'user' | 'assistant', content: readonly unknown[], stop = 'end_turn'): Promise<void> {
   // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
   const uuid = crypto.randomUUID();
-  const message = { role, content, ...(role === 'assistant' ? { stop_reason: 'end_turn' } : {}) };
+  const message = { role, content, ...(role === 'assistant' ? { stop_reason: stop } : {}) };
   const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), message };
   last = uuid;
   await appendFile(transcript, `${JSON.stringify(row)}\n`);
@@ -114,14 +114,26 @@ async function turn(message: string, submitted: boolean): Promise<void> {
   for (let called = false; said === ''; called = true) {
     const answer = await fetch(`http://127.0.0.1:${port}/`, {
       method: 'POST',
-      body: JSON.stringify({ messages, called, store: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? '' }),
+      body: JSON.stringify({
+        messages,
+        called,
+        store: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? '',
+        ferret: process.env.FY_SESSION_ID ?? '',
+      }),
       timeout: false,
     } as RequestInit);
     const reply = (await answer.json()) as Reply;
     await tellLimits(reply.limits);
     if ('say' in reply) said = reply.say;
     else if (reply.background === true) leave(reply.run);
-    else await Bun.spawn(['/bin/sh', '-c', reply.run], { stdout: 'ignore', stderr: 'ignore' }).exited;
+    else {
+      const id = `toolu_${crypto.randomUUID().replaceAll('-', '')}`;
+      await record('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command: reply.run } }], 'tool_use');
+      const code = await Bun.spawn(['/bin/sh', '-c', reply.run], { stdout: 'ignore', stderr: 'ignore' }).exited;
+      await record('user', [
+        { type: 'tool_result', tool_use_id: id, content: `exit ${String(code)}`, is_error: code !== 0 },
+      ]);
+    }
   }
   await record('assistant', [{ type: 'text', text: said }]);
   await runHooks('Stop', {

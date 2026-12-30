@@ -130,12 +130,13 @@ export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
     idleTimeout: 120,
     async fetch(request) {
       if (request.method === 'GET') return new Response(restless ? 'yes' : 'no');
-      const { messages, called, store } = (await request.json()) as {
+      const { messages, called, store, ferret } = (await request.json()) as {
         messages: string[];
         called: boolean;
         store: string;
+        ferret: string;
       };
-      return Response.json(await model.answer(messages, called, store));
+      return Response.json(await model.answer(messages, called, store, ferret));
     },
   });
   const port = String(server.port);
