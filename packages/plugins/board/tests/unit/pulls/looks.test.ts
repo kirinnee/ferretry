@@ -572,21 +572,22 @@ describe('the first look', () => {
   });
 
   it('should wake nobody for a merge or a close the story speaks of from before', async () => {
-    const told = (id: string, pr: Parameters<typeof linkTo>[1], text: string): Task => {
+    const told = (id: string, number: number, pr: Parameters<typeof linkTo>[1], text: string): Task => {
       const task = withPulls([], { id: id as never });
       const at = '2026-01-02T00:00:00.000Z';
       const event = { seq: 1, at, actor: { kind: 'daemon' }, type: 'note', text } as const;
-      return { ...task, links: { ...task.links, prs: [linkTo(9, pr)] }, facts: applyEvent(NO_FACTS, event) };
+      return { ...task, links: { ...task.links, prs: [linkTo(number, pr)] }, facts: applyEvent(NO_FACTS, event) };
     };
     const merge = { state: 'merged', mergedAt: '2026-01-02T00:00:00.000Z', mergeSha: sha('e') } as const;
     const flow = pullFlow(
       [
-        told('F1', { state: 'closed' }, 'PR #9 was closed without merging'),
-        told('F2', merge, 'PR #9 merged: its lead says where the task stands now'),
+        told('F1', 9, { state: 'closed' }, 'PR #9 was closed without merging'),
+        told('F2', 10, merge, 'PR #10 merged: its lead says where the task stands now'),
       ],
       { first: true },
     );
     flow.pull(9).state = 'CLOSED';
+    Object.assign(flow.pull(10), { ...merge, state: 'MERGED' });
     await flow.look();
     await flow.look(11);
     expect(flow.notices.told).toEqual([]);
