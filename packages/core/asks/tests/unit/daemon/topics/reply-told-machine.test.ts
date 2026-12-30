@@ -102,7 +102,7 @@ const toldBy = ({ read, row }: { readonly read: AgendaRead; readonly row: AskRow
 
 const OPTIONS = {
   type: 'choice',
-  options: [{ label: 'Roses' }, { label: 'Ferns' }, { label: 'Both, half a can each' }],
+  options: [{ label: 'Roses' }, { label: 'Ferns' }, { label: 'Both of them' }],
   recommended: 'Ferns',
   why: 'They are the driest.',
 };
@@ -196,10 +196,12 @@ for (const [name, item, act] of ACTS)
     const id = await rig
       .service()
       .view(WREN)
-      .raise({ title, why: 'why', raisedBy: 'agent', from: WREN, ...item } as never, { requestId: `raise ${name}` });
+      .raise({ title, why: 'why', raisedBy: 'agent', from: WREN, ...item } as never, {
+        requestId: `raise-${name.replaceAll(' ', '-')}`,
+      });
     const row = (await rig.service().show(id as never)) as AskRow;
     const by = deviceGiver('fy_dev_made_up');
-    const requestId = `req ${name}`;
+    const requestId = `req-${name.replaceAll(' ', '-')}`;
     const ours = toldOfAct(
       { id: row.id, title: row.title, kind: row.type, raisedBy: row.raisedBy, from: row.from },
       act,

@@ -1278,7 +1278,8 @@ describe('the live event stream, as the screen wires it', () => {
   test('an answer on an agenda item, by the REAL Agenda outbox: one row under one id in every draw, from the press to the transcript', async () => {
     const SAID = 'The owner answered ^A5 (Which bed first): done';
     const id = answerSendId(agendaAnswerId('A5', 0));
-    const at = new Date().toISOString();
+    // The clock of this suite's transcript.
+    const at = '2026-12-20T10:11:50.000Z';
     let log = '[10:11:12] assistant/message: Which bed first?';
     let sends: readonly object[] = [];
     let messages: readonly object[] = [];
@@ -1378,7 +1379,7 @@ describe('the live event stream, as the screen wires it', () => {
       expect(rows()).toHaveLength(1);
 
       // It is typed: the transcript has it, and this device lets go.
-      const typedAt = new Date().toISOString();
+      const typedAt = '2026-12-20T10:12:01.000Z';
       sends = [{ ...record, fate: 'delivered', fateAt: typedAt }];
       messages = [{ ...queued, state: 'delivered', stateAt: typedAt, revision: 2 }];
       log = `${log}\n[10:12:00] user/message: ${SAID}`;
