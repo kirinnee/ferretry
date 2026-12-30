@@ -55,12 +55,12 @@ describe('the lines that wait', () => {
   it('should go to the lead of their tasks in one, once', async () => {
     const [one, two] = [task('F1'), task('F2')];
     const { world, news } = rig([one, two]);
-    await news.add(one, 'merged', mergedLine(one));
-    await news.add(two, 'merged', mergedLine(two));
+    await news.add(one, 'merged', mergedLine(one, [1]));
+    await news.add(two, 'merged', mergedLine(two, [2]));
     expect(await news.take('stranger')).toBeUndefined();
     expect(world.lines).toHaveLength(2);
     expect(await news.take('lead')).toBe(
-      'Since your last turn: &F1 merged (next: fy task stage F1 built). &F2 merged (next: fy task stage F2 built).',
+      'Since your last turn: PR #1 of &F1 merged; it stands at work (next: fy task stage F1 built). PR #2 of &F2 merged; it stands at work (next: fy task stage F2 built).',
     );
     expect(await news.take('lead')).toBeUndefined();
   });
@@ -153,11 +153,11 @@ describe('the lines that wait', () => {
 describe('what a line says', () => {
   it('should be what happened and the one command that is the lead’s own', () => {
     const f12 = task('F12');
-    expect(mergedLine(f12, ' with red checks', 'run the check its plan names')).toBe(
-      '&F12 merged with red checks (next: run the check its plan names, then fy task stage F12 built).',
+    expect(mergedLine(f12, [7], ' with red checks', 'run the check its plan names')).toBe(
+      'PR #7 of &F12 merged with red checks; it stands at work (next: run the check its plan names, then fy task stage F12 built).',
     );
-    expect(mergedLine(task('F12', { work: { kind: 'act', stage: 'work' } }))).toBe(
-      '&F12 merged (next: fy task stage F12 done).',
+    expect(mergedLine(task('F12', { work: { kind: 'act', stage: 'work' } }), [7, 8])).toBe(
+      'PR #7, #8 of &F12 merged; it stands at work (next: fy task stage F12 done).',
     );
     expect(endedLine(f12)).toBe(
       '&F12 is built and merged, and its plan asks for no proof (next: fy task stage F12 done).',

@@ -15,6 +15,7 @@ import { correctedWork, roadTo } from '../../../daemon/lib/work/stage-correction
 import { isDeed, yesThatCounts } from '../../../daemon/lib/work/his-yes.ts';
 import { lastStepBack, standsAt, wentBackOf } from '../../../daemon/lib/work/step-back.ts';
 import { AGENT_ASK, DIRECTORY, NOW } from '../../support/board.ts';
+import { linkTo, pullUrl } from '../../support/pull-flow.ts';
 import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -293,6 +294,21 @@ describe('a lead is refused nothing', () => {
     expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
     expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'work' } });
     expect(w.task().work.spec?.approved).toBeUndefined();
+  });
+
+  test('done by hand with an open pull request: it goes, and says that the task tells nothing of that one any more', async () => {
+    const links = (over: Partial<PrLink> = {}) => ({ prs: [linkTo(7, over)], branch: null, commits: [], docs: [] });
+    const w = world({ stage: 'work' }, { links: links() });
+    const { next } = await w.say('done');
+    expect(w.stage()).toBe('done');
+    expect(next).toContain(`PR #7, and this task tells you nothing of it any more (fy notice follow ${pullUrl(7)})`);
+    const fresh = world({ stage: 'work' }, { links: links({ state: 'unknown' }) });
+    expect((await fresh.say('done')).next).toContain('PR #7 (GitHub was not asked about it yet), and this task');
+    const merged = { state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) } as const;
+    for (const over of [merged, { state: 'closed' } as const]) {
+      const shut = world({ stage: 'work' }, { links: links(over) });
+      expect((await shut.say('done')).next).not.toContain('PR #7');
+    }
   });
 
   test('nobody triaged it: it goes and says so', async () => {

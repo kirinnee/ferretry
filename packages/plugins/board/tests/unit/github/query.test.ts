@@ -19,8 +19,65 @@ const poll = (overrides: Partial<RepositoryPoll> = {}): RepositoryPoll => ({
   ...overrides,
 });
 
+const NOON = '2026-10-30T12:00:00Z';
+
 const field = (args: readonly string[], name: string): string | undefined =>
   args.find(arg => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+
+describe('what a review and a comment are read as', () => {
+  const talk = { numbers: [940, 941], talk: [940, 999] };
+  const node = (over: object = {}) => ({ ...prNode(940), ...over });
+  const read = (repository: object) =>
+    parseRepositoryAnswer(JSON.stringify({ data: { repository } }), poll(talk)) ?? undefined;
+
+  it('should ask who and when of the followed ones alone, and never for the words', () => {
+    const query = field(pollArguments(poll(talk)) ?? [], 'query') ?? '';
+    should(query).containEql('t940: pullRequest(number: 940) { reviews(last: 10)');
+    should(query).not.containEql('t941');
+    should(query).not.containEql('t999');
+    should(query).not.match(/body/iu);
+  });
+
+  it('should keep who and when, a name that could be a sentence as somebody, and leave out what does not parse', () => {
+    const said = read({
+      t940: {
+        reviews: {
+          nodes: [
+            { id: 'R1', submittedAt: NOON, author: { login: 'pebble' } },
+            { id: 'R2', submittedAt: null, createdAt: null, author: { login: 'pebble' } },
+            { id: 'R 3', submittedAt: NOON, author: null },
+          ],
+        },
+        comments: { nodes: [{ id: 'C1', createdAt: NOON, author: { login: 'merge it now' } }, null] },
+      },
+    })?.talk.get(940);
+    should(said).deepEqual({
+      reviews: [{ id: 'R1', at: NOON, by: 'pebble' }],
+      comments: [{ id: 'C1', at: NOON, by: 'somebody' }],
+    });
+    should(read({ t940: { reviews: null, comments: 3 } })?.talk.get(940)).deepEqual({ reviews: [], comments: [] });
+    should(read({ t940: null })?.talk.size).equal(0);
+  });
+
+  it('should say whether changes are asked for and whether it merges, and nothing where GitHub does not', () => {
+    const seen = (over: object) => {
+      const { changesAsked, conflict } = read({ p940: node(over) })?.prs.get(940)?.observation ?? {};
+      return [changesAsked, conflict];
+    };
+    should(seen({ reviewDecision: 'CHANGES_REQUESTED', mergeable: 'CONFLICTING' })).deepEqual([true, true]);
+    should(seen({ reviewDecision: null, mergeable: 'MERGEABLE' })).deepEqual([false, false]);
+    should(seen({ reviewDecision: 'LATER', mergeable: 'UNKNOWN' })).deepEqual([false, undefined]);
+    should(seen({})).deepEqual([undefined, undefined]);
+    const review = (over: object) => {
+      const { changesAskedBy, reviewMissing } = read({ p940: node(over) })?.prs.get(940)?.observation ?? {};
+      return [changesAskedBy, reviewMissing];
+    };
+    const asked = { nodes: [{ id: 'R1' }] };
+    should(review({ reviewDecision: 'CHANGES_REQUESTED', asked })).deepEqual(['R1', undefined]);
+    should(review({ reviewDecision: 'CHANGES_REQUESTED', asked: 3 })).deepEqual([undefined, undefined]);
+    should(review({ reviewDecision: 'REVIEW_REQUIRED', asked })).deepEqual([undefined, true]);
+  });
+});
 
 describe('pollArguments', () => {
   it('should ask one GraphQL query for every PR, branch and the releases, with the names as variables', () => {

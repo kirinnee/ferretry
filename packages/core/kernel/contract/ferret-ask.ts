@@ -285,6 +285,10 @@ export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string
   'loops.yaml': [['usdPerDay'], ['runsPerDay'], ['concurrentRuns'], ['startsPerMinute'], ['queueMax']],
   'board.yaml': [
     ['github', 'watch'],
+    ['notices', 'takeWithin'],
+    ['notices', 'hangsAfter'],
+    ['notices', 'noChecksAfter'],
+    ['notices', 'greenAfter'],
     ['work', 'capacity', 'machine', 'maxRunning'],
     ['work', 'capacity', 'machine', 'usdPerDay'],
     ['work', 'capacity', 'defaultProject', 'maxRunning'],

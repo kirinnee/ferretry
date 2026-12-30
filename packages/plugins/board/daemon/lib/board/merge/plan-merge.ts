@@ -285,6 +285,10 @@ const tellWhatStays = ({ work, into, left }: Step, old: Task): void => {
     );
   if (old.work.spec?.approved !== undefined)
     left.push(`The yes to the plan of ${ref(old.id)} stays there: ${ref(into)} goes by its own plan.`);
+  if (old.dropped === null && old.links.onMerge !== undefined)
+    left.push(
+      `What its lead said for the merge of ${ref(old.id)} stays there: say it for ${ref(into)} (fy task on-merge ${into} ${old.links.onMerge.to}).`,
+    );
   if (taskCategory(target) === 'closed')
     left.push(
       `${ref(into)} is ${target.work.stage}, so nobody works on what came with ${ref(old.id)} until it goes on.`,
