@@ -13,8 +13,10 @@ import {
   WithViewPlace,
 } from '@ferretry/app/testing';
 import {
+  type ComposerExtras,
   forgetStoodPress,
   publishRequestFeed,
+  registerComposerQuoteTarget,
   RequestButtons,
   type RequestCard,
   STOOD_STILL,
@@ -128,6 +130,8 @@ const open = async (
     /** Conversation's view draws the words. */
     readonly boxes?: boolean;
     readonly talk?: object;
+    /** The answers of an act's question that take words, as the machine says it. */
+    readonly wordsWith?: readonly string[];
     readonly onItem?: (row: { readonly id: string }) => void;
     /** The machine refuses this device every answer. */
     readonly mayNot?: boolean;
@@ -175,6 +179,7 @@ const open = async (
       rounds: [{ action: CHOICE, after: 'Work starts.' }],
     },
     action: CHOICE,
+    ...(options.wordsWith === undefined ? {} : { wordsWith: options.wordsWith }),
   });
   if (options.note !== 'fails')
     for (const each of hung as readonly { id: string }[]) world.daemon.agendas[each.id] = question(each.id);
@@ -426,6 +431,147 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(true);
     expect(page.find('[data-act-line="F1"]')?.textContent).toContain('takes no yes');
+  });
+});
+
+describe('what stands in the message box goes with the press of an act', () => {
+  const WORDS = 'but keep the "grey" footer\n> it\'s the one on the shop page';
+  const SPEC = ['approve', 'change', 'not-now'];
+  let release = (): void => undefined;
+  afterEach(() => release());
+  /** The item's message box, as Conversation's registers itself: what it holds, and what it sent as a message. */
+  const boxOf = (page: Awaited<ReturnType<typeof open>>, draft: string, more?: ComposerExtras) => {
+    const box = { draft, more, sent: [] as { readonly words: string; readonly after: number }[] };
+    release = registerComposerQuoteTarget({
+      daemonId: page.daemon,
+      ferretId: 'ferret-1',
+      item: 'A9',
+      draft: () => box.draft,
+      holdsMore: () => box.more !== undefined,
+      extras: () => box.more ?? { words: '' },
+      clearExtras: () => {
+        box.more = undefined;
+      },
+      messageWith: () => {
+        const words = box.draft;
+        return () => {
+          box.sent.push({ words, after: page.pressed.length });
+          box.draft = '';
+          box.more = undefined;
+        };
+      },
+      replaceDraft: next => {
+        box.draft = next;
+      },
+    });
+    return box;
+  };
+  const replies = (page: Awaited<ReturnType<typeof open>>) =>
+    page.pressed.map(each => (each.body as { readonly reply: object }).reply);
+  const yes = async (page: Awaited<ReturnType<typeof open>>) => {
+    await page.ripen();
+    await click(page.root, '[data-answer="act:yes"]');
+    await settle();
+  };
+
+  it('in the answer itself where its question takes words: one press, one answer with both, and the box is empty', async () => {
+    for (const [button, choice] of [
+      ['act:yes', 'approve'],
+      ['act:no', 'not-now'],
+    ] as const) {
+      const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+      const box = boxOf(page, WORDS);
+      await page.ripen();
+      await click(page.root, `[data-answer="${button}"]`);
+      await settle();
+      expect(replies(page)).toEqual([{ type: 'choice', choice, text: WORDS }]);
+      expect([box.draft, box.sent]).toEqual(['', []]);
+      release();
+      await leave();
+    }
+  });
+  it('a design takes them with its yes; its "Not now" has no place for them, so they follow as a message, once', async () => {
+    const design = { kind: 'design', title: 'Approve the design: The work of F1' };
+    const page = await open([], [act('F1', design)], { wordsWith: ['approve', 'change'] });
+    const box = boxOf(page, WORDS);
+    await click(page.root, '[data-answer="act:no"]');
+    await settle();
+    expect(replies(page)).toEqual([{ type: 'choice', choice: 'not-now' }]);
+    expect([box.draft, box.sent]).toEqual(['', [{ words: WORDS, after: 1 }]]);
+    box.draft = WORDS;
+    await yes(page);
+    expect(replies(page)[1]).toEqual({ type: 'choice', choice: 'approve', text: WORDS });
+    expect([box.draft, box.sent.length]).toEqual(['', 1]);
+  });
+  it('refused, or nobody knows whether it arrived: the words stand in the box, nothing follows, and the next press takes them', async () => {
+    for (const wordsWith of [SPEC, undefined]) {
+      const page = await open(['F1'], [act('F1')], wordsWith === undefined ? {} : { wordsWith });
+      const box = boxOf(page, WORDS);
+      for (const error of [Object.assign(new Error('x'), { status: 409, code: 'ask_changed' }), new Error('no line')]) {
+        page.refuseWith(error);
+        await yes(page);
+        expect([box.draft, box.sent]).toEqual([WORDS, []]);
+      }
+      page.refuseWith(undefined);
+      await yes(page);
+      expect(page.pressed).toHaveLength(3);
+      expect([box.draft, box.sent.length]).toEqual(['', wordsWith === undefined ? 1 : 0]);
+      release();
+      await leave();
+    }
+  });
+  it('a file, words too long for an answer, or a question that cannot be read: the yes goes, and all of it follows as a message', async () => {
+    const long = 'a'.repeat(2_049);
+    for (const [draft, more, note] of [
+      [WORDS, { words: '%attachment:a1' }, undefined],
+      ['', { words: '%attachment:a1' }, undefined],
+      [long, undefined, undefined],
+      [WORDS, undefined, 'fails'],
+    ] as const) {
+      const page = await open(['F1'], [act('F1')], { wordsWith: SPEC, ...(note === undefined ? {} : { note }) });
+      const box = boxOf(page, draft, more);
+      await yes(page);
+      expect(replies(page)).toEqual([{ type: 'choice', choice: 'approve' }]);
+      expect([box.draft, box.more, box.sent]).toEqual(['', undefined, [{ words: draft, after: 1 }]]);
+      release();
+      await leave();
+    }
+  });
+  it('the page is left right after the press: the answer holds the words all the same', async () => {
+    const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+    boxOf(page, WORDS);
+    await page.ripen();
+    await interact(async () => {
+      page.find('[data-answer="act:yes"]')?.click();
+      release();
+      await mounted?.unmount();
+      mounted = null;
+    });
+    await settle();
+    expect(replies(page)).toEqual([{ type: 'choice', choice: 'approve', text: WORDS }]);
+  });
+  it('a file that is still on its way holds the press and says so', async () => {
+    const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+    const box = boxOf(page, WORDS, { wait: 'The file is still on its way.' });
+    await yes(page);
+    expect(page.pressed).toEqual([]);
+    expect(page.find('[data-act-line="F1"]')?.textContent).toBe('The file is still on its way.');
+    expect(box.draft).toBe(WORDS);
+  });
+  it('with several, they go once, with the one that is pressed first', async () => {
+    const page = await open(['F1', 'F2'], [act('F1'), act('F2')], { wordsWith: SPEC });
+    const box = boxOf(page, WORDS);
+    for (const thing of ['F1', 'F2']) {
+      await page.tab(`The work of ${thing}`);
+      await page.ripen();
+      await click(page.root, `[data-act="${thing}"] [data-act-yes]`);
+      await settle();
+    }
+    expect(replies(page)).toEqual([
+      { type: 'choice', choice: 'approve', text: WORDS },
+      { type: 'choice', choice: 'approve' },
+    ]);
+    expect([box.draft, box.sent]).toEqual(['', []]);
   });
 });
 
