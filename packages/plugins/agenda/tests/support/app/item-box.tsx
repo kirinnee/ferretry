@@ -17,6 +17,8 @@ interface ItemBox {
   extras: ComposerExtras;
   /** What the last words that were put into it came with. */
   options: ReplaceDraftOptions | undefined;
+  /** What it sent as his message about the item, beside an answer. */
+  readonly messages: string[];
   props: Record<string, unknown>;
 }
 
@@ -26,7 +28,7 @@ export const openWithBox = async (
   /** What is drawn in place of the item's plain page: the page with a way on, or the deck. */
   view: ReactNode = <AskPage ask="A1" onBack={() => undefined} runtime={table.runtime} />,
 ) => {
-  const box: ItemBox = { draft: '', more: false, extras: { words: '' }, options: undefined, props: {} };
+  const box: ItemBox = { draft: '', more: false, extras: { words: '' }, options: undefined, messages: [], props: {} };
   const say = (words: string): void => (box.props.onDraft as ((said: string) => void) | undefined)?.(words);
   const release = registerComposerQuoteTarget({
     daemonId: table.runtime.connection.daemonId,
@@ -36,6 +38,11 @@ export const openWithBox = async (
     holdsMore: () => box.more,
     extras: () => box.extras,
     clearExtras: () => {
+      box.more = false;
+    },
+    sendMessage: () => {
+      box.messages.push(box.draft);
+      box.draft = '';
       box.more = false;
     },
     replaceDraft: (next, options) => {

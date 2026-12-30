@@ -639,7 +639,8 @@ export function Composer({
   const setDraft = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
-  const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean } | null>(null);
+  const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean; readonly asWords: boolean } | null>(null);
+  const submitNow = useRef(async (_interrupt?: boolean, _byKey?: boolean, _asWords?: boolean): Promise<void> => {});
   const [error, setError] = useState<SendFailure | null>(null);
   /** The person's own unsent text the agent's box held when this send was refused, and the last tap's fate. */
   const [occupied, setOccupied] = useState<{
@@ -880,6 +881,7 @@ export function Composer({
             draft: () => draftRef.current,
             begunAt: () => (begun.current?.key === scopeKeyNow.current ? begun.current.at : undefined),
             ...extras.target,
+            sendMessage: () => void submitNow.current(false, false, true),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
@@ -1046,19 +1048,20 @@ export function Composer({
     if (left === '') draftStore.clear(sentScope);
   };
 
-  const submit = async (interrupt = false, byKey = false) => {
+  /** `asWords`: as the person's message, whatever Send would answer (a press on the item takes the words along). */
+  const submit = async (interrupt = false, byKey = false, asWords = false) => {
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
     const leaves = formLeaves?.(draft, interrupt);
     const asMessage = interrupt ? (worded || extras.holds ? (leaves ?? api) : undefined) : leaves;
-    const formSend = asMessage === undefined ? onFormSend : undefined;
+    const formSend = asMessage === undefined && !asWords ? onFormSend : undefined;
     const via = asMessage ?? api;
     if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;
     if (byKey && formSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
-      setResubmit({ interrupt });
+      setResubmit({ interrupt, asWords });
       return;
     }
     // A form card's Send is the form's answer: it runs now, bound to this press's item, outside the chat's send path.
@@ -1164,12 +1167,14 @@ export function Composer({
     }
   };
 
+  submitNow.current = submit;
+
   // The press again, now that the draft (and the shared draft's copy of it) holds the composed word.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `submit` is this render's, which is the point
   useEffect(() => {
     if (resubmit === null) return;
     setResubmit(null);
-    void submit(resubmit.interrupt);
+    void submit(resubmit.interrupt, false, resubmit.asWords);
   }, [resubmit]);
 
   // The host's own Start was pressed: the same send as this box's button.

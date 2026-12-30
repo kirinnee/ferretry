@@ -197,9 +197,10 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   page kept in the box under Change stand in the message box, once.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
   field is filled, with an empty box too, and asleep with nothing at all; the grey line says "or just send" only while it is awake. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
-  while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
-- What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
-  An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its plan and design questions. There the line over the buttons says before the press that the words go along, with "Leave them here"; an older computer names none and the page does as before.
+  while there is nothing to send with it. A form of the program is sent by the arrow too: its fields are the answer, and the words go beside it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
+- **Every press takes what stands in the box along**, whoever asks, and no line asks about it. An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its
+  plan and design questions. Where the asker takes none (another part of the program, a Request), or cannot open a file that is attached, the answer is the press alone and the words and files go to the ferret at the same press as his message about
+  the item (`sendMessage` of the box). A press that does not count sends no words either, and a Later leaves them where they are.
 - **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
   same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
   and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out; the line stands there again after a reload, until he changes them. Never beside a choice: its yes
@@ -1446,7 +1447,7 @@ rules for what a ferret wrote, the marker that keeps the owner's words whole and
 
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
 so the item sleeps and the ferret gets them once, by the item's own delivery. Words that no answer can take stay a chat message about the item and leave it open: a quoted part of what a part of the program asks in words,
-and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+and words on what only a press answers (a part of the machine, a Request): the page then says that it stays open. An answer holds at most 2,048 characters and no file.
 Longer words sent alone go as a message about the item, which stays open. A command (`/compact`, `!ls`) typed in the chat's own box goes to the agent as it is. Interrupt & send
 is a message everywhere, with the items that wait: neither ever answers.
 

@@ -11,20 +11,15 @@ import { FORM_ANSWER_LIMIT } from './ask-answer.ts';
 
 type Box = ReturnType<typeof composerQuoteTarget>;
 
-/** What a part of the program asks takes no file and no place (only a ferret can open one), so they are never left behind unsaid. */
-const HOLDS_MORE =
-  'This question takes no file and no place. Take it out of the message box, or send it as a message first.';
-
 const extrasOf = (box: Box, files: boolean) => (box?.holdsMore?.() === true && files ? box.extras?.() : undefined);
 
-/** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. `files`: the asker can open what is attached. */
-export const boxHolds = (box: Box, files: boolean): string | undefined => {
-  if (box?.holdsMore?.() !== true) return undefined;
-  const more = extrasOf(box, files);
-  return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;
+/** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. */
+export const boxHolds = (box: Box): string | undefined => {
+  const more = extrasOf(box, true);
+  return more !== undefined && 'wait' in more ? more.wait : undefined;
 };
 
-/** What stands in the box as the words of an answer: what is typed, then each file by its token. */
+/** What stands in the box as the words of an answer: what is typed, then each file by its token. `files`: the asker can open what is attached. */
 export const boxWords = (box: Box, files: boolean): string => {
   const more = extrasOf(box, files);
   return [box?.draft().trim() ?? '', more !== undefined && 'words' in more ? more.words : '']

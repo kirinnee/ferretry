@@ -201,7 +201,7 @@ function Answers({
     sending: phase.kind === 'sending',
   });
   /** Why what stands in the box cannot go with an answer now. */
-  const boxWaits = (said: string): string | undefined => boxHolds(chatBox(), true) ?? tooLong(said, true);
+  const boxWaits = (said: string): string | undefined => boxHolds(chatBox()) ?? tooLong(said, true);
   const go = (said: string, send: (said: string) => Promise<void>): void => {
     onBusy(true);
     void send(said).finally(() => onBusy(false));

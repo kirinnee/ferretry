@@ -197,6 +197,8 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly extras?: () => ComposerExtras;
   /** The answer took them: they leave the box, on every device. */
   readonly clearExtras?: () => void;
+  /** Sends what stands in it as the person's message (under an item: about that item), also where its own Send gives an answer. */
+  readonly sendMessage?: () => void;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.
