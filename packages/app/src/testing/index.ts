@@ -59,8 +59,6 @@ export {
 export { ShellContext } from '../shell/context.tsx';
 /** The line a plugin's answer that did not count is told in, as the frame mounts it. */
 export { NotCountedNotices } from '../notices/not-counted.tsx';
-/** What the Requests window offers of a kind's card nobody saw to its end. */
-export { unseenFoot, type UnseenFoot } from './unseen-request.tsx';
 export { NavCount } from '../shell/device-panels.tsx';
 export {
   LEASE_ENDS,
