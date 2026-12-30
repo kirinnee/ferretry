@@ -38,7 +38,7 @@ const TO_FERRET = [
   {
     name: 'task',
     path: '/d/ws/task/F9?',
-    words: 'still write the ledger',
+    words: 'Migrate the ledger import jobs',
     token: '&F9',
   },
 ] as const;

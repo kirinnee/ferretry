@@ -456,7 +456,13 @@ reference of the person's own message:
   `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes (over a removed line and its new one: the new lines; removed lines alone: the old side's), and a file `@src/a.ts:12-18` (the ferret's Files, its
   diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
-  With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+  With none, a surface that has a ferret of its own the machine still lists (the chat the page was opened from first, then the lead of the task
+  or the topic as it is now) says `to` — `quoteToFirst` with the names the machine itself lists, never page text — and the button says **Quote to
+  <name>** (a long name is cut on the button by whole signs, whole on the line). The words go behind what that ferret's message box holds through
+  Conversation's `conversation.keep-words` hook (the same road as "Ask a ferret about this"), the page stays open, and a line says "The quote is in
+  <name>'s message box." with the name as the way to the chat. A ferret that is gone or archived, or no Conversation on the machine: the button says
+  **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+  Declared limit: the words are kept by THIS browser, so another device sees them only when this browser draws that ferret's box.
 - **The chip above the box** says the reference and the first words of its quote, so two quotes of one thing are told apart.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
 - **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
