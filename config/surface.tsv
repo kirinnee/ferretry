@@ -1581,7 +1581,9 @@ flag	task answer --next
 flag	task answer --session
 flag	task answer --text
 flag	task answer -f
+flag	task approve --design
 flag	task approve --json
+flag	task approve --note
 flag	task approve --session
 flag	task approve --version
 flag	task assign --json

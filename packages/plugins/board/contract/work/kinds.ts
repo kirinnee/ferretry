@@ -41,12 +41,12 @@ export const RISK_TAGS = ['data', 'security', 'money', 'prod', 'contract', 'hard
 export const RiskTagSchema = z.enum(RISK_TAGS);
 export type RiskTag = z.infer<typeof RiskTagSchema>;
 
-/** The risk tags that make a change hard to undo, so the owner says yes first (`whoApproves`). */
-export const HARD_TO_UNDO_RISK_TAGS = ['data', 'prod', 'money', 'hard-to-undo'] as const satisfies readonly RiskTag[];
+/** The risk tags that are one of the owner's four: money, and what people use now. The others (stored data, hard to undo) are for the lead to weigh. */
+export const HIS_RISK_TAGS = ['money', 'prod'] as const satisfies readonly RiskTag[];
 
-/** Whether any of the tags is one of the hard-to-undo ones. */
-export const hasHardToUndoTag = (tags: readonly RiskTag[]): boolean =>
-  tags.some(tag => (HARD_TO_UNDO_RISK_TAGS as readonly RiskTag[]).includes(tag));
+/** Whether a task with these tags needs the owner's own yes. An emergency is where people use it now by definition: of its mitigation only money does. */
+export const hasHisTag = (tags: readonly RiskTag[], mitigation = false): boolean =>
+  tags.some(tag => tag === 'money' || (tag === 'prod' && !mitigation));
 
 /** A task id is opaque here: this folder never reads storage, so it never needs to know what an id looks like. */
 export const WorkCardIdSchema = z.string().min(1);

@@ -332,9 +332,17 @@ export default implementCli(manifest, {
           },
           { verb: 'task comments', from: 1 },
         ),
-        'task approve': verb(async invocation => {
-          await spec.approve(first(invocation), { json: json(invocation), version: text(invocation, 'version') });
-        }),
+        'task approve': verb(
+          async invocation => {
+            const said = {
+              json: json(invocation),
+              version: text(invocation, 'version'),
+              note: text(invocation, 'note'),
+            };
+            await (on(invocation, 'design') ? design : spec).approve(first(invocation), said);
+          },
+          { verb: 'task approve', options: ['note'] },
+        ),
         'task supersede': verb(
           async invocation => {
             await spec.supersede(first(invocation), {

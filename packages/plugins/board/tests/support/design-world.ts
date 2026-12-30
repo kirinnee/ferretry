@@ -99,7 +99,9 @@ class MemoryDesigns implements DesignStore {
           ...(change.words === undefined ? {} : { words: change.words }),
           ...(change.to === 'approved' ? { since: at } : {}),
         };
-        return { ...row, state: change.to, at, body };
+        if (change.judged === undefined) return { ...row, state: change.to, at, body };
+        const { approver, reasons } = change.judged;
+        return { ...row, state: change.to, at, approver, body: { ...body, reasons } };
       }),
     );
     return true;
@@ -214,15 +216,19 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
           })(),
           fresh,
         ),
-      topicFor: async (task, caller) => await world.spec.topicFor(task, caller),
+      requireMaySay: async (task, judged, caller) => await world.spec.requireMaySayDesign(task, judged, caller),
+      topicOf: async task => await world.spec.topicOf(task),
     },
     asks: {
       raise: async item => {
         if (fail.raise !== undefined) throw fail.raise;
-        if (!items.some(each => each.version === item.version)) items.push(item);
+        const last = closed.findLastIndex(each => each.version === item.version);
+        // As Asks has it: a question taken back for its lead's yes is asked once more only when that yes does not stand.
+        if (item.again === true && closed[last]?.reason === 'withdrawn') closed.splice(last, 1);
+        else if (!items.some(each => each.version === item.version)) items.push(item);
       },
       open: async (_task, version) => (open(version) ? `A${String(version)}` : undefined),
-      seen: async () => fail.seen,
+      seen: async () => fail.seen ?? options.seen,
       close: async (_task, version, reason) => {
         if (fail.close !== undefined) throw fail.close;
         if (open(version)) closed.push({ version, reason });

@@ -551,8 +551,7 @@ const TaskShape = {
   approval: AskRefSchema.optional(),
   /**
    * The topic of the agenda this task was made for (`fy task new --thread`), carried onto the task when it is made: the Work block it
-   * gets at triage is put on THIS topic, so the owner's yes to its spec is asked there and not on the project's standing approvals
-   * topic. Absent on every task not made for an agenda of a topic.
+   * gets at triage is put on THIS topic, so a word the owner said on that topic counts for its spec. Absent on every task not made for an agenda of a topic.
    */
   topic: AskRefSchema.optional(),
   /**

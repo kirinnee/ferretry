@@ -58,7 +58,7 @@ plugin. So Board, Agenda and Topics do not know this plugin, and with it off no 
 | Place        | What stands there                                                                                                |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- |
 | Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing |
-| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it         |
+| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the yes to the plan covers it     |
 | Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                       |
 | Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it                           |
 | Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                 |

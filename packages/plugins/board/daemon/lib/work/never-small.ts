@@ -342,16 +342,22 @@ const asSaid = (wish: string): string =>
     .replace(NEW_LINE, '. ')
     .replace(/\s+/gu, ' ');
 
-/** The first deed of a wish that is never tiny, with the words that say it; `undefined` when none is known. */
-export const neverTinyIn = (wish: string): { readonly what: NeverTiny; readonly words: string } | undefined => {
+/** Which of the four a reader asks about; every one, where it says nothing. */
+export type Held = (what: NeverTiny) => boolean;
+const EVERY: Held = () => true;
+
+const firstDeed = (wish: string, held: Held): { readonly what: NeverTiny; readonly words: string } | undefined => {
   const said = asSaid(wish);
   for (const { what, deeds } of NEVER_TINY)
-    for (const deed of deeds) {
+    for (const deed of held(what) ? deeds : []) {
       const words = deed.exec(said)?.[0];
       if (words !== undefined) return { what, words: words.replace(/^[.!?, ]+/u, '') };
     }
   return undefined;
 };
+
+/** The first deed of a wish that is never tiny, with the words that say it; `undefined` when none is known. */
+export const neverTinyIn = (wish: string): ReturnType<typeof firstDeed> => firstDeed(wish, EVERY);
 
 const KEPT_THINGS =
   '(?:tables?|databases?|accounts?|entries|records?|rows?|data|trash|bin|archives?|backups?|notes?|photos?|pictures?|files?|folders?|users?|guests?|members?|history|logs?)';
@@ -379,12 +385,12 @@ const BESIDE_ONLY: readonly { readonly what: NeverTiny; readonly deed: RegExp }[
  * {@link neverTinyIn} for the few words he writes beside "Build it", with more ways to say it. Not for a whole wish: that list was measured on
  * many wishes, and these forms were not. One word too many costs him one plan here.
  */
-export const neverTinyBeside = (words: string): ReturnType<typeof neverTinyIn> => {
-  const known = neverTinyIn(words);
+export const neverTinyBeside = (words: string, held: Held = EVERY): ReturnType<typeof neverTinyIn> => {
+  const known = firstDeed(words, held);
   if (known !== undefined) return known;
   const said = asSaid(words);
   for (const { what, deed } of BESIDE_ONLY) {
-    const found = deed.exec(said)?.[0];
+    const found = held(what) ? deed.exec(said)?.[0] : undefined;
     if (found !== undefined) return { what, words: found.replace(/^[.!?, ]+/u, '') };
   }
   return undefined;

@@ -22,7 +22,7 @@ export function dddPlaces(things: Things, files: ContextFiles, binary: string): 
       const mark = await things.shown(thing);
       if (mark === undefined) return undefined;
       if (reader === 'work') return workText(mark, thing.id, binary);
-      // Only what the owner said yes to is agreed: a crossing named later is a finding, and its ferret writes the plan again.
+      // Only what stood in the plan at its yes is agreed: a crossing named later is a finding, and its ferret writes the plan again.
       const plan = await things.planOf(thing.id);
       return reviewText(agreedIn(mark, plan?.agreed === true ? plan.markdown : undefined), thing.id, binary);
     },
