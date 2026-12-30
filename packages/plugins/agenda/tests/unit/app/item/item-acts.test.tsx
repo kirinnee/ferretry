@@ -719,12 +719,25 @@ describe('several acts: each in its own tab', () => {
     const page = await open(['F1'], [act('F1')], { action: CHOICE });
     expect(page.find('[data-dock-act]')).toBeNull();
     expect(page.find('[data-answer="red"]')).not.toBeNull();
-    expect(page.find('[data-acts-to-list]')).not.toBeNull();
+    // His answer to that question is no yes to the plan: the first line of "Now" names the plan, and a press opens it.
+    const line = page.find('[data-item-pane="item:now"]')?.firstElementChild;
+    expect(line?.hasAttribute('data-acts-to-list')).toBe(true);
+    expect(line?.textContent).toBe('Also waiting for your yes: The work of F1 →');
+    await click(page.root, '[data-acts-to-list]');
+    await page.ripen();
+    expect(page.find('[data-act="F1"] [data-act-yes]')).not.toBeNull();
+  });
+  it('beside a question of its own, two that wait lead to the list, and one that rests asks for no yes', async () => {
+    const two = await open(['F1', 'F2'], [act('F1'), act('F2')], { action: CHOICE });
+    expect(two.find('[data-acts-to-list]')?.textContent).toBe('To do: 2 to read and approve →');
+    await mounted?.unmount();
+    const rests = await open(['F1'], [act('F1', { state: 'resting' })], { action: CHOICE });
+    expect(rests.find('[data-acts-to-list]')?.textContent).toBe('To do: 1 to read and approve →');
   });
   it('what stands in "Now" stays the very same when the last one is approved, so nothing typed there is lost', async () => {
     const page = await open(['F1'], [act('F1')], { action: CHOICE });
-    const words = page.find('[data-item-pane="item:now"]')?.firstElementChild;
-    expect(words).not.toBeNull();
+    const words = page.find('[data-item-pane="item:now"]')?.lastElementChild;
+    expect(words?.hasAttribute('data-acts-to-list')).toBe(false);
     await page.becomes([act('F1', ended('yes'))]);
     expect(page.find('[data-acts-to-list]')).toBeNull();
     expect(page.find('[data-item-pane="item:now"]')?.firstElementChild).toBe(words as never);
