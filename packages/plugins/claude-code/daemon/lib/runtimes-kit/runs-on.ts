@@ -17,8 +17,8 @@ const ADDRESS = 'ANTHROPIC_BASE_URL';
 const SWITCH = /^CLAUDE_CODE_USE_[A-Z]+$/u;
 /** An AWS profile's name as a login may hold it (`aws-profile:<name>`). */
 const PROFILE = /^[A-Za-z0-9_.+=,@-]{1,64}$/u;
-/** Claude Code's own maker: an address there is no gateway. */
-const MAKER_KEY = 'anthropic-api-key';
+/** Claude Code's own maker, spent with a key instead of a sign-in: no gateway. */
+const MAKER = { id: 'anthropic-api-key', key: 'ANTHROPIC_API_KEY', name: 'Anthropic', detail: 'your API key' } as const;
 
 /** How Claude Code reads a switch: set, and not to a "no". */
 const isOn = (value: string | undefined): boolean =>
@@ -57,7 +57,10 @@ export function runsOn(
   const cloud = Object.keys(env).find(name => SWITCH.test(name) && isOn(env[name]));
   if (cloud !== undefined) {
     const rows = providers.filter(row => row.detect.variables.includes(cloud));
-    const row = rowOf(detectProvider(rows, env).preset);
+    const clue = detectProvider(rows, env);
+    // Nothing but the switch: the cloud's own tools sign it in, so it is never the row that waits for a key.
+    const keyless = clue.clues.length > 1 ? undefined : rows.find(each => !each.id.endsWith('-api-key'));
+    const row = keyless ?? rowOf(clue.preset);
     const profile = env.AWS_PROFILE;
     const named = profile !== undefined && row?.detect.variables.includes('AWS_PROFILE') && PROFILE.test(profile);
     return found(row, named ? { detail: `profile ${profile}` } : {});
@@ -70,7 +73,11 @@ export function runsOn(
   const host = address === undefined ? undefined : hostOf(address);
   if (host !== undefined) {
     const clue = detectProvider(providers, { [ADDRESS]: address as string });
-    return found(rowOf(clue.preset), lacksKey) ?? { name: host, detail: 'your own gateway', ...lacksKey };
+    if (clue.preset !== MAKER.id)
+      return found(rowOf(clue.preset), lacksKey) ?? { name: host, detail: 'your own gateway', ...lacksKey };
   }
-  return hasKey ? found(rowOf(MAKER_KEY), {}) : undefined;
+  // A long-lived sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`) is a subscription, not a key: that login stays the terminal's.
+  return (env[MAKER.key] ?? '').trim() === '' || rowOf(MAKER.id) === undefined
+    ? undefined
+    : { preset: MAKER.id, name: MAKER.name, detail: MAKER.detail };
 }

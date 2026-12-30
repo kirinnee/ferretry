@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { LoginsApi } from '@ferretry/plugin-logins/contract';
-import { loginsLaunchStores, loginsModelCatalogs } from '../../../daemon/adapters/model-sources.ts';
+import { loginsLaunchStores, loginsModelCatalogs, loginsProviders } from '../../../daemon/adapters/model-sources.ts';
 
 type Sources = Awaited<ReturnType<LoginsApi['modelSources']>>;
 
@@ -83,5 +83,22 @@ describe('where Logins keeps each login, read for a publish (the real adapter)',
     const refusal = (await read().catch((error: Error) => error)) as Error;
 
     expect(refusal.message).toBe('Logins could not say where its logins are kept, so the runtimes were not published');
+  });
+});
+
+describe('the providers an import recognises (the real adapter)', () => {
+  test('hands on a preset by its id, its name and its clues, and none that has no clues', async () => {
+    const detect = { hosts: ['gate.example.test'], variables: [], keyPrefixes: [] };
+    const presets = [
+      { id: 'gate', label: 'Gate', detect, summary: 'left out' },
+      { id: 'plain', label: 'Plain' },
+    ];
+    const read = loginsProviders({ presets: async () => ({ presets }) as never });
+    expect(await read()).toEqual([{ id: 'gate', label: 'Gate', detect }]);
+  });
+
+  test('recognises none when Logins cannot answer', async () => {
+    const read = loginsProviders({ presets: async () => Promise.reject(new Error('off')) });
+    expect(await read()).toEqual([]);
   });
 });

@@ -42,20 +42,94 @@ const SETTINGS = {
   },
 };
 
+/** The clues Logins hands an import, as its presets declare them. */
+const PROVIDERS = [
+  {
+    id: 'amazon-bedrock',
+    label: 'Amazon Bedrock (AWS profile)',
+    detect: { hosts: [], variables: ['CLAUDE_CODE_USE_BEDROCK', 'AWS_PROFILE'], keyPrefixes: [] },
+  },
+];
+const BEDROCK = { env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'acme' } };
+const signedOut = (settings: object): HostHarnessScan => ({ ...claude(settings), login: { state: 'not-signed-in' } });
+
+describe('planImport — a Claude Code that runs on a provider', () => {
+  const options = { kits: IMPORT_KITS, digest, providers: PROVIDERS };
+
+  it('should make one login of variables, named after the provider, whether the terminal is signed in or not', () => {
+    for (const scan of [claude(BEDROCK), signedOut(BEDROCK)]) {
+      const plan = planImport([scan], options);
+      should(plan.credentials).eql({
+        'claude-amazon-bedrock': { harness: 'claude', store: 'environment', label: 'Amazon Bedrock · acme' },
+      });
+      should(plan.loginEnvs[0]).match({ login: 'claude-amazon-bedrock', takenOver: { preset: 'amazon-bedrock' } });
+      should(Object.values(plan.runtimes).map(runtime => runtime.credential)).eql(['claude-amazon-bedrock']);
+      should(plan.preview.harnesses[0]?.runsOn).eql({
+        preset: 'amazon-bedrock',
+        name: 'Amazon Bedrock',
+        detail: 'profile acme',
+      });
+      should(plan.notes.map(note => note.text)).containEql(
+        'Claude Code runs on Amazon Bedrock, so it needs no sign-in of its own.',
+      );
+    }
+  });
+
+  it('should name an own gateway by its host, give it no preset, and say a key is still missing', () => {
+    const settings = { env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' } };
+    const plan = planImport([signedOut({ ...settings, apiKeyHelper: '/bin/print-key' })], options);
+    should(plan.credentials).eql({
+      'claude-gateway': { harness: 'claude', store: 'environment', label: 'gateway.example.test' },
+    });
+    should(plan.loginEnvs[0]?.takenOver).eql({});
+    should(plan.notes.map(note => note.text).join('\n')).match(/Its key comes from a command.*add the key/u);
+    const none = planImport([signedOut(settings)], options);
+    should(none.notes.map(note => note.text).join('\n')).match(/No key for it was found/u);
+  });
+
+  it('should keep the terminal’s sign-in where that is what an address without a key is sent', () => {
+    const plan = planImport([claude({ env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' } })], options);
+    should(plan.credentials['claude-you']?.store).equal('host');
+    should(plan.preview.harnesses[0]).not.have.property('runsOn');
+  });
+
+  it('should take over nothing when the person left the variables out', () => {
+    const plan = planImport([claude(BEDROCK)], { ...options, skip: ['claude-code:env'] });
+    should(plan.credentials['claude-you']?.store).equal('host');
+    should(plan.preview.harnesses[0]).not.have.property('runsOn');
+  });
+
+  it('should make no second login on Import again, and leave off a name another login has', () => {
+    const first = planImport([claude(BEDROCK)], options);
+    const again = planImport([claude(BEDROCK)], {
+      ...options,
+      existing: mergeImport(undefined, first),
+      record: first.record,
+    });
+    should(again.credentials).eql({});
+    should(again.loginEnvs).eql([]);
+    const taken = planImport([claude(BEDROCK)], {
+      ...options,
+      existing: mergeImport(undefined, { ...first, runtimes: {} }),
+    });
+    should(taken.credentials).eql({ 'claude-amazon-bedrock-2': { harness: 'claude', store: 'environment' } });
+  });
+});
+
 describe('planImport — the harness env for the login (r9 A8)', () => {
   it('should hand the env over as host text and as the names of the keys it files, for the login the apply selected', () => {
     const plan = planImport([claude(SETTINGS)], { kits: IMPORT_KITS, digest, tickedEnv: ['GITHUB_TOKEN'] });
     should(plan.loginEnvs).have.length(1);
     const env = plan.loginEnvs[0];
     should(env?.harness).equal('claude');
-    should(env?.login).equal('claude-you');
+    should(env?.login).equal('claude-gateway');
     should(env?.plain.map(variable => variable.name)).eql(['ANTHROPIC_BASE_URL', 'PASSED_ON']);
     should(env?.minted).eql([
       { name: 'ANTHROPIC_API_KEY', secretName: 'ANTHROPIC_API_KEY' },
       { name: 'GITHUB_TOKEN', secretName: 'GITHUB_TOKEN' },
     ]);
     // The login is the credential the plan creates, and a minted key is one the plan files.
-    should(Object.keys(plan.credentials)).containEql('claude-you');
+    should(Object.keys(plan.credentials)).containEql('claude-gateway');
     const filed = plan.secrets.map(secret => secret.name);
     for (const minted of env?.minted ?? []) should(filed).containEql(minted.secretName);
   });

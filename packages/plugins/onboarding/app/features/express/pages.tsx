@@ -30,6 +30,7 @@ import {
   refusedWords,
   toolLine,
 } from './express-model.ts';
+import { type FoundSetup, foundLine, foundTitle } from '../found-setup/found-setup.ts';
 import { KeyField, type KeyFieldHandle } from './key-field.tsx';
 
 export const progressAt = (stage: number): StepProgressProps => ({
@@ -187,7 +188,18 @@ export function HavePage({
   onPick,
   onAgent,
   onElse,
+  found,
 }: {
+  /** The person's own Claude Code already runs somewhere: that stands first, and one press takes it over. */
+  readonly found?:
+    | {
+        readonly setup: FoundSetup;
+        readonly taking: boolean;
+        /** Why the last press took nothing over. */
+        readonly problem: string | undefined;
+        readonly onPress: () => void;
+      }
+    | undefined;
   readonly onBack: () => void;
   /** None of these: the Advanced way can take any of them. */
   readonly onElse: () => void;
@@ -206,6 +218,21 @@ export function HavePage({
       next={NO_NEXT}
     >
       <div className="fy-ex-stack fy-ex-choices">
+        {found === undefined ? null : (
+          <Go
+            id="found"
+            icon={found.taking ? <Spinner /> : <Check size={22} />}
+            title={foundTitle(found.setup)}
+            pill="Found here"
+            line={found.taking ? 'Taking it over…' : foundLine(found.setup)}
+            onPress={found.onPress}
+          />
+        )}
+        {found?.problem === undefined ? null : (
+          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-express-found-problem="">
+            {found.problem}
+          </p>
+        )}
         <div className="fy-ex-picks">
           {TILES.map(tile => (
             <button

@@ -55,3 +55,16 @@ test('a tool result with prose still names its call', () => {
   expect(mixed?.tools).toEqual({ results: ['toolu_x'] });
   expect(mixed?.data).toBeUndefined();
 });
+
+test('a reply Claude Code wrote itself, such as an API error, says so; one a model wrote does not', () => {
+  const reply = (model: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: model,
+      timestamp: '2026-12-30T04:36:05.000Z',
+      message: { model, content: [{ type: 'text', text: 'API Error: 403' }] },
+    });
+  const [own, spoken] = parseEntries(utf8.encode(`${reply('<synthetic>')}\n${reply('claude-opus-5-6')}`));
+  expect(own?.data).toEqual({ synthetic: true });
+  expect(spoken?.data).toBeUndefined();
+});

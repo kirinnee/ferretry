@@ -119,7 +119,11 @@ const drives = (login: LoginView, keys: readonly string[]): boolean => keys.some
 
 /** What a working login says about itself, and where it comes from when that is not Ferretry's own sign-in. */
 const readyWords = (login: LoginView, label: string): string => {
-  if (login.store === 'environment') return 'Comes from environment variables';
+  if (login.store === 'environment') {
+    // One taken over is named by its provider, and says so while nothing has answered on it.
+    const name = login.label ?? 'Comes from environment variables';
+    return login.status.reason === 'not_checked_yet' ? `${name}. ${login.status.label}` : name;
+  }
   if (login.sharedWithTerminal) return `Using the ${label} sign-in from your terminal`;
   // Only the account the person knows (its address); the login's own id or label is Ferretry's, never shown here.
   return login.email === undefined ? 'Signed in' : `Signed in as ${login.email}`;

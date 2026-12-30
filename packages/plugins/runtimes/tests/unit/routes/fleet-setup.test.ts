@@ -356,6 +356,7 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
         harness: 'claude-code',
         installed: true,
         account: { state: 'signed-in', email: ADDRESS },
+        runsOn: { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' },
         mcpServers: [],
         skills: [],
         secretKeys: [],
@@ -380,12 +381,16 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
   it('tells the owner at the computer, and nobody holds it back from them', async () => {
     const { scan, bundle } = await ask();
     should(scan).containEql(ADDRESS);
+    should(scan).containEql('profile acme');
     should(bundle).containEql(ADDRESS);
   });
 
   it('leaves it out for a ferret, and says nothing else different', async () => {
     const { scan, bundle } = await ask(ferretStanding('ferret-one' as never));
     should(scan).not.containEql(ADDRESS);
+    // Where it runs is said; which of the person's profiles, no.
+    should(scan).containEql('Amazon Bedrock');
+    should(scan).not.containEql('acme');
     should(bundle).not.containEql(ADDRESS);
     should(bundle).containEql('work');
     should(scan).containEql('signed-in');

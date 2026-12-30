@@ -284,3 +284,57 @@ describe('LoginEnvImport', () => {
     should(JSON.stringify(answer).includes(keyed)).be.false();
   });
 });
+
+describe('LoginEnvImport: a login made for the provider the tool runs on', () => {
+  const made: Record<string, LoginFile> = { you: { harness: 'claude-code', store: 'environment' } };
+  const over = (files: Record<string, LoginFile>, refuse = false) => {
+    const steps: string[] = [];
+    const patches: Readonly<Record<string, unknown>>[] = [];
+    const service = new LoginEnvImport({
+      files: () => new Map(Object.entries(files)),
+      look: async () => ({ etag: 'e1', state: 'valid' }) as LoginFileLook,
+      untried: async id => {
+        steps.push(`noted ${id}`);
+        if (refuse) throw new Error('the list could not be written');
+      },
+      write: async (_id, patch) => {
+        steps.push('written');
+        patches.push(patch);
+        return WRITTEN;
+      },
+    });
+    return { service, steps, patches };
+  };
+  const bedrock = request({ plain: plain({ CLAUDE_CODE_USE_BEDROCK: '1' }), takenOver: { preset: 'amazon-bedrock' } });
+
+  it('should note it as not tried before it writes, and give it the provider’s preset', async () => {
+    const w = over(made);
+    should((await w.service.import(bedrock)).outcome).equal('imported');
+    should(w.steps).eql(['noted you', 'written']);
+    should(w.patches).eql([{ env: { CLAUDE_CODE_USE_BEDROCK: '1' }, preset: 'amazon-bedrock' }]);
+  });
+
+  it('should write nothing when it could not be noted', async () => {
+    const w = over(made, true);
+    await w.service.import(bedrock).should.be.rejected();
+    should(w.steps).eql(['noted you']);
+  });
+
+  it('should give no preset to an own gateway, to a login that has one, or to the terminal’s own', async () => {
+    const own = over(made);
+    await own.service.import({ ...bedrock, takenOver: {} });
+    should(own.patches[0]).not.have.property('preset');
+    const has = over({ you: { harness: 'claude-code', store: 'environment', preset: 'zai-glm' } });
+    await has.service.import(bedrock);
+    should(has.patches[0]).not.have.property('preset');
+    const terminal = over(you);
+    await terminal.service.import(bedrock);
+    should(terminal.patches[0]).not.have.property('preset');
+  });
+
+  it('should note nothing for variables that join a login the person already had', async () => {
+    const w = over(made);
+    await w.service.import(request({ plain: plain({ A: '1' }) }));
+    should(w.steps).eql(['written']);
+  });
+});

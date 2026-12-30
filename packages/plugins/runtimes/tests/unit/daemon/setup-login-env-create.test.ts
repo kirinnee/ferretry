@@ -110,3 +110,13 @@ describe('the logins a copy creates', () => {
     should(created.map(login => login.halves)).eql([['claude'], undefined]);
   });
 });
+
+describe('a login an import makes for a provider', () => {
+  it('is created under its name', () => {
+    const none = parseAccountModel({ version: 1, credentials: {} });
+    const model = { ...none, credentials: { bedrock: { harness: 'claude', store: 'environment', label: 'Bedrock' } } };
+    should(loginsToCreate(none, model as never)).eql([
+      { id: 'bedrock', harness: 'claude', store: 'environment', label: 'Bedrock' },
+    ]);
+  });
+});

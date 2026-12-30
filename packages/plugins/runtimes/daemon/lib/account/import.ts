@@ -873,6 +873,8 @@ export function harvest(
   });
 
   const modelSet = modelSetOf(harness, modelSource, starters);
+  // An address with no key beside a terminal that is signed in: the sign-in is what goes there, so the login stays the terminal's.
+  const runsOn = taken.runsOn?.lacksKey === 'none' && scan.login.state === 'signed-in' ? undefined : taken.runsOn;
   return {
     harness,
     ...(instructions === undefined ? {} : { instructions }),
@@ -899,7 +901,7 @@ export function harvest(
       ? {}
       : { loginEnv: { plain: envImport.plain, minted: envImport.minted } }),
     problems,
-    ...(taken.runsOn === undefined ? {} : { runsOn: taken.runsOn }),
+    ...(runsOn === undefined ? {} : { runsOn }),
     found: instructions !== undefined || settings !== undefined || mcp.length > 0 || skills.length > 0,
   };
 }

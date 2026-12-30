@@ -21,6 +21,7 @@ import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { copyTextOf } from '../../../app/features/sign-in/machine-sign-in.tsx';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
+import type { FoundSetup } from '../../../app/features/found-setup/found-setup.ts';
 import type { BuiltinRuntimesAnswer } from '../../../app/features/sign-in/builtin-runtimes.ts';
 
 ensureDom();
@@ -83,6 +84,8 @@ interface Options {
   readonly logins?: () => ReturnType<typeof loginList>;
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
   readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
+  readonly found?: FoundSetup | Error;
+  readonly takeFound?: () => Promise<unknown>;
 }
 
 const opened: { row: string; way: string }[] = [];
@@ -121,6 +124,15 @@ const mountPage = async (options: Options = {}) => {
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
       {...(options.makeOwnRuntime === undefined ? {} : { makeOwnRuntime: options.makeOwnRuntime })}
+      {...(options.found === undefined
+        ? {}
+        : {
+            readFound: async () => {
+              if (options.found instanceof Error) throw options.found;
+              return options.found;
+            },
+          })}
+      {...(options.takeFound === undefined ? {} : { takeFound: options.takeFound })}
     />,
   );
   await settle();
@@ -133,7 +145,7 @@ const settle = (_ms = 20): Promise<void> =>
     for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
   });
 const row = (key: string): string => view?.container.querySelector(`[data-choice="${key}"]`)?.textContent ?? '';
-const press = async (way: 'sign-in' | 'key'): Promise<void> => {
+const press = async (way: 'sign-in' | 'key' | 'found'): Promise<void> => {
   await interact(() => must(view?.container.querySelector<HTMLElement>(`[data-sign-in-way="${way}"]`), way).click());
 };
 
@@ -814,5 +826,71 @@ describe('one truth for the way (opened), sha 1b', () => {
     await click('codex');
     await click('claude-code');
     expect(view?.container.querySelector('[data-fake-flow="claude-code:key"]')).not.toBeNull();
+  });
+});
+
+describe('a Claude Code that already runs somewhere', () => {
+  const FOUND = { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' };
+  const card = () => view?.container.querySelector('[data-sign-in-found]') ?? null;
+  const taken = () =>
+    sampleLogin('claude-amazon-bedrock', {
+      harness: 'claude-code',
+      harnesses: ['claude-code'],
+      store: 'environment',
+      label: 'Amazon Bedrock · acme',
+      status: { ...status('ready'), label: 'Not tried yet', reason: 'not_checked_yet' },
+    });
+
+  it('stands in its row with one press, and no sign-in is started behind it', async () => {
+    let list = loginList();
+    let presses = 0;
+    await mountPage({
+      found: FOUND,
+      logins: () => list,
+      takeFound: async () => {
+        presses += 1;
+        list = loginList(taken());
+      },
+    });
+    expect(card()?.textContent).toContain('Your Claude runs on Amazon Bedrock');
+    expect(opened).toEqual([]);
+    await press('found');
+    await settle();
+    expect(presses).toBe(1);
+    expect(card()).toBeNull();
+    expect(row('claude-code')).toContain('Amazon Bedrock · acme. Not tried yet');
+  });
+
+  it('still lets the person sign in instead', async () => {
+    await mountPage({ found: FOUND });
+    await press('sign-in');
+    expect(card()).toBeNull();
+    expect(opened).toEqual([{ row: 'claude-code', way: 'sign-in' }]);
+  });
+
+  it('says why it was not taken over, and keeps the press', async () => {
+    await mountPage({
+      found: FOUND,
+      takeFound: async () => {
+        throw new Error('This device may not change that.');
+      },
+    });
+    await press('found');
+    await settle();
+    expect(card()?.textContent).toContain('This device may not change that.');
+    expect(card()?.querySelector('[data-sign-in-way="found"]')).not.toBeNull();
+  });
+
+  it('with its key missing, leads to the keys', async () => {
+    await mountPage({ found: { name: 'gate.example.test', lacksKey: 'command' } });
+    expect(card()?.querySelector('[data-sign-in-way="found"]')).toBeNull();
+    await press('key');
+    expect(opened).toEqual([{ row: 'claude-code', way: 'key' }]);
+  });
+
+  it('that could not be read changes nothing: the sign-in is prepared as always', async () => {
+    await mountPage({ found: new Error('no answer') });
+    expect(card()).toBeNull();
+    expect(opened).toEqual([{ row: 'claude-code', way: 'sign-in' }]);
   });
 });

@@ -38,7 +38,7 @@ export const toolsToAsk = (
     model => model.installed && !model.empty && (picked === undefined || picked.includes(model.harness)),
   );
 
-/** "7 settings, 1 MCP server, 1 skill, CLAUDE.md": what Bring everything brings, in the order a person thinks of it. */
+/** "Amazon Bedrock (profile acme), 7 settings, 1 MCP server, 1 skill, CLAUDE.md": what Bring everything brings, in the order a person thinks of it. */
 export function bringWords(model: ToolModel): string {
   const group = (key: string) => model.groups.find(entry => entry.key === key);
   const settings = group('settings')?.items[0]?.count;
@@ -47,6 +47,7 @@ export function bringWords(model: ToolModel): string {
   const profiles = group('profile')?.items.length ?? 0;
   const instructions = group('instructions')?.items[0]?.label;
   return [
+    model.runsOn ?? null,
     settings === undefined ? null : plural(settings, 'setting'),
     mcp === 0 ? null : plural(mcp, 'MCP server'),
     skills === 0 ? null : plural(skills, 'skill'),

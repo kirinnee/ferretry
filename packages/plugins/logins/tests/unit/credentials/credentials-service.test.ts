@@ -1112,3 +1112,56 @@ describe('FleetCredentialsService — the kept list after the health job moved a
     should(seen.length).be.above(asked);
   });
 });
+
+describe('FleetCredentialsService — a login taken over that nothing answered on yet', () => {
+  const KEYED = { ANTHROPIC_AUTH_TOKEN: { secretName: 'ZAI_API_KEY', required: true } };
+  const worldOf = (env: Record<string, string>, presetEnv: Record<string, unknown> = KEYED) => {
+    const waiting = new Set(['glm', 'claude-work']);
+    const { service } = serviceOf(
+      {
+        environment: {
+          catalog: async () => ({ presets: [] }) as ProviderPresetCatalog,
+          presets: async () => [{ id: 'zai-glm', env: presetEnv } as never],
+          secretNames: async () => new Set<string>(['ZAI_API_KEY']),
+          test: async () => ({}) as never,
+        },
+        untried: { has: id => waiting.has(id), settle: async () => undefined, tried: async () => undefined },
+        listCache: { now: () => 1_000, freshMs: 100_000 },
+      },
+      {},
+      files({
+        'claude-work': { harness: 'claude-code' },
+        glm: { harness: 'claude-code', store: 'environment', preset: 'zai-glm', env },
+      }),
+    );
+    const statusOfLogin = async (id: string) => (await service.list()).logins.find(login => login.id === id)?.status;
+    return { waiting, statusOfLogin };
+  };
+  const WITH_KEY = { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' };
+
+  it('should say Not tried yet, never Ready, and Ready at the very next list once it answered', async () => {
+    const w = worldOf(WITH_KEY);
+    should(await w.statusOfLogin('glm')).match({ word: 'ready', label: 'Not tried yet', reason: 'not_checked_yet' });
+    w.waiting.clear();
+    should(await w.statusOfLogin('glm')).match({ word: 'ready', label: 'Ready' });
+  });
+
+  it('should say it needs a key where its provider takes one and it holds none', async () => {
+    const w = worldOf({ ANTHROPIC_BASE_URL: 'https://gate.example.test' });
+    should(await w.statusOfLogin('glm')).match({
+      word: 'needs_sign_in',
+      label: 'Needs a key',
+      explanation: /held no key/u,
+    });
+    // One that is signed in by the cloud's own tools waits for no key, nor does one that may go without.
+    for (const free of [
+      { AWS_PROFILE: { required: true } },
+      { ANTHROPIC_AUTH_TOKEN: { secretName: 'X', required: false } },
+    ])
+      should(await worldOf({ AWS_PROFILE: 'acme' }, free).statusOfLogin('glm')).match({ label: 'Not tried yet' });
+  });
+
+  it('should leave a login that has a sign-in of its own as it is', async () => {
+    should(await worldOf(WITH_KEY).statusOfLogin('claude-work')).match({ word: 'ready', label: 'Ready' });
+  });
+});

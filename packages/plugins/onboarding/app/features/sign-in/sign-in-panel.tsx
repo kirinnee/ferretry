@@ -15,6 +15,7 @@ import {
 import { ensureOwnSignInRuntime, MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
+import { type FoundSetup, findSetup, takeSetup } from '../found-setup/found-setup.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
 import { BUILTIN_ROW } from './sign-in-model.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
@@ -43,6 +44,8 @@ export function createSignInPanel(client: PluginClient) {
   const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
   const makeOwnRuntime = (tool: { readonly key: string; readonly label: string }) =>
     ensureOwnSignInRuntime(client, tool);
+  const readFound = () => findSetup(client);
+  const takeFound = (found: FoundSetup) => takeSetup(client, found);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
@@ -134,7 +137,10 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes, makeOwnRuntime }), []);
+    const stable = useMemo(
+      () => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes, makeOwnRuntime, readFound, takeFound }),
+      [],
+    );
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

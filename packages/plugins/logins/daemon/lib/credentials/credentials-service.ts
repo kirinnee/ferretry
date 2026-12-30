@@ -1,3 +1,4 @@
+import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { refreshStep } from './refresh-step.ts';
 
 /**
@@ -439,6 +440,32 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
 const NOT_TRIED_LABEL = 'Not tried yet';
 const NOT_TRIED_SENTENCE =
   'This login was taken over from your own settings. Nothing has answered on it yet: the first answer of a ferret, or a Test that passes, makes it Ready.';
+
+/** Its provider takes a key and the settings it came from held none (a command prints it, say): known before anybody tries. */
+const NO_KEY_SENTENCE =
+  'This login was taken over from your own settings, and they held no key for it. Add the key to the login, then test it.';
+
+/** What a login says that was taken over and has not answered yet. */
+function notTried(credential: CredentialEntry['credential'], preset: ProviderPreset | undefined) {
+  const wantsKey = Object.values(preset?.env ?? {}).some(
+    variable => variable.secretName !== undefined && variable.required !== false,
+  );
+  // A key a person has under another name than the preset's is still a key.
+  const holdsKey = Object.values(credential.env ?? {}).some(value => secretReferencesIn(value).length > 0);
+  return wantsKey && !holdsKey
+    ? ({
+        word: 'needs_sign_in',
+        reason: 'secret_not_stored',
+        label: credentialStatusLabel('needs_sign_in', credential.store),
+        explanation: NO_KEY_SENTENCE,
+      } as const)
+    : ({
+        word: 'ready',
+        reason: 'not_checked_yet',
+        label: NOT_TRIED_LABEL,
+        explanation: NOT_TRIED_SENTENCE,
+      } as const);
+}
 
 const instant = (milliseconds: number): Instant => instantFromEpochMs(Math.trunc(milliseconds));
 
@@ -1110,6 +1137,7 @@ export class FleetCredentialsService {
     });
     const untried =
       status.word === 'ready' && entry.credential.store === 'environment' && this.deps.untried?.has(entry.id) === true;
+    const said = untried ? notTried(entry.credential, preset) : undefined;
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
@@ -1131,10 +1159,10 @@ export class FleetCredentialsService {
         : { clonedFromDaemon: entry.credential.clonedFromDaemon }),
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
-        word: status.word,
-        label: untried ? NOT_TRIED_LABEL : credentialStatusLabel(status.word, entry.credential.store),
-        reason: untried ? 'not_checked_yet' : status.reason,
-        explanation: untried ? NOT_TRIED_SENTENCE : REASON_SENTENCES[status.reason],
+        word: said?.word ?? status.word,
+        label: said?.label ?? credentialStatusLabel(status.word, entry.credential.store),
+        reason: said?.reason ?? status.reason,
+        explanation: said?.explanation ?? REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),
         ...(status.lastCheckedAt === undefined ? {} : { lastCheckedAt: instant(status.lastCheckedAt) }),
         lastCheckInconclusive: status.lastCheckInconclusive,

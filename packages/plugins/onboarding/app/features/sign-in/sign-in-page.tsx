@@ -12,10 +12,12 @@
  */
 import type { StepHost } from '@ferretry/kernel/contract';
 import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
+import { ActionButton } from '@ferretry/app/ui';
 import { LOGIN_ACTION_LABEL, type LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import type { BuiltinRuntimesAnswer } from './builtin-runtimes.ts';
+import { FOUND_TOOL, type FoundSetup, foundLine, foundTitle } from '../found-setup/found-setup.ts';
 import { MachineSignIn, programOf } from './machine-sign-in.tsx';
 import {
   type SignInRow,
@@ -72,6 +74,40 @@ const PILL: Readonly<Record<string, string | undefined>> = {
 const pillOf = (row: SignInRow): string | undefined =>
   row.keysOnly === true && row.state.kind === 'needs-sign-in' ? 'Needs an account' : PILL[row.state.kind];
 
+/** The open row of a Claude Code that already runs somewhere: that, with one press, before any sign-in. */
+function FoundHere({
+  found,
+  onUse,
+  onKey,
+  onSignIn,
+}: {
+  readonly found: FoundSetup;
+  readonly onUse: () => Promise<void>;
+  readonly onKey: () => void;
+  readonly onSignIn: () => void;
+}): ReactNode {
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-sign-in-found={found.preset ?? 'gateway'}>
+      <p className="m-0 font-semibold">{foundTitle(found)}</p>
+      <p className="m-0 text-cell text-muted">{foundLine(found)}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {found.lacksKey === undefined ? (
+          <ActionButton onAction={onUse} busyLabel="Taking it over…" data-sign-in-way="found">
+            Use it
+          </ActionButton>
+        ) : (
+          <Button type="button" onClick={onKey} data-sign-in-way="key">
+            Enter the key
+          </Button>
+        )}
+        <Button type="button" variant="quiet" onClick={onSignIn} data-sign-in-way="sign-in">
+          Sign in instead
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function SignInPage({
   step,
   readTools,
@@ -81,7 +117,13 @@ export function SignInPage({
   commandOf,
   makeRuntimes,
   makeOwnRuntime,
+  readFound,
+  takeFound,
 }: {
+  /** Where the person's own Claude Code already runs (`found-setup.ts`); its row then offers that first. Absent, or unread: it never does. */
+  readonly readFound?: () => Promise<FoundSetup | undefined>;
+  /** Takes it over. Rejects with the machine's own sentence. */
+  readonly takeFound?: (found: FoundSetup) => Promise<unknown>;
   readonly step: StepHost | undefined;
   /** The registry's tools with their labels and install facts (`GET /v1/onboarding` `harnesses`). */
   readonly readTools: () => Promise<readonly HarnessView[]>;
@@ -120,6 +162,7 @@ export function SignInPage({
   const decided = useRef(false);
   /** Said `notNeeded` on mount: the run passes over the page, so it draws nothing for the moment it is still mounted. */
   const [passed, setPassed] = useState(false);
+  const [found, setFound] = useState<FoundSetup | undefined>(undefined);
   /** Said `ready`: the page is one a person sees, so its Next may be asked to do something. */
   const [shown, setShown] = useState(false);
   const memory = step?.segment ?? {};
@@ -149,12 +192,17 @@ export function SignInPage({
 
   const load = useCallback((): void => {
     setRead({ kind: 'reading' });
-    Promise.all([readTools(), readLogins()]).then(
-      ([tools, list]) => setRead({ kind: 'ready', tools, list }),
+    // Read WITH the logins: the row must know it before it prepares a sign-in nobody needs.
+    const looked = readFound?.().catch(() => undefined) ?? Promise.resolve(undefined);
+    Promise.all([readTools(), readLogins(), looked]).then(
+      ([tools, list, setup]) => {
+        setFound(setup);
+        setRead({ kind: 'ready', tools, list });
+      },
       (cause: unknown) =>
         setRead({ kind: 'failed', words: cause instanceof Error ? cause.message : 'This machine did not answer.' }),
     );
-  }, [readTools, readLogins]);
+  }, [readTools, readLogins, readFound]);
   useEffect(() => {
     load();
   }, [load]);
@@ -276,9 +324,11 @@ export function SignInPage({
     if (currentRow === undefined || !needsLogin(currentRow)) return;
     if (currentRow.state.kind === 'checking' || currentRow.state.kind === 'missing') return;
     if (opened[currentRow.key] !== undefined) return;
+    // What the tool already runs on stands there first; a sign-in starts only when the person asks for one.
+    if (found !== undefined && currentRow.key === FOUND_TOOL) return;
     if (offersSignIn(currentRow)) press(currentRow);
     else if (offersKey(currentRow)) openWay(currentRow.key, 'key');
-  }, [currentRow, opened]);
+  }, [currentRow, opened, found]);
   if (read.kind === 'reading' || passed) return null;
   if (read.kind === 'failed')
     return (
@@ -320,7 +370,17 @@ export function SignInPage({
                     {row.refusal}
                   </p>
                 )}
-                {state.kind === 'missing' ? (
+                {found !== undefined && row.key === FOUND_TOOL && state.kind !== 'missing' && way === undefined ? (
+                  <FoundHere
+                    found={found}
+                    onUse={async () => {
+                      await takeFound?.(found);
+                      check();
+                    }}
+                    onKey={() => openWay(row.key, 'key')}
+                    onSignIn={() => press(row)}
+                  />
+                ) : state.kind === 'missing' ? (
                   flowOf(row, 'sign-in', checkUntilKnown)
                 ) : way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? (
@@ -356,7 +416,7 @@ export function SignInPage({
                   )
                 )}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}
-                {waysShown ? (
+                {waysShown && (way !== undefined || found === undefined || row.key !== FOUND_TOOL) ? (
                   <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
                     {offersSignIn(row) && way === 'key' ? (
                       <Button variant="quiet" onClick={() => press(row)} data-sign-in-way="sign-in">

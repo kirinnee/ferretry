@@ -124,6 +124,24 @@ export const HAVES: readonly Have[] = ROWS.map(row => ({ ...row, tools: toolsFor
 
 export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.id === id);
 
+/**
+ * What the person's own Claude Code already runs on, taken over with one press (`found-setup.ts`): a login like any other from there on, under
+ * the provider's own name. It is no row of the list: its name is only known where it was found.
+ */
+const TAKEN = 'taken';
+export const takenHave = (name: string): Have => ({
+  id: TAKEN,
+  name,
+  preset: '',
+  keyOf: name,
+  keyPage: '',
+  tools: ['claude-code'],
+});
+
+/** The thing a place is about. */
+export const haveAt = (place: Extract<Place, { readonly have: string }>): Have | undefined =>
+  place.at === 'ready' && place.taken !== undefined ? takenHave(place.taken) : haveOf(place.have);
+
 /** The two that can also be a plan, drawn large; the rest are "Or a key from". */
 const PLANS = HAVES.filter(have => have.plan !== undefined);
 export const KEYS = HAVES.filter(have => have.plan === undefined);
@@ -209,6 +227,8 @@ export type Place =
       readonly login: string;
       /** The NAME the key was filed under, when Express filed one: Back takes it away with its login. */
       readonly secret?: string;
+      /** The provider's name, when this login was taken over from the person's own Claude Code. */
+      readonly taken?: string;
     };
 
 export const START: Place = { at: 'start' };
@@ -255,7 +275,13 @@ export function readPlace(raw: string | null): Place {
         ...(from.at === 'have' || from.at === 'plan' || from.at === 'key' || from.at === 'ready' ? { from } : {}),
       };
     }
-    const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
+    const taken = (value as { readonly taken?: unknown }).taken;
+    const have =
+      value.have === TAKEN && value.at === 'ready' && typeof taken === 'string' && taken !== ''
+        ? takenHave(taken)
+        : typeof value.have === 'string'
+          ? haveOf(value.have)
+          : undefined;
     if (have === undefined) return START;
     if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
     const tool = have.tools.find(key => key === value.tool);
@@ -267,6 +293,7 @@ export function readPlace(raw: string | null): Place {
         have: have.id,
         tool,
         login: value.login,
+        ...(have.id === TAKEN ? { taken: have.name } : {}),
         ...(typeof value.secret === 'string' && value.secret !== '' ? { secret: value.secret } : {}),
       };
     return START;
@@ -323,6 +350,8 @@ export type KeyAnswer =
 export function answerProblem(have: Have, said: string): string | undefined {
   if (!/^(?:API Error\b|Invalid API key\b|Credit balance is too low|Failed to authenticate\b)/u.test(said))
     return undefined;
+  // A login that was taken over may have no key at all (an AWS profile): only the provider's own words are right about it.
+  if (have.id === TAKEN) return `${have.name} did not answer. It said: ${said.slice(0, 200)}`;
   const status = Number(/\b([45]\d\d)\b/u.exec(said)?.[1]);
   if (status === 402 || /balance|credit/iu.test(said))
     return `There is no money left on your ${have.keyOf} account. Add some there, then try again.`;
@@ -364,7 +393,12 @@ export function tasksOf(
   return [
     {
       id: 'login',
-      words: have.plan === undefined ? `${have.name} key saved` : `${have.name} is connected`,
+      words:
+        have.id === TAKEN
+          ? `${have.name} is taken over`
+          : have.plan === undefined
+            ? `${have.name} key saved`
+            : `${have.name} is connected`,
       state: 'done',
     },
     ...beside,

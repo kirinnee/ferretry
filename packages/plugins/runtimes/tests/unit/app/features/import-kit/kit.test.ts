@@ -1,4 +1,5 @@
 import { noteClientDaemon } from '@ferretry/app/testing';
+import { bringWords } from '../../../../../app/features/import-kit/your-setup-model.ts';
 import { describe, expect, it } from 'bun:test';
 import { createElement } from 'react';
 import { buildImportChange } from '../../../../../app/features/import-kit/change.ts';
@@ -344,5 +345,17 @@ describe('the scan belongs to one run', () => {
     await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     expect(scans(calls)).toBe(2);
     await view.unmount();
+  });
+});
+
+describe('a tool that runs on a provider', () => {
+  const on = (runsOn: object) =>
+    toolModel('claude-code', scanOf({ claude: { ...CLAUDE_FULL, runsOn } as never }), '2.1.0');
+
+  it('is said by its name before what else comes along', () => {
+    const bedrock = on({ preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' });
+    expect(bringWords(bedrock)).toStartWith('Amazon Bedrock (profile acme), ');
+    expect(bringWords(on({ name: 'gate.example.test' }))).toStartWith('gate.example.test, ');
+    expect(bringWords(claude)).not.toContain('Bedrock');
   });
 });

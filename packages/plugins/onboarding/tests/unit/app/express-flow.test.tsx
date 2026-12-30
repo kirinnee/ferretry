@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
-import { expressMachine, helloMachine, KEY } from '../../fixtures/express-machine.ts';
+import { expressMachine, foundScan, helloMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
 
@@ -858,5 +858,96 @@ describe('Express, as the person meets it', () => {
     await paste('sk-or-v1-made-up-000');
     expect(find('[data-express-switched]')?.textContent).toContain('OpenRouter');
     expect([...fake.logins]).toEqual(['openrouter']);
+  });
+});
+
+describe('a Claude Code that already runs somewhere', () => {
+  const BEDROCK = { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' };
+  const LOGIN = 'claude-amazon-bedrock';
+  /** The hello machine whose scan found it; an import makes its login, and that login has a runtime. */
+  const taking = (runsOn: object = BEDROCK, refuse?: string) => {
+    const hello = helloMachine({ others: [{ name: LOGIN, available: true }] });
+    const imports: unknown[] = [];
+    const client = routed(hello.client, async (route, next, init) => {
+      const body = (init as { body?: { change?: { kind?: string } } }).body;
+      if (route === 'GET /v1/runtimes/setup/scan')
+        return foundScan(runsOn, [{ harness: 'claude-code', label: 'Claude Code', installed: true }]);
+      if (route !== 'POST /v1/runtimes/proposals' || body?.change?.kind !== 'setup.import') return next();
+      imports.push(body.change);
+      if (refuse !== undefined) throw new Error(refuse);
+      hello.logins.add(LOGIN);
+      return { id: 'p1' };
+    });
+    return { client, imports, hello };
+  };
+  const toHave = async (fake: { readonly client: Call }, onAdvanced?: () => void) => {
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+    await draw(fake, onAdvanced);
+  };
+
+  it('is named first on "What do you have?", and one press takes it over and asks it to say hello', async () => {
+    const m = taking();
+    await toHave(m);
+    expect(find('[data-express-go]')?.dataset.expressGo).toBe('found');
+    expect(find('[data-express-go="found"]')?.textContent).toContain('Your Claude runs on Amazon Bedrock');
+    expect(find('[data-express-go="found"]')?.textContent).toContain('Profile acme.');
+    await press('[data-express-go="found"]');
+    await turns(60);
+    expect(m.imports).toEqual([{ kind: 'setup.import', include: ['claude-code'] }]);
+    expect(find('[data-express-answer]')).not.toBeNull();
+    expect(text()).toContain('Amazon Bedrock is taken over');
+    expect(m.hello.starts).toHaveLength(1);
+    expect(m.hello.starts[0]?.body).toMatchObject({ runtime: `/bin/${LOGIN}` });
+  });
+
+  it('comes back to the same page after a reload, and Back leaves the login where it is', async () => {
+    const m = taking();
+    m.hello.logins.add(LOGIN);
+    const ready = { at: 'ready', have: 'taken', tool: 'claude-code', login: LOGIN, taken: 'Amazon Bedrock' };
+    sessionStorage.setItem(PLACE, JSON.stringify(ready));
+    await draw(m);
+    await turns(40);
+    expect(text()).toContain('Amazon Bedrock is taken over');
+    await press('[data-step-back]');
+    await turns(30);
+    expect(text()).toContain('What do you have?');
+    expect([...m.hello.logins]).toEqual([LOGIN]);
+  });
+
+  it('says why nothing was taken over, and stays on the page', async () => {
+    await toHave(taking(BEDROCK, 'This device may not change that.'));
+    await press('[data-express-go="found"]');
+    await turns(20);
+    expect(find('[data-express-found-problem]')?.textContent).toBe('This device may not change that.');
+    expect(find('[data-express-go="found"]')?.textContent).toContain('Use it here');
+  });
+
+  it('with its key missing, imports nothing: it leads to the Advanced way', async () => {
+    const m = taking({ name: 'gate.example.test', detail: 'your own gateway', lacksKey: 'command' });
+    let asked = 0;
+    await toHave(m, () => {
+      asked += 1;
+    });
+    expect(find('[data-express-go="found"]')?.textContent).toContain('Enter the key yourself.');
+    await press('[data-express-go="found"]');
+    expect(asked).toBe(1);
+    expect(m.imports).toEqual([]);
+  });
+
+  it('a person who picked something else meanwhile is not pulled back', async () => {
+    const m = taking();
+    const held = gate();
+    const slow = routed(m.client, async (route, next) => {
+      if (route === 'POST /v1/runtimes/proposals/:proposalId/apply') await held.open;
+      return next();
+    });
+    await toHave({ client: slow });
+    await press('[data-express-go="found"]');
+    await turns();
+    expect(find('[data-express-go="found"]')?.textContent).toContain('Taking it over…');
+    await press('[data-express-go="deepseek"]');
+    held.release();
+    await turns(30);
+    expect(find('[data-express-key-page]')).not.toBeNull();
   });
 });

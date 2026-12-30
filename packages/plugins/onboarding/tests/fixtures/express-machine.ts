@@ -58,6 +58,31 @@ export function expressMachine(
   return { client: client as unknown as PluginClient, calls, logins, secrets };
 }
 
+/** What the machine's scan says of a person whose own Claude Code runs on a provider. */
+export const foundScan = (runsOn: object, tools: readonly object[] = []) => ({
+  machine: 'studio',
+  format: 'present',
+  tools,
+  harnesses: [
+    {
+      harness: 'claude-code',
+      installed: true,
+      account: { state: 'not-signed-in' },
+      runsOn,
+      mcpServers: [],
+      skills: [],
+      secretKeys: [],
+      missingCommands: [],
+      problems: [],
+    },
+  ],
+  runtimes: [],
+  updates: [],
+  duplicates: [],
+  notes: [],
+  importing: { available: true },
+});
+
 type Hello = 'ok' | 'question' | 'recovered' | 'reported' | 'error' | 'stopped';
 const TOOL = { harness: 'claude-code', label: 'Claude Code' };
 const runtime = (name: string, available = true) => ({

@@ -15,6 +15,8 @@ import {
   backFrom,
   cleanKey,
   type ExpressTool,
+  HAVES,
+  haveAt,
   haveOf,
   type KeyAnswer,
   type KeyPrefixes,
@@ -45,6 +47,7 @@ import {
   runFor,
   wordsOf,
 } from './express-ops.ts';
+import { FOUND_TOOL, type FoundSetup, findSetup, takeSetup } from '../found-setup/found-setup.ts';
 import { ConnectGithubPage } from './github-panel.tsx';
 import {
   type CutOff,
@@ -311,7 +314,50 @@ function Pages({
     });
   };
 
-  const have = place.at === 'start' || place.at === 'have' || place.at === 'ask' ? undefined : haveOf(place.have);
+  // Where the person's own Claude Code already runs: read once, quietly. Unread, the first question is as it always was.
+  const [found, setFound] = useState<FoundSetup | undefined>();
+  const [taking, setTaking] = useState(false);
+  const [notTaken, setNotTaken] = useState<string | undefined>();
+  useEffect(() => {
+    let live = true;
+    findSetup(client).then(
+      setup => live && setFound(setup),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  /** The page the press was made on, still open: a person who picked something else meanwhile is never pulled back. */
+  const here = useRef<Place>(place);
+  here.current = place;
+  const takeOver = (): void => {
+    if (found === undefined || taking) return;
+    if (found.lacksKey !== undefined) {
+      // Nothing to take over that could answer: the key is entered where a key of it is entered, or the Advanced way takes it.
+      const own = HAVES.find(each => each.preset === found.preset);
+      if (own === undefined) onAdvanced();
+      else go(placeFor(own));
+      return;
+    }
+    const from = here.current;
+    setTaking(true);
+    setNotTaken(undefined);
+    const run = runFor(client, TOOL_MS, async line => {
+      await getTool(line, FOUND_TOOL);
+      return takeSetup(line, found);
+    });
+    run.answer
+      .then(
+        login => {
+          if (here.current === from) go({ at: 'ready', have: 'taken', tool: FOUND_TOOL, login, taken: found.name });
+        },
+        (cause: unknown) => setNotTaken(wordsOf(cause)),
+      )
+      .finally(() => setTaking(false));
+  };
+
+  const have = place.at === 'start' || place.at === 'have' || place.at === 'ask' ? undefined : haveAt(place);
   // The foot line "tmux and git are installing. You can go on." stands on the pages between the first question and the working page.
   const note = place.at === 'have' || place.at === 'plan' || place.at === 'key' ? footNote(tools.view) : undefined;
   const page = (): ReactNode => {
@@ -349,6 +395,7 @@ function Pages({
           onPick={picked => go(placeFor(picked))}
           onAgent={onAdvanced}
           onElse={() => onAdvanced()}
+          found={found === undefined ? undefined : { setup: found, taking, problem: notTaken, onPress: takeOver }}
         />
       );
     if (place.at === 'plan')
@@ -926,7 +973,7 @@ function Ready({
   tools,
   onDone,
 }: At<'ready'> & { readonly tools: ExpressTools; readonly onDone: ExpressFlowProps['onDone'] }): ReactNode {
-  const have = haveOf(place.have);
+  const have = useMemo(() => haveAt(place), [place]);
   // The latest reading of the programs, for the work that runs outside a render.
   const toolsNow = useRef(tools);
   toolsNow.current = tools;
