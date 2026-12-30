@@ -226,6 +226,8 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const surface = useRef<HTMLElement | null>(null);
 
   const pass = useCallback((id: string, add: boolean) => {
+    // Whatever passes a card ends the way back to it: the card he came back to does not stand there for good.
+    if (add) setBackTo(held => (held === id ? null : held));
     setPassed(before => {
       const next = new Set(before);
       if (add) next.add(id);
