@@ -295,6 +295,9 @@ describe('a lead is refused nothing', () => {
       { seq: 2, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'dropped', reason: 'no' },
     ] as never;
     const w = world({ stage: 'dropped', spec: APPROVED_SPEC }, { dropped: { reason: 'no', at: NOW }, history });
+    // For a helper that is over: said by the rule itself, because its move goes by the plan first.
+    const helper = correctedWork(w.task(), { stage: 'work', reason: WHY }, NOW, {});
+    expect(helper.ok ? '' : helper.error.message).toContain('was dropped, and what was agreed about it is over');
     expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
     expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'work' } });
     expect(w.task().work.spec?.approved).toBeUndefined();
@@ -303,6 +306,25 @@ describe('a lead is refused nothing', () => {
   test('nobody triaged it: it goes and says so', async () => {
     const w = world({ stage: 'triage', triage: undefined });
     expect((await w.say('work')).next).toMatch(/without a triage, and without a plan the owner said yes to/u);
+    expect(w.stage()).toBe('work');
+  });
+
+  test('it says no reason: it goes, and the story says that none was given', async () => {
+    const w = world({ stage: 'failed', resumeTo: 'work', spec: APPROVED_SPEC });
+    expect((await w.work.move(ID, { stage: 'work' }, LEAD)).next).toContain('Moved without a reason');
+    expect(w.stage()).toBe('work');
+  });
+
+  test('words it takes for the owner’s and nobody finds: it goes, and says that they were not found', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() });
+    const { next } = await w.say('work', 'the owner said "just do it"');
+    expect(next).toContain('without the owner’s own word (what the reason quotes was not found)');
+    expect(w.task().work.spec?.approved).toBeUndefined();
+  });
+
+  test('the question about its plan cannot be taken back just now: it goes all the same', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, {}, { openFails: 'asks is down' });
+    expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
     expect(w.stage()).toBe('work');
   });
 
