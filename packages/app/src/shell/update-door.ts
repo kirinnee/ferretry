@@ -228,3 +228,9 @@ function pressRefused(cause: unknown): string {
   const said = cause instanceof Error ? cause.message.replace(/[.\s]+$/u, '') : '';
   return said === '' ? 'The update did not start.' : `The update did not start: ${said}.`;
 }
+
+/** Whether a computer's answer from its update door says a newer program is ready and no update runs: the only answer that is told quietly. */
+export const newerProgramReady = (raw: unknown): boolean => {
+  const door = DoorSchema.safeParse(raw).data;
+  return door !== undefined && door.behind === true && !door.running;
+};

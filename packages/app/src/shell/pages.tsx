@@ -6,6 +6,7 @@ import { destinationPath, useRouter } from '../router/router.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
 import { HomePage } from '../home/home-page.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
+import { useNewerProgramReady } from './newer-program.ts';
 import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
@@ -197,6 +198,8 @@ export function DaemonSettingsPage({
   useRuntimeVersion(runtime);
   const paired = runtime.daemons.get(daemon);
   const online = runtime.online(daemon);
+  // A round that closes nothing brings no line at the top of the pages: this is where a newer program is told, and the Updates page says it itself.
+  const newerReady = useNewerProgramReady(daemon);
   const tabs = runtime
     .listedSurfaces(daemon)
     .flatMap(entry => (entry.manifest.ui?.settings ?? []).map(setting => ({ plugin: entry.id, ...setting })));
@@ -279,6 +282,11 @@ export function DaemonSettingsPage({
                 {SCOPE_WORDS[scopeOf(active)]}
               </span>
             )}
+            {newerReady && tab !== 'updates' ? (
+              <span className="fy-settings-machine__newer" data-newer-program-line="" role="status">
+                A newer version is ready for this computer. Update it in Updates.
+              </span>
+            ) : null}
           </p>
         )}
       </header>

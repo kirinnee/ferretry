@@ -624,6 +624,17 @@
   text-align: center;
   pointer-events: none;
 }
+/* A newer program is ready for this computer: a small quiet dot after "Settings", no number, never animated. */
+.fy-nav__dot {
+  display: inline-block;
+  margin-left: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  vertical-align: middle;
+}
+.fy-nav__dot .sr-only,
 .fy-nav__badge .sr-only {
   position: absolute;
   width: 1px;
@@ -1158,4 +1169,8 @@
 .fy-main[data-machine-offline] [data-loading='panel'],
 .fy-main[data-machine-offline] [data-loading='page'] {
   display: none;
+}
+/* The one quiet line that says a newer program is ready for this computer: plain words in the machine line, never a bar. */
+.fy-settings-machine__newer {
+  font-size: calc(var(--fy-text-scale, 1) * 0.875rem);
 }

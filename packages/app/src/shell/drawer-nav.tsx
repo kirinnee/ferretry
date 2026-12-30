@@ -4,6 +4,7 @@ import { DevicePanels, NavCount, type NavForm } from './device-panels.tsx';
 import { Icon } from './icons.tsx';
 import { type NavTarget, useNavTargets } from './nav-targets.ts';
 import { useShell } from './context.tsx';
+import { useNewerProgramReady } from './newer-program.ts';
 import { Link } from './pages.tsx';
 import { BottomNavShortcuts } from './nav-shortcuts.tsx';
 
@@ -21,12 +22,36 @@ export function navPlacement(nav: { readonly side: string; readonly style: strin
   return nav.style === 'dock' ? 'dock' : 'list';
 }
 
-function Row({ target, rail, tip }: { readonly target: NavTarget; readonly rail: boolean; readonly tip?: boolean }) {
+/** The quiet sign at Settings that a newer program is ready for this computer: no number, no sound; not shown on the Settings page, which says it in words. */
+function NewerProgramDot({ daemon, current }: { readonly daemon: string | undefined; readonly current: boolean }) {
+  const ready = useNewerProgramReady(daemon);
+  if (!ready || current) return null;
+  return (
+    <span className="fy-nav__dot" data-newer-program="">
+      <span className="sr-only">A newer version is ready for this computer</span>
+    </span>
+  );
+}
+
+function Row({
+  target,
+  rail,
+  tip,
+  daemon,
+}: {
+  readonly target: NavTarget;
+  readonly rail: boolean;
+  readonly tip?: boolean;
+  /** The computer whose places these are: Settings says whether a newer program is ready for it. */
+  readonly daemon?: string | undefined;
+}) {
   const { entry, to, label, current, icon } = target;
   // A plugin's count for its own entry, summed over every machine (S4), on every nav form.
   const badge =
     entry.kind === 'screen' ? (
       <NavCount key="count" plugin={entry.screen.plugin} screen={entry.screen.id} label={label} />
+    ) : entry.item === 'settings' ? (
+      <NewerProgramDot key="newer" current={current} daemon={daemon} />
     ) : null;
   const body = (
     <>
@@ -64,7 +89,7 @@ export function DrawerNav({ daemon, rail }: { readonly daemon: string | undefine
   return (
     <nav className={`fy-nav fy-nav--drawer fy-nav--${rail ? 'rail' : 'column'}`} data-slot="nav" aria-label="Places">
       {targets.map(target => (
-        <Row key={target.key} target={target} rail={rail} />
+        <Row daemon={daemon} key={target.key} target={target} rail={rail} />
       ))}
       {panels ? <DevicePanels slot="nav" form={form} /> : null}
     </nav>
@@ -88,7 +113,7 @@ export function DrawerDock({ daemon, rail }: { readonly daemon: string | undefin
       aria-label="Places"
     >
       {targets.map(target => (
-        <Row key={target.key} target={target} rail={!words} tip />
+        <Row daemon={daemon} key={target.key} target={target} rail={!words} tip />
       ))}
     </nav>
   );
@@ -110,7 +135,7 @@ export function BottomNav({ daemon }: { readonly daemon: string | undefined }) {
       data-kb-hide=""
     >
       {targets.map(target => (
-        <Row key={target.key} target={target} rail={false} />
+        <Row daemon={daemon} key={target.key} target={target} rail={false} />
       ))}
       <BottomNavShortcuts />
     </nav>
