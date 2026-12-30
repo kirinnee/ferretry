@@ -28,13 +28,18 @@ export class ReplyItemController {
     if (!parsed.success) throw new Error(`"${typed}" is no agenda item: write its number, like A3`);
     const text = words.join(' ').trim();
     if (text === '') throw new Error(usage);
-    await this.client.call('POST /v1/agendas/:id/reply', {
+    const answered = (await this.client.call('POST /v1/agendas/:id/reply', {
       params: { id: parsed.data },
       body: { text },
       headers: { 'x-fy-request-id': crypto.randomUUID() },
-    });
+    })) as { readonly open?: unknown } | undefined;
     this.io.success(
       `your answer is on ${askReference(parsed.data)}: it is back with the owner, the question and its options as they were`,
     );
+    // The ferret may have read two questions and answered both in one: it says so, in one line, with this same command.
+    if (typeof answered?.open === 'string')
+      this.io.success(
+        `one more question of theirs is open: ${JSON.stringify(answered.open)}. Answered already? Say so in one line with the same command.`,
+      );
   }
 }

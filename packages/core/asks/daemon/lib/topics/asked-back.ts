@@ -160,12 +160,22 @@ const settle = (stand: Stand, row: AskDb): Settled => {
   const lines = stand.lines
     .filter(each => !isOwner(each.who) && each.who !== 'asks' && each.who !== 'daemon')
     .map(each => ({ by: each.who, words: each.text, at: each.at }));
+  const gives = stand.lines.filter(
+    each => each.who === 'daemon' && (each.text.startsWith(NO_ANSWER_LEAD) || each.text.endsWith(STOPPED_TAIL)),
+  );
   let next = 0;
-  const pairs = stand.asked.map(question => {
+  const pairs = stand.asked.map((question, place) => {
     // Lines older than the question are no answer to it, and none that stands before a taken one is taken after it.
     while (next < lines.length && (lines[next] as Said).at < question.at) next += 1;
     const line = lines[next];
     if (line === undefined) return undefined;
+    // A give-back that stands between this question and the next ends it: what the ferret writes after that is for the newer one.
+    const following = stand.asked[place + 1];
+    const ended =
+      following === undefined
+        ? undefined
+        : gives.find(each => each.at >= question.at && each.at <= following.at && each.at < line.at);
+    if (ended !== undefined) return undefined;
     next += 1;
     return line;
   });
@@ -280,7 +290,7 @@ export async function replyToAsked(
   ref: AskRef,
   input: { readonly text: string },
   meta: RequestMeta,
-): Promise<{ readonly etag: string }> {
+): Promise<{ readonly etag: string; readonly open?: string }> {
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = meta.by ?? caller;
   const text = input.text.trim();
@@ -298,7 +308,7 @@ export async function replyToAsked(
       const seen = await store.seen(by, requestId);
       if (seen !== undefined) {
         if (seen.digest !== digest) throw reused(requestId);
-        return JSON.parse(seen.result) as { etag: string };
+        return JSON.parse(seen.result) as { etag: string; open?: string };
       }
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== 'agenda') throw new AskNotFoundError(ref);
@@ -317,7 +327,12 @@ export async function replyToAsked(
       const stand = await standOf(ctx, row.id);
       if (stand === undefined || settle(stand, row).pending === 0) throw new AskRefusedError(NOT_ASKED(ref), 'invalid');
       const at = clock.now();
-      const result = { etag: etagOf(idText(row.id), row.version + 1) };
+      // The ferret may have read two questions and written one answer: the next one that nobody answered is named in what it hears back.
+      const stillOpen = stand.asked.filter((_, place) => settle(stand, row).pairs[place] === undefined)[1];
+      const result = {
+        etag: etagOf(idText(row.id), row.version + 1),
+        ...(stillOpen === undefined ? {} : { open: stillOpen.words }),
+      };
       const done = await store.commit({
         request: { caller: by, requestId, digest, result: JSON.stringify(result) },
         statements: [
@@ -337,9 +352,9 @@ export async function replyToAsked(
         throw new AskRefusedError(`${ref} changed while you wrote: read it again, then reply`, 'stale');
       const answer = unwrap(done);
       if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
-      return JSON.parse(answer.result) as { etag: string };
+      return JSON.parse(answer.result) as { etag: string; open?: string };
     });
-  })) as { etag: string };
+  })) as { etag: string; open?: string };
 }
 
 /**
@@ -354,7 +369,7 @@ export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string, wh
     const { store, clock } = ctx.deps;
     if ((await store.seen('asks', requestId)) !== undefined) return false;
     const row = await store.ask(numberOf(ref));
-    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open' || row.waiting === 'snoozed') return false;
+    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open') return false;
     const stand = await standOf(ctx, row.id);
     if (stand === undefined) return false;
     const settled = settle(stand, row);
