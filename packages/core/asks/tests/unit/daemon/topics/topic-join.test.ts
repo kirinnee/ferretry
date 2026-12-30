@@ -549,8 +549,11 @@ describe('what is written on the target after the join is kept', () => {
     }));
     const into = await made('ferret-a', full);
     const from = await made('ferret-a');
+    const wordsVersion = (await rig.store().ask(number(into)))?.version;
     tick += 1;
     const result = await topics.joinTopics('host', into, { from: [from] });
+    // Nothing fit and nothing else changed on the target: its words stand at the very version they were.
+    expect((await rig.store().ask(number(into)))?.version).toBe(wordsVersion);
     expect(result.tabs).toBe(0);
     expect(result.notes.join(' ')).toContain('none was made');
     expect(((await bodyOf(into)).tabs ?? []).map(tab => tab.id)).toEqual(full.map(tab => tab.id));
