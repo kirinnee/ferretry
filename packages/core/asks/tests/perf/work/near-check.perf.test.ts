@@ -91,7 +91,8 @@ beforeAll(async () => {
     [first.id, 20_000],
   ] as const) {
     await copies('asks', 'id', Number(ref.slice(1)), from, over);
-    await copies('ask_objects', 'ask_id', Number(ref.slice(1)), from, {});
+    // The copies of the item ask something: one that only tells is no question a ferret could ask twice.
+    await copies('ask_objects', 'ask_id', Number(ref.slice(1)), from, ref === topic ? {} : { action: "'choice'" });
   }
 });
 afterAll(async () => await rig.dispose());
