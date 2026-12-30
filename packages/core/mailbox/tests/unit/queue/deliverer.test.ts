@@ -67,6 +67,9 @@ class World {
   launching = false;
   /** Whether the harness takes a message with its send-now chord (Claude Code), as the view says. */
   sendsNow = false;
+  /** Whether a message waits for the end of the running turn (Codex), and who may stop that turn. */
+  waitsForTurn = false;
+  mayStop: () => Promise<boolean> = async () => true;
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
   nowMs = T0;
@@ -113,6 +116,7 @@ class World {
             pane: this.pane,
             launching: this.launching,
             ...(this.sendsNow ? { sendsNow: true } : {}),
+            ...(this.waitsForTurn && this.pane.activeWork ? { waitsForTurn: true } : {}),
           };
         },
         transport: {
@@ -133,6 +137,7 @@ class World {
             this.clears += 1;
             return this.ownDraft();
           },
+          mayStop: async () => await this.mayStop(),
           recheck: async () => {
             this.rechecks += 1;
             this.onRecheck();
@@ -1314,6 +1319,95 @@ describe('lanes, the compacting wait and the 1 s look', () => {
     await world.deliverer.enqueued(ID);
 
     should(world.log.filter(event => event.kind === 'promoted')).be.empty();
+  });
+});
+
+describe('a Codex ferret at work, whose own queue stays shut after a stop', () => {
+  const world = (...messages: QueuedMessage[]): World => {
+    const built = new World(...messages);
+    built.waitsForTurn = true;
+    return built;
+  };
+  /** The turn is over, to its end or by a stop: either way the pane rests at its prompt. */
+  const rest = (w: World): void => {
+    w.pane = pane({ activeWork: false, promptReady: true });
+  };
+
+  it('should hand nothing over while the turn runs, say it waits for its end, and look again within a second', async () => {
+    const w = world(message('a', 'human'), message('b', 'human', 1), message('c', 'agent', 2));
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).be.empty();
+    should(w.queue.map(entry => [entry.state, entry.waitReason])).eql([
+      ['queued', 'busy'],
+      ['queued', 'busy'],
+      ['queued', 'busy'],
+    ]);
+    should(w.scheduled.at(-1)).equal(defaultQueueDeliverySettings.gatedLookMs);
+  });
+
+  it('should hand three waiting messages over after a stop, each once and in the order they were written', async () => {
+    const w = world(message('a', 'human'), message('b', 'human', 1), message('c', 'human', 2));
+    w.answers.push({ kind: 'unproven' }, { kind: 'unproven' }, { kind: 'unproven' });
+    await w.deliverer.enqueued(ID);
+
+    for (const id of ['a', 'b', 'c']) {
+      rest(w);
+      await w.deliverer.look(ID);
+      should(w.handed.at(-1)).equal(id);
+      w.fates.set(id, 'delivered');
+      w.pane = pane();
+      await w.deliverer.look(ID);
+    }
+
+    should(w.handed).eql(['a', 'b', 'c']);
+    should(w.queue.map(entry => entry.state)).eql(['read', 'read', 'read']);
+  });
+
+  it('should let the owner’s Send now through at once, with the words that waited before it in the same turn', async () => {
+    const alone = world(message('now', 'human', 0, { interrupt: true }));
+    await alone.deliverer.enqueued(ID);
+    should(alone.handed).eql(['now']);
+
+    const w = world(message('a', 'human'), message('now', 'human', 1, { interrupt: true }), message('b', 'human', 2));
+    await w.deliverer.enqueued(ID);
+    should(w.deliveries.map(entry => entry.delivery.members.map(member => member.id))).eql([['a', 'now']]);
+    should(w.state('b')).containEql({ state: 'queued', waitReason: 'busy' });
+  });
+
+  it('should keep a --now waiting that may not stop this ferret, and one whose right could not be read', async () => {
+    for (const may of [async () => false, async () => await Promise.reject(new Error('no list'))]) {
+      const w = world(message('peer', 'agent', 0, { interrupt: true }));
+      w.mayStop = may;
+
+      await w.deliverer.enqueued(ID);
+
+      should(w.handed).be.empty();
+      should(w.state('peer')?.waitReason).equal('busy');
+    }
+  });
+
+  it('should still name what really stands in the way first: a draft in the box', async () => {
+    const w = world(message('a', 'human'));
+    w.pane = pane({ draft: 'half a line' });
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.state('a')?.waitReason).equal('draft');
+  });
+
+  it('should take the words that waited along with a Send now also when a draft of ours was cleared first', async () => {
+    const w = world(message('now', 'human', 0, { interrupt: true }));
+    w.pane = pane({ draft: 'ours' });
+    w.ownDraft = () => {
+      w.pane = pane();
+      return { kind: 'clear' };
+    };
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).eql(['now']);
   });
 });
 

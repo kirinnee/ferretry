@@ -8,7 +8,8 @@ import type { SendPaneObservation, SendTarget } from '../send/types.ts';
  * THE OWNER'S RULE (2026-10-30): "it should submit even if a conversation is working. Ready just means
  * the input box is empty." So a message is held only for what would make typing wrong — a draft in the
  * box, a question or dialog on screen, a session still starting — never because a turn is running: the
- * harness queues text typed mid-turn itself.
+ * harness queues text typed mid-turn itself. The one exception is a harness that would not start such a message before the
+ * turn ends and holds it after a stop (`waitsForTurn`, Codex): there the message waits here and goes in when the turn is over.
  */
 
 /** What delivery reads of a session before it types: its record, its pane, and whether it is starting. */
@@ -18,6 +19,11 @@ export interface DeliveryView {
   readonly launching: boolean;
   /** The ferret's harness sends a message to a BUSY pane with a send-now chord (Claude Code), so a flurry is coalesced. */
   readonly sendsNow?: boolean | undefined;
+  /**
+   * The pane is at work and its harness starts a handed message only after the turn, and none after a turn that was cut off
+   * (Codex): handed over now, it would sit there after a stop, and every later message would wait behind it.
+   */
+  readonly waitsForTurn?: boolean | undefined;
 }
 
 /**
@@ -59,8 +65,13 @@ export function typingSenderOf(request: {
  *
  * A stopped session is NOT held: the send path revives it with the message as its first turn, exactly as
  * a person's send to it does today. A pane that cannot be read is the caller's to say (`unreadable`).
+ * `now`: the message stops the running turn itself, so it never waits for that turn's end.
  */
-export function reasonForWaiting(view: DeliveryView, sender: SendSenderKind = 'human'): QueueWaitReason | undefined {
+export function reasonForWaiting(
+  view: DeliveryView,
+  sender: SendSenderKind = 'human',
+  now = false,
+): QueueWaitReason | undefined {
   if (view.launching) return 'launching';
   if (view.target.pendingQuestion !== undefined) return 'question';
   if (!view.pane.alive || view.pane.dead) return undefined;
@@ -72,6 +83,7 @@ export function reasonForWaiting(view: DeliveryView, sender: SendSenderKind = 'h
   if (view.pane.startupParked === true) return 'launching';
   if (view.pane.draft !== undefined && view.pane.draft.trim() !== '') return 'draft';
   if (heldForTyping(view.pane, sender)) return 'typing';
+  if (view.waitsForTurn === true && !now) return 'busy';
   return undefined;
 }
 

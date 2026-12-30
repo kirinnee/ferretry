@@ -278,6 +278,12 @@ describe('send path: whether the harness takes a busy send as send-now', () => {
     expect(await harnessSendTerminal(seamOf({})).sendsNow?.(ID)).toBe(false);
   });
 
+  test('waitsForTurn is what the ferret’s harness says, and no seam says no', async () => {
+    expect(await harnessSendTerminal(seamOf({ waitsForTurn: () => true })).waitsForTurn?.(ID)).toBe(true);
+    expect(await harnessSendTerminal(seamOf({})).waitsForTurn?.(ID)).toBe(false);
+    expect(await harnessSendTerminal(seamOf(undefined)).waitsForTurn?.(ID)).toBe(false);
+  });
+
   test('a ferret with no harness seam is not one that sends now, and nothing is thrown for asking', async () => {
     expect(await harnessSendTerminal(seamOf(undefined)).sendsNow?.(ID)).toBe(false);
   });

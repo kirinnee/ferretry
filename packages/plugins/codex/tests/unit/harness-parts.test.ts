@@ -56,7 +56,7 @@ const OWNERS: Record<string, string[]> = {
   forkPart: ['fork'],
   historyPart: ['historySources'],
   homePart: ['homeFor', 'prepareHome'],
-  identityPart: ['accepts', 'facts', 'key', 'turnStop'],
+  identityPart: ['accepts', 'facts', 'holdsQueueAfterStop', 'key', 'turnStop'],
   injectPart: ['deliveryChannel', 'inject', 'sendProtocol'],
   launchSettingsPart: ['launchSettings'],
   lifecyclePart: ['resume', 'start', 'stop'],

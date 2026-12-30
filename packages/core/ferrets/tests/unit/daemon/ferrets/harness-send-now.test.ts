@@ -66,3 +66,10 @@ test('Harness names the chord as an optional member beside turnStop', () => {
   };
   expect(harness.sendNow).toEqual(['C-x', 'C-s']);
 });
+
+test('the seam says whether a message waits for the running turn: only for a harness that holds its queue after a stop', async () => {
+  const f = await running(undefined);
+  expect(f.seam.waitsForTurn?.()).toBe(false);
+  (f.harness as { holdsQueueAfterStop?: true }).holdsQueueAfterStop = true;
+  expect(f.seam.waitsForTurn?.()).toBe(true);
+});

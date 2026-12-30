@@ -254,6 +254,8 @@ export interface SendTerminal {
    * held a moment and goes as one turn. Absent: it does not. Reads only.
    */
   sendsNow?(id: SessionId): Promise<boolean>;
+  /** Whether a message for this ferret waits for the end of the running turn (Codex). Absent: it does not. Reads only. */
+  waitsForTurn?(id: SessionId): Promise<boolean>;
 }
 
 /** Where a send's fate is decided, told each time a transport finishes so it can look. */

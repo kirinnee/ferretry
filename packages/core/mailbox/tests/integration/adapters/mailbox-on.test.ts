@@ -94,6 +94,7 @@ class Daemon {
             return { ferret: ID, disposition: 'sent', sendId: request.sendId, fate: 'accepted' };
           },
           finishOwnDraft: async () => ({ kind: 'clear' as const }),
+          mayStop: async () => true,
         },
         { list: async () => [...disk.ledger].map(([sendId, fate]) => ({ sendId, fate }) as LedgerRecord) },
         { check: async () => undefined },

@@ -683,6 +683,12 @@ export interface Harness extends HarnessBackground {
    */
   readonly turnStop?: HarnessStop;
   /**
+   * Additive: this harness starts a handed message (`inject`) only when the running turn has ended, and after a turn that was
+   * CUT OFF it starts none until something is typed in its window (Codex). A message for a ferret at work therefore waits in
+   * Ferretry's own queue and is handed over when the turn is over. Absent: a message is handed over while a turn runs.
+   */
+  readonly holdsQueueAfterStop?: true;
+  /**
    * Additive (burst send): the chord that sends a message to a BUSY pane now (Claude Code: `C-x C-s`, `chat:sendNow`: cut the
    * running turn and submit), in place of the harness's own queue. The harness pins it where it reads its key bindings, so a
    * person's bindings cannot change it. Absent: a message to a busy pane goes to the harness's queue as it always did.

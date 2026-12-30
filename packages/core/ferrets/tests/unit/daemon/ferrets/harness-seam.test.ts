@@ -294,6 +294,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'submitComposer',
     'transcript',
     'transcriptBytes',
+    'waitsForTurn',
   ]);
   expect(Object.keys(f.seam.transcript).sort()).toEqual([
     'find',

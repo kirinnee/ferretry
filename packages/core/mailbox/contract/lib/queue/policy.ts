@@ -119,6 +119,7 @@ export interface PlanView {
   readonly target: SendTarget;
   readonly pane?: SendPaneObservation | undefined;
   readonly sendsNow?: boolean | undefined;
+  readonly waitsForTurn?: boolean | undefined;
 }
 
 /** Every status from which an FYI alone must not revive the session. */
@@ -174,6 +175,18 @@ function flurryPlan(
 }
 
 /**
+ * Where messages wait for the running turn to end (`waitsForTurn`, Codex), the owner's Send now must not wait behind their own
+ * earlier words: everything of theirs up to it goes as ONE turn, in the order it was written, and the turn is stopped once.
+ * `undefined` when nobody asked for now, or the message that did is the first one anyway.
+ */
+function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): readonly QueuedMessage[] | undefined {
+  if (view.waitsForTurn !== true) return undefined;
+  const owners = waiting.filter(message => message.sender === 'human');
+  const last = owners.findLastIndex(message => message.interrupt === true);
+  return last > 0 ? owners.slice(0, last + 1) : undefined;
+}
+
+/**
  * WHAT TO DELIVER NEXT, and whether to deliver yet — the one decision for a session's queue. Pure: the
  * clock and the receiver's live state come in as arguments.
  *
@@ -181,7 +194,8 @@ function flurryPlan(
  *  1b. A FLURRY to a busy pane sent to with a send-now chord (`flurryPlan`): the owner's and ferrets' messages wait a
  *     short window and go as ONE turn in the order they arrived, so the running turn is cut once, not N times; every
  *     bubble still gets its own tick (`deliveredAs`). Anything else falls to the rules below.
- *  2. A person's message goes at once, alone, never combined (except in a flurry, 1b) — so its bubble, its read tick and the
+ *  1c. The owner's Send now to a pane whose messages wait for the turn takes their earlier waiting words with it (`ownersUpToNow`).
+ *  2. A person's message goes at once, alone, never combined (except in 1b and 1c) — so its bubble, its read tick and the
  *     agenda's reply stay one-to-one with what was typed.
  *  3. A ferret's message that is DUE (see `isDue`) flushes every pending ferret message with it, in
  *     acceptance order, up to `batchMax`: a blocker carries the actions and FYIs waiting, a due action
@@ -204,6 +218,8 @@ export function planDelivery(
   if (first === undefined) return undefined;
   const flurry = flurryPlan(messages, waiting, view, Date.parse(now), settings);
   if (flurry !== undefined) return flurry;
+  const cut = ownersUpToNow(waiting, view);
+  if (cut !== undefined) return { kind: 'batch', members: cut };
   const human = waiting.find(message => message.sender === 'human');
   if (human !== undefined) return { kind: 'single', message: human };
   // A stopped session is never started by a message of a ferret or of the daemon, so none waits on one that would: each

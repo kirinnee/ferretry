@@ -61,6 +61,7 @@ function transport(answer: SendResult | Error, records: readonly LedgerRecord[] 
         return answer;
       },
       finishOwnDraft: async () => ({ kind: 'clear' as const }),
+      mayStop: async (_id, request) => request.now === true && request.senderSessionId === undefined,
     },
     { list: async () => records },
     { check: async id => void checked.push(id) },
@@ -313,6 +314,13 @@ describe('SendPathQueueTransport', () => {
 
     should(await subject.clearOwnDraft(ID)).deepEqual({ kind: 'clear' });
   });
+
+  it('should ask the typing send whether a message that wants the turn stopped may stop it', async () => {
+    const { subject } = transport(sent());
+
+    should(await subject.mayStop(ID, one(message({ sender: 'human', interrupt: true })))).be.true();
+    should(await subject.mayStop(ID, one(message({ sender: 'agent', from: 'peer', interrupt: true })))).be.false();
+  });
 });
 
 describe('typedRequestOf', () => {
@@ -434,6 +442,22 @@ describe('SendPathDeliveryView', () => {
 
     should(await sends.view(ID)).deepEqual({ target, pane, launching: false, sendsNow: true });
     should(await throws.view(ID)).deepEqual({ target, pane, launching: false });
+  });
+
+  it('should say a message waits for the running turn when the harness holds its queue, and never of an idle pane', async () => {
+    const at = async (activeWork: boolean, waitsForTurn: () => Promise<boolean>): Promise<boolean | undefined> =>
+      (
+        await new SendPathDeliveryView(
+          { read: async () => target },
+          { observe: async () => ({ ...pane, activeWork }), waitsForTurn },
+          { launching: () => false },
+        ).view(ID)
+      ).waitsForTurn;
+
+    should(await at(true, async () => true)).be.true();
+    should(await at(false, async () => true)).be.undefined();
+    should(await at(true, async () => false)).be.undefined();
+    should(await at(true, async () => await Promise.reject(new Error('no seam')))).be.undefined();
   });
 
   it('should refuse a session with no record', async () => {
