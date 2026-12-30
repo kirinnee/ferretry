@@ -173,6 +173,8 @@ describe('one question for one plan: an item that is about the task has its yes,
     ] as const) {
       expect((await acts(host)).map(act => act.id)).toEqual([question]);
       expect(await tabsOf(host)).toEqual([`spec ${task}`]);
+      // Written with no tabs, it has one now: a page that is told to leave them out would never open it.
+      expect((await topics.readAgenda(host, { existing: false }))?.page?.leftOut).toEqual([]);
     }
     const stored = await rig
       .db()
