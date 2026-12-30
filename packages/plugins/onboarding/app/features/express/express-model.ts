@@ -23,7 +23,7 @@ const TOOLS: readonly { readonly key: ExpressTool; readonly name: string; readon
   {
     key: 'claude-code',
     name: 'Claude Code',
-    runs: ['claude', 'deepseek', 'glm', 'minimax', 'kimi', 'openrouter'],
+    runs: ['claude', 'deepseek', 'glm', 'minimax', 'kimi', 'openrouter', 'vercel', 'bedrock'],
   },
   {
     key: 'codex',
@@ -55,6 +55,8 @@ export interface Have {
   /** The tools that can run on it, the one Ferretry takes first. */
   readonly tools: readonly [ExpressTool, ...ExpressTool[]];
   readonly plan?: { readonly tool: ExpressTool; readonly line: string };
+  /** A cloud: it asks for a profile of this computer (this preset) or a key, and a region (`cloud-page.tsx`). */
+  readonly cloud?: { readonly profilePreset: string };
 }
 
 const ROWS: readonly Omit<Have, 'tools'>[] = [
@@ -118,6 +120,22 @@ const ROWS: readonly Omit<Have, 'tools'>[] = [
     keyOf: 'Mistral',
     keyPage: 'https://console.mistral.ai/api-keys',
   },
+  {
+    id: 'vercel',
+    name: 'Vercel',
+    preset: 'vercel-ai-gateway',
+    keyOf: 'Vercel',
+    // Vercel's own link to the page of whichever team is open (https://vercel.com/docs/ai-gateway/authentication-and-byok/api-keys).
+    keyPage: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys&title=AI+Gateway+API+Keys',
+  },
+  {
+    id: 'bedrock',
+    name: 'Amazon Bedrock',
+    preset: 'amazon-bedrock-api-key',
+    keyOf: 'Amazon Bedrock',
+    keyPage: 'https://console.aws.amazon.com/bedrock',
+    cloud: { profilePreset: 'amazon-bedrock' },
+  },
 ];
 
 export const HAVES: readonly Have[] = ROWS.map(row => ({ ...row, tools: toolsFor(row.id) }));
@@ -137,6 +155,19 @@ export const takenHave = (name: string): Have => ({
   keyPage: '',
   tools: ['claude-code'],
 });
+
+/**
+ * What Express itself made for the place it stands on, by name: Back takes exactly that away. A login that was taken over, or that a sign-in
+ * made, is the person's own and stays.
+ */
+export const madeFor = (
+  place: Extract<Place, { readonly at: 'ready' }>,
+): { readonly login?: string; readonly secret?: string } =>
+  place.secret !== undefined
+    ? { login: place.login, secret: place.secret }
+    : haveOf(place.have)?.cloud === undefined
+      ? {}
+      : { login: place.login };
 
 /** The thing a place is about. */
 export const haveAt = (place: Extract<Place, { readonly have: string }>): Have | undefined =>
@@ -219,6 +250,7 @@ export type Place =
   /** The computer's password, asked right after the press on Express, only where sudo asks (and only when programs are missing). */
   | { readonly at: 'ask'; readonly restarted?: boolean; readonly from?: Place }
   | { readonly at: 'plan'; readonly have: string }
+  | { readonly at: 'cloud'; readonly have: string }
   | { readonly at: 'key'; readonly have: string; readonly tool: ExpressTool }
   | {
       readonly at: 'ready';
@@ -235,7 +267,11 @@ export const START: Place = { at: 'start' };
 
 /** The page a choice opens: a plan's sign-in, or the key page that already knows whose key it is. */
 export const placeFor = (have: Have): Place =>
-  have.plan === undefined ? { at: 'key', have: have.id, tool: have.tools[0] } : { at: 'plan', have: have.id };
+  have.plan !== undefined
+    ? { at: 'plan', have: have.id }
+    : have.cloud !== undefined
+      ? { at: 'cloud', have: have.id }
+      : { at: 'key', have: have.id, tool: have.tools[0] };
 
 /** Back, always one page. The working page goes back to where its login came from. */
 export function backFrom(place: Place): Place | undefined {
@@ -247,6 +283,7 @@ export function backFrom(place: Place): Place | undefined {
     case 'have':
       return START;
     case 'plan':
+    case 'cloud':
       return { at: 'have' };
     case 'key':
       return haveOf(place.have)?.plan === undefined ? { at: 'have' } : { at: 'plan', have: place.have };
@@ -272,7 +309,9 @@ export function readPlace(raw: string | null): Place {
         at: 'ask',
         ...(more.restarted === true ? { restarted: true } : {}),
         // Only a page Express can come back to: never another "ask", never the start.
-        ...(from.at === 'have' || from.at === 'plan' || from.at === 'key' || from.at === 'ready' ? { from } : {}),
+        ...(from.at === 'have' || from.at === 'plan' || from.at === 'cloud' || from.at === 'key' || from.at === 'ready'
+          ? { from }
+          : {}),
       };
     }
     const taken = (value as { readonly taken?: unknown }).taken;
@@ -283,6 +322,7 @@ export function readPlace(raw: string | null): Place {
           ? haveOf(value.have)
           : undefined;
     if (have === undefined) return START;
+    if (value.at === 'cloud') return have.cloud === undefined ? START : { at: 'cloud', have: have.id };
     if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
     const tool = have.tools.find(key => key === value.tool);
     if (tool === undefined) return START;
@@ -351,7 +391,8 @@ export function answerProblem(have: Have, said: string): string | undefined {
   if (!/^(?:API Error\b|Invalid API key\b|Credit balance is too low|Failed to authenticate\b)/u.test(said))
     return undefined;
   // A login that was taken over may have no key at all (an AWS profile): only the provider's own words are right about it.
-  if (have.id === TAKEN) return `${have.name} did not answer. It said: ${said.slice(0, 200)}`;
+  if (have.id === TAKEN || have.cloud !== undefined)
+    return `${have.name} did not answer. It said: ${said.slice(0, 200)}`;
   const status = Number(/\b([45]\d\d)\b/u.exec(said)?.[1]);
   if (status === 402 || /balance|credit/iu.test(said))
     return `There is no money left on your ${have.keyOf} account. Add some there, then try again.`;
@@ -396,9 +437,11 @@ export function tasksOf(
       words:
         have.id === TAKEN
           ? `${have.name} is taken over`
-          : have.plan === undefined
-            ? `${have.name} key saved`
-            : `${have.name} is connected`,
+          : have.cloud !== undefined
+            ? `${have.name} is set up`
+            : have.plan === undefined
+              ? `${have.name} key saved`
+              : `${have.name} is connected`,
       state: 'done',
     },
     ...beside,

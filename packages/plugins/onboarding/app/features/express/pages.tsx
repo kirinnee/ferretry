@@ -189,7 +189,10 @@ export function HavePage({
   onAgent,
   onElse,
   found,
+  onShell,
 }: {
+  /** Nothing was found: a person whose Bedrock stands in their shell (which nobody reads) enters it. Absent while that is not known. */
+  readonly onShell?: (() => void) | undefined;
   /** The person's own Claude Code already runs somewhere: that stands first, and one press takes it over. */
   readonly found?:
     | {
@@ -266,6 +269,15 @@ export function HavePage({
           </div>
           <p className="fy-ex-small" data-express-runs="">
             {KEYS_RUN_LINE}
+            {onShell === undefined ? null : (
+              <>
+                {' '}
+                Do you use Bedrock from your shell?{' '}
+                <button type="button" className="fy-inline-action" onClick={onShell} data-express-shell="">
+                  Enter it here
+                </button>
+              </>
+            )}
           </p>
           <Go
             id="else"

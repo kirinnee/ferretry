@@ -6,7 +6,9 @@ import {
   cleanKey,
   HAVES,
   haveOf,
+  haveAt,
   KEYS_RUN_LINE,
+  madeFor,
   pickWith,
   placeFor,
   readPlace,
@@ -159,5 +161,59 @@ describe('the kept place', () => {
     expect(backFrom({ at: 'have' })).toEqual({ at: 'start' });
     expect(backFrom({ at: 'key', have: 'claude', tool: 'claude-code' })).toEqual({ at: 'plan', have: 'claude' });
     expect(backFrom({ at: 'key', have: 'glm', tool: 'claude-code' })).toEqual({ at: 'have' });
+  });
+});
+
+describe('Vercel and Amazon Bedrock stand in the list', () => {
+  it('Vercel is a key like the others; Bedrock asks for a profile or a key first; both run in Claude Code', () => {
+    expect(placeFor(have('vercel'))).toEqual({ at: 'key', have: 'vercel', tool: 'claude-code' });
+    expect(placeFor(have('bedrock'))).toEqual({ at: 'cloud', have: 'bedrock' });
+    expect([have('vercel').tools, have('bedrock').tools]).toEqual([['claude-code'], ['claude-code']]);
+    const ids = presets.map(preset => preset.id);
+    for (const id of ['vercel-ai-gateway', 'amazon-bedrock-api-key', 'amazon-bedrock']) expect(ids).toContain(id);
+  });
+
+  it('the Bedrock page comes back after a reload, and Back leads to the question', () => {
+    const place = { at: 'cloud', have: 'bedrock' } as const;
+    expect(readPlace(JSON.stringify(place))).toEqual(place);
+    expect(readPlace(JSON.stringify({ at: 'ask', from: place }))).toEqual({ at: 'ask', from: place });
+    expect(readPlace(JSON.stringify({ at: 'cloud', have: 'deepseek' }))).toEqual({ at: 'start' });
+    expect(backFrom(place)).toEqual({ at: 'have' });
+  });
+
+  it('says what Amazon said, never "this key", for a login that may have none', () => {
+    expect(answerProblem(have('bedrock'), 'API Error: 403 no access to the model')).toBe(
+      'Amazon Bedrock did not answer. It said: API Error: 403 no access to the model',
+    );
+    expect(tasksOf(have('bedrock'), 'claude-code', 'tool', false)[0]?.words).toBe('Amazon Bedrock is set up');
+  });
+});
+
+describe('a login that was taken over', () => {
+  const place = { at: 'ready', have: 'taken', tool: 'claude-code', login: 'l', taken: 'Amazon Bedrock' } as const;
+
+  it('carries its provider’s name through a reload', () => {
+    expect(readPlace(JSON.stringify(place))).toEqual(place);
+    expect(haveAt(place)?.name).toBe('Amazon Bedrock');
+    expect(tasksOf(haveAt(place) as never, 'claude-code', 'tool', false)[0]?.words).toBe(
+      'Amazon Bedrock is taken over',
+    );
+    expect(answerProblem(haveAt(place) as never, 'API Error: 403 no')).toContain('It said: API Error: 403 no');
+    expect(readPlace(JSON.stringify({ ...place, taken: '' }))).toEqual({ at: 'start' });
+    expect(readPlace(JSON.stringify({ at: 'key', have: 'taken', tool: 'claude-code', taken: 'x' }))).toEqual({
+      at: 'start',
+    });
+  });
+
+  it('is never taken away by Back; what Express made itself is', () => {
+    expect(madeFor(place)).toEqual({});
+    expect(madeFor({ at: 'ready', have: 'claude', tool: 'claude-code', login: 'mine' })).toEqual({});
+    expect(madeFor({ at: 'ready', have: 'bedrock', tool: 'claude-code', login: 'bedrock' })).toEqual({
+      login: 'bedrock',
+    });
+    expect(madeFor({ at: 'ready', have: 'vercel', tool: 'claude-code', login: 'v', secret: 'K' })).toEqual({
+      login: 'v',
+      secret: 'K',
+    });
   });
 });

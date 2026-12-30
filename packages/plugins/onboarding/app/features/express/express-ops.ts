@@ -273,6 +273,8 @@ export async function takeKey(
   tool: ExpressTool,
   key: string,
   making: (names: Made) => void = () => undefined,
+  /** Plain variables the person gave themselves (a cloud's region), over the preset's own. */
+  given: Readonly<Record<string, string>> = {},
 ): Promise<KeyAnswer> {
   let secret: string | undefined;
   let login: string | undefined;
@@ -296,7 +298,7 @@ export async function takeKey(
       halves: [tool],
       store: 'environment',
       preset: preset.id,
-      env: loginEnvironment(preset, tool, name),
+      env: { ...loginEnvironment(preset, tool, name), ...given },
     });
     const test = LoginTestResultSchema.parse(
       await client.call('POST /v1/logins/:loginId/test', { params: { loginId: id }, body: {} }),
@@ -320,6 +322,45 @@ export async function takeKey(
     // A sentence that carries the key back is never shown, whoever wrote it.
     const words = wordsOf(cause);
     return { kind: 'failed', words: words.includes(key) ? NO_ANSWER : words };
+  }
+}
+
+/**
+ * Makes the login of a cloud that an AWS profile of this computer signs in: the profile is named and nothing of it is read or copied. There is
+ * no free check, so it answers 'unchecked'. Never throws. `making` hears the name before anything is written.
+ */
+export async function takeProfile(
+  client: Client,
+  have: Have,
+  tool: ExpressTool,
+  { profile, region }: { readonly profile: string; readonly region: string },
+  making: (names: Made) => void = () => undefined,
+): Promise<
+  { readonly kind: 'unchecked'; readonly login: string } | { readonly kind: 'failed'; readonly words: string }
+> {
+  let login: string | undefined;
+  try {
+    const [presets, logins] = await Promise.all([presetsOf(client), loginsOf(client)]);
+    const preset = presets.find(candidate => candidate.id === have.cloud?.profilePreset);
+    if (preset === undefined)
+      return { kind: 'failed', words: `This computer cannot use ${have.name} in ${toolName(tool)}.` };
+    const id = freeName(have.id, new Set(logins.map(item => item.id)), '-');
+    making({ login: id });
+    login = id;
+    await changeLogin(client, {
+      kind: 'login.add',
+      id,
+      harness: tool,
+      halves: [tool],
+      store: 'environment',
+      preset: preset.id,
+      env: { ...loginEnvironment(preset, tool, ''), AWS_REGION: region },
+      cloudCredential: `aws-profile:${profile}`,
+    });
+    return { kind: 'unchecked', login: id };
+  } catch (cause) {
+    await undo(client, { login });
+    return { kind: 'failed', words: wordsOf(cause) };
   }
 }
 

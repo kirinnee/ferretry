@@ -163,6 +163,8 @@ export function SignInPage({
   /** Said `notNeeded` on mount: the run passes over the page, so it draws nothing for the moment it is still mounted. */
   const [passed, setPassed] = useState(false);
   const [found, setFound] = useState<FoundSetup | undefined>(undefined);
+  /** The machine answered that question: only then "nothing found" is known. */
+  const [looked, setLooked] = useState(false);
   /** Said `ready`: the page is one a person sees, so its Next may be asked to do something. */
   const [shown, setShown] = useState(false);
   const memory = step?.segment ?? {};
@@ -193,8 +195,15 @@ export function SignInPage({
   const load = useCallback((): void => {
     setRead({ kind: 'reading' });
     // Read WITH the logins: the row must know it before it prepares a sign-in nobody needs.
-    const looked = readFound?.().catch(() => undefined) ?? Promise.resolve(undefined);
-    Promise.all([readTools(), readLogins(), looked]).then(
+    const looking =
+      readFound?.().then(
+        setup => {
+          setLooked(true);
+          return setup;
+        },
+        () => undefined,
+      ) ?? Promise.resolve(undefined);
+    Promise.all([readTools(), readLogins(), looking]).then(
       ([tools, list, setup]) => {
         setFound(setup);
         setRead({ kind: 'ready', tools, list });
@@ -415,6 +424,15 @@ export function SignInPage({
                     () => openWay(row.key, 'key'),
                   )
                 )}
+                {/* What stands only in a person's shell is read by nobody: they enter it. */}
+                {row.key === FOUND_TOOL && looked && found === undefined && way === 'sign-in' && offersKey(row) ? (
+                  <p className="m-0 text-cell text-muted" data-sign-in-shell="">
+                    Do you use Bedrock from your shell?{' '}
+                    <button type="button" className="fy-inline-action" onClick={() => openWay(row.key, 'key')}>
+                      Enter it here
+                    </button>
+                  </p>
+                ) : null}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}
                 {waysShown && (way !== undefined || found === undefined || row.key !== FOUND_TOOL) ? (
                   <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>

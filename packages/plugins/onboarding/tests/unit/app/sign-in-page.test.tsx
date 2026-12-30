@@ -85,6 +85,7 @@ interface Options {
   readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
   readonly makeOwnRuntime?: (tool: { readonly key: string; readonly label: string }) => Promise<unknown>;
   readonly found?: FoundSetup | Error;
+  readonly foundNothing?: true;
   readonly takeFound?: () => Promise<unknown>;
 }
 
@@ -124,7 +125,7 @@ const mountPage = async (options: Options = {}) => {
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
       {...(options.makeOwnRuntime === undefined ? {} : { makeOwnRuntime: options.makeOwnRuntime })}
-      {...(options.found === undefined
+      {...(options.found === undefined && options.foundNothing === undefined
         ? {}
         : {
             readFound: async () => {
@@ -892,5 +893,25 @@ describe('a Claude Code that already runs somewhere', () => {
     await mountPage({ found: new Error('no answer') });
     expect(card()).toBeNull();
     expect(opened).toEqual([{ row: 'claude-code', way: 'sign-in' }]);
+  });
+});
+
+describe('a Bedrock that stands in the shell alone', () => {
+  const line = () => view?.container.querySelector('[data-sign-in-shell]') ?? null;
+
+  it('is asked for where the machine looked and found nothing, and leads to the keys', async () => {
+    await mountPage({ foundNothing: true });
+    expect(line()?.textContent).toContain('Do you use Bedrock from your shell?');
+    await interact(() => must(line()?.querySelector('button') ?? null, 'the button').click());
+    expect(opened.at(-1)).toEqual({ row: 'claude-code', way: 'key' });
+    expect(line()).toBeNull();
+  });
+
+  it('is not asked for where nobody could look, or another tool is open', async () => {
+    await mountPage({ found: new Error('no answer') });
+    expect(line()).toBeNull();
+    await view?.unmount();
+    await mountPage({ foundNothing: true, memory: { agentsOn: 'codex' } });
+    expect(line()).toBeNull();
   });
 });

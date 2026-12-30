@@ -351,6 +351,22 @@
   flex: 1 1 14rem;
   min-width: 0;
 }
+.fy-ex-field {
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  gap: 6px;
+}
+.fy-spf__body .fy-ex-field .kt-input {
+  font-family: var(--font-mono);
+  font-size: max(16px, 1rem); /* under 16px a phone zooms the page when the field is touched */
+  font-weight: 400;
+  max-width: none;
+  min-height: 48px;
+  width: 100%;
+}
 .fy-ex-actions {
   display: flex;
   flex-wrap: wrap;

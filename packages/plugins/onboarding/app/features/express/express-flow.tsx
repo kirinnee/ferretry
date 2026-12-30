@@ -17,12 +17,14 @@ import {
   type ExpressTool,
   HAVES,
   haveAt,
+  madeFor,
   haveOf,
   type KeyAnswer,
   type KeyPrefixes,
   type Place,
   placeFor,
   readPlace,
+  refusedWords,
   START,
   tasksOf,
   toolName,
@@ -43,11 +45,13 @@ import {
   signInLogin,
   startSignIn,
   takeKey,
+  takeProfile,
   type Run,
   runFor,
   wordsOf,
 } from './express-ops.ts';
 import { FOUND_TOOL, type FoundSetup, findSetup, takeSetup } from '../found-setup/found-setup.ts';
+import { type CloudGiven, CloudPage } from './cloud-page.tsx';
 import { ConnectGithubPage } from './github-panel.tsx';
 import {
   type CutOff,
@@ -316,12 +320,17 @@ function Pages({
 
   // Where the person's own Claude Code already runs: read once, quietly. Unread, the first question is as it always was.
   const [found, setFound] = useState<FoundSetup | undefined>();
+  const [looked, setLooked] = useState(false);
   const [taking, setTaking] = useState(false);
   const [notTaken, setNotTaken] = useState<string | undefined>();
   useEffect(() => {
     let live = true;
     findSetup(client).then(
-      setup => live && setFound(setup),
+      setup => {
+        if (!live) return;
+        setFound(setup);
+        setLooked(true);
+      },
       () => undefined,
     );
     return () => {
@@ -359,7 +368,10 @@ function Pages({
 
   const have = place.at === 'start' || place.at === 'have' || place.at === 'ask' ? undefined : haveAt(place);
   // The foot line "tmux and git are installing. You can go on." stands on the pages between the first question and the working page.
-  const note = place.at === 'have' || place.at === 'plan' || place.at === 'key' ? footNote(tools.view) : undefined;
+  const note =
+    place.at === 'have' || place.at === 'plan' || place.at === 'key' || place.at === 'cloud'
+      ? footNote(tools.view)
+      : undefined;
   const page = (): ReactNode => {
     if (place.at === 'start')
       return (
@@ -396,6 +408,7 @@ function Pages({
           onAgent={onAdvanced}
           onElse={() => onAdvanced()}
           found={found === undefined ? undefined : { setup: found, taking, problem: notTaken, onPress: takeOver }}
+          onShell={looked && found === undefined ? () => go({ at: 'cloud', have: 'bedrock' }) : undefined}
         />
       );
     if (place.at === 'plan')
@@ -414,6 +427,8 @@ function Pages({
           }}
         />
       );
+    if (place.at === 'cloud')
+      return <Cloud client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
     if (place.at === 'key')
       return (
         <Key
@@ -592,7 +607,7 @@ function Ask({
         if (from?.at === 'ready') {
           forgetRequest(daemon, from.login);
           const id = crypto.randomUUID();
-          startTry(daemon, { id, ...(from.secret === undefined ? {} : { login: from.login, secret: from.secret }) });
+          startTry(daemon, { id, ...madeFor(from) });
           leaveTry(id);
           void tidy();
         }
@@ -940,6 +955,55 @@ function Key({
   );
 }
 
+/** Amazon Bedrock: a profile or a key, and a region. What it makes goes on to the first answer, which is the check. */
+function Cloud({ client, daemon, place, go, back, tidy }: At<'cloud'>): ReactNode {
+  const have = haveOf(place.have);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>();
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  if (have === undefined) return null;
+  const tool = have.tools[0];
+  const give = (given: CloudGiven): void => {
+    setBusy(true);
+    setProblem(undefined);
+    const id = crypto.randomUUID();
+    const key = given.way === 'key' ? cleanKey(given.read()) : '';
+    const cleared = tidy();
+    const run = runFor(client, KEY_MS, async line => {
+      await cleared;
+      const making = (names: Made): void => startTry(daemon, { id, ...names });
+      return given.way === 'profile'
+        ? takeProfile(line, have, tool, given, making)
+        : takeKey(line, have, tool, key, making, { AWS_REGION: given.region });
+    });
+    void run.answer
+      .catch((cause: unknown) => ({ kind: 'failed' as const, words: wordsOf(cause) }))
+      .then(answer => {
+        const made = answer.kind === 'unchecked' || answer.kind === 'works';
+        if (live.current && made) keepTry(daemon, id);
+        else void tidy({ id, run });
+        if (!live.current) return;
+        setBusy(false);
+        if (made)
+          go({
+            at: 'ready',
+            have: have.id,
+            tool,
+            login: answer.login,
+            ...('secret' in answer ? { secret: answer.secret } : {}),
+          });
+        else setProblem(answer.kind === 'refused' ? refusedWords(have) : answer.words);
+      });
+  };
+  return <CloudPage have={have} busy={busy} problem={problem} onBack={back} onGive={give} />;
+}
+
 const helloKey = (daemon: string, login: string): string => `${placeKey(daemon)}:hello:${login}`;
 /** The kept request belongs to a ferret that failed: the next try asks for a new one. */
 const forgetRequest = (daemon: string, login: string): void => {
@@ -1118,7 +1182,7 @@ function Ready({
   if (have === undefined) return null;
   const leave = (): void => {
     // Nothing of a try that did not work stays, so another one with the same company makes no second login.
-    giveUp(place.secret === undefined ? {} : { login: place.login, secret: place.secret });
+    giveUp(madeFor(place));
     back();
   };
   if (connectingGithub) return <ConnectGithubPage daemon={daemon} onBack={() => setConnectingGithub(false)} />;

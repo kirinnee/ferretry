@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { REAL_PROVIDER_PRESET_CATALOG, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { type ExpressTool, haveOf } from '../../../app/features/express/express-model.ts';
+import { type ExpressTool, type Have, haveOf } from '../../../app/features/express/express-model.ts';
 import {
   FirstFerretFailed,
   finishSignIn,
@@ -13,6 +13,7 @@ import {
   loginEnvironment,
   sayHello,
   takeKey,
+  takeProfile,
   wordsOf,
 } from '../../../app/features/express/express-ops.ts';
 import { z } from 'zod';
@@ -270,5 +271,57 @@ describe('the first ferret', () => {
     const failed = await hello(helloMachine({ hello: how })).catch((cause: unknown) => cause);
     expect(failed).toBeInstanceOf(FirstFerretFailed);
     expect((failed as Error).message).toContain(words);
+  });
+});
+
+describe('Amazon Bedrock with an AWS profile', () => {
+  const bedrock = haveOf('bedrock') as Have;
+  const added = (calls: readonly { readonly route: string; readonly body: unknown }[]) =>
+    calls.find(call => call.route === 'POST /v1/logins/changes')?.body;
+
+  it('names the profile and the region, and files no key', async () => {
+    const m = machine('not_testable');
+    const names: unknown[] = [];
+    const answer = await takeProfile(m.client, bedrock, 'claude-code', { profile: 'acme', region: 'eu-west-1' }, made =>
+      names.push(made),
+    );
+    expect(answer).toEqual({ kind: 'unchecked', login: 'bedrock' });
+    expect(names).toEqual([{ login: 'bedrock' }]);
+    expect(added(m.calls)).toMatchObject({
+      kind: 'login.add',
+      id: 'bedrock',
+      harness: 'claude-code',
+      store: 'environment',
+      preset: 'amazon-bedrock',
+      env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: 'eu-west-1' },
+      cloudCredential: 'aws-profile:acme',
+    });
+    expect([...m.secrets]).toEqual([]);
+  });
+
+  it('leaves nothing behind when the machine refuses, and says why', async () => {
+    const m = machine('ok', [], 'POST /v1/logins/changes/:changeId/apply');
+    const answer = await takeProfile(m.client, bedrock, 'claude-code', { profile: 'acme', region: 'us-east-1' });
+    expect(answer.kind).toBe('failed');
+    expect([...m.logins]).toEqual([]);
+  });
+
+  it('says so where this computer has no such provider', async () => {
+    const m = machine('ok');
+    const { cloud: _cloud, ...plain } = bedrock;
+    expect(await takeProfile(m.client, plain, 'claude-code', { profile: 'a', region: 'us-east-1' })).toEqual({
+      kind: 'failed',
+      words: 'This computer cannot use Amazon Bedrock in Claude Code.',
+    });
+  });
+
+  it('with a key, files it and keeps the region the person gave', async () => {
+    const m = machine('not_testable');
+    const answer = await takeKey(m.client, bedrock, 'claude-code', KEY, undefined, { AWS_REGION: 'eu-west-1' });
+    expect(answer).toEqual({ kind: 'unchecked', login: 'bedrock', secret: 'AWS_BEARER_TOKEN_BEDROCK' });
+    expect(added(m.calls)).toMatchObject({
+      preset: 'amazon-bedrock-api-key',
+      env: { AWS_REGION: 'eu-west-1', AWS_BEARER_TOKEN_BEDROCK: '${secret:AWS_BEARER_TOKEN_BEDROCK}' },
+    });
   });
 });

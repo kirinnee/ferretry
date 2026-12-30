@@ -951,3 +951,86 @@ describe('a Claude Code that already runs somewhere', () => {
     expect(find('[data-express-key-page]')).not.toBeNull();
   });
 });
+
+describe('Amazon Bedrock, entered by the person', () => {
+  const type = (selector: string, value: string) =>
+    interact(() => {
+      const field = find(selector) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const next = () => find('[data-step-next]') as HTMLButtonElement;
+  const machine = () => helloMachine({ others: [{ name: 'bedrock', available: true }] });
+  const open = async (fake: { readonly client: Call }, by = '[data-express-go="bedrock"]') => {
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+    await draw(fake);
+    await press(by);
+  };
+
+  it('a profile and a region are all it asks; the first answer is the check', async () => {
+    const m = machine();
+    await open(m);
+    expect(text()).toContain('Use Amazon Bedrock');
+    await type('[data-express-profile]', 'acme');
+    await type('[data-express-region]', 'eu-west-1');
+    await press('[data-step-next]');
+    await turns(60);
+    expect([...m.logins]).toEqual(['bedrock']);
+    expect(text()).toContain('Amazon Bedrock is set up');
+    expect(find('[data-express-answer]')).not.toBeNull();
+    expect(m.starts[0]?.body).toMatchObject({ runtime: '/bin/bedrock' });
+  });
+
+  it('Next waits for a name and a region that can be one, and the line says which is missing', async () => {
+    await open(machine());
+    expect(next().disabled).toBe(false);
+    await type('[data-express-region]', 'Ireland');
+    expect(next().disabled).toBe(true);
+    expect(find('[data-express-cloud-line]')?.textContent).toBe('Enter a region like us-east-1.');
+    await type('[data-express-region]', 'eu-west-1');
+    await type('[data-express-profile]', 'a b');
+    expect(next().disabled).toBe(true);
+    expect(find('[data-express-cloud-line]')?.textContent).toBe('Enter the name of a profile from your AWS files.');
+  });
+
+  it('takes a key instead, with its region, and keeps it out of the page and the tab', async () => {
+    const m = machine();
+    await open(m);
+    await press('[data-express-other-way]');
+    expect(next().disabled).toBe(true);
+    expect(find('[data-express-cloud-line]')?.textContent).toBe('Paste the key first.');
+    await paste(KEY);
+    expect([...m.logins]).toEqual([]);
+    await press('[data-step-next]');
+    await turns(60);
+    expect([...m.secrets]).toEqual(['AWS_BEARER_TOKEN_BEDROCK']);
+    expect(view?.container.innerHTML).not.toContain(KEY);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(KEY);
+  });
+
+  it('is reached from the line for a person whose Bedrock stands in the shell, which is there only when nothing was found', async () => {
+    await open(machine(), '[data-express-shell]');
+    expect(find('[data-express-cloud]')).not.toBeNull();
+    await view?.unmount();
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+    await draw({
+      client: routed(machine().client, async (route, go) =>
+        route === 'GET /v1/runtimes/setup/scan' ? foundScan({ name: 'gate.example.test' }) : go(),
+      ),
+    });
+    expect(find('[data-express-shell]')).toBeNull();
+  });
+
+  it('says why the computer did not take it, and leaves nothing', async () => {
+    const m = machine();
+    const refusing = routed(m.client, async (route, go) => {
+      if (route === 'POST /v1/logins/changes/:changeId/apply') throw new Error('This device may not change that.');
+      return go();
+    });
+    await open({ client: refusing });
+    await press('[data-step-next]');
+    await turns(40);
+    expect(find('[data-express-problem]')?.textContent).toBe('This device may not change that.');
+    expect([...m.logins]).toEqual([]);
+  });
+});
