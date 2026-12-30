@@ -255,6 +255,8 @@ describe('one question for one plan: an item that is about the task has its yes,
     const choice = (await topics.readAgenda(second, { existing: false }))?.action as { options: { id: string }[] };
     await reply(second, { type: 'choice', choice: choice.options[0]?.id });
     expect((await topics.readAgenda(waits, { existing: false }))?.state).toBe('open');
+    // A choice on the item is an answer to it like words are: the yes beside it rests, so the clock of the Board counts it as not seen.
+    expect((await topics.readAgenda(waits, { existing: false }))?.rests).toBe(true);
   });
   test('a ferret above the leading one has it when the leading one shows it nowhere; its own item goes first; nobody else ever', async () => {
     const JAY = 'f-jay';
