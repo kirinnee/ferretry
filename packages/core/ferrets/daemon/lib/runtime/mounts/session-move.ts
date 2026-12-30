@@ -127,6 +127,8 @@ export class SessionMoveError extends Error {
     message: string,
     /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
     readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
+    /** The safety check refused it while the ferret was working ({@link InflightReport.working}); never sent to a caller. */
+    readonly atWork = false,
   ) {
     super(message);
     this.name = 'SessionMoveError';
