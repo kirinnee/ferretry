@@ -2281,8 +2281,10 @@ as a call error, never ignored), and the answer is one of three, holding names a
   opened at the ferret's OWN address. A second lead in the same call is `stopped`, never a circle, and the whole call counts once for the cap.
 - **"Signed in" is looked at first.** The graph remembers a sign-in, but a site signs out without telling anybody. So a chain with nothing
   left to sign in is not answered from the graph alone: the machine opens its own window at the ferret's https address, with no account
-  named and nothing typed. No sign-in step there: `signed-in`. The login page of a saved account: the call goes on as a sign-in that must
-  run (the one request for Ask first, the machine for Use automatically). Any other end is `stopped` in its own words. An `http` address is
+  named and nothing typed. A page that was read and shows no sign-in step: `signed-in` with
+  `noStep`, and the words say only that (a front page is open to anybody), with what to do if the site still asks. The login page of a saved account: the call goes on as a sign-in that must
+  run (the one request for Ask first, the machine for Use automatically). Any other end, a page that could not be read included, is `stopped` in its
+  own words. The look waits up to 15 seconds for a step to show. An `http` address is
   not opened, so there the graph's word stands; and a login page that shows only another site's button is not told from a signed-in one.
 - **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
   `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
