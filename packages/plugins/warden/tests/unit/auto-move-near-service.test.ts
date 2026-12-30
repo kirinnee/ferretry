@@ -776,6 +776,23 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.ledger().sessions.s1?.asked).toBeUndefined();
     });
 
+    it('should drop the wait at the next look once the ferret was moved at a break: it was for the login it left', async () => {
+      const seen = { jobs: [{ pid: 9, command: 'bun run dev' }] as Parts['jobs'] };
+      const r = rig({
+        source: 100,
+        get jobs() {
+          return seen.jobs;
+        },
+      });
+      await r.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')]);
+      expect(r.ledger().sessions.s1?.asked?.from).toBe('claude-a-wrapper');
+      seen.jobs = [];
+      expect(await r.atBreak('s1', NOW + 15_000)).toMatchObject({ moved: true });
+      // Well inside the minutes a wait outlives work on the SAME login.
+      await r.sweep([view('s1', 'working')], config(), NOW + 30_000);
+      expect([r.moves.length, r.ledger().sessions.s1?.asked]).toEqual([1, undefined]);
+    });
+
     it('should be told to nobody when it is refused for good, tried again an hour later at the earliest, and speak at the limit at once', async () => {
       const r = rig({
         source: 98,
