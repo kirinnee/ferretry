@@ -247,6 +247,18 @@ describe('what a ferret leaves in its own folder', () => {
       expect(await readFile(join(f.accountAt('work'), 'data.sqlite3'), 'utf8')).toBe('work signed in');
     });
 
+  test('a late word of an end, when the ferret runs again: its links stay; once its record says stopped, they go', async () => {
+    let state = 'starting';
+    const f = await world({ stateOf: () => state });
+    await f.signInTo('work', 'work signed in');
+    await start(f, await f.specOn('work'));
+    await f.ended(f.spec.ferret);
+    expect(signIn(f.ferretData())).toBe('work signed in');
+    state = 'stopped';
+    await f.ended(f.spec.ferret);
+    expect(signIn(f.ferretData())).toBe('');
+  });
+
   test('a ferret that only changed, and one that never had an account, are left as they are', async () => {
     const f = await world();
     await f.signInTo('work', 'work signed in');
@@ -255,6 +267,18 @@ describe('what a ferret leaves in its own folder', () => {
     expect(signIn(f.ferretData())).toBe('work signed in');
     await f.ended('f9');
   });
+});
+
+test('many who ask about one account at once start Kiro twice at most: the one that runs, and one more for all who came later', async () => {
+  const f = await world();
+  await f.signInTo('work', 'work signed in');
+  const own = f.half()?.hooks?.['logins.tool-sign-in:kiro'] as { signedIn(id: string): Promise<string> };
+  const answers = await Promise.all(Array.from({ length: 12 }, async () => await own.signedIn('work')));
+  expect(new Set(answers)).toEqual(new Set(['yes']));
+  expect(f.asked).toEqual(['work signed in', 'work signed in']);
+  // Asked later, Kiro is asked again: an answer is never kept.
+  await writeFile(join(f.accountAt('work'), 'data.sqlite3'), '');
+  expect(await own.signedIn('work')).toBe('no');
 });
 
 describe('a ferret on a key', () => {

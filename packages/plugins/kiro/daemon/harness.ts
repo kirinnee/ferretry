@@ -104,7 +104,7 @@ export interface KiroMachineSignIn {
   /** The account goes away: what was said of it is forgotten, and the folders it was asked and signed in from go too. */
   readonly forgetAccount: (account: string) => Promise<void>;
   /** The ferret ended: nothing in its folder leads to an own account any more. */
-  readonly releaseHome: (ferret: FerretId) => Promise<void>;
+  readonly releaseHome: (ferret: FerretId, ended: () => Promise<boolean>) => Promise<void>;
 }
 
 /** Logins' door to an own account's sign-in, as Kiro is handed it. */
@@ -248,6 +248,8 @@ export function kiroHarness(
     ).env;
   /** One look at an account at a time: each makes the link of its folder anew. */
   const accountLooks = new Map<string, Promise<'yes' | 'no' | 'unknown'>>();
+  /** The look that waits for the one that runs: everybody who asks meanwhile takes its answer, so many askers never queue up many Kiros. */
+  const nextLooks = new Map<string, Promise<'yes' | 'no' | 'unknown'>>();
   /** One word for each account asked about; the accounts of a computer are a handful. */
   const accountAnswers = new Map<string, 'yes' | 'no' | 'unknown'>();
   const accountSaid = (account: string) => {
@@ -255,11 +257,22 @@ export function kiroHarness(
     return accountAnswers.get(account);
   };
   const askAccount = async (account: string): Promise<'yes' | 'no' | 'unknown'> => {
-    const before = accountLooks.get(account) ?? Promise.resolve('unknown' as const);
-    const look = before.then(
-      async () =>
-        await whoami(async () => await accountEnvironment(account, 'look'), 15, await locate().catch(() => undefined)),
-    );
+    const waiting = nextLooks.get(account);
+    if (waiting !== undefined) return await waiting;
+    const running = accountLooks.get(account);
+    if (running === undefined) return await lookAtAccount(account);
+    const next = running
+      .catch(() => undefined)
+      .then(async () => {
+        nextLooks.delete(account);
+        return await lookAtAccount(account);
+      });
+    nextLooks.set(account, next);
+    return await next;
+  };
+  const lookAtAccount = async (account: string): Promise<'yes' | 'no' | 'unknown'> => {
+    const look = (async () =>
+      await whoami(async () => await accountEnvironment(account, 'look'), 15, await locate().catch(() => undefined)))();
     accountLooks.set(account, look);
     try {
       const answer = await look;
@@ -270,7 +283,7 @@ export function kiroHarness(
     }
   };
   const forgetAccount = async (account: string): Promise<void> => {
-    await accountLooks.get(account)?.catch(() => undefined);
+    await (nextLooks.get(account) ?? accountLooks.get(account))?.catch(() => undefined);
     accountAnswers.delete(account);
     const root = kernel.roots.root('agent-homes');
     for (const use of ['look', 'sign-in'] as const) {

@@ -50,7 +50,11 @@ export default implementDaemon(manifest, {
       subscribers: {
         // The end of a ferret takes the way to its account along; so nothing in the folder it leaves leads there.
         'ferrets.changed': async ({ ferret, state, gone }) => {
-          if (gone === true || state === 'stopped') await harness.releaseHome(ferret as FerretId);
+          const id = ferret as FerretId;
+          // A word from before may come late (after a restart of the daemon), when the ferret runs again: its record says.
+          const ended = async () =>
+            gone === true || ((await ctx.uses.ferrets.current()?.get(id))?.state ?? 'stopped') === 'stopped';
+          if (gone === true || state === 'stopped') await harness.releaseHome(id, ended);
         },
       },
       routes: kiroSignInRoutes({

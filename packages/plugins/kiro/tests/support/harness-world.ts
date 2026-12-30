@@ -176,6 +176,8 @@ export async function fixture(
     permissionMode?: 'auto' | 'skip';
     /** Logins' half of the own accounts, and the kernel's REAL roots in place of the flat world's (its links are real links). */
     logins?: Partial<LoginsApi>;
+    /** What a ferret's own record says of it now; left out, no Ferrets is there to ask. */
+    stateOf?: (ferret: string) => string | undefined;
     roots?: RootsPort;
     /** Another system than Linux. */
     platform?: string;
@@ -227,6 +229,10 @@ export async function fixture(
       logins: { get: async (id: string) => ({ id }), launchRefusal: async () => options.refusal, ...options.logins },
       acp: options.noAcp === true ? undefined : acp.api,
       runtimes: fakeRuntimes(options),
+      ferrets:
+        options.stateOf === undefined
+          ? undefined
+          : { get: async (ferret: string) => ({ state: options.stateOf?.(ferret) }) },
       mcp: options.noMcp ? undefined : fakeMcp(),
     },
     ...(options.binary === null && options.local !== true && options.nowhere !== true

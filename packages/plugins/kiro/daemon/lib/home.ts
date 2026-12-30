@@ -84,8 +84,11 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const placed = new WeakSet<SharedCredential>();
   return {
     homeFor,
-    /** The ferret ended: nothing in its folder leads to an own account any more. */
-    release: async (ferret: FerretId) => await inTurn(ferret, async () => await releaseSignIn(kernel, ferret)),
+    /** The ferret ended, as `ended` still says when its turn comes: nothing in its folder leads to an own account any more. */
+    release: async (ferret: FerretId, ended: () => Promise<boolean>) =>
+      await inTurn(ferret, async () => {
+        if (await ended()) await releaseSignIn(kernel, ferret);
+      }),
     /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
     async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
