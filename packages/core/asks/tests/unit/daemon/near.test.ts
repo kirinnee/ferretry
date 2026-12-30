@@ -224,7 +224,13 @@ describe('near items: the same thing in other words', () => {
     should(nearItems(made('Paint for the shed'), [fence('A1')])).eql([]);
   });
 
-  it('one the owner answered is told only when it is the very same question', () => {
+  it('one the owner answered is told to the ferret that asked it, in other words too; never to another, and not the next of its kind', () => {
+    const posts = made('Wood for the posts of the garden fence');
+    should(nearItems(posts, [fence('A1', { answered: true })])).containDeep([
+      { item: { id: 'A1' }, own: true, alike: true },
+    ]);
+    should(nearItems(posts, [fence('A1', { answered: true, from: 'bob' })])).eql([]);
+    should(nearItems({ ...posts, tells: true }, [fence('A1', { answered: true })])).eql([]);
     should(nearItems(wood, [fence('A1', { answered: true })])).eql([]);
     should(nearItems(made('Garden fence posts?'), [fence('A1', { answered: true })])).have.length(1);
   });
@@ -282,7 +288,7 @@ describe('near items: the refusal', () => {
         '1. ^A12 «Fence posts» (yours, open): Which wood do we buy?',
         '   put it there: fy agenda show A12 --yaml > f; edit f; fy agenda put A12 --file f',
         '2. ^A9 «Fence height» (yours, answered by the owner)',
-        '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
+        '   what they said: fy agenda show A9; what came of it goes on it: fy agenda done A9 --result "<what came out>"',
         "3. ^A20 «Fence wood» (bob's, open)",
         '   The same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',

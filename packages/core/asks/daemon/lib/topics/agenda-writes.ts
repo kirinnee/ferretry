@@ -164,7 +164,13 @@ export async function createAgenda(
                 await itemRefusal(
                   ctx,
                   nearItems(
-                    { title: agenda.title, ask: agenda.premise, from: by, card: named },
+                    {
+                      title: agenda.title,
+                      ask: agenda.premise,
+                      from: by,
+                      card: named,
+                      tells: agenda.rounds.at(-1)?.action.type === 'got-it',
+                    },
                     await nearOpen(ctx, by, named),
                   ),
                 ),

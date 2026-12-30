@@ -170,6 +170,7 @@ async function itemCreatedOf(
   const { item, sameAs } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
   const ask = item.overview?.[0]?.text ?? item.title;
+  const tells = item.type === 'got-it';
   const digest = digestOf('item.create', parsed);
   // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
   // found again after they are on, and no topic is made for it.
@@ -239,7 +240,7 @@ async function itemCreatedOf(
         // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
         (await itemRefusal(
           ctx,
-          nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
+          nearItems({ title: item.title, ask, from: by, card: undefined, tells }, await nearOpen(ctx, by, undefined)),
           'item',
           item,
         ));
@@ -320,7 +321,7 @@ async function itemCreatedOf(
             sentence: async () =>
               await itemRefusal(
                 ctx,
-                nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
+                nearItems({ title: item.title, ask, from: by, card: topic, tells }, await nearOpen(ctx, by, topic)),
                 'item',
                 item,
               ),

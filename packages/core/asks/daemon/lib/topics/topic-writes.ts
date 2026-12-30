@@ -208,7 +208,8 @@ const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
  * What a new agenda of `by` may repeat: the open ferret-made agendas on the topic (the topic is in the query, so nothing is cut before the topic
  * is looked at), its own open ones on every topic and on none, and the newest open ones of the other ferrets of its project, wherever they stand.
  * A plugin's or the machine's agenda is never compared. With the open ones come those the owner answered in the last {@link ANSWERED_FOR_MS}:
- * what came of an answer, and what is asked anew, go on that same item. A Got it they pressed is over, so it is not one of them.
+ * what came of an answer, and what is asked anew, go on that same item. So do its own questions they put away as not needed in that time: asked again, they
+ * would have to say no twice. A Got it they pressed or put away is over, so it is not one of them.
  */
 export async function nearOpen(
   ctx: TopicsContext,
@@ -223,6 +224,7 @@ export async function nearOpen(
     topic_id: number | null;
     has_page: number | null;
     answered: number;
+    put_away?: number;
   };
   const others = await newestOfNeighbours(
     ctx,
@@ -233,21 +235,21 @@ export async function nearOpen(
   const order = "ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
   const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
   const base =
-    "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state = 'answered' OR a.waiting = 'ferret') AS answered FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' AND a.closed_at >= ?))";
+    "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, a.state = 'dismissed' AS put_away FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed' AND a.raiser = ?))))";
   const { store } = ctx.deps;
   const rows: readonly Row[] =
     topic === undefined
       ? // A new topic with its first item, or an item with no topic: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
-        await store.rows<Row>({ sql: `${base} AND a.raiser = ? ${order}`, params: [since, by] })
+        await store.rows<Row>({ sql: `${base} AND a.raiser = ? ${order}`, params: [since, by, by] })
       : [
           // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
           ...(await store.rows<Row>({
             sql: `${base} AND o.topic_id = ? ${order}`,
-            params: [since, Number(topic.slice(1))],
+            params: [since, by, Number(topic.slice(1))],
           })),
           ...(await store.rows<Row>({
             sql: `${base} AND a.raiser = ? ${order}`,
-            params: [since, by],
+            params: [since, by, by],
           })),
         ];
   const seen = new Set<number>();
@@ -262,6 +264,7 @@ export async function nearOpen(
       card: row.topic_id === null ? (row.raiser === by ? topic : undefined) : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
+      ...(row.put_away === 1 ? { putAway: true } : {}),
     }));
 }
 
