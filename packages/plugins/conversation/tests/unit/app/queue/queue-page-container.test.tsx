@@ -2,6 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { ensureDom, RouterProvider, render, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
+import { showBox } from '../../../../app/composer/instant-send.ts';
+import { late } from '../../../../app/composer/late-words.ts';
+import { LEFT_WHY } from '../../../../app/queue/queue-view.ts';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { MemoryOutboxBackend } from '../../../../app/composer/send-outbox.ts';
 import {
   createDaemonOutbox,
@@ -27,6 +31,7 @@ afterEach(() => {
   mounted = undefined;
   for (const each of outboxes) each.stop();
   outboxes = [];
+  late.clear();
 });
 
 const text = (node: ReactTestInstance): string =>
@@ -186,6 +191,84 @@ describe('QueuePanel', () => {
     expect(edit?.body).toEqual({ text: 'better words' });
     await press('Cancel message');
     expect(client.callsTo(CANCEL)[0]?.params).toEqual({ ferretId: 's1', messageId: 'q1' });
+  });
+
+  test('an edit that comes too late puts the new words into the ferret’s message box and closes the editor', async () => {
+    let shown = '';
+    const gone = showBox(daemonFerretScope(daemonConnection('d1'), 's1'), {
+      read: () => shown,
+      write: words => {
+        shown = words;
+      },
+    });
+    const client = daemon({ '/v1/ferrets/s1/queue': { messages: [queued('q1', 'the first words')] } });
+    client.on(EDIT, () => {
+      throw new DaemonCallError(409, 'send_refused', 'typed');
+    });
+    open(client);
+    await settleUntil(() => rowIds().includes('q1'), 'queue shown', runAsync);
+    const button = (label: string): ReactTestInstance =>
+      (mounted as ReactTestRenderer).root.find(node => node.type === 'button' && text(node) === label);
+    await runAsync(async () => button('Edit').props.onClick());
+    const area = (): ReactTestInstance[] =>
+      (mounted as ReactTestRenderer).root.findAll(
+        node => node.type === 'textarea' && node.props['aria-label'] === 'Message text',
+      );
+    await runAsync(async () => area()[0]?.props.onChange({ target: { value: 'the new words' } }));
+    await runAsync(async () => button('Save').props.onClick());
+    await settleUntil(() => area().length === 0, 'editor closed', runAsync);
+    gone();
+    expect(shown).toBe('the new words');
+    expect(page()).toContain('Your new words are in the message box.');
+  });
+
+  test('a message the ferret takes while its editor stands open keeps its place, its editor and the words in it', async () => {
+    let shown = '';
+    const gone = showBox(daemonFerretScope(daemonConnection('d1'), 's1'), {
+      read: () => shown,
+      write: words => {
+        shown = words;
+      },
+    });
+    let listed: readonly unknown[] = [queued('q0', 'before it'), queued('q1', 'the first words')];
+    const client = daemon({});
+    client.on(QUEUE, () => ({ messages: listed }));
+    client.on(EDIT, () => {
+      throw new DaemonCallError(409, 'send_refused', 'typed');
+    });
+    open(client);
+    await settleUntil(() => rowIds().includes('q1'), 'queue shown', runAsync);
+    const row = (): ReactTestInstance => (mounted as ReactTestRenderer).root.findByProps({ 'data-queue-row': 'q1' });
+    const press = async (label: string): Promise<void> =>
+      await runAsync(async () =>
+        row()
+          .find(node => node.type === 'button' && text(node) === label)
+          .props.onClick(),
+      );
+    await press('Edit');
+    const area = row().findByType('textarea');
+    await runAsync(async () => area.props.onChange({ target: { value: 'the new words' } }));
+
+    // The next read of the queue lists it no more.
+    listed = [queued('q0', 'before it')];
+    await runAsync(async () =>
+      (mounted as ReactTestRenderer).root
+        .findByProps({ 'data-queue-row': 'q0' })
+        .find(node => node.type === 'button' && text(node) === 'Cancel message')
+        .props.onClick(),
+    );
+    await settleUntil(() => text(row()).includes(LEFT_WHY), 'the row says that it left', runAsync);
+    expect(row().findByType('textarea').props.value).toBe('the new words');
+    expect(rowIds()).toEqual(['q0', 'q1']);
+    // It is not counted as waiting.
+    expect(text((mounted as ReactTestRenderer).root.findAllByProps({ 'data-queue-section-count': '' })[1]!)).toBe('1');
+
+    await press('Save');
+    gone();
+    expect(shown).toBe('the new words');
+    expect(text(row())).toContain('Your new words are in the message box.');
+    await press('OK');
+    expect(rowIds()).toEqual(['q0']);
   });
 
   test('a slower, older answer to the window poll never replaces a newer one that landed first', async () => {

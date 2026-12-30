@@ -407,6 +407,8 @@ export interface QueueActions {
   readonly cancel: QueueCancel;
   /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
   readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
+  /** Puts words the person wrote in an editor that can not be saved any more back into this chat's message box. */
+  readonly wordsBack?: (words: string) => void;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.
@@ -434,6 +436,8 @@ const TAKEN_BACK_COPY = 'It was taken back already, here or on another device.';
  * wait, so a computer that is silent must not hold them. Long enough for a person to unlock the computer.
  */
 export const ASK_LIMIT_MS = 30_000;
+/** The longest a refused edit waits for the look at what the ferret got; the person is waiting for "Saved" or the reason. */
+export const LOOK_LIMIT_MS = 5_000;
 /** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
 const NOT_ASKED_COPY =
   'The computer may already have this message, and it does not answer right now. Try again when it does.';
@@ -521,6 +525,38 @@ export const queueActions = (
       clearTimeout(timer);
     }
   };
+  /**
+   * "Too late", from a computer that does not look itself whether it made this very edit before (an older one; the answer to that Save
+   * was lost): the words the ferret got are read, and the same words mean that the edit was made. No answer in time says nothing.
+   */
+  const madeBefore = async (id: string, text: string): Promise<boolean> => {
+    if (client === null) return false;
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<null>(resolve => {
+      timer = setTimeout(() => {
+        resolve(null);
+        limit.abort();
+      }, LOOK_LIMIT_MS);
+    });
+    try {
+      const look = client.call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId: id },
+        signal: limit.signal,
+      });
+      const record = (await Promise.race([look, over])) as {
+        readonly message?: unknown;
+        readonly fate?: unknown;
+      } | null;
+      // As the queue keeps an edit: the request trims it.
+      const sent = QueueEditRequestSchema.parse({ text }).text;
+      return record?.message === sent && record.fate !== 'cancelled' && record.fate !== 'timed_out';
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const typed = (): never => {
     refresh();
     throw new QueueActionError(TYPED_COPY, 'typed');
@@ -548,17 +584,27 @@ export const queueActions = (
           },
         }),
     edit: async (record, text) => {
-      const here = await outbox?.edit(
-        record.sendId,
-        text,
-        async whole => await reach(record.sendId, { route: 'PATCH', text: whole }),
-      );
-      if (here === 'typed') return typed();
+      let sent = text;
+      const here = await outbox?.edit(record.sendId, text, async whole => {
+        sent = whole;
+        return await reach(record.sendId, { route: 'PATCH', text: whole });
+      });
+      if (here === 'typed') {
+        if (!(await madeBefore(record.sendId, sent))) return typed();
+        refresh();
+        return true;
+      }
       if (here === 'edited') {
         refresh();
         return true;
       }
-      return await run(record.sendId, { route: 'PATCH', text });
+      try {
+        return await run(record.sendId, { route: 'PATCH', text });
+      } catch (reason) {
+        if (reason instanceof QueueActionError && reason.kind === 'typed' && (await madeBefore(record.sendId, text)))
+          return true;
+        throw reason;
+      }
     },
     cancel: async record => {
       const here = await outbox?.cancel(record.sendId, async () => await reach(record.sendId, { route: 'DELETE' }));
