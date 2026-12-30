@@ -53,6 +53,7 @@ import {
   type ClosedCountScope,
   type LanePageCursor,
   type Between,
+  type DonePageCursor,
   type LaneRef,
   type TaskPage,
   type WriteGuard,
@@ -121,6 +122,17 @@ export const lanePageSql = (keyed: boolean, limit: number, visibility: 'public' 
       ? ' AND (ord_key > ? OR (ord_key = ? AND updated_at < ?) OR (ord_key = ? AND updated_at = ? AND idk > ?))'
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
+
+/**
+ * A project's finished tasks by when they ended: the live ones from `tasks_archive` (closed by `closed_at`), the archived ones from
+ * `tasks_archived` (what ended since an instant was archived after it). The one sort is over those ids.
+ */
+export const donePageSql = (keyed: boolean, limit: number): string => {
+  const mine = `project = ? AND lane = 'done' AND visibility = 'public' AND dropped = 0${
+    keyed ? ' AND (closed_at < ? OR (closed_at = ? AND id > ?))' : ''
+  }`;
+  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_archive WHERE archived_at IS NULL AND category = 'closed' AND closed_at >= ? AND ${mine} UNION ALL SELECT id FROM tasks INDEXED BY tasks_archived WHERE archived_at IS NOT NULL AND archived_at >= ? AND closed_at >= ? AND ${mine}) ORDER BY closed_at DESC, id LIMIT ${limit}`;
+};
 
 /** A parent's live children by id: `tasks_parent` (parent, id) in order, then the keyset step past the last id. `gone`: all of them. */
 export const childPageSql = (keyed: boolean, limit: number, gone = false): string =>
@@ -468,6 +480,37 @@ export class SqliteTaskStore implements BoardStore {
           ? { ordKey: last.ord_key, updatedAt: last.updated_at, idk: last.idk }
           : null,
     };
+  }
+
+  /** A project's finished public tasks, the archived ones too, the newest end first (see `donePageSql`). */
+  async donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<DonePageCursor>> {
+    const limit = Math.max(1, Math.min(page.limit, 50));
+    const { since } = page;
+    const cursorOf = (row: StoredCard): DonePageCursor => ({ closedAt: row.closed_at ?? since, id: row.id as TaskId });
+    const rows = this.unwrap(
+      await gatherRows<StoredCard, DonePageCursor>({
+        wanted: limit + 1,
+        start: page.after,
+        read: async (from, count) => {
+          const mine = [project, ...(from === undefined ? [] : [from.closedAt, from.closedAt, from.id])];
+          return await this.db.read<StoredCard>(donePageSql(from !== undefined, count), [
+            since,
+            ...mine,
+            since,
+            since,
+            ...mine,
+          ]);
+        },
+        cursorOf,
+      }),
+    );
+    const shown = rows.slice(0, limit);
+    const { tasks } = await this.joinRows(shown, windowOf(page.tail));
+    const last = shown.at(-1);
+    return { cards: tasks, next: rows.length > limit && last !== undefined ? cursorOf(last) : null };
   }
 
   /** A parent's live children by id (`tasks_parent`), any visibility: the Steps child page and a task's embed. */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { type Task, TASK_FAMILY_LIMIT, type TaskId } from '../../../contract/index.ts';
+import { type BoardProjectId, type Task, TASK_FAMILY_LIMIT, type TaskId } from '../../../contract/index.ts';
 import { familyReads } from '../../../daemon/find/index.ts';
 import { boardTask, MACHINE, MemoryBoardStore, PROJECT } from '../../support/board.ts';
 
@@ -40,6 +40,23 @@ describe('a task with all that hangs below it', () => {
     expect(family?.cut).toBe(true);
     expect(family?.below).toHaveLength(TASK_FAMILY_LIMIT - 1);
   });
+});
+
+test('the tasks of a project that are done and were written since a time, whatever order a hand gave them', async () => {
+  const wrote = (id: string, day: string, over: Partial<Task> = {}) => {
+    const task = boardTask({ id, laneId: 'done' } as never);
+    const at = `2026-10-${day}T10:00:00.000Z`;
+    return { ...task, history: task.history.map(event => ({ ...event, at })), ...over } as Partial<Task> & {
+      readonly id: string;
+    };
+  };
+  const old = Array.from({ length: 60 }, (_, index) => wrote(`F${String(index + 100)}`, '02', { order: index }));
+  const reads = await store([...old, wrote('F1', '20'), wrote('F2', '25'), wrote('F3', '03'), { id: 'F4' }]);
+  const read = await reads.doneSince(PROJECT as BoardProjectId, Date.parse('2026-10-10T00:00:00.000Z'));
+  expect([...ids(read.tasks)].sort()).toEqual(['F1', 'F2']);
+  expect(read.cut).toBe(false);
+  const many = Array.from({ length: TASK_FAMILY_LIMIT + 1 }, (_, index) => wrote(`F${String(index + 1)}`, '20'));
+  expect((await (await store(many)).doneSince(PROJECT as BoardProjectId, 0)).cut).toBe(true);
 });
 
 test('the tasks some ferrets own or do, each once, over more pages and more names than one read takes', async () => {

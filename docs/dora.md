@@ -37,7 +37,17 @@ Without Board it rests: there is no task to say anything about, and Board is swi
 A wish that ended with a yes, or was dropped, is remembered (the newest 100) once everything about it was read in full, so its ferrets are read once.
 
 `GET /v1/dora/tasks/:taskId` is a person's read (it crosses lineages; a ferret reads its own in Time). It shares Time's gate and read
-limits, so it can answer `time_busy`; a read a limit cut says `partial` and the next one goes on.
+limits, so it can answer `time_busy`; a read a limit cut says `partial` and the next one goes on, later each time while it
+brings nothing new.
+
+## The last weeks
+
+The section leads to a page for the project the task is in (`/dora/<task>`, `GET /v1/dora/tasks/:taskId/weeks`, a person's read): the last
+eight weeks, each seven days back from now, with how many tasks were finished, how many have the owner's yes, how long half of them took at
+most, how many came back, how long the repairs (kind bug) took, and the three that took longest. Only the tasks
+the owner asked for count (public, `docs/board.md`): not a part of another task, not a dropped one.
+The archived ones count too; one whose history was deleted (`retention.yaml`) has no end and is only said. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
+most 200 finished tasks are read; the page says so when there were more.
 
 ## Declared gaps
 

@@ -1,7 +1,7 @@
 import { definePort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { TaskId } from './refs.ts';
+import type { BoardProjectId, TaskId } from './refs.ts';
 import type {
   BoardMergeGateResponse,
   BoardQuery,
@@ -106,6 +106,11 @@ export interface BoardApi {
     ferrets: readonly FerretId[],
     options?: { readonly gone?: { readonly from: number; readonly to: number } },
   ): Promise<TasksRead>;
+  /**
+   * The public tasks of a project that were finished since `from` (epoch ms) and not dropped, the ones archived meanwhile too, the newest
+   * end first; bounded and `cut` as in {@link family}. Additive.
+   */
+  doneSince?(project: BoardProjectId, from: number): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */

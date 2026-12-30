@@ -4,14 +4,21 @@
  * {@link TASK_FAMILY_LIMIT} tasks; what the limit left out is said (`cut`), never dropped silently.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { type Task, type TaskFamily, type TaskId, TASK_FAMILY_LIMIT, type TasksRead } from '../../contract/index.ts';
-import type { BoardStore } from '../lib/board/index.ts';
+import {
+  type BoardProjectId,
+  type Task,
+  type TaskFamily,
+  type TaskId,
+  TASK_FAMILY_LIMIT,
+  type TasksRead,
+} from '../../contract/index.ts';
+import type { BoardStore, DonePageCursor } from '../lib/board/index.ts';
 
 const PAGE = 50;
 /** The store takes at most this many names in one read (`ferretPage`). */
 const NAMES = 32;
 
-type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage'>;
+type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage' | 'donePage'>;
 type Page = (after: TaskId | undefined) => Promise<{ readonly cards: readonly Task[]; readonly next: TaskId | null }>;
 
 /** Every page of one listing into `found`, by id; answers whether the limit left some out. */
@@ -37,6 +44,7 @@ export const familyReads = (
     ferrets: readonly FerretId[],
     options?: { readonly gone?: { readonly from: number; readonly to: number } },
   ) => Promise<TasksRead>;
+  readonly doneSince: (project: BoardProjectId, from: number) => Promise<TasksRead>;
 } => ({
   family: async (id, options = {}) => {
     const task = await store.get(id, { tail: 1 });
@@ -77,5 +85,22 @@ export const familyReads = (
         found,
       );
     return { tasks: [...found.values()], cut };
+  },
+  doneSince: async (project, from) => {
+    const tasks: Task[] = [];
+    const since = new Date(from).toISOString();
+    let after: DonePageCursor | undefined;
+    for (;;) {
+      const page = await store.donePage(project, {
+        since,
+        limit: PAGE,
+        tail: 1,
+        ...(after === undefined ? {} : { after }),
+      });
+      tasks.push(...page.cards);
+      if (page.next === null) return { tasks, cut: false };
+      if (tasks.length >= TASK_FAMILY_LIMIT) return { tasks, cut: true };
+      after = page.next;
+    }
   },
 });

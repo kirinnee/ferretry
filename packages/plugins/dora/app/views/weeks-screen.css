@@ -1,0 +1,53 @@
+.fy-weeks {
+  max-width: 44rem;
+  padding: calc(var(--gap-md) * 2) var(--gap-md);
+  background: var(--surface);
+}
+.fy-weeks h1,
+.fy-weeks h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+.fy-weeks h1 {
+  font-size: var(--text-lg);
+}
+.fy-weeks ol,
+.fy-weeks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-weeks__list > li {
+  padding: calc(var(--gap-md) * 2) 0;
+  border-bottom: 1px solid var(--divider-color);
+}
+.fy-weeks__main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gap-md);
+  margin: var(--gap-xs) 0 0;
+  font-weight: var(--weight-medium);
+}
+.fy-weeks__main span,
+.fy-weeks__fact {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+}
+.fy-weeks__fact {
+  margin: var(--gap-xs) 0 0;
+  line-height: 1.5;
+}
+.fy-weeks__list ul li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--gap-sm);
+  overflow-wrap: anywhere;
+}
+.fy-weeks a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
