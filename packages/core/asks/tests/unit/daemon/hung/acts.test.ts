@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, hungThingOf } from '../../../../contract/v2/index.ts';
+import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
 import { settleHung } from '../../../../daemon/lib/hung/statements.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -448,6 +448,21 @@ describe('three specs on one item', () => {
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
     const back = await rig.service().find('agenda', { in: 'me', since: delta.version });
     expect(back.rows.filter(each => each.state === 'open').map(each => each.id)).toEqual([question]);
+  });
+  test('its ferret closes an item: which yeses nobody sees now, and which another item shows', async () => {
+    const host = await write(['F1', 'F2', 'F3']);
+    await ask('F1');
+    await ask('F2');
+    await approve(await ask('F3'));
+    const waited = await rig.service().waitsOn(host);
+    expect(waited.map(act => act.thing)).toEqual(['F1', 'F2']);
+    expect(await rig.service().onNoItem(waited)).toEqual([]);
+    await write(['F2']);
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    const [lost, ...more] = await rig.service().onNoItem(waited);
+    expect([lost?.thing, more]).toEqual(['F1', []]);
+    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
     const host = await write(['F1'], {

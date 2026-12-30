@@ -106,6 +106,23 @@ for (const [name, title, item, first] of ORDERS)
     expect((await actsOf(rows[0]?.id ?? '')).map(act => act.thing)).toEqual([id]);
   });
 
+it('the ferret closes the item that shows a plan: the answer of that very command says what nobody sees now', async () => {
+  const shop = steps(daemon);
+  const id = await asked(shop, 'Birch gate');
+  expect((await add('Birch gate', [...gotIt(), links(id)])).code).toBe(0);
+  await planned(shop, id);
+  const [item] = await fresh();
+  const closed = await daemon.fy('f1', ['agenda', 'done', item?.id ?? '', '--reason', 'said elsewhere']);
+  expect(closed.code).toBe(0);
+  expect(closed.out).toContain(`the spec of &${id} still waits for the owner's yes, and no open item of yours shows it now`);
+  // On an item again: nothing is missing, so closing another one says nothing.
+  expect((await add('Birch gate again', [...gotIt(), links(id)])).code).toBe(0);
+  expect((await add('Birch bench', gotIt())).code).toBe(0);
+  const bench = (await fresh()).find(row => row.title === 'Birch bench');
+  const other = await daemon.fy('f1', ['agenda', 'done', bench?.id ?? '', '--reason', 'said elsewhere']);
+  expect([other.code, other.out.includes('still waits')]).toEqual([0, false]);
+});
+
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Night lamp');
