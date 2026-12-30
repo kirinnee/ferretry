@@ -40,7 +40,7 @@ import { built, type ConversationFeature } from './types.ts';
 export default {
   id: 'questions',
   register: f => {
-    const { kernel, ferrets, asks, clock } = f;
+    const { kernel, ferrets, asks, clock, mailbox } = f;
     /** The one lane of each ferret's `question.json`: its writer, the exact-id clear and the withdrawal (r4 #2). */
     const questionSerial = new KeyedSerialExecutor();
     /** The Agenda's card for each stored question (Asks' source `question`), for either harness: one path. */
@@ -169,6 +169,21 @@ export default {
         });
         // The Agenda records this answer and resolves the card: nothing is owed.
         deferred.delete(key);
+        // The owner's own words beside a pick follow the form as an ordinary message, once: its id is made from this answer.
+        if (mapped.followedBy !== undefined) {
+          const failed = await mailbox
+            .send(
+              parseSessionId(found.ferret),
+              { kind: 'owner', feature: 'questions' },
+              { message: mapped.followedBy, sendId: `agenda-words:${answer.answerId}` },
+            )
+            .then(sent => (sent.ok ? undefined : sent.error.message))
+            .catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+          if (failed !== undefined)
+            kernel.log.warn(
+              `conversation could not send the words that went with the answer to the question of ${found.ferret}: ${failed}`,
+            );
+        }
         return 'applied';
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);

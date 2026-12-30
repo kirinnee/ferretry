@@ -6,6 +6,8 @@ import {
   StructuredQuestionAttemptFailed,
   StructuredQuestionAttemptPaused,
   StructuredQuestionAttemptUnreadable,
+  StructuredQuestionAttemptWordsStand,
+  StructuredQuestionAttemptWordsTyped,
   type StructuredQuestionCancellation,
   type StructuredQuestionDiagnosticPane,
   StructuredQuestionDriveFailure,
@@ -255,6 +257,127 @@ describe('structured question service', () => {
     should(repository.failures).deepEqual([]);
     should(repository.retentions).have.length(1);
     should((failure as Error).message).match(/Nothing was cancelled or released/u);
+  });
+
+  it('presses no Escape once own words may have been typed: the form stays open, the question stays, and it says why', async () => {
+    const lost = new StructuredQuestionDriveFailure('the answer keys were sent, but the form did not move on', 'none', {
+      phase: 'drive',
+      wordsTyped: true,
+    });
+    const { service, repository, recovery } = subject(pending, new Driver(Promise.reject(lost)));
+
+    const failure = await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a dark red, like the old barn' },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(StructuredQuestionAttemptUnreadable);
+    should(recovery.cancellations).deepEqual([]);
+    should(repository.failures).deepEqual([]);
+    should(repository.retentions).have.length(1);
+    should(failure).be.instanceOf(StructuredQuestionAttemptWordsTyped);
+    should((failure as StructuredQuestionAttemptWordsTyped).how).equal('form');
+    should((failure as Error).message).match(/Escape was not pressed/u);
+    should((failure as Error).message).match(/every later message to the ferret would wait/u);
+  });
+
+  it('presses no Escape and no key when OTHER words already stand on the row, and keeps the question', async () => {
+    const stand = new StructuredQuestionDriveFailure('the question already holds other words', 'none', {
+      phase: 'preflight',
+      reason: 'other-words-standing',
+    });
+    const { service, repository, recovery } = subject(pending, new Driver(Promise.reject(stand)));
+
+    const failure = await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a pale grey' },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(StructuredQuestionAttemptWordsStand);
+    should(recovery.cancellations).deepEqual([]);
+    should(repository.failures).deepEqual([]);
+    should(repository.retentions).have.length(1);
+  });
+
+  it('releases the form with Escape for a failure after the keys when no words were pasted', async () => {
+    const lost = new StructuredQuestionDriveFailure('the answer keys were sent, but the form did not move on', 'none', {
+      phase: 'drive',
+    });
+    const { service, recovery } = subject(pending, new Driver(Promise.reject(lost)));
+    await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a dark red' },
+        ],
+      })
+      .catch((error: unknown) => error);
+    should(recovery.cancellations).have.length(1);
+  });
+
+  it('still releases the form with Escape when nothing was typed on it: a failure of the preflight with own words asked for', async () => {
+    const early = new StructuredQuestionDriveFailure('the rendered form is not the exact pending question', 'none', {
+      phase: 'preflight',
+      reason: 'question-unbound',
+    });
+    const { service, recovery } = subject(pending, new Driver(Promise.reject(early)));
+
+    await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a dark red' },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(recovery.cancellations).have.length(1);
+  });
+
+  it('presses no Escape for a form too low to be read whole, and keeps the question', async () => {
+    const low = new StructuredQuestionDriveFailure('the terminal window is too low', 'none', {
+      phase: 'preflight',
+      reason: 'form-scrolls',
+    });
+    const { service, repository, recovery } = subject(pending, new Driver(Promise.reject(low)));
+
+    const failure = await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'selection', labels: ['Web'] },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(StructuredQuestionAttemptUnreadable);
+    should(failure).match({ receipt: 'withdrawn' });
+    should(recovery.cancellations).deepEqual([]);
+    should(repository.failures).deepEqual([]);
+    should(repository.retentions).have.length(1);
   });
 
   it('keeps an unreadable cursor met AFTER a key may have landed accepted, and still sends no Escape', async () => {

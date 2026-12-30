@@ -5,8 +5,10 @@ import type { StructuredQuestionAnswer } from '../../seams/protocol.ts';
 import {
   type BoundQuestionForm,
   formFrame,
+  formScrollsInside,
   freeFormPageShown,
   numberedFormShown,
+  otherWordsStanding,
   bindQuestionForm,
   bindReviewPage,
   bindTabStrip,
@@ -15,6 +17,7 @@ import {
   questionScreen,
   type RenderedQuestion,
   reviewShowsAnswer,
+  standingWords,
   surfaceOf,
   type TypedRow,
 } from '../lib/rendered-form.ts';
@@ -112,6 +115,8 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
     answers: readonly StructuredQuestionAnswer[],
   ): Promise<{ readonly confirmedBy: Confirmation }> {
     let mayHaveAccepted = false;
+    let wordsTyped = false;
+    let enterAfterWords = false;
     let tabbed = false;
     let submitting = false;
     let session: string | undefined;
@@ -122,10 +127,22 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
         sendKey: async (key, expect) => {
           // Set before awaiting tmux: a command that loses its response may still have delivered input.
           mayHaveAccepted = true;
-          await this.tmux.sendKey(pane, key, expect);
+          // An Enter after the words were pasted may have sent them: nothing may tell the person they were not. A key the
+          // input guard refused before it went out (`input-binding`) was never pressed, so it does not count.
+          const before = enterAfterWords;
+          if (wordsTyped && key === 'Enter') enterAfterWords = true;
+          try {
+            await this.tmux.sendKey(pane, key, expect);
+          } catch (error) {
+            if (error instanceof StructuredQuestionDriveFailure && error.diagnostics.phase === 'input-binding')
+              enterAfterWords = before;
+            throw error;
+          }
         },
         paste: async (text, expect) => {
           mayHaveAccepted = true;
+          // Set before awaiting tmux too: words that were pasted may stand on the form even when the answer is lost.
+          wordsTyped = true;
           await this.tmux.paste(pane, text, expect);
         },
       };
@@ -149,7 +166,7 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
       await this.step(id, { step: 'started', mode: 'pages' });
       return { confirmedBy: await this.drivePages(id, session, pending, answers, first, keys) };
     } catch (error) {
-      const failure = settled(error, mayHaveAccepted);
+      const failure = settled(error, mayHaveAccepted, wordsTyped, enterAfterWords);
       if (!tabbed || submitting || session === undefined) throw failure;
       throw (await this.pausedOn(session, pending, failure)) ?? failure;
     }
@@ -181,7 +198,24 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
           paneAlive: before.alive,
           paneDead: before.dead,
         });
-      const form = bindQuestionForm(screenOf(before), question);
+      // Words an earlier try typed on the free-form row and left there stand on it: they are read, never typed a second time.
+      const standing =
+        answer.kind === 'other' && bindQuestionForm(screenOf(before), question) === undefined
+          ? standingWords(screenOf(before), question, answer.text)
+          : undefined;
+      if (formScrollsInside(screenOf(before))) throw atQuestion(pending, index, tooLow(index));
+      // Other words stand on the row: nothing is typed behind them or over them, and the person is told where they are.
+      if (answer.kind === 'other' && standing === undefined && otherWordsStanding(screenOf(before), question))
+        throw atQuestion(
+          pending,
+          index,
+          new StructuredQuestionDriveError(
+            'the question already holds other words on its free-form row, so this answer was not typed',
+            'none',
+            { phase: 'preflight', questionIndex: index, reason: 'other-words-standing' },
+          ),
+        );
+      const form = bindQuestionForm(screenOf(before), question, standing?.index);
       if (form === undefined)
         throw atQuestion(
           pending,
@@ -192,7 +226,7 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
             { phase: 'preflight', questionIndex: index, reason: 'question-unbound' },
           ),
         );
-      await this.choose(session, pending, index, question, answer, form, keys);
+      await this.choose(session, pending, index, question, answer, form, keys, standing);
       const last = index === pending.questions.length - 1;
       const advanced = await this.waitForAdvance(session, pending, index, before.visible, last);
       await this.step(id, { step: 'answered', questionIndex: index });
@@ -240,6 +274,7 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
     for (let step = 0; step < total * 6 + 4; step++) {
       if (step > 0) state = await this.livePane(session, 'pane died while driving the question tabs');
       const screen = screenOf(state);
+      if (formScrollsInside(screen)) throw atQuestion(pending, at, tooLow(at));
       const review = bindReviewPage(screen, pending.questions);
       if (review !== undefined)
         for (const [index, shown] of review.shown.entries())
@@ -296,7 +331,7 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
           pending,
           Math.max(0, answered.indexOf(false)),
           new StructuredQuestionDriveError(
-            'the tab on screen is not one of the pending questions; no keys were sent to it',
+            'the tab on screen is not one of the pending questions; no keys were sent to it. If it holds words that were typed there and left, finish it in the terminal',
             'none',
             { phase: 'drive', reason: 'question-unbound' },
           ),
@@ -380,6 +415,8 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
     answer: StructuredQuestionAnswer,
     form: BoundQuestionForm,
     keys: Keys,
+    /** The row that already draws the words this answer is made of: it is only confirmed, nothing is typed. */
+    standing?: TypedRow,
   ): Promise<void> {
     if (form.cursor === undefined)
       throw atQuestion(
@@ -421,8 +458,39 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
         cursor.at += key === 'Down' ? 1 : -1;
       }
     };
+    if (answer.kind === 'other' && standing !== undefined) {
+      if (question.multiSelect === true) {
+        // The boxes must be exactly the answer: the box of the words ticked and every option free. Ferretry keeps the words
+        // alone as the answer, so a ticked option would reach the ferret as well.
+        const ticked = form.labels.filter((_, row) => row !== standing.index && form.checked[row] === true);
+        if (ticked.length > 0 || form.checked[standing.index] !== true)
+          throw atQuestion(
+            pending,
+            index,
+            new StructuredQuestionDriveError(
+              ticked.length > 0
+                ? `${ticked.join(', ')} ${ticked.length === 1 ? 'is' : 'are'} ticked beside the words that stand on the form, and the answer is the words alone. Nothing was pressed; untick ${ticked.length === 1 ? 'it' : 'them'} in the terminal, or finish the form there`
+                : 'the box of the words that stand on the form is not ticked. Nothing was pressed; finish the form in the terminal',
+              'none',
+              { phase: 'preflight', questionIndex: index, reason: 'ticks-differ' },
+            ),
+          );
+      }
+      cursor.typed = standing;
+      await moveTo(standing.index);
+      if (question.multiSelect === true && form.submit !== undefined) await moveTo(form.submit);
+      await keys.sendKey('Enter', here());
+      return;
+    }
     if (answer.kind === 'other') {
       if (form.freeForm === undefined) throw refusal();
+      // Several answers: the words are the answer alone, so every option ticked before is freed first, as the selection road does.
+      if (question.multiSelect === true)
+        for (const [row, ticked] of form.checked.entries()) {
+          if (!ticked || row === form.freeForm.index) continue;
+          await moveTo(row);
+          await keys.sendKey('Space', here());
+        }
       await this.enterFreeForm(session, pending, index, form, form.freeForm, answer.text, moveTo, here, cursor, keys);
       return;
     }
@@ -752,6 +820,15 @@ function keeps(form: BoundQuestionForm, question: RenderedQuestion, answer: Stru
   return form.chosen !== undefined && form.labels[form.chosen] === wanted[0];
 }
 
+/** The refusal of a form that scrolls inside itself: its hidden rows are not in the scrollback, so nothing is read or typed. */
+function tooLow(index: number): StructuredQuestionDriveError {
+  return new StructuredQuestionDriveError(
+    'the terminal window is too low to show the whole question: the form scrolls inside itself and hides some of its rows. Nothing was typed. Make the window taller, or answer the question in the terminal',
+    'none',
+    { phase: 'preflight', questionIndex: index, reason: 'form-scrolls' },
+  );
+}
+
 /**
  * Name the question a multi-question drive stopped at, ahead of why: "stopped at question 3 of 4
  * (Meet&Greet): …". A single question needs no such prefix.
@@ -772,14 +849,31 @@ function atQuestion(
 }
 
 /** A failure as the caller must see it: any failure after the first key may have reached the form. */
-function settled(error: unknown, mayHaveAccepted: boolean): StructuredQuestionDriveFailure {
+function settled(
+  error: unknown,
+  mayHaveAccepted: boolean,
+  wordsTyped = false,
+  enterAfterWords = false,
+): StructuredQuestionDriveFailure {
+  // Said only when words really were pasted: the person is told then that their answer stands typed on the form, and,
+  // when an Enter followed, that it may well have been sent.
+  const typed = wordsTyped ? { wordsTyped: true, ...(enterAfterWords ? { enterAfterWords: true } : {}) } : {};
   if (error instanceof StructuredQuestionDriveFailure) {
+    if (
+      wordsTyped &&
+      (error.diagnostics.wordsTyped !== true || (enterAfterWords && error.diagnostics.enterAfterWords !== true))
+    )
+      return new StructuredQuestionDriveError(
+        error.message,
+        !mayHaveAccepted || error.acceptance === 'ambiguous' ? error.acceptance : 'ambiguous',
+        { ...error.diagnostics, ...typed },
+      );
     if (!mayHaveAccepted || error.acceptance === 'ambiguous') return error;
     return new StructuredQuestionDriveError(error.message, 'ambiguous', error.diagnostics);
   }
   return new StructuredQuestionDriveError(
     error instanceof Error ? error.message : String(error),
     mayHaveAccepted ? 'ambiguous' : 'none',
-    { phase: mayHaveAccepted ? 'drive' : 'preflight' },
+    { phase: mayHaveAccepted ? 'drive' : 'preflight', ...typed },
   );
 }
