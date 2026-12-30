@@ -74,9 +74,6 @@ export interface WardenLlmPick {
   readonly dailyUsd: number;
 }
 
-/** The daily limit before anybody changes it: the one the Warden ships with. */
-const DEFAULT_DAILY_USD = 2;
-
 /** The most a limit typed here may be: a sanity bound, not a policy (the machine holds a raise for the owner anyway). */
 const MAX_DAILY_USD = 1000;
 

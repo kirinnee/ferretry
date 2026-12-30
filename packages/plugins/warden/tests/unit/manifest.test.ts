@@ -72,6 +72,7 @@ describe('warden manifest', () => {
       'voice',
       'mcp',
       'gate',
+      'vault',
       'tidy',
     ]);
   });

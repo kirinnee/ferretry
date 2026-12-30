@@ -66,23 +66,23 @@ export interface WardenStepDeps {
 }
 
 /** How soon, with no answer yet, the page says what the save may be waiting for. */
-export const WAIT_NOTICE_MS = 1_500;
+const WAIT_NOTICE_MS = 1_500;
 
 /** What the frame's own status line says on the wait: the likeliest reason, short. */
 const SAVE_BUSY = 'Waiting for the machine. If it asks for your passkey, confirm it there.';
 
 /** Said at once when a save does not answer quickly: the likeliest reason, and the way out. Never a silent dark button. */
-export const PASSKEY_AHEAD =
+const PASSKEY_AHEAD =
   'Saving this asks for your passkey. If this device has none, add one in Settings first, or press Skip for now.';
 
 const SAVE_WAITING =
   'Waiting for the machine. If it asks for your passkey, confirm it there. A device with no passkey cannot confirm: press Skip for now, or add a passkey in Settings.';
 
 /** How long Next waits for the machine's answer to a save before the page says it did not answer. */
-export const SAVE_WAIT_MS = 30_000;
+const SAVE_WAIT_MS = 30_000;
 
 /** What the page says when the save got no answer: never a silent dark button. Nothing is claimed saved. */
-export const SAVE_NO_ANSWER =
+const SAVE_NO_ANSWER =
   'The machine did not answer in time, so nothing is confirmed saved. If it was waiting for your passkey, this device has none or it was not confirmed. Press Next to try again, or Skip for now.';
 
 /** The save's answer, or a refusal with `SAVE_NO_ANSWER` when none comes in time (the write itself is not cancelled). */

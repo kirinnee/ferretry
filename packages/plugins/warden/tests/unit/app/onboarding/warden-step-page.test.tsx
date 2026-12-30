@@ -569,17 +569,16 @@ describe('a save that waits for the machine (a passkey sheet, or no passkey at a
     await pick(page, 'jev');
     await typeKey(page, FAKE_KEY);
     await press(page, 'Save the key');
-    const pending = interact(() => run.runCommit());
-    await new Promise(resolve => setTimeout(resolve, 40));
-    await settle();
+    // The save is NOT held inside one act scope: React keeps a state change made inside an open act until it ends.
+    const pending = run.runCommit();
+    await interact(() => new Promise(resolve => setTimeout(resolve, 40)));
     const said = page.container.querySelector('[data-warden-waiting]')?.textContent ?? '';
     expect(said).toContain('Waiting for the machine');
     expect(said).toContain('passkey');
     expect(said).toContain('Skip for now');
     expect(run.events.some(event => event.startsWith('busy:Waiting for the machine'))).toBe(true);
     release();
-    await pending;
-    await settle();
+    await interact(() => pending);
     expect(page.container.querySelector('[data-warden-waiting]')).toBeNull();
     expect(run.events.at(-1)).toBe('busy:null');
     expect(patches).toHaveLength(1);
