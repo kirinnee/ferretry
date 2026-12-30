@@ -488,56 +488,75 @@ for (const [width, wide] of [
   );
 
 /**
- * THE BOXES OF A NOTICE STAND WHOLE (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
- * "Context" of an item a program raised show all their words, with no "More", up to ten lines; only a wall of text over ten lines keeps a fold, with its "More".
+ * A NOTICE IS NEVER FOLDED (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
+ * "Context" of a notice (a program's item whose only answer is Got it, no tabs) show all their words, never a max height and never a More, however long: the page
+ * rolls, and its Got it stays at the foot of the window, in the flow at the end, so the last line is never under it.
  */
-for (const [width, wall] of [
-  [390, false],
-  [1280, false],
-  [390, true],
+for (const [width, height, rows] of [
+  [390, 844, 0],
+  [1280, 800, 0],
+  [390, 844, 60],
+  [390, 600, 60],
+  [1280, 800, 60],
 ] as const)
   check(
-    `the boxes of a notice stand whole up to ten lines, and a wall keeps its fold, at ${width}${wall ? ' (a wall)' : ''}`,
+    `a notice is never folded, and its Got it stays in sight, at ${width}x${height}${rows > 0 ? ` with ${rows} rows of words` : ''}`,
     () =>
-      scene.open({ width, scheme: 'light' }, async (page, run) => {
-        await run.goto(`/?theme=studio-light&item=6${wall ? '&wall=1' : ''}`);
+      scene.open({ width, height, scheme: 'light' }, async (page, run) => {
+        await run.goto(`/?theme=studio-light&item=6${rows > 0 ? `&wall=${rows}` : ''}`);
         await page.waitForSelector('[data-ask-part="about"]');
+        await page.waitForSelector('[data-ask-notice] section[data-asks-nothing] button');
         await settled(page);
-        const seen = await page.evaluate(() =>
-          ['about', 'background'].map(part => {
+        const seen = await page.evaluate(() => {
+          const parts = ['about', 'background'].map(part => {
             const box = document.querySelector(`[data-ask-part="${part}"]`);
             const text = box?.querySelector<HTMLElement>('.fy-ask-part__text');
-            const line = Number.parseFloat(getComputedStyle(text?.querySelector('p') ?? document.body).lineHeight);
             return {
               part,
               there: text !== null && text !== undefined,
-              cut: text === null || text === undefined ? null : text.scrollHeight > text.clientHeight + 1,
+              folded:
+                text === null || text === undefined
+                  ? null
+                  : text.hasAttribute('data-brief') || text.scrollHeight > text.clientHeight + 1,
               more: box?.querySelector('[data-ask-more-words]') !== null,
-              lines: text === null || text === undefined ? 0 : Math.round(text.clientHeight / line),
             };
-          }),
-        );
+          });
+          const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet') as HTMLElement;
+          const got = document.querySelector('[data-ask-notice] section[data-asks-nothing] button') as HTMLElement;
+          const inSight = (): boolean => {
+            const box = got.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= window.innerHeight + 0.5;
+          };
+          const lastLine = (): number => {
+            const last = [...document.querySelectorAll('[data-ask-part="background"] p')].pop() as HTMLElement;
+            const rects = last.getClientRects();
+            return rects[rects.length - 1]?.bottom ?? Number.NaN;
+          };
+          const start = inSight();
+          sheet.scrollTop = Math.floor((sheet.scrollHeight - sheet.clientHeight) / 2);
+          const middle = inSight();
+          sheet.scrollTop = sheet.scrollHeight;
+          const end = inSight();
+          const clear = lastLine() <= got.getBoundingClientRect().top + 0.5;
+          return { parts, start, middle, end, clear, rolls: sheet.scrollHeight > sheet.clientHeight + 1 };
+        });
         expect(
-          seen.every(each => each.there),
+          seen.parts.every(each => each.there),
           'both boxes are drawn',
         ).toBe(true);
-        if (wall) {
-          expect(
-            seen.map(each => [each.part, each.cut, each.more, each.lines <= 11]),
-            'a wall of text over ten lines keeps its fold and its More',
-          ).toEqual([
-            ['about', true, true, true],
-            ['background', true, true, true],
-          ]);
-        } else {
-          expect(
-            seen.map(each => [each.part, each.cut, each.more]),
-            `the words stand whole, no More (${JSON.stringify(seen.map(each => each.lines))} lines)`,
-          ).toEqual([
-            ['about', false, false],
-            ['background', false, false],
-          ]);
-        }
+        expect(
+          seen.parts.map(each => [each.part, each.folded, each.more]),
+          'no max height, no More, however long',
+        ).toEqual([
+          ['about', false, false],
+          ['background', false, false],
+        ]);
+        expect(
+          [seen.start, seen.middle, seen.end],
+          'Got it is in sight at the start, in the middle and at the end',
+        ).toEqual([true, true, true]);
+        expect(seen.clear, 'the last line of the words is free: not under Got it').toBe(true);
+        if (rows > 0) expect(seen.rolls, 'a long notice rolls').toBe(true);
         expect(run.errors).toEqual([]);
       }),
   );
