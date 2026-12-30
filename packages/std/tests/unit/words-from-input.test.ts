@@ -113,7 +113,7 @@ describe('the taker a verb uses', () => {
   test('flags: nothing asks, nothing is read; a name written in kebab case shows as typed', async () => {
     const world = shell('unused');
     const held = { answer: 'typed' };
-    expect(await wordsTaker(world).flags(held, ['answer'], 'fy x')).toBe(held);
+    expect(await wordsTaker(world).flags(held, ['answer'], 'fy x')).toBeUndefined();
     expect(world.reads).toEqual([]);
     await expect(wordsTaker(shell('', true)).flags({ askSource: '-' }, ['askSource'], 'fy x')).rejects.toThrow(
       '--ask-source is "-"',

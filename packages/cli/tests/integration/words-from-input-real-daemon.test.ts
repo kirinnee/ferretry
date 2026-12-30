@@ -51,8 +51,10 @@ describe('words from standard input, with the real fy and the real fyd', () => {
     await lead(['task', 'clarify', id, '-', '--source', other], `${later}\n`);
     expect(JSON.stringify(await shown())).toContain(JSON.stringify(later).slice(1, -1));
 
-    expect(await lead(['agenda', 'rule', 'add', '-'], `${AWKWARD}\n`)).toContain('written down');
-    expect(await lead(['agenda', 'rules'])).toContain(AWKWARD);
+    // A rule is one plain line, so its words have no line break; everything else arrives as it was typed.
+    const rule = AWKWARD.replace('\n', ' ');
+    expect(await lead(['agenda', 'rule', 'add', '-'], `${rule}\n`)).toContain('written down');
+    expect(await lead(['agenda', 'rules'])).toContain(rule);
   });
 
   it('words typed the old way keep working, and a "-" with nothing piped in is refused with the way to give it', async () => {

@@ -92,16 +92,22 @@ export function wordsTaker(shell: WordsShell) {
   };
   return {
     /**
-     * `held` with the words of every named entry that is a single `-` read from standard input. `alsoAsking` names another place of the same
+     * `held` with the words of every named entry that is a single `-` read from standard input, or `undefined` when none asks (the caller
+     * keeps what it has, untouched: `held` is never returned, since awaiting it would make a reader of its fields look at `then`). `alsoAsking` names another place of the same
      * command whose words are `-` too: standard input is read once, so the command is refused when any entry of `held` asks as well.
      */
-    async flags<H extends object>(held: H, names: readonly string[], command: string, alsoAsking?: string): Promise<H> {
+    async flags<H extends object>(
+      held: H,
+      names: readonly string[],
+      command: string,
+      alsoAsking?: string,
+    ): Promise<H | undefined> {
       const given = held as Readonly<Record<string, unknown>>;
       const asking = names.filter(name => {
         const value = given[name];
         return typeof value === 'string' && isFromInput(value);
       });
-      if (asking.length === 0) return held;
+      if (asking.length === 0) return undefined;
       const slots: WordsSlot[] = [
         ...asking.map(name => ({ name: `--${kebab(name)}`, value: FROM_INPUT })),
         ...(alsoAsking === undefined ? [] : [{ name: alsoAsking, value: FROM_INPUT }]),

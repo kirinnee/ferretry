@@ -221,7 +221,8 @@ export function buildRoundVerbs(
     async invocation => {
       try {
         const options = await taker.flags(invocation.options, names, ['fy', verb, ...invocation.args].join(' '));
-        return await handler({ ...invocation, options });
+        // Only a changed set of options makes a new invocation: a verb with no `-` is handed exactly what the shell gave it.
+        return await handler(options === undefined ? invocation : { ...invocation, options });
       } catch (error) {
         if (error instanceof Usage || error instanceof WordsInputRefusal) return usage(error.message);
         throw error;

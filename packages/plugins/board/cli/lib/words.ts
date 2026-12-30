@@ -14,6 +14,8 @@ export interface WordPlaces {
   readonly verb: string;
   readonly options?: readonly string[];
   readonly from?: number;
+  /** Options of the verb that read a file, where `-` is standard input too: standard input is read once. */
+  readonly files?: readonly string[];
 }
 
 /** The verb's invocation with every single `-` replaced by what standard input holds; a refusal is Board's own (printed, exit 1). */
@@ -31,17 +33,24 @@ export function boardWords(extras: ShellExtras, io: TerminalIo, binary: string):
     const rest = places.from === undefined ? [] : invocation.args.slice(places.from);
     const positional = rest.length === 1 && isFromInput(rest[0]);
     if (!positional && !keys.some(key => isFromInput(invocation.options[key] as string))) return invocation;
+    // A file that is `-` reads standard input as well: the words cannot also come from it.
+    const file = (places.files ?? []).find(name => [kebab(name), name].some(key => invocation.options[key] === '-'));
     const command = [
       binary,
       places.verb,
-      ...(places.from === undefined ? [] : invocation.args.slice(0, places.from)),
+      ...(places.from === undefined ? invocation.args : invocation.args.slice(0, places.from)),
     ].join(' ');
     try {
-      const options = await taker.flags(invocation.options, keys, command, positional ? 'the words' : undefined);
+      const taken = await taker.flags(
+        invocation.options,
+        keys,
+        command,
+        positional ? 'the words' : file === undefined ? undefined : `--${kebab(file)}`,
+      );
       const args = positional
         ? [...invocation.args.slice(0, places.from), await taker.positional(rest, command)]
         : invocation.args;
-      return { ...invocation, args, options };
+      return { ...invocation, args, options: taken ?? invocation.options };
     } catch (error) {
       if (error instanceof WordsInputRefusal) throw new CliInputError(error.message);
       throw error;

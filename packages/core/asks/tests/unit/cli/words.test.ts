@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { AsksController } from '../../../cli/lib/controller.ts';
 import { itemVerbs } from '../../../cli/lib/item-verbs.ts';
 import type { Flags } from '../../../cli/lib/verb-flags.ts';
 import manifest from '../../../manifest.ts';
@@ -27,7 +28,7 @@ const rig = (input: string, tty = false) => {
       ({
         resolve: async (id: string, flags: Flags) => void seen.push({ id, flags }),
         dismiss: async (id: string, flags: Flags) => void seen.push({ id, flags }),
-      }) as never,
+      }) as unknown as AsksController,
   );
   const done = item('done', async (c, [id], f) => void (await c.resolve(id as string, f)));
   const dismiss = item('dismiss', async (c, [id], f) => void (await c.dismiss(id as string, f)));

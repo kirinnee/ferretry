@@ -150,14 +150,14 @@ export default implementCli(manifest, {
       ),
       answer: via(async (c, typed) => {
         // `--reply -` and `--text -` read standard input.
-        const v = {
-          ...typed,
-          options: await words.flags(
-            typed.options,
-            ['reply', 'text'],
-            `fy ${via === topics ? 'topic agenda' : 'agenda doc'} answer ${id(typed)}`,
-          ),
-        };
+        const options = await words.flags(
+          typed.options,
+          ['reply', 'text'],
+          `fy ${via === topics ? 'topic agenda' : 'agenda doc'} answer ${id(typed)}`,
+          typed.options.values === '-' ? '--values' : undefined,
+        );
+        // Only a changed set of options makes a new invocation: a verb with no `-` is handed exactly what the shell gave it.
+        const v = options === undefined ? typed : { ...typed, options };
         await c.answerAgenda(id(v), {
           ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
           ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),

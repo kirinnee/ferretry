@@ -56,6 +56,32 @@ describe('Board takes the owner’s words from standard input when a single "-" 
     expect(reads).toEqual([]);
   });
 
+  test('a file that is "-" reads standard input too: the words cannot also come from it', async () => {
+    const { taker, reads } = take('words');
+    const both = taker(invocation([], { ask: '-', file: '-' }), {
+      verb: 'task triage',
+      options: ['ask'],
+      files: ['file'],
+    });
+    await expect(both).rejects.toThrow('--ask and --file both ask for standard input');
+    expect(reads).toEqual([]);
+    // A file named by path is no reader of standard input.
+    const named = await take('words').taker(invocation([], { ask: '-', file: 'a.yaml' }), {
+      verb: 'task triage',
+      options: ['ask'],
+      files: ['file'],
+    });
+    expect(named.options).toEqual({ ask: 'words', file: 'a.yaml' });
+  });
+
+  test('the command a refusal shows keeps every word typed before the "-"', async () => {
+    const terminal = take('x', true).taker(invocation(['F12', 'work'], { reason: '-' }), {
+      verb: 'task stage',
+      options: ['reason'],
+    });
+    await expect(terminal).rejects.toThrow("fy task stage F12 work --reason - <<'EOF'");
+  });
+
   test('nothing piped in, or a terminal, is refused with the here-document shown', async () => {
     const empty = take('\n').taker(invocation(['F12', '-']), { verb: 'task clarify', from: 1 });
     await expect(empty).rejects.toBeInstanceOf(CliInputError);

@@ -245,7 +245,7 @@ export default implementCli(manifest, {
               topic: text(invocation, 'topic'),
             });
           },
-          { verb: 'task triage', options: ['ask'] },
+          { verb: 'task triage', options: ['ask'], files: ['file'] },
         ),
         'task answer': verb(
           async invocation => {
@@ -256,7 +256,7 @@ export default implementCli(manifest, {
               json: json(invocation),
             });
           },
-          { verb: 'task answer', options: ['text'] },
+          { verb: 'task answer', options: ['text'], files: ['file'] },
         ),
         'task unknown': verb(async invocation => {
           await work.unknown(first(invocation), rest(invocation).join(' '), {
@@ -274,7 +274,7 @@ export default implementCli(manifest, {
               settle: list(invocation, 'settle'),
             });
           },
-          { verb: 'task stage', options: ['reason'] },
+          { verb: 'task stage', options: ['reason'], files: ['discoveryFile'] },
         ),
         'task spec': verb(async invocation => {
           await spec.spec(first(invocation), {
@@ -318,7 +318,7 @@ export default implementCli(manifest, {
               file: text(invocation, 'file') ?? text(invocation, 'f'),
             });
           },
-          { verb: 'task supersede', options: ['words'] },
+          { verb: 'task supersede', options: ['words'], files: ['file'] },
         ),
         'task progress': verb(async invocation => {
           await board.progress(first(invocation), {

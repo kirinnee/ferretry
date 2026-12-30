@@ -57,8 +57,8 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
       const read = readVerb(verb, invocation);
       if (!read.ok) return refused(read.message);
       try {
-        const flags = await words.flags(read.flags, WORD_FLAGS[verb] ?? [], `fy agenda ${verb} ${read.args.join(' ')}`);
-        await run(controller(), read.args, flags);
+        const taken = await words.flags(read.flags, WORD_FLAGS[verb] ?? [], `fy agenda ${verb} ${read.args.join(' ')}`);
+        await run(controller(), read.args, taken ?? read.flags);
       } catch (error) {
         io.err(`${error instanceof Error ? error.message : String(error)}\n`);
         return 1;
