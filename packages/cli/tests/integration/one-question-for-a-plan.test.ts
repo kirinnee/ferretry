@@ -106,7 +106,7 @@ for (const [name, title, item, first] of ORDERS)
     expect((await actsOf(rows[0]?.id ?? '')).map(act => act.thing)).toEqual([id]);
   });
 
-it('the owner answers the item, its ferret closes it: the plan is in the list again at once', async () => {
+it('the owner answers the item, its ferret closes it: the plan is let go and stands on the next item at once', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Elm door');
   expect((await add('Elm door', [...BUILD, links(id)])).code).toBe(0);
@@ -121,7 +121,11 @@ it('the owner answers the item, its ferret closes it: the plan is in the list ag
   expect((await daemon.call('POST', `/v1/agendas/${host}/answer`, { etag: read.etag, reply })).status).toBe(200);
   expect(await fresh()).toEqual([]);
   expect((await daemon.fy('f1', ['agenda', 'done', host])).code).toBe(0);
-  expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Elm door')]);
+  // It is seen on an item only, so it is no row by itself.
+  expect([await fresh(), await actsOf(host)]).toEqual([[], []]);
+  expect((await add('Elm door, the plan', [...gotIt(), links(id)])).code).toBe(0);
+  const [next] = await fresh();
+  expect((await actsOf(next?.id ?? '')).map(act => act.thing)).toEqual([id]);
 });
 
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
