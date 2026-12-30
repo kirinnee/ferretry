@@ -225,7 +225,7 @@ describe('the guide at each step the page is at', () => {
 
 describe('the order a run read', () => {
   const seen = [
-    { origin: CODE, kind: 'login' as const },
+    { origin: CODE, kind: 'login' as const, limits: { maxLength: 40 } },
     { origin: IDP, kind: 'username' as const },
     { origin: IDP, kind: 'consent' as const, asks: ['read your email'] },
     { origin: 'https://stranger.example', kind: 'code' as const },
@@ -287,6 +287,25 @@ describe('the order a run read', () => {
     expect(filed[0]?.steps).toEqual([{ origin: IDP, kind: 'consent', asks: ['read your email', 'see your name'] }]);
   });
 
+  it('should file nothing for steps that are only typed, new or beside approved ones', async () => {
+    const typed = {
+      ...ask,
+      steps: [
+        { origin: IDP, kind: 'username' as const },
+        { origin: IDP, kind: 'password' as const },
+        { origin: IDP, kind: 'code' as const },
+      ],
+    };
+    const fresh = guideOf(world());
+    const approved = guideOf(world({ recipeSteps: [{ origin: IDP, kind: 'consent', asks: ['read your email'] }] }));
+
+    await fresh.guide.seen(typed);
+    await approved.guide.seen(typed);
+
+    expect(fresh.filed).toEqual([]);
+    expect(approved.filed).toEqual([]);
+  });
+
   it('should file nothing for an identity the graph does not hold the site in, or with no way to file', async () => {
     const { guide, filed } = guideOf(world(), [edge(3)]);
     await guide.seen(ask);
@@ -306,13 +325,15 @@ describe('the order a run read', () => {
       ferret: 'f1',
       identity: 'work',
       from: 'plain.example',
-      steps: [{ origin: PLAIN, kind: 'password' as const }],
+      steps: [{ origin: PLAIN, kind: 'password' as const, limits: { maxLength: 40 } }],
     };
     const one = guideOf(world(), [edge(3)]);
 
     await one.guide.seen(direct);
 
-    expect(one.filed.map(each => [each.signIn, each.steps])).toEqual([[SI(3), [{ origin: PLAIN, kind: 'password' }]]]);
+    expect(one.filed.map(each => [each.signIn, each.steps])).toEqual([
+      [SI(3), [{ origin: PLAIN, kind: 'password', limits: { maxLength: 40 } }]],
+    ]);
 
     // A second password sign-in on the same site, live in the same identity: the graph names no single route, so no order is kept.
     const base = world();

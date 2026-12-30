@@ -271,7 +271,8 @@ export class IdentityRecovery implements BrowserIdentityGuide {
 
   /**
    * The steps a recovery read, in order (W1-16): each is filed under the sign-in whose recipe is bound to its exact origin, and
-   * a new order becomes a PROPOSAL for the owner. It never writes the recipe and never applies one.
+   * a new order becomes a PROPOSAL for the owner. It never writes the recipe and never applies one. An order that brings nothing
+   * but boxes to type in is not proposed: a sign-in needs no yes for it, and its request would stand before the owner's next one.
    */
   async seen(ask: Parameters<NonNullable<BrowserIdentityGuide['seen']>>[0]): Promise<void> {
     const propose = this.deps.proposeSteps;
@@ -293,7 +294,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     for (const signIn of list.signIns.filter(each => ids.includes(each.id))) {
       const mine = ask.steps.filter(step => ownerOf(step) === signIn.id);
       const order = proposedOrder(signIn.recipeSteps, mine);
-      if (order === undefined) continue;
+      if (order === undefined || proposedOrder(signIn.recipeSteps, mine.filter(needsYes)) === undefined) continue;
       if (signIn.proposals?.some(waiting => JSON.stringify(waiting.steps) === JSON.stringify(order)) === true) continue;
       await propose({
         ferret: ask.ferret,
@@ -389,6 +390,9 @@ function fillOrStop(list: Listing, facts: BrowserLoginFacts, signIn: string): Br
     decision.do === 'stop' ? decision : { step: facts.step.kind, why: 'this is not a step that asks for a sign-in' },
   );
 }
+
+/** Whether a step holds what only the owner's yes puts to use: what a consent screen asks, or a site's password rules. */
+const needsYes = (step: BrowserSeenStep): boolean => step.kind === 'consent' || step.limits !== undefined;
 
 /** The consent lines the owner approved for this exact origin on any of these sign-ins (none: nothing recorded). */
 const recordedAsks = (signIns: readonly SignInSummary[], origin: string | undefined): readonly string[] | undefined => {
