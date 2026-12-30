@@ -60,11 +60,12 @@ function run(
 describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
-    // The v4 verbs edit, rest, log, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
-    expect(declared).toHaveLength(29);
+    // `agenda merge` is the Agenda's, which mounts the addresses it calls. The v4 verbs edit, rest, log, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
+    expect(declared).toHaveLength(28);
     expect(declared).toContain('notify');
     for (const gone of ['edit', 'rest', 'log', 'split', 'step', 'needs-info', 'discuss', 'surface', 'send-now'])
       expect(declared.filter(verb => verb.startsWith(`agenda ${gone}`))).toEqual([]);
+    expect(declared).not.toContain('agenda merge');
     expect(declared).not.toContain('agenda open');
     expect(declared).not.toContain('agenda mode');
     expect(Object.keys(run().half.verbs).sort()).toEqual(declared);
