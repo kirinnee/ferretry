@@ -16,6 +16,7 @@ import {
 import type { ReactElement } from 'react';
 import { DockAnswers } from '../../../../app/features/agenda/dock-answers.tsx';
 import { SeenCopy } from '../../../../app/features/agenda/item/seen-copy.tsx';
+import { TooSoonLine } from '../../../../app/features/requests/allowed-text.tsx';
 
 ensureDom();
 
@@ -270,5 +271,19 @@ describe('what was seen stays seen for that version when the page is left', () =
     await view.unmount();
     mounted = undefined;
     expect(last()?.stands).toBe(true);
+  });
+});
+
+describe('a plan’s press that came too soon says so, and says it for a while', () => {
+  it('stays empty until a press came too soon, then says the words, then goes', async () => {
+    const view = await open(<TooSoonLine soon={0} />);
+    const line = (): string => document.querySelector('[data-plan-too-soon]')?.textContent ?? 'none';
+    expect(line()).toBe('');
+    await view.render(<TooSoonLine soon={1} />);
+    expect(line()).toBe('Too soon, not sent. Press again.');
+    await wait(4_100);
+    expect(line()).toBe('');
+    await view.render(<TooSoonLine soon={2} />);
+    expect(line()).toBe('Too soon, not sent. Press again.');
   });
 });

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SurePresses, STOOD_STILL, forgetStoodPress } from '@ferretry/app';
 import {
+  ensureDom,
   installManualClock,
   interact,
   type ManualClock,
@@ -18,6 +19,8 @@ import type { ReactElement } from 'react';
 import { PermissionCard } from '../../../app/views/prompt-cards.tsx';
 import type { PermissionRequest } from '../../../contract/index.ts';
 import { type Call, scripted } from '../../fixtures/onboarding/harness.ts';
+
+ensureDom();
 
 const ID = '0123456789abcdef';
 const LONG = [

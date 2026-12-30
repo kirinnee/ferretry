@@ -184,7 +184,14 @@ import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
 import { yesSays } from '../../lib/yes-says.ts';
-import { isMoreTab, NO_LABELS, OfferedNames, ReadFirstLine, useAllowedText } from '../requests/allowed-text.tsx';
+import {
+  isMoreTab,
+  NO_LABELS,
+  OfferedNames,
+  ReadFirstLine,
+  TooSoonLine,
+  useAllowedText,
+} from '../requests/allowed-text.tsx';
 import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
@@ -2017,6 +2024,9 @@ export function AskPage({
         lead={allowed.lead}
         soon={tooSoon}
       />
+    ) : planOn !== undefined && open && mayAnswer ? (
+      // A plan's yes rests too: a press that came too soon says so, over the answers, where it moves no button.
+      <TooSoonLine soon={tooSoon} />
     ) : null;
 
   const number =

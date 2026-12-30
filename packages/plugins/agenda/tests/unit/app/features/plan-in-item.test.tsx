@@ -3,7 +3,8 @@
  * about), and Approve on the item is the approval. A plan that was rewritten meanwhile cannot be approved, and the page leads to the new text.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { forgetStoodPress, STOOD_STILL } from '@ferretry/app';
 import {
   ensureDom,
   interact,
@@ -29,11 +30,23 @@ import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 ensureDom();
 parkLongWaits();
 let mounted: Mounted | null = null;
+const stoodStill = STOOD_STILL.ms;
+// The yes of a plan rests like every yes (it stood still, and a second after a press); the rest is short here, and a row waits it out like a person.
+beforeEach(() => {
+  STOOD_STILL.ms = 20;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await mounted?.unmount();
   mounted = null;
   globalThis.localStorage.clear();
 });
+/** The time a person rests before pressing a yes: two short waits (a real wait over 50 ms is refused here), each less than that. */
+const rest = async (): Promise<void> => {
+  for (let step = 0; step < 2; step += 1)
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+};
 
 const OPTIONS = [
   { id: 'approve', label: 'Approve' },
@@ -269,6 +282,7 @@ describe('the plan in its item', () => {
     expect(tabs()).toEqual(['> Now', 'Spec']);
     expect(stand()).toEqual(['approve bottom', 'change bottom', 'not-now bottom']);
     expect([yes()?.disabled, change()?.disabled]).toEqual([true, false]);
+    await rest();
     await click(root, '[data-answer="approve"]');
     expect(answers()).toEqual([]);
     expect(root.querySelector('.fy-ask-foot [data-plan-first]')?.textContent).toContain('Open the spec first');
@@ -290,6 +304,7 @@ describe('the plan in its item', () => {
     expect(root.textContent).not.toContain('Then the fence.');
     expect(given[0]).toMatchObject({ item: 'A9', task: 'F12', kind: 'spec', approve: 'host' });
     expect(yes()?.disabled).toBe(false);
+    await rest();
     await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
     expect(answers()[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } });
@@ -631,11 +646,13 @@ describe('the answers to a document', () => {
       expect(yes()?.disabled).toBe(true);
       expect(change()?.disabled).toBe(false);
       expect(stand()).toEqual(every('bottom'));
+      await rest();
       await click(root, '[data-answer="approve"]');
       expect(answers()).toEqual([]);
     }
     await tell({ task: 'F12', version: 2, newest: 2, canApprove: true, whole: true });
     expect(yes()?.disabled).toBe(false);
+    await rest();
     await click(root, '[data-answer="approve"]');
     expect(answers().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } },
@@ -651,6 +668,7 @@ describe('the answers to a document', () => {
     await click(root, '[data-plan-open]');
     await settle();
     await tell({ task: 'F13', version: 1, newest: 1, canApprove: true, whole: true });
+    await rest();
     await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
     expect(JSON.stringify(answers()[0])).toContain('A11');
@@ -658,10 +676,12 @@ describe('the answers to a document', () => {
 
   it('take no second press while one is on its way, on another tab either', async () => {
     const { root, yes, answers } = await open(DESIGN);
+    await rest();
     await click(root, '[data-answer="approve"]');
     await click(root, '[data-item-tab="item:now"]');
     expect(yes()?.disabled ?? true).toBe(true);
-    if (yes() !== null) await click(root, '[data-answer="approve"]');
+    if (yes() !== null) await rest();
+    await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
   });
 

@@ -164,6 +164,29 @@ export function ReadFirstLine({
   );
 }
 
+/**
+ * The words for a press that came too soon, over a plan's answers: a yes that stood still too short, or came a moment after a press. It keeps its room
+ * while empty, so nothing moves under a finger, and says it for a while, as the line of a right question does.
+ */
+export function TooSoonLine({ soon }: { readonly soon: number }) {
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setTold(soon), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  return (
+    <p
+      aria-live="polite"
+      className="fy-ask-need__below fy-ask-note-line m-0 min-h-[1.5em]"
+      data-plan-too-soon=""
+      role="status"
+    >
+      {soon !== 0 && soon !== told ? TOO_SOON_WORDS : ''}
+    </p>
+  );
+}
+
 /** The text of one question and whether a yes to it may be pressed. A different text is not read, whatever was seen before it. */
 export function useAllowedText(
   ask: AskFull | undefined,
