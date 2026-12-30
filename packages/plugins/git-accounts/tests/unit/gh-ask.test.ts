@@ -1,4 +1,5 @@
 /** The question at Ask me: what is shown, what a yes is worth, and everything that takes it away. */
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { answerTone } from '@ferretry/core-asks/contract/v2';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
@@ -756,6 +757,11 @@ describe('what the person sees', () => {
   });
 });
 
+/** The sentences as they are really sent, and what the chat makes of each: its own rows read this same file, so another wording here is seen there. */
+const LINES = JSON.parse(
+  readFileSync(new URL('../../../conversation/tests/support/told-lines.json', import.meta.url), 'utf8'),
+) as Record<string, { readonly message: string }>;
+
 describe('the ferret: told, at most three, taking one back, ending', () => {
   test('is told once at a yes, a no and words, and runs the command itself', async () => {
     const w = world();
@@ -768,11 +774,11 @@ describe('the ferret: told, at most three, taking one back, ending', () => {
     await w.gh(['label', 'delete', 'bug']);
     await w.answer(w.last()?.id as string, { ...NO, text: 'we need it' });
     await w.settle();
-    expect(w.told.at(-1)?.text).toContain('“we need it”');
+    expect(w.told.at(-1)?.text).toBe(LINES['a no to a GitHub question']?.message);
     await w.gh(['issue', 'delete', '12']);
     await w.answer(w.last()?.id as string, { ...ALLOW, text: 'only the comments' });
     await w.settle();
-    expect(w.told.at(-1)?.text).toContain('no plain yes');
+    expect(w.told.at(-1)?.text).toBe(LINES['words to a GitHub question']?.message);
     expect(w.told).toHaveLength(3);
   });
 
