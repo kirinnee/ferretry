@@ -10,7 +10,7 @@
  * 30 days, by the time they ended: never the whole store.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { TidyLinesView } from '../../../contract/v2/index.ts';
+import { clipText, type TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
@@ -53,7 +53,7 @@ const undoUntil = (at: string): string => new Date(Date.parse(at) + TIDY_UNDO_MS
 /** Makes the fact of an act. `v` is the version the act makes. */
 export const tidyFact = (input: Omit<TidyFact, 'until'>): TidyFact => ({
   ...input,
-  ...(input.why === undefined ? {} : { why: input.why.slice(0, TIDY_WHY_MAX) }),
+  ...(input.why === undefined ? {} : { why: clipText(input.why, TIDY_WHY_MAX) }),
   until: undoUntil(input.at),
 });
 
@@ -104,12 +104,17 @@ const factsOfIds = (ids: readonly number[]): Plan => ({
   params: [...ids],
 });
 
-/** The archived topics that ended since `since`, newest end first: the window the lines with Undo look at (the index walks only the topics). */
+/**
+ * The archived topics that ended since `since` AND carry the key, newest end first: the window the lines with Undo look at (the index walks only
+ * the topics). The key is asked for BEFORE the limit, so the many small topics that are put away by themselves never push a line out of its 30
+ * days. A join writes the time of the join as the old topic's `closed_at`, so the window is the time of the act.
+ */
 const recentArchived = (since: string, limit: number): Plan => ({
   sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
                (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
           FROM asks a INDEXED BY asks_topics
          WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?
+           AND (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) IS NOT NULL
          ORDER BY a.closed_at DESC LIMIT ?`,
   params: [since, limit],
 });

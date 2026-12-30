@@ -123,9 +123,10 @@ const closed = async (why = 'done with it') => {
 };
 
 describe('the owner closes a topic', () => {
-  test('it is archived (the word every build reads), and only the owner may close it', async () => {
+  test('it is archived (the word every build reads), and a ferret that does not lead it may not close it', async () => {
     const topic = await made();
-    expect(await refusal(topics.closeTopic('some-ferret', topic.id, undefined))).toContain('owner');
+    // A ferret that is no lead of it is refused (the lead's own close is `topic-tidy.test.ts`).
+    expect(await refusal(topics.closeTopic('some-ferret', topic.id, undefined))).toContain('another lead');
     expect(await topics.closeTopic('host', topic.id, 'why')).toEqual({ closed: true });
     expect(await stateOf(topic.id)).toBe('archived');
     expect(await topics.closeTopic('host', topic.id, 'again')).toEqual({ closed: false });
@@ -495,7 +496,7 @@ describe('the owner closes a topic', () => {
     await raw("UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ?", [id]);
     expect(await topics.openTopic('host', topic.id)).toEqual({ opened: true });
     expect(await stateOf(topic.id)).toBe('open');
-    expect(await refusal(topics.openTopic('some-ferret', topic.id))).toContain('owner');
+    expect(await refusal(topics.openTopic('some-ferret', topic.id))).toContain('another lead');
   });
 });
 

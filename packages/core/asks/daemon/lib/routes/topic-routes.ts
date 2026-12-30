@@ -1,4 +1,5 @@
 import {
+  ApiError,
   type ApiResponse,
   type CallContext,
   NoEffectError,
@@ -194,10 +195,16 @@ export function topicRoutes(
     'GET /v1/tidy': guarded(async call => {
       const ask = queryValue(call.request, 'ask');
       const limit = queryValue(call.request, 'limit');
+      const number = ask === undefined ? undefined : Number(ask.replace(/^[A-Za-z#]+/u, ''));
+      if (number !== undefined && !Number.isSafeInteger(number))
+        throw new ApiError(400, `ask must be the number of a topic, as A12: "${ask ?? ''}" is not`, 'invalid');
+      const count = limit === undefined ? undefined : Number(limit);
+      if (count !== undefined && !(Number.isSafeInteger(count) && count > 0))
+        throw new ApiError(400, `limit must be a whole number above 0: "${limit ?? ''}" is not`, 'invalid');
       return jsonResponse(
         await service.tidyLines({
-          ...(ask === undefined ? {} : { ask: Number(ask.replace(/^[A-Za-z#]+/u, '')) }),
-          ...(limit === undefined ? {} : { limit: Number(limit) }),
+          ...(number === undefined ? {} : { ask: number }),
+          ...(count === undefined ? {} : { limit: count }),
         }),
       );
     }),

@@ -105,8 +105,8 @@ export async function touch(ctx: TopicsContext, ref: AskRef): Promise<void> {
   const id = numberOf(ref);
   const row = await ctx.deps.store.ask(id);
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
-  // A topic the owner closed is not woken by work and owes no second look.
-  if ((await closedOf(ctx, row))?.by === 'owner') return;
+  // A topic that was closed or deleted is not woken by work that only moves, and owes no second look.
+  if ((await closedOf(ctx, row)) !== undefined) return;
   // A joined topic is never woken (its version would move and end the join): the work on it counts for the END of its chain.
   if ((await joinFactOf(ctx, row)) !== undefined) return await touch(ctx, idText(await endOf(ctx, id)));
   const seen = await topicActivityOf(ctx, id);
@@ -159,8 +159,8 @@ async function verifyArchived(
   tag: string,
 ): Promise<'archived' | 'reopened' | 'unknown'> {
   const topic = await ctx.deps.store.ask(id);
-  // The owner closed it: nothing wakes it, and its mark is cleared at once (the close does that too).
-  if (topic !== undefined && (await closedOf(ctx, topic))?.by === 'owner') {
+  // Closed or deleted (by the owner or a ferret): a task that only moves never wakes it, and its mark is cleared at once (the close does that too).
+  if (topic !== undefined && (await closedOf(ctx, topic)) !== undefined) {
     unwrap(
       await ctx.deps.store.commit({
         request: {
@@ -217,7 +217,7 @@ async function verifyArchived(
 async function wakeTopicOf(ctx: TopicsContext, id: number): Promise<void> {
   const row = await ctx.deps.store.ask(id);
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
-  if ((await closedOf(ctx, row))?.by === 'owner') return;
+  if ((await closedOf(ctx, row)) !== undefined) return;
   if ((await joinFactOf(ctx, row)) !== undefined) return await wakeTopicOf(ctx, await endOf(ctx, id));
   const done = await ctx.deps.store.commit({
     request: {

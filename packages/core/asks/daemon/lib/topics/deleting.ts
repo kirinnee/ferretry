@@ -10,11 +10,11 @@
  * A ferret may not delete a topic the program still waits on (a plan, a design, a watch: an open question the program raised), and nobody a
  * topic something was joined into while that can still be taken back.
  */
-import { type AskRef, AskRefusedError, digestOf } from '../../../contract/v2/index.ts';
+import { type AskRef, AskForbiddenError, AskRefusedError, digestOf } from '../../../contract/v2/index.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store/ports.ts';
 import { idText } from '../store/rows.ts';
-import { mayTidy } from './closing.ts';
+import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { joinedIntoLive } from './joining.ts';
@@ -41,6 +41,13 @@ export async function deleteTopic(
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
   const ferret = await mayTidy(ctx, by, row, 'Deleting a topic', why);
   if ((await tidyFactOf(ctx, row.id))?.kind === 'deleted') return { deleted: false };
+  // What the owner closed himself, a ferret does not delete: the delete would move the version and end his close, and a ferret could then open it.
+  if (
+    ferret !== undefined &&
+    (await closedOf(ctx, row))?.by === 'owner' &&
+    (await closedOf(ctx, row))?.deleted !== true
+  )
+    throw new AskForbiddenError(`${ref} was closed by the owner: only the owner takes it further`);
   if (await joinedIntoLive(ctx, row.id))
     throw new AskRefusedError(
       `${ref} has something joined into it that can still be taken back: take that back first`,
@@ -48,11 +55,20 @@ export async function deleteTopic(
     );
   if (ferret !== undefined && (await programWaits(ctx, row.id)))
     throw new AskRefusedError(
-      `${ref} holds a question the program waits on (a plan, a design or a watch): only the owner deletes it`,
+      `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
       'invalid',
     );
   const at = ctx.deps.clock.now();
   const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
+  const shutFact: ClosedFact = {
+    v: row.version + 1,
+    by: 'owner',
+    name,
+    ...(ferret === undefined ? {} : { ferret }),
+    deleted: true,
+    at,
+    ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
+  };
   const statements: Statement[] = [
     {
       sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
@@ -62,6 +78,8 @@ export async function deleteTopic(
     },
     // A delete owes no second look: an older build's look at the start would wake it.
     { sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?', params: [row.id] },
+    // Shut like a topic the owner closed: the wake guard reads this fact, so no item and no part of the machine opens it again by accident.
+    closedFactStatement(row.id, shutFact),
     writeTidy(
       row.id,
       tidyFact({

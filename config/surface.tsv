@@ -1848,6 +1848,7 @@ flag	topic agenda put -f
 flag	topic agenda show --changes
 flag	topic agenda show --yaml
 flag	topic close --why
+flag	topic delete --why
 flag	topic items --before
 flag	topic items --state
 flag	topic merge --into
@@ -2448,6 +2449,7 @@ route	GET /v1/speedups
 route	GET /v1/ssh-grants
 route	GET /v1/sync
 route	GET /v1/terminals
+route	GET /v1/tidy
 route	GET /v1/tidy/worktrees/:project
 route	GET /v1/tools
 route	GET /v1/tools/:tool
@@ -2912,6 +2914,7 @@ route	POST /v1/tools/update
 route	POST /v1/tools/use
 route	POST /v1/topics
 route	POST /v1/topics/:id/close
+route	POST /v1/topics/:id/delete
 route	POST /v1/topics/:id/merge
 route	POST /v1/topics/:id/open
 route	POST /v1/topics/:id/unmerge
@@ -3557,6 +3560,7 @@ verb	topic agenda put
 verb	topic agenda show
 verb	topic autonomy
 verb	topic close
+verb	topic delete
 verb	topic items
 verb	topic ls
 verb	topic merge

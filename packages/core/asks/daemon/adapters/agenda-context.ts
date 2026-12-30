@@ -25,6 +25,10 @@ export interface BoundAgendaContext {
   /** The project a ferret was started in, from its record; `undefined` for one that names none or cannot be read. */
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly ferretsOf: (task: string) => Promise<readonly string[]>;
+  /** What the tidy-up rules read of one ferret: whether it ENDED FOR GOOD, its project and who started it. `undefined` when it cannot be read (then it is living). */
+  readonly facts?: (
+    ferret: string,
+  ) => Promise<{ readonly ended: boolean; readonly project?: string; readonly parent?: string } | undefined>;
   /** The tasks of a ferret; `undefined` while no plugin has tasks (nothing is then known of what is asked about them). */
   readonly tasksOf: (ferret: string) => Promise<readonly string[] | undefined>;
   /** Lineage and the Warden's own sessions, for what a ferret may read of a Warden notice. */
@@ -86,6 +90,19 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       return session === undefined
         ? undefined
         : { background: session.background === true, live: session.live !== false };
+    },
+    facts: async id => {
+      try {
+        const session = await ferrets()?.get(id);
+        if (session === undefined) return undefined;
+        return {
+          ended: session.ended === true,
+          ...(session.projectId === undefined ? {} : { project: session.projectId }),
+          ...(session.parent === undefined ? {} : { parent: session.parent }),
+        };
+      } catch {
+        return undefined;
+      }
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
     projectOf: async id =>
