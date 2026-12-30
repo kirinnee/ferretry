@@ -236,6 +236,41 @@ describe('the chat screen', () => {
     expect(text().split('and run the tests')).toHaveLength(2);
   });
 
+  test('an answer nothing was typed of says that the ferret is stopped, by the ferret’s own state; at one that runs, only that it is not there yet', async () => {
+    const client = daemon(() => '[10:20:00] assistant/message: I went on');
+    let state: 'stopped' | 'working' = 'stopped';
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state }));
+    const sentAt = new Date().toISOString();
+    client.on(QUEUE, () => ({
+      messages: [
+        {
+          v: 1,
+          id: 'deliver:an_1',
+          sender: 'human',
+          by: { kind: 'owner', feature: 'Asks' },
+          text: 'the ferns by the wall',
+          attachmentIds: [],
+          enqueuedAt: sentAt,
+          state: 'failed',
+          stateAt: sentAt,
+          revision: 1,
+          failure: 'the ferret is stopped, so nothing was typed',
+        },
+      ],
+    }));
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('waits, the ferret is stopped'), 'the answer that waits', text);
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+
+    state = 'working';
+    await runAsync(async () => emit(FerretsChanged.name, { ferret: 'shared', change: 'state' }));
+    await waitFor(() => text().includes('not delivered yet'), 'the same answer at a ferret that runs', text);
+    expect(text()).not.toContain('waits, the ferret is stopped');
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+  });
+
   test('opens an ended ferret from the log when it has no live window', async () => {
     const client = daemon(() => '', true, new Date().toISOString());
     client.on(VIEW, () => ({ ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }));
