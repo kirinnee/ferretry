@@ -267,7 +267,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     disabled: effectiveDisabled,
     onDraft: result => {
       // The single, final output: Insert on the review box, or the automatic insert it stands in for.
-      onDraftChange(result);
+      onDraftChange({ ...result, begunAt: startedAt.current });
       closePanel();
     },
     onAutoInserted: setAutoInserted,

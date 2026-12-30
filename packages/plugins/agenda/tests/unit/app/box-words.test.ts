@@ -26,19 +26,16 @@ const boxOf = (draft: string, held?: Held, more: object = {}) => {
 
 describe('why what stands in the box cannot go now', () => {
   it('nothing holds an empty box, no box, or words alone', () => {
-    expect(boxHolds(null, true)).toBeUndefined();
-    expect(boxHolds(boxOf('').box, true)).toBeUndefined();
-    expect(boxHolds(boxOf('the north bed').box, false)).toBeUndefined();
+    expect(boxHolds(null)).toBeUndefined();
+    expect(boxHolds(boxOf('').box)).toBeUndefined();
+    expect(boxHolds(boxOf('the north bed').box)).toBeUndefined();
   });
 
-  it('a file goes when the asker can open it, waits while it is on its way, and is named when nobody can take it', () => {
-    expect(boxHolds(boxOf('', { words: '%attachment:a1' }).box, true)).toBeUndefined();
-    expect(boxHolds(boxOf('', { wait: 'The photo is still on its way.' }).box, true)).toBe(
-      'The photo is still on its way.',
-    );
-    expect(boxHolds(boxOf('', { words: '%attachment:a1' }).box, false)).toContain('takes no file and no place');
-    // A box that holds a file and cannot say it in words.
-    expect(boxHolds(boxOf('', { words: '' }, { extras: undefined }).box, true)).toContain('takes no file and no place');
+  it('a file never holds a press but while it is on its way', () => {
+    expect(boxHolds(boxOf('', { words: '%attachment:a1' }).box)).toBeUndefined();
+    expect(boxHolds(boxOf('', { wait: 'The photo is still on its way.' }).box)).toBe('The photo is still on its way.');
+    // A box that holds a file and cannot say it in words: it goes as his message.
+    expect(boxHolds(boxOf('', { words: '' }, { extras: undefined }).box)).toBeUndefined();
   });
 });
 
@@ -71,7 +68,6 @@ describe('the words of an answer', () => {
   it('too long says by how much and the way out of this box, and nothing is cut', () => {
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT))).toBeUndefined();
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2))).toContain('2 characters too long');
-    expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2), true)).toContain('send it alone first, with the arrow');
   });
 });
 

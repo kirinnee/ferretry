@@ -29,6 +29,8 @@ const BEDS: ReplyItem = {
     },
   ],
 };
+/** The most letters that the questions and choices of several items take. */
+const WAITING_TEXT_ROOM = 6_000;
 const CHOSE = { effect: 'choose', choice: 'ferns', text: 'but only the front row' } as const;
 
 describe('the text of a reply that holds the item', () => {
@@ -65,6 +67,27 @@ describe('the text of a reply that holds the item', () => {
         'The choices: Roses | Ferns | Both, half a can each | Neither',
         'Nothing was answered: only a press on the item counts.',
       ].join('\n'),
+    );
+  });
+
+  test('words that went with a press say what was pressed, and never that nothing was answered', () => {
+    const text = aboutItemText(BEDS, 'but only the front row', { needsPress: true, pressed: { choice: 'ferns' } });
+    expect(text).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first):',
+        'but only the front row',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns (picked) | Both, half a can each | Neither',
+      ].join('\n'),
+    );
+    const part = readOwnerReply(text)?.parts[0];
+    expect([part?.kind, part?.words, part?.nothingAnswered]).toEqual(['re', 'but only the front row', undefined]);
+    expect(part?.asked?.[0]?.choices[1]).toEqual({ label: 'Ferns', picked: true });
+    expect(ownWordsOf(text)).toBe('but only the front row');
+    // An item that asks nothing it can say: his words alone under its name.
+    expect(aboutItemText({ id: 'A5', title: 'Beds', questions: [] }, 'thanks', { pressed: {} })).toBe(
+      'The owner wrote about ^A5 (Beds):\nthanks',
     );
   });
 
@@ -122,6 +145,44 @@ describe('words written while items wait', () => {
         'What you asked: ^A12 (only a press on it counts): Allow the push (to main)?',
         'Nothing was answered.',
       ].join('\n'),
+    );
+  });
+
+  test('of many: questions and choices until the room is full, then sign and title alone, and every item is still named', () => {
+    /** An item that asked so many questions, each of them as long as one is ever shown: 317 letters with the end of its line. */
+    const long = (n: number, questions: number, needsPress = false) => ({
+      item: {
+        id: `A${n}`,
+        title: `Bed ${n}`,
+        questions: Array.from({ length: questions }, () => ({ question: 'q'.repeat(400), choices: [] })),
+      },
+      ...(needsPress ? { needsPress: true } : {}),
+    });
+    const texts = (first: number) =>
+      aboutWaitingText([long(1, first), long(2, 9), long(3, 1, true)], 'hello').split('\n');
+    const of = (lines: readonly string[], sign: string) =>
+      lines.filter(line => line.startsWith(`What you asked: ^${sign}: qqq`)).length;
+    const whole = texts(9);
+    expect([of(whole, 'A1'), of(whole, 'A2')]).toEqual([9, 9]);
+    expect(whole.slice(-2)).toEqual([
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const full = texts(10);
+    expect([of(full, 'A1'), of(full, 'A2')]).toEqual([10, 0]);
+    expect(full.slice(-3), 'too much: the second goes by its title, and so does what follows').toEqual([
+      'What you asked: ^A2: Bed 2',
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const many = Array.from({ length: 25 }, (_, at) => long(at + 1, 4)) as unknown as Parameters<
+      typeof aboutWaitingText
+    >[0];
+    const text = aboutWaitingText(many, 'hello');
+    expect(text.length).toBeLessThan(WAITING_TEXT_ROOM + 25 * 60 + 300);
+    expect(readOwnerReply(text)?.parts[0]?.items.map(({ id }) => id)).toEqual(many.map(({ item }) => item.id));
+    expect(aboutWaitingText([long(1, 30), long(2, 1)], 'hello').length, 'the first stands whole').toBeGreaterThan(
+      9_000,
     );
   });
 
@@ -950,7 +1011,7 @@ describe('a burst whose first words were shortened on the way', () => {
       BEDS,
     );
     // the words were shortened by more letters than our part is long
-    const shortened = first.replace(new RegExp('\\n\\nfinal line: x{300}', 'u'), '');
+    const shortened = first.replace(/\n\nfinal line: x{300}/u, '');
     const burst = `${shortened}\n\n${second}`;
     const parts = readOwnerReply(burst)?.parts;
     expect(parts).toHaveLength(2);

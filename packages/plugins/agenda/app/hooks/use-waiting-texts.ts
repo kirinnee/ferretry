@@ -1,7 +1,8 @@
 /**
  * WHAT SEVERAL WAITING ITEMS ASK, READ LATE AND ONCE. A reply in the chat carries every item that waits with its question and choices, but a chat with many
  * of them opens as fast as one with none: nothing is read before he writes. At his first letter each is read once, and anew only the one that changed.
- * What is not back at the send goes by its sign and title.
+ * What is not back at the send goes by its sign and title. What could not be read is asked for again when he begins anew, or half a minute later: never
+ * at each letter, for a machine that has too much to do would get more of it.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,12 +19,16 @@ interface Held {
   readonly key: string;
   readonly row: string;
   text?: WaitingText;
+  /** When it could not be read. */
+  failedAt?: number;
 }
 
 const rowKey = (row: AskRow): string => [row.at, row.state, row.waiting, row.title].join('|');
 
 /** Many answers that come one after another are one drawing of the chat. */
 const TOGETHER_MS = 60;
+/** What could not be read is asked for again after this long. */
+export const AGAIN_MS = 30_000;
 
 export function useWaitingTexts(
   { client, onBack }: Pick<AgendaRuntime, 'client' | 'onBack'>,
@@ -38,18 +43,25 @@ export function useWaitingTexts(
   const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keyOf = (row: AskRow): string => `${rowKey(row)}|${changes.current.get(row.id) ?? 0}`;
   useEffect(() => {
-    if (!writing) return;
+    if (!writing) {
+      // Asked for again when he begins anew; what was read before stands until then.
+      for (const [id, { failedAt, ...held }] of asked.current)
+        if (failedAt !== undefined) asked.current.set(id, { ...held, key: '' });
+      return;
+    }
     for (const row of rows) {
       const key = keyOf(row);
       const last = asked.current.get(row.id);
-      if (last?.key === key) continue;
+      if (last?.key === key && (last.failedAt === undefined || performance.now() - last.failedAt < AGAIN_MS)) continue;
       // Said to have changed, and the list shows it as it was: a reply keeps its questions and choices until the new reading is there.
       const held: Held = { key, row: rowKey(row), ...(last?.row === rowKey(row) ? { text: last.text } : {}) };
       asked.current.set(row.id, held);
       const came = (text: WaitingText | undefined): void => {
         if (asked.current.get(row.id) !== held) return;
-        // Not read: asked again at the next drawing.
-        if (text === undefined) return void asked.current.delete(row.id);
+        if (text === undefined) {
+          held.failedAt = performance.now();
+          return;
+        }
         held.text = text;
         later.current ??= setTimeout(() => {
           later.current = undefined;

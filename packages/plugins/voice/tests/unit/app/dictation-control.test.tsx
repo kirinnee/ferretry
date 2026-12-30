@@ -202,6 +202,25 @@ describe('<DictationControl>', () => {
     await view.unmount();
   });
 
+  it('says with the words when their recording began, not when they landed', async () => {
+    const provider = promptRecognition();
+    let clock = 100;
+    const begun: (number | undefined)[] = [];
+    const view = await mount(
+      <DictationControl
+        {...controlProps({ recognition: provider, now: () => clock, onDraftChange: r => begun.push(r.begunAt) })}
+      />,
+    );
+    await openAndBegin(view.container, provider);
+    clock = 40_100;
+    await interact(() => provider.speak('dictated words'));
+    await stop(view.container);
+    clock = 41_000;
+    await clickLabelled(view.container, 'button[aria-label="Insert at the cursor"]', 'the insert button');
+    expect(begun).toEqual([100]);
+    await view.unmount();
+  });
+
   it('throws the take away on Cancel and closes', async () => {
     const provider = promptRecognition();
     const drafts: string[] = [];

@@ -41,9 +41,26 @@ export interface ReplyItem {
 /** A title in the head of words about it. It never holds what stands between two items, so no title adds an item that was not sent. */
 const titleOf = (item: ReplyItem): string => lineOf(item.title).replaceAll('), ^', ') ^');
 
-/** Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so. */
-export function aboutItemText(item: ReplyItem, words: string, options?: { readonly needsPress?: boolean }): string {
+/** The press on an item that words went with: the choice he pressed, where the item has choices. */
+export interface PressedWith {
+  readonly choice?: string | undefined;
+}
+
+/**
+ * Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so.
+ * `pressed`: they went with the answer he pressed, so the choice is marked and nothing says that the item was not answered.
+ */
+export function aboutItemText(
+  item: ReplyItem,
+  words: string,
+  options?: { readonly needsPress?: boolean; readonly pressed?: PressedWith | undefined },
+): string {
   const head = `The owner wrote about ^${item.id} (${titleOf(item)}):`;
+  const { pressed } = options ?? {};
+  if (pressed !== undefined) {
+    const asked = askedLines(item, pressed.choice === undefined ? [] : [pressed.choice]);
+    return [head, fencedWords(words), ...(asked.length === 0 ? [] : ['', ...asked])].join('\n');
+  }
   const nothing = `${NOTHING_ANSWERED}${options?.needsPress === true ? NEEDS_PRESS : '.'}`;
   return [head, fencedWords(words), '', ...askedLines(item), nothing].join('\n');
 }
@@ -53,6 +70,9 @@ export interface WaitingItem {
   readonly item: ReplyItem;
   readonly needsPress?: boolean | undefined;
 }
+
+/** The most letters the questions and choices of several items take in one message: every one of them is read by the ferret, which wrote them itself. */
+const WAITING_TEXT_ROOM = 6_000;
 
 /** What one of several items asked, each line with the item's sign; its title where it has no question this screen has read. */
 const askedOfEach = ({ item, needsPress }: WaitingItem): readonly string[] => {
@@ -64,6 +84,18 @@ const askedOfEach = ({ item, needsPress }: WaitingItem): readonly string[] => {
   });
 };
 
+/** What several items asked, in their order, until the room is full; from there on each by its sign and title alone. The first always stands whole. */
+function askedOfAll(items: readonly WaitingItem[]): readonly string[] {
+  let room = WAITING_TEXT_ROOM;
+  let full = false;
+  return items.flatMap((each, at) => {
+    const lines = askedOfEach(each);
+    room -= lines.join('\n').length + 1;
+    full ||= at > 0 && room < 0;
+    return full ? askedOfEach({ ...each, item: { ...each.item, questions: [] } }) : lines;
+  });
+}
+
 /**
  * Words written while items wait, which this device does not take for the answer of one: a reply that names them all, each with its question and choices.
  * None is answered by it; the ferret reads what the words are for ({@link IF_THE_ANSWER}, {@link WHICH_ONE}).
@@ -74,7 +106,7 @@ export function aboutWaitingText(items: readonly [WaitingItem, ...WaitingItem[]]
   if (one && first.needsPress === true) return aboutItemText(first.item, words, { needsPress: true });
   const named = items.map(({ item }) => `${ASK_REFERENCE_SIGIL}${item.id} (${titleOf(item)})`);
   const head = `The owner wrote about ${named.join(', ')} (${one ? IF_THE_ANSWER : WHICH_ONE}):`;
-  const asked = one ? askedLines(first.item) : items.flatMap(askedOfEach);
+  const asked = one ? askedLines(first.item) : askedOfAll(items);
   return [head, fencedWords(words), '', ...asked, `${NOTHING_ANSWERED}.`].join('\n');
 }
 

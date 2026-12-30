@@ -86,6 +86,7 @@ import {
   type FerretContext,
   REINSERT_TRANSCRIPTION_EVENT,
   aboutOf,
+  type PressedWith,
   referencesOf,
   reinsertTranscriptionText,
 } from './seam.ts';
@@ -640,6 +641,18 @@ export function Composer({
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
   const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean } | null>(null);
+  /** Whether this box is still on the page: what goes with an answer is sent when that counted, wherever he is by then. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  /** How many messages he sent himself, by session: words that wait for an answer to count are not sent again behind one of these. */
+  const byHand = useRef(new Map<string, number>());
+  /** See `ComposerQuoteTarget.messageWith`. */
+  const withPress = useRef((_pressed: PressedWith): (() => void) | undefined => undefined);
   const [error, setError] = useState<SendFailure | null>(null);
   /** The person's own unsent text the agent's box held when this send was refused, and the last tap's fate. */
   const [occupied, setOccupied] = useState<{
@@ -858,12 +871,15 @@ export function Composer({
   draftRef.current = draft;
   // Every file the box shows, the ones another of the owner's devices put in it included.
   const extras = useAnswerExtras(sharedItems, location, setLocation);
-  /** When the words in the empty box of this session were begun by hand here; see `ComposerQuoteTarget.begunAt`. */
+  /** When the words in the empty box of this session were begun here: the first letter, or the start of the recording; see `ComposerQuoteTarget.begunAt`. */
   const begun = useRef<{ readonly key: string; readonly at: number } | undefined>(undefined);
-  const beganBy = (next: string): void => {
-    if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.holds)
-      begun.current = { key: scopeKey, at: performance.now() };
-  };
+  const beganBy = useCallback(
+    (next: string, at = performance.now()): void => {
+      if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.target.holdsMore())
+        begun.current = { key: scopeKeyNow.current, at };
+    },
+    [extras.target],
+  );
   useEffect(() => {
     if (draft.trim() === '') begun.current = undefined;
   }, [draft]);
@@ -880,6 +896,7 @@ export function Composer({
             draft: () => draftRef.current,
             begunAt: () => (begun.current?.key === scopeKeyNow.current ? begun.current.at : undefined),
             ...extras.target,
+            messageWith: pressed => withPress.current(pressed),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
@@ -1028,11 +1045,18 @@ export function Composer({
    * composer may show ANOTHER session by then: only the sent session's saved draft is let go. Otherwise exactly the sent
    * words leave the draft — on every device — and anything typed since stays.
    */
-  const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
+  const emptyBox = (
+    mark: SharedDraftSendMark,
+    sentScope: DaemonFerretScope,
+    words: string,
+    requestId?: string,
+  ): void => {
     const left = shared.sent(mark, requestId);
     attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
-      draftStore.clear(sentScope);
+      const rest = draftStore.load(sentScope).replace(words, '').trim();
+      if (rest === '') draftStore.clear(sentScope);
+      else draftStore.save(sentScope, rest);
       return;
     }
     setRecalled(false);
@@ -1073,51 +1097,54 @@ export function Composer({
     }
     submitLock.current = true;
     onSending?.();
+    byHand.current.set(scopeKey, (byHand.current.get(scopeKey) ?? 0) + 1);
+    await messageNow(via, interrupt).send();
+  };
+
+  /** One message out of what stands in the box NOW, and the act that sends it: at once, or once the answer it goes with (`pressed`) has counted. */
+  const messageNow = (via: ComposerApi, interrupt: boolean, pressed?: PressedWith) => {
     // What this press sends, remembered against everything typed before it lands.
     const mark = shared.markSend();
+    // The clear the send carries, once this device's last keystroke is answered: a second at most, and nothing
+    // at all (the send still goes) if it is not. The row is on screen before it is known.
+    const clear = shared.sendClear(mark);
     const sentScope = scope;
-    setError(null);
-    setOccupied(null);
-    setUnconfirmed(null);
     const typed = draft.trim();
+    const about = aboutOf(via);
     // The location block is plain text in the message: how an agent receives it, and how the sent row redraws it as a chip.
     const message = isDetached
       ? typed
       : location?.kind === 'ready'
         ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
         : typed || 'See the attached files.';
-    const started = startSend(
-      { outbox, api: via, daemonId: daemon.daemonId, ferretId },
-      {
-        message,
-        attachmentIds,
-        // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
-        ...(attachmentNames === undefined ? {} : { attachmentNames }),
-        // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
-        uploaded: sharedItems.entries.flatMap(entry =>
-          entry.view !== undefined && attachmentIds.includes(entry.view.id)
-            ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
-            : [],
-        ),
-        // Files that waited for the connection: the outbox uploads them before it sends.
-        files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
-        interrupt,
-        references: referencesOf(via),
-        about: aboutOf(via),
-        // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
-        // at all (the send still goes) if it is not. The row is on screen before it is known.
-        clear: shared.sendClear(mark),
-        passed: mark.passed,
-      },
-    );
-    const instant = started.requestId !== undefined;
-    const finish = (end: SendEnd): void => {
+    const content = {
+      message,
+      attachmentIds,
+      // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
+      ...(attachmentNames === undefined ? {} : { attachmentNames }),
+      // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
+      uploaded: sharedItems.entries.flatMap(entry =>
+        entry.view !== undefined && attachmentIds.includes(entry.view.id)
+          ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
+          : [],
+      ),
+      // Files that waited for the connection: the outbox uploads them before it sends.
+      files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
+      interrupt,
+      references: referencesOf(via),
+      about: about === undefined || pressed === undefined ? about : { item: about.item, pressed },
+      clear,
+      passed: mark.passed,
+    };
+    // Beside an answer nothing is said of an item that stays open.
+    const told = pressed === undefined ? onInChat : undefined;
+    const finish = (end: SendEnd, instant: boolean): void => {
       if (end.ok) {
         // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
         lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
         if (!instant) {
-          emptyBox(mark, sentScope, end.requestId);
-          onInChat?.();
+          emptyBox(mark, sentScope, typed, end.requestId);
+          told?.();
         }
         onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
         return;
@@ -1144,24 +1171,47 @@ export function Composer({
           setError(sendFailure(end.cause));
       } else setOccupied({ draft: held, busy: false });
     };
-    if (instant) {
-      onInChat?.();
-      // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
-      // second press on the same words is no second message.
-      sentFrom.current = draft;
-      const finished = started.end.then(finish);
-      holdWords(draftStore, sentScope, draft, { ...started, finished });
-      emptyBox(mark, sentScope, started.requestId);
-      submitLock.current = false;
-      return;
-    }
-    setSending(true);
-    try {
-      finish(await started.end);
-    } finally {
-      submitLock.current = false;
-      setSending(false);
-    }
+    const send = async (): Promise<void> => {
+      submitLock.current = true;
+      setError(null);
+      setOccupied(null);
+      setUnconfirmed(null);
+      const started = startSend({ outbox, api: via, daemonId: daemon.daemonId, ferretId }, content);
+      if (started.requestId !== undefined) {
+        told?.();
+        // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
+        // second press on the same words is no second message.
+        sentFrom.current = draft;
+        const finished = started.end.then(end => finish(end, true));
+        holdWords(draftStore, sentScope, draft, { ...started, finished });
+        emptyBox(mark, sentScope, typed, started.requestId);
+        submitLock.current = false;
+        return;
+      }
+      setSending(true);
+      try {
+        finish(await started.end, false);
+      } finally {
+        submitLock.current = false;
+        setSending(false);
+      }
+    };
+    return { send, typed, scope: sentScope, drop: () => shared.abandonSend(mark) };
+  };
+
+  withPress.current = pressed => {
+    if (!canSubmit || sentFrom.current === draft) return undefined;
+    const message = messageNow(formLeaves?.(draft) ?? api, false, pressed);
+    const sends = byHand.current.get(scopeKey);
+    return () => {
+      // It goes only while the box still holds it: sent, changed or emptied by himself meanwhile, nothing goes a second time.
+      const onScreen = here.current && daemonFerretKey(message.scope) === scopeKeyNow.current;
+      const holds = onScreen
+        ? draftRef.current.includes(message.typed)
+        : unkept !== null || draftStore.load(message.scope).includes(message.typed);
+      if (holds && byHand.current.get(scopeKey) === sends) void message.send();
+      else message.drop();
+    };
   };
 
   // The press again, now that the draft (and the shared draft's copy of it) holds the composed word.
@@ -1304,7 +1354,7 @@ export function Composer({
       else await api.retrySend?.(ferretId, pending.sendId, true);
       lastQueued.current = null;
       setUnconfirmed(null);
-      emptyBox(mark, sentScope);
+      emptyBox(mark, sentScope, draft.trim());
       onSent?.({ words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
     } catch (cause) {
       shared.abandonSend(mark);
@@ -1407,10 +1457,11 @@ export function Composer({
   syncAutocompleteSelection.current = autocomplete.syncSelection;
 
   const applyDictation = useCallback(
-    (result: { readonly text: string; readonly caret: number }): void => {
+    (result: { readonly text: string; readonly caret: number; readonly begunAt?: number }): void => {
       // BEFORE the text lands, not after: spoken words are inserted at the caret,
       // and a normal-mode caret sits ON a character rather than between two.
       setVim(initialVimState);
+      if (result.begunAt !== undefined) beganBy(result.text, result.begunAt);
       setDraft(result.text);
       requestAnimationFrame(() => {
         const input = inputRef.current;
@@ -1432,7 +1483,7 @@ export function Composer({
         syncAutocompleteSelection.current({ start: result.caret, end: result.caret });
       });
     },
-    [setDraft],
+    [setDraft, beganBy],
   );
 
   /**
