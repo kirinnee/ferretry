@@ -3,6 +3,7 @@ import {
   SignInRulesDocumentSchema,
   LegacySignInRulesDocumentSchema,
   ProjectSignInRulesDocumentSchema,
+  SIGN_IN_RULE_MAX,
   type SignInRuleRecord,
 } from '../../../contract/routes/index.ts';
 import type { SignInRuleStore } from '../../lib/sign-in-rules/service.ts';
@@ -17,6 +18,8 @@ export class FileSignInRuleStore implements SignInRuleStore {
   #project: SignInRulesDocument | undefined;
   #legacyDamaged = false;
   #projectDamaged = false;
+  #hiddenProjects = new Set<string>();
+  #warnedOmissions = new Set<string>();
 
   constructor(
     private readonly document: StateDocument,
@@ -67,15 +70,43 @@ export class FileSignInRuleStore implements SignInRuleStore {
       // Equal revisions with different signed bodies are ambiguous, so neither approval fills.
       else if (record.body.revision === previous.body.revision) byId.delete(record.body.id);
     }
+    // A rule made by an older build for the same sign-in wins over a distinct project-file approval. Each file is
+    // bounded already; keep the old file first when their combined size exceeds the service's single-store limit.
+    const rules: SignInRuleRecord[] = [];
+    const signIns = new Set<string>();
+    for (const record of [...byId.values()].sort(
+      (a, b) => Number(a.body.projectFill === true) - Number(b.body.projectFill === true),
+    )) {
+      if (signIns.has(record.body.signIn) || rules.length >= SIGN_IN_RULE_MAX) continue;
+      rules.push(record);
+      signIns.add(record.body.signIn);
+    }
+    const selected = new Map(rules.map(rule => [rule.body.id, rule.body.revision]));
+    this.#hiddenProjects = new Set(
+      (this.#project?.rules ?? [])
+        .filter(rule => selected.get(rule.body.id) !== rule.body.revision)
+        .map(rule => rule.body.id),
+    );
+    const omissions = new Set<string>();
+    for (const record of this.#project?.rules ?? []) {
+      if (!this.#hiddenProjects.has(record.body.id)) continue;
+      const key = `${record.body.id}:${record.body.revision}`;
+      omissions.add(key);
+      if (!this.#warnedOmissions.has(key))
+        this.warn(
+          `A project standing rule for ${record.body.pins.placeKeys.join(', ')} was left out: the original file takes precedence and the merged limit is ${SIGN_IN_RULE_MAX} rules. The next rule-file write removes the omitted copy.`,
+        );
+    }
+    this.#warnedOmissions = omissions;
     const codesOff = [...(this.#legacy?.codesOff ?? []), ...(this.#project?.codesOff ?? [])].filter(
-      mark => byId.get(mark.id)?.body.revision === mark.revision,
+      mark => selected.get(mark.id) === mark.revision,
     );
     const projectFillDeclined = (this.#project?.projectFillDeclined ?? []).filter(
-      mark => byId.get(mark.id)?.body.revision === mark.revision,
+      mark => selected.get(mark.id) === mark.revision,
     );
     return SignInRulesDocumentSchema.parse({
       v: 1,
-      rules: [...byId.values()],
+      rules,
       ...(codesOff.length === 0 ? {} : { codesOff }),
       ...(projectFillDeclined.length === 0 ? {} : { projectFillDeclined }),
     });
@@ -87,6 +118,23 @@ export class FileSignInRuleStore implements SignInRuleStore {
       return;
     }
     const checked = SignInRulesDocumentSchema.parse(document);
+    // An old-file winner may be about to be revoked or replaced. Remove every hidden project copy BEFORE that old
+    // file changes, or an end between the writes would expose an approval the owner just took back.
+    if (this.#project !== undefined && this.#hiddenProjects.size > 0) {
+      const hidden = this.#project.rules.filter(rule => this.#hiddenProjects.has(rule.body.id));
+      const kept = this.#project.rules.filter(rule => !this.#hiddenProjects.has(rule.body.id));
+      const visibleMark = (mark: { id: string; revision: number }) =>
+        !hidden.some(rule => rule.body.id === mark.id && rule.body.revision === mark.revision);
+      await this.#writeProject(
+        ProjectSignInRulesDocumentSchema.parse({
+          ...this.#project,
+          rules: kept,
+          codesOff: this.#project.codesOff?.filter(visibleMark),
+          projectFillDeclined: this.#project.projectFillDeclined?.filter(visibleMark),
+        }),
+      );
+      this.#hiddenProjects.clear();
+    }
     const legacyRules = checked.rules.filter(rule => rule.body.projectFill !== true);
     const projectRules = checked.rules.filter(rule => rule.body.projectFill === true);
     const codesFor = (rules: readonly SignInRuleRecord[]) =>

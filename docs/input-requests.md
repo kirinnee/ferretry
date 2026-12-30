@@ -1880,6 +1880,13 @@ only the higher revision. Revoke, narrowing and codes-off remove any stale old c
 the other file’s rules available. A write that would replace damaged data asks the adapter to preserve it first; this
 build cannot copy it through the kernel state port, so that write refuses and the damaged original stays untouched.
 
+If an older build made a different rule for the same sign-in, its original-file rule wins here. The same precedence
+keeps the merged store within 64 rules. A log line names each project-file rule left out; the next rule-file write
+removes that omitted copy before changing the original file, so revoking its winner cannot expose it after a crash.
+Two cross-version limits remain: making and revoking a rule entirely on the older build can expose the project file's
+rule again here; damage to an original file holding a later rule can leave the project's older rule in force until the
+original file is readable again. An older build cannot record those decisions in the project file it does not know.
+
 > **Needs `sign-in-rules.1`, which this build reports** now that the app draws the rule sheet and its inputs (R3c-6). A
 > daemon that did not report it would leave every sign-in a rule would cover as a normal input (invariant 32). How a rule
 > is made, pinned, suspended and revoked is [secrets › Standing sign-in rules](secrets.md#standing-sign-in-rules).

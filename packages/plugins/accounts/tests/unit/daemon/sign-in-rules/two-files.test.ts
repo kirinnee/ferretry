@@ -4,6 +4,7 @@ import {
   signInRuleChallenge,
   signInRuleSubject,
   type SignInRuleRecord,
+  SignInRuleRecordSchema,
 } from '../../../../contract/routes/index.ts';
 import { FileSignInRuleStore } from '../../../../daemon/adapters/sign-in-rules/file-sign-in-rules.ts';
 import { MemoryDocument } from '../support/memory-document.ts';
@@ -11,6 +12,7 @@ import { approved, approvedSwitch, DEVICE, deviceOwner, evidenceFor, GITHUB, SUD
 
 class File extends MemoryDocument {
   fail = false;
+  stopAfterWrite = false;
   writes = 0;
   constructor(
     text: string | undefined,
@@ -24,6 +26,7 @@ class File extends MemoryDocument {
     this.order.push(this.name);
     this.writes++;
     await super.write(body);
+    if (this.stopAfterWrite) throw new Error('ended after write');
   }
 }
 const doc = (record: SignInRuleRecord) => JSON.stringify({ v: 1, rules: [record] });
@@ -79,6 +82,67 @@ test('an Allow writes the new file first; a crash leaves one higher revision on 
   expect(order).toEqual(['new']);
   expect(JSON.parse(legacy.text!).rules[0].body.revision).toBe(1);
   expect((await new FileSignInRuleStore(legacy, project).read())!.rules).toEqual([fresh]);
+});
+
+/** Distinct, synthetic approvals for adapter conflicts: keep each changed body covered by its fixture proof. */
+function renamed(record: SignInRuleRecord, number: number, signIn = record.body.signIn): SignInRuleRecord {
+  const body = { ...record.body, id: `sr_${number.toString(16).padStart(24, '0')}`, signIn };
+  const canonical = canonicalSignInRule(SignInRuleRecordSchema.parse({ ...record, body }).body);
+  if (!canonical.ok) throw new Error(canonical.reason);
+  const challenge = signInRuleChallenge(record.proof.nonce, signInRuleSubject(record.proof.stage, canonical.text));
+  return SignInRuleRecordSchema.parse({
+    ...record,
+    body,
+    proof: { ...record.proof, signature: Buffer.from(challenge).toString('base64url') },
+  });
+}
+
+test('different ids for one sign-in keep the old-file rule, leave other project rules available and warn once', async () => {
+  const { old, fresh } = await records();
+  const winner = renamed(old, 90);
+  const other = renamed(fresh, 91, SUDO);
+  const legacy = new File(doc(winner), 'old', []);
+  const project = new File(JSON.stringify({ v: 1, rules: [fresh, other] }), 'new', []);
+  const warnings: string[] = [];
+  const store = new FileSignInRuleStore(legacy, project, word => warnings.push(word));
+  expect((await store.read())!.rules).toEqual([winner, other]);
+  expect((await store.read())!.rules).toEqual([winner, other]);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain('next');
+  expect(legacy.writes + project.writes).toBe(0);
+});
+
+test('revoking an old-file winner removes its hidden project copy FIRST, even if the daemon ends after the old write', async () => {
+  const { old, fresh } = await records();
+  const winner = renamed(old, 92);
+  const order: string[] = [];
+  const legacy = new File(doc(winner), 'old', order);
+  const project = new File(doc(fresh), 'new', order);
+  const store = new FileSignInRuleStore(legacy, project);
+  expect((await store.read())!.rules).toEqual([winner]);
+  legacy.stopAfterWrite = true;
+  await expect(store.write({ v: 1, rules: [] })).rejects.toThrow('ended after write');
+  expect(order).toEqual(['new', 'old']);
+  expect((await new FileSignInRuleStore(legacy, project).read())!.rules).toEqual([]);
+});
+
+test('the merged cap keeps old-file rules first, warns once, and removes omitted project rules on the next write', async () => {
+  const { old, fresh } = await records();
+  const oldRules = Array.from({ length: 64 }, (_, index) =>
+    renamed(old, index + 100, `si_${(index + 1000).toString(16).padStart(16, '0')}` as typeof GITHUB),
+  );
+  const legacy = new File(JSON.stringify({ v: 1, rules: oldRules }), 'old', []);
+  const project = new File(doc(fresh), 'new', []);
+  const warnings: string[] = [];
+  const store = new FileSignInRuleStore(legacy, project, word => warnings.push(word));
+  const merged = (await store.read())!;
+  expect(merged.rules).toEqual(oldRules);
+  await store.read();
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain('64');
+  expect(project.writes).toBe(0);
+  await store.write(merged);
+  expect(JSON.parse(project.text!).rules).toEqual([]);
 });
 
 test('revoke removes a stale old copy before the new one, so it cannot return after a partial write', async () => {
