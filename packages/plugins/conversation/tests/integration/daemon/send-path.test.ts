@@ -31,6 +31,9 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
+import { OutboxDrainer } from '../../../../../core/asks/daemon/lib/drainer.ts';
+import { toldBeside } from '../../../../../core/asks/daemon/lib/topics/standing-items.ts';
+import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import {
   AGENDA_NOTES,
   parseHandoffPointer,
@@ -2355,6 +2358,62 @@ describe('an answer through the real mailbox is typed once, and only when it was
       await hook.send('f1', 'FIXTURE answer', 'deliver:an_12', { mayStart: true });
       await advance(60_000, 1_000);
       expect(ferrets.typed).toHaveLength(1);
+      await host.stop();
+    });
+
+  /**
+   * The ferret F3 gave its question up for one of F1, and the owner answered that: the row Asks writes, its real outbox and drainer, and the real mailbox,
+   * which lets no message of another ferret start one that is stopped.
+   */
+  for (const row of [
+    { when: 'sleeps since before the answer', what: 'answered', stoppedAt: '2026-11-07T09:00:00.000Z', cause: 'ended', starts: true },
+    { when: 'was stopped by the owner before the answer', what: 'answered', stoppedAt: '2026-11-07T09:00:00.000Z', cause: 'stopped', starts: true },
+    { when: 'was stopped by the owner after the answer', what: 'answered', stoppedAt: '2026-11-07T09:45:00.000Z', cause: 'stopped', starts: false },
+    { when: 'sleeps while the owner asks something back', what: 'back', stoppedAt: '2026-11-07T09:00:00.000Z', cause: 'ended', starts: false },
+    { when: 'sleeps while the owner puts it away', what: 'away', stoppedAt: '2026-11-07T09:00:00.000Z', cause: 'ended', starts: false },
+    { when: 'sleeps while a line is added', what: 'more', stoppedAt: '2026-11-07T09:00:00.000Z', cause: 'ended', starts: false },
+  ] as const)
+    test(`J7 the ferret of a question that stood with another ${row.when}: it is ${row.starts ? 'started once, and' : 'not started;'} once it runs it has the words once, as the other ferret's`, async () => {
+      const { host, ferrets, built, api, advance } = await conversation(f =>
+        f.add({ id: F3, state: 'stopped', stateAt: row.stoppedAt as Instant, cause: { kind: row.cause } } as never),
+      );
+      const rig = await asksRig();
+      let now = Date.now();
+      const drainer = new OutboxDrainer({ store: rig.store(), delivery: () => hookOf(built) as never, nowMs: () => now, warn: () => undefined });
+      const outbox = toldBeside(
+        [{ id: 9, ferret: 'f3', heard: 0, v: 1, done: false, tells: false }],
+        { id: 7, ferret: 'f1', name: 'Theo' },
+        { what: row.what, text: 'FIXTURE the sweet ones', sendId: 'deliver:an_70', at: '2026-11-07T09:30:00.000Z' },
+      );
+      const written = await rig.store().commit({ request: { caller: 'test', requestId: 'r1', digest: 'd', result: '{}' }, statements: [], changes: [], outbox: [...outbox] });
+      expect(written).toMatchObject({ ok: true });
+
+      for (let look = 0; look < 3; look += 1) {
+        await rig.store().commit({ request: { caller: 'test', requestId: `due-${look}`, digest: 'd', result: '{}' }, statements: [{ sql: 'UPDATE outbox SET lease_until = 0', params: [] }], changes: [] });
+        await drainer.drain();
+        await advance(2_000);
+        now += 60_000;
+      }
+      const started = ferrets.resumed.map(each => each.message ?? '');
+      expect(started).toEqual(row.starts ? [expect.stringContaining('^A9 was answered with ^A7')] : []);
+      expect(started.join('')).not.toContain('the sweet ones');
+      expect(ferrets.typed).toEqual([]);
+
+      ferrets.setState(F3, 'idle');
+      for (let look = 3; look < 6; look += 1) {
+        await rig.store().commit({ request: { caller: 'test', requestId: `due-${look}`, digest: 'd', result: '{}' }, statements: [{ sql: 'UPDATE outbox SET lease_until = 0', params: [] }], changes: [] });
+        await drainer.drain();
+        await advance(2_000);
+        now += 60_000;
+      }
+      expect(ferrets.resumed).toHaveLength(row.starts ? 1 : 0);
+      const sends = (await api().sends(F3)).sends;
+      const words = sends.filter(each => each.message.includes('the sweet ones'));
+      expect(words).toHaveLength(1);
+      expect(words[0]).toMatchObject({ from: 'f1' });
+      expect(ferrets.typed.filter(text => text.includes('the sweet ones')).length + ferrets.documents.filter(each => each.document.includes('the sweet ones')).length).toBe(1);
+      expect(sends.filter(each => !words.includes(each)).map(each => each.sendId)).toEqual(row.starts ? ['tell:asks:wake:stands:A9:deliver:an_70'] : []);
+      await rig.dispose();
       await host.stop();
     });
 

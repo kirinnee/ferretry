@@ -86,9 +86,9 @@ const sent = (words: string): string[] => {
     return db
       .query<{ payload: string }, []>("SELECT payload FROM outbox WHERE kind = 'deliver'")
       .all()
-      .map(each => JSON.parse(each.payload) as { ferret: string; text: string; hold?: true })
+      .map(each => JSON.parse(each.payload) as { ferret: string; text: string; hold?: true; wake?: string })
       .filter(each => each.text.includes(words))
-      .map(each => `${each.ferret}${each.hold === true ? ' held' : ''}`)
+      .map(each => `${each.ferret}${each.wake !== undefined ? ' wakes' : each.hold === true ? ' held' : ''}`)
       .sort();
   } finally {
     db.close();
@@ -128,7 +128,10 @@ describe('a question of one lead stands with the question of another', () => {
     expect((await answer(theirs, etag, 'too early')).status).toBe(409);
     const given = await answer(theirs, (await read(theirs)).etag, 'the sweet ones');
     expect(given.status, given.text).toBe(200);
-    expect(sent('the sweet ones')).toEqual(['mara held', 'theo']);
+    expect(sent('the sweet ones')).toEqual(['mara wakes', 'theo']);
+    // What the waking line names is there for its reader.
+    const shown = await daemon.fy('mara', ['agenda', 'show', theirs]);
+    expect([shown.code, shown.out]).toEqual([0, expect.stringContaining('the sweet ones')]);
 
     // The second pair stands over a restart; its answer comes after it, and the passes of the start say nothing twice. The third is closed by its ferret
     // without an answer: the pass at the start opens the other again, once.
@@ -138,10 +141,10 @@ describe('a question of one lead stands with the question of another', () => {
     expect([closed.code, closed.code === 0 ? '' : closed.err]).toEqual([0, '']);
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect([restarted.code, restarted.code === 0 ? '' : restarted.err]).toEqual([0, '']);
-    expect(sent('the sweet ones')).toEqual(['mara held', 'theo']);
+    expect(sent('the sweet ones')).toEqual(['mara wakes', 'theo']);
     const late = await answer(other, (await read(other)).etag, 'after the start');
     expect(late.status, late.text).toBe(200);
-    expect(sent('after the start')).toEqual(['mara held', 'theo']);
+    expect(sent('after the start')).toEqual(['mara wakes', 'theo']);
 
     await until(async () => (await read(again)).state === 'open');
     expect(sent(`^${again} is open again`)).toEqual(['mara held']);

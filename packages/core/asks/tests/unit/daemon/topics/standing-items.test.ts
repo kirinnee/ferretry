@@ -3,7 +3,8 @@
  * decides: the owner is asked once, whatever they say there reaches both ferrets once, no yes is carried, and a question nobody answered is open again.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import type { AskId, ItemDocument } from '../../../../contract/v2/index.ts';
+import { type AskId, AskFerretStoppedError, type ItemDocument } from '../../../../contract/v2/index.ts';
+import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { hasRoomForOneMore, mayStand } from '../../../../daemon/lib/topics/joining-items.ts';
 import { MAX_STANDING, standingOn } from '../../../../daemon/lib/topics/standing-items.ts';
 import { planStandingDue, settleStanding } from '../../../../daemon/lib/topics/standing-pass.ts';
@@ -156,6 +157,8 @@ interface Sent {
   readonly text: string;
   readonly hold?: true;
   readonly from?: string;
+  readonly at?: string;
+  readonly wake?: string;
 }
 const sentTo = async (ferret: string, words: string): Promise<readonly Sent[]> =>
   (await rows("SELECT effect_id, payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid"))
@@ -193,7 +196,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     const [own] = (await sentTo('theo', `^${theirs}`)).filter(each => each.id.startsWith('deliver:'));
     const told = await heard(theirs);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatchObject({ hold: true, from: 'theo' });
+    expect(told[0]).toMatchObject({ hold: true, wake: expect.any(String), from: 'theo', at: expect.any(String) });
     expect(told[0]?.text).toContain(
       `The owner answered ^${theirs} of Name-theo, and your question ^${mine} stood with it`,
     );
@@ -591,6 +594,62 @@ describe('an older build, a chain and the way back', () => {
     await write('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', body, num(broken.mine));
     await pass();
     expect(await stateOf(broken.mine)).toBe('open');
+  });
+
+  test('an answer starts a ferret that sleeps by a line of its own, a running one hears the answer alone, and nothing else starts anybody', async () => {
+    const asleep = new Set(['mara']);
+    const tried: { readonly id: string; readonly text: string; readonly options: { readonly mayStart: boolean; readonly answeredAt?: string; readonly from?: string } }[] = [];
+    const drainer = new OutboxDrainer({
+      store: rig.store(),
+      delivery: () =>
+        ({
+          send: async (ferret: string, text: string, id: string, options: (typeof tried)[number]['options']) => {
+            if (ferret !== 'mara') return;
+            tried.push({ id, text, options });
+            if (asleep.has(ferret) && !options.mayStart) throw new AskFerretStoppedError('it is stopped');
+            asleep.delete(ferret);
+          },
+        }) as never,
+      nowMs: () => Date.now() - 3_600_000,
+      warn: () => undefined,
+    });
+    const drain = async () => {
+      tried.length = 0;
+      while ((await drainer.drain()) > 0);
+      return [...tried];
+    };
+    await drain();
+    const one = await pair();
+    await answer(one.theirs);
+    const [act] = await rows('SELECT at FROM ask_acts WHERE ask_id = ?', [num(one.theirs)]);
+    const [refused, wake, words, ...more] = [...(await drain()), ...(await drain())];
+    expect(more).toEqual([]);
+    expect(refused).toMatchObject({ id: words?.id as string, options: { mayStart: false, from: 'theo' } });
+    expect(wake).toEqual({
+      id: `tell:asks:wake:${words?.id}`,
+      text: `^${one.mine} was answered with ^${one.theirs}, which it stood with. What was said comes as a message of Name-theo; to read it now: fy agenda show ${one.theirs}`,
+      options: { mayStart: true, answeredAt: act?.at as string },
+    });
+    expect(words?.text).toContain('only this week');
+    expect(words?.options).toEqual({ mayStart: false, from: 'theo' });
+
+    // It runs: the answer alone.
+    const two = await pair();
+    await answer(two.theirs);
+    expect((await drain()).map(each => each.id.startsWith('stands:'))).toEqual([true]);
+
+    // Asleep again. What is put away, asked back, or was only a Got it starts nobody; words said on the old number do.
+    asleep.add('mara');
+    const [away, back, got] = [await pair(), await pair(), await pair(TELLS, TELLS)];
+    await close(away.theirs, 'device:phone', 'dismissed');
+    await answer(back.theirs, { type: 'needs-info', text: 'which one is nearer' });
+    await answer(got.theirs, { type: 'got-it', text: 'thank you' });
+    expect((await heard(back.theirs)).length + (await heard(got.theirs)).length + (await heard(away.theirs)).length).toBe(3);
+    expect((await drain()).filter(each => each.options.mayStart)).toEqual([]);
+    const old = await pair();
+    tick += 1;
+    await topics.addWords('asks', old.mine, 'said on the old number', meta());
+    expect((await drain()).filter(each => each.options.mayStart).map(each => each.text)).toEqual([expect.stringContaining(`^${old.mine} was answered`)]);
   });
 
   test('sixty answers and a start: nothing is told twice', async () => {
