@@ -1,18 +1,31 @@
-import { existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * A test's seam at the process boundary: the daemon's clock goes 73 hours ahead once the file `ahead` stands beside its home, so its OWN pass puts
- * away what ended long enough ago (`retention.yaml`, 72 hours). Timers run as they do; only what the clock answers moves.
+ * A test's seam at the process boundary: the daemon's clock goes as many hours ahead as the file `ahead` beside its home says, so its OWN pass puts
+ * away what ended long enough ago (`retention.yaml`, 72 hours). Read before the daemon starts too, so a restart does not set the clock back.
+ * A daemon that STARTS with the file there looks every second at what it else looks at every minute, so a test waits for no pass. All other timers
+ * run as they do.
  */
-const AHEAD_MS = 73 * 3_600_000;
 const mark = join(process.env.FY_HOME ?? '', '..', 'ahead');
 const RealDate = Date;
 const realNow = RealDate.now.bind(RealDate);
 let ahead = 0;
-setInterval(() => {
-  if (ahead === 0 && existsSync(mark)) ahead = AHEAD_MS;
-}, 200).unref();
+const look = (): void => {
+  try {
+    const hours = Number(readFileSync(mark, 'utf8'));
+    if (hours > 0) ahead = hours * 3_600_000;
+  } catch {
+    // Not written yet: the clock is the real one.
+  }
+};
+look();
+setInterval(look, 200).unref();
+
+const everyRun = globalThis.setInterval;
+if (ahead > 0)
+  globalThis.setInterval = ((run: () => void, ms?: number, ...given: []) =>
+    everyRun(run, ms === 60_000 ? 1_000 : ms, ...given)) as typeof setInterval;
 
 globalThis.Date = class extends RealDate {
   constructor(...given: []) {
