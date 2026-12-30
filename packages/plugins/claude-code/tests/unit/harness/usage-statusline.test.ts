@@ -33,7 +33,7 @@ describe('the overlay of a launch', () => {
     const overlay = overlayOf({ login: 'claude-main', home: '/homes/f1' });
 
     should(overlay.statusLine).eql(
-      usageStatusLine({ fyCommand: '/bin/fy', login: 'claude-main', stamp: '/homes/f1/usage-stamp' }),
+      usageStatusLine({ fyCommand: '/bin/fy', login: 'claude-main', stamp: '/homes/f1/usage-stamp-claude-main' }),
     );
   });
 

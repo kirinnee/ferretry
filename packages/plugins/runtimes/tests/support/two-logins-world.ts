@@ -149,7 +149,11 @@ export class TwoLoginsWorld {
    */
   async uses(login: LoginName, percent: number): Promise<void> {
     this.used.set(login, percent);
-    for await (const stamp of new Bun.Glob('**/usage-stamp').scan({ cwd: this.daemon.home, absolute: true, dot: true }))
+    for await (const stamp of new Bun.Glob('**/usage-stamp-*').scan({
+      cwd: this.daemon.home,
+      absolute: true,
+      dot: true,
+    }))
       await writeFile(stamp, '0');
   }
 

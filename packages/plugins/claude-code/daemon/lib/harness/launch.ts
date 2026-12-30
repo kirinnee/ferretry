@@ -20,7 +20,7 @@ import {
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { launchReasoningEffort, reasoningLevel } from './launch-effort.ts';
 import { startupEffortArguments, startupModelArguments } from './startup.ts';
-import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
+import { ownStatusLine, usageStampFile, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -219,7 +219,7 @@ export function homeText(inputs: HomeInputs): HomeText {
           statusLine: usageStatusLine({
             fyCommand: inputs.fyCommand ?? 'fy',
             login: inputs.login,
-            stamp: `${inputs.home}/${USAGE_STAMP_FILE}`,
+            stamp: `${inputs.home}/${usageStampFile(inputs.login)}`,
             own: ownLine?.command,
             extra: ownLine?.extra,
           }),
