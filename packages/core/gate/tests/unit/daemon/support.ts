@@ -201,6 +201,9 @@ export function world(
     }, initial.skipsPasskey === true),
     now: () => state.now,
     refused: draft => audits.push(draft),
+    recordedOnce: async draft => {
+      recorded.push(draft);
+    },
     recorded: draft => {
       if (initial.auditFails === true) throw new Error('the audit log could not be written');
       recorded.push(draft);
