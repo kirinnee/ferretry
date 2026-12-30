@@ -263,10 +263,10 @@ describe('moving a ferret to a rested login', () => {
     await w.look([view('s1', 'at-limit')]);
     // It renewed the sign-in, and its answer brought the true number.
     w.becomes({ b: FULL });
-    await w.look([view('s1', 'at-limit', 'b')], NOW + 2 * MINUTE);
+    await w.look([view('s1', 'at-limit', 'b')], NOW + 10 * MINUTE);
     expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
     w.becomes({ c: FULL });
-    await w.look([view('s1', 'at-limit', 'c')], NOW + 4 * MINUTE);
+    await w.look([view('s1', 'at-limit', 'c')], NOW + 20 * MINUTE);
     expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
   });
 

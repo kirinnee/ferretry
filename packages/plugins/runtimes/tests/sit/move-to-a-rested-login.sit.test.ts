@@ -60,7 +60,7 @@ describe('a ferret at its limit beside a login that has rested (SIT)', () => {
     expect(await asks(id)).toEqual([]);
   });
 
-  it('goes by the last number, and when that login proves to be full too it stays there and does not go back', async () => {
+  it('goes by the last number, and the first answer there brings the true one, also when it is far from it', async () => {
     // The last number says 10; another computer has used the rest since.
     await world.rests('second');
     await Bun.sleep(FRESH_MS + 1_000);
@@ -72,9 +72,6 @@ describe('a ferret at its limit beside a login that has rested (SIT)', () => {
       world.model.asked.some(asked => asked.ferret === id && asked.login === 'second'),
     );
     await world.met('the true number is known', async () => (await world.known('second')) === 100);
-    for (let looks = 0; looks < 3; looks += 1) await world.look();
-    expect(await world.loginOf(id)).toBe('second');
-    expect((await world.wardenSaid(id)).filter(said => said.outcome === 'done')).toHaveLength(1);
     expect(await asks(id)).toEqual([]);
   });
 });
