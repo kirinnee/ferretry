@@ -7,8 +7,10 @@
 import { useOptionalRouter, useRead, viewerMoment } from '@ferretry/app';
 import { Fold, FoldPage, RouteLink } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { DoraEndpoints, type Wish, type WishFerret, type WishPart } from '../../contract/index.ts';
+import { onThisMachine } from '../lib/address.ts';
+import { type ReadOn, readOn } from '../lib/read-on.ts';
 import {
   backLine,
   closedLine,
@@ -23,16 +25,8 @@ import {
 
 type Client = Pick<PluginClient, 'call'>;
 
-/** A read a limit cut short goes on where it stopped: asked again this soon. */
-const READ_ON_MS = 2_000;
 /** This many of the parts and of the ferrets are drawn at first; the rest stand behind their button. */
 const FEW = 5;
-
-/** An address inside the machine this page is open on (`/d/<machine>/…`). */
-const onThisMachine = (path: string): string => {
-  const machine = /^\/d\/([^/]+)(?:\/|$)/u.exec(globalThis.location?.pathname ?? '')?.[1];
-  return machine === undefined ? path : `/d/${machine}${path}`;
-};
 
 const Swatch = ({ part }: { readonly part: WishPart }): ReactNode => (
   <span
@@ -162,6 +156,7 @@ function Ferrets({ wish }: { readonly wish: Wish }): ReactNode {
 }
 
 function Body({ wish }: { readonly wish: Wish }): ReactNode {
+  const router = useOptionalRouter();
   const back = backLine(wish);
   return (
     <>
@@ -187,6 +182,9 @@ function Body({ wish }: { readonly wish: Wish }): ReactNode {
           </ul>
         </section>
       )}
+      <RouteLink onNavigate={to => router?.navigate(to)} to={onThisMachine(`/dora/${encodeURIComponent(wish.task)}`)}>
+        The last weeks of this project
+      </RouteLink>
     </>
   );
 }
@@ -203,8 +201,12 @@ function Opened({
   readonly task: string;
   readonly onRead: (wish: Wish) => void;
 }): ReactNode {
+  const last = useRef<ReadOn>(undefined);
   const read = useRead(async ({ signal }) => await api.wish({ params: { taskId: task }, signal }), [api, task], {
-    every: wish => (wish?.status === 'partial' ? READ_ON_MS : undefined),
+    every: wish => {
+      last.current = wish === undefined ? undefined : readOn(last.current, wish);
+      return last.current?.waitMs;
+    },
   });
   const wish = read.value;
   useEffect(() => {

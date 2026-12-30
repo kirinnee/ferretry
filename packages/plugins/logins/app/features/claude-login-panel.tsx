@@ -232,6 +232,8 @@ export function ClaudeLoginPanel({
                   kind="code"
                   link={flow.verificationUrl}
                   send={onSubmitCode}
+                  asks="Claude"
+                  taken={flow.checking === true}
                   disabled={busy}
                   problem={
                     refusal ??

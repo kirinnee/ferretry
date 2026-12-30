@@ -157,6 +157,8 @@ export class WishReader {
     if (!isWhole(task)) notes.push('Its story is long: only the newest sixty moves were read.');
     if (found.cut || others.cut)
       notes.push('It hangs together with more tasks than are read, so some work can be missing.');
+    if ((found.unread ?? 0) + others.unread > 0)
+      notes.push('Some tasks that belong to it can no longer be read, so time and cost can be wrong.');
     if (onIt.length > shown.length)
       notes.push(`${String(onIt.length - shown.length)} more ferrets worked on it and are not counted.`);
     if (helpersCut) notes.push('More helpers were started meanwhile than are looked at, so some work can be missing.');
@@ -217,11 +219,11 @@ export class WishReader {
     ferrets: readonly string[],
     family: readonly Task[],
     whole: Range,
-  ): Promise<{ readonly holds: readonly Hold[]; readonly cut: boolean }> {
+  ): Promise<{ readonly holds: readonly Hold[]; readonly cut: boolean; readonly unread: number }> {
     const known = new Set(family.map(({ id }) => id));
     const read = await this.deps.board()?.tasksOf?.(ferrets as unknown as readonly FerretId[], { gone: whole });
     const rest = (read?.tasks ?? []).filter(({ id }) => !known.has(id));
-    return { holds: this.#holds(rest, whole), cut: read?.cut === true };
+    return { holds: this.#holds(rest, whole), cut: read?.cut === true, unread: read?.unread ?? 0 };
   }
 
   /** Who was on it: the holders, then their helpers, each with its record. */
