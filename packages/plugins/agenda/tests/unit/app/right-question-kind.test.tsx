@@ -5,7 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { rememberOwn } from '@ferretry/std/testing/own-property';
 import {
   installManualClock,
   interact,
@@ -28,7 +27,6 @@ import { yesSays } from '../../../app/lib/yes-says.ts';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import { CARD_WAIT_MS, useMergeQuestion, YES_SETTLE_MS } from '../../../app/features/agenda/merge-question.tsx';
 import type { AskFull } from '../../../contract/index.ts';
-import { boxSizes } from '../../support/app/box-sizes.ts';
 import { type Drawn, MERGE_KEY, MERGE_WHY, shellWithCard } from '../../support/app/merge-box.tsx';
 
 let mounted: Mounted | undefined;
@@ -269,27 +267,14 @@ describe('the card', () => {
   });
 });
 
-async function withBoxSizes<T>(scroll: number, run: () => Promise<T>): Promise<T> {
-  const restore = boxSizes(scroll);
-  try {
-    return await run();
-  } finally {
-    restore();
-  }
-}
-
-/** Every other row sees a text that fits its box, and that comes free at once. */
-let restoreSizes: (() => void) | undefined;
 const still = STOOD_STILL.ms;
 beforeEach(async () => {
   STOOD_STILL.ms = 0;
   // The page exists only once something was mounted: a file run alone has none before its first row.
   await (await mount(<span />)).unmount();
-  restoreSizes = boxSizes(100);
 });
 afterEach(() => {
   STOOD_STILL.ms = still;
-  restoreSizes?.();
 });
 
 const never = () => undefined;
@@ -325,32 +310,30 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     }
   });
 
-  it('a text longer than its box holds no button back for its end: every one stands after the half second, with a line only for what was not shown', async () => {
+  it('a long text holds no button back for its end: every one stands after the half second, with a line only for what was not shown', async () => {
     STOOD_STILL.ms = still;
     const clock = installManualClock();
     try {
-      await withBoxSizes(600, async () => {
-        mounted = await mount(
-          <RightQuestionCard
-            daemon="made-up"
-            ask={WHOLE.A4 as AskFull}
-            give={async () => 'sent'}
-            onDone={never}
-            onRefresh={never}
-            tabs={[long]}
-          />,
-        );
-        expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-        expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
-        // The tab that holds the command stands in the card, whole.
-        expect(mounted.container.textContent).toContain('gh api line 59');
-        expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
-        await interact(() => clock.advance(still));
-        expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
-        expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
-          false,
-        );
-      });
+      mounted = await mount(
+        <RightQuestionCard
+          daemon="made-up"
+          ask={WHOLE.A4 as AskFull}
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[long]}
+        />,
+      );
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+      expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
+      // The tab that holds the command stands in the card, whole.
+      expect(mounted.container.textContent).toContain('gh api line 59');
+      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+      await interact(() => clock.advance(still));
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+        false,
+      );
     } finally {
       clock.restore();
     }

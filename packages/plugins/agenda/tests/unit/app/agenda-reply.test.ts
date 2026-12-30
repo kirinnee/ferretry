@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'bun:test';
 import { agendaInPlace, opensFirst, readShown, shownReply, type ShownRound } from '../../../app/lib/agenda-reply.ts';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
-import { withMatch } from '../../../app/lib/agenda-round.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const GOT_IT: ShownRound = { type: 'got-it', etag: 'A1.v3' };
@@ -132,7 +131,7 @@ describe('an item with a page of a topic, answered on its row', () => {
   });
 });
 
-describe('a default that an older computer asks a word for', () => {
+describe('a risky default', () => {
   const guarded = (yes: string) =>
     clientOf(() => ({
       etag: 'A1.v3',
@@ -140,18 +139,9 @@ describe('a default that an older computer asks a word for', () => {
       request: { match: { yes, text: 'garden-plan' } },
     }));
 
-  it('is one press on its row as every other, and the word goes with it by itself', async () => {
-    const agenda = row(1, { type: 'agenda' });
-    for (const [yes, sent] of [
-      ['approve', { type: 'choice', choice: 'approve', match: 'garden-plan' }],
-      ['delete', { type: 'choice', choice: 'approve' }],
-    ] as const) {
-      const shown = await readShown(guarded(yes), 'A1');
-      expect(agendaInPlace(agenda, shown)).toEqual({ label: 'Use default' });
-      const given = shownReply(shown);
-      if (given === undefined) throw new Error('no reply stands for the button');
-      expect(withMatch(given.round, given.reply)).toEqual(sent);
-    }
+  it('gives the row no button: one press on its page is the yes, where its text stands; any other default keeps its button', async () => {
+    expect(await readShown(guarded('approve'), 'A1')).toBeUndefined();
+    expect(await readShown(guarded('delete'), 'A1')).toEqual(CHOICE);
   });
 });
 

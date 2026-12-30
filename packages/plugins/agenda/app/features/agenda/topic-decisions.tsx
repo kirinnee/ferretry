@@ -118,7 +118,7 @@ function Decision({
   readonly frees: number | undefined;
   /** Where an OLD ask is answered (and how to get there); absent for an agenda of the new kind. */
   readonly openIt: { readonly to: string; readonly go: (to: string) => void } | undefined;
-  /** Where this agenda's own page is: a form is answered there, and so is a yes that needs a typed word; the row links to it. */
+  /** Where this agenda's own page is: a form is answered there; the row links to it. */
   readonly itemTo: { readonly to: string; readonly go: (to: string) => void };
   /** What the panels said about presses on this agenda (kept by the tab). */
   readonly outcomes: readonly Outcome[];

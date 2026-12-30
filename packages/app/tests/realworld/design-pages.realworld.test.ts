@@ -550,7 +550,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await shot(phone, 'comment-kept-390');
   // The same comments stand in the item, and one is written there: nobody has to leave it.
   await phone.goto(await itemAddress());
-  await phone.locator('[data-plan-open]').click({ timeout: 90_000 });
+  await phone.locator('[data-item-tab]').nth(2).click({ timeout: 90_000 });
   await phone.locator('[data-comment-add]').click();
   await box(phone).fill('Who carries the water?');
   await done(phone, 'Keep').click();
@@ -661,8 +661,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(await tabs.allInnerTexts()).toEqual(all);
     expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
-    await page.locator('[data-plan-open]').click();
-    // The page turns to it a drawing after the press.
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await tab('Spec').click();
     await tab('Spec').and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
     await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
@@ -760,7 +760,6 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(new URL(page.url()).pathname.split('/').at(-1)).toBe(asks.split('/').at(-1));
   }
   const [phone] = windows.map(each => each.page);
-  await phone?.locator('[data-plan-open]').click({ timeout: 90_000 });
   await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
   /** Waits for the yes: the board no longer asks for one to this version. */
   const state = async () =>
