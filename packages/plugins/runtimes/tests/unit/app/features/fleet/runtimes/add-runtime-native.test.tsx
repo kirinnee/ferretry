@@ -225,6 +225,33 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     ]);
   });
 
+  it('offers each own account of the tool beside this computer’s sign-in, by its name, and sends exactly the one that is picked', async () => {
+    const account = (over: object) =>
+      ({
+        id: 'agy-work',
+        harness: 'antigravity',
+        tool: 'Antigravity',
+        label: 'Work',
+        signedIn: 'yes',
+        ...over,
+      }) as never;
+    const { view, calls } = await mountMachine(
+      machine({ tools: tools(true) }),
+      { ...NO_LOGINS, accounts: [account({}), account({ id: 'agy-home', label: 'Home', signedIn: 'no' })] },
+      { tool: 'antigravity', panels: true },
+    );
+    const row = (id: string) => view.container.querySelector<HTMLElement>(`[data-add-runtime-account="${id}"]`);
+    expect(row('antigravity')?.textContent).toContain('Uses the sign-in this computer already has');
+    expect(row('agy-work')?.textContent).toBe('WorkSigned in already');
+    expect(row('agy-home')?.textContent).toBe('HomeSigned out');
+    await interact(async () => {
+      row('agy-work')?.querySelector('input')?.click();
+      for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const sent = await addIt(view, calls);
+    expect(sent).toMatchObject([{ kind: 'runtime.put', credential: 'agy-work', harness: 'antigravity' }]);
+  });
+
   it('is data-driven: the same tool without the machine fact is not offered, and one already holding a runtime is offered again for a second', async () => {
     const plain = await mountMachine(machine({ tools: tools(false) }), NO_LOGINS, { tool: 'antigravity' });
     expect(plain.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
@@ -297,7 +324,11 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
 
   it('hands off to the tool’s own program for the machine sign-in once its runtime is made', async () => {
     const view = machine({ tools: tools(true) });
-    const made = runtime({ name: 'antigravity-plain', harness: 'antigravity' });
+    const made = runtime({
+      name: 'antigravity-plain',
+      harness: 'antigravity',
+      credential: { id: 'antigravity', store: 'host', status: 'ready' },
+    });
     const { view: mounted_, calls } = await mountMachine(view, OTHER_LOGIN, {
       tool: 'antigravity',
       after: { ...OTHER_LOGIN, runtimes: { ...OTHER_LOGIN.runtimes, runtimes: [made] } },

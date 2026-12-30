@@ -28,6 +28,12 @@ export const KIRO_SIGN_IN_HOSTS: Readonly<Record<KiroSignInWay, string>> = {
 
 const Running = { with: KiroSignInWaySchema, expiresAt: InstantSchema };
 
+/** An own account by its id, as Logins names it. */
+const KiroAccountSchema = z
+  .string()
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9-]*$/u);
+
 /** The one sign-in as the asking device may see it. */
 export const KiroSignInFlowSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('idle') }),
@@ -59,6 +65,8 @@ export type KiroSignInFlowView = z.infer<typeof KiroSignInFlowSchema>;
 export const KiroSignInViewSchema = z.strictObject({
   flow: KiroSignInFlowSchema,
   spends: z.enum(['this-computer', 'key']),
+  /** The own account the flow is for (its id); absent: this computer's own sign-in. Only the device that pressed is told. */
+  account: KiroAccountSchema.optional(),
 });
 export type KiroSignInView = z.infer<typeof KiroSignInViewSchema>;
 
@@ -69,13 +77,14 @@ export type KiroSignInView = z.infer<typeof KiroSignInViewSchema>;
 export const KiroSignInLookSchema = z.strictObject({
   signedIn: z.enum(['yes', 'no', 'unknown']),
   program: z.string().min(1).max(4096).optional(),
-  /** Kiro runtimes that spend a key exist: they do not start while Kiro ferrets use this computer's sign-in, and that is said before a press. */
-  keyRuntimes: z.literal(true).optional(),
 });
 export type KiroSignInLook = z.infer<typeof KiroSignInLookSchema>;
 
-/** `POST /v1/kiro/sign-in`. */
-export const KiroSignInRequestSchema = z.strictObject({ with: KiroSignInWaySchema });
+/** `POST /v1/kiro/sign-in`. `account`: an own account; without it, this computer's own sign-in. */
+export const KiroSignInRequestSchema = z.strictObject({
+  with: KiroSignInWaySchema,
+  account: KiroAccountSchema.optional(),
+});
 
 /** `PUT /v1/kiro/sign-in/use`: the sign-in that is here already, or back to a key. */
 export const KiroSignInUseSchema = z.strictObject({ use: z.enum(['this-computer', 'key']) });

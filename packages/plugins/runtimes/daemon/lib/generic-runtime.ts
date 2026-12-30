@@ -17,7 +17,14 @@ import type {
   StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
 import { windowOf } from '@ferretry/core-ferrets/contract';
-import { LoginIdSchema, type LoginsApi } from '@ferretry/plugin-logins/contract';
+import {
+  LoginIdSchema,
+  type LoginsApi,
+  OWN_ACCOUNT_TOOLS,
+  toolLoginMissing,
+  toolLoginSignedOut,
+  type ToolLoginSlot,
+} from '@ferretry/plugin-logins/contract';
 import { instantFromEpochMs, minutes } from '@ferretry/std';
 import {
   RUNTIME_ITEMS,
@@ -32,6 +39,8 @@ import {
   CloneBundleSchema,
   labelTaken,
   labelTakenSentence,
+  ownAccountWord,
+  toolOfOwnAccountWord,
   type RuntimeFile,
   type MachineNativeModels,
   type RuntimeView,
@@ -161,13 +170,28 @@ function overlay<T extends object>(base: T, overrides: Partial<T>): T {
 /** One opt-in path for every registered harness outside the legacy account model. */
 export class GenericRuntimes {
   readonly #changes: FleetProposalStore<Staged, NativeChange>;
+  /** The own accounts a staged copy names, until it is applied or its time is over. */
+  readonly #slots = new Map<
+    string,
+    { readonly slots: readonly ToolLoginSlot[]; readonly from: string; readonly until: string }
+  >();
   /** What the install now running is doing, for `GET …/tools/install/progress`. */
   readonly #progress = new InstallProgress();
   constructor(
     private readonly deps: {
       readonly kernel: KernelPorts;
       readonly ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessRuntime' | 'rereadHarnessInstall'>;
-      readonly logins: Pick<LoginsApi, 'list' | 'get' | 'launchRefusal'>;
+      readonly logins: Pick<
+        LoginsApi,
+        | 'list'
+        | 'get'
+        | 'launchRefusal'
+        | 'toolLogin'
+        | 'toolLogins'
+        | 'toolLoginRefusal'
+        | 'toolLoginSaid'
+        | 'adoptToolLogins'
+      >;
     },
   ) {
     this.#changes = new FleetProposalStore({
@@ -181,6 +205,13 @@ export class GenericRuntimes {
     const runtime = this.deps.ferrets.harnessRuntime?.(key);
     const facts = this.deps.ferrets.harnessFacts(key);
     return runtime === undefined || facts === undefined ? undefined : { key, label: facts.displayName, runtime };
+  }
+  /** The tool a runtime file runs: a file on an own account names it with the mark (`ownAccountWord`). */
+  private toolOf(file: RuntimeFile | undefined): string | undefined {
+    return toolOfOwnAccountWord(file?.harness) ?? file?.harness;
+  }
+  private ownAccount(file: RuntimeFile | undefined): boolean {
+    return toolOfOwnAccountWord(file?.harness) !== undefined;
   }
   private registrations(): readonly Registered[] {
     return this.deps.ferrets.harnesses().flatMap(key => this.registered(key) ?? []);
@@ -205,7 +236,7 @@ export class GenericRuntimes {
   readonly loginsOfOtherTools = (): ReadonlySet<string> =>
     new Set(
       [...this.deps.kernel.config.collection(runtimeItems).values()]
-        .filter(file => file.harness !== undefined && this.registered(file.harness) !== undefined)
+        .filter(file => !this.ownAccount(file) && this.registered(this.toolOf(file) ?? '') !== undefined)
         .map(file => file.login as string),
     );
   /** Native runtime files and unsupported native-only profiles stay out of the account provisioner. */
@@ -220,19 +251,19 @@ export class GenericRuntimes {
             return new Map(
               [...held].filter(([, value]) => {
                 const file = value as RuntimeFile;
-                return file.harness === undefined || this.registered(file.harness) === undefined;
+                return this.registered(this.toolOf(file) ?? '') === undefined;
               }),
             );
           if (Object.is(def, profileItems)) {
             const files = original.config.collection(runtimeItems);
             const native = new Set(
               [...files.values()]
-                .filter(file => file.harness !== undefined && this.registered(file.harness) !== undefined)
+                .filter(file => this.registered(this.toolOf(file) ?? '') !== undefined)
                 .map(file => file.profile),
             );
             const shared = new Set(
               [...files.values()]
-                .filter(file => file.harness === undefined || this.registered(file.harness) === undefined)
+                .filter(file => this.registered(this.toolOf(file) ?? '') === undefined)
                 .map(file => file.profile),
             );
             for (const [name, profile] of original.config.collection(profileItems))
@@ -354,6 +385,31 @@ export class GenericRuntimes {
       },
     };
   }
+  /** A copy that names own accounts says what they are here: a name, and nobody signed in. */
+  private withSlots(
+    change: Extract<AccountChange, { kind: 'clone.import' }>,
+    view: AccountChangeView,
+  ): AccountChangeView {
+    const now = this.deps.kernel.clock.nowMs();
+    for (const [id, held] of this.#slots) if (Date.parse(held.until) <= now) this.#slots.delete(id);
+    const parsed = CloneBundleSchema.safeParse(change.bundle);
+    const slots = parsed.success ? (parsed.data.toolLogins ?? []) : [];
+    if (!parsed.success || slots.length === 0 || this.deps.logins.adoptToolLogins === undefined) return view;
+    this.#slots.set(view.id, { slots, from: parsed.data.machine, until: view.expiresAt });
+    return {
+      ...view,
+      consequences: [
+        ...view.consequences,
+        `${slots.length === 1 ? 'An account comes' : 'Accounts come'} as a name only: ${slots.map(slot => slot.label ?? slot.id).join(', ')}. Sign in there on this computer; a sign-in never leaves the computer it was made on`,
+      ],
+    };
+  }
+  private async makeSlots(id: string, outcome: { readonly outcome: string; readonly apply?: unknown }): Promise<void> {
+    const held = this.#slots.get(id);
+    if (held === undefined || outcome.outcome !== 'applied') return;
+    this.#slots.delete(id);
+    await this.deps.logins.adoptToolLogins?.(held.slots, held.from);
+  }
   /** A copy never takes away what another tool's runtime here starts with: the copy itself cannot see that it is used. */
   private assertCopySpares(change: Extract<AccountChange, { kind: 'clone.import' }>): void {
     const natives = this.nativeFiles();
@@ -375,8 +431,19 @@ export class GenericRuntimes {
   private machineSignIn(key: string | undefined): boolean {
     return key !== undefined && this.registered(key)?.runtime.signIn === 'machine';
   }
-  private machineFile(name: string): boolean {
-    return this.nativeFile(name) && this.machineSignIn(this.file(name)?.harness);
+  /**
+   * Whether THIS file spends the computer's own sign-in: it names the tool itself as its login, and says so without the mark of an own
+   * account. Its neighbours on the same tool may spend a key or an account.
+   */
+  private onMachineSignIn(file: RuntimeFile | undefined): boolean {
+    return (
+      file !== undefined && !this.ownAccount(file) && file.login === file.harness && this.machineSignIn(file.harness)
+    );
+  }
+  /** The runtimes that spend no login record of `LoginsApi.list()`: the computer's own sign-in, or an own account. */
+  private withoutRecord(name: string): boolean {
+    const file = this.file(name);
+    return this.nativeFile(name) && (this.ownAccount(file) || this.onMachineSignIn(file));
   }
   /** What a machine sign-in runtime says about its login (several runtimes may share it, so the words name no runtime): the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
   private machineCredential(item: Registered): RuntimeView['credential'] {
@@ -392,13 +459,19 @@ export class GenericRuntimes {
     file: RuntimeFile = this.file(name) ?? refused(`Runtime ${name} does not exist`),
     plainProfile = false,
   ): Promise<Reading> {
-    const registered = this.require(file.harness ?? '');
+    const registered = this.require(this.toolOf(file) ?? '');
     if (this.deps.kernel.config.fileState(runtimeItems, name).state === 'invalid')
       return refused(`Runtime ${name} could not be read`);
     if (file.shell !== undefined) return unsupported(registered.label);
-    const machine = registered.runtime.signIn === 'machine';
+    const own = this.ownAccount(file);
+    // Judged by the account's settings alone; whether it is signed in is the tool's to say, at the start.
+    const accountRefusal = own
+      ? this.deps.logins.toolLoginRefusal === undefined
+        ? toolLoginMissing(registered.label, file.login)
+        : this.deps.logins.toolLoginRefusal(file.login, registered.key)
+      : undefined;
     let login: Awaited<ReturnType<LoginsApi['get']>> | undefined;
-    if (!machine) {
+    if (!own && !this.onMachineSignIn(file)) {
       const loginId = LoginIdSchema.safeParse(file.login);
       if (!loginId.success) return refused('A login id uses only lowercase letters, digits and dashes (at most 64)');
       const compatibility = await this.deps.logins.launchRefusal(file.login, registered.key);
@@ -435,13 +508,15 @@ export class GenericRuntimes {
       off !== undefined && (off.until === undefined || Date.parse(off.until) > this.deps.kernel.clock.nowMs());
     const reason = activeOff
       ? `${name} is switched off`
-      : login?.status.word === 'needs_sign_in'
-        ? `Login ${file.login} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`
-        : models.choices.length === 0
-          ? `${registered.label} has no models available`
-          : !installed.found
-            ? installed.reason
-            : undefined;
+      : accountRefusal !== undefined
+        ? accountRefusal
+        : login?.status.word === 'needs_sign_in'
+          ? `Login ${file.login} needs ${login.store === 'environment' ? 'a key' : 'sign-in'}`
+          : models.choices.length === 0
+            ? `${registered.label} has no models available`
+            : !installed.found
+              ? installed.reason
+              : undefined;
     const launch = reason === undefined ? { available: true as const } : { available: false as const, reason };
     const discovery = {
       choices: models.choices.map(choice => ({
@@ -472,7 +547,9 @@ export class GenericRuntimes {
       harnessDisplayName: registered.label,
       credential:
         login === undefined
-          ? this.machineCredential(registered)
+          ? own
+            ? { id: file.login, store: 'ferretry', status: 'checking' }
+            : this.machineCredential(registered)
           : { id: file.login, store: login.store, status: login.status.word },
       profile: file.profile,
       ...(file.label === undefined ? {} : { label: file.label }),
@@ -501,6 +578,7 @@ export class GenericRuntimes {
       registrations.flatMap(item =>
         [
           ...(item.runtime.signIn === 'machine' ? [{ id: item.key }] : []),
+          ...(this.deps.logins.toolLogins?.() ?? []).filter(account => account.harness === item.key),
           ...logins.filter(login => login.harnesses.includes(item.key)),
         ].map(async login => {
           try {
@@ -514,14 +592,26 @@ export class GenericRuntimes {
     );
     return rows.flat();
   }
+  /** The row of an own account that said "signed out" last says so and what to do next. A start does not go by this: it asks the tool. */
+  private asLastSaid(file: RuntimeFile, view: RuntimeView): RuntimeView {
+    if (!this.ownAccount(file)) return view;
+    const said = this.deps.logins.toolLoginSaid?.(file.login) ?? 'unknown';
+    const status =
+      said === 'yes' ? ('ready' as const) : said === 'no' ? ('needs_sign_in' as const) : ('checking' as const);
+    const launch =
+      said === 'no' && view.launch.available
+        ? { available: false as const, reason: toolLoginSignedOut(view.harnessDisplayName ?? view.harness, file.login) }
+        : view.launch;
+    return { ...view, credential: { ...view.credential, status }, launch, stack: { ...view.stack, available: launch } };
+  }
   private async views(notices: string[] = []): Promise<readonly RuntimeView[]> {
     const rows: RuntimeView[] = [];
     for (const [name, file] of this.deps.kernel.config.collection(runtimeItems)) {
       if (file.harness === undefined || supportedKindOfKey(file.harness) !== undefined) continue;
       // Unregistered files are set aside and reported by the legacy config reader.
-      if (this.registered(file.harness) === undefined) continue;
+      if (this.registered(this.toolOf(file) ?? '') === undefined) continue;
       try {
-        rows.push((await this.read(name, file)).view);
+        rows.push(this.asLastSaid(file, (await this.read(name, file)).view));
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         notices.push(`config/runtimes/${name}.yaml could not be read: ${error.message}`);
@@ -595,12 +685,19 @@ export class GenericRuntimes {
         const ids = new Set(logins.map(login => login.id as string));
         const generic: RuntimeSummary[] = [];
         for (const [name, file] of this.deps.kernel.config.collection(runtimeItems)) {
-          if (!this.nativeFile(name) || !ids.has(file.login) || this.registered(file.harness ?? '') === undefined)
+          const tool = this.toolOf(file) ?? '';
+          // An own account is no login of this list, whatever it is called.
+          if (
+            !this.nativeFile(name) ||
+            this.ownAccount(file) ||
+            !ids.has(file.login) ||
+            this.registered(tool) === undefined
+          )
             continue;
-          const label = this.registered(file.harness ?? '')?.label ?? file.harness ?? name;
+          const label = this.registered(tool)?.label ?? tool;
           generic.push({
             id: name as RuntimeId,
-            harness: file.harness ?? '',
+            harness: tool,
             login: file.login,
             profile: file.profile,
             launch: { available: false, reason: `${label}: discovery must be checked before launch` },
@@ -614,8 +711,10 @@ export class GenericRuntimes {
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
           const file = this.file(name);
-          if (file !== undefined && harness !== undefined && harness !== file.harness) {
-            const refusal = await this.deps.logins.launchRefusal(file.login, harness);
+          if (file !== undefined && harness !== undefined && harness !== this.toolOf(file)) {
+            const refusal = this.withoutRecord(name)
+              ? `runtime ${name} runs the ${this.toolOf(file) ?? ''} harness, not ${harness}`
+              : await this.deps.logins.launchRefusal(file.login, harness);
             if (refusal !== undefined)
               return { ok: false as const, refusal: 'not_signed_in' as const, sentence: refusal };
           }
@@ -634,8 +733,9 @@ export class GenericRuntimes {
     return {
       ...base,
       resolve: async (name, harness, mode) => {
-        // A machine sign-in runtime spends no login record: Runtimes answers alone, and the answer names none.
-        if (this.machineFile(name)) {
+        // A runtime on the computer's own sign-in or on an own account spends no login record: Runtimes answers alone. The answer names
+        // an own account, so the ferret is on that one and no other, and names none for the computer's own.
+        if (this.withoutRecord(name)) {
           try {
             const row = await this.read(name);
             if (!row.summary.launch.available)
@@ -645,6 +745,7 @@ export class GenericRuntimes {
             return {
               ok: true,
               harness: row.summary.harness,
+              ...(this.ownAccount(this.file(name)) ? { login: row.summary.login } : {}),
               ...(row.models.default === undefined ? {} : { model: row.models.default }),
             };
           } catch (error) {
@@ -685,7 +786,7 @@ export class GenericRuntimes {
       layers: async id => {
         const file = this.file(id);
         if (this.nativeFile(id) && file !== undefined)
-          this.profile(file.profile, this.require(file.harness ?? '').label);
+          this.profile(file.profile, this.require(this.toolOf(file) ?? '').label);
         return await base.layers(id);
       },
       changeProfileLayers: async (change, governance) => {
@@ -695,7 +796,7 @@ export class GenericRuntimes {
               return {
                 kind: 'refused',
                 code: 'fleet_change_refused',
-                sentence: `${this.require(file.harness ?? '').label} runs on profile ${change.profile} and takes only model sets, so a layer cannot be added to it`,
+                sentence: `${this.require(this.toolOf(file) ?? '').label} runs on profile ${change.profile} and takes only model sets, so a layer cannot be added to it`,
               };
         return await base.changeProfileLayers(change, governance);
       },
@@ -757,7 +858,9 @@ export class GenericRuntimes {
     if (change.kind !== 'runtime.put' || change.harness !== undefined || change.create !== true) return change;
     const parsed = LoginIdSchema.safeParse(change.credential);
     if (!parsed.success) return change;
+    const account = this.deps.logins.toolLogin?.(parsed.data);
     const login = await this.deps.logins.get(parsed.data).catch(() => undefined);
+    if (login === undefined && account !== undefined) return { ...change, harness: account.harness };
     const keys = login?.harnesses ?? [];
     if (keys.length === 0 || keys.some(key => supportedKindOfKey(key) !== undefined)) return change;
     const owners = keys.filter(key => this.registered(key) !== undefined);
@@ -838,7 +941,7 @@ export class GenericRuntimes {
    * the write agree. A harness with no protocol (or whose protocol is its only route) is still refused: it has nothing to switch.
    */
   private channelWritable(name: string): boolean {
-    const key = this.file(name)?.harness;
+    const key = this.toolOf(this.file(name));
     return (
       this.nativeFile(name) && key !== undefined && this.deps.ferrets.harnessFacts(key)?.protocol?.typedRoute === true
     );
@@ -864,6 +967,13 @@ export class GenericRuntimes {
     });
     return this.view(record);
   }
+  /** What a runtime's file says it runs: the tool, with the mark when the chosen login is an own account of it. */
+  private wordFor(item: Registered, login: string): string {
+    const tool = OWN_ACCOUNT_TOOLS.find(known => known === item.key);
+    return tool !== undefined && this.deps.logins.toolLogin?.(login)?.harness === tool
+      ? ownAccountWord(tool)
+      : item.key;
+  }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
     if (change.kind === 'runtime.channel') return this.proposeChannel(change);
     if (change.kind === 'machine.settings') return this.proposeSettings(change);
@@ -885,12 +995,16 @@ export class GenericRuntimes {
       edit = { remove: true };
     } else {
       if (change.create && current !== undefined) return refused(`Runtime ${change.name} already exists`);
-      const registered = this.require(change.harness ?? current?.harness ?? '');
+      const registered = this.require(change.harness ?? this.toolOf(current) ?? '');
       if (current !== undefined && !this.nativeFile(change.name)) return unsupported(registered.label);
       const value: RuntimeFile = {
         ...current,
-        harness: registered.key,
-        login: registered.runtime.signIn === 'machine' ? registered.key : change.credential,
+        harness: this.wordFor(registered, change.credential),
+        // A tool whose one sign-in is the computer's has no other login to name, whatever the caller said.
+        login:
+          registered.runtime.signIn === 'machine' && !OWN_ACCOUNT_TOOLS.some(tool => tool === registered.key)
+            ? registered.key
+            : change.credential,
         profile: change.profile,
         ...(change.label === undefined ? {} : { label: change.label }),
       };
@@ -975,7 +1089,7 @@ export class GenericRuntimes {
       const kept = [...config.collection(runtimeItems)].some(
         ([name, file]) => name !== change.name && file.login === login,
       );
-      if (login !== undefined && !kept && !this.machineFile(change.name)) {
+      if (login !== undefined && !kept && !this.withoutRecord(change.name)) {
         settings.withoutRuntime = [...new Set([...this.withoutRuntime(), login])];
         consequences.push(WITHOUT_RUNTIME_WORDS);
       }
@@ -1048,11 +1162,11 @@ export class GenericRuntimes {
           if (change.kind === 'runtime.put' && change.createPlainProfile === true) return unsupported('This harness');
           // Its protocol route is a later change of its own plugin: until then the Replies control is a line, never a write.
           if (change.kind === 'runtime.channel' && this.nativeFile(change.name))
-            return unsupported(this.require(this.file(change.name)?.harness ?? '').label);
+            return unsupported(this.require(this.toolOf(this.file(change.name)) ?? '').label);
           if (change.kind === 'profile.put' || change.kind === 'profile.remove')
             for (const [name, file] of this.deps.kernel.config.collection(runtimeItems))
               if (this.nativeFile(name) && file.profile === change.name)
-                return unsupported(this.require(file.harness ?? '').label);
+                return unsupported(this.require(this.toolOf(file) ?? '').label);
           if (
             change.kind === 'component.put' &&
             'harness' in change.component &&
@@ -1062,7 +1176,7 @@ export class GenericRuntimes {
             return unsupported(this.require(change.component.harness).label);
           if (change.kind === 'clone.import') {
             this.assertCopySpares(change);
-            return await base.catalog.propose(this.forThisMachine(change), caller);
+            return this.withSlots(change, await base.catalog.propose(this.forThisMachine(change), caller));
           }
           if (change.kind === 'setup.import' && change.include?.some(key => supportedKindOfKey(key) === undefined))
             return unsupported('This harness');
@@ -1071,7 +1185,11 @@ export class GenericRuntimes {
         read: async id =>
           this.#changes.knows(id) ? this.view(this.#changes.require(id)) : await base.catalog.read(id),
         apply: async (id, governance, stepUp, bracket) => {
-          if (!this.#changes.knows(id)) return await base.catalog.apply(id, governance, stepUp, bracket);
+          if (!this.#changes.knows(id)) {
+            const outcome = await base.catalog.apply(id, governance, stepUp, bracket);
+            await this.makeSlots(id, outcome);
+            return outcome;
+          }
           return await base.catalog.serialise(async () => {
             let record: FleetProposalRecord<Staged, NativeChange>;
             let act: ApplyAct | undefined;
@@ -1140,8 +1258,18 @@ export class GenericRuntimes {
             return unsupported(first.harnessDisplayName ?? first.harness);
           const bundle = await base.setup.exportBundle();
           // A copy carries Claude's and Codex's runtimes only; each other one is named with its reason, so none is lost unsaid.
+          const accounts = (this.deps.logins.toolLogins?.() ?? []).slice(0, 100);
           return {
             ...bundle,
+            ...(accounts.length === 0
+              ? {}
+              : {
+                  toolLogins: accounts.map(({ id, harness, label }) => ({
+                    id: LoginIdSchema.parse(id),
+                    harness,
+                    ...(label === undefined ? {} : { label }),
+                  })),
+                }),
             notCopied: [
               ...bundle.notCopied,
               ...natives.map(row => ({

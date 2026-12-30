@@ -152,7 +152,7 @@ describe('Kiro on the harness kit', () => {
     expect(f.calls.map(call => call.program)).not.toContain('which');
     await f.host.stop();
   });
-  test('a ferret id that is not plain, an unsupported MCP server and a sign-in file are refused', async () => {
+  test('a ferret id that is not plain, an unsupported MCP server and a sign-in nobody lent are refused', async () => {
     const f = await fixture();
     await expect(f.harness.homeFor('../escape' as never)).rejects.toThrow('plain ferret ID');
     await expect(
@@ -164,9 +164,7 @@ describe('Kiro on the harness kit', () => {
     await expect(
       f.harness.prepareHome({ ...f.spec, parts: [{ kind: 'mcp', name: 'bad', config: 'text' }] }),
     ).rejects.toThrow('unsupported MCP server');
-    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow(
-      'takes no sign-in file',
-    );
+    await expect(f.harness.prepareHome({ ...f.spec, credential: {} as never })).rejects.toThrow('could not be linked');
     await f.host.stop();
   });
   test('prepareHome writes steering, MCP and quiet settings under KIRO_HOME, and nothing outside the ferret’s own home', async () => {
@@ -821,9 +819,9 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     await f.host.stop();
   });
 
-  test('turned on, Kiro holds no login record: it is a machine sign-in runtime that accepts no Logins kind', async () => {
+  test('turned on, it is one more sign-in: a runtime on a key still takes its key', async () => {
     const f = await fixture({ signIn: 'host' });
-    expect(f.harness.accepts).toEqual([]);
+    expect(f.harness.accepts).toEqual(['api-key']);
     expect(f.harness.runtime?.signIn).toBe('machine');
     await f.host.stop();
   });
@@ -877,13 +875,14 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     for (const world of [f, out]) await world.host.stop();
   });
 
-  test('a start with a login record, a fast start, or a Kiro that cannot run at all is refused plainly', async () => {
-    const f = await fixture({ signIn: 'host' });
-    expect(await f.probe.decide(ask('key'))).toEqual({
-      allow: false,
-      reason:
-        'Kiro uses this computer’s sign-in now. Start it from its own runtime, or press "Use a key instead" in Settings, Logins, Add login',
-    });
+  test('a ferret on a key spends its key while others spend this computer’s sign-in; a fast start, or a Kiro that cannot run at all, is refused plainly', async () => {
+    const f = await fixture({ signIn: 'host', whoami: 'signed-out' });
+    expect(await f.probe.decide(ask('key'))).toEqual({ allow: true });
+    expect(whoamiCalls(f)).toEqual([]);
+    f.spec.login = 'key' as never;
+    const { run: keyed } = await launched(f, 'start');
+    expect(keyed.command.some(part => part.startsWith(`XDG_DATA_HOME=${f.spec.home}/`))).toBe(true);
+    expect(keyed.command).not.toContain('KIRO_API_KEY');
     expect(await f.probe.decide(ask(undefined, true))).toMatchObject({ allow: false, code: 'unservable_model' });
     const throws = await fixture({ signIn: 'host', whoami: 'throws' });
     expect(await throws.probe.decide(ask())).toMatchObject({
@@ -917,7 +916,8 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
       'TMPDIR',
     ])
       expect(env[name]?.startsWith(f.spec.home)).toBe(true);
-    expect(run.command.join(' ')).not.toContain('KIRO_API_KEY');
+    // The browser sign-in is spent, so no key may stand beside it: it is taken out at the command itself.
+    expect(run.command[run.command.indexOf('KIRO_API_KEY') - 1]).toBe('-u');
     await f.host.stop();
   });
 
@@ -1204,7 +1204,9 @@ describe('the machine sign-in keeps both gates and both routes', () => {
     expect(run.command.at(-1)).toBe('acp');
     expect(run.command).toContain('XDG_DATA_HOME=/home/owner/.local/share');
     expect(run.command.some(part => part.startsWith('KIRO_HOME=') && part.endsWith('/kiro'))).toBe(true);
-    expect(run.command.join(' ')).not.toContain('KIRO_API_KEY');
+    // Taken out at the command itself, whatever a profile or a project sets.
+    expect(run.command.join(' ')).toContain('-u KIRO_API_KEY');
+    expect(run.command.join(' ')).not.toContain('KIRO_API_KEY=');
     expect(whoami(f)).toHaveLength(1);
     const out = await fixture({ signIn: 'host', route: 'acp', whoami: 'signed-out' });
     await expect(out.harness.start(out.spec, out.runner, emptyChildEnvironment())).rejects.toThrow(

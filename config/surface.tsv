@@ -2039,6 +2039,7 @@ route	DELETE /v1/kiro/sign-in
 route	DELETE /v1/layouts/:layoutId
 route	DELETE /v1/logins/changes/:changeId
 route	DELETE /v1/logins/sign-in/:flowId
+route	DELETE /v1/logins/tool/:loginId
 route	DELETE /v1/mcp/auth/:component
 route	DELETE /v1/mcp/auth/flows/:flowId
 route	DELETE /v1/pair/code/:pairingId
@@ -2303,6 +2304,7 @@ route	GET /v1/logins
 route	GET /v1/logins/burn
 route	GET /v1/logins/presets
 route	GET /v1/logins/sign-in/:flowId
+route	GET /v1/logins/tool
 route	GET /v1/loop-settings/:scope
 route	GET /v1/loops
 route	GET /v1/loops/:loopId
@@ -2508,6 +2510,7 @@ route	PATCH /v1/git-accounts/gh-acts
 route	PATCH /v1/grants
 route	PATCH /v1/layouts/current
 route	PATCH /v1/lessons/config
+route	PATCH /v1/logins/tool/:loginId
 route	PATCH /v1/loop-settings/:scope
 route	PATCH /v1/pair/devices/:deviceId/grants
 route	PATCH /v1/pair/devices/:deviceId/unlock
@@ -2733,6 +2736,7 @@ route	POST /v1/logins/changes
 route	POST /v1/logins/changes/:changeId/apply
 route	POST /v1/logins/sign-in
 route	POST /v1/logins/sign-in/:flowId
+route	POST /v1/logins/tool
 route	POST /v1/loop-halt
 route	POST /v1/loops
 route	POST /v1/loops/:loopId/edit

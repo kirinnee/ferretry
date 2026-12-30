@@ -122,12 +122,27 @@ export function SignInSlot({
  * read whether the tool is signed in, so the page never claims it: the panel says what the daemon knows. No panel
  * placed, nothing drawn.
  */
-export function MachineSignInSlot({ tool }: { readonly tool: string }) {
+export function MachineSignInSlot({
+  tool,
+  account,
+}: {
+  readonly tool: string;
+  /** The sign-in of one own account of the tool, never this computer's. */
+  readonly account?: { readonly id: string; readonly name: string; readonly onSignedIn: () => void };
+}) {
   const daemon = currentDaemon();
   if (daemon === null) return null;
   return (
     <div className="w-full min-w-0" data-add-runtime-machine-sign-in-panel={tool}>
-      <PanelSlot daemon={daemon} slot="settings" include={ref => ref.plugin === tool && ref.id === 'sign-in'} />
+      <PanelSlot
+        key={account?.id ?? ''}
+        daemon={daemon}
+        slot="settings"
+        include={ref => ref.plugin === tool && ref.id === 'sign-in'}
+        {...(account === undefined
+          ? {}
+          : { props: { account: account.id, name: account.name, onSignedIn: account.onSignedIn } })}
+      />
     </div>
   );
 }

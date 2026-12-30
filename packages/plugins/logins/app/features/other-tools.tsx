@@ -118,8 +118,11 @@ function MachineToolTile({
   daemon,
   router,
   onUseKey,
+  ownAccounts,
 }: {
   readonly onUseKey?: () => void;
+  /** The way to add an own account of the tool, where it takes any. */
+  readonly ownAccounts?: ((key: string, daemon: string) => ReactNode) | undefined;
   readonly tool: RegisteredTool;
   readonly daemon: string | undefined;
   readonly router: ReturnType<typeof useOptionalRouter>;
@@ -171,6 +174,7 @@ function MachineToolTile({
             />
           </div>
         )}
+        {signInShown ? ownAccounts?.(tool.key, daemon) : null}
         {to === undefined || !signInShown || onUseKey !== undefined ? null : (
           <a
             className="min-h-control text-cell font-semibold text-accent underline"
@@ -199,12 +203,15 @@ export function ToolTiles({
   onPick,
   onShowProviders,
   signIn,
+  ownAccounts,
 }: {
   readonly catalog: ProviderPresetCatalog;
   readonly onPick: (key: string) => void;
   readonly onShowProviders: () => void;
   /** What a tool with its own sign-in draws in its place in the list (Claude Code, Codex): given, those two stand here too. */
   readonly signIn?: (key: string) => ReactNode;
+  /** What a tool that signs in by itself draws under its sign-in, to add another account of it. */
+  readonly ownAccounts?: (key: string, daemon: string) => ReactNode;
 }) {
   const router = useOptionalRouter();
   const daemon = router !== null && 'daemon' in router.route ? router.route.daemon : undefined;
@@ -225,6 +232,7 @@ export function ToolTiles({
             tool={tool}
             daemon={daemon}
             router={router}
+            ownAccounts={ownAccounts}
             onUseKey={() => (providersOfTool(catalog, tool.key).length > 0 ? onPick(tool.key) : onShowProviders())}
           />
         ) : tool.machine === true ? (

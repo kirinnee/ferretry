@@ -68,6 +68,11 @@ export function notPlainFileSentence(login: string): string {
 export interface LoginKindDeps {
   readonly clock: Pick<Clock, 'sleep'>;
   readonly files: () => ReadonlyMap<string, LoginFile>;
+  /** The own accounts of the tools that sign in by themselves (`contract/tool-logins.ts`). Absent: this build has none. */
+  readonly toolLogins?: {
+    has(id: string): boolean;
+    credential(id: string, harness: string): Promise<LoginCredentialAnswer>;
+  };
   view(id: string): Promise<LoginView | undefined>;
   check(id: string): Promise<LoginView>;
   startSignIn(id: string): Promise<HarnessLoginFlow>;
@@ -194,6 +199,27 @@ function flowOf(flow: HarnessLoginFlow): SignInFlow | undefined {
   }
   if (flow.state === 'failed') throw new Error(flow.reason);
   return undefined;
+}
+
+/**
+ * The `api-key` kind, which also holds the OWN ACCOUNTS of the tools that sign in by themselves. Such an account hands a launch the one file
+ * its tool keeps the sign-in in, for that tool alone, and nothing else: no variable, no key, no quota.
+ */
+function withToolLogins(kind: LoginKind, own: LoginKindDeps['toolLogins']): LoginKind {
+  if (own === undefined) return kind;
+  return {
+    ...kind,
+    holds: login => kind.holds(login) || own.has(login),
+    signIn: async login => {
+      if (own.has(login)) throw new Error(`the account ${login} is signed in from Settings, Logins`);
+      return await kind.signIn(login);
+    },
+    // Whether it is signed in is the tool's own to say, and its start asks it.
+    status: async login => (own.has(login) ? { state: 'signed-in' } : await kind.status(login)),
+    quota: async login => (own.has(login) ? undefined : await kind.quota?.(login)),
+    env: async (login, harness) => (own.has(login) ? {} : await kind.env(login, harness)),
+    credential: async (login, harness) => (own.has(login) ? await own.credential(login, harness) : { kind: 'none' }),
+  };
 }
 
 export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginKind>> {
@@ -410,7 +436,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
   return {
     anthropic: make('anthropic'),
     openai: make('openai'),
-    'api-key': make('api-key'),
+    'api-key': withToolLogins(make('api-key'), deps.toolLogins),
     proxy: make('proxy'),
     endpoint: make('endpoint'),
   };

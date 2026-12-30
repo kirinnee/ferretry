@@ -52,7 +52,7 @@ describe('a Kiro sign-in, from the press to "Signed in"', () => {
     await w.turn();
     expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
     expect(w.spends()).toBe('this-computer');
-    expect(w.log).toEqual(['ask', 'press', 'act-ended', 'spawn', 'end', 'ask', 'keep']);
+    expect(w.log).toEqual(['ask', 'press', 'act-ended', 'spawn', 'end', 'ask', 'noted', 'keep']);
     expect(w.timers.size).toBe(0);
   });
   test('Kiro has more to say after the link and says yes: it is given a moment to end, then ended', async () => {

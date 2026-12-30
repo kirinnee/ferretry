@@ -45,6 +45,56 @@ const kinds = loginKinds({
   shareCredential: async () => undefined,
 });
 
+describe('an own account of a tool that signs in by itself', () => {
+  const asked: string[] = [];
+  const own = loginKinds({
+    clock: { sleep: async () => undefined },
+    files: () => files,
+    toolLogins: {
+      has: id => id === 'kiro-work',
+      credential: async (id, harness) => {
+        asked.push(`${harness} ${id}`);
+        return { kind: 'unavailable', sentence: 'The Kiro account kiro-work is switched off' };
+      },
+    },
+    view: async id => sampleLogin(id),
+    check: async id => sampleLogin(id),
+    launchStore: async (): Promise<LaunchStore> => ({ kind: 'none' }),
+    startSignIn: async () => {
+      throw new Error('not used');
+    },
+    signInStatus: async () => {
+      throw new Error('not used');
+    },
+    credentialProblem: async () => undefined,
+    shareCredential: async () => undefined,
+  });
+
+  test('one kind holds it; it hands a launch its own lent file or its own refusal, and no variable, key or quota', async () => {
+    expect(LOGIN_KINDS.filter(kind => own[kind].holds('kiro-work'))).toEqual(['api-key']);
+    expect(LOGIN_KINDS.filter(kind => own[kind].holds('kiro-gone'))).toEqual([]);
+    const kind = own['api-key'];
+    expect(await kind.env('kiro-work', 'kiro')).toEqual({});
+    expect(await kind.quota?.('kiro-work')).toBeUndefined();
+    expect(await kind.status('kiro-work')).toEqual({ state: 'signed-in' });
+    await expect(kind.signIn('kiro-work')).rejects.toThrow('the account kiro-work is signed in from Settings, Logins');
+    expect(await kind.credential?.('kiro-work', 'kiro')).toEqual({
+      kind: 'unavailable',
+      sentence: 'The Kiro account kiro-work is switched off',
+    });
+    expect(asked).toEqual(['kiro kiro-work']);
+  });
+
+  test('a key login beside it stays what it was: no file, its own words', async () => {
+    const kind = own['api-key'];
+    expect(await kind.credential?.('ds', 'claude-code')).toEqual({ kind: 'none' });
+    expect(await own.endpoint.env('ds', 'claude-code')).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
+    });
+    expect(asked).toHaveLength(1);
+  });
+});
+
 describe('the five login kinds', () => {
   test('there is one per key the manifest takes, each saying which harnesses can spend it', () => {
     expect(Object.keys(kinds)).toEqual([...LOGIN_KINDS]);

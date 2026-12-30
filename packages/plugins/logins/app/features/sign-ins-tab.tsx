@@ -47,6 +47,8 @@ import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
 import { useLoginReads } from '../lib/use-login-reads.ts';
 import { AddLoginPanel } from './add-login-panel.tsx';
+import { useToolAccounts } from '../lib/tool-accounts.ts';
+import { ToolAccounts } from './tool-accounts.tsx';
 import {
   authorityRefusal,
   CardSwitch,
@@ -729,6 +731,13 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   // Opening or leaving a login's page is the moment to show what was held back: nobody has begun anything on it yet.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `detail` is the moment, not a value the effect reads
   useEffect(() => settle(), [detail, settle]);
+  // The own accounts of the tools that sign in by themselves stand on the same page, and a link may name one of them.
+  const accounts = useToolAccounts(client);
+  const daemon = daemonOfClient(client);
+  const [toolAccounts] = accounts;
+  const missing =
+    toolAccounts.kind !== 'loading' &&
+    !(toolAccounts.kind === 'ready' && toolAccounts.list.toolLogins.some(account => account.id === detail));
   // One change state for every card on the list: only one act is under way at a time.
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
@@ -793,7 +802,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
 
   return (
     <section className="fy-lg-groups min-w-0" data-logins-tab="">
-      {detail === null ? null : (
+      {detail === null || !missing ? null : (
         <p role="status" className="m-0 text-cell text-warn" data-login-missing="">
           That login is not on {list.machine} any more.
         </p>
@@ -874,6 +883,14 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
             </p>
           ) : null}
         </>
+      )}
+      {daemon === undefined ? null : (
+        <ToolAccounts
+          client={client}
+          daemon={daemon}
+          read={accounts}
+          {...(detail === null ? {} : { wanted: detail })}
+        />
       )}
       <MachineLeft daemon={daemonOfClient(client)} shown={ofMachine.size > 0} onShown={tellShown} />
     </section>

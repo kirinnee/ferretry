@@ -171,6 +171,7 @@ const FERRET_ROUTES: Readonly<Record<string, string>> = {
   'GET /v1/logins': 'asked below as a ferret: the list',
   'POST /v1/logins/:loginId/check': 'asked below as a ferret: a LoginView',
   'POST /v1/logins/:loginId/test': 'asked below as a ferret: a fixed sentence',
+  'GET /v1/logins/tool': 'the name of an own account is held by the same door, rows in tool-logins/routes.test.ts',
   'GET /v1/logins/presets': 'asked below as a ferret: provider presets, no login',
   'POST /v1/logins/changes':
     'a staged change: its consequences are made without the address (credentials-service whoOf), row in credentials tests',

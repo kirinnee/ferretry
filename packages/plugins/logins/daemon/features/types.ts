@@ -13,6 +13,7 @@ import type { LocalModelsService } from '../lib/local-models/service.ts';
 import type { ModelCatalogService } from '../lib/models/service.ts';
 import type { ProviderPresetService } from '../lib/provider-probe/presets.ts';
 import type { ProviderProbeService } from '../lib/provider-probe/service.ts';
+import type { ToolLoginService } from '../lib/tool-logins/service.ts';
 
 /**
  * A Logins FEATURE: one file under `daemon/features/` (`NN-<feature>.feature.ts`), one default export, nothing else
@@ -35,8 +36,8 @@ type Half = DaemonHalf<typeof manifest>;
 type LoginsHooks = Partial<NonNullable<Half['hooks']>>;
 /** The ports Logins provides besides the per-needer `logins` one (that one is made by the composition, over the merged members). */
 type LoginsExtraProvides = Partial<Omit<NonNullable<Half['provides']>, 'logins'>>;
-/** The members of the `logins` port every needer shares; `authorizeFetch` is the per-needer one (`./spend-port.ts`). */
-export type SharedLoginsApi = Omit<LoginsApi, 'authorizeFetch'>;
+/** The members of the `logins` port every needer shares; `authorizeFetch` and `toolLoginCredential` are the per-needer ones (`./spend-port.ts`). */
+export type SharedLoginsApi = Omit<LoginsApi, 'authorizeFetch' | 'toolLoginCredential'>;
 
 /** What one feature serves: the kernel kit's sections (routes, sockets, port members) plus hooks and the other provided ports. */
 export interface LoginsContribution extends KernelContribution<SharedLoginsApi> {
@@ -78,6 +79,8 @@ interface LateBindings {
   health?: RegisteredHealth;
   /** The harness sign-in flows (the `sign-in` feature). */
   harnessLogin?: HarnessLoginService;
+  /** The own accounts of the tools that sign in by themselves (the `tool-logins` feature). */
+  toolLogins?: ToolLoginService;
 }
 
 /** The shared context every feature registers against: what the kernel handed `build`, built once, in one place. */

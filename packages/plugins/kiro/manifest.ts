@@ -1,10 +1,10 @@
 import { definePlugin, panel, route } from '@ferretry/kernel/manifest';
 import type { ConfigDef } from '@ferretry/kernel/contract';
-import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { McpHarnessTrust, McpPort } from '@ferretry/plugin-mcp/contract';
 import { AcpPort } from '@ferretry/plugin-acp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
-import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { LoginsPort, LoginsToolSignIn } from '@ferretry/plugin-logins/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { KIRO, KIRO_CONFIG, KIRO_HOMES, KIRO_RELEASE_HOST, KIRO_SIGN_IN_PRESSED } from './contract/index.ts';
 
@@ -26,7 +26,12 @@ export default definePlugin({
   kinds: ['harness'],
   /** The ACP runner (optional): used only for a ferret whose runtime's channel resolved to the protocol. Runtimes says which that is. */
   uses: { mcp: McpPort, logins: LoginsPort, acp: AcpPort, runtimes: RuntimesPort },
-  data: { config: [KIRO_CONFIG as ConfigDef], state: [KIRO_HOMES, KIRO_SIGN_IN_PRESSED] },
+  data: {
+    config: [KIRO_CONFIG as ConfigDef],
+    state: [KIRO_HOMES, KIRO_SIGN_IN_PRESSED],
+    // A ferret that stopped or went away: the link to its account's sign-in leaves its folder.
+    subscribes: [FerretsChanged],
+  },
   actions: {
     routes: [
       route('GET /v1/kiro/sign-in', {
@@ -65,7 +70,14 @@ export default definePlugin({
   },
   // The setup's Sign in page and Add login mount this panel for Kiro.
   ui: { panels: [panel('settings', { id: 'sign-in', order: 31 })] },
-  hooks: { takes: [{ hook: Harnesses, key: KIRO }, { hook: StartDecide }, { hook: McpHarnessTrust }] },
+  hooks: {
+    takes: [
+      { hook: Harnesses, key: KIRO },
+      { hook: StartDecide },
+      { hook: McpHarnessTrust },
+      { hook: LoginsToolSignIn, key: KIRO },
+    ],
+  },
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   // `script` is the pseudo-terminal `kiro-cli login` needs (daemon/lib/sign-in-child.ts); nothing else runs under it.
   permissions: {

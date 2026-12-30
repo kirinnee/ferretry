@@ -34,6 +34,7 @@ import { LONGEST_NAME } from './rename-in-place.tsx';
 import {
   harnessInstalled,
   machineSignInLogins,
+  ownAccountLogins,
   offeredAgents,
   type PickableLogin,
   profileFit,
@@ -148,7 +149,8 @@ export function AddRuntimeForm({
   const { logins } = data.credentials;
   const unasked = notChosen(runtimes, logins, machine?.defaultRuntime);
   const listed = runtimes.filter(runtime => !unasked.has(runtime.name));
-  const words = runtimeWords(listed, logins, runtimes);
+  const accounts = ownAccountLogins(data.accounts);
+  const words = runtimeWords(listed, [...logins, ...accounts], runtimes);
 
   const registered = new Set(machine?.tools.map(tool => tool.harness) ?? HARNESSES);
   // Claude first, then Codex, then the keys only another harness can use.
@@ -161,6 +163,7 @@ export function AddRuntimeForm({
     ),
     // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
     ...machineSignInLogins(machine),
+    ...accounts,
   ];
   // The page opens on an agent, and the accounts that agent can use are the ones offered: another agent's accounts are never listed.
   const opened = splitOn(on, registered);
@@ -179,7 +182,8 @@ export function AddRuntimeForm({
     candidates.find(item => item.id === draft.login) ??
     (opened.account === undefined ? candidates[0] : candidates.find(item => item.id === opened.account));
   const names = loginWords(runtimes, logins, true);
-  const loginName = (item: PickableLogin): string => item.machine?.label ?? names.get(item.id)?.name ?? item.id;
+  const loginName = (item: PickableLogin): string =>
+    item.machine?.label ?? item.account?.label ?? names.get(item.id)?.name ?? item.id;
 
   // Only the harnesses on this machine that can use this login: one nobody put here is not named (owner, 2026-12-22). With none of them
   // here it says which it needs. With more than one nothing is chosen beforehand: which one is the person's choice, not ours.
@@ -288,7 +292,9 @@ export function AddRuntimeForm({
   // Added: ready. The one thing that can be left is a sign-in of this computer; it is here, never a surprise at the start.
   if (made !== null) {
     const runtime = runtimes.find(item => item.name === made);
-    const tool = machine?.tools.find(item => item.harness === runtime?.harness && item.signIn === 'machine');
+    const tool = machine?.tools.find(
+      item => item.harness === runtime?.harness && item.signIn === 'machine' && runtime.credential.id === item.harness,
+    );
     const needs = runtime?.credential.status === 'needs_sign_in';
     return (
       <section className="flex min-w-0 flex-col gap-4" data-add-runtime="" data-add-runtime-made={made}>
@@ -376,15 +382,17 @@ export function AddRuntimeForm({
     const standing =
       item.machine !== undefined
         ? item.machine.signedIn
-        : item.status.word === 'ready'
-          ? item.store === 'environment'
-            ? 'Key added'
-            : 'Signed in already'
-          : item.status.word === 'needs_sign_in'
+        : item.account !== undefined && item.status.word !== 'needs_sign_in' && item.account.problem !== undefined
+          ? item.account.problem
+          : item.status.word === 'ready'
             ? item.store === 'environment'
-              ? 'Needs a key'
-              : 'Signed out'
-            : (terminalSignInWords(item.store, item.status.word) ?? '');
+              ? 'Key added'
+              : 'Signed in already'
+            : item.status.word === 'needs_sign_in'
+              ? item.store === 'environment'
+                ? 'Needs a key'
+                : 'Signed out'
+              : (terminalSignInWords(item.store, item.status.word) ?? '');
     const users = usedBy(item);
     return [standing, users === '' ? '' : `used by ${users}`].filter(part => part !== '').join(' · ');
   };
@@ -455,7 +463,12 @@ export function AddRuntimeForm({
                 ))
               )}
             </div>
-            {needsSignIn && credential !== undefined ? (
+            {needsSignIn && credential?.account !== undefined ? (
+              <MachineSignInSlot
+                tool={credential.harness}
+                account={{ id: credential.id, name: credential.account.label, onSignedIn: () => void reload() }}
+              />
+            ) : needsSignIn && credential !== undefined ? (
               <div data-add-runtime-needs-sign-in="">
                 <SignInSlot
                   machineName={machineName}

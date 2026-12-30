@@ -6,6 +6,8 @@ import {
   type LoginFile,
   MODELS_CONFIG,
   type ModelCatalogFile,
+  TOOL_LOGINS_CONFIG,
+  type ToolLoginFile,
 } from '../../contract/index.ts';
 
 /**
@@ -14,6 +16,8 @@ import {
  */
 export const loginFiles = (config: ConfigPort): ReadonlyMap<string, LoginFile> =>
   config.collection(LOGINS_CONFIG as ConfigCollectionDef<LoginFile>);
+export const toolLoginFiles = (config: ConfigPort): ReadonlyMap<string, ToolLoginFile> =>
+  config.collection(TOOL_LOGINS_CONFIG as ConfigCollectionDef<ToolLoginFile>);
 export const endpointFiles = (config: ConfigPort): ReadonlyMap<string, EndpointFile> =>
   config.collection(ENDPOINTS_CONFIG as ConfigCollectionDef<EndpointFile>);
 export const modelFiles = (config: ConfigPort): ReadonlyMap<string, ModelCatalogFile> =>

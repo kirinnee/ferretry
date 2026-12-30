@@ -4,9 +4,9 @@ import type { HarnessConfig } from '../../contract/index.ts';
 export const KIRO_NO_SIGN_IN =
   'Kiro is not signed in on this computer. Press "Sign in to Kiro" in Settings, Logins, Add login, then start again';
 
-/** `signIn: host` holds no login record, so a start that names one is a mistake. */
-export const KIRO_HOST_TAKES_NO_LOGIN =
-  'Kiro uses this computer’s sign-in now. Start it from its own runtime, or press "Use a key instead" in Settings, Logins, Add login';
+/** Own accounts were measured on Linux only: on another computer Kiro has the one sign-in of the computer. */
+export const KIRO_OWN_ACCOUNTS_LINUX_ONLY =
+  'On this computer Kiro has one sign-in for the whole computer: accounts of their own work on Linux only for now. Choose this computer’s sign-in at the runtime';
 
 /** The setting is on while the person still confirms the code; a start in those minutes would say "not signed in". */
 export const KIRO_SIGN_IN_RUNS =

@@ -31,6 +31,7 @@ import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts'
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
 import { ToolTiles, providersOfTool } from './other-tools.tsx';
+import { AddToolAccount } from './tool-accounts.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyFields } from './quick-key-form.tsx';
@@ -825,6 +826,7 @@ function AddAnyLogin({
       {lock === undefined && catalog !== null && only === null ? (
         <ToolTiles
           catalog={catalog}
+          ownAccounts={(key, daemon) => <AddToolAccount client={client} daemon={daemon} tool={key} />}
           signIn={key => <SignInForm client={client} onAdded={done} harness={key as HarnessKind} />}
           onPick={key => {
             const list = providersOfTool(catalog, key);

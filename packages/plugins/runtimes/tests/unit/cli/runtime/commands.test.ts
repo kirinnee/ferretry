@@ -154,6 +154,13 @@ describe('runtime verbs', () => {
     should(other.gateway.called('stage')).be.empty();
   });
 
+  it('should take the login that is named, also for a tool that signs in on the machine itself', async () => {
+    const tools = [{ harness: 'kiro', label: 'Kiro', installed: true, signIn: 'machine' as const }];
+    const world = fakeWorld({ gateway: { machine: () => machine({ tools }) } });
+    await runVerb(world, 'runtime add', ['work'], { harness: 'kiro', login: 'kiro-work', profile: 'plain' });
+    should(world.gateway.called('stage')[0]?.args[0]).match({ credential: 'kiro-work', harness: 'kiro' });
+  });
+
   it('should make a plain profile for a tool beyond Claude Code and Codex when none is named, and reuse it after', async () => {
     const tools = [
       { harness: 'claude-code', label: 'Claude Code', installed: true },

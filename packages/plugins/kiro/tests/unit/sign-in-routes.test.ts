@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ChildHandle } from '@ferretry/kernel/contract';
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
+import { toolLoginMissing } from '@ferretry/plugin-logins/contract';
 import manifest from '../../manifest.ts';
 import { fixture } from '../support/harness-world.ts';
 import { CODE, grantText, LINKS, MENU, menuText, REDRAW, titleText } from '../support/sign-in-world.ts';
@@ -114,6 +115,47 @@ const refusal = async (work: Promise<unknown>) =>
     () => undefined,
     (error: unknown) => error as { status?: number; code?: string; message?: string },
   );
+
+describe('a sign-in to an own account, at the same routes', () => {
+  const ACCOUNTS = {
+    toolLogin: (id: string) => (id === 'work' ? { id, harness: 'kiro' } : undefined),
+    toolLoginRefusal: (id: string) => (id === 'work' ? undefined : toolLoginMissing('Kiro', id)),
+  };
+  test('one that is not here, and one on another system: its own sentence, nobody is asked for a passkey, nothing runs', async () => {
+    const w = await world({ logins: ACCOUNTS });
+    const proof = { taken: 0 };
+    expect(await refusal(w.route(POST, device('phone', proof), { with: 'google', account: 'nobody' }))).toMatchObject({
+      status: 409,
+      code: 'kiro_account_refused',
+      message: toolLoginMissing('Kiro', 'nobody'),
+    });
+    const mac = await world({ logins: ACCOUNTS, platform: 'darwin' });
+    expect(await refusal(mac.route(POST, device('phone', proof), { with: 'google', account: 'work' }))).toMatchObject({
+      status: 409,
+      code: 'kiro_account_refused',
+    });
+    expect(proof.taken).toBe(0);
+    expect([w.started, mac.started]).toEqual([[], []]);
+  });
+  test('it needs the same passkey as this computer’s sign-in', async () => {
+    const w = await world({ logins: ACCOUNTS });
+    const answer = await w.route(POST, device('phone', null), { with: 'google', account: 'work' });
+    expect(answer.status).toBe(403);
+    expect(answer.body).toMatchObject({ code: 'grant_step_up_required' });
+    expect(w.started).toEqual([]);
+  });
+  test('while this computer’s own sign-in runs, a press for an account never takes its link', async () => {
+    const w = await world({ logins: ACCOUNTS });
+    await w.route(POST, device('phone'), { with: 'google' });
+    await w.settle();
+    expect(await refusal(w.route(POST, device('phone'), { with: 'google', account: 'work' }))).toMatchObject({
+      status: 409,
+      code: 'kiro_sign_in_running',
+      message: 'a sign-in to another Kiro account is running. Finish it, or press Start over on it',
+    });
+    expect(w.started).toHaveLength(1);
+  });
+});
 
 describe('who may see and press a Kiro sign-in', () => {
   test('a paired device without its passkey just proved is asked for it: nothing runs, nothing is written', async () => {
@@ -296,21 +338,16 @@ describe('after a sign-in', () => {
     expect(await w.harness.runtime?.signedIn?.()).toBe('no');
     expect(w.calls.slice(before).filter(call => call.args[0] === '--version')).toEqual([]);
   });
-  test('says when a runtime spends a key, so the panel can say those do not start; its own sign-in alone is not one', async () => {
-    const w = await world({ spending: ['kiro', 'my-key'] });
-    expect((await w.route(LOOK, HERE)).body).toMatchObject({ keyRuntimes: true });
-    const own = await world({ spending: ['kiro'] });
-    expect((await own.route(LOOK, HERE)).body).not.toHaveProperty('keyRuntimes');
-  });
   test('a start while the code waits says that a sign-in is under way, not "not signed in"', async () => {
     const w = await world();
     await w.route(POST, HERE, { with: 'google' });
     await w.settle();
-    for (const login of [undefined, 'my-key'])
-      expect(await w.probe.decide(ask(login))).toMatchObject({
-        allow: false,
-        reason: expect.stringContaining('A sign-in to Kiro is under way'),
-      });
+    expect(await w.probe.decide(ask(undefined))).toMatchObject({
+      allow: false,
+      reason: expect.stringContaining('A sign-in to Kiro is under way'),
+    });
+    // A ferret on a key spends its key, whatever sign-in is under way.
+    expect(await w.probe.decide(ask('my-key'))).toEqual({ allow: true });
   });
 });
 

@@ -24,6 +24,7 @@ import {
   LoginEnvImportPort,
   LoginsPort,
   MODELS_CONFIG,
+  TOOL_LOGINS_CONFIG,
 } from './contract/index.ts';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
@@ -81,7 +82,7 @@ export default definePlugin({
       LOGINS_PASSIVE_ASSIGNMENTS,
       LOGINS_QUOTA_HISTORY,
     ],
-    config: [LOGINS_CONFIG, ENDPOINTS_CONFIG, MODELS_CONFIG],
+    config: [LOGINS_CONFIG, ENDPOINTS_CONFIG, MODELS_CONFIG, TOOL_LOGINS_CONFIG],
     readModels: LOGINS_READ_MODELS,
     ...data,
   },
@@ -107,7 +108,13 @@ export default definePlugin({
     harnessFiles: ['.credentials.json', 'auth.json', '.claude.json'],
     // The sign-in files Logins hands their harnesses, linked into a ferret's home by the kernel
     // (`RootsPort.shareCredential`). Only the `credentials` root's owner can mint, and only to a receiver it names.
-    shareCredentials: ['auth.json', 'antigravity-oauth-token-unified', 'onboarding.json'],
+    shareCredentials: [
+      'auth.json',
+      'antigravity-oauth-token-unified',
+      'onboarding.json',
+      'data.sqlite3',
+      '.refresh.lock',
+    ],
     // Fixed hosts: the two usage reads and the built-in presets' test hosts. A login's OWN gateway host (custom
     // endpoints, Azure resources) is a user value; the kernel's network allowlist cannot name it yet (GAP).
     network: [

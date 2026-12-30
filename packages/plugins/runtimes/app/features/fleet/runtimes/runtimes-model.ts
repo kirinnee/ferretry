@@ -24,7 +24,7 @@ import {
   profileDisplayName,
   runtimeWords,
 } from '../../../../contract/index.ts';
-import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
+import type { LoginStatusWord, ToolLoginView } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
 import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
 import {
@@ -232,6 +232,8 @@ export interface PickableLogin extends WordsLogin {
   readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
   /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
   readonly machine?: { readonly label: string; readonly signedIn: string };
+  /** An own account of a tool that signs in by itself: its name, and why nothing starts on it now. */
+  readonly account?: { readonly label: string; readonly problem?: string | undefined };
 }
 
 /**
@@ -254,6 +256,25 @@ export const machineSignInLogins = (machine: MachineView | null): readonly Picka
         signedIn: 'Uses the sign-in this computer already has',
       },
     }));
+
+/** The own accounts of those tools (Logins' `tool-logins`), each a pick of its own beside this computer's sign-in: a person chooses, nothing else does. */
+export const ownAccountLogins = (accounts: readonly ToolLoginView[] = []): readonly PickableLogin[] =>
+  accounts.map(account => ({
+    id: account.id,
+    harness: account.harness,
+    harnesses: [account.harness],
+    store: 'ferretry' as const,
+    label: account.label ?? account.id,
+    status: {
+      word:
+        account.signedIn === 'yes'
+          ? ('ready' as const)
+          : account.signedIn === 'no'
+            ? ('needs_sign_in' as const)
+            : ('checking' as const),
+    },
+    account: { label: account.label ?? account.id, problem: account.problem },
+  }));
 
 /** The Launch button's words (R5): "Launch claude-default", or why it cannot. */
 export const launchLabel = (

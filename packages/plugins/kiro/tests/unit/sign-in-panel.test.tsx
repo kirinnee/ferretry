@@ -82,7 +82,7 @@ describe('Sign in to Kiro', () => {
     const d = daemon();
     await show(d.api, { onUseKey: () => undefined });
     expect(text()).toContain('Sign in to Kiro with:');
-    expect(text()).toContain('All Kiro ferrets then use this one account.');
+    expect(text()).toContain('The runtimes on this computer’s sign-in then use this one account.');
     expect([...must(view, 'view').container.querySelectorAll('[data-kiro-way]')].map(item => item.textContent)).toEqual(
       ['Google', 'GitHub', 'AWS Builder ID'],
     );
@@ -192,13 +192,24 @@ describe('Sign in to Kiro', () => {
     }
   });
 
-  it('runtimes with a key exist: said before the press that they do not start meanwhile; else not a word', async () => {
-    const d = daemon({}, { signedIn: 'no', program: PROGRAM, keyRuntimes: true });
-    await show(d.api);
-    expect(text()).toContain('Your Kiro runtimes with a key do not start while this is on.');
-    await view?.unmount();
+  it('before the press: whose runtimes use it, and nothing about the others', async () => {
     await show(daemon().api);
+    expect(text()).toContain('The runtimes on this computer’s sign-in then use this one account.');
     expect(text()).not.toContain('with a key do not start');
+  });
+
+  it('a sign-in to an own account runs: only that one runs is said, never its link; ended, it is nothing of this card', async () => {
+    const d = daemon({ flow: LINK, account: 'kiro-work' });
+    await show(d.api);
+    expect(text()).toContain('A sign-in to another Kiro account is running');
+    expect(text()).not.toContain(CODE);
+    expect(view?.container.querySelectorAll('[data-kiro-way]')).toHaveLength(0);
+    await view?.unmount();
+    const over = daemon({ flow: { state: 'signed-in' }, account: 'kiro-work' });
+    await show(over.api);
+    expect(find('signed-in')).toBeNull();
+    expect(view?.container.querySelectorAll('[data-kiro-way]')).toHaveLength(3);
+    expect(over.calls).toEqual(['look']);
   });
 
   it('confirmed just as it was ended: said in full, with "Use this sign-in"', async () => {

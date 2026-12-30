@@ -232,7 +232,7 @@ export function DisableControl({
  * The one switch of a login page (the card's "on for new starts" and "Allow automatic moves"): a 44 px target, the track and
  * knob drawn from theme tokens, and the state in words beside it, because a switch with no word is a bare shape.
  */
-function Switch({
+export function Switch({
   on,
   label,
   labelledBy,

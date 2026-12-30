@@ -1,9 +1,11 @@
-import { milliseconds } from '@ferretry/std';
+import { err, milliseconds } from '@ferretry/std';
+import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { toolLoginMissing, toolLoginSignedOut, toolLoginUnknown } from '@ferretry/plugin-logins/contract';
 import { KIRO, KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
-import { KIRO_HOST_TAKES_NO_LOGIN, KIRO_NO_SIGN_IN, KIRO_SIGN_IN_RUNS } from './lib/sign-in.ts';
+import { KIRO_NO_SIGN_IN, KIRO_OWN_ACCOUNTS_LINUX_ONLY, KIRO_SIGN_IN_RUNS } from './lib/sign-in.ts';
 import { spawnKiroSignIn } from './lib/sign-in-child.ts';
 import { KiroSignInFlow } from './lib/sign-in-flow.ts';
 import { kiroSignInRoutes } from './lib/sign-in-routes.ts';
@@ -19,7 +21,11 @@ export default implementDaemon(manifest, {
       () => ctx.uses.runtimes.current(),
       undefined,
       () => ctx.uses.mcp.current() !== undefined,
+      async account =>
+        (await ctx.uses.logins.current()?.toolLoginCredential?.(account)) ?? err(toolLoginMissing('Kiro', account)),
     );
+    const linux = ctx.kernel.selfCounters.platform === 'linux';
+    const isOwn = (login: string) => ctx.uses.logins.current()?.toolLogin?.(login) !== undefined;
     const { kernel } = ctx;
     const program = async () => {
       const found = await harness.discover();
@@ -30,9 +36,9 @@ export default implementDaemon(manifest, {
     const setting = new KiroSignInSetting(kernel, config);
     const signIn = new KiroSignInFlow({
       program,
-      spawn: async (binary, onOutput) =>
-        spawnKiroSignIn(kernel, await harness.signInEnvironment(), pause)(binary, onOutput),
-      ask: harness.askSignedIn,
+      spawn: async (binary, onOutput, account) =>
+        spawnKiroSignIn(kernel, await harness.signInEnvironment(account), pause)(binary, onOutput),
+      ask: async account => await (account === undefined ? harness.askSignedIn() : harness.askAccount(account)),
       signedIn: harness.noteSignedIn,
       setting,
       nowMs: () => kernel.clock.nowMs(),
@@ -41,22 +47,23 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(async () => await signIn.shutdown());
     return {
+      subscribers: {
+        // The end of a ferret takes the way to its account along; so nothing in the folder it leaves leads there.
+        'ferrets.changed': async ({ ferret, state, gone }) => {
+          if (gone === true || state === 'stopped') await harness.releaseHome(ferret as FerretId);
+        },
+      },
       routes: kiroSignInRoutes({
         flow: signIn,
         setting,
         look: async () => {
-          const [signedIn, found, runtimes] = await Promise.all([
-            harness.lookAtSignIn(),
-            program(),
-            // Only for a sentence in the panel, so a list that cannot be read leaves it out.
-            (async () => await ctx.uses.runtimes.current()?.list())().catch(() => undefined),
-          ]);
-          const keys = runtimes?.some(runtime => runtime.harness === KIRO && runtime.login !== KIRO) === true;
-          return {
-            signedIn,
-            ...(found === undefined ? {} : { program: found.binary }),
-            ...(keys ? { keyRuntimes: true as const } : {}),
-          };
+          const [signedIn, found] = await Promise.all([harness.lookAtSignIn(), program()]);
+          return { signedIn, ...(found === undefined ? {} : { program: found.binary }) };
+        },
+        // A switched-off account may be signed in to; one that is gone, or cannot be here at all, may not.
+        refusal: account => {
+          if (!linux) return KIRO_OWN_ACCOUNTS_LINUX_ONLY;
+          return isOwn(account) ? undefined : toolLoginMissing('Kiro', account);
         },
       }),
       // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
@@ -74,6 +81,16 @@ export default implementDaemon(manifest, {
         'mcp.harness-trust': () => [
           { id: 'kiro', item: { trustsWorkspace: harness => harness === KIRO && config().trustWorkspace } },
         ],
+        // What Logins asks about an own account: only the tool itself knows whether it is signed in.
+        'logins.tool-sign-in:kiro': {
+          refusal: () => (linux ? undefined : KIRO_OWN_ACCOUNTS_LINUX_ONLY),
+          signedIn: harness.askAccount,
+          lastSaid: harness.accountSaid,
+          release: async account => {
+            await signIn.release(account);
+            await harness.forgetAccount(account);
+          },
+        },
         'harnesses:kiro': harness,
         'start.decide': async input => {
           if (input.harness !== 'kiro') return { allow: true };
@@ -83,13 +100,26 @@ export default implementDaemon(manifest, {
           if (input.fast === true)
             return { allow: false, reason: 'Kiro does not offer Ferretry fast mode', code: 'unservable_model' };
           // This machine's own sign-in: no login record, and kiro-cli itself says whether it is there.
-          if (config().signIn === 'host') {
-            if (signIn.runningFor !== undefined) return { allow: false, reason: KIRO_SIGN_IN_RUNS };
-            if (input.login !== undefined) return { allow: false, reason: KIRO_HOST_TAKES_NO_LOGIN };
+          if (input.login === undefined) {
+            if (config().signIn !== 'host') return { allow: false, reason: KIRO_NO_SIGN_IN };
+            if (signIn.runsFor()) return { allow: false, reason: KIRO_SIGN_IN_RUNS };
             return (await harness.signedInOnHost()) ? { allow: true } : { allow: false, reason: KIRO_NO_SIGN_IN };
           }
           const logins = ctx.uses.logins.current();
-          if (input.login === undefined || logins === undefined) return { allow: false, reason: KIRO_NO_SIGN_IN };
+          if (logins === undefined) return { allow: false, reason: KIRO_NO_SIGN_IN };
+          // An own account: refused by its own name, and never started on anything else.
+          if (isOwn(input.login)) {
+            const refused = logins.toolLoginRefusal?.(input.login, KIRO);
+            if (refused !== undefined) return { allow: false, reason: refused };
+            if (signIn.runsFor(input.login)) return { allow: false, reason: KIRO_SIGN_IN_RUNS };
+            const answer = await harness.askAccount(input.login);
+            return answer === 'yes'
+              ? { allow: true }
+              : {
+                  allow: false,
+                  reason: (answer === 'no' ? toolLoginSignedOut : toolLoginUnknown)('Kiro', input.login),
+                };
+          }
           const reason = await logins.launchRefusal(input.login, input.harness);
           if (reason !== undefined) return { allow: false, reason };
           return { allow: true };

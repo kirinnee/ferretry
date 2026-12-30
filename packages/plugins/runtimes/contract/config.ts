@@ -5,6 +5,7 @@
  * credential. Every file is strict; a raw secret never belongs in one (the kernel's config layer refuses it).
  */
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
+import { OWN_ACCOUNT_TOOLS } from '@ferretry/plugin-logins/contract';
 import type { LooseningPlace } from '@ferretry/kernel/contract';
 import { InstantSchema, ITEM_NAME_PATTERN, NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
@@ -37,6 +38,17 @@ export const LoginRefSchema = z
  * to a typo went on launching on its old harness. Which words Runtimes has behaviour for is `harness-kind.ts`'s to say.
  */
 export const HarnessWordSchema = NonEmptyStringSchema;
+
+/**
+ * THE MARK OF AN OWN ACCOUNT: a runtime on one says `harness: kiro-account`, and is Kiro everywhere else. A version that does not know own
+ * accounts knows no such tool either, so it REFUSES the runtime by name; with `harness: kiro` it would start it on this computer's own
+ * sign-in without a word, and another person's account would pay.
+ */
+const OWN_ACCOUNT_MARK = '-account';
+export const ownAccountWord = (tool: (typeof OWN_ACCOUNT_TOOLS)[number]): string => `${tool}${OWN_ACCOUNT_MARK}`;
+/** The tool a marked word stands for; `undefined` for every other word. */
+export const toolOfOwnAccountWord = (word: string | undefined): (typeof OWN_ACCOUNT_TOOLS)[number] | undefined =>
+  OWN_ACCOUNT_TOOLS.find(tool => word === ownAccountWord(tool));
 
 /** A component's or profile's name: one path segment. */
 export const ItemNameSchema = z
@@ -299,6 +311,12 @@ export const runtimeFileLoosens = (
   place?: LooseningPlace,
 ): readonly string[] => [
   ...(before === undefined ? takesALoginsName(after, place) : []),
+  // The same name, but another sign-in behind it: an own account and a key login are not one login.
+  ...(before !== undefined &&
+  after?.login === before.login &&
+  toolOfOwnAccountWord(before.harness) !== toolOfOwnAccountWord(after.harness)
+    ? [`a runtime moves to another sign-in called "${before.login}", so another account pays for it`]
+    : []),
   ...(before === undefined || after?.login === before.login
     ? []
     : [

@@ -72,8 +72,8 @@ export async function runtimeAdd(deps: AccountCommandDeps, invocation: VerbInvoc
     change: {
       kind: 'runtime.put',
       name,
-      // The daemon spends no login record for a machine sign-in; its credential id is the tool's own key.
-      credential: machineTool?.harness ?? login ?? '',
+      // With no login named, a machine sign-in: its credential id is the tool's own key.
+      credential: login ?? machineTool?.harness ?? '',
       ...(tool === undefined ? {} : { harness: tool.harness }),
       profile: profileName,
       ...(profile === undefined && plain && !reuse ? { createPlainProfile: true as const } : {}),

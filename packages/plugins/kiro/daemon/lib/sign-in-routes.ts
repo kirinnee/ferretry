@@ -35,9 +35,11 @@ export interface KiroSignInRoutePorts {
   readonly flow: KiroSignInFlow;
   readonly setting: KiroSignInSetting;
   readonly look: () => Promise<KiroSignInLook>;
+  /** Why nobody can sign in to this own account now, in one sentence. */
+  readonly refusal: (account: string) => string | undefined;
 }
 
-export function kiroSignInRoutes({ flow, setting, look: ask }: KiroSignInRoutePorts) {
+export function kiroSignInRoutes({ flow, setting, look: ask, refusal }: KiroSignInRoutePorts) {
   /** Somebody signed out at a terminal since the last sign-in ended well: that end is not told any more. */
   const look = async (): Promise<KiroSignInLook> => {
     const { ended } = flow;
@@ -46,7 +48,13 @@ export function kiroSignInRoutes({ flow, setting, look: ask }: KiroSignInRoutePo
     return seen;
   };
   const answer = (by: string) =>
-    jsonResponse(KiroSignInViewSchema.parse({ flow: flow.view(by), spends: setting.spends }));
+    jsonResponse(
+      KiroSignInViewSchema.parse({
+        flow: flow.view(by),
+        spends: setting.spends,
+        ...(flow.accountFor(by) === undefined ? {} : { account: flow.accountFor(by) }),
+      }),
+    );
   return {
     'GET /v1/kiro/sign-in': (async call => answer(presserOf(call))) satisfies RouteHandler,
     'GET /v1/kiro/sign-in/look': (async call => {
@@ -58,13 +66,22 @@ export function kiroSignInRoutes({ flow, setting, look: ask }: KiroSignInRoutePo
       const body = await parseBody(call.request, KiroSignInRequestSchema, { maxBytes: MAX_BODY_BYTES });
       if (flow.runningFor !== undefined && flow.runningFor !== by)
         throw new ApiError(409, 'a sign-in to Kiro is running on another device', RUNNING);
+      if (flow.runningFor !== undefined && !flow.runsFor(body.account))
+        throw new ApiError(
+          409,
+          'a sign-in to another Kiro account is running. Finish it, or press Start over on it',
+          RUNNING,
+        );
+      const why = body.account === undefined ? undefined : refusal(body.account);
+      if (why !== undefined) throw new ApiError(409, why, 'kiro_account_refused');
       let refused: ReturnType<typeof jsonResponse> | undefined;
-      await flow.start(by, body.with, () => {
+      const permit = () => {
         const act = openLooseningAct(call, 'sign in to Kiro');
         if (!('refused' in act)) return act;
         refused = act.refused;
         return undefined;
-      });
+      };
+      await flow.start(by, body.with, permit, body.account);
       return refused ?? answer(by);
     }) satisfies RouteHandler,
     'DELETE /v1/kiro/sign-in': (async call => {

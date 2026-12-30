@@ -71,8 +71,17 @@ describe('a file that keeps moving', () => {
   });
   test('"Use a key instead" is refused and never answered as if it were done', async () => {
     const w = settingWorld({ signIn: 'host', keepsMoving: true });
-    const flow = { cancel: async () => undefined, view: () => ({ state: 'idle' }) } as unknown as KiroSignInFlow;
-    const routes = kiroSignInRoutes({ flow, setting: w.setting, look: async () => ({ signedIn: 'yes' }) });
+    const flow = {
+      cancel: async () => undefined,
+      view: () => ({ state: 'idle' }),
+      accountFor: () => undefined,
+    } as unknown as KiroSignInFlow;
+    const routes = kiroSignInRoutes({
+      flow,
+      setting: w.setting,
+      look: async () => ({ signedIn: 'yes' }),
+      refusal: () => undefined,
+    });
     const call = {
       credential: { kind: 'authenticated', tokenClass: 'admin' },
       actor: 'admin-ui',

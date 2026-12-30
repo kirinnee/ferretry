@@ -30,6 +30,7 @@ import {
   ProfileCodexSettingsSource,
   RuntimeIdSchema,
   RUNTIMES_CONFIG,
+  runtimeFileLoosens,
   RUNTIME_ITEMS,
   PROFILE_ITEMS,
   MODEL_SET_ITEMS,
@@ -2517,4 +2518,206 @@ test('a blocked download, as the daemon words it, reaches the card as words a pe
       `Fourth could not be installed: this computer could not reach ${where}. Check its internet connection, or whether a firewall or proxy blocks that address, then try again. (${code})`,
     );
   }
+});
+
+describe('a runtime on an OWN ACCOUNT of a tool that signs in by itself (Kiro)', () => {
+  const FILES = {
+    own: { harness: 'kiro-account', login: 'work', profile: 'plain' },
+    host: { harness: 'kiro', login: 'kiro', profile: 'plain' },
+    keyed: { harness: 'kiro', login: 'key', profile: 'plain' },
+  };
+  /** Kiro with this computer's own sign-in turned on, a key login, and the accounts Logins answers for. */
+  async function world(files: Readonly<Record<string, unknown>> = FILES, allowWrite?: boolean) {
+    const f = await fixture({
+      key: 'kiro',
+      configured: false,
+      signIn: 'machine',
+      files,
+      ...(allowWrite === undefined ? {} : { allowWrite }),
+    });
+    const accounts = new Map<string, { said: 'yes' | 'no' | 'unknown'; refused?: string }>([
+      ['work', { said: 'yes' }],
+      ['home', { said: 'yes' }],
+    ]);
+    const asked: string[] = [];
+    const before = f.logins.get.bind(f.logins);
+    Object.assign(f.logins, {
+      get: async (id: never) => {
+        asked.push(id);
+        return await before(id);
+      },
+      toolLogin: (id: string) => (accounts.has(id) ? { id, harness: 'kiro' } : undefined),
+      toolLogins: () => [...accounts.keys()].map(id => ({ id, harness: 'kiro' })),
+      toolLoginSaid: (id: string) => accounts.get(id)?.said ?? 'unknown',
+      toolLoginRefusal: (id: string) =>
+        accounts.has(id) ? accounts.get(id)?.refused : `There is no Kiro account ${id} on this computer`,
+    });
+    const rows = async () =>
+      (await f.host.request('GET', '/v1/runtimes')).json<{
+        runtimes: {
+          name: string;
+          harness: string;
+          credential: { id: string; store: string; status?: string; label?: string };
+          launch: { available: boolean; reason?: string };
+        }[];
+      }>().runtimes;
+    const file = (name: string) => f.kernel.config.collection(RUNTIME_ITEMS as never).get(name) as object | undefined;
+    const put = async (name: string, credential: string, create = true) =>
+      await f.proposal({
+        kind: 'runtime.put',
+        name,
+        credential,
+        profile: 'plain',
+        harness: 'kiro',
+        create,
+      });
+    return { ...f, accounts, asked, rows, file, put };
+  }
+
+  test('each runtime keeps its own account: the own one, this computer’s and a key stand side by side', async () => {
+    const f = await world();
+    expect(await f.source?.resolve('own')).toMatchObject({ ok: true, harness: 'kiro', login: 'work' });
+    // This computer's own sign-in names no login, as it always did.
+    const host = await f.source?.resolve('host');
+    expect(host).toMatchObject({ ok: true, harness: 'kiro' });
+    expect(host).not.toHaveProperty('login');
+    expect(await f.source?.resolve('keyed')).toMatchObject({ ok: true, harness: 'kiro', login: 'key' });
+    const rows = await f.rows();
+    expect(rows.find(row => row.name === 'own')).toMatchObject({
+      harness: 'kiro',
+      credential: { id: 'work', status: 'ready' },
+      launch: { available: true },
+    });
+    expect(rows.find(row => row.name === 'host')?.credential).toMatchObject({ id: 'kiro', store: 'host' });
+    // An own account is no login of the list: nobody looked for it there.
+    expect(f.asked).not.toContain('work');
+  });
+
+  test('switched off, gone or signed out: refused by its own name, never answered with another one', async () => {
+    const f = await world();
+    f.accounts.set('work', { said: 'yes', refused: 'The Kiro account work is switched off' });
+    expect(await f.source?.resolve('own')).toEqual({
+      ok: false,
+      sentence: 'runtime own was not started: The Kiro account work is switched off',
+    } as never);
+    f.accounts.delete('work');
+    expect(await f.source?.resolve('own')).toMatchObject({
+      ok: false,
+      sentence: 'runtime own was not started: There is no Kiro account work on this computer',
+    });
+    f.accounts.set('work', { said: 'no' });
+    const row = (await f.rows()).find(each => each.name === 'own');
+    expect(row?.credential.status).toBe('needs_sign_in');
+    expect(row?.launch.available).toBe(false);
+    expect(row?.launch.reason).toContain('The Kiro account work is not signed in. Sign in to work in Settings, Logins');
+    f.accounts.set('work', { said: 'unknown' });
+    expect((await f.rows()).find(each => each.name === 'own')?.credential.status).toBe('checking');
+  });
+
+  test('no name a person gave the account leaves with the runtimes', async () => {
+    const f = await world();
+    Object.assign(f.logins, { toolLogin: () => ({ id: 'work', harness: 'kiro', label: 'ada@studio.example' }) });
+    expect(JSON.stringify(await f.rows())).not.toContain('ada@studio.example');
+  });
+
+  test('the file says which kind of sign-in it is: the mark for an own account, the plain tool for the others', async () => {
+    const f = await world({});
+    for (const [name, credential, harness] of [
+      ['own', 'work', 'kiro-account'],
+      ['host', 'kiro', 'kiro'],
+      ['keyed', 'key', 'kiro'],
+    ] as const) {
+      const staged = await f.put(name, credential);
+      expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+      expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+      expect(f.file(name)).toMatchObject({ harness, login: credential });
+    }
+    // An account that is not there makes no runtime.
+    expect((await f.put('gone', 'nobody')).status).toBe(409);
+    // With no tool named, the account says which.
+    const staged = await f.proposal({
+      kind: 'runtime.put',
+      name: 'second',
+      credential: 'home',
+      profile: 'plain',
+      create: true,
+    });
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(f.file('second')).toMatchObject({ harness: 'kiro-account', login: 'home' });
+  });
+
+  test('moved between the three: the mark comes and goes with the choice', async () => {
+    const f = await world();
+    for (const [credential, harness] of [
+      ['kiro', 'kiro'],
+      ['home', 'kiro-account'],
+      ['key', 'kiro'],
+    ] as const) {
+      const staged = await f.put('own', credential, false);
+      expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+      expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+      expect(f.file('own')).toMatchObject({ harness, login: credential });
+    }
+  });
+
+  test('a move to another account is held for a caller who may not loosen, as a changed login is', async () => {
+    const f = await world(FILES, false);
+    for (const credential of ['home', 'kiro']) {
+      const staged = await f.put('own', credential, false);
+      expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(409);
+      expect(f.file('own')).toMatchObject({ harness: 'kiro-account', login: 'work' });
+    }
+  });
+
+  test('a default nobody chose never lands on an own account', async () => {
+    const f = await world({ own: FILES.own });
+    expect(await f.api.default()).not.toBe('own' as never);
+  });
+
+  test('a removed runtime on an own account leaves no word about a login behind', async () => {
+    const f = await world();
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'own' });
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(JSON.stringify(f.kernel.config.file(RUNTIMES_CONFIG as never) ?? {})).not.toContain('work');
+  });
+
+  test('a copy of this setup carries each account as a name alone; the computer it goes to makes empty slots of them', async () => {
+    const f = await world({ own: FILES.own, claude: { login: 'key', profile: 'plain' } });
+    const bundle = (await f.host.request('GET', '/v1/runtimes/export')).json<Record<string, unknown>>();
+    expect(bundle.toolLogins).toEqual([
+      { id: 'work', harness: 'kiro' },
+      { id: 'home', harness: 'kiro' },
+    ]);
+    expect(Object.keys(bundle.runtimes as object)).not.toContain('own');
+    expect(JSON.stringify(bundle.notCopied)).toContain('the runtime own');
+    const there = await world({ claude: { login: 'key', profile: 'plain' } });
+    const made: unknown[] = [];
+    Object.assign(there.logins, {
+      adoptToolLogins: async (slots: unknown, from: string) => {
+        made.push([slots, from]);
+        return [];
+      },
+    });
+    const staged = await there.proposal({
+      kind: 'clone.import',
+      mode: 'alongside',
+      bundle: { ...bundle, daemon: 'studio-daemon', machine: 'studio' },
+    });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    const view = staged.json<{ id: string; consequences: string[] }>();
+    expect(view.consequences.at(-1)).toContain(
+      'Accounts come as a name only: work, home. Sign in there on this computer',
+    );
+    expect(made).toEqual([]);
+    expect((await there.apply(view.id)).status).toBe(200);
+    expect(made).toEqual([[bundle.toolLogins, 'studio']]);
+  });
+});
+
+test('the mark alone is a change of account: the same name behind another kind of sign-in waits for the owner', () => {
+  const own = { harness: 'kiro-account', login: 'work', profile: 'plain' } as never;
+  const key = { harness: 'kiro', login: 'work', profile: 'plain' } as never;
+  expect(runtimeFileLoosens(own, key)).toEqual([expect.stringContaining('another sign-in called "work"')]);
+  expect(runtimeFileLoosens(key, own)).toHaveLength(1);
+  expect(runtimeFileLoosens(own, own)).toEqual([]);
 });

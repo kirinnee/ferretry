@@ -70,7 +70,7 @@ const runtimeWord = (runtime: RuntimeView) => runtime.credential.status ?? 'chec
 /** Whose account the login is, as far as the machine knows. */
 const loginLine = (runtime: RuntimeView, data: MachineData): string | undefined => {
   const { email } = data.credentials.logins.find(item => item.id === runtime.credential.id) ?? {};
-  const { label } = runtime.credential;
+  const label = data.accounts?.find(account => account.id === runtime.credential.id)?.label ?? runtime.credential.label;
   return email === undefined || label === undefined ? (email ?? label) : `${email} (${label})`;
 };
 
@@ -703,10 +703,14 @@ export function RuntimesTab({
         takes={data.takes}
         accountsOf={harness =>
           data.credentials.logins.filter(item => offeredAgents(item).includes(harness as never)).length +
-          (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed) ? 1 : 0)
+          (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed)
+            ? 1
+            : 0) +
+          (data.accounts ?? []).filter(account => account.harness === harness).length
         }
         accountOf={row =>
           data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ??
+          data.accounts?.find(account => account.id === row.runtime.credential.id)?.label ??
           row.runtime.credential.label ??
           row.words.login
         }

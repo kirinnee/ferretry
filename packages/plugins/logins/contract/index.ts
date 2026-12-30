@@ -24,6 +24,7 @@ import { keyRouteSentences } from './key-routes.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import type { StoreKind } from './login-place.ts';
+import type { ToolLogin, ToolLoginCredential, ToolLoginSlot } from './tool-logins.ts';
 import {
   type EndpointFile,
   EndpointFileSchema,
@@ -90,6 +91,7 @@ export * from './model-list.ts';
 export { modelCatalogLoosens } from './model-loosening.ts';
 export * from './notices-state.ts';
 export * from './slots.ts';
+export * from './tool-logins.ts';
 export * from './env-import.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
 
@@ -162,6 +164,27 @@ export interface LoginsApi {
    * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
    */
   observeForMove?(ids: readonly string[]): Promise<void>;
+  /**
+   * One OWN ACCOUNT of a tool that signs in by itself (`contract/tool-logins.ts`), read from its file at the call. Such an account is in no
+   * other answer of this port: {@link list} and {@link get} never name one. Absent: a build without them.
+   */
+  toolLogin?(id: string): ToolLogin | undefined;
+  /** Every own account here, by id: for the choice at a runtime, never for a choice nobody made. */
+  toolLogins?(): readonly ToolLogin[];
+  /**
+   * The empty slots a copy of a setup from `from` names: each one whose name is free here is made. Answers the ones that were made.
+   */
+  adoptToolLogins?(slots: readonly ToolLoginSlot[], from: string): Promise<readonly string[]>;
+  /** What the tool last said of the account, nothing run for this answer. A start asks the tool itself. */
+  toolLoginSaid?(id: string): 'yes' | 'no' | 'unknown';
+  /** Why no ferret of `tool` may start on that account (gone, switched off, not on this computer), in one sentence; nothing is run. */
+  toolLoginRefusal?(id: string, tool: string): string | undefined;
+  /**
+   * THE DOOR TO ITS SIGN-IN, handed out per asking plugin: its file (and its lock) as the kernel lends them (`RootHandle.linkCredential`, once),
+   * to the plugin of the very tool the account belongs to and to nobody else. It says nowhere where the file is. Judged at every call: a link,
+   * or a file with a second name, is refused by the account's name.
+   */
+  toolLoginCredential?(id: string): Promise<ToolLoginCredential>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
@@ -537,6 +560,9 @@ export const LOGINS_AUDIT = {
   changeDiscard: 'fleet.configured:discard',
   tokenStart: 'fleet.configured:token-start',
   tokenCode: 'fleet.configured:token-code',
+  toolLoginAdd: 'fleet.configured:tool-login-add',
+  toolLoginEdit: 'fleet.configured:tool-login-edit',
+  toolLoginRemove: 'fleet.configured:tool-login-remove',
 } as const;
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };

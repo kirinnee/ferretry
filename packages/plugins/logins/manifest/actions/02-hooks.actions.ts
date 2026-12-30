@@ -8,6 +8,7 @@ import {
   LoginsQuota,
   LoginsRequestReminders,
   LoginsToolRenewals,
+  LoginsToolSignIn,
   LoginsUsedBy,
 } from '../../contract/index.ts';
 import { fragment } from '../kit.ts';
@@ -26,6 +27,8 @@ export default fragment({
       { hook: LoginsQuota },
       { hook: LoginsToolRenewals },
       { hook: LoginsRequestReminders },
+      // Whether an own account of a tool is signed in, and letting go of one: that tool's own plugin answers.
+      { hook: LoginsToolSignIn },
     ],
   },
 });

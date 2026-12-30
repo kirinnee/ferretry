@@ -1,7 +1,8 @@
-import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts, RootHandle, SharedCredential } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
-import { isolatedEnvironment, KIRO_CONFIG_FOLDER } from './environment.ts';
+import { isolatedEnvironment, KIRO_ACCOUNT_DATA, KIRO_CONFIG_FOLDER } from './environment.ts';
+import { linkSignIn, releaseSignIn } from './sign-in-link.ts';
 
 /** Where Kiro reads each thing below `KIRO_HOME` (the `kiro` folder of the ferret's private home): its documented global paths. */
 const INSTRUCTIONS = `${KIRO_CONFIG_FOLDER}/steering/AGENTS.md`;
@@ -68,19 +69,47 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
     return at.value;
   };
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
+  /** The links of one ferret are made and taken away one after the other: an end that is still being tidied never meets the next start. */
+  const turns = new Map<FerretId, Promise<unknown>>();
+  const inTurn = async <T>(ferret: FerretId, work: () => Promise<T>): Promise<T> => {
+    const mine = (turns.get(ferret) ?? Promise.resolve()).then(work, work);
+    turns.set(ferret, mine);
+    try {
+      return await mine;
+    } finally {
+      if (turns.get(ferret) === mine) turns.delete(ferret);
+    }
+  };
+  /** A launch writes its home twice (once for the route it takes), and the kernel lends a sign-in for ONE link: the second time it stands. */
+  const placed = new WeakSet<SharedCredential>();
   return {
     homeFor,
+    /** The ferret ended: nothing in its folder leads to an own account any more. */
+    release: async (ferret: FerretId) => await inTurn(ferret, async () => await releaseSignIn(kernel, ferret)),
     /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
     async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Kiro home');
-      if (spec.credential !== undefined)
-        throw new LaunchRefusal('Kiro takes no sign-in file; sign it in with a Kiro API key login');
       const home = root(spec.ferret);
       const all = kernel.roots.root('agent-homes');
       await all.ensurePrivateDirectory(resolve(all, spec.ferret));
       for (const directory of Object.values(isolatedEnvironment(spec.home)))
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
+      // An own account: its sign-in, linked by the kernel into a data folder this ferret alone has.
+      const { credential } = spec;
+      if (credential !== undefined && !placed.has(credential))
+        await inTurn(spec.ferret, async () => {
+          await linkSignIn(
+            kernel,
+            { folder: `${spec.ferret}/${KIRO_ACCOUNT_DATA}`, ferret: spec.ferret },
+            { credential, files: spec.credentialFiles ?? {} },
+          );
+          placed.add(credential);
+        }).catch(() => {
+          throw new LaunchRefusal(
+            'The sign-in of this Kiro account could not be linked for the ferret; start it again',
+          );
+        });
       for (const folder of ['steering', 'settings'])
         await home.makeDirectory(resolve(home, `${KIRO_CONFIG_FOLDER}/${folder}`), { mode: 0o700 });
       // Skills go where Kiro reads them: `<KIRO_HOME>/skills`, so the handle is scoped to the `kiro` folder.

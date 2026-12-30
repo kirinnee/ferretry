@@ -13,8 +13,10 @@ import {
   definePort,
   type KernelPorts,
   type Redaction,
+  type RootsPort,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import type { LoginsApi } from '@ferretry/plugin-logins/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -148,7 +150,11 @@ export async function fixture(
     signIn?: 'host';
     hostDataHome?: string;
     /** A function is asked at every `whoami`: a sign-in may come in between. */
-    whoami?: 'signed-in' | 'signed-out' | 'throws' | (() => 'signed-in' | 'signed-out' | 'throws' | 'no-answer');
+    whoami?:
+      | 'signed-in'
+      | 'signed-out'
+      | 'throws'
+      | ((data: string) => 'signed-in' | 'signed-out' | 'throws' | 'no-answer');
     /** A file that still says the old `acp: true` line: it is dropped on read, never obeyed. */
     staleAcpLine?: boolean;
     /** What the runtimes catalog says each runtime's channel resolved to; `undefined` is no Runtimes half at all. */
@@ -167,6 +173,11 @@ export async function fixture(
     noMcp?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
+    /** Logins' half of the own accounts, and the kernel's REAL roots in place of the flat world's (its links are real links). */
+    logins?: Partial<LoginsApi>;
+    roots?: RootsPort;
+    /** Another system than Linux. */
+    platform?: string;
     /** Answers the one long-lived child of the sign-in (`script`). */
     start?: (program: string, args: readonly string[], options: unknown) => ChildHandle;
     /** What Gate's judge says of a loosening write; `hold` is a caller who may not. */
@@ -183,6 +194,7 @@ export async function fixture(
   const taken: {
     half?: {
       hooks?: Record<string, unknown>;
+      subscribers?: Record<string, (event: object) => Promise<void>>;
       routes?: Record<string, RouteHandler>;
       beforeListen?: () => Promise<void>;
     };
@@ -190,7 +202,9 @@ export async function fixture(
   const capturing = {
     ...daemon,
     build: (ctx: never) => {
-      const half = (daemon.build as (ctx: never) => unknown)(ctx);
+      const { kernel, ...rest } = ctx as { kernel: KernelPorts };
+      const given = options.roots === undefined ? ctx : { ...rest, kernel: { ...kernel, roots: options.roots } };
+      const half = (daemon.build as (ctx: never) => unknown)(given as never);
       taken.half = half as never;
       return half;
     },
@@ -198,6 +212,7 @@ export async function fixture(
   const host = await testHost({
     plugins: [harnessOwner, capturing],
     clock,
+    selfCounters: { platform: options.platform ?? 'linux', io: async () => '', stat: async () => '' },
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     ...(options.start === undefined ? {} : { start: options.start }),
     ...(options.judge === undefined
@@ -208,7 +223,7 @@ export async function fixture(
           }),
         }),
     uses: {
-      logins: { launchRefusal: async () => options.refusal },
+      logins: { launchRefusal: async () => options.refusal, ...options.logins },
       acp: options.noAcp === true ? undefined : acp.api,
       runtimes: fakeRuntimes(options),
       mcp: options.noMcp ? undefined : fakeMcp(),
@@ -232,7 +247,10 @@ export async function fixture(
       // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
       if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
       if (args[0] === 'whoami') {
-        const said = typeof options.whoami === 'function' ? options.whoami() : options.whoami;
+        const said =
+          typeof options.whoami === 'function'
+            ? options.whoami(String((spawnOptions?.env as Record<string, string> | undefined)?.XDG_DATA_HOME))
+            : options.whoami;
         if (said === 'throws') throw new Error('spawn kiro-cli ENOENT');
         if (said === 'no-answer') return { exitCode: null, signal: 'SIGTERM', stdout: '', stderr: '' };
         // What the real `kiro-cli whoami` prints names the account; nothing here may ever read it.

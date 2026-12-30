@@ -19,8 +19,8 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares nineteen routes (fourteen reads and sign-ins, three reviewed change routes (stage, apply, give back), the two token-login routes) under /v1/logins or /v1/models, the five login keys and the two machine.credentials keys (antigravity, kiro)', () => {
-    expect(manifest.actions.routes).toHaveLength(19);
+  test('the manifest declares twenty-three routes (fourteen reads and sign-ins, three reviewed change routes (stage, apply, give back), the two token-login routes, four of the own accounts) under /v1/logins or /v1/models, the five login keys and the two machine.credentials keys (antigravity, kiro)', () => {
+    expect(manifest.actions.routes).toHaveLength(23);
     expect(
       manifest.actions.routes.every(
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),

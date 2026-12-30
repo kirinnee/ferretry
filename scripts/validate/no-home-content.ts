@@ -208,6 +208,7 @@ const NAME_FOLDERS = [
   '.ferretry/config/logins',
   '.ferretry/config/runtimes',
   '.ferretry5/config/logins',
+  '.ferretry5/config/tool-logins',
   '.ferretry5/config/runtimes',
 ];
 

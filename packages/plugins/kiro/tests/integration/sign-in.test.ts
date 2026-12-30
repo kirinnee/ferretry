@@ -56,7 +56,7 @@ function world() {
     {},
     base,
   );
-  const environment = isolatedProcessEnvironment(probe, data);
+  const environment = isolatedProcessEnvironment(probe, { kind: 'host', data });
   let spends: 'this-computer' | 'key' = 'key';
   const warned: string[] = [];
   const flow = new KiroSignInFlow({
@@ -140,7 +140,13 @@ describe.skipIf(!linux)('a sign-in under a real terminal, with a stand-in for Ki
     // What the terminal's shell and the stand-in's own bash add for themselves.
     const own = ['PWD', 'OLDPWD', 'SHLVL', '_', 'COLUMNS', 'LINES'];
     expect(names.filter(name => !own.includes(name))).toEqual(
-      [...Object.keys(isolatedProcessEnvironment('/a', '/b')), 'LANG', 'PATH', 'SHELL', 'TERM'].sort(),
+      [
+        ...Object.keys(isolatedProcessEnvironment('/a', { kind: 'host', data: '/b' })),
+        'LANG',
+        'PATH',
+        'SHELL',
+        'TERM',
+      ].sort(),
     );
   });
 

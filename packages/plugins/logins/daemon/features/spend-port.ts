@@ -13,11 +13,14 @@ import { type LoginsContext, type SharedLoginsApi, built } from './types.ts';
  * caller, and so is the host: the allowance is {@link spendHostsOf} (today's keyed Test rule), and a host the caller
  * names outside it is dropped. The Vault then holds this plugin to the secrets it declares or an owner-written record
  * names, and to its own network. Everything the caller passed is copied ONCE here and only the copy is used.
+ *
+ * An own account's sign-in file goes to the plugin of its own tool alone: WHO asks is the kernel's `needer.id`, and no caller can name itself.
  */
 export const loginsPortFor =
   (f: LoginsContext, shared: SharedLoginsApi) =>
   (needer: Needer): LoginsApi => ({
     ...shared,
+    toolLoginCredential: async id => await built(f.late.toolLogins, 'own accounts').lend(needer.id, String(id)),
     authorizeFetch: async (loginId, variable, hostAllowlist, request, placement) => {
       const credentials = built(f.late.credentials, 'credentials service');
       const id = String(loginId);

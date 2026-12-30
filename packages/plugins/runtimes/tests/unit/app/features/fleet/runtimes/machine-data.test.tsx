@@ -45,6 +45,7 @@ describe('readMachineData', () => {
     expect(calls.toSorted()).toEqual([
       'GET /v1/logins',
       'GET /v1/logins/presets',
+      'GET /v1/logins/tool',
       'GET /v1/runtimes',
       'GET /v1/runtimes/components',
       'GET /v1/runtimes/profiles',

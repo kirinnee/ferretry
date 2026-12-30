@@ -601,6 +601,23 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/logins/tool/:loginId",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "act": "loosen-config"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/mcp/auth/:component",
       "minimum": "operator",
       "caller": "person",
@@ -4100,6 +4117,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/logins/tool",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/loop-settings/:scope",
       "minimum": "operator",
       "caller": "any",
@@ -6832,6 +6865,23 @@
       "demand": {
         "capability": "fleet",
         "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PATCH /v1/logins/tool/:loginId",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "act": "loosen-config"
       }
     },
     {
@@ -10265,6 +10315,23 @@
       "demand": {
         "capability": "fleet",
         "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/logins/tool",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "act": "loosen-config"
       }
     },
     {

@@ -66,9 +66,9 @@ export function signInWorld(
   const flow = new KiroSignInFlow({
     program: async () =>
       options.installed === false ? undefined : { binary: '/pinned/kiro-cli', version: options.version ?? '3.11.1' },
-    spawn: async (_binary, onOutput): Promise<KiroSignInChild> => {
+    spawn: async (_binary, onOutput, account): Promise<KiroSignInChild> => {
       if (options.spawnFails !== undefined) throw options.spawnFails;
-      log.push('spawn');
+      log.push(account === undefined ? 'spawn' : `spawn ${account}`);
       print = onOutput;
       at = 0;
       const exited = new Promise<number>(resolve => {
@@ -93,12 +93,12 @@ export function signInWorld(
         exited,
       };
     },
-    ask: async () => {
-      log.push('ask');
+    ask: async account => {
+      log.push(account === undefined ? 'ask' : `ask ${account}`);
       await options.slowAsk;
       return signedIn;
     },
-    signedIn: () => undefined,
+    signedIn: () => void log.push('noted'),
     setting: {
       get spends() {
         return spends;
@@ -167,7 +167,7 @@ export function signInWorld(
     onEnd: (run: () => void) => {
       whenEnded = run;
     },
-    start: (way: KiroSignInWay = 'google', by = 'phone') => flow.start(by, way, permit),
+    start: (way: KiroSignInWay = 'google', by = 'phone', account?: string) => flow.start(by, way, permit, account),
     /** Started, and far enough that the link stands (or it has failed). */
     link: async (way: KiroSignInWay = 'google', by = 'phone') => {
       await flow.start(by, way, permit);

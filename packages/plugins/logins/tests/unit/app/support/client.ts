@@ -15,6 +15,9 @@ export interface Call {
 
 export type Route = unknown | Error | ((call: Call) => unknown);
 
+/** What a machine with no own account of any tool answers: every page of Logins asks it. */
+const NO_TOOL_ACCOUNTS = 'GET /v1/logins/tool';
+
 export const scripted = (routes: Readonly<Record<string, Route>>, calls: Call[] = []): LoginsClient => ({
   call: async <Answer = unknown>(
     route: string,
@@ -25,6 +28,7 @@ export const scripted = (routes: Readonly<Record<string, Route>>, calls: Call[] 
       readonly headers?: Readonly<Record<string, string>>;
     },
   ): Promise<Answer> => {
+    if (route === NO_TOOL_ACCOUNTS && !(route in routes)) return { toolLogins: [], tools: [] } as Answer;
     const call: Call = { route, params: init?.params, query: init?.query, body: init?.body, headers: init?.headers };
     calls.push(call);
     // A script may key a route by its concrete path (`POST /v1/x/abc/apply`) or by the template the half called.

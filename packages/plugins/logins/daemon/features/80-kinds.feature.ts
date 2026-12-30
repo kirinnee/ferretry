@@ -16,9 +16,20 @@ export default {
       store: built(late.store, 'login stores'),
       roots: kernel.roots,
     });
+    const own = built(late.toolLogins, 'own accounts');
     const kinds = loginKinds({
       clock: kernel.clock,
       files,
+      toolLogins: {
+        has: id => !files().has(id) && own.get(id) !== undefined,
+        credential: async (id, harness) => {
+          const refused = own.refusal(id, harness);
+          if (refused !== undefined) return { kind: 'unavailable', sentence: refused };
+          const lent = await own.lend(harness, id);
+          // Ferrets hands the files beside it on like the ones of a machine sign-in (`MachineCredentialAnswer`).
+          return lent.ok ? { kind: 'file', ...lent.value } : { kind: 'unavailable', sentence: lent.error };
+        },
+      },
       view: id => view(id as LoginId),
       // The hook is Ferrets' trusted launch path (decision 19). Person operations stay on admitted Logins
       // routes; the private orchestration grants no caller standing and is not exported through LoginsApi.

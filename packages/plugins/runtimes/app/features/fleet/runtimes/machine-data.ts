@@ -21,6 +21,8 @@ import {
   LoginListSchema,
   loginWayOf,
   ProviderPresetCatalogSchema,
+  ToolLoginListSchema,
+  type ToolLoginView,
 } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentCatalog, LayeredProfileCatalog, RuntimeCatalog } from '../../../../contract/index.ts';
@@ -38,6 +40,8 @@ export interface MachineData {
   readonly components: ComponentCatalog | null;
   /** What each registered tool says it takes, in the registry's own words by tool key: "Signs in with your Google account". Only words; a machine that cannot answer leaves it empty. */
   readonly takes?: ReadonlyMap<string, ToolWay>;
+  /** The own accounts of the tools that sign in by themselves (Kiro): no login records, chosen at a runtime by a person alone. */
+  readonly accounts?: readonly ToolLoginView[];
 }
 
 type MachineDataState =
@@ -70,16 +74,21 @@ const readTakes = async (client: RuntimesClient): Promise<ReadonlyMap<string, To
   );
 };
 
+/** The own accounts of the tools that sign in by themselves; a machine that has none, or cannot answer, offers none. */
+const readAccounts = async (client: RuntimesClient): Promise<readonly ToolLoginView[]> =>
+  ToolLoginListSchema.parse(await client.call('GET /v1/logins/tool', { quiet: true })).toolLogins;
+
 /** The reads, together. Throws what the first failing read threw. */
 export const readMachineData = async (client: RuntimesClient): Promise<MachineData> => {
-  const [credentials, runtimes, profiles, components, takes] = await Promise.all([
+  const [credentials, runtimes, profiles, components, takes, accounts] = await Promise.all([
     readLogins(client),
     readRuntimeCatalog(client),
     readProfiles(client),
     readComponents(client).catch(() => null),
     readTakes(client).catch(() => new Map<string, ToolWay>()),
+    readAccounts(client).catch(() => []),
   ]);
-  return { credentials, runtimes, profiles, components, takes };
+  return { credentials, runtimes, profiles, components, takes, accounts };
 };
 
 export interface UseMachineData {

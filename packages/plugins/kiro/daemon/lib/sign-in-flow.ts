@@ -18,13 +18,14 @@ import type { SettingAnswer } from './sign-in-setting.ts';
  * - Whatever ends the flow, Kiro is ended with its whole group and asked ONCE MORE: a person may have confirmed in the very second it was
  *   ended. "Yes" after a bad end is said (`not-in-use`), never kept quiet.
  * - The setting is turned on at the press, inside the act the person allowed, and taken back unless the flow ends well.
+ * - A sign-in for an OWN ACCOUNT moves no setting: who spends it is chosen at a runtime, and nothing spends it by being signed in.
  */
 export interface KiroSignInPorts {
   readonly program: () => Promise<{ readonly binary: string; readonly version: string } | undefined>;
-  readonly spawn: (binary: string, onOutput: (chunk: string) => void) => Promise<KiroSignInChild>;
-  /** Kiro's own yes or no (its exit code alone). */
-  readonly ask: () => Promise<KiroSignInLook['signedIn']>;
-  /** Told when Kiro said yes at the end of a sign-in. */
+  readonly spawn: (binary: string, onOutput: (chunk: string) => void, account?: string) => Promise<KiroSignInChild>;
+  /** Kiro's own yes or no (its exit code alone), about this computer's sign-in or one own account. */
+  readonly ask: (account?: string) => Promise<KiroSignInLook['signedIn']>;
+  /** Told when Kiro said yes at the end of a sign-in of this computer. */
   readonly signedIn: () => void;
   readonly setting: {
     press(): Promise<SettingAnswer>;
@@ -51,6 +52,7 @@ type Cause = 'exit' | 'new-words' | 'cancelled' | 'window' | 'slow' | 'screen' |
 interface Run {
   readonly by: string;
   readonly way: KiroSignInWay;
+  readonly account: string | undefined;
   readonly expiresAt: Instant;
   binary: string;
   version: string;
@@ -104,7 +106,7 @@ export class KiroSignInFlow {
   readonly #ports: KiroSignInPorts;
   #run: Run | undefined;
   /** How the last flow ended, for the device that pressed it. */
-  #last: { readonly by: string; readonly view: KiroSignInFlowView } | undefined;
+  #last: { readonly by: string; readonly account: string | undefined; readonly view: KiroSignInFlowView } | undefined;
 
   constructor(ports: KiroSignInPorts) {
     this.#ports = ports;
@@ -126,16 +128,33 @@ export class KiroSignInFlow {
     return this.#run?.by;
   }
 
+  /** Whether a sign-in to this account runs; without one, to this computer's. */
+  runsFor(account?: string): boolean {
+    return this.#run !== undefined && this.#run.account === account;
+  }
+
+  /** The own account what {@link view} tells `by` is about. */
+  accountFor(by: string): string | undefined {
+    const about = this.#run ?? this.#last;
+    return about?.by === by ? about.account : undefined;
+  }
+
   /**
    * Starts one for `by`. `permit` is asked once everything else is ready and before anything is written: `undefined` refuses (the person
    * has not said yes yet), else what it answers closes the act. A start while one runs changes nothing.
    */
-  async start(by: string, way: KiroSignInWay, permit: () => { end(): void } | undefined): Promise<void> {
+  async start(
+    by: string,
+    way: KiroSignInWay,
+    permit: () => { end(): void } | undefined,
+    account?: string,
+  ): Promise<void> {
     if (this.#run !== undefined) return;
     const now = instantFromEpochMs(this.#ports.nowMs());
     const run: Run = {
       by,
       way,
+      account,
       expiresAt: addDuration(now, milliseconds(KIRO_SIGN_IN_WINDOW_MS)),
       binary: '',
       version: '',
@@ -167,9 +186,9 @@ export class KiroSignInFlow {
     if (found === undefined) return failed('Kiro is not installed on this computer yet', 'Install it, then sign in.');
     run.binary = found.binary;
     run.version = found.version;
-    const before = await this.#ports.ask();
+    const before = await this.#ports.ask(run.account);
     if (before === 'yes')
-      return this.#ports.setting.spends === 'this-computer'
+      return run.account !== undefined || this.#ports.setting.spends === 'this-computer'
         ? { state: 'signed-in' }
         : { state: 'not-in-use', why: 'already' };
     // Cancelled, or the daemon is stopping, while Kiro was asked.
@@ -177,8 +196,10 @@ export class KiroSignInFlow {
     const act = permit();
     if (act === undefined) return { state: 'idle' };
     try {
-      const written = await this.#ports.setting.press();
-      if (!written.ok) return failed(written.reason, 'Nothing was changed.');
+      if (run.account === undefined) {
+        const written = await this.#ports.setting.press();
+        if (!written.ok) return failed(written.reason, 'Nothing was changed.');
+      }
     } finally {
       act.end();
     }
@@ -187,7 +208,7 @@ export class KiroSignInFlow {
       return undefined;
     }
     try {
-      run.child = await this.#ports.spawn(found.binary, chunk => this.#onOutput(run, chunk));
+      run.child = await this.#ports.spawn(found.binary, chunk => this.#onOutput(run, chunk), run.account);
     } catch (error) {
       await this.#ports.setting.takeBack();
       return isMissing(error)
@@ -218,6 +239,12 @@ export class KiroSignInFlow {
     const last = this.#last;
     if (last === undefined || last !== ended) return;
     if (last.view.state === 'signed-in' || last.view.state === 'not-in-use') this.#last = undefined;
+  }
+
+  /** Ends a sign-in to this account, when one runs, and forgets how the last one ended: the account goes away. */
+  async release(account: string): Promise<void> {
+    if (this.runsFor(account)) await this.cancel();
+    if (this.#last?.account === account) this.#last = undefined;
   }
 
   /** Ends whichever sign-in runs. Any device that may set this computer up may do it: ending is the stricter side. */
@@ -284,7 +311,7 @@ export class KiroSignInFlow {
     if (fresh.length === 0 || run.asks >= ASKS_AFTER_NEW_WORDS) return;
     for (const line of fresh) run.words.add(line);
     run.asks += 1;
-    void this.#ports.ask().then(answer => {
+    void this.#ports.ask(run.account).then(answer => {
       if (answer !== 'yes' || run.ending !== undefined) return;
       // Kiro usually ends by itself a moment later; it is given that moment.
       run.timers.push(this.#ports.after(FIRST_SCREEN_MS / 10, () => void this.#end(run, 'new-words')));
@@ -311,8 +338,8 @@ export class KiroSignInFlow {
       this.#ports.warn('Kiro’s sign-in screen is not the one Ferretry knows', { cause, version: run.version });
     await run.begun;
     await run.child?.end();
-    const signedIn = cause === 'stopping' ? 'unknown' : await this.#ports.ask();
-    if (signedIn === 'yes') this.#ports.signedIn();
+    const signedIn = cause === 'stopping' ? 'unknown' : await this.#ports.ask(run.account);
+    if (signedIn === 'yes' && run.account === undefined) this.#ports.signedIn();
     if (signedIn === 'yes' && (cause === 'exit' || cause === 'new-words')) {
       await this.#ports.setting.keep();
       this.#over(run, { state: 'signed-in' });
@@ -326,7 +353,7 @@ export class KiroSignInFlow {
   #after(run: Run, signedIn: KiroSignInLook['signedIn'], cause: Cause): KiroSignInFlowView {
     if (cause === 'stopping') return { state: 'idle' };
     if (signedIn === 'yes')
-      return this.#ports.setting.spends === 'this-computer'
+      return run.account !== undefined || this.#ports.setting.spends === 'this-computer'
         ? { state: 'signed-in' }
         : { state: 'not-in-use', why: 'after-the-end' };
     // Linux only: `script` of a Mac takes other words and ends at once.
@@ -339,6 +366,6 @@ export class KiroSignInFlow {
   #over(run: Run, view: KiroSignInFlowView | undefined): void {
     if (this.#run !== run) return;
     this.#run = undefined;
-    this.#last = view === undefined || view.state === 'idle' ? undefined : { by: run.by, view };
+    this.#last = view === undefined || view.state === 'idle' ? undefined : { by: run.by, account: run.account, view };
   }
 }

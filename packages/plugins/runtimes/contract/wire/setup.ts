@@ -3,6 +3,7 @@
  * harness tool, and the Clone export. The scan never carries a value; the export never carries a credential or history.
  * Every object is strict. The import itself and the clone are reviewed changes (`setup.import`, `clone.import`).
  */
+import { ToolLoginSlotSchema } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
 import { CatalogActSchema, CatalogFormatSchema } from './catalog.ts';
 import {
@@ -292,6 +293,8 @@ export const CloneBundleSchema = z.strictObject({
     .refine(keys => Object.keys(keys).length <= CLONE_BUNDLE_KEYS_LIMIT, {
       message: `a bundle carries at most ${String(CLONE_BUNDLE_KEYS_LIMIT)} keys`,
     }),
+  /** The own accounts of the tools that sign in by themselves, each a name for an empty slot. Absent: there is none. */
+  toolLogins: z.array(ToolLoginSlotSchema).max(100).readonly().optional(),
 });
 export type CloneBundle = z.infer<typeof CloneBundleSchema>;
 

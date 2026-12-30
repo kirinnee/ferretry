@@ -9,8 +9,11 @@ export const WAYS: readonly { readonly way: KiroSignInWay; readonly label: strin
 export const pageOf = (way: KiroSignInWay): string => WAYS.find(item => item.way === way)?.page ?? 'Kiro';
 
 export const ONE_ACCOUNT =
-  'All Kiro ferrets then use this one account. Kiro keeps the sign-in, Ferretry never sees it.';
-export const KEYS_WAIT = 'Your Kiro runtimes with a key do not start while this is on.';
+  'The runtimes on this computer’s sign-in then use this one account. Kiro keeps the sign-in, Ferretry never sees it.';
+export const OTHER_ACCOUNT = 'A sign-in to another Kiro account is running. Finish it there, or end it here first.';
+export const ORGANIZATION =
+  'Kiro keeps this sign-in, Ferretry never sees it. An organization’s sign-in works only as this computer’s own, at a terminal.';
+export const signedInTo = (name: string): string => `Signed in to ${name}. Choose it at a runtime to use it.`;
 export const SIGNED_IN = 'Signed in on this computer.';
 export const ALREADY = 'Kiro is signed in on this computer already.';
 export const ALL_THE_SAME =

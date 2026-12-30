@@ -284,8 +284,12 @@ export const loginKindOf = (tool: HarnessKind, preset: { readonly harness: Harne
   HARNESSES.includes(tool) ? tool : preset.harness;
 
 /** The id a new login gets: `<harness>-<label>`, or `<harness>-login`, with `-2`, `-3`… added until it is free. */
-export function suggestLoginId(harness: HarnessKind, label: string | undefined, taken: ReadonlySet<string>): string {
-  const base = `${harnessCommandWord(harness)}-${slug(label ?? '') || 'login'}`.slice(0, LOGIN_ID_LIMIT - 3);
+export const suggestLoginId = (harness: HarnessKind, label: string | undefined, taken: ReadonlySet<string>): string =>
+  freeLoginId(harnessCommandWord(harness), label, taken);
+
+/** The same, for a tool that signs in by itself: its own key is the word its ids start with. */
+export function freeLoginId(word: string, label: string | undefined, taken: ReadonlySet<string>): string {
+  const base = `${word}-${slug(label ?? '') || 'login'}`.slice(0, LOGIN_ID_LIMIT - 3);
   if (!taken.has(base)) return base;
   for (let n = 2; ; n += 1) {
     const candidate = `${base}-${String(n)}`;

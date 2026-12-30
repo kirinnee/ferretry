@@ -5,33 +5,17 @@
  * The same lines as every other sign-in (docs/design/button-rule.md). The code is on this page only while the sign-in runs. Whether Kiro
  * is signed in is asked when the panel opens, on "Look again" and after a sign-in ended, never by a clock: each look starts Kiro once.
  */
-import {
-  browserClipboardWriter,
-  Button,
-  type ClipboardWriter,
-  CopyButton,
-  SignInLine,
-  Spinner,
-} from '@ferretry/app/ui';
+import { browserClipboardWriter, Button, type ClipboardWriter, CopyButton, Spinner } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import type { KiroSignInFlowView, KiroSignInLook, KiroSignInView, KiroSignInWay } from '../../contract/index.ts';
-import {
-  ALL_THE_SAME,
-  ALREADY,
-  ELSEWHERE,
-  folderOf,
-  KEYS_WAIT,
-  ONE_ACCOUNT,
-  pageOf,
-  SIGNED_IN,
-  terminalLine,
-  WAYS,
-} from './sign-in-words.ts';
+import type { KiroSignInLook, KiroSignInView, KiroSignInWay } from '../../contract/index.ts';
+import { flowOf, Muted, runs, SignInSteps, Ways } from './sign-in-steps.tsx';
+import { ALL_THE_SAME, ALREADY, folderOf, ONE_ACCOUNT, SIGNED_IN, terminalLine } from './sign-in-words.ts';
 
 export interface KiroSignInApi {
   read(): Promise<KiroSignInView>;
   look(): Promise<KiroSignInLook>;
-  start(way: KiroSignInWay): Promise<KiroSignInView>;
+  /** `account`: an own account by its id; without it, this computer's own sign-in. */
+  start(way: KiroSignInWay, account?: string): Promise<KiroSignInView>;
   cancel(): Promise<KiroSignInView>;
   use(what: 'this-computer' | 'key'): Promise<KiroSignInView>;
   /** Makes the runtime a Kiro ferret starts on, once; answers its name. */
@@ -41,12 +25,6 @@ export interface KiroSignInApi {
 const POLL_MS = 2_000;
 /** How long a press on Open waits for the new link of a sign-in that ran out. */
 const RENEW_TRIES = 10;
-
-const runs = (flow: KiroSignInFlowView): boolean =>
-  flow.state === 'starting' ||
-  flow.state === 'awaiting-approval' ||
-  flow.state === 'finishing' ||
-  flow.state === 'elsewhere';
 
 /** A line to run at a terminal, with Copy. */
 function TerminalLine({
@@ -68,9 +46,7 @@ function TerminalLine({
   );
 }
 
-const Muted = ({ children }: { readonly children: ReactNode }) => (
-  <p className="m-0 text-cell leading-base text-muted">{children}</p>
-);
+type SeenView = Omit<KiroSignInView, 'flow'> & { readonly flow: ReturnType<typeof flowOf> };
 
 export function KiroSignInPanel({
   api,
@@ -89,7 +65,7 @@ export function KiroSignInPanel({
   readonly clock?: () => number;
   readonly pollMs?: number;
 }): ReactNode {
-  const [view, setView] = useState<KiroSignInView | undefined>(undefined);
+  const [view, setView] = useState<SeenView | undefined>(undefined);
   const [look, setLook] = useState<KiroSignInLook | undefined>(undefined);
   const [looking, setLooking] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -107,7 +83,7 @@ export function KiroSignInPanel({
   const told = useRef(false);
   /** Only the newest look counts: one that began before the sign-in ended would still say no. */
   const looks = useRef(0);
-  const latest = useRef<KiroSignInView | undefined>(undefined);
+  const latest = useRef<SeenView | undefined>(undefined);
   // Held, not depended on: a page that hands a new function at every paint must not start a new look at every paint.
   const tellSignedIn = useRef(onSignedIn);
   tellSignedIn.current = onSignedIn;
@@ -123,8 +99,10 @@ export function KiroSignInPanel({
   }, [api]);
 
   const take = useCallback(
-    (next: KiroSignInView): void => {
+    (answer: KiroSignInView): void => {
       if (!live.current) return;
+      // A sign-in to an own account is not this computer's: how it ended is not told here.
+      const next = { ...answer, flow: flowOf(answer) };
       const before = latest.current;
       latest.current = next;
       setView(next);
@@ -232,8 +210,6 @@ export function KiroSignInPanel({
     );
   }, [api, inUse, flow.state]);
 
-  /** What a press changes, said before it. */
-  const before = look?.keyRuntimes === true ? `${ONE_ACCOUNT} ${KEYS_WAIT}` : ONE_ACCOUNT;
   const keyButton =
     onUseKey === undefined && view?.spends !== 'this-computer' ? null : (
       <Button type="button" variant="quiet" disabled={busy} onClick={useKey} data-kiro-use-key="">
@@ -266,74 +242,17 @@ export function KiroSignInPanel({
         </p>
       ) : null}
 
-      {flow.state === 'starting' || flow.state === 'awaiting-approval' ? (
-        <>
-          <SignInLine
-            tool={pageOf(flow.with)}
-            words={`1 · Open ${pageOf(flow.with)}’s page, on any device.`}
-            url={flow.state === 'awaiting-approval' ? flow.verificationUrl : undefined}
-            expiresAt={Date.parse(String(flow.expiresAt))}
-            now={clock}
-            renew={async () => await renew(flow.with)}
-            opened={opened}
-            onOpened={() => setOpened(true)}
-            copy={copy}
-          />
-          {flow.state === 'awaiting-approval' ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-ui leading-base text-fg">
-                2 · Check that {pageOf(flow.with)} shows the same code:
-              </span>
-              <code
-                className="min-w-0 rounded-control border border-border bg-surface px-3 py-1 font-mono text-title tracking-widest text-fg"
-                data-kiro-code=""
-              >
-                {flow.userCode}
-              </code>
-              <CopyButton text={flow.userCode} label="Copy the code" write={copy} />
-            </div>
-          ) : null}
-          <p className="m-0 text-meta leading-base text-muted" role="status">
-            {flow.state === 'awaiting-approval'
-              ? 'Go on only if you started this sign-in yourself. Waiting for Kiro…'
-              : 'Kiro is getting your link…'}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="quiet"
-              disabled={busy}
-              onClick={() => void run(api.cancel, true)}
-              data-kiro-start-over=""
-            >
-              Start over
-            </Button>
-            {keyButton}
-          </div>
-        </>
-      ) : null}
-      {flow.state === 'finishing' ? (
-        <p className="m-0 flex items-center gap-2 text-cell leading-base text-muted" role="status">
-          <Spinner size={14} />
-          Asking Kiro whether it is signed in…
-        </p>
-      ) : null}
-      {flow.state === 'elsewhere' ? (
-        <>
-          <p className="m-0 text-ui leading-base text-fg">{ELSEWHERE}</p>
-          <div>
-            <Button
-              type="button"
-              variant="quiet"
-              disabled={busy}
-              onClick={() => void run(api.cancel, true)}
-              data-kiro-end=""
-            >
-              End it
-            </Button>
-          </div>
-        </>
-      ) : null}
+      <SignInSteps
+        flow={flow}
+        busy={busy}
+        opened={opened}
+        onOpened={() => setOpened(true)}
+        renew={renew}
+        cancel={() => void run(api.cancel, true)}
+        copy={copy}
+        clock={clock}
+        beside={keyButton}
+      />
 
       {inUse ? (
         <>
@@ -354,7 +273,7 @@ export function KiroSignInPanel({
               Use this sign-in
             </Button>
           </div>
-          <Muted>{before}</Muted>
+          <Muted>{ONE_ACCOUNT}</Muted>
         </>
       ) : null}
       {(inUse || notInUse) && program !== undefined ? (
@@ -383,28 +302,8 @@ export function KiroSignInPanel({
 
       {choosing && known ? (
         <>
-          {flow.state === 'failed' ? (
-            <p className="m-0 text-ui leading-base text-warn" role="alert" data-kiro-failed="">
-              {flow.reason}. {flow.remedy.replace(/\.$/u, '')}.
-            </p>
-          ) : null}
-          <p className="m-0 text-ui leading-base text-fg">Sign in to Kiro with:</p>
-          <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
-            {WAYS.map(({ way, label }) => (
-              <Button
-                key={way}
-                type="button"
-                variant="secondary"
-                className={way === 'builder-id' ? 'col-span-2 sm:col-span-1' : ''}
-                disabled={busy}
-                onClick={() => start(way)}
-                data-kiro-way={way}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <Muted>{before}</Muted>
+          <Ways flow={flow} busy={busy} start={start} />
+          <Muted>{ONE_ACCOUNT}</Muted>
         </>
       ) : null}
 
