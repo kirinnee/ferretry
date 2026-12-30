@@ -42,18 +42,7 @@ const text = (): string => view?.container.textContent ?? '';
 /** The page's clock moves in steps of 100 ms, each in its own act, so a timer that a render starts is really started before the clock goes on. */
 const wait = async (ms = 60): Promise<void> => {
   const turns = async (): Promise<void> => {
-    // A turn of the loop for a timer-free promise AND one for the message channel React's own scheduler yields on: a full machine slices a render into many.
-    for (let turn = 0; turn < 3; turn += 1) {
-      await new Promise<void>(resolve => setImmediate(resolve));
-      await new Promise<void>(resolve => {
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          channel.port1.close();
-          resolve();
-        };
-        channel.port2.postMessage(0);
-      });
-    }
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
   };
   await interact(turns);
   for (let left = ms; left > 0; left -= 100) {
@@ -62,6 +51,13 @@ const wait = async (ms = 60): Promise<void> => {
       await turns();
     });
   }
+};
+/**
+ * Moves the made-up clock on, a step at a time, until the page stands where the row says (at most `limit` made-up milliseconds): how many real turns a page needs to
+ * get there differs with the load of the machine, so a row that wants a PLACE asks for the place, and a place that is never reached still fails the row after it.
+ */
+const waitUntil = async (done: () => boolean, limit = 30_000): Promise<void> => {
+  for (let left = limit; left > 0 && !done(); left -= 100) await wait(100);
 };
 const press = async (selector: string): Promise<void> => {
   await interact(() => {
@@ -423,7 +419,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
         { id: 'chrome', state: 'installing' },
       ]),
     });
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(text()).toContain('Google Chrome is still installing.');
@@ -440,7 +436,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
       }),
     );
     await draw(client);
-    await wait(5_000);
+    await waitUntil(() => find('[data-express-answer]') !== null);
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(text()).toContain('Google Chrome did not install. Settings, Computer tools has the way to try again.');
   });
@@ -457,7 +453,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
     expect(machine.starts).toHaveLength(0);
     state.view = viewOf([row('tmux', 'tmux', 'required', 'present')], { password: PASSWORD });
     await press('[data-express-check]');
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
   });
@@ -476,7 +472,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
     sessionStorage.setItem(PLACE, JSON.stringify(READY));
     const { client, state, machine } = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'present')]));
     await draw(client);
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1);
     expect(find('[data-express-tasks]')?.textContent ?? '').not.toContain('Installing');
     expect(state.presses).toEqual([]);
     expect(machine.starts).toHaveLength(1);
