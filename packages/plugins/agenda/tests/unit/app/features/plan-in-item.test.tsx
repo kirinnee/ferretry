@@ -625,12 +625,13 @@ describe('the answers to a document', () => {
     expect(root.querySelectorAll('textarea')).toHaveLength(1);
   });
 
-  it('stand at the bottom for a risky yes too', async () => {
+  it('stand in the item for a risky yes, and one press is enough there', async () => {
     const risky = await open({
       ...DESIGN,
       round: { request: { yes: [], match: { yes: 'approve', text: 'paint' } } },
     });
-    expect(risky.stand()).toEqual(every('bottom'));
+    expect(risky.stand()).toEqual(every('item'));
+    expect(risky.yes()?.disabled).toBe(false);
   });
 });
 

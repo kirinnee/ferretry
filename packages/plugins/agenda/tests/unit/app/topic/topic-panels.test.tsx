@@ -117,8 +117,8 @@ describe('Decisions', () => {
     ) as HTMLButtonElement;
     await interact(() => yes.click());
     await spin();
-    expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.body).toMatchObject({
-      reply: { type: 'choice', choice: 'yes', match: 'garden-plan' },
+    expect(world.asked.find(each => each.route === 'POST /v1/agendas/:id/answer')?.init).toMatchObject({
+      body: { reply: { type: 'choice', choice: 'yes', match: 'garden-plan' } },
     });
   });
 

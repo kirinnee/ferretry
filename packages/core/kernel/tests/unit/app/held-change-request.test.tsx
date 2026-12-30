@@ -31,7 +31,6 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
-import { CANNOT_ALLOW_WORDS } from '../../../app/config-files/cannot-allow.ts';
 import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient, Refusal } from '../../support/app-client.ts';
 

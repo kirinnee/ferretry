@@ -377,20 +377,15 @@ describe('the spec tab', () => {
       expect(approve(root)?.disabled).toBe(false);
     });
 
-    it('that is still being made holds the yes back until it is there', async () => {
+    it('that is still being made holds no yes back: its source stands open under it', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
       await holds(root, 'open open open');
       await stoodStill();
       expect(approve(root)?.disabled).toBe(false);
       const drawing = root.querySelector('[data-page-drawing]');
-      drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
-      await settleUntil(
-        () => approve(root)?.disabled === true,
-        () => 'the yes was not held',
-        interact,
-      );
-      drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
+      await interact(() => drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, ''));
       await stoodStill();
+      expect(sources(root)).toEqual(['open', 'open', 'open']);
       expect(approve(root)?.disabled).toBe(false);
     });
 

@@ -10,6 +10,7 @@ import {
   mount,
   must,
   RouterProvider,
+  settleUntil,
   WithAppHooks,
   WithViewPlace,
 } from '@ferretry/app/testing';
@@ -86,6 +87,13 @@ const openRow = async (root: Element): Promise<void> => {
   });
   await settle();
 };
+/** Until the button takes a press: a yes is shut while its text is still being drawn, and the first text of a run waits for the part that draws it to load. */
+const opens = async (root: Element, label: string): Promise<void> =>
+  await settleUntil(
+    () => [...root.querySelectorAll('button')].some(each => each.textContent?.trim() === label && !each.disabled),
+    `"${label}" takes a press`,
+    interact,
+  );
 const type = async (box: HTMLTextAreaElement | HTMLInputElement, text: string): Promise<void> => {
   const kind = box instanceof window.HTMLTextAreaElement ? window.HTMLTextAreaElement : window.HTMLInputElement;
   await interact(() => {
@@ -160,6 +168,7 @@ describe('what a task asks, with Agenda off', () => {
 
     await openRow(root);
     await type(must(root.querySelector('textarea'), 'the words'), '  Show the week too. ');
+    await opens(root, 'Change');
     await press(root, 'Change');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'change', text: 'Show the week too.' });
     expect(shown(root)).toEqual([]);
@@ -206,6 +215,7 @@ describe('what a task asks, with Agenda off', () => {
     const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
     await openRow(root);
+    await opens(root, 'Approve');
     await press(root, 'Approve');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'approve' });
     expect(shown(root)).toEqual([]);
