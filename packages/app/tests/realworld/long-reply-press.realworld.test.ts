@@ -53,7 +53,7 @@ const asTalk = (method: string, path: string, body?: unknown) =>
 
 const raiseForm = async (title: string): Promise<string> => {
   const topic = await asTalk('POST', '/v1/topics', {
-    topic: { title: `${title} topic`, premise: 'p', context: '', tabs: [] },
+    topic: { title: `${title} topic`, premise: `The ${title} is a made-up topic.`, context: '', tabs: [] },
   });
   expect(topic.status, topic.text.slice(0, 300)).toBe(200);
   const made = await asTalk('POST', '/v1/agendas', {
@@ -157,6 +157,9 @@ const pressForm = async (id: string): Promise<void> => {
   await page.goto(itemUrl(id));
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 60_000 });
   await sleep(1_000);
+  console.log(
+    `FORM seen: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[data-form-field]')].map(el => ({ field: el.getAttribute('data-form-field'), html: el.outerHTML.slice(0, 700), text: (el as HTMLElement).innerText.slice(0, 240) }))))}`,
+  );
   for (const [q, pick] of PICKS.entries())
     await page.locator(`[data-form-field="f${q}"]`).getByText(choiceLabel(q, pick), { exact: true }).first().click();
   await sleep(300);
