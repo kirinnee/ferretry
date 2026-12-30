@@ -17,6 +17,7 @@ import {
   type CardPhase,
   type CardStage,
   formatTaskRef,
+  livePrs,
   MAX_TASK_NOTE_LENGTH,
   moveTo,
   phaseContextOf,
@@ -217,6 +218,10 @@ export const correctedWork = (
       without.push(facts.review.kind === 'merge-built' ? 'its merge' : 'a look by anybody else');
     const parts = facts.parts ?? [];
     if (to === 'done' && parts.length > 0) without.push(endOfParts(parts));
+    // The watch leaves a task that is over: from here nobody hears of what is still open on it, unless its lead follows it.
+    if (to === 'done')
+      for (const pr of livePrs(task).filter(each => each.state === 'open'))
+        notes.push(`PR #${String(pr.number)}, and nobody is told of it any more (fy notice follow ${pr.url})`);
     if (rank(to) >= rank('spec') && !back) {
       if (context === undefined) {
         if (!without.includes('a triage')) notes.push('nobody triaged it yet: fy task triage says its size and risk');

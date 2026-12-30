@@ -295,6 +295,20 @@ describe('a lead is refused nothing', () => {
     expect(w.task().work.spec?.approved).toBeUndefined();
   });
 
+  test('done by hand with an open pull request: it goes, and says that nobody is told of that one any more', async () => {
+    const url = 'https://github.com/acme/garden/pull/7';
+    const pr = { url, number: 7, repo: 'acme/garden', state: 'open' } as PrLink;
+    const w = world({ stage: 'work' }, { links: { prs: [pr], branch: null, commits: [], docs: [] } });
+    const { next } = await w.say('done');
+    expect(w.stage()).toBe('done');
+    expect(next).toContain(`PR #7, and nobody is told of it any more (fy notice follow ${url})`);
+    const shut = world(
+      { stage: 'work' },
+      { links: { prs: [{ ...pr, state: 'merged' }], branch: null, commits: [], docs: [] } },
+    );
+    expect((await shut.say('done')).next).not.toContain('PR #7');
+  });
+
   test('nobody triaged it: it goes and says so', async () => {
     const w = world({ stage: 'triage', triage: undefined });
     expect((await w.say('work')).next).toMatch(/without a triage, and without a plan the owner said yes to/u);
