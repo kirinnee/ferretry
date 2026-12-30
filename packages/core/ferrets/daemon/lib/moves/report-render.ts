@@ -16,7 +16,8 @@ export function renderInflightCli(report: InflightReport): string {
       lines.push(
         `  kept  [${verdictLabels[entry.verdict]}] pid ${entry.pid}: ${entry.known?.label ?? `attachment to job ${attachment.jobName}`}`,
       );
-    else if (entry.known?.kind === 'job-attachment') continue;
+    // The harness's own helpers (its tools server above all) are no reason for anything, so they stand in no list of reasons.
+    else if (entry.known !== undefined) continue;
     else if (entry.unkeptJob === true || entry.agentCommand === true)
       lines.push(
         `  proc  [${verdictLabels[entry.verdict]}] pid ${entry.pid} (${age(entry.startedSecondsAgo)}): ${truncate(commandLabel(entry.argv) ?? entry.argv, 90)} — ${entry.unkeptJob === true ? UNKEPT_JOB_SENTENCE : AGENT_COMMAND_SENTENCE}`,
@@ -42,7 +43,7 @@ export function renderInflightCli(report: InflightReport): string {
 function nothingObserved(report: InflightReport): boolean {
   return (
     report.openTools.length === 0 &&
-    report.processes.length === 0 &&
+    report.processes.every(entry => entry.known !== undefined && entry.known.attachment === undefined) &&
     report.codexBackgroundTerminals === 0 &&
     !report.midTurn &&
     report.blindSpots.length === 0
@@ -112,14 +113,21 @@ function openToolSection(report: InflightReport): readonly string[] {
   ];
 }
 
+/** What the agent runs. Its harness and the helpers that belong to it start again with it: they are counted, never listed as work. */
 function processSection(report: InflightReport): readonly string[] {
-  if (report.processes.length === 0) return [];
+  const own = report.processes.filter(entry => entry.known !== undefined && entry.known.kind !== 'job-attachment').length;
+  const helpers =
+    own === 0 ? [] : [`_${own} of the agent's own helper processes started again with it and are not listed._`, ''];
+  const listed = report.processes.filter(
+    entry => entry.known === undefined || entry.known.kind === 'job-attachment',
+  );
+  if (listed.length === 0) return helpers;
   return [
     '### Descendant processes (pane-pid tree)',
     '',
     '| verdict | pid | age | cwd | argv |',
     '|---|---|---|---|---|',
-    ...report.processes.map(
+    ...listed.map(
       entry =>
         `| ${verdictLabels[entry.verdict]} | ${entry.pid} | ${age(entry.startedSecondsAgo)} | ` +
         `${entry.cwd ? `\`${escapeCell(entry.cwd)}\`` : '?'} | \`${escapeCell(entry.argv)}\` |`,

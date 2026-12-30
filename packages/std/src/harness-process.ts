@@ -7,6 +7,8 @@
  *   ties a process to the harness's own task record (the Processes tab, a kept job's attachment).
  * - {@link isHarnessCommand}: whether a command line runs a harness CLI (`claude`, `codex`, a wrapper named after one, or
  *   the script a JavaScript runtime was handed). It is how an attachment's harness is found among its ancestors.
+ * - {@link isToolsServerWords} and {@link isStatusLineWords}: the two programs of Ferretry's own that every harness is launched with.
+ *   The gate and the Processes tab must agree that neither is the agent's work.
  *
  * Pure: no IO, no clock.
  */
@@ -60,4 +62,58 @@ export function isJobAttachWords(values: readonly string[], binaryName: string):
 /** {@link isJobAttachWords} for a command line as one string. */
 export function isJobAttachCommand(argv: string, binaryName: string): boolean {
   return isJobAttachWords(argv.split(/\s+/u).filter(Boolean), binaryName);
+}
+
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish']);
+
+/** A word as the shell would read it: a process list shows `sh -c 'fy' statusline` with the quotes the command was written with. */
+const unquoted = (word: string): string => word.replace(/^'(.*)'$/u, '$1');
+
+/**
+ * Whether a word names the client: `fy`, `/nix/store/…/bin/fy`, `fy.ts`, the `.fy-wrapped` a Nix package leaves beside its launcher,
+ * or a preview's own copy (`fy5`).
+ */
+function isClient(word: string, binaryName: string): boolean {
+  const name = stem(unquoted(word)).replace(/^\.(.+)-wrapped$/u, '$1');
+  return name === binaryName || (name.startsWith(binaryName) && /^\d+$/u.test(name.slice(binaryName.length)));
+}
+
+/**
+ * Whether these words run Ferretry's tools server, `<fy> mcp serve`, as their own PROGRAM: the binary itself, the script a JavaScript
+ * runtime was handed (whatever flags the runtime has), or the launcher script a package puts before the binary (`bash -e …/fy`).
+ * `echo fy mcp serve` is not, and neither is a shell that was handed the words with `-c`.
+ */
+export function isToolsServerWords(
+  values: readonly string[],
+  binaryName: string,
+  toolsServerArguments: readonly string[],
+): boolean {
+  const at = values.findIndex(value => isClient(value, binaryName));
+  if (at === -1 || !toolsServerArguments.every((word, offset) => values[at + 1 + offset] === word)) return false;
+  if (at === 0) return true;
+  const head = basename(values[0] ?? '');
+  const between = values.slice(1, at);
+  if (RUNTIMES.has(head)) return between.every(word => word.startsWith('-') || word === 'run');
+  return SHELLS.has(head) && between.every(word => word.startsWith('-') && !word.includes('c'));
+}
+
+/**
+ * Whether these words are Claude's `statusLine.command` or the `<fy> statusline` it starts. Claude runs the command through
+ * `sh -c` after every turn. Every Claude ferret's is the script claude-code writes (`usageStatusLine`), whose last word but the
+ * chained line of the person's is `… '<fy>' statusline`; an older one is just `'<fy>' statusline [--then …]`. In a script the pair
+ * counts only where a command stands: after the login it is handed, or first. Where the list prints a line break as `?`, the word
+ * after it is stuck to the subcommand.
+ */
+export function isStatusLineWords(
+  values: readonly string[],
+  binaryName: string,
+  statuslineSubcommand: string,
+): boolean {
+  const at = values.findIndex(
+    (value, index) => isClient(value, binaryName) && values[index + 1]?.split('?')[0] === statuslineSubcommand,
+  );
+  if (at === -1) return false;
+  if (at === 0 || (at === 1 && RUNTIMES.has(basename(values[0] ?? '')))) return true;
+  if (!SHELLS.has(basename(values[0] ?? '')) || !/^-[a-z]*c$/u.test(values[1] ?? '')) return false;
+  return at === 2 || values.slice(2, at).some(word => word.startsWith('FY_CREDENTIAL='));
 }

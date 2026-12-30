@@ -1,23 +1,10 @@
-import { isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
+import { isCommandShell, isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
 import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 import { age, truncate } from './render-text.ts';
 import { verdictBlocksMove } from './verdict.ts';
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish']);
-/** `-c`, or a cluster that carries it: `-lc`, `-ic`. */
-const COMMAND_FLAG = /^-[a-z]*c[a-z]*$/u;
 const COMMAND_WIDTH = 160;
-
-const basename = (word: string): string => word.split('/').at(-1) ?? '';
-
-/** `zsh -c …`, `/bin/bash -lc …`: a shell handed one command line to run. */
-export function isCommandShell(argv: string): boolean {
-  const words = argv.split(/\s+/u).filter(Boolean);
-  if (!SHELLS.has(basename(words[0] ?? ''))) return false;
-  const flags = words.slice(1).filter(word => word.startsWith('-'));
-  return flags.some(word => COMMAND_FLAG.test(word));
-}
 
 /**
  * The processes the agent started itself, through its own tool shell: for each one, the pid of that

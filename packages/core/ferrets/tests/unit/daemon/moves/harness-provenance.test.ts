@@ -63,9 +63,9 @@ describe('the processes a harness starts for itself', () => {
     // Act
     const { known, processes } = inventory('linux-claude-pane.txt', 66_601);
 
-    // Assert — a user-started tools server is work the agent did, not the harness’s own child.
+    // Assert — a user-started tools server is work the agent did, not the harness’s own child; it keeps nothing, so it is safe to end.
     should(known.has(67_012)).be.false();
-    should(byPid(processes, 67_012)?.verdict).equal('unknown');
+    should(byPid(processes, 67_012)?.verdict).equal('safe_to_kill');
     should(known.has(66_901)).be.false();
     should(byPid(processes, 66_902)?.verdict).equal('safe_to_kill');
   });
