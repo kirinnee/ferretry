@@ -253,30 +253,18 @@ describe('the owner is asked once, and both hear the answer', () => {
       expect(await heard(theirs)).toHaveLength(1);
     });
 
-  test('a Later tells nobody and it goes on standing, the answer after it is told once, a second round is not', async () => {
+  test('a Later tells nobody, and theirs still asks: mine is open again at its own ferret at once, and the answer after it is told to nobody', async () => {
     const { mine, theirs } = await pair();
     await answer(theirs, { type: 'later' });
     expect(await heard(theirs)).toEqual([]);
-    expect(await standsAt(theirs)).toEqual([num(mine)]);
-    expect(await pass()).toBe(0);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await standsAt(theirs)).toEqual([]);
     await answer(theirs);
-    expect(await heard(theirs)).toHaveLength(1);
-    tick += 1;
-    const { etag } = await read(theirs);
-    const again = document(await topicOf('theo'), {
-      title: 'Which seeds go there',
-      now: `The hedge goes south. ${signs()}\n\nPick the seeds.`,
-      options: [{ label: 'Beans' }, { label: 'Peas' }],
-      recommended: 'Beans',
-    } as never);
-    await topics.replaceItem('asks', theirs, { etag, item: again } as never, meta('theo'));
-    await answer(theirs, { type: 'choice', choice: 'beans' });
-    await pass();
-    expect(await heard(theirs)).toHaveLength(1);
-    expect(await stateOf(mine)).toBe('archived');
+    expect(await heard(theirs)).toEqual([]);
   });
 
-  test('what they ask back is told and it goes on standing, by the pass too; closed after it without an answer, mine is open again', async () => {
+  test('what they ask back is told once, by the pass too, and then mine is open again at its own ferret', async () => {
     const { mine, theirs } = await pair();
     tick += 1;
     const { etag } = await read(theirs);
@@ -286,7 +274,6 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(told).toHaveLength(1);
     expect(told[0]?.text).toContain('asked something back');
     expect(told[0]?.text).toContain('which hedge?');
-    expect(await standsAt(theirs)).toEqual([num(mine)]);
     // An older build took it: the number did not move.
     await write("DELETE FROM outbox WHERE effect_id LIKE 'stands:%'");
     await write(
@@ -297,9 +284,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     await pass();
     await pass();
     expect(await heard(theirs)).toHaveLength(1);
-    expect(await standsAt(theirs)).toEqual([num(mine)]);
-    await close(theirs, 'theo', 'withdrawn');
-    await pass();
+    expect(await standsAt(theirs)).toEqual([]);
     expect(await stateOf(mine)).toBe('open');
   });
 
@@ -602,13 +587,14 @@ describe('nobody answered it there', () => {
     expect(await heard(theirs)).toEqual([]);
   });
 
-  test('its topic is closed or its ferret stopped: theirs still asks, so mine goes on standing', async () => {
+  test('its topic is closed and its ferret stopped long ago: theirs still asks, and mine is open again at its own ferret', async () => {
     const { mine, theirs } = await pair();
     facts.theo = { project: 'garden', stoppedAt: new Date(START - 200 * HOUR).toISOString() };
     await write("UPDATE asks SET state = 'archived' WHERE id = ?", num(await topicOf('theo')));
     topicBy.delete('theo');
-    expect(await pass()).toBe(0);
-    expect(await standsAt(theirs)).toEqual([num(mine)]);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await standsAt(theirs)).toEqual([]);
   });
 });
 
@@ -679,9 +665,10 @@ describe('an older build, a chain and the way back', () => {
       num(old.mine),
       num(old.mine),
     );
+    // Withdrawn by its own ferret, it asks nobody: the question that was joined into it is open again at its own ferret, and nobody is told.
     await close(old.theirs, 'theo', 'withdrawn');
     await pass();
-    expect(await stateOf(old.mine)).toBe('archived');
+    expect(await stateOf(old.mine)).toBe('open');
     expect(await heard(old.theirs)).toEqual([]);
   });
 
@@ -704,10 +691,8 @@ describe('an older build, a chain and the way back', () => {
     await stood('theo', next.theirs, end);
     await close(end, 'ivo', 'withdrawn');
     await pass();
-    expect([await stateOf(next.theirs), await stateOf(next.mine)]).toEqual(['open', 'archived']);
-    expect(await standsAt(next.theirs)).toEqual([num(next.mine)]);
-    await answer(next.theirs);
-    expect(await heard(next.theirs)).toHaveLength(1);
+    expect([await stateOf(next.theirs), await stateOf(next.mine)]).toEqual(['open', 'open']);
+    expect(await standsAt(next.theirs)).toEqual([]);
   });
 
   test('the owner joins theirs into a third: mine still hears one answer, once', async () => {
@@ -745,7 +730,7 @@ describe('an older build, a chain and the way back', () => {
     expect(await heard(theirs)).toHaveLength(1);
   });
 
-  test('a pass reads on after a full read, one that cannot be read holds nobody up, and one whose other is gone is open again', async () => {
+  test('a pass opens at most the number it is given, one that cannot be read holds nobody up, and one whose other is gone is open again', async () => {
     const [broken, second, lost] = [await pair(), await pair(), await pair()];
     for (const each of [broken, second]) await close(each.theirs, 'theo', 'withdrawn');
     const body = String(
@@ -758,8 +743,10 @@ describe('an older build, a chain and the way back', () => {
       num(lost.mine),
     );
     const warned: string[] = [];
-    expect(await topics.reopenPass(message => void warned.push(message), 1)).toBe(3);
-    expect(warned).toEqual([expect.stringContaining(`the question ${broken.mine} that stands with another`)]);
+    const warn = (message: string) => void warned.push(message);
+    expect(await topics.reopenPass(warn, 1)).toBe(1);
+    expect(warned).toEqual([expect.stringContaining(`${broken.mine} could not be looked at`)]);
+    expect(await topics.reopenPass(warn, 1)).toBe(1);
     expect([await stateOf(broken.mine), await stateOf(second.mine), await stateOf(lost.mine)]).toEqual([
       'archived',
       'open',
