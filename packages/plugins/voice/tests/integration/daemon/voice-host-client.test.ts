@@ -587,6 +587,48 @@ describe('deadlines', () => {
     await host.terminate();
   });
 
+  test('the host never comes: the codec is told so in time and nothing hangs, and the next one waits for hearing again', async () => {
+    const clock = fixedClock();
+    const late: string[] = [];
+    const placed = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ clock, place: async () => await placed.promise });
+    const keeper = new RoomKeeper({
+      clock,
+      hostPid: () => host.pid,
+      programs: staying => host.programs(staying),
+      settled: async () => await host.settled(),
+      room: async () => ({ bytes: 9e9, cores: 1, hard: true }),
+      end: () => undefined,
+      streams: () => 1,
+      log: { info: event => void late.push(event) },
+    });
+    const loaded = await keeper.take('google');
+    // As the engine does it: the promise is given back when the load is over, whichever way it ended.
+    const hearing = failureOf(open(host, 'google').call(speak('hearing'))).finally(loaded);
+    await keeper.hearingAnswered();
+    const codec = failureOf(host.channel<Call, Reply>('opus', 'sound codec').call(speak('a unit')));
+    await clock.advance(20_000);
+    expect((await codec).message).toContain('this computer did not make its place ready in time');
+    expect((await hearing).message).toContain('this computer did not make its place ready in time');
+    expect(late).toEqual([]);
+
+    let may = false;
+    const next = keeper.hearingAnswered().then(() => {
+      may = true;
+    });
+    await Bun.sleep(20);
+    expect(may).toBe(false);
+    // First for the host that is given up on to be gone, ten seconds at most, then for hearing.
+    await clock.advance(10_000);
+    await Bun.sleep(20);
+    expect(may).toBe(false);
+    await clock.advance(5_000);
+    await next;
+    expect(late).toEqual(['voice.room.hearing_late']);
+    placed.resolve(undefined);
+    await host.terminate();
+  });
+
   test.each(['install', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',
     async why => {
