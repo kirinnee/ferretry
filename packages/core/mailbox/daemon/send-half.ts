@@ -549,12 +549,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (!gate.interrupt) return pending(INTERRUPT_UNAVAILABLE);
     const id = parseSessionId(ferret);
     const at = Date.parse(clock.now());
-    const before = stops.stopped(id, at, undefined, byOwner);
+    const ownerAt = byOwner ? at : undefined;
+    const before = stops.stopped(id, at, undefined, ownerAt);
     const after = await interrupts.interrupt(id, options).catch((error: unknown) => {
       stops.restore(id, before);
       return sendRefusal(error);
     });
-    stops.stopped(id, at, cause, byOwner && after.pressed);
+    // One that pressed nothing (a second Stop at a ferret that rests already) takes nothing from the owner's stop before it.
+    stops.stopped(id, at, cause, after.pressed ? ownerAt : before?.ownerAtMs);
     return { view: { id: after.id, status: after.status, turn: after.turn, health: 'idle' }, pressed: after.pressed };
   };
   const interruptFerret = async (ferret: string, cause?: InterruptCause, byOwner = false): Promise<SessionView> =>

@@ -597,7 +597,8 @@ turn ended.
 - **After the owner's stop the owner speaks first** (`OWNER_FIRST_MS`, 30 s). Voice stops the turn at the third word and the
   sentence follows; Stop is pressed before the next message is typed. A ferret's or Ferretry's waiting message would go in
   meanwhile and start a turn the owner's words then wait behind, so it waits until the owner's words are in, or the 30 s are
-  over. A ferret's own stop holds nobody. The daemon keeps it in memory only.
+  over. A ferret's own stop holds nobody, and a second Stop that
+  finds nothing running changes nothing. The daemon keeps it in memory only.
 - **A message already inside Codex when the turn was cut** (an older version handed it over, or it slipped in as the turn began)
   does not stop the others: after 5 s at a resting pane with `shut` the next message is typed, and Codex then gives out the held
   one by itself (`stopsTheOthers`, `queue/policy.ts`). With no next message it stays there until one comes.
