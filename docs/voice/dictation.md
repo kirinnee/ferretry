@@ -239,10 +239,12 @@ come back to the review box like any other engine's. It is the **last resort, ne
   in a sentence). It needs **no** fleet grant and never sends to a ferret.
 - **The take.** `{t:'start', v:1, purpose:'dictate'}` (nothing else is accepted on it). Live words come down as the person speaks
   (the same fragments as `test`). A pause is part of the take: it ends when the device **mutes** (Stop) or at the 120 s cap, never on
-  silence. The machine then decodes what it has, sends the **final** revision once, and ends the stream itself (close 1000) after the
+  silence. A pause of more than a second is not given to the fast engine, which would lose a short word after it or write words nobody
+  said: each spoken part is decoded alone, while the person is quiet, and the texts are put together (`engine/parted-turn.ts`).
+  Google's engine hears as it goes and is given the pause. The machine then decodes what it has, sends the **final** revision once, and ends the stream itself (close 1000) after the
   last fragment. A take with no voice answers `dropped / no_words` and ends the same way. Stop waits at most 15 s for the text, then
   says the machine did not answer.
-- **Declared gaps.** The microphone opens when the stream opens (as Talk to test does), not inside the click, so a browser that
+- **Declared gaps.** With Google's engine a single short word after a long pause can still be lost. The microphone opens when the stream opens (as Talk to test does), not inside the click, so a browser that
   demands a gesture for the permission may ask again (G). The input meter shows no bars (the stream owns the microphone). A machine
   take is not written to the transcription log, whose engine list has no machine value.
 

@@ -28,6 +28,7 @@ import { detailOf } from './detail.ts';
 import { installCodeOf } from './install-code.ts';
 import { FAST_VOICE, slowVoice } from './voice-words.ts';
 import { OfflineTurn } from './offline-turn.ts';
+import { PartedTurn } from './parted-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import {
@@ -1144,6 +1145,7 @@ export class SpeechEngine implements VoiceEngineApi {
         pushed += samples.length;
         return await turn.push(samples);
       },
+      ...(turn.quiet === undefined ? {} : { quiet: () => turn.quiet?.() }),
       finish: async () => {
         const heard = await turn.finish();
         // Once, and never for a turn that was given up while it was decoding.
@@ -1197,19 +1199,22 @@ export class SpeechEngine implements VoiceEngineApi {
     // The engine of the FINAL decode is the one the log names: the turn's last decode loads again if the engine was swapped meanwhile.
     let ranOn: EngineKind = kind;
     return this.counted(
-      new OfflineTurn({
-        // Native decodes fast enough to show words the whole turn; WebAssembly only for a short one.
-        runtime: kind === 'native' ? 'native' : 'wasm',
-        transcribe: async samples => {
-          const loaded = await this.ensureLoaded();
-          ranOn = loaded.kind;
-          return await this.transcribeOn(loaded, samples);
-        },
-        // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
-        abandon: () => {
-          if (this.thread === thread) this.unload('stuck').catch(() => undefined);
-        },
-      }),
+      new PartedTurn(
+        () =>
+          new OfflineTurn({
+            // Native decodes fast enough to show words the whole turn; WebAssembly only for a short one.
+            runtime: kind === 'native' ? 'native' : 'wasm',
+            transcribe: async samples => {
+              const loaded = await this.ensureLoaded();
+              ranOn = loaded.kind;
+              return await this.transcribeOn(loaded, samples);
+            },
+            // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
+            abandon: () => {
+              if (this.thread === thread) this.unload('stuck').catch(() => undefined);
+            },
+          }),
+      ),
       () => ranOn,
     );
   }

@@ -205,6 +205,11 @@ export interface VoiceTurn {
   readonly decoded?: TurnDecode | undefined;
   /** The next audio of the turn (16 kHz mono, [-1, 1]). Answers the words heard so far when they changed, else `undefined`. */
   push(samples: Float32Array): Promise<string | undefined>;
+  /**
+   * A long quiet has come after what was pushed, and is not pushed itself (only a dictation says so: it is one turn with its pauses in
+   * it). Said again in the same quiet it does nothing. Absent from an engine that hears a long quiet as well as no quiet: it is given it.
+   */
+  quiet?(): void;
   /** The turn is over: every word of it. */
   finish(): Promise<VoiceTranscription>;
   /** The turn is given up (too slow, or its stream ended). The engine is free for the next turn at once; a late answer is dropped. */

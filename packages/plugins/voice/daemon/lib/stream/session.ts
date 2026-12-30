@@ -35,7 +35,7 @@ import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
 import { onClaimFrame } from './claim.ts';
 import { Deliverer, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
-import { dictationDone, isDictation } from './dictate.ts';
+import { dictationDone, isDictation, LONG_QUIET, longQuiets } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
@@ -537,6 +537,17 @@ export class VoiceStream implements SocketHandler {
     const last = spans[spans.length - 1];
     const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
     this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
+    // A dictation's long quiets are not given to an engine that is worse for them. (Not opened yet: it has been given nothing.)
+    const dictated = isDictation(this.start) ? await this.opened : undefined;
+    if (dictated?.quiet !== undefined)
+      for (const quiet of longQuiets(
+        spans.map(span => ({ start: from + span.start, end: from + span.end })),
+        this.pushedTo,
+      )) {
+        await this.handOn(quiet.from);
+        dictated.quiet();
+        this.pushedTo = quiet.to;
+      }
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
@@ -548,7 +559,13 @@ export class VoiceStream implements SocketHandler {
     // Only the voice and a short margin after it are given to the stream: the quiet that follows (up to the whole pause, before the
     // voice is known to be over) is held back, because Google's engine writes words into silence it is given. If the voice comes
     // back, the held audio goes in front of it, in order.
-    const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
+    await this.handOn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
+    // What was said is decoded while the person is quiet, not only once they go on or press Stop.
+    if (silence > LONG_QUIET) dictated?.quiet?.();
+  }
+
+  /** Gives the turn's stream the audio up to `upTo`, and shows the words it answers. */
+  private async handOn(upTo: number): Promise<void> {
     if (upTo <= this.pushedTo) return;
     const piece = this.speaker.feed(this.samples.slice(this.pushedTo, upTo));
     const stream = await this.stream();

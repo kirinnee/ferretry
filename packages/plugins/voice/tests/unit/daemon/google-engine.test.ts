@@ -1021,6 +1021,8 @@ describe('a fault in the library ends the child, never the daemon', () => {
     // The daemon is fine: the next turn loads a new child and decodes.
     const next = await engine.openTurn();
     expect(hosts.at(-1)).not.toBe(host);
+    // It hears as it goes, a long quiet included: a dictation leaves none out for it.
+    expect(next.quiet).toBeUndefined();
     expect(await next.finish()).toMatchObject({ text: 'hello there' });
     const view = await engine.view();
     expect(view.runtime?.kind).toBe('google');

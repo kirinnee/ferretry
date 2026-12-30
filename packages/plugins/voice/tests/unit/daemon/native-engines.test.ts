@@ -757,6 +757,25 @@ describe('the speech engine, native first', () => {
     expect((await engine.transcribe(new Float32Array(16_000))).text).toBe('hello');
   });
 
+  test('a turn told of a long quiet is decoded in two halves, and one that is told of none in one', async () => {
+    const { engine, requests } = speechEngine();
+    await engine.install();
+    await engine.settled();
+    const decodes = (): number => requests.filter(r => r.kind === 'transcribe').length;
+    const before = decodes();
+    const turn = await engine.openTurn();
+    await turn.push(new Float32Array(4_000));
+    turn.quiet?.();
+    await turn.push(new Float32Array(4_000));
+    expect((await turn.finish()).text).toBe('hello hello');
+    expect(decodes() - before).toBe(2);
+    const plain = await engine.openTurn();
+    await plain.push(new Float32Array(4_000));
+    await plain.push(new Float32Array(4_000));
+    expect((await plain.finish()).text).toBe('hello');
+    expect(decodes() - before).toBe(3);
+  });
+
   test('a library that will not load ends on WebAssembly with the WebAssembly runtime fetched and every graph sent as bytes', async () => {
     const { engine, files, requests } = speechEngine({ script: { probeFails: true } });
     await engine.install();
