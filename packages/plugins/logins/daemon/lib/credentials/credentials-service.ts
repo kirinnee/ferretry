@@ -74,6 +74,7 @@ import type { LocatedProgram } from '../shared/located-program.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { ProviderPreset } from '../presets/schema.ts';
 import {
+  allowsAutoMove,
   type LoginAct,
   type LoginFile,
   type LoginId,
@@ -1032,9 +1033,9 @@ export class FleetCredentialsService {
     return await environment.secretNames();
   }
 
-  /** The owner's mark "allowed for automatic moves", only while the file that carries it is in effect. */
+  /** "Allowed for automatic moves": every login the owner did not take out, only while its file is in effect. */
   #marked(id: string, credential: Credential): boolean {
-    return credential.allowAutoMove === true && (this.deps.fileInEffect?.(id) ?? true);
+    return allowsAutoMove(credential) && (this.deps.fileInEffect?.(id) ?? true);
   }
 
   /** The presets every environment row needs, and the names {@link list} read, once per list. */

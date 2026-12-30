@@ -13,7 +13,7 @@ setDefaultTimeout(300_000);
 const oldHost = (id: string): string => `old-${id}.example.test`;
 const newHost = (id: string): string => `new-${id}.example.test`;
 const withAddress = (host: string): string =>
-  `store: environment\nharness: claude-code\nenv:\n  ANTHROPIC_BASE_URL: https://${host}\n  SYNTHETIC_ONE: fixture-one\n`;
+  `allowAutoMove: false\nstore: environment\nharness: claude-code\nenv:\n  ANTHROPIC_BASE_URL: https://${host}\n  SYNTHETIC_ONE: fixture-one\n`;
 
 export function badAddressRows(how: How): void {
   let daemon: FreshDaemon;
@@ -21,7 +21,7 @@ export function badAddressRows(how: How): void {
   const first = `a${how}1`;
   const second = `a${how}2`;
   const third = `a${how}3`;
-  const edited = (id: string): string => `${withAddress(newHost(id))}${BAD[how].add}`;
+  const edited = (id: string): string => BAD[how].of(withAddress(newHost(id)));
 
   describe(`a login names another address and the edit is ${how}`, () => {
     beforeAll(async () => {

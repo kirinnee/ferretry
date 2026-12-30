@@ -49,11 +49,11 @@ const HOME = '/home/fy';
 const ROUTE = 'PATCH /v1/warden/config';
 const WARDEN_DISK = `${HOME}/config/warden.yaml`;
 
-/** Two logins that exist, both unmarked (a mark written on the disk by hand would be HELD, so none is seeded). */
+/** Two logins that exist, both taken out of the automatic moves by the owner: letting one in again is what a save needs a proof for. */
 const SEED: Readonly<Record<string, string>> = {
   'warden.yaml': 'enabled: true\n',
-  'logins/alpha.yaml': 'harness: claude-code\n',
-  'logins/beta.yaml': 'harness: claude-code\n',
+  'logins/alpha.yaml': 'harness: claude-code\nallowAutoMove: false\n',
+  'logins/beta.yaml': 'harness: claude-code\nallowAutoMove: false\n',
 };
 
 async function machine(

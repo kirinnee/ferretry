@@ -12,6 +12,7 @@ import { LOGINS_CONFIG } from '../../../contract/index.ts';
  */
 
 const HOME = '/home/fy';
+const OUT = 'harness: claude-code\nallowAutoMove: false\n';
 const MARKED = 'harness: claude-code\nallowAutoMove: true\n';
 const quiet: Log = {
   debug: () => undefined,
@@ -78,6 +79,7 @@ test('a file with such a name on the disk is never read, so no held card can car
 
 test('a plain login name is the one thing a sentence carries, between plain quotes and nothing else', async () => {
   const w = world();
+  w.fs.seed(`${HOME}/config/logins/work-2.yaml`, OUT);
   await w.files.reload();
 
   const outcome = await w.port.write(LOGINS_CONFIG, 'work-2', MARKED);
@@ -89,7 +91,7 @@ test('a plain login name is the one thing a sentence carries, between plain quot
 
 test('a change held BEFORE this build (its card said "this login") is confirmed after it: the id is the text’s, never the words', async () => {
   const fs = state.createMemoryHostFs();
-  fs.seed(`${HOME}/config/logins/work.yaml`, 'harness: claude-code\n');
+  fs.seed(`${HOME}/config/logins/work.yaml`, OUT);
   const make = () =>
     config.createConfigFiles({
       home: HOME,

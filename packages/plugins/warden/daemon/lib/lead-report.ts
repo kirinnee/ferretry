@@ -49,7 +49,8 @@ export type LeftWhy =
 /** Why a move was refused or only proposed. */
 type MoveRejectedWhy =
   | { readonly code: 'owner_declined' }
-  | { readonly code: 'not_allowed' }
+  /** `asked`: both logins have the switch on, and the Warden asks all the same (`askedWhy`). */
+  | { readonly code: 'not_allowed'; readonly asked?: 'hour' | 'address' }
   | { readonly code: 'investigation' }
   | { readonly code: 'no_fresh_reading'; readonly reading: string }
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
@@ -444,7 +445,11 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
     case 'investigation':
       return 'Investigation moves always need the owner’s approval, even between logins marked allowed; the Warden asked the owner instead of moving it.';
     case 'not_allowed':
-      return `${from} and ${to} are not both marked "Allow automatic moves", so the Warden asked the owner to approve the move instead of making it.`;
+      if (why.asked === 'hour')
+        return `automatic moves between ${from} and ${to} have not begun yet (they begin one hour after the notice about them), so the Warden asked the owner to approve the move; without an answer it decides by itself then.`;
+      if (why.asked === 'address')
+        return `${from} and ${to} go to different addresses, so the Warden asked the owner to approve the move instead of making it.`;
+      return `${from} and ${to} do not both have "Allow automatic moves" on, so the Warden asked the owner to approve the move instead of making it.`;
     case 'no_fresh_reading':
       return `${to} has ${why.reading}, so it is not known to have room; the Warden asked the owner to approve the move instead of making it by itself.`;
     case 'cap':
