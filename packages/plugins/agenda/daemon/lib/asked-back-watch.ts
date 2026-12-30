@@ -67,7 +67,7 @@ export interface AskedBackPorts {
 }
 
 /** The most reminders one question ever gets: a restart may send a second, never a third. */
-export const MOST_REMINDERS = 2;
+const MOST_REMINDERS = 2;
 
 /** One question back as the watch keeps it: which ferret and which of its questions (the newest asked-at names it). */
 const keyOf = (ask: PendingAsk): string => `${ask.ferret}\n${ask.id}\n${ask.askedAt}`;
