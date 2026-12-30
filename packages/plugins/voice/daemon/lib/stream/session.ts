@@ -35,7 +35,7 @@ import { type ReplyKeywords, openKeywords } from './keyword-spotter.ts';
 import { onClaimFrame } from './claim.ts';
 import { Deliverer, type TurnMarks } from './deliver.ts';
 import { decodeWithin } from './decode-within.ts';
-import { dictationDone, isDictation } from './dictate.ts';
+import { dictationDone, isDictation, LONG_QUIET, longQuiets } from './dictate.ts';
 import { Corrector } from './correct.ts';
 import { KeptOffer } from './kept.ts';
 import { LoneTurns } from './lone-turns.ts';
@@ -48,6 +48,7 @@ import { type Phase, snapshotOf, stateOf } from './snapshot.ts';
 import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
 import { followTail } from './tail-speak.ts';
 import type { StreamCodec } from './opus.ts';
+import { PartedTurn } from './parted-turn.ts';
 import type { StreamParts } from './parts.ts';
 import { CaptureClock, saidOverReply } from './capture.ts';
 import { LEAD_IN, SampleBuffer, SECOND } from './samples.ts';
@@ -537,6 +538,15 @@ export class VoiceStream implements SocketHandler {
     const last = spans[spans.length - 1];
     const spoken = last === undefined ? this.lastSpeechEnd : Math.max(this.lastSpeechEnd, from + last.end);
     this.lastSpeechEnd = this.speaker.limit(spoken, this.turnStart);
+    if (isDictation(this.start))
+      for (const quiet of longQuiets(
+        spans.map(span => ({ start: from + span.start, end: from + span.end })),
+        this.pushedTo,
+      )) {
+        await this.handOn(quiet.from);
+        await this.endPart();
+        this.pushedTo = quiet.to;
+      }
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
     // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
@@ -548,7 +558,19 @@ export class VoiceStream implements SocketHandler {
     // Only the voice and a short margin after it are given to the stream: the quiet that follows (up to the whole pause, before the
     // voice is known to be over) is held back, because Google's engine writes words into silence it is given. If the voice comes
     // back, the held audio goes in front of it, in order.
-    const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
+    await this.handOn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
+    // What was said is decoded while the person is quiet, not only once they go on or press Stop.
+    if (isDictation(this.start) && silence > LONG_QUIET) await this.endPart();
+  }
+
+  /** A dictation's long quiet: the engine is not given it, it ends the part it hears. */
+  private async endPart(): Promise<void> {
+    const turn = await this.opened;
+    if (turn instanceof PartedTurn) await turn.quiet();
+  }
+
+  /** Gives the turn's stream the audio up to `upTo`, and shows the words it answers. */
+  private async handOn(upTo: number): Promise<void> {
     if (upTo <= this.pushedTo) return;
     const piece = this.speaker.feed(this.samples.slice(this.pushedTo, upTo));
     const stream = await this.stream();
@@ -561,7 +583,8 @@ export class VoiceStream implements SocketHandler {
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
   private stream(): Promise<VoiceTurn> {
-    this.opened ??= this.call(() => this.parts.engine.openTurn());
+    const open = (): Promise<VoiceTurn> => this.call(() => this.parts.engine.openTurn());
+    this.opened ??= isDictation(this.start) ? Promise.resolve(new PartedTurn(open)) : open();
     return this.opened;
   }
 
