@@ -393,6 +393,7 @@
   .fy-ex-choices .fy-ex-picks {
     gap: 8px;
   }
+  .fy-ex-choices .fy-ex-go,
   .fy-ex-choices .fy-ex-pick {
     min-height: 60px;
     padding-block: 6px;
