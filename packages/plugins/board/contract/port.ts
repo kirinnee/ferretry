@@ -94,11 +94,18 @@ export interface BoardApi {
   /**
    * A task and everything under it that is still on the board, as stored, each with the structural events of its history (its newest
    * sixty: `history` opens with `created` when none was left out). Bounded ({@link TASK_FAMILY_LIMIT}); `cut` says that more exist. A
-   * daemon-side read for a plugin that adds up what a task took, no route: the caller has already checked who asks. Additive.
+   * daemon-side read for a plugin that adds up what a task took, no route: the caller has already checked who asks. `gone`: what was
+   * dropped or archived below it too, for work that is over was still work. Additive.
    */
-  family?(id: TaskId): Promise<TaskFamily | undefined>;
-  /** The tasks these ferrets own or hold, as stored, with the same events; bounded and `cut` as in {@link family}. Additive. */
-  tasksOf?(ferrets: readonly FerretId[]): Promise<TasksRead>;
+  family?(id: TaskId, options?: { readonly gone?: boolean }): Promise<TaskFamily | undefined>;
+  /**
+   * The tasks these ferrets own or hold, as stored, with the same events; bounded and `cut` as in {@link family}. `gone`: the archived
+   * ones too that were on the board at some moment between the two (epoch ms). Additive.
+   */
+  tasksOf?(
+    ferrets: readonly FerretId[],
+    options?: { readonly gone?: { readonly from: number; readonly to: number } },
+  ): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */

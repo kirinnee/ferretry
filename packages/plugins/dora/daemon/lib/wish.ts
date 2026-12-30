@@ -98,7 +98,7 @@ export class WishReader {
     if (board === undefined) throw new ApiError(503, 'Board is off, so there are no tasks.', 'plugin_unavailable');
     if (board.family === undefined || board.tasksOf === undefined)
       throw new ApiError(503, 'This Board cannot say what hangs below a task.', 'plugin_unavailable');
-    const found = await board.family(id);
+    const found = await board.family(id, { gone: true });
     if (found === undefined) throw new ApiError(404, `There is no task ${id}.`, 'not_found');
     // The newest event of every task in it: a move, a note or a new part makes the wish a new one to read.
     const story = [found.task, ...found.below].map(each => `${each.id}:${String(each.history.at(-1)?.seq)}`).join();
@@ -219,7 +219,7 @@ export class WishReader {
     whole: Range,
   ): Promise<{ readonly holds: readonly Hold[]; readonly cut: boolean }> {
     const known = new Set(family.map(({ id }) => id));
-    const read = await this.deps.board()?.tasksOf?.(ferrets as unknown as readonly FerretId[]);
+    const read = await this.deps.board()?.tasksOf?.(ferrets as unknown as readonly FerretId[], { gone: whole });
     const rest = (read?.tasks ?? []).filter(({ id }) => !known.has(id));
     return { holds: this.#holds(rest, whole), cut: read?.cut === true };
   }
@@ -259,7 +259,7 @@ export class WishReader {
     const theirs =
       free.length === 0
         ? []
-        : ((await this.deps.board()?.tasksOf?.(free as unknown as readonly FerretId[]))?.tasks ?? []);
+        : ((await this.deps.board()?.tasksOf?.(free as unknown as readonly FerretId[], { gone: whole }))?.tasks ?? []);
     const known = new Set<string>(family.map(({ id }) => id));
     const elsewhere = new Set(
       theirs
