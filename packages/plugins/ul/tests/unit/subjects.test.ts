@@ -11,7 +11,11 @@ const world = (over: Partial<WordWorld> = {}): WordWorld => ({
       ? { topic: 'T1', project: 'garden', ferret: 'f-own' }
       : id === 'K2'
         ? { project: 'shed', ferret: 'f-own' }
-        : undefined,
+        : id === 'K3'
+          ? { topic: 'T1', ferret: 'f-own' }
+          : id === 'K4'
+            ? { project: 'garden' }
+            : undefined,
   mayTouch: (caller, target) => caller === target || (caller === 'f-lead' && target === 'f-own'),
   projectOfFerret: async ferret =>
     ferret === 'f-lone' ? undefined : ferret === 'f-own' ? { project: 'garden', repo: 'api' } : { project: 'garden' },
@@ -46,6 +50,18 @@ describe('the namespaces of a text, nearest first', () => {
     ]);
     // The ferret is of another project than the task: only the project folder.
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
+  });
+
+  test('a task keeps the project it has: with its ferret in that project, the repository too; in another project or with no ferret, the project alone; with no project it borrows none from its ferret', async () => {
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toEqual([
+      'topic:T1',
+      'project:garden|api',
+      'project:garden',
+    ]);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K4' }))).toEqual(['project:garden']);
+    // f-own stands in the project garden with a repository, but the task has no project: its words are its topic's alone.
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K3' }))).toEqual(['topic:T1']);
   });
 
   test('a topic: itself and the project of its lead; a task: its topic and project; a chat: its project', async () => {
