@@ -97,6 +97,7 @@ export default implementCli(manifest, {
       output,
       files: filesOf(extras),
       binary: BINARY,
+      ownFerret: own,
       ...(pluginOff === undefined
         ? {}
         : {
