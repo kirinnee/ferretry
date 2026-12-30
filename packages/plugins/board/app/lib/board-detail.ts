@@ -357,7 +357,11 @@ const FIELD_WORDS: Readonly<Record<BoardEditableField, string>> = {
 
 /** The task has a PR, a branch, a doc or a release to show. */
 export const hasLinks = (task: Pick<TaskView, 'links' | 'shippedIn'>): boolean =>
-  prHistory(task).length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
+  prHistory(task).length > 0 ||
+  task.links.branch !== null ||
+  task.links.docs.length > 0 ||
+  task.links.onMerge !== undefined ||
+  task.shippedIn !== null;
 
 /** Who said the ask and where, in the parts the section strings together. */
 export interface AskOrigin {

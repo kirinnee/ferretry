@@ -9,6 +9,7 @@ export * from './fits.ts';
 export * from './heading-line.ts';
 export * from './held-lines.ts';
 export * from './lead-news.ts';
+export * from './notices.ts';
 export * from './inquiry.ts';
 export * from './kinds.ts';
 export * from './open-work.ts';
