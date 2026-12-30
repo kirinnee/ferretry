@@ -83,11 +83,15 @@ export const broughtBack = (task: Task, reason: string | undefined, index: Board
 };
 
 /** What the ferret that has the task reads when it is back. */
-export const backSentence = (task: Task, asked: string | undefined): string =>
-  [
-    `The owner brought ${formatTaskRef(task)} "${task.title}" back. It is at ${task.work.stage} again, where it was before the drop.`,
+export const backSentence = (task: Task, asked: string | undefined): string => {
+  // Who moved it out of the drop is named in the last move; a story that does not end with that move is the owner's word, as it always was.
+  const last = task.history.at(-1);
+  const by = last?.type === 'staged' && last.from === 'dropped' ? last.actor : undefined;
+  return [
+    `${by?.kind === 'ferret' ? by.name : 'The owner'} brought ${formatTaskRef(task)} "${task.title}" back. It is at ${task.work.stage} again, where it was before the drop.`,
     asked ??
       (isPhase(task.work.stage)
         ? `Read it (fy task show ${task.id}), then go on with it.`
         : 'Leave it until they say how it goes on.'),
   ].join(' ');
+};

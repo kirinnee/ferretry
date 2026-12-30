@@ -57,6 +57,8 @@ export interface CorrectionFacts {
   readonly review?: ReviewStanding | undefined;
   /** The owner's own words let it begin without a plan, and they were found in what he wrote. */
   readonly leave?: boolean;
+  /** Whether the caller may take the task out of its drop: the sentence that refuses it, `null` when it may. Absent: the board's own caller, which reads the story (older rule). */
+  readonly drop?: string | null | undefined;
 }
 
 export interface Correction extends StageChange {
@@ -123,8 +125,9 @@ const noYesNoun = ({ spec, kind }: WorkBlock): string => {
 };
 
 /** What a drop allows: only one that is KNOWN to be a ferret's may be taken back. The owner's stands, and so does one nobody can read any more. */
-const droppedRefusal = (task: Task): string | undefined => {
+const droppedRefusal = (task: Task, drop?: string | null): string | undefined => {
   if (task.dropped === null) return undefined;
+  if (drop !== undefined) return drop === null ? undefined : drop;
   const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
   if (by !== 'ferret')
     return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}. Only the owner brings it back, on its page or with fy task bring-back ${task.id} in their own terminal`;
@@ -162,7 +165,7 @@ export const correctedWork = (
   if (forbidden !== undefined) return refuse(forbidden);
   if (from === 'superseded')
     return refuse(`&${task.id} was replaced by a newer task, and that one has the work now: this one does not move`);
-  const over = droppedRefusal(task);
+  const over = droppedRefusal(task, facts.drop);
   if (over !== undefined) return refuse(over);
 
   const known = specFactsOf(work);
