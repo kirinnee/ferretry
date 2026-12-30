@@ -158,6 +158,18 @@ describe('the second word and the notice', () => {
     expect(w.did).toEqual(['notice A12 F3 runs=true']);
   });
 
+  test('the word fell out of what is read of the story: it is known all the same, and the notice comes', async () => {
+    const w = world([QUESTION]);
+    await w.rule.look();
+    w.held.task = boardTask({ id: 'F3' as TaskId, owner: 'f1' });
+    w.held.now = at(20);
+    await w.rule.look();
+    expect(w.did).toHaveLength(2);
+    w.held.now = at(21);
+    await w.rule.look();
+    expect(w.did.slice(2)).toEqual(['notice A12 F3 runs=true']);
+  });
+
   test('two looks at once say one word', async () => {
     const w = world([QUESTION]);
     await Promise.all([w.rule.look(), w.rule.look()]);

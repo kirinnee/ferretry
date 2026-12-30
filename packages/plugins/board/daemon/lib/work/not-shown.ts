@@ -119,6 +119,9 @@ export class NotShown {
   /** When each open question was last seen on an item, or went to another lead: what came before that is over. Kept while the daemon runs; after a start the time it was asked counts. */
   private readonly lastSeen = new Map<string, number>();
 
+  /** When the word about each question went out, for a story that has grown past what is read of it: a word that is forgotten would keep the notice away for good. */
+  private readonly toldAt = new Map<string, number>();
+
   /** One look at a time: the clock's and one after a task changed hands say nothing twice. */
   private looking: Promise<void> = Promise.resolve();
 
@@ -135,6 +138,7 @@ export class NotShown {
       const open = await this.ports.questions.open();
       const here = new Set(open.map(question => question.id));
       for (const id of this.lastSeen.keys()) if (!here.has(id)) this.lastSeen.delete(id);
+      for (const id of this.toldAt.keys()) if (!here.has(id)) this.toldAt.delete(id);
       const hidden = open.filter(question => question.stands !== 'seen');
       for (const question of open) if (question.stands === 'seen') this.lastSeen.set(question.id, this.ports.nowMs());
       // Shown, answered or taken back: the notice about it says nothing true any more.
@@ -159,7 +163,8 @@ export class NotShown {
     if (question.stands === 'seen') return;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
     const told = toldOf(task, question);
-    const toldAt = told.at !== undefined && told.at >= hiddenSince ? told.at : undefined;
+    const last = Math.max(told.at ?? 0, this.toldAt.get(question.id) ?? 0);
+    const toldAt = last >= hiddenSince ? last : undefined;
     const lead = await this.ports.lead(task.owner);
     const due = dueFor(hiddenSince, lead, toldAt, this.ports.nowMs());
     if (due === 'nothing') return;
@@ -171,6 +176,7 @@ export class NotShown {
     const key = `not-shown-${question.id}-${String(told.times + 1)}`;
     await this.ports.note(task.id, toldNote(question), `board.${key}`);
     await this.ports.tell(task.owner, secondWord(task, question), key, task.id);
+    this.toldAt.set(question.id, this.ports.nowMs());
   }
 
   private failed(what: string, error: unknown): void {

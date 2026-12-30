@@ -124,10 +124,17 @@ const world = async (owner = LEAD, agenda = true) => {
     });
     expect(moved.status === 200 ? 'ok' : moved.body).toBe('ok');
   };
+  const note = async (text: string) => {
+    const sent = await base.host.request('POST', `/v1/board/tasks/${id}`, {
+      body: { action: 'note', text },
+      headers: as('owner'),
+    });
+    expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+  };
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
+    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage, note },
     /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
     askedAfter: (minutes: number) => {
       store.clock = minutes * 60;
@@ -195,6 +202,18 @@ describe('a plan no item shows', () => {
     expect(await write('said again')).toStartWith(
       `The owner does NOT see it yet: no open item of yours names &${w.id}.`,
     );
+    await w.host.stop();
+  });
+
+  test('seven more notes come into the story after the word: it goes out once, and the notice comes', async () => {
+    const w = await world();
+    await w.later(2);
+    expect(await w.words()).toHaveLength(1);
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) await w.note(`the bed number ${String(n)} is measured`);
+    await w.later(9);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(1);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
     await w.host.stop();
   });
 
