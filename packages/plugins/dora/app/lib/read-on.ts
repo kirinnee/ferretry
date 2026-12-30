@@ -4,7 +4,7 @@
  */
 import type { Wish } from '../../contract/index.ts';
 
-export const READ_ON_MS = 2_000;
+const READ_ON_MS = 2_000;
 const LONGEST_MS = 60_000;
 
 export interface ReadOn {
