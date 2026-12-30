@@ -247,7 +247,9 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     return await attempt(
       'an agenda',
       async () => {
-        const made = must(await call('POST', '/v1/agendas', who, body, topicsOff), 'an agenda');
+        // Each item is a different question: the daemon refuses one that looks like an open one unless the writer says so.
+        const sent = { ...(body as object), newItem: { reason: 'a different made-up question' } };
+        const made = must(await call('POST', '/v1/agendas', who, sent, topicsOff), 'an agenda');
         return { id: String(made.id), etag: String(made.etag) };
       },
       { id: '', etag: '' },
@@ -394,7 +396,8 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     urgency: 1,
   });
   await answer(answeredWords.id, { type: 'words', text: 'Hold on, I will look at the room tonight.' });
-  const request = await raise(zeus, {
+  // A ferret cannot raise a Request (its raise lands in the Inbox): the owner's own raise is one.
+  const request = await raise(human, {
     agenda: agendaBody(kitchen, 'Allow the lamp purchase', choice('yes', 'no', 'lamp')),
     urgency: 2,
     request: {
