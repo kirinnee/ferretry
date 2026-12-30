@@ -488,6 +488,101 @@ for (const [width, wide] of [
   );
 
 /**
+ * THE CARDS OVER THE TABS TAKE LITTLE ROOM: the overview stands at the top and the content follows at once, by room and never by a fold. The first screen
+ * of a phone is what stands between the shell's own head (header, tabs, the row of arrows: 148 px at 390x844) and the buttons with the message box (176 px);
+ * the lines of the words under the tabs that END above that line are the lines read at first sight. THE AIM IS EIGHT with three boxes of two lines each; this row asserts what is true today, SIX: the boxes
+ * give back 77 px (the name on the line of the words, "More" at the end of them, less air), and the pick of the first answer stands on one line with its reason.
+ * The rest of the room is the headings of "Now" and the row of tabs (the eye jumps by them: they stay on lines of their own), and no word is made smaller or
+ * folded to get the other two. At 360x640 the window is 316 px and the boxes alone are 170: no line of the words is in sight without one roll (known).
+ */
+const FIRST_SIGHT = { above: 148, below: 176 };
+const LINES_AT_FIRST_SIGHT = 6;
+check(
+  'three cards of two lines leave at least six lines of the words in the first screen of a phone, nothing cut, a 44 px press for More',
+  () =>
+    scene.open({ width: 390, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=studio-light&item=5');
+      await page.waitForSelector('[data-item-overview]');
+      await settled(page);
+      const seen = await page.evaluate(({ above, below }) => {
+        const limit = window.innerHeight - above - below;
+        const spans: { top: number; bottom: number }[] = [];
+        for (const block of document.querySelectorAll('[role="tabpanel"] p, [role="tabpanel"] li')) {
+          const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            if ((node.textContent ?? '').trim() === '') continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects())
+              if (rect.height > 0) spans.push({ top: rect.top, bottom: rect.bottom });
+          }
+        }
+        spans.sort((a, b) => a.top - b.top);
+        const lines: { top: number; bottom: number }[] = [];
+        for (const span of spans) {
+          const last = lines[lines.length - 1];
+          if (last !== undefined && span.top < last.bottom - 3) last.bottom = Math.max(last.bottom, span.bottom);
+          else lines.push({ ...span });
+        }
+        const cards = [...document.querySelectorAll<HTMLElement>('[data-item-card]')].map(card => ({
+          name: card.getAttribute('data-item-card'),
+          lines: Math.round(card.getBoundingClientRect().height),
+          // the words end inside the card (the press area of More reaches past it and is no part of the words)
+          cut: [...card.querySelectorAll('p')].some(
+            each => each.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom + 0.5,
+          ),
+          size: Math.round(Number.parseFloat(getComputedStyle(card.querySelector('p') as Element).fontSize)),
+          nameOnLine: (() => {
+            const name = card.querySelector('.fy-item-card__name')?.getBoundingClientRect();
+            const first = card.querySelector('p')?.getClientRects()[0];
+            return name !== undefined && first !== undefined && name.top < first.bottom && name.bottom > first.top;
+          })(),
+        }));
+        const more = document.querySelector('[data-item-card-more]');
+        const box = more?.getBoundingClientRect();
+        const hit = (dy: number): boolean =>
+          box !== undefined &&
+          document
+            .elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + dy)
+            ?.closest('[data-item-card-more]') === more;
+        return {
+          limit,
+          seen: lines.filter(line => line.bottom <= limit).length,
+          cards,
+          moreAtEnd: box !== undefined && box.height < 30,
+          press: { up: hit(-12), farUp: hit(-21), down: hit(21) },
+        };
+      }, FIRST_SIGHT);
+      expect(
+        seen.seen,
+        `lines of the words seen at first sight (the window is ${seen.limit} px of the page)`,
+      ).toBeGreaterThanOrEqual(LINES_AT_FIRST_SIGHT);
+      expect(
+        seen.cards.map(card => [card.name, card.cut, card.size, card.nameOnLine]),
+        'whole, 15 px, the name on the line of the words',
+      ).toEqual([
+        ['Context', false, 15, true],
+        ['Where we are', false, 15, true],
+        ['What I need from you', false, 15, true],
+      ]);
+      expect(
+        seen.cards.every(card => card.lines <= 60),
+        'three boxes of two lines each',
+      ).toBe(true);
+      expect(seen.moreAtEnd, '"More" ends the words, on their line').toBe(true);
+      expect(
+        seen.press,
+        'a press 12 px above and 21 px below its middle is on "More"; 21 px above it is the line over it, not "More" (44 px: 4 up, the rest down)',
+      ).toEqual({
+        up: true,
+        farUp: false,
+        down: true,
+      });
+      expect(run.errors).toEqual([]);
+    }),
+);
+
+/**
  * A NOTICE IS NEVER FOLDED (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
  * "Context" of a notice (a program's item whose only answer is Got it, no tabs) show all their words, never a max height and never a More, however long: the page
  * rolls, and its Got it stays at the foot of the window, in the flow at the end, so the last line is never under it.
