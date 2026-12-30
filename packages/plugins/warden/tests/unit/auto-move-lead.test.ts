@@ -499,7 +499,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
 
     // Assert: a scheduled move first waits, and says so; an approved one never waits.
     should(waiting.actions[0]?.detail).containEql('waits up to 5 minutes');
-    should(sweep.actions[0]?.detail).containEql('left it where it is');
+    should(sweep.actions[0]?.detail).containEql('does not let the Warden stop them');
     should(sweep.actions[0]?.detail).containEql('The Warden will check again.');
     should(sweep.actions[0]?.detail).not.containEql('Approve it again');
     should(approved.told[0]?.cause).containEql({ why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true } });
