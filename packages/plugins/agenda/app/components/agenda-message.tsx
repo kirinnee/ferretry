@@ -142,7 +142,10 @@ function AskedBlock({ asked }: { readonly asked: AskedQuestion }) {
   );
 }
 
-function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly titleOf: ReplyTitleLookup }) {
+/** What the reader keeps of the line "only a press can allow it": the second half of the card's line is said only then. */
+type PartWithPress = OwnerReplyPart & { readonly needsPress?: true };
+
+function ReplyPart({ part, titleOf }: { readonly part: PartWithPress; readonly titleOf: ReplyTitleLookup }) {
   const titles = part.items
     .map(item => item.title ?? titleOf(item.id))
     .filter((title): title is string => title !== undefined && title !== '');
@@ -182,7 +185,11 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
         <AskedBlock asked={asked} key={at} />
       ))}
       {part.nothingAnswered === true ? (
-        <p className="fy-agenda-msg-nothing">Nothing was answered: only a press on the item counts.</p>
+        <p className="fy-agenda-msg-nothing">
+          {part.needsPress === true
+            ? 'Nothing was answered: only a press on the item counts.'
+            : 'Nothing was answered.'}
+        </p>
       ) : null}
       {part.note === undefined ? null : (
         <p className="fy-agenda-msg-note">

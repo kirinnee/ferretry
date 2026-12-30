@@ -203,7 +203,18 @@ describe('the reply card in the real chat', () => {
         await page
           .locator('.fy-agenda-msg')
           .nth(STATES.length - 1)
-          .waitFor({ timeout: 120_000 });
+          .waitFor({ timeout: 60_000 })
+          .catch(async error => {
+            const seen = await page.evaluate(() => ({
+              user: document.querySelectorAll('.fy-message-user').length,
+              cards: document.querySelectorAll('.fy-agenda-msg').length,
+              kinds: [...document.querySelectorAll('[data-transcript-kind]')]
+                .map(each => each.getAttribute('data-transcript-kind'))
+                .join(','),
+              text: document.body.innerText.slice(0, 600),
+            }));
+            throw new Error(`no card: ${JSON.stringify(seen)} (${String(error).slice(0, 80)})`);
+          });
         await pageSettled(page);
         const bubbles = page.locator('.fy-message-user:has(> .fy-agenda-msg)');
         expect(await bubbles.count()).toBe(STATES.length);

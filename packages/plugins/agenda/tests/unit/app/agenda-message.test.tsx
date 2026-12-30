@@ -355,6 +355,27 @@ describe('the reply card holds the item: the question, the choices and what was 
     expect(answered.root.textContent).not.toContain('Wrote about');
   });
 
+  it('the second half of the line ("only a press on the item counts") is said only when the reader kept needsPress', async () => {
+    const part = {
+      kind: 're',
+      items: [{ id: 'A5', title: 'Which bed first' }],
+      words: 'Only the front row.',
+      nothingAnswered: true,
+    } as const;
+    const show = async (reply: unknown) => {
+      mounted = await mountShell(
+        <OwnerReplyCards reply={reply as never} text="sent text" titleOf={() => undefined} />,
+        AGENDA_SCREENS as never,
+      );
+      return mounted.container;
+    };
+    const without = await show({ parts: [part] });
+    expect(textOf(without, '.fy-agenda-msg-nothing')).toBe('Nothing was answered.');
+    await mounted?.unmount();
+    const withPress = await show({ parts: [{ ...part, needsPress: true }] });
+    expect(textOf(withPress, '.fy-agenda-msg-nothing')).toBe('Nothing was answered: only a press on the item counts.');
+  });
+
   it('words about something only a press can allow: one small line says that nothing was answered', async () => {
     const text = aboutItemText(itemOf(['Allow', 'Not now'], 'May I run the script?'), 'Yes, the front row.', {
       needsPress: true,

@@ -69,6 +69,7 @@ const PARTS: Record<string, readonly OwnerReplyPart[]> = {
         { question: 'May I run the script in the garden folder?', choices: [{ label: 'Allow' }, { label: 'Not now' }] },
       ],
       nothingAnswered: true,
+      needsPress: true,
     }),
   ],
   form: [
