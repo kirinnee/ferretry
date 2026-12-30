@@ -150,6 +150,8 @@ export const ToolLoginAddSchema = z.strictObject({
   label: z.string().trim().min(1).max(80).optional(),
 });
 export type ToolLoginAdd = z.infer<typeof ToolLoginAddSchema>;
+/** The code of the refusal when a ferret that is kept here was on an earlier account of this id: the next free id is asked for instead. */
+export const TOOL_LOGIN_USED = 'tool_login_used';
 /** `PATCH /v1/logins/tool/:loginId`: `null` takes the label away. */
 export const ToolLoginEditSchema = z
   .strictObject({ label: z.string().trim().min(1).max(80).nullable().optional(), disabled: z.boolean().optional() })
@@ -198,7 +200,7 @@ export const toolLoginUnknown = (tool: string, id: string): string =>
 export const toolLoginOff = (tool: string, id: string, until?: string): string =>
   `The ${tool} account ${id} is switched off${until === undefined ? '' : ` until ${until}`}. Switch it on in Settings, Logins, ${OTHER_WAY}`;
 export const toolLoginMissing = (tool: string, id: string): string =>
-  `There is no ${tool} account ${id} on this computer. Add it in Settings, Logins, ${OTHER_WAY}`;
+  `There is no ${tool} account ${id} on this computer. Choose another account at the runtime, or add one in Settings, Logins`;
 export const toolLoginTwice = (tool: string, id: string): string =>
   `The ${tool} account ${id} has the same name as another login here. Remove one of the two in Settings, Logins, ${OTHER_WAY}`;
 /** Its folder is not only its own: a link, or a second name on the disk, would spend somebody else's sign-in. */

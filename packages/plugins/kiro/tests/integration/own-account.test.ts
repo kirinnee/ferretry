@@ -97,14 +97,14 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 const start = (f: World, spec: LaunchSpec) => f.harness.start(spec, f.runner, emptyChildEnvironment());
-const decide = (f: World, login?: string) =>
+const decide = (f: World, login?: string, by: 'owner' | 'resume' = 'owner') =>
   f.probe.decide({
     ferret: sampleLaunchSpec().ferret,
     name: 'Fern',
     role: 'lead',
     harness: 'kiro',
     folder: '/work',
-    by: 'owner',
+    by,
     ...(login === undefined ? {} : { login }),
   });
 
@@ -179,6 +179,24 @@ describe('a start on an own account', () => {
     // A sign-in that ended after the yes: the launch itself refuses, and nothing starts.
     await expect(start(f, await f.specOn('work'))).rejects.toThrow('The Kiro account work is not signed in');
     expect(f.runner.starts).toBe(0);
+  });
+
+  test('an ended ferret whose record names the account alone: the account removed and a new one made under the same shown name, it is refused as gone', async () => {
+    const f = await world();
+    await f.signInTo('work', 'work signed in');
+    expect((await decide(f, 'work', 'resume')).allow).toBe(true);
+    f.asked.length = 0;
+    // Removed; the next one that is called Work has the next id (Logins never gives out one that a kept ferret names).
+    f.accounts.delete('work');
+    await rm(f.accountAt('work'), { recursive: true });
+    f.accounts.set('work-2', {});
+    await f.signInTo('work-2', 'somebody else signed in');
+    expect(await decide(f, 'work', 'resume')).toEqual({
+      allow: false,
+      reason:
+        'There is no Kiro account work on this computer. Choose another account at the runtime, or add one in Settings, Logins',
+    });
+    expect(f.asked).toEqual([]);
   });
 
   test('switched off, or its folder not only its own: refused by its name', async () => {

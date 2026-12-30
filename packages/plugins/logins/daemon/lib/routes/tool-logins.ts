@@ -50,7 +50,9 @@ async function acting(call: CallContext, what: string, work: () => Promise<ToolL
   }
 }
 
-export function toolLoginRoutes(service: Pick<ToolLoginService, 'list' | 'add' | 'edit' | 'assertFree' | 'remove'>) {
+export function toolLoginRoutes(
+  service: Pick<ToolLoginService, 'list' | 'assertNew' | 'add' | 'edit' | 'assertFree' | 'remove'>,
+) {
   return {
     'GET /v1/logins/tool': (async call => {
       const list = ToolLoginListSchema.parse(await service.list());
@@ -62,7 +64,11 @@ export function toolLoginRoutes(service: Pick<ToolLoginService, 'list' | 'add' |
     }) satisfies RouteHandler,
     'POST /v1/logins/tool': (async call => {
       const body = await parseBody(call.request, ToolLoginAddSchema);
-      return await acting(call, 'add an account', async () => await service.add(body));
+      return await answered(async () => {
+        // As a removal: what cannot be made is refused before anybody is asked for a passkey.
+        await service.assertNew(body);
+        return await acting(call, 'add an account', async () => await service.add(body));
+      });
     }) satisfies RouteHandler,
     'PATCH /v1/logins/tool/:loginId': (async call => {
       const id = loginId(call.params);

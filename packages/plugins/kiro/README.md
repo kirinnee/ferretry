@@ -40,6 +40,11 @@ Logins and never a login record. A person picks it at a runtime; Ferretry never 
 - **Only those links lead to an account.** Anything else at their names goes at the next start and when the ferret ends; until then a
   ferret that runs may stay signed in after a sign-out, and the page says so.
 - **Refused by the account's name, with what to do next:** signed out, switched off, gone, or a folder with a link or a second name in it.
+- **An id is not given out twice while it means somebody.** Remove an account and add one with the same name: the shown name is the same, the id is
+  the next one (`kiro-work-2`), as long as the record of any ferret here, ended or archived, names the first. When that cannot be checked,
+  nothing is made. A copy of a setup leaves such an account out, and its runtime says that the account is not here.
+- **An ended ferret goes on with the account its runtime names now**, as with every tool. Only one whose record names no runtime goes by the
+  login in its record, and with neither it goes on with this computer's sign-in while that is allowed.
 - **A key is never beside an account.** Kiro takes a browser sign-in before `KIRO_API_KEY` (_measured_), so the command of a ferret on an
   account takes the variable out, and a ferret on a key has a browser sign-in taken out of its own data folder first.
 - _Unproven:_ a real second account, a real renewal by two ferrets at once, an organization's sign-in for an own account.
@@ -78,7 +83,8 @@ any device, checks that the page shows the same short code, and the panel says "
   sign-in is running. They are in no log, no error and no file.
 - **The setting.** The press turns `signIn: host` on inside one act, which asks a paired device for its passkey once. A cancel, ten
   minutes, a stop, a crash or a restart takes it back (`sign-in-pressed.json` in this plugin's state says that one is under way). It
-  opens this computer's sign-in as one more choice at a runtime: a runtime on a key goes on spending its key.
+  opens this computer's sign-in as one more choice at a runtime: a runtime that names a key spends that key, also while this computer's
+  sign-in is allowed, and so do its ended ferrets when they go on. (Before own accounts every Kiro ferret then spent this computer's sign-in.)
 - **Who is signed in.** Asked of Kiro (`whoami`, exit code only) before a start, after EVERY end, when the panel opens and on "Look again",
   never by a clock. Confirmed in the very second it was ended: the panel says so and offers "Use this sign-in".
   Its "no" beats a kept good end (somebody signed out at a terminal since).

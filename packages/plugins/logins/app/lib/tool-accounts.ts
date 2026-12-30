@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LoginChanged,
+  TOOL_LOGIN_USED,
   ToolLoginAddSchema,
   ToolLoginChangedSchema,
   ToolLoginEditSchema,
@@ -13,20 +14,30 @@ import {
   ToolLoginListSchema,
   type ToolLoginView,
 } from '../../contract/index.ts';
-import { type LoginsClient, refusalSentence } from './client.ts';
+import { type LoginsClient, refusalCode, refusalSentence } from './client.ts';
 import { readLogins } from './logins-api.ts';
 import { freeLoginId } from './logins-view.ts';
 
 const readToolAccounts = async (client: LoginsClient): Promise<ToolLoginList> =>
   ToolLoginListSchema.parse(await client.call('GET /v1/logins/tool', { quiet: true }));
 
-/** Makes an empty slot with this name and answers its id. A name with an @ in it is an address: it stays the label and is no part of the id. */
+/** How many ids are asked for before the machine's own sentence is shown: each one passed over was an earlier account of the same name. */
+const IDS_TO_TRY = 20;
+
+/** Makes an empty slot with this name and answers its id: the next one when a ferret still has the first from an account that is gone. A name with an @ in it is an address: it stays the label and is no part of the id. */
 export async function addToolAccount(client: LoginsClient, tool: string, label: string): Promise<string> {
   const [{ logins }, { toolLogins }] = await Promise.all([readLogins(client), readToolAccounts(client)]);
   const taken = new Set([...logins, ...toolLogins].map(login => login.id as string));
-  const id = freeLoginId(tool, label.includes('@') ? 'other' : label, taken);
-  await client.call('POST /v1/logins/tool', { body: ToolLoginAddSchema.parse({ id, harness: tool, label }) });
-  return id;
+  for (let tries = 1; ; tries += 1) {
+    const id = freeLoginId(tool, label.includes('@') ? 'other' : label, taken);
+    try {
+      await client.call('POST /v1/logins/tool', { body: ToolLoginAddSchema.parse({ id, harness: tool, label }) });
+      return id;
+    } catch (error) {
+      if (refusalCode(error) !== TOOL_LOGIN_USED || tries === IDS_TO_TRY) throw error;
+      taken.add(id);
+    }
+  }
 }
 
 export const editToolAccount = async (client: LoginsClient, id: string, edit: ToolLoginEdit): Promise<void> => {

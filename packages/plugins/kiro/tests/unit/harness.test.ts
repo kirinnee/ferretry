@@ -875,6 +875,16 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     for (const world of [f, out]) await world.host.stop();
   });
 
+  test('an ended ferret with no login goes on with this computer’s sign-in while that is allowed, and with nothing else', async () => {
+    const ended = { ...ask(), by: 'resume' } as const;
+    const f = await fixture({ signIn: 'host' });
+    expect(await f.probe.decide(ended)).toEqual({ allow: true });
+    const off = await fixture({ whoami: 'signed-in' });
+    expect((await off.probe.decide(ended)).reason).toContain('not signed in on this computer');
+    expect(whoamiCalls(off)).toEqual([]);
+    for (const world of [f, off]) await world.host.stop();
+  });
+
   test('a ferret on a key spends its key while others spend this computer’s sign-in; a fast start, or a Kiro that cannot run at all, is refused plainly', async () => {
     const f = await fixture({ signIn: 'host', whoami: 'signed-out' });
     expect(await f.probe.decide(ask('key'))).toEqual({ allow: true });

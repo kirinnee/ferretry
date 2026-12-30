@@ -10,6 +10,7 @@ import type { LoginId, ToolLoginFile } from '../../contract/index.ts';
 import { ToolLoginFolders } from '../adapters/credentials/tool-login-folder.ts';
 import { toolLoginFiles } from '../lib/config.ts';
 import { toolLoginRoutes } from '../lib/routes/tool-logins.ts';
+import { keptRecordNames } from '../lib/tool-logins/kept-records.ts';
 import { ToolLoginService } from '../lib/tool-logins/service.ts';
 import type { LoginsFeature } from './types.ts';
 
@@ -43,6 +44,7 @@ export default {
           .catch(() => undefined);
         return ferrets === undefined || ferrets.some(ferret => ferret.login === id && ferret.state !== 'stopped');
       },
+      keptOn: async id => await keptRecordNames(uses.ferrets.current(), id),
       // `absent`: a file that appeared at the same moment is never written over.
       create: async (id, file) =>
         await config.writeAsCaller(TOOL_LOGINS_CONFIG, id, whole(file), { ifMatch: 'absent' }),

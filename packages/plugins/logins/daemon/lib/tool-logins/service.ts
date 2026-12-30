@@ -7,6 +7,7 @@ import { err, ok } from '@ferretry/std';
 import {
   type LentSignIn,
   OWN_ACCOUNT_TOOLS,
+  TOOL_LOGIN_USED,
   type ToolLogin,
   type ToolLoginAdd,
   type ToolLoginChanged,
@@ -26,10 +27,10 @@ import {
 } from '../../../contract/index.ts';
 import { activeDisable } from '../shared/disabled.ts';
 
-/** A change that was not made, in one sentence. `unknown`: there is no such account. */
+/** A change that was not made, in one sentence. `unknown`: there is no such account; `used`: a ferret of an account that is gone has the id. */
 export class ToolLoginRefusal extends Error {
   constructor(
-    readonly code: 'tool_login_refused' | 'tool_login_unknown',
+    readonly code: 'tool_login_refused' | 'tool_login_unknown' | typeof TOOL_LOGIN_USED,
     message: string,
   ) {
     super(message);
@@ -58,6 +59,8 @@ interface ToolLoginDeps {
   readonly usedBy: (id: string) => Promise<readonly string[]>;
   /** Whether a ferret that has not ended is on it; `true` when that cannot be told. */
   readonly ferretOn: (id: string) => Promise<boolean>;
+  /** Whether the record of any ferret that is kept here names it, an ended or archived one too; `undefined` when that cannot be told. */
+  readonly keptOn: (id: string) => Promise<boolean | undefined>;
   readonly create: (id: string, file: ToolLoginFile) => Promise<ConfigWriteOutcome>;
   readonly patch: (id: string, patch: Readonly<Record<string, unknown>>) => Promise<ConfigWriteOutcome>;
   readonly remove: (id: string) => Promise<ConfigWriteOutcome>;
@@ -179,8 +182,8 @@ export class ToolLoginService {
     };
   }
 
-  async add(asked: ToolLoginAdd, clonedFrom?: string): Promise<ToolLoginChanged> {
-    const { id, harness, label } = asked;
+  /** Throws when there cannot be such an account: asked before the passkey and again right before anything is made. */
+  async assertNew({ id, harness }: Pick<ToolLoginAdd, 'id' | 'harness'>): Promise<void> {
     const signIn = this.deps.signIn(harness);
     if (!isOwnAccountTool(harness) || signIn === undefined)
       return refuse(`${this.deps.toolName(harness)} takes no accounts of its own here`);
@@ -189,6 +192,20 @@ export class ToolLoginService {
     if (id === harness) return refuse(`${id} is the name of this computer’s own sign-in. Choose another name`);
     if (!this.deps.free(id) || this.deps.otherLogin(id))
       return refuse(`There is a login ${id} here already. Choose another name`);
+    const kept = await this.deps.keptOn(id);
+    if (kept === undefined)
+      return refuse(`Ferretry cannot check right now whether ${id} was used before, so nothing was changed. Try again`);
+    // Woken, that ferret would go on with the sign-in of whoever has the id now.
+    if (kept)
+      throw new ToolLoginRefusal(
+        TOOL_LOGIN_USED,
+        `A ferret here was on an earlier account ${id}, so this name is not given out again. Choose another name`,
+      );
+  }
+
+  async add(asked: ToolLoginAdd, clonedFrom?: string): Promise<ToolLoginChanged> {
+    await this.assertNew(asked);
+    const { id, harness, label } = asked;
     // Emptied BEFORE the name exists: from then on a start can only find what this account's own sign-in wrote.
     await this.deps.folders
       .make(harness, id)
@@ -205,8 +222,8 @@ export class ToolLoginService {
   }
 
   /**
-   * The slots a copy of a setup names, each made like one a person adds: an empty folder and a name. One whose name is taken here, or whose
-   * tool takes none on this computer, is left out; nothing that is here changes.
+   * The slots a copy of a setup names, each made like one a person adds: an empty folder and a name. One whose name is taken here or was an
+   * earlier account's, or whose tool takes none on this computer, is left out; nothing that is here changes.
    */
   async adopt(slots: readonly ToolLoginSlot[], from: string): Promise<readonly string[]> {
     const made: string[] = [];

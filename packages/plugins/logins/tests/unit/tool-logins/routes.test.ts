@@ -20,8 +20,10 @@ function world(refusal?: Error) {
   const done: string[] = [];
   const routes = toolLoginRoutes({
     list: async () => LIST,
-    add: async asked => {
+    assertNew: async () => {
       if (refusal !== undefined) throw refusal;
+    },
+    add: async asked => {
       done.push('add');
       return { id: asked.id, change: 'added' };
     },
@@ -105,6 +107,14 @@ describe('what asks for a passkey', () => {
 });
 
 describe('a refusal', () => {
+  it('of an id that cannot be given out comes before the passkey, with a code the page goes on by', async () => {
+    const used = world(new ToolLoginRefusal('tool_login_used', 'A ferret here was on an earlier account x'));
+    await expect(used.ask('POST /v1/logins/tool', phone(false), { id: 'x', harness: 'kiro' })).rejects.toMatchObject({
+      status: 409,
+      code: 'tool_login_used',
+    });
+    expect(used.done).toEqual([]);
+  });
   it('is the service’s own sentence: 409, and 404 for an account that is not here; a bad id is 400', async () => {
     const refused = world(new ToolLoginRefusal('tool_login_refused', 'There is a login x here already'));
     const add = 'POST /v1/logins/tool';

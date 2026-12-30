@@ -268,4 +268,30 @@ describe('Add another account', () => {
     expect(await addToolAccount(m.client, 'kiro', 'ada@studio.example')).toBe('kiro-other-2');
     expect(m.did()[0]?.body).toEqual({ id: 'kiro-other-2', harness: 'kiro', label: 'ada@studio.example' });
   });
+
+  it('an id that a ferret of an earlier account still has is passed over: the next one is taken, and the shown name stays', async () => {
+    const refusal = (code: string) => Object.assign(new Error(`refused: ${code}`), { status: 409, code });
+    const m = machine([]);
+    const used = new Set(['kiro-work', 'kiro-work-2']);
+    const client = {
+      ...m.client,
+      call: async (route: string, init: { body?: unknown } = {}) => {
+        if (route === 'POST /v1/logins/tool' && used.has((init.body as { id: string }).id))
+          throw refusal('tool_login_used');
+        return await m.client.call(route as never, init as never);
+      },
+    } as unknown as typeof m.client;
+    expect(await addToolAccount(client, 'kiro', 'Work')).toBe('kiro-work-3');
+    expect(m.did().map(call => call.body)).toEqual([{ id: 'kiro-work-3', harness: 'kiro', label: 'Work' }]);
+    // It ends: a machine that refuses every id is believed, and any other refusal at once.
+    for (const [code, times] of [
+      ['tool_login_used', 20],
+      ['tool_login_refused', 1],
+    ] as const) {
+      m.now.refuse = refusal(code);
+      const before = m.did().length;
+      await expect(addToolAccount(m.client, 'kiro', 'Work')).rejects.toThrow(code);
+      expect(m.did().length - before).toBe(times);
+    }
+  });
 });

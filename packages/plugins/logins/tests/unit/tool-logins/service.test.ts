@@ -24,6 +24,8 @@ function world(
     readonly says?: Record<string, 'yes' | 'no' | 'unknown' | Error>;
     readonly users?: readonly string[] | Error;
     readonly ferretOn?: boolean;
+    /** The ids a kept ferret's record names; `unknown`: nobody can say. */
+    readonly keptOn?: readonly string[] | 'unknown';
     readonly refusal?: string;
     readonly notOwn?: readonly string[];
     readonly noPlugin?: true;
@@ -73,6 +75,7 @@ function world(
       return options.users ?? [];
     },
     ferretOn: async () => options.ferretOn === true,
+    keptOn: async name => (options.keptOn === 'unknown' ? undefined : (options.keptOn ?? []).includes(name)),
     create: async (name, file) => {
       log.push(`wrote ${name}`);
       if (options.outcome === undefined) files.set(name, file);
@@ -227,6 +230,27 @@ describe('a change', () => {
     expect(w.files.get('kiro-home')).toEqual({ harness: 'kiro', label: 'Home', clonedFrom: 'studio' });
     expect(w.files.get('kiro-work')).toEqual({ harness: 'kiro', label: 'Work' });
     expect(w.log).toEqual(['made kiro.kiro-home', 'wrote kiro-home', 'told kiro-home added']);
+  });
+  test('removed, and added again under the same name: while a ferret of the first one is kept its id is not given out, by nobody', async () => {
+    const w = world({ keptOn: ['kiro-work'] });
+    await w.service.remove('kiro-work');
+    w.log.length = 0;
+    const again = { id: id('kiro-work'), harness: 'kiro', label: 'Work' };
+    await expect(w.service.add(again)).rejects.toMatchObject({
+      code: 'tool_login_used',
+      message:
+        'A ferret here was on an earlier account kiro-work, so this name is not given out again. Choose another name',
+    });
+    // A copied setup is no way around it.
+    expect(await w.service.adopt([again], 'studio')).toEqual([]);
+    expect(w.log).toEqual([]);
+    expect(w.service.refusal('kiro-work', 'kiro')).toContain('There is no Kiro account kiro-work on this computer');
+    expect(await w.service.add({ ...again, id: id('kiro-work-2') })).toMatchObject({ id: 'kiro-work-2' });
+  });
+  test('nobody can say whether a ferret was on it: nothing is made', async () => {
+    const w = world({ keptOn: 'unknown' });
+    await expect(w.service.add({ id: id('kiro-two'), harness: 'kiro' })).rejects.toThrow('cannot check right now');
+    expect(w.log).toEqual([]);
   });
   test('a taken name, the tool’s own name, a tool that takes none, a computer that takes none: nothing is made', async () => {
     const taken = world({ others: ['mine'] });
