@@ -197,8 +197,12 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly extras?: () => ComposerExtras;
   /** The answer took them: they leave the box, on every device. */
   readonly clearExtras?: () => void;
-  /** Sends what stands in it as the person's message (under an item: about that item), also where its own Send gives an answer. */
-  readonly sendMessage?: () => void;
+  /**
+   * What stands in it now as the person's message about the item it stands under, to go with an answer that is being pressed (`choice`: the one
+   * pressed). It gives the act that sends it, for the moment the answer has counted; until then, and when it never does, all of it stays in the box.
+   * `undefined`: nothing in it can go.
+   */
+  readonly messageWith?: (pressed: { readonly choice?: string | undefined }) => (() => void) | undefined;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

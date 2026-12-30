@@ -35,7 +35,7 @@ import { onwardTo } from '../../hooks/use-next-item.ts';
 import { type AgendaRound, takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
-import { askAnswers, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
+import { askAnswers, choicePressed, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
 import { answerWordsKey } from '../../lib/ask-answers.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
 import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
@@ -200,18 +200,25 @@ function Answers({
       (ready !== undefined && !roundIsOpen(ready)),
     sending: phase.kind === 'sending',
   });
-  /** Why what stands in the box cannot go with an answer now. */
-  const boxWaits = (said: string): string | undefined => boxHolds(chatBox()) ?? tooLong(said, true);
   const go = (said: string, send: (said: string) => Promise<void>): void => {
     onBusy(true);
     void send(said).finally(() => onBusy(false));
   };
-  const press = (send: (said: string) => Promise<void>): void => {
+  /** Words with no room in the answer follow it as his message about the item, once the machine has it. */
+  const press = (
+    send: (along: { said: string; counted?: (() => void) | undefined }) => Promise<void>,
+    choice: string,
+  ): void => {
     if (giving.current) return;
-    const said = boxWords(chatBox(), true);
-    const held = anew.holds() ?? boxWaits(said);
-    if (held === undefined) go(said, send);
-    else onRefused({ title, message: held });
+    const box = chatBox();
+    const said = boxWords(box, true);
+    const long = tooLong(said);
+    const held = anew.holds() ?? boxHolds(box) ?? (box?.messageWith === undefined ? long : undefined);
+    if (held !== undefined) onRefused({ title, message: held });
+    else if (long !== undefined) {
+      const counted = box?.messageWith?.({ choice });
+      go('', words => send({ said: words, counted }));
+    } else go(said, words => send({ said: words }));
   };
   const answers = shown === undefined || agenda ? [] : askAnswers(shown);
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
@@ -226,9 +233,18 @@ function Answers({
           label: answer.label,
           detail: details.get(answer.label),
           recommended: answer.label === recommended.label,
-          onPress: () => press(said => act(answer.key, answer.body(said), { said }, choiceSent(answer.label))),
+          onPress: () =>
+            press(
+              along => act(answer.key, answer.body(along.said), along, choiceSent(answer.label)),
+              choicePressed(answer),
+            ),
         }))
-      : roundChoices(ready, picked => press(said => reply(ready, withWords(picked, said), { said })));
+      : roundChoices(ready, picked =>
+          press(
+            along => reply(ready, withWords(picked, along.said), along),
+            picked.type === 'choice' ? picked.choice : '',
+          ),
+        );
   const mayAnswer = useMayAnswer();
   const awayKey = `${daemon}/${row.id}`;
   const [, putAwayNow] = useState(0);
@@ -309,7 +325,7 @@ function Answers({
   sendWords.current = () => {
     if (ready === undefined || giving.current) throw new Error('Your answer is on its way.');
     const said = boxWords(chatBox(), true);
-    const held = boxWaits(said) ?? (said === '' ? 'Write your answer first.' : undefined);
+    const held = boxHolds(chatBox()) ?? tooLong(said) ?? (said === '' ? 'Write your answer first.' : undefined);
     if (held !== undefined) throw new Error(held);
     go(said, words => reply(ready, { type: 'words', text: words }, { said: words }));
   };

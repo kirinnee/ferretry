@@ -86,6 +86,7 @@ import {
   type FerretContext,
   REINSERT_TRANSCRIPTION_EVENT,
   aboutOf,
+  type PressedWith,
   referencesOf,
   reinsertTranscriptionText,
 } from './seam.ts';
@@ -639,8 +640,17 @@ export function Composer({
   const setDraft = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
-  const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean; readonly asWords: boolean } | null>(null);
-  const submitNow = useRef(async (_interrupt?: boolean, _byKey?: boolean, _asWords?: boolean): Promise<void> => {});
+  const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean } | null>(null);
+  /** Whether this box is still on the page: what goes with an answer is sent when that counted, wherever he is by then. */
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  /** See `ComposerQuoteTarget.messageWith`. */
+  const withPress = useRef((_pressed: PressedWith): (() => void) | undefined => undefined);
   const [error, setError] = useState<SendFailure | null>(null);
   /** The person's own unsent text the agent's box held when this send was refused, and the last tap's fate. */
   const [occupied, setOccupied] = useState<{
@@ -884,7 +894,7 @@ export function Composer({
             draft: () => draftRef.current,
             begunAt: () => (begun.current?.key === scopeKeyNow.current ? begun.current.at : undefined),
             ...extras.target,
-            sendMessage: () => void submitNow.current(false, false, true),
+            messageWith: pressed => withPress.current(pressed),
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
@@ -1051,20 +1061,19 @@ export function Composer({
     if (left === '') draftStore.clear(sentScope);
   };
 
-  /** `asWords`: as the person's message, whatever Send would answer (a press on the item takes the words along). */
-  const submit = async (interrupt = false, byKey = false, asWords = false) => {
+  const submit = async (interrupt = false, byKey = false) => {
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
     const leaves = formLeaves?.(draft, interrupt);
     const asMessage = interrupt ? (worded || extras.holds ? (leaves ?? api) : undefined) : leaves;
-    const formSend = asMessage === undefined && !asWords ? onFormSend : undefined;
+    const formSend = asMessage === undefined ? onFormSend : undefined;
     const via = asMessage ?? api;
     if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;
     if (byKey && formSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
-      setResubmit({ interrupt, asWords });
+      setResubmit({ interrupt });
       return;
     }
     // A form card's Send is the form's answer: it runs now, bound to this press's item, outside the chat's send path.
@@ -1079,51 +1088,53 @@ export function Composer({
     }
     submitLock.current = true;
     onSending?.();
+    await messageNow(via, interrupt).send();
+  };
+
+  /** One message out of what stands in the box NOW, and the act that sends it: at once, or once the answer it goes with (`pressed`) has counted. */
+  const messageNow = (via: ComposerApi, interrupt: boolean, pressed?: PressedWith) => {
     // What this press sends, remembered against everything typed before it lands.
     const mark = shared.markSend();
+    // The clear the send carries, once this device's last keystroke is answered: a second at most, and nothing
+    // at all (the send still goes) if it is not. The row is on screen before it is known.
+    const clear = shared.sendClear(mark);
     const sentScope = scope;
-    setError(null);
-    setOccupied(null);
-    setUnconfirmed(null);
     const typed = draft.trim();
+    const about = aboutOf(via);
     // The location block is plain text in the message: how an agent receives it, and how the sent row redraws it as a chip.
     const message = isDetached
       ? typed
       : location?.kind === 'ready'
         ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
         : typed || 'See the attached files.';
-    const started = startSend(
-      { outbox, api: via, daemonId: daemon.daemonId, ferretId },
-      {
-        message,
-        attachmentIds,
-        // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
-        ...(attachmentNames === undefined ? {} : { attachmentNames }),
-        // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
-        uploaded: sharedItems.entries.flatMap(entry =>
-          entry.view !== undefined && attachmentIds.includes(entry.view.id)
-            ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
-            : [],
-        ),
-        // Files that waited for the connection: the outbox uploads them before it sends.
-        files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
-        interrupt,
-        references: referencesOf(via),
-        about: aboutOf(via),
-        // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
-        // at all (the send still goes) if it is not. The row is on screen before it is known.
-        clear: shared.sendClear(mark),
-        passed: mark.passed,
-      },
-    );
-    const instant = started.requestId !== undefined;
-    const finish = (end: SendEnd): void => {
+    const content = {
+      message,
+      attachmentIds,
+      // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
+      ...(attachmentNames === undefined ? {} : { attachmentNames }),
+      // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
+      uploaded: sharedItems.entries.flatMap(entry =>
+        entry.view !== undefined && attachmentIds.includes(entry.view.id)
+          ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
+          : [],
+      ),
+      // Files that waited for the connection: the outbox uploads them before it sends.
+      files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
+      interrupt,
+      references: referencesOf(via),
+      about: about === undefined || pressed === undefined ? about : { item: about.item, pressed },
+      clear,
+      passed: mark.passed,
+    };
+    // Beside an answer nothing is said of an item that stays open.
+    const told = pressed === undefined ? onInChat : undefined;
+    const finish = (end: SendEnd, instant: boolean): void => {
       if (end.ok) {
         // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
         lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
         if (!instant) {
           emptyBox(mark, sentScope, end.requestId);
-          onInChat?.();
+          told?.();
         }
         onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
         return;
@@ -1150,34 +1161,54 @@ export function Composer({
           setError(sendFailure(end.cause));
       } else setOccupied({ draft: held, busy: false });
     };
-    if (instant) {
-      onInChat?.();
-      // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
-      // second press on the same words is no second message.
-      sentFrom.current = draft;
-      const finished = started.end.then(finish);
-      holdWords(draftStore, sentScope, draft, { ...started, finished });
-      emptyBox(mark, sentScope, started.requestId);
-      submitLock.current = false;
-      return;
-    }
-    setSending(true);
-    try {
-      finish(await started.end);
-    } finally {
-      submitLock.current = false;
-      setSending(false);
-    }
+    const send = async (): Promise<void> => {
+      submitLock.current = true;
+      setError(null);
+      setOccupied(null);
+      setUnconfirmed(null);
+      const started = startSend({ outbox, api: via, daemonId: daemon.daemonId, ferretId }, content);
+      if (started.requestId !== undefined) {
+        told?.();
+        // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
+        // second press on the same words is no second message.
+        sentFrom.current = draft;
+        const finished = started.end.then(end => finish(end, true));
+        holdWords(draftStore, sentScope, draft, { ...started, finished });
+        emptyBox(mark, sentScope, started.requestId);
+        submitLock.current = false;
+        return;
+      }
+      setSending(true);
+      try {
+        finish(await started.end, false);
+      } finally {
+        submitLock.current = false;
+        setSending(false);
+      }
+    };
+    return { send, typed, scope: sentScope, drop: () => shared.abandonSend(mark) };
   };
 
-  submitNow.current = submit;
+  withPress.current = pressed => {
+    if (!canSubmit || sentFrom.current === draft) return undefined;
+    const message = messageNow(formLeaves?.(draft) ?? api, false, pressed);
+    return () => {
+      // He sent or emptied it himself meanwhile: nothing goes a second time.
+      const now =
+        here.current && daemonFerretKey(message.scope) === scopeKeyNow.current
+          ? draftRef.current
+          : draftStore.load(message.scope);
+      if (message.typed !== '' && now.trim() === '' && unkept === null) message.drop();
+      else void message.send();
+    };
+  };
 
   // The press again, now that the draft (and the shared draft's copy of it) holds the composed word.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `submit` is this render's, which is the point
   useEffect(() => {
     if (resubmit === null) return;
     setResubmit(null);
-    void submit(resubmit.interrupt, false, resubmit.asWords);
+    void submit(resubmit.interrupt);
   }, [resubmit]);
 
   // The host's own Start was pressed: the same send as this box's button.

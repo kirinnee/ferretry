@@ -40,10 +40,13 @@ export const openWithBox = async (
     clearExtras: () => {
       box.more = false;
     },
-    sendMessage: () => {
-      box.messages.push(box.draft);
-      box.draft = '';
-      box.more = false;
+    messageWith: () => {
+      const words = box.draft;
+      return () => {
+        box.messages.push(words);
+        box.draft = '';
+        box.more = false;
+      };
     },
     replaceDraft: (next, options) => {
       box.draft = next;

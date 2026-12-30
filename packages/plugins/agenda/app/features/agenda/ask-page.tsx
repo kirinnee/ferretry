@@ -73,6 +73,7 @@ import {
   type AskAnswer,
   askAnswers,
   boardOf,
+  choicePressed,
   descriptionTextTarget,
   FORM_ANSWER_LIMIT,
   formAnswer,
@@ -538,14 +539,21 @@ export function AskPage({
   const words = (): string => (text.trim() !== '' ? text.trim() : boxWords(composer(), takesFiles));
   /**
    * WHAT STANDS IN THE BOX GOES WITH THE PRESS, always (the owner, 2026-12-29: "pressing any options should include the composer text"): in the
-   * answer itself where whoever asks takes it (`inAnswer`), else as his message about this item, sent once the press counts (`beside`). Words are
-   * never a yes, so they never hold one.
+   * answer itself where whoever asks takes it (`inAnswer`) and it has room for them, else as his message about this item, which follows the
+   * answer once the machine has that (`counted`); one that is refused leaves them in the box. Words are never a yes, so they never hold one.
    */
-  const goingAlong = (inAnswer: boolean): { readonly said: string; readonly beside?: () => void } => {
+  const goingAlong = (
+    inAnswer: boolean,
+    choice?: string,
+  ): { readonly said: string; readonly counted?: (() => void) | undefined } => {
     const box = composer();
     const more = box?.holdsMore?.() === true;
-    if (inAnswer && (takesFiles || !more)) return { said: words() };
-    return more || (box?.draft().trim() ?? '') !== '' ? { said: '', beside: () => box?.sendMessage?.() } : { said: '' };
+    const said = words();
+    if (inAnswer && (takesFiles || !more) && (tooLong(said) === undefined || box?.messageWith === undefined))
+      return { said };
+    return more || (box?.draft().trim() ?? '') !== ''
+      ? { said: '', counted: box?.messageWith?.({ choice }) }
+      : { said: '' };
   };
   /** The words that went with an answer on its way while this page was opened again: once it arrived they are no draft any more. */
   const wentAlong = useRef<string | undefined>(undefined);
@@ -746,15 +754,11 @@ export function AskPage({
     body: ReturnType<AskAnswer['body']>,
     said = '',
     sent?: Sent,
-    beside?: () => void,
+    counted?: () => void,
   ): Promise<void> => {
     // An older form's picks (its key is the form's own), and what an open round keeps: Not needed, Skip and every other act end it for good.
     const keys = [`${daemon}/${id}/form`, ...(readyRound === undefined ? [] : roundKeys(readyRound))];
-    const taken = (): void => {
-      beside?.();
-      setHint(null);
-    };
-    await giveAct(key, body, { said, keys, taken }, sent);
+    await giveAct(key, body, { said, keys, taken: () => setHint(null), counted }, sent);
   };
   /** The version of what is asked that stands on the screen: an answer the box gives is for this one and no other. */
   const askedAt = roundRead?.etag ?? (shown === undefined ? undefined : `v${String(shown.version)}`);
@@ -777,8 +781,10 @@ export function AskPage({
       askInBox({ key: answer.key, label: answer.label, ask: 'What is not good?' });
       return;
     }
-    const { said, beside } = answer.needsText ? { said: words() } : goingAlong(true);
-    void give(answer.key, answer.body(said), said, choiceSent(answer.label), beside);
+    const { said, counted } = answer.needsText
+      ? { said: words(), counted: undefined }
+      : goingAlong(true, choicePressed(answer));
+    void give(answer.key, answer.body(said), said, choiceSent(answer.label), counted);
   };
   /** The deck's lock was taken when "Mark all as done" was pressed, before the answer itself. */
   const deckHeld = useRef(false);
@@ -817,16 +823,21 @@ export function AskPage({
       takesWords(subject?.raisedBy, held) ||
       goesWithWords(held, picked) ||
       (picked.type === 'choice' && asksForWords({ raiser: subject?.raiser }, picked.choice));
+    // Only a box of the page's own has no other way for them; and a form with nothing in it is answered by its words alone.
+    const alone = picked.type === 'form' && Object.keys(picked.values).length === 0;
     const over =
-      inAnswer && picked.type !== 'later'
-        ? tooLong(words(), picked.type === 'choice' && wantedNow === undefined)
+      inAnswer && picked.type !== 'later' && (alone || composer()?.messageWith === undefined)
+        ? tooLong(words())
         : undefined;
     if (over !== undefined) {
       working(false);
       setHint(over);
       return;
     }
-    const { said: along, beside } = picked.type === 'later' ? { said: '' } : goingAlong(inAnswer);
+    const { said: along, counted } =
+      picked.type === 'later'
+        ? { said: '', counted: undefined }
+        : goingAlong(inAnswer, picked.type === 'choice' ? picked.choice : undefined);
     const reply = withWords(picked, along);
     const said = reply.type === 'words' ? reply.text : along !== '' && reply !== picked ? along : undefined;
     // Words alone leave what is kept for the round where it is: nothing stood in a field, but words of a question that went may still wait there.
@@ -839,12 +850,12 @@ export function AskPage({
         keys,
         taken: () => {
           deckHeld.current = false;
-          beside?.();
           setHint(null);
           // Words of an earlier question that the box has not taken yet do not go with this answer, so they are not forgotten with it either.
           if (reply.type !== 'words')
             setAside({ owner: runtime.store, daemon, read: held, page: itemPageOf(held), sent: along });
         },
+        counted,
       },
       // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
       deckHeld.current,
@@ -1567,6 +1578,13 @@ export function AskPage({
     if (readyRound !== undefined) void choose(readyRound, { type: 'choice', choice: now.key });
     else if (answer !== undefined) void give(answer.key, answer.body(said), said, choiceSent(answer.label));
   };
+  /** A form of the program that holds only what an earlier round left: words typed now are a message, and never send those old answers. */
+  const asksInWordsBeside =
+    wantedNow === undefined &&
+    stayed === null &&
+    !wordsAnswer &&
+    filled?.type === 'form' &&
+    filled.fromBefore?.length === Object.keys(filled.values).length;
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined
       ? undefined
@@ -1587,7 +1605,9 @@ export function AskPage({
           ...(wantedNow === undefined &&
           (stayed !== null || (wordsAnswer && filled === undefined && olderForm.state !== 'ready'))
             ? { most: FORM_ANSWER_LIMIT }
-            : {}),
+            : asksInWordsBeside
+              ? { most: 0 }
+              : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),

@@ -41,9 +41,26 @@ export interface ReplyItem {
 /** A title in the head of words about it. It never holds what stands between two items, so no title adds an item that was not sent. */
 const titleOf = (item: ReplyItem): string => lineOf(item.title).replaceAll('), ^', ') ^');
 
-/** Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so. */
-export function aboutItemText(item: ReplyItem, words: string, options?: { readonly needsPress?: boolean }): string {
+/** The press on an item that words went with: the choice he pressed, where the item has choices. */
+export interface PressedWith {
+  readonly choice?: string | undefined;
+}
+
+/**
+ * Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so.
+ * `pressed`: they went with the answer he pressed, so the choice is marked and nothing says that the item was not answered.
+ */
+export function aboutItemText(
+  item: ReplyItem,
+  words: string,
+  options?: { readonly needsPress?: boolean; readonly pressed?: PressedWith | undefined },
+): string {
   const head = `The owner wrote about ^${item.id} (${titleOf(item)}):`;
+  const { pressed } = options ?? {};
+  if (pressed !== undefined) {
+    const asked = askedLines(item, pressed.choice === undefined ? [] : [pressed.choice]);
+    return [head, fencedWords(words), ...(asked.length === 0 ? [] : ['', ...asked])].join('\n');
+  }
   const nothing = `${NOTHING_ANSWERED}${options?.needsPress === true ? NEEDS_PRESS : '.'}`;
   return [head, fencedWords(words), '', ...askedLines(item), nothing].join('\n');
 }

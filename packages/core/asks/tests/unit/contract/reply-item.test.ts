@@ -70,6 +70,27 @@ describe('the text of a reply that holds the item', () => {
     );
   });
 
+  test('words that went with a press say what was pressed, and never that nothing was answered', () => {
+    const text = aboutItemText(BEDS, 'but only the front row', { needsPress: true, pressed: { choice: 'ferns' } });
+    expect(text).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first):',
+        'but only the front row',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns (picked) | Both, half a can each | Neither',
+      ].join('\n'),
+    );
+    const part = readOwnerReply(text)?.parts[0];
+    expect([part?.kind, part?.words, part?.nothingAnswered]).toEqual(['re', 'but only the front row', undefined]);
+    expect(part?.asked?.[0]?.choices[1]).toEqual({ label: 'Ferns', picked: true });
+    expect(ownWordsOf(text)).toBe('but only the front row');
+    // An item that asks nothing it can say: his words alone under its name.
+    expect(aboutItemText({ id: 'A5', title: 'Beds', questions: [] }, 'thanks', { pressed: {} })).toBe(
+      'The owner wrote about ^A5 (Beds):\nthanks',
+    );
+  });
+
   test('the reader reads it back: the pick, the words alone, what was asked, the marked choice', () => {
     const text = deliveryText('^A5', 'Which bed first', CHOSE, 'host', undefined, undefined, 'Ferns', BEDS);
     const part = readOwnerReply(text)?.parts[0];

@@ -166,6 +166,7 @@ const boxOf = (state: {
   begun?: number;
   more?: boolean;
   extras?: { words: string } | { wait: string };
+  messageWith?: ComposerQuoteTarget['messageWith'];
 }) => {
   const touched: string[] = [];
   const target: ComposerQuoteTarget = {
@@ -181,6 +182,7 @@ const boxOf = (state: {
       state.more = false;
       touched.push('clearExtras');
     },
+    ...(state.messageWith === undefined ? {} : { messageWith: state.messageWith }),
     replaceDraft: (next, options) => {
       state.draft = next;
       // Never the caret: he answers with a press, and the keyboard of a phone stays where it was.
@@ -646,13 +648,27 @@ describe('what stands in the box', () => {
     expect(touched).toEqual(['replaceDraft']);
   });
 
-  it('too long for an answer: nothing is sent, and it says what this box can do', async () => {
-    boxOf({ draft: 'x'.repeat(2_050) });
+  it('too long for an answer: the press counts, and the words follow it as one message once the machine has it', async () => {
+    const words = 'x'.repeat(2_050);
+    const followed: string[] = [];
+    const pressed: unknown[] = [];
+    boxOf({
+      draft: words,
+      messageWith: ({ choice }) => {
+        pressed.push(choice);
+        return () => void followed.push(words);
+      },
+    });
     const world = worldOf([question()]);
     const root = await draw(world);
     await click(root, answer('choice-0'));
-    expect(world.sent).toEqual([]);
-    expect(refusedWords(root)).toContain('Make it shorter, or send it alone first, with the arrow.');
+    expect(world.sent).toHaveLength(1);
+    expect(noteOf(world)).toBeUndefined();
+    expect([pressed, followed]).toEqual([['Tonight'], []]);
+    await world.say(0);
+    await spin();
+    expect(followed).toEqual([words]);
+    expect(refusedWords(root)).toBeUndefined();
   });
 
   it('what was typed after the press stays: only the words that went leave the box', async () => {
@@ -1037,6 +1053,7 @@ describe('what is typed in the chat’s box', () => {
   it('is told once for a list that says the same again: the box is not drawn over and over', async () => {
     const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('both');
+    await settle();
     const before = told.length;
     world.list(agenda(1), agenda(2));
     await settle();

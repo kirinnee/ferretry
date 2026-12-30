@@ -13,6 +13,7 @@ import { type ReactNode, useEffect } from 'react';
 import { MAY_NOT_ANSWER } from '../../../../app/hooks/use-may-answer.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
+import { FORM_ANSWER_LIMIT } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -38,6 +39,8 @@ interface Box {
   focused: number;
   /** What it sent as his message about the item, beside an answer. */
   readonly messages: string[];
+  /** The choice each of them went with. */
+  readonly pressed: (string | undefined)[];
   props: Record<string, unknown>;
 }
 
@@ -82,7 +85,7 @@ const open = async (
     world.daemon.children['A1/tabs'] = tabsPage(tabs.map(tab => ({ tab: tab.name, body: tab.body })));
   await before?.(table);
   const daemonId = table.runtime.connection.daemonId;
-  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, messages: [], props: {} };
+  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, messages: [], pressed: [], props: {} };
   release = registerComposerQuoteTarget({
     daemonId,
     ferretId: FERRET,
@@ -93,10 +96,14 @@ const open = async (
     clearExtras: () => {
       box.more = false;
     },
-    sendMessage: () => {
-      box.messages.push(box.draft);
-      box.draft = '';
-      box.more = false;
+    messageWith: ({ choice }) => {
+      const words = box.draft;
+      return () => {
+        box.messages.push(words);
+        box.pressed.push(choice);
+        box.draft = '';
+        box.more = false;
+      };
     },
     replaceDraft: (next, options) => {
       box.draft = next;
@@ -1093,8 +1100,68 @@ describe('the composer under an open ask', () => {
     // A second tap is no second answer and no second message.
     await click(root, '[data-answer="approve"]');
     expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
+    await spin();
     expect(box.messages).toEqual(['only the first page']);
+    expect(box.pressed).toEqual(['approve']);
     expect(root.textContent).not.toMatch(/cannot carry|without them/u);
+  });
+
+  it('words that go beside an answer follow it, and one that is refused leaves them in the box', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type, box, world } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.answer = { status: 409, code: 'closed', message: 'Answered on another device.' };
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    await type('only the first page');
+    await click(root, '[data-answer="approve"]');
+    await spin();
+    expect(posts()).toHaveLength(1);
+    expect([box.messages, box.draft]).toEqual([[], 'only the first page']);
+    // Taken now: the answer first, then one message.
+    world.daemon.answer = { status: 200 };
+    await click(root, '[data-answer="approve"]');
+    await spin();
+    expect(posts()).toHaveLength(2);
+    expect([box.messages, box.draft]).toEqual([['only the first page'], '']);
+  });
+
+  it('words too long for an answer hold no press: at the edge they are in it, one letter more and they follow it', async () => {
+    for (const [length, inAnswer] of [
+      [FORM_ANSWER_LIMIT, true],
+      [FORM_ANSWER_LIMIT + 1, false],
+    ] as const) {
+      const words = 'x'.repeat(length);
+      const { root, posts, type, box } = await open(CHOICE);
+      await type(words);
+      await click(root, '[data-answer="choice-0"]');
+      await spin();
+      expect(posts()).toHaveLength(1);
+      expect(JSON.stringify(posts()[0]?.body).includes(words)).toBe(inAnswer);
+      expect(box.messages).toEqual(inAnswer ? [] : [words]);
+      expect(root.textContent).not.toContain('Make it shorter');
+      await mounted?.unmount();
+      release?.();
+    }
   });
 
   it.each([
@@ -1132,6 +1199,7 @@ describe('the composer under an open ask', () => {
     expect(posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: pressed, ...text } },
     ]);
+    await spin();
     expect(box.messages).toEqual([...messages]);
   });
 
@@ -1300,6 +1368,7 @@ describe('the composer under an open ask', () => {
     expect([posts(), box.messages], 'a press that does not count sends no words either').toEqual([[], []]);
     await typeInto(word, 'garden-plan');
     await click(root, '[data-answer="allow"]');
+    await spin();
     expect(box.messages).toEqual(['do it tonight']);
     expect(posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },

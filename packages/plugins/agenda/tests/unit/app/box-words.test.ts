@@ -68,7 +68,6 @@ describe('the words of an answer', () => {
   it('too long says by how much and the way out of this box, and nothing is cut', () => {
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT))).toBeUndefined();
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2))).toContain('2 characters too long');
-    expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2), true)).toContain('send it alone first, with the arrow');
   });
 });
 

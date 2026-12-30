@@ -37,10 +37,10 @@ export const emptyBoxOf = (box: Box, files: boolean, said: string): void => {
   });
 };
 
-/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. `alone`: the arrow sends them by themselves, as a message. */
-export const tooLong = (said: string, alone = false): string | undefined =>
+/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. */
+export const tooLong = (said: string): string | undefined =>
   said.length > FORM_ANSWER_LIMIT
-    ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter${alone ? ', or send it alone first, with the arrow' : ''}.`
+    ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter.`
     : undefined;
 
 /** A reply with the words of the message box in it. Words alone stay words: never a pick, never an answered form. */

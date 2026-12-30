@@ -11,7 +11,7 @@ import { forgetAttachmentShelves } from '../../../../app/composer/attachment-she
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import type { PendingAttachment } from '../../../../app/composer/pending-attachments.tsx';
-import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
+import { type AboutItem, clientAbout, daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 
 ensureDom();
@@ -36,19 +36,28 @@ afterEach(async () => {
 });
 
 const ID = 'att_0123456789abcdef0123456789abcdef';
-const scene = async (formFields: FormFields | undefined) => {
+const scene = async (formFields: FormFields | undefined, about?: AboutItem) => {
   writeMdComposePref('off');
   let answered = 0;
   const messages: unknown[] = [];
+  const api = {
+    send: async (_ferret: string, request: unknown) => {
+      messages.push(request);
+      return {} as never;
+    },
+  };
   mounted = await mount(
     withClient(
       <Composer
-        api={{
-          send: async (_ferret: string, request: unknown) => {
-            messages.push(request);
-            return {} as never;
-          },
-        }}
+        api={
+          about === undefined
+            ? api
+            : clientAbout(
+                api,
+                () => [],
+                () => about,
+              )
+        }
         daemon={daemon}
         draftSlot="A5"
         draftStore={new DaemonDraftStore(new MemoryStorage())}
@@ -174,6 +183,63 @@ describe('what stands beside the words', () => {
       must(s.container.querySelector<HTMLElement>('[data-composer-take-out]'), 'the way out').click(),
     );
     expect(s.target().draft()).toBe('Hello');
+  });
+});
+
+describe('the words that go with an answer he presses', () => {
+  const ITEM: AboutItem = {
+    item: {
+      id: 'A5',
+      title: 'The seed bed',
+      questions: [
+        {
+          question: 'May I dig it?',
+          choices: [
+            { id: 'approve', label: 'Approve' },
+            { id: 'not-now', label: 'Not now' },
+          ],
+        },
+      ],
+    },
+    needsPress: true,
+  };
+  const textOf = (message: unknown): string => (message as { readonly message: string }).message;
+
+  test('stay in the box until the answer counted, then go once, and say what he pressed', async () => {
+    const s = await scene(undefined, ITEM);
+    await write(s, 'only the left side');
+    const follow = must(s.target().messageWith?.({ choice: 'approve' }), 'the message');
+    expect([s.messages, s.target().draft()]).toEqual([[], 'only the left side']);
+    await interact(() => follow());
+    expect(s.messages.map(textOf)).toEqual([
+      'The owner wrote about ^A5 (The seed bed):\nonly the left side\n\nWhat you asked: May I dig it?\nThe choices: Approve (picked) | Not now',
+    ]);
+    expect(s.target().draft()).toBe('');
+    await interact(() => follow());
+    expect(s.messages).toHaveLength(1);
+  });
+
+  test('stay where they are when it was refused, and what he wrote meanwhile is kept', async () => {
+    const s = await scene(undefined, ITEM);
+    await write(s, 'only the left side');
+    must(s.target().messageWith?.({}), 'the message');
+    await write(s, 'only the left side, please');
+    expect([s.messages, s.target().draft()]).toEqual([[], 'only the left side, please']);
+  });
+
+  test('go too when he has left the page by then', async () => {
+    const s = await scene(undefined, ITEM);
+    await write(s, 'only the left side');
+    const follow = must(s.target().messageWith?.({ choice: 'approve' }), 'the message');
+    await mounted?.unmount();
+    mounted = null;
+    await interact(() => follow());
+    expect(s.messages.map(textOf)).toEqual([expect.stringContaining('only the left side')]);
+  });
+
+  test('are nothing where nothing stands in the box', async () => {
+    const s = await scene(undefined, ITEM);
+    expect(s.target().messageWith?.({ choice: 'approve' })).toBeUndefined();
   });
 });
 
