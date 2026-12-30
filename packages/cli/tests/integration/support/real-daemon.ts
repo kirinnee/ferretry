@@ -63,7 +63,13 @@ export interface RealDaemon {
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
   fy(actor: string, args: readonly string[], folder?: string): Promise<RanFy>;
   /** Runs any program as it runs in that ferret's terminal, with `env` beside what the ferret has. */
-  run(actor: string, cmd: readonly string[], folder: string, env?: Readonly<Record<string, string>>): Promise<RanFy>;
+  run(
+    actor: string,
+    cmd: readonly string[],
+    folder: string,
+    env?: Readonly<Record<string, string>>,
+    stdin?: string,
+  ): Promise<RanFy>;
 }
 
 /**
@@ -310,7 +316,7 @@ export async function bootRealDaemon(
     async fy(actor, args, folder = ROOT) {
       return await daemon.run(actor, [...FY_COMMAND, ...args], folder);
     },
-    async run(actor, cmd, folder, env = {}) {
+    async run(actor, cmd, folder, env = {}, stdin = undefined) {
       const proc = Bun.spawn({
         cmd: [...cmd],
         cwd: folder,
@@ -322,10 +328,14 @@ export async function bootRealDaemon(
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),
           ...env,
         },
-        stdin: 'ignore',
+        stdin: stdin === undefined ? 'ignore' : 'pipe',
         stdout: 'pipe',
         stderr: 'pipe',
       });
+      if (stdin !== undefined && typeof proc.stdin === 'object') {
+        proc.stdin.write(stdin);
+        await proc.stdin.end();
+      }
       const [out, err, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
