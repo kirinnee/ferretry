@@ -146,6 +146,11 @@ export class TopicsService {
     return askedBack.pendingAsks(this.#ctx, ...args);
   }
 
+  /** Whether the owner's newest question on the item has no answer of its ferret (a give-back is none). */
+  askedBackStands(...args: Rest<typeof askedBack.askedBackStands>) {
+    return askedBack.askedBackStands(this.#ctx, ...args);
+  }
+
   giveBackAsked(...args: Rest<typeof askedBack.giveBack>) {
     return askedBack.giveBack(this.#ctx, ...args);
   }

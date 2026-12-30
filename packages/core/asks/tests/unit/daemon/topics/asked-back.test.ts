@@ -416,6 +416,8 @@ describe('only the owner’s words are a question back', () => {
     expect((await read(id)).asked).toBeUndefined();
     expect(await pendingOn(id)).toEqual([]);
     expect((await reply(id, 'Here you are.')).status).toBe(400);
+    const [stored] = await rig.store().rows<never>({ sql: 'SELECT * FROM asks WHERE id = ?', params: [number] });
+    expect(await topics.askedBackStands(stored as never)).toBe(false);
   });
 });
 
@@ -448,5 +450,27 @@ describe('a list row of a question back', () => {
     expect(row?.gotIt).toBeUndefined();
     expect((await reply(id, 'The pictures load first.')).status).toBe(200);
     expect((await rowOf())?.waiting).toBe('owner');
+  });
+});
+
+describe('whether a question back stands', () => {
+  const rowOf = async (id: string) => {
+    const row = await rig
+      .store()
+      .rows<never>({ sql: 'SELECT * FROM asks WHERE id = ?', params: [Number(id.slice(1))] });
+    return row[0] as never;
+  };
+  test('it stands from his question until the ferret answers it: a give-back does not free it, the answer of the ferret does', async () => {
+    const id = await itemOf('Pick a flask');
+    expect(await topics.askedBackStands(await rowOf(id))).toBe(false);
+    await words(id, 'Does it keep tea hot?');
+    expect(await topics.askedBackStands(await rowOf(id))).toBe(true);
+    const seen = (await pendingOn(id))[0]?.askedAt as string;
+    expect(await topics.giveBackAsked(id as never, seen)).toBe(true);
+    expect(await topics.askedBackStands(await rowOf(id))).toBe(true);
+    await words(id, 'And does it leak?');
+    expect(await topics.askedBackStands(await rowOf(id))).toBe(true);
+    expect((await reply(id, 'Hot for a day, and it does not leak.')).status).toBe(200);
+    expect(await topics.askedBackStands(await rowOf(id))).toBe(false);
   });
 });

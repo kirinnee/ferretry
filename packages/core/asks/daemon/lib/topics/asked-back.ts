@@ -209,6 +209,18 @@ const settle = (stand: Stand, row: AskDb): Settled => {
   };
 };
 
+/**
+ * Whether the owner's newest question on this item has no answer OF THE FERRET. A give-back is no answer (the item came back because nobody answered,
+ * and the question is still unanswered), so it does not free what asks this; a ferret that never wrote after it does not either. Only the owner's own
+ * acts make a question, so a request that ran out of time never makes this true. False for an item that is not open or that nothing was asked on.
+ */
+export async function askedBackStands(ctx: TopicsContext, row: AskDb): Promise<boolean> {
+  if (row.kind !== 'agenda' || row.state !== 'open') return false;
+  const stand = await standOf(ctx, row.id);
+  if (stand === undefined) return false;
+  return settle(stand, row).pairs.at(-1) === undefined;
+}
+
 /** The read key of an item: what he asked back, and what the ferret said. Nothing for an item no question back stands on. */
 export async function askedOfRead(ctx: TopicsContext, row: AskDb): Promise<{ readonly asked?: AskedBack }> {
   if (row.kind !== 'agenda' || row.state !== 'open') return {};
