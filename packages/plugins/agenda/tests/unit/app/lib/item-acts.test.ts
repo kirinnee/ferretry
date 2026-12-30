@@ -67,6 +67,14 @@ describe('the acts of an item', () => {
     );
     expect(acts.each.map(each => String(each.id))).toEqual(['A10']);
   });
+  it('the same version asked again and answered says that answer, not that the first question is over', () => {
+    const over = (words: string, said: string) => ({ state: 'ended', ended: { said, words } });
+    const acts = itemActsOf(read(['F1'], [act('F1', over('', 'other')), act('F1', { id: 'A17', ...over('Approve', 'yes') })]));
+    expect(acts.each.map(each => [String(each.id), actEnd(each)])).toEqual([['A17', 'Approved']]);
+    // The one that waits stands first in what the machine sends.
+    const waits = itemActsOf(read(['F1'], [act('F1', { id: 'A17' }), act('F1', over('', 'other'))]));
+    expect(waits.each.map(each => String(each.id))).toEqual(['A17']);
+  });
   it('one act has the bottom; several do not, by what the item HAS and not by how many wait', () => {
     const over = { state: 'ended', ended: { said: 'yes', words: 'Approve' } };
     expect(itemActsOf(read(['F1'], [act('F1')])).several).toBe(false);
