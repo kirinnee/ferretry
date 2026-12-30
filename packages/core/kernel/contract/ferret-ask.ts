@@ -100,6 +100,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   streaming: { on: true, off: true },
   tidy: { on: true, off: true },
   topics: { on: true, off: true },
+  ul: { on: true, off: true },
   writing: { on: true, off: true },
 };
 
