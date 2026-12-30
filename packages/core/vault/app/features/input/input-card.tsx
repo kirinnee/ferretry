@@ -164,7 +164,7 @@ const risksOf = (request: InputRequest) => [
 /** What the card warns of, once more as one short line right over its buttons: it must not stand only far above them. */
 const warningNote = (request: InputRequest): ReactNode => {
   const lines = risksOf(request)
-    .filter(risk => risk.level !== 'green')
+    .filter(risk => risk.level === 'amber' || risk.level === 'red')
     .map(risk => risk.reason);
   return lines.length === 0 ? undefined : (
     <span className="text-warn" data-request-warning="">

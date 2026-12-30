@@ -12,7 +12,7 @@ import {
   mount,
   type Mounted,
   ShellContext,
-  unseenFoot,
+  footButtons,
   WithViewPlace,
 } from '@ferretry/app/testing';
 import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
@@ -299,52 +299,9 @@ const allowing = (container: Element) =>
   );
 
 describe('what is allowed is shown whole before it can be allowed', () => {
-  it('the line beside the buttons is a way to the end: it takes the box there and the keyboard with it, and answers nothing', async () => {
-    await withBoxSizes(600, async () => {
-      const given: unknown[] = [];
-      mounted = await mount(
-        <RightQuestionCard
-          daemon="made-up"
-          ask={WHOLE.A4 as AskFull}
-          give={async (_ask, body) => given.push(body)}
-          onDone={never}
-          onRefresh={never}
-          tabs={[long]}
-        />,
-      );
-      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
-      const led: unknown[] = [];
-      box.scrollIntoView = how => led.push(how);
-      box.style.overflowY = 'auto';
-      // Where nothing is laid out no line has a place: the box and these words get one, so there is an end to go to.
-      const putBack = [rememberOwn(Range.prototype, 'getClientRects'), rememberOwn(box, 'getBoundingClientRect')];
-      box.getBoundingClientRect = () => new DOMRect(0, 850, 300, 100);
-      Range.prototype.getClientRects = () => [new DOMRect(8, 900, 200, 16)] as unknown as DOMRectList;
-      const line = mounted.container.querySelector<HTMLButtonElement>('button[data-right-question-gate]');
-      // Its first line was not seen yet: there first.
-      box.scrollTop = 300;
-      await interact(() => line?.click());
-      const first = box.scrollTop;
-      box.setAttribute('data-read-began', '');
-      await interact(() => line?.click());
-      for (const back of putBack) back();
-      expect(first).toBe(0);
-      // The box has room on the screen, so it is shown whole and not pushed to an edge.
-      expect(led.length).toBeGreaterThan(0);
-      expect(led).toEqual(led.map(() => ({ block: 'nearest', behavior: 'instant' })));
-      expect(document.activeElement).toBe(box);
-      // Below the last word stands the box's own padding: it goes to the very end, where the yes may come free, and gives none itself.
-      expect(box.scrollTop + box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight);
-      await interact(() => box.dispatchEvent(new Event('scroll')));
-      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
-      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-      expect(given).toEqual([]);
-    });
-  });
-
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
 
-  it('in the window too the end has to stay in sight; while it only has to stay, nothing says to scroll', async () => {
+  it('in the window too only the half second is waited for, and nothing says to scroll', async () => {
     STOOD_STILL.ms = still;
     const clock = installManualClock();
     try {
@@ -368,40 +325,35 @@ describe('what is allowed is shown whole before it can be allowed', () => {
     }
   });
 
-  it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
-    await withBoxSizes(600, async () => {
-      mounted = await mount(
-        <RightQuestionCard
-          daemon="made-up"
-          ask={WHOLE.A4 as AskFull}
-          give={async () => 'sent'}
-          onDone={never}
-          onRefresh={never}
-          tabs={[long]}
-        />,
-      );
-      const box = mounted.container.querySelector<HTMLElement>('[data-read-to-end]') as HTMLElement;
-      expect(mounted.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
-      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
-      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
-        false,
-      );
-      // The tab that holds the command stands inside the box, whole.
-      expect(box.textContent).toContain('gh api line 59');
-      // Scrolled part of the way: still not seen.
-      await interact(() => {
-        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 200 });
-        box.dispatchEvent(new Event('scroll'));
+  it('a text longer than its box holds no button back for its end: every one stands after the half second, with a line only for what was not shown', async () => {
+    STOOD_STILL.ms = still;
+    const clock = installManualClock();
+    try {
+      await withBoxSizes(600, async () => {
+        mounted = await mount(
+          <RightQuestionCard
+            daemon="made-up"
+            ask={WHOLE.A4 as AskFull}
+            give={async () => 'sent'}
+            onDone={never}
+            onRefresh={never}
+            tabs={[long]}
+          />,
+        );
+        expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+        expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
+        // The tab that holds the command stands in the card, whole.
+        expect(mounted.container.textContent).toContain('gh api line 59');
+        expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+        await interact(() => clock.advance(still));
+        expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+        expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+          false,
+        );
       });
-      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
-      // To the end: the buttons that allow come alive and the line is gone.
-      await interact(() => {
-        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 500 });
-        box.dispatchEvent(new Event('scroll'));
-      });
-      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
-      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-    });
+    } finally {
+      clock.restore();
+    }
   });
 
   it('a text that was not read leaves no yes to press, says so, and Try again reads the list again', async () => {
@@ -481,14 +433,14 @@ describe('a question that cannot be read whole', () => {
     throw new Error('the machine did not answer');
   };
 
-  it('none is allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+  it('draws every answer at the foot of the window from the start: nothing waits for the end of the card', async () => {
     const cards = await rightQuestionKind('made-up', world([MERGE, GH, TOOL], {}).client as never, fleetIn({})).list();
-    const feet: (readonly [string, Awaited<ReturnType<typeof unseenFoot>>])[] = [];
+    const feet: (readonly [string, string[]])[] = [];
     // One after the other: React draws one test page at a time.
-    for (const card of cards) feet.push([card.key, await unseenFoot(card)]);
+    for (const card of cards) feet.push([card.key, await footButtons(card)]);
     expect(feet.map(([key]) => key).sort()).toEqual(['A3', 'A4', 'A8']);
-    for (const [key, foot] of feet) expect([key, foot.look, foot.other]).toEqual([key, true, []]);
-    expect(feet.map(([, foot]) => foot.atOnce)).toContainEqual(['No']);
+    for (const [key, buttons] of feet) expect([key, buttons.length >= 2]).toEqual([key, true]);
+    expect(feet.some(([, buttons]) => buttons.includes('No'))).toBe(true);
   });
 
   it('one of three never reads: three cards, two whole and one small from its row; a fourth that comes is the fourth card', async () => {
@@ -694,7 +646,7 @@ describe('a merge in the window', () => {
     expect(card.container.querySelector('[data-right-question-gate]')).toBeNull();
   });
 
-  it('while the box offers no merge, Yes stands with what it does then, after half a second and with the words read; it goes out under the version shown', async () => {
+  it('while the box offers no merge, Yes stands with what it does then, after half a second; it goes out under the version shown', async () => {
     clock = installManualClock();
     const drawn: Drawn[] = [];
     const card = await draw(shellWithCard(drawn));
@@ -710,18 +662,6 @@ describe('a merge in the window', () => {
     expect(card.yes()?.disabled).toBe(false);
     await interact(() => card.yes()?.click());
     expect(card.sent).toEqual([expect.objectContaining({ action: 'resolve', id: 'A3', askVersion: 4 })]);
-  });
-
-  it('that Yes waits for the words to be read to their end', async () => {
-    clock = installManualClock();
-    await withBoxSizes(600, async () => {
-      const drawn: Drawn[] = [];
-      const card = await draw(shellWithCard(drawn));
-      await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
-      await interact(() => clock?.advance(YES_SETTLE_MS));
-      expect(card.yes()?.disabled).toBe(true);
-      expect(card.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
-    });
   });
 
   describe('on an item, where the answers stand at the bottom', () => {
@@ -978,7 +918,7 @@ describe('the words are drawn as words', () => {
         tabs={[{ name: 'The command', body: 'gh pr close 12 --comment "**done**"' }]}
       />,
     );
-    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    const box = mounted.container.querySelector('[data-right-question-text]') as HTMLElement;
     expect(box.textContent).toContain('The command is long.');
     expect(box.textContent).not.toContain('**The command');
     expect(box.textContent).not.toContain('`acme/web`');
@@ -1094,7 +1034,7 @@ describe('words that are not the daemon’s', () => {
         tabs={[]}
       />,
     );
-    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    const box = mounted.container.querySelector('[data-right-question-text]') as HTMLElement;
     // Whatever the page drew, every sign of the words stands in the box: the name and where it goes.
     expect(box.textContent).toContain('Fix the login');
     expect(box.querySelector('[data-shown-whole]')).not.toBeNull();

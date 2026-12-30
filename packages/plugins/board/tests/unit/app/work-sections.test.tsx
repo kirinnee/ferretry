@@ -7,7 +7,7 @@ import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { CREATED, openTab, specState, specTask, tabsOf, withoutSight } from './work-detail-support.ts';
+import { CREATED, openTab, specState, specTask, stoodStill, tabsOf, withoutSight } from './work-detail-support.ts';
 
 ensureDom();
 
@@ -146,6 +146,7 @@ describe('the owner’s yes on a spec', () => {
         return { ok: true, value: answered(specTask()) } as never;
       },
     });
+    await stoodStill();
     await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(seen).toEqual([2]);
@@ -191,10 +192,28 @@ describe('the owner’s yes on a spec', () => {
     expect(approveButtons(root)).toHaveLength(1);
   });
 
+  it('takes no press in the first moment of a text and sends the version once it stood still', async () => {
+    const seen: (number | undefined)[] = [];
+    const root = await open(specTask(), {
+      approveSpec: async (_daemon, _id, version) => {
+        seen.push(version);
+        return { ok: true, value: answered(specTask()) } as never;
+      },
+    });
+    await interact(() => must(approveButtons(root)[0], 'the approve button').click());
+    await flush();
+    expect(seen).toEqual([]);
+    await stoodStill();
+    await interact(() => must(approveButtons(root)[0], 'the approve button').click());
+    await flush();
+    expect(seen).toEqual([2]);
+  });
+
   it('shows the daemon’s own sentence for a refusal and keeps the button', async () => {
     const root = await open(specTask(), {
       approveSpec: async () => ({ ok: false, error: { status: 403, message: 'not yours', boardCode: null } }) as never,
     });
+    await stoodStill();
     await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(root.querySelector('.fy-work-approve__refusal')?.textContent).toBe(
@@ -209,6 +228,7 @@ describe('the owner’s yes on a spec', () => {
         throw new Error('gone');
       },
     });
+    await stoodStill();
     await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(root.querySelector('.fy-work-approve__refusal')?.textContent).toContain('the machine did not answer');

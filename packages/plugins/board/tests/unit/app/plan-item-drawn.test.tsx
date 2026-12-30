@@ -21,7 +21,7 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 import { fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { specState, specTask, withoutSight } from './work-detail-support.ts';
+import { specState, specTask, stoodStill, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
@@ -103,6 +103,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => flush());
     const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
     await settleUntil(() => read().includes('and the kale'), 'the plan is drawn', interact);
+    await stoodStill();
     const yes = () => drawn.container.querySelector<HTMLButtonElement>('.fy-work-approve button');
     expect(yes()?.textContent).toContain('Approve version 2');
     expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
@@ -113,7 +114,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => flush());
     expect(yes()?.disabled).toBe(true);
     await interact(() => words?.removeAttribute('data-fy-hm-pending'));
-    await interact(() => flush());
+    await stoodStill();
     expect(yes()?.disabled).toBe(false);
     for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
       expect(read()).toContain(each);
@@ -130,6 +131,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
       interact,
     );
     expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(`# Titles\n\n${HIDDEN}`);
+    await stoodStill();
     expect(yes()?.disabled).toBe(false);
     await drawn.unmount();
     view = null;
