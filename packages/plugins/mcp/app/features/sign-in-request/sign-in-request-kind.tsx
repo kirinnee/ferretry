@@ -96,14 +96,18 @@ function SignInRequestCard({
       <p className="m-0 min-w-0 whitespace-pre-line break-words text-cell text-muted" data-mcp-sign-in-why="">
         {why}
       </p>
+      {/* It only opens a page: there at once. */}
       <RequestButtons>
-        <Button
-          {...(files ? { 'data-mcp-repo-files-open': '' } : { 'data-mcp-sign-in-open': '' })}
-          onClick={onOpen}
-          type="button"
-        >
-          {files ? 'Review the files' : 'Open sign-ins'}
-        </Button>
+        {() => (
+          <Button
+            data-request-at-once=""
+            {...(files ? { 'data-mcp-repo-files-open': '' } : { 'data-mcp-sign-in-open': '' })}
+            onClick={onOpen}
+            type="button"
+          >
+            {files ? 'Review the files' : 'Open sign-ins'}
+          </Button>
+        )}
       </RequestButtons>
     </div>
   );
