@@ -3,10 +3,14 @@
  * only for the text to be IN HAND and drawn whole (every sign of it shown). One part for the card of a request, so every card holds the same yes for the same reason.
  */
 import { Markdown, ShownWhole } from '@ferretry/app';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import type { AskTabText } from '../../lib/ask-view.ts';
 
+/** Kept only until the item's page (`ask-page.tsx`) stops drawing {@link ReadFirstLine}: nothing waits for it any more. */
+export const READ_FIRST_WORDS = 'Read to the end first';
+const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
+const TOO_SOON_MS = 4_000;
 /** What stands by the buttons that allow while the whole text is not in hand. */
 export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 
@@ -88,7 +92,49 @@ export interface AllowedText {
   /** A yes may be pressed: the whole text is in hand and every sign of it is shown. */
   readonly allowed: boolean;
   readonly words: ReactNode;
+  /** Kept for the item's page until it stops using it: the text counts as seen when it is allowed, and nothing waits on the end of it. */
+  readonly seen: boolean;
+  readonly stays: boolean;
+  /** Kept for the item's page until it stops using it: there is no end to lead to. */
+  readonly lead: () => void;
 }
+
+/** On the question's own page, at its foot: what the yes waits for, and the way there. It keeps its room, so nothing moves under a finger. */
+export function ReadFirstLine({
+  done,
+  lead,
+  again,
+  soon = 0,
+}: {
+  readonly done: boolean;
+  readonly lead: () => void;
+  /** The whole text could not be read: a press reads it again. */
+  readonly again?: (() => void) | undefined;
+  /** How many presses came too soon (the button had just come, or moved): the last one is said for a while. */
+  readonly soon?: number;
+}) {
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    if (soon === 0) return undefined;
+    const timer = setTimeout(() => setTold(soon), TOO_SOON_MS);
+    return () => clearTimeout(timer);
+  }, [soon]);
+  const isSoon = done && soon !== told;
+  return (
+    <button
+      aria-live="polite"
+      className="fy-ask-need__below fy-ask-note-line"
+      data-note-line={done && !isSoon ? 'in-sight' : ''}
+      data-read-first=""
+      onClick={again ?? lead}
+      type="button"
+    >
+      {isSoon ? TOO_SOON_WORDS : again === undefined ? READ_FIRST_WORDS : TEXT_UNREAD_WORDS}
+    </button>
+  );
+}
+
+const noLead = (): void => undefined;
 
 /** The text of one question and whether a yes to it may be pressed. A different text is not shown yet, whatever was shown before it. */
 export function useAllowedText(
@@ -103,6 +149,9 @@ export function useAllowedText(
   const allowed = ask !== undefined && tabsRead && shownFor === version;
   return {
     allowed,
+    seen: allowed,
+    stays: false,
+    lead: noLead,
     words:
       ask === undefined ? null : (
         <Words
