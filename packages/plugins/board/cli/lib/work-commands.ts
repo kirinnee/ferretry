@@ -329,6 +329,8 @@ export interface WorkDeps {
   readonly binary: string;
   /** Whether the machine says watches are off (the plugin `loops`); the loops themselves are `rounds`. */
   readonly watchesOff?: (() => Promise<boolean>) | undefined;
+  /** The ferret this process is, when it is one. */
+  readonly ownFerret?: string | undefined;
   /** Whether the Agenda is off on this machine: then no answer names an agenda or an item. Absent: it is on. */
   readonly agendaOff?: (() => Promise<boolean>) | undefined;
 }
@@ -372,10 +374,15 @@ export class WorkController {
       );
     const watch =
       response.card.work.kind === 'watch'
-        ? watchNext(response.card.id, this.deps.binary, {
-            watches: (await this.deps.watchesOff?.()) === true,
-            agenda: (await this.deps.agendaOff?.()) === true,
-          })
+        ? watchNext(
+            response.card.id,
+            this.deps.binary,
+            {
+              watches: (await this.deps.watchesOff?.()) === true,
+              agenda: (await this.deps.agendaOff?.()) === true,
+            },
+            { now: new Date(), ferret: this.deps.ownFerret },
+          )
         : undefined;
     if (watch !== undefined && response.card.work.stage === 'work')
       return this.deps.output.success(

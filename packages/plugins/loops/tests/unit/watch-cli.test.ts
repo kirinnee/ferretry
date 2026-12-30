@@ -331,6 +331,44 @@ describe('fy watch show says only what is true for whoever reads it, a lead incl
     expect(text).not.toContain('WAITING');
   });
 
+  test('the last line says whether it watches now, and one that does not is never called running', async () => {
+    const folder = '/srv/example/pine';
+    const last = async (extra: Record<string, unknown>) => {
+      const text = await show(extra);
+      return [text.trimEnd().split('\n').at(-1), / {3}now: (\S+(?: \S+)?)/u.exec(text)?.[1]];
+    };
+    const until = { ...base.spec, window: { until: '2027-01-31T17:00:00.000Z' } };
+    expect(await last({ approval: 'approved', folder })).toEqual(['WATCHING until it is stopped', 'running']);
+    expect(await last({ approval: 'approved', folder, spec: until })).toEqual([
+      'WATCHING until Jan 31, 9:00 AM Pacific',
+      'running',
+    ]);
+    const waits = ["NOT WATCHING YET: it waits for the owner's yes", 'not watching'];
+    expect(await last({ approval: 'pending', folder })).toEqual(waits);
+    expect(await last({ approval: 'pending', folder: undefined })).toEqual(waits);
+    expect(await last({ approval: 'approved', folder: undefined })).toEqual([
+      "NOT WATCHING NOW: the lead's folder cannot be read",
+      'not watching',
+    ]);
+    const over = { state: 'ended', window: { state: 'passed-quiet', canProve: false } };
+    expect(await last({ approval: 'approved', folder, ...over })).toEqual(['NOT WATCHING: it is over (ended)', 'passed-quiet']);
+  });
+
+  test('a start with no --until says the end the machine gave it; one with an end, or a person’s, says none', async () => {
+    const folder = '/srv/example/pine';
+    const until = { ...base.spec, window: { until: '2027-01-31T17:00:00.000Z' } };
+    const start = async (spec: unknown, flags: Record<string, string | boolean> = {}) => {
+      const r = rig({ ...base, approval: 'approved', folder, spec });
+      await r.run('watch start', ['F1'], { probe: 'command', target: 'true', every: '60', wake: 'a', ...flags });
+      return r.out.join('');
+    };
+    const said = 'No --until was given, so it ends by itself on Jan 31, 9:00 AM Pacific.\n';
+    expect(await start(until)).toStartWith(said);
+    expect(await start(until, { until: '2027-01-31T17:00:00Z' })).not.toContain('No --until');
+    expect(await start(base.spec)).not.toContain('No --until');
+    expect(JSON.parse(await start(until, { json: true }))).toMatchObject({ task: 'F1' });
+  });
+
   test('approved with a readable folder: it says plain approved, no waiting and no command to type', async () => {
     const text = await show({ approval: 'approved', folder: '/srv/example/pine' });
     expect(text).toContain('approved');

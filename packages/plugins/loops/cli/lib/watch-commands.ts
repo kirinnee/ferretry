@@ -103,6 +103,20 @@ const topicLead = async (
   return lead === undefined ? { why: `the topic of ${taskId} has no lead: ${name}` } : { lead };
 };
 
+/** Not over, and yet nothing looks: it waits for the owner's yes, or its folder cannot be read. */
+const waits = (row: WatchRow): boolean => row.state === 'active' && (row.approval !== 'approved' || row.folder === undefined);
+
+/**
+ * THE LAST LINE, because a ferret reads the end of an answer: whether this watch looks at anything now. One that waits is never called running (a ferret
+ * once told its owner "I am watching" of a watch that waited).
+ */
+const lastLine = (row: WatchRow): string => {
+  if (row.state !== 'active') return `NOT WATCHING: it is over (${row.state})`;
+  if (row.approval !== 'approved') return "NOT WATCHING YET: it waits for the owner's yes";
+  if (row.folder === undefined) return "NOT WATCHING NOW: the lead's folder cannot be read";
+  return row.spec.window === 'forever' ? 'WATCHING until it is stopped' : `WATCHING until ${pacificAt(row.spec.window.until)}`;
+};
+
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
@@ -110,7 +124,7 @@ function renderWatch(row: WatchRow): string {
     `probe: ${row.spec.probe.kind}  ${printable(row.spec.probe.target)}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
     `started: ${pacificAt(s.startedAt)}   runs as ${printable(row.lead)} in ${row.folder === undefined ? 'a folder that cannot be read now' : printable(row.folder)}`,
     `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
-    `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
+    `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${waits(row) ? 'not watching' : row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
     ...(row.messagesToday === undefined ? [] : [`messages: ${messagesWords(row)}`]),
@@ -119,6 +133,7 @@ function renderWatch(row: WatchRow): string {
   ];
   for (const check of row.recent.slice(0, 5))
     lines.push(`  ${check.tickAt}  ${check.outcome}  ${printable(check.reason)}`);
+  lines.push(lastLine(row));
   return `${lines.join('\n')}\n`;
 }
 
@@ -166,10 +181,11 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
         decisionApi: has(invocation, 'api'),
         modelFilter: has(invocation, 'model'),
       };
-      return print(
-        invocation,
-        await api.startWatch({ params: { task: id }, body: { spec } as never, headers: headers() }),
-      );
+      const row = await api.startWatch({ params: { task: id }, body: { spec } as never, headers: headers() });
+      // The end it did not name is the machine's word: said, so nobody is surprised when it stops.
+      if (until === undefined && row.spec.window !== 'forever' && !has(invocation, 'json'))
+        io.out(`No --until was given, so it ends by itself on ${pacificAt(row.spec.window.until)}.\n`);
+      return print(invocation, row);
     },
     'watch stop': async invocation => {
       const id = task(invocation);
