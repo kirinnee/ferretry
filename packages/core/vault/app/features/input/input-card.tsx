@@ -101,6 +101,8 @@ export interface InputCardProps {
   readonly now?: number;
   /** The request is settled (sent or cancelled): the host re-reads. */
   readonly onDone: () => void;
+  /** The machine took his press (a send, a save, a cancel): the words he left in the host's message box follow it. */
+  readonly onTaken?: () => void;
   /** The daemon says the facts moved: the host reads the request again. */
   readonly onRefresh?: () => void;
   /**
@@ -906,6 +908,7 @@ function OneInputCard({
   agentName: namedAgent,
   now: fixedNow,
   onDone,
+  onTaken,
   onRefresh,
   onHold,
   onUnsure,
@@ -955,6 +958,7 @@ function OneInputCard({
     setProblem(null);
     try {
       await cancelInput(client, request);
+      onTaken?.();
       setSettled('Cancelled. Nothing was typed.');
       onDone();
     } catch (cause) {
@@ -1137,6 +1141,7 @@ function OneInputCard({
             onSending={setSending}
             onUnsure={unsure}
             onSettled={words => {
+              onTaken?.();
               setSettled(words);
               onDone();
             }}
@@ -1175,6 +1180,7 @@ function OneInputCard({
             onSending={setSending}
             onUnsure={unsure}
             onSettled={(words, offer) => {
+              onTaken?.();
               setSettled(words);
               setUsed(offer ?? null);
               onDone();

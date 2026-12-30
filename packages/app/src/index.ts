@@ -126,6 +126,7 @@ export {
 export { useHoldsPage } from './shell/page-in-use.ts';
 export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
+export { type RequestAlong, RequestAlongProvider, useRequestAlong } from './shell/request-along.tsx';
 export {
   NOT_HERE_WORDS,
   REQUEST_WAITS,

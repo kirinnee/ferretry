@@ -3,7 +3,16 @@
  * in one press. Awake with one field filled and an empty box; asleep with nothing at all; Enter never sends a form nobody touched.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { composerQuoteTarget, useComposerDraft, writeMdComposePref } from '@ferretry/app';
+import {
+  composerQuoteTarget,
+  publishRequestFeed,
+  type RequestCard,
+  RequestAlongProvider,
+  RequestHere,
+  STOOD_STILL,
+  useComposerDraft,
+  writeMdComposePref,
+} from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must, WithSlotPanels } from '@ferretry/app/testing';
 import { extrasOf } from '../../../../app/composer/answer-extras.ts';
 import type { FormFields } from '../../../../app/composer/app-draft-note.tsx';
@@ -374,5 +383,101 @@ describe('when the words in the box were begun', () => {
     await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
     await write(s, 'this one');
     expect(s.target().begunAt?.()).toBeUndefined();
+  });
+});
+
+describe('a press on a Request, over the real box', () => {
+  const REQUEST_DAEMON = 'd-extras';
+  type Ending = 'taken' | 'refused' | 'elsewhere';
+  const card = (ending: Ending) =>
+    ({
+      key: 'r1',
+      ask: 'A9',
+      pending: true,
+      anywhere: true,
+      raisedAt: '2026-12-30T10:00:00.000Z',
+      version: '1',
+      title: 'Zoe wants to change a setting',
+      render: ({ onDone, onTaken }: { onDone: () => void; onTaken?: () => void }) => (
+        <button
+          data-request-no=""
+          onClick={() => {
+            // The machine took his press; the press was refused; or another device had decided and the card only goes away.
+            if (ending === 'taken') onTaken?.();
+            if (ending !== 'refused') onDone();
+          }}
+          type="button"
+        >
+          No
+        </button>
+      ),
+    }) as unknown as RequestCard;
+
+  const stage = async (ending: Ending) => {
+    writeMdComposePref('off');
+    STOOD_STILL.ms = 0;
+    const messages: string[] = [];
+    publishRequestFeed(REQUEST_DAEMON, { cards: [card(ending)], reading: 0, failed: 0, read: () => undefined });
+    mounted = await mount(
+      withClient(
+        <RequestAlongProvider
+          along={choice => composerQuoteTarget(daemonFerretScope(daemon, 'zoe'))?.messageWith?.({ choice })}
+        >
+          <RequestHere ask="A9" daemon={REQUEST_DAEMON} surface="chat" />
+          <Composer
+            api={{
+              send: async (_ferret: string, request: unknown) => {
+                messages.push((request as { readonly message: string }).message);
+                return {} as never;
+              },
+            }}
+            daemon={daemon}
+            draftStore={new DaemonDraftStore(new MemoryStorage())}
+            ferretId="zoe"
+          />
+        </RequestAlongProvider>,
+      ),
+    );
+    const box = must(mounted.container.querySelector('textarea'), 'the box');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        box,
+        'but keep the grey footer',
+      );
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await interact(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+    const press = async () => {
+      await interact(() => must(mounted?.container.querySelector<HTMLElement>('[data-request-no]'), 'No').click());
+      await interact(async () => await new Promise(resolve => setTimeout(resolve, 30)));
+    };
+    return { messages, box, press };
+  };
+
+  afterEach(() => {
+    publishRequestFeed(REQUEST_DAEMON, undefined);
+    STOOD_STILL.ms = 500;
+  });
+
+  test('the machine took his press: his words go to the ferret once, and the box is empty', async () => {
+    const s = await stage('taken');
+    await s.press();
+    expect(s.messages).toHaveLength(1);
+    expect(s.messages[0]).toContain('but keep the grey footer');
+    expect(s.box.value).toBe('');
+  });
+
+  test('the press was refused: nothing is sent and the words stand in the box', async () => {
+    const s = await stage('refused');
+    await s.press();
+    expect(s.messages).toEqual([]);
+    expect(s.box.value).toBe('but keep the grey footer');
+  });
+
+  test('another device decided: nothing is sent and the words stand in the box', async () => {
+    const s = await stage('elsewhere');
+    await s.press();
+    expect(s.messages).toEqual([]);
+    expect(s.box.value).toBe('but keep the grey footer');
   });
 });

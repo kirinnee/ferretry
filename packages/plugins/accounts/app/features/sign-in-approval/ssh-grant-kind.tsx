@@ -55,7 +55,11 @@ export function sshGrantKind(client: KindClient): RequestKind {
                 card={card}
                 ferretName={ferretName}
                 onAnswer={yes => answerSshGrant(client, { ask: card.ask, revision: card.revision, yes })}
-                onDone={hooks.onDone}
+                onDone={() => {
+                  // His own press was taken: the words he left in the host's message box follow it.
+                  hooks.onTaken?.();
+                  hooks.onDone();
+                }}
                 onRefresh={hooks.onRefresh}
               />
             </div>

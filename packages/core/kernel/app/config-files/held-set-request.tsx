@@ -328,7 +328,7 @@ export function heldSetCard(input: {
     raisedAt: input.raisedAt,
     title: `Allow ${String(changes)} ${changes === 1 ? 'change' : 'changes'} to ${area}?`,
     leaveAfterMs: DECIDED_STAYS_MS,
-    render: ({ onDone, onRefresh }) => (
+    render: ({ onDone, onRefresh, onTaken }) => (
       <HeldSetCard
         client={input.client}
         files={input.files}
@@ -339,6 +339,8 @@ export function heldSetCard(input: {
         {...(input.onLooked === undefined ? {} : { onLooked: input.onLooked })}
         onDone={() => {
           input.onForgotten?.();
+          // His own Approve or Refuse was taken: the words he left in the host's box follow it.
+          onTaken?.();
           onDone();
         }}
         onRefresh={onRefresh}
