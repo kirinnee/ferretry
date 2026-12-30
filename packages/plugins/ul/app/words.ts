@@ -30,11 +30,15 @@ const subjectOf = (shown: UlShown): { readonly kind: ShownKind; readonly id: str
   return undefined;
 };
 
-const termOf = ({ term, aliases, meaning, from }: ShownWord): UlTerm => ({
-  term,
-  ...(aliases === undefined || aliases.length === 0 ? {} : { aliases }),
-  meaning,
-  from: FROM[from],
+/** The line under a meaning: where the word comes from; a word of a part of the project says the part ("From Orders"), one line, as the file names it. */
+const fromOf = ({ from, space }: ShownWord): string =>
+  space === undefined ? FROM[from] : `From ${space.replace(/\s+/gu, ' ').trim().slice(0, 100)}`;
+
+const termOf = (word: ShownWord): UlTerm => ({
+  term: word.term,
+  ...(word.aliases === undefined || word.aliases.length === 0 ? {} : { aliases: word.aliases }),
+  meaning: word.meaning,
+  from: fromOf(word),
 });
 
 interface Held {

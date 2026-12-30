@@ -1,7 +1,8 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { UlWordsChanged } from '../contract/index.ts';
+import { UlSpaces, UlWordsChanged } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { ProjectWordFiles } from './adapters/project-words.ts';
+import { partKeysFrom } from './adapters/space-names.ts';
 import { WordFiles } from './adapters/word-files.ts';
 import { wordWorld } from './adapters/world.ts';
 import { WordBook, type WordWarn } from './lib/book.ts';
@@ -13,7 +14,7 @@ import { ulRoutes } from './routes.ts';
  * that hold where a text stands. Projects and Board are optional: with either off, the namespace it names is not read.
  */
 export default implementDaemon(manifest, {
-  build({ kernel, needs, uses }) {
+  build({ kernel, needs, uses, hooks }) {
     const warn: WordWarn = (what, detail) => kernel.log.warn(`ul: ${what}`, detail);
     const world = wordWorld({
       asks: needs.asks,
@@ -28,9 +29,16 @@ export default implementDaemon(manifest, {
     );
     const book = new WordBook(new WordFiles(kernel.state), projects, warn);
     return {
-      routes: ulRoutes(book, new WordPlaces(world), space => {
-        if (space.kind !== 'project') kernel.events.publish(UlWordsChanged, { kind: space.kind, id: space.id });
-      }),
+      routes: ulRoutes(
+        book,
+        new WordPlaces(
+          world,
+          partKeysFrom(() => hooks.contributions(UlSpaces), warn),
+        ),
+        space => {
+          if (space.kind !== 'project') kernel.events.publish(UlWordsChanged, { kind: space.kind, id: space.id });
+        },
+      ),
     };
   },
 });

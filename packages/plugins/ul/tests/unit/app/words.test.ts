@@ -270,3 +270,20 @@ describe('UL words, as the shell reads them', () => {
     expect(asked.length).toBe(60);
   });
 });
+
+describe('the sentence under a word of a part of the project', () => {
+  test('says the part ("From Orders"), as one line; a word with no part says as before', async () => {
+    const BASKET: ShownWord = { term: 'basket', meaning: 'What is picked', from: 'project', space: 'Orders' };
+    const SPREAD: ShownWord = { term: 'cart', meaning: 'A cart', from: 'project', space: '  Order \n  intake ' };
+    const { client } = daemon({ 'item/A12': [BASKET, SPREAD, NAS] });
+    const words = ulWords(client, coming());
+    const stop = words.watch({ item: 'A12' }, () => undefined);
+    await settle();
+    expect(words.read({ item: 'A12' }).map(term => [term.term, term.from])).toEqual([
+      ['basket', 'From Orders'],
+      ['cart', 'From Order intake'],
+      ['NAS', 'From the project'],
+    ]);
+    stop();
+  });
+});

@@ -157,3 +157,92 @@ describe('reading one word list', () => {
     });
   });
 });
+
+describe('the parts of a project: `parts:` beside `language:`', () => {
+  const FILE = `
+language:
+  seedling:
+    desc: A young plant not yet in the bed.
+parts:
+  Orders:
+    basket:
+      desc: What a customer has picked and not paid for.
+      aliases: [cart]
+  Stock:
+    seedling:
+      desc: A tray of young plants on a shelf.
+`;
+
+  test('each part has its own words, under the name the file writes, and the whole project keeps its own', () => {
+    const read = readUlFile(FILE, 'project');
+    expect(read.words.map(word => [word.term, word.meaning])).toEqual([
+      ['seedling', 'A young plant not yet in the bed.'],
+    ]);
+    expect(read.parts.map(part => [part.name, part.key, part.words.map(word => word.term)])).toEqual([
+      ['Orders', 'orders', ['basket']],
+      ['Stock', 'stock', ['seedling']],
+    ]);
+    expect(read.parts[0]?.words[0]).toEqual({
+      term: 'basket',
+      aliases: ['cart'],
+      meaning: 'What a customer has picked and not paid for.',
+      from: 'project',
+      space: 'Orders',
+    });
+    // The words of the whole project say no part.
+    expect(read.words[0]).not.toHaveProperty('space');
+  });
+
+  test('a file with `parts` and no `language` holds; a file with neither is "no words"', () => {
+    const only = readUlFile('parts:\n  Orders:\n    basket:\n      desc: A basket.\n', 'p');
+    expect(only.line).toBeUndefined();
+    expect(only.words).toEqual([]);
+    expect(only.parts.map(part => part.key)).toEqual(['orders']);
+    expect(readUlFile('namespace: a\npremise: b\n', 'p').line).toContain('no words');
+  });
+
+  test('a name is compared as ddd compares it: blanks are one space, the ends are trimmed, case is the same; the first of two keys counts', () => {
+    const read = readUlFile(
+      'parts:\n  "  Order   Intake ":\n    a:\n      desc: First.\n  order intake:\n    b:\n      desc: Second.\n',
+      'p',
+    );
+    expect(read.parts.map(part => [part.name, part.key, part.words.map(word => word.term)])).toEqual([
+      ['Order Intake', 'order intake', ['a']],
+    ]);
+  });
+
+  test('a name that is no name, a part that is no map of words, and the part past the 40th, are left out; the rest hold', () => {
+    const many = Array.from({ length: 45 }, (_, at) => `  P${String(at)}:\n    w:\n      desc: d\n`).join('');
+    const read = readUlFile(
+      `parts:\n  "":\n    w:\n      desc: d\n  ${'N'.repeat(41)}:\n    w:\n      desc: d\n  Listy: [a, b]\n  Fine:\n    w:\n      desc: d\n${many}`,
+      'p',
+    );
+    expect(read.parts).toHaveLength(40);
+    expect(read.parts[0]?.key).toBe('fine');
+    expect(read.parts.every(part => part.key !== '' && part.key.length <= 40)).toBe(true);
+  });
+
+  test('one budget for the whole file: the words of the project come first, then those of each part, up to the bound', () => {
+    const language = Array.from({ length: 150 }, (_, at) => `  w${String(at)}:\n    desc: d\n`).join('');
+    const part = Array.from({ length: 100 }, (_, at) => `    v${String(at)}:\n      desc: d\n`).join('');
+    const read = readUlFile(`language:\n${language}parts:\n  Orders:\n${part}`, 'p');
+    expect(read.words).toHaveLength(150);
+    expect(read.parts[0]?.words).toHaveLength(CONTEXT_WORD_LIMITS.perFile - 150);
+  });
+
+  test('a file with `language` alone (as 47 wrote them) reads as it did, with no parts', () => {
+    const read = readUlFile('language:\n  seedling:\n    desc: A young plant.\n', 'p');
+    expect(read.words.map(word => word.term)).toEqual(['seedling']);
+    expect(read.parts).toEqual([]);
+  });
+
+  test('a secret anywhere in a part sets the whole file aside', () => {
+    const read = readUlFile(
+      `parts:\n  Orders:\n    basket:\n      desc: ${'ghp'}_abcdefghijklmnopqrstuvwxyz0123456789\n`,
+      'p',
+    );
+    expect(read.words).toEqual([]);
+    expect(read.parts).toEqual([]);
+    expect(read.line).toContain('secret');
+  });
+});

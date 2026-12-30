@@ -148,3 +148,38 @@ describe('the words that hold where a text stands', () => {
     expect(said[0]?.detail).toEqual({ place: 'topic/A3', error: 'damaged' });
   });
 });
+
+describe('the words of a part of a project', () => {
+  const none: WordStore = { read: async () => [], update: async () => [] };
+  const ORDERS = { kind: 'project', id: 'garden\u0001orders' } as const;
+  const PROJECT = { kind: 'project', id: 'garden' } as const;
+  const source: ProjectWordSource = {
+    read: async place =>
+      place === 'garden\u0001orders'
+        ? [
+            { term: 'seedling', meaning: 'A tray on the order', space: 'Orders' },
+            { term: 'basket', meaning: 'What is picked', space: 'Orders' },
+          ]
+        : place === 'garden'
+          ? [
+              { term: 'seedling', meaning: 'A young plant' },
+              { term: 'bed', meaning: 'A strip of earth' },
+            ]
+          : [],
+  };
+
+  test('a part before the project: the nearest keeps the word, and a part\'s word says its part while from stays "project"', async () => {
+    expect(await new WordBook(none, source).words([ORDERS, PROJECT])).toEqual([
+      { term: 'seedling', aliases: ['seedlings'], meaning: 'A tray on the order', from: 'project', space: 'Orders' },
+      { term: 'basket', aliases: ['baskets'], meaning: 'What is picked', from: 'project', space: 'Orders' },
+      { term: 'bed', aliases: ['beds'], meaning: 'A strip of earth', from: 'project' },
+    ]);
+  });
+
+  test("without the part the project's own word stands, and carries no part", async () => {
+    expect(await new WordBook(none, source).words([PROJECT])).toEqual([
+      { term: 'seedling', aliases: ['seedlings'], meaning: 'A young plant', from: 'project' },
+      { term: 'bed', aliases: ['beds'], meaning: 'A strip of earth', from: 'project' },
+    ]);
+  });
+});
