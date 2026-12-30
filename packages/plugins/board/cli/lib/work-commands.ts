@@ -331,6 +331,8 @@ export interface WorkDeps {
   readonly watchesOff?: (() => Promise<boolean>) | undefined;
   /** The ferret this process is, when it is one. */
   readonly ownFerret?: string | undefined;
+  /** The time now, for the end a printed watch names. Absent: it names none, and the machine gives it one. */
+  readonly nowMs?: (() => number | undefined) | undefined;
   /** Whether the Agenda is off on this machine: then no answer names an agenda or an item. Absent: it is on. */
   readonly agendaOff?: (() => Promise<boolean>) | undefined;
 }
@@ -381,7 +383,7 @@ export class WorkController {
               watches: (await this.deps.watchesOff?.()) === true,
               agenda: (await this.deps.agendaOff?.()) === true,
             },
-            { now: new Date(), ferret: this.deps.ownFerret },
+            { nowMs: this.deps.nowMs?.(), ferret: this.deps.ownFerret },
           )
         : undefined;
     if (watch !== undefined && response.card.work.stage === 'work')

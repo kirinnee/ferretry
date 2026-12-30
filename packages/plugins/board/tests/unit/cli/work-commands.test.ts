@@ -77,13 +77,19 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}, agendaOff = false, watchesOff = false) => {
+const controller = (
+  files: Record<string, string> = {},
+  agendaOff = false,
+  watchesOff = false,
+  who: { readonly ownFerret?: string; readonly nowMs?: () => number } = {},
+) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
     gateway,
     output,
     binary: 'fy',
+    ...who,
     watchesOff: async () => watchesOff,
     agendaOff: async () => agendaOff,
     files: {
@@ -323,22 +329,23 @@ describe('WorkController.triage', () => {
   });
 
   it('should tell how a Watch starts and never to finish it, and who can switch watches on where they are off', async () => {
-    const said = async (stage: 'work' | 'triage', agendaOff = false, watchesOff = false) => {
-      const { gateway, output, work } = controller({}, agendaOff, watchesOff);
+    const said = async (stage: 'work' | 'triage', agendaOff = false, watchesOff = false, who = {}) => {
+      const { gateway, output, work } = controller({}, agendaOff, watchesOff, who);
       gateway.reply = moveOf({ kind: 'watch', stage }, { route: 'spec' });
       await work.triage('F7', { ...FLAGS, kind: 'watch' });
       return output.lines[0] ?? '';
     };
-    const tiny = await said('work');
+    const nowMs = () => Date.parse('2026-12-01T17:42:00.000Z');
+    const tiny = await said('work', false, false, { ownFerret: 'fy-lead', nowMs });
     should(tiny).containEql('&F7 triaged — a tiny Watch, at work. Start it with `fy watch start F7 ');
     // The command starts as it stands: an end within 30 days, and somebody it wakes. No word of a yes.
-    const until = /--until (\S+) --wake <ferret>`/u.exec(tiny)?.[1] ?? '';
-    const days = (Date.parse(until) - Date.now()) / 86_400_000;
-    should(days).be.within(29.9, 30);
+    should(tiny).containEql(' --until 2026-12-31T17:00:00Z --wake fy-lead`.');
     should(tiny).not.match(/\byes\b/u);
     should(tiny).containEql('NOT WATCHING YET; then nothing is looked at, so never say that you watch');
     should(tiny).containEql('never mark it done before');
     should(tiny).not.containEql('task stage F7 done');
+    // With no clock and no ferret known: no end (the machine gives it one), and the place for the ferret stands empty.
+    should(await said('work')).containEql('--rule exit-nonzero --wake <ferret>`.');
     should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
     const off = await said('work', false, true);
     should(off).containEql(

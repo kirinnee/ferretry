@@ -61,7 +61,7 @@ const printed = async (ferret: string, title: string): Promise<string[]> => {
   expect(triaged.code, triaged.err).toBe(0);
   expect(triaged.out, 'no word of a yes').not.toMatch(/\byes\b/u);
   const command = /`fy (watch start [^`]+)`/u.exec(triaged.out)?.[1];
-  expect(command, triaged.out).toBeDefined();
+  expect(command, triaged.out).toMatch(/ --until \S+T\S+Z --wake /u);
   return words((command ?? '').replace('<command>', 'true'));
 };
 /** The same words without one option and its value. */
