@@ -1,0 +1,111 @@
+/**
+ * ONE PRESS FOR ONE PLAN. The yes to a plan stands on the item of its ferret (`hung/statements.ts`). When that item also asks "Build it?", the owner
+ * reads one thing twice: the Approve of the plan IS that question. An item whose ferret marked it so loses its own question and shows the buttons
+ * of the plan alone; of any other its ferret is told, and nothing is changed.
+ *
+ * THE MARK IS WHAT THE FERRET SET, never a guess from its sentences: the item itself shows this plan, in a tab `from-work: spec`, and its answers are
+ * "Build it" and a no. An item that only names the task may ask to build something else beside it. IN DOUBT THE QUESTION STAYS. And never the other
+ * way: "Build it" says no yes to a plan, whose end was perhaps not on the screen.
+ */
+import {
+  type AgendaRead,
+  AskRefusedError,
+  type AskRef,
+  type ItemDocument,
+  itemOfRead,
+  MAX_ITEM_TABS,
+  NOT_NEEDED,
+  needOf,
+  paragraphs,
+  saysHeavy,
+} from '../../../contract/v2/index.ts';
+import { ASK_BESIDE } from '../hung/statements.ts';
+import { idText } from '../store/rows.ts';
+import type { TopicsContext } from './context.ts';
+import { replaceItem } from './item-writes.ts';
+import { readAgenda } from './reads.ts';
+
+const BUILD = /^(?:yes,? )?build (?:it|this)$/iu;
+/** Answers that say nothing the buttons of the plan do not say. Any other answer makes it another question. */
+const NOT_BUILD = /^(?:no|no,? thanks|not now|not yet|later|change it)$/iu;
+/** Beside the words of `saysHeavy` (money, something deleted, something public). */
+const SIGN_IN = /\b(?:sign|log)(?:s|ged|ging|ing)?[ -]?in\b|\b(?:logins?|passwords?|passkeys?)\b/iu;
+
+const TAB = 'why-build-it';
+const NEED = 'Read the plan in its tab. Approve starts the work, Not now leaves it.';
+
+type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;
+
+/** What is to be done about the item's own question: the item without it, or a word to its ferret. `undefined`: it asks nothing a plan on it asks. */
+export type OnePress = { readonly item: Written } | { readonly tell: string };
+
+export function onePressOf(read: AgendaRead): OnePress | undefined {
+  const { page, action } = read;
+  if (read.state !== 'open' || read.answering === true || read.request !== undefined) return undefined;
+  if (page?.type !== 'choice' || action.type !== 'choice') return undefined;
+  const build = action.options.find(option => BUILD.test(option.label));
+  const waiting = (read.hung ?? []).filter(act => act.state !== 'ended');
+  const [plan] = waiting.filter(act => act.kind === 'spec');
+  if (build === undefined || plan === undefined) return undefined;
+  const tell = `^${read.id} asks "${build.label}" of its own beside the Approve of the plan of &${plan.thing}, so the owner may answer one thing twice. If it is the same question, write the item again as \`type: got-it\`, without options: Approve is its button. If it asks for anything else, say in its answers what, instead of "${build.label}".`;
+  const item = itemOfRead({ id: read.id, topic: read.topic, agenda: read.agenda, page });
+  const { options = [], why = '', recommended: _recommended, now, tabs, ...rest } = item;
+  const own = tabs === NOT_NEEDED ? [] : tabs;
+  const plans = own.flatMap(tab => ('from-work' in tab && tab['from-work'] === 'spec' ? [tab.task] : []));
+  const marked =
+    waiting.length === 1 &&
+    plans.length === 1 &&
+    plans[0] === plan.thing &&
+    options.every(option => BUILD.test(option.label) || NOT_BUILD.test(option.label));
+  const asked = [item.title, needOf(now), why, ...options.map(option => option.detail)];
+  const room = own.length < MAX_ITEM_TABS && !own.some(tab => tab.id === TAB);
+  if (!marked || !room || saysHeavy(asked) || asked.some(text => text !== undefined && SIGN_IN.test(text)))
+    return { tell };
+  // Nothing the ferret wrote is lost: only the sentence for the press that is gone gives way to one for the press that is there.
+  const says = options.flatMap(({ label, detail }) => (detail === undefined ? [] : [`- **${label}:** ${detail}`]));
+  return {
+    item: {
+      ...rest,
+      type: 'got-it',
+      now: [...paragraphs(now).slice(0, -1), NEED].join('\n\n'),
+      tabs: [...own, { id: TAB, title: 'Why build it', body: [why, says.join('\n')].filter(Boolean).join('\n\n') }],
+    } as Written,
+  };
+}
+
+/**
+ * Takes the item's own question off it when it is the one its plan asks. It goes through the one door, under the etag just read: a write or an answer that came
+ * in between wins, and the next look ({@link foldAll}) tries again. The answer is what the command of its ferret says.
+ */
+export async function foldOne(
+  ctx: TopicsContext,
+  ref: AskRef,
+): Promise<{ readonly etag?: string; readonly hint?: string }> {
+  const read = await readAgenda(ctx, ref, { existing: false });
+  const press = read === undefined ? undefined : onePressOf(read);
+  if (read === undefined || press === undefined) return {};
+  if ('tell' in press) return { hint: press.tell };
+  if (read.lead === undefined) return {};
+  try {
+    const { etag } = await replaceItem(
+      ctx,
+      'asks',
+      ref,
+      { etag: read.etag, item: press.item } as never,
+      { requestId: `one-press:${read.etag}`, by: read.lead },
+      { ferret: false },
+    );
+    return {
+      etag,
+      hint: `^${read.id} asks nothing of its own any more: the Approve of its plan is that question, and it is the button of the item now. Before you write it again, read it anew (fy agenda show ${read.id} --yaml).`,
+    };
+  } catch (error) {
+    if (error instanceof AskRefusedError) return {};
+    throw error;
+  }
+}
+
+/** Every so often, and when a plan is put up: an item written before its plan, or by an older program. */
+export async function foldAll(ctx: TopicsContext): Promise<void> {
+  for (const { id } of await ctx.deps.store.rows<{ readonly id: number }>(ASK_BESIDE)) await foldOne(ctx, idText(id));
+}

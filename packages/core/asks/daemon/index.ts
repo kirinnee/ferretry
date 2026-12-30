@@ -270,6 +270,7 @@ export default implementDaemon(manifest, {
       run: async () => {
         await v2.wake();
         await v2.sweepActs();
+        await topics.onePressAll();
         await requests.expireDue();
       },
     });

@@ -21,7 +21,7 @@ import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import type { SeenNow } from '../lib/work/seen-words.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
-import { boardKeyOf, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
+import { boardKeyOf, buildAskedOn, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -227,7 +227,10 @@ export class AsksSpecAsks implements SpecAsks {
 
   async seen(entry: string): Promise<SeenNow | undefined> {
     const question = await this.open(entry);
-    return question === undefined ? undefined : await seenNow(this.asks, question);
+    const seen = question === undefined ? undefined : await seenNow(this.asks, question);
+    if (seen === undefined || seen === 'nowhere') return seen;
+    const alsoAsks = await buildAskedOn(this.asks, seen.item);
+    return { ...seen, ...(alsoAsks === undefined ? {} : { alsoAsks }) };
   }
 
   async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
