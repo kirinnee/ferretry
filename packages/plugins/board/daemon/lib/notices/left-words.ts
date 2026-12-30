@@ -24,8 +24,8 @@ export interface LeftPorts {
   readonly hand: (word: RoadWord) => Promise<void>;
   /** One look along the road. */
   readonly look: (words: readonly RoadWord[]) => Promise<ReadonlyMap<string, RoadEnd>>;
-  /** Ends every mark of a task that says one line of `mine` and nothing else, unless the task is in `still`. */
-  readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  /** Ends every mark that says one line of `mine` and nothing else. */
+  readonly over: (mine: (line: string, task: string) => boolean, why: string) => Promise<void>;
   /** Tells a ferret once for this key, with no start. */
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -96,7 +96,7 @@ export const leaveOnTasks = async (
         else ports.warn(`a pull request (${line.name}) names no task, and no ferret can be told of it`);
         continue;
       }
-      still.add(line.task);
+      still.add(`${line.task} ${shortLine(item.about, line)}`);
       const word = wordFor(item.about, line, line.task, item.lead, ports);
       (word.forNobody === true ? handed : looked).push(word);
     }
@@ -116,7 +116,10 @@ export const leaveOnTasks = async (
       ports.warn(`a pull request that waits for a merge could not be told yet: ${String(error)}`);
     }
   try {
-    await ports.over(line => isMerge(line) || (!isEarly && isNobody(line)), still, 'it is true no more');
+    // By the line and not by the task: of two pull requests of one task the one that is merged goes.
+    const isOver = (line: string, task: string): boolean =>
+      (isMerge(line) || (!isEarly && isNobody(line))) && !still.has(`${task} ${line}`);
+    await ports.over(isOver, 'it is true no more');
   } catch (error) {
     through = false;
     ports.warn(`what is true no more about pull requests could not be taken off its task yet: ${String(error)}`);
