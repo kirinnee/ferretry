@@ -62,6 +62,15 @@ describe('an item that asks says first what it is about', () => {
       );
   });
 
+  test('the line "You asked:" ends a Got it, never an item that asks; a true wish that begins so is a wish', async () => {
+    const end = 'You asked: which colour?';
+    const refused = sentence(await add(choice({ now: `${CONTEXT}\n\n${end}` })));
+    expect(refused).toContain('the last line says what they do; the line "You asked: ..." belongs to a Got it');
+    const none = { options: undefined, recommended: undefined, why: undefined };
+    expect((await add(choice({ ...none, type: 'got-it', now: `${CONTEXT}\n\n${end}` }))).status).toBe(200);
+    expect((await add(choice({ now: `${CONTEXT}\n\nYou asked for a colour. Pick one.` }))).status).toBe(200);
+  });
+
   test('a form and a to-do ask as well; a Got it and "Commit it" may go without', async () => {
     const none = { options: undefined, recommended: undefined, why: undefined, now: 'One line.' };
     const fields = [{ id: 'colour', type: 'text', label: 'Which colour?' }];

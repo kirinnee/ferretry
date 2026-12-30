@@ -20,12 +20,15 @@ describe('the Agenda instructions', () => {
       '## The owner reads only the agenda',
       'Only what stands on the agenda is guaranteed to reach the owner. What you write here may never be read.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
-      // Without the empty line Markdown draws the answer as part of the quote.
-      '`> <question>`, an empty line, the answer. One quote per question',
-      // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
-      String.raw`now: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      // The owner, 30 Dec 2026: the answer first, never his question on top; one short line at the end, his words under More.
+      '**The answer first**, never their question on top',
+      '`You asked ^A3: how fast is A?`',
+      'Their exact words: `more` of Context.',
+      // The example is what a ferret copies: the answer, then the line, and his words in the box (a bare `>` is something else in YAML).
+      String.raw`now: "Bus 12, every 20 minutes.\n\nYou asked: how does the bus go?"`,
+      'more: "how does the bus go?"',
       // A real ferret put the answer to a plain question on an item alone, and the chat it was asked in stayed without one.
-      'and the answer too if they asked there.',
+      'and the answer too if they asked there (short: the chat first, then the item).',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
@@ -78,8 +81,9 @@ describe('the Agenda instructions', () => {
       '`fy agenda done <id> --result "<what came out>"`',
     ])
       expect(AGENDA).toContain(word);
-    // The owner, 26 Dec 2026: an item that opens on "You asked:" reads as a quoted leftover. The wish stands without it.
-    expect(AGENDA).not.toContain('You asked');
+    // The owner, 26 Dec 2026: an item that OPENS on "You asked:" reads as a quoted leftover. The line stands LAST, in a Got it only (30 Dec 2026).
+    expect(AGENDA).not.toMatch(/now: "You asked/u);
+    expect(AGENDA).toContain('last, one line: `You asked ^A3');
     // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
     expect(AGENDA).not.toMatch(/-k info|agenda patch|agenda answer|topic agenda put/u);
   });

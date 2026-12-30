@@ -72,10 +72,25 @@ export function paragraphs(text: string): readonly string[] {
 /** A list, a table, a quote, a heading, a fence: no sentence that says what is needed. */
 const NO_SENTENCE = /^ {0,3}(?:[-*+] |\d+[.)] |>|#{1,6} |\||`{3}|~{3})/u;
 
-/** What is needed: the last paragraph, when it is plain words. */
-export const needOf = (now: string): string | undefined => {
+/**
+ * The line a Got it that answers a question ends with, in the ferret's own words: what was asked, in a few words ("You asked ^A3: how fast is A?").
+ * It is neither news nor a need, and never a quote: a line with `>` is the person's own words and nothing else. ONLY THIS FORM counts: `You asked:`
+ * or `You asked ^A3:` (also `&`, `#`) with the colon right there and nothing before it on the line, because a true wish may begin the same way
+ * ("You asked for a faster page. May I merge it?") and must stay one.
+ */
+const ASKED_LINE = /^You asked(?: [\^&#][A-Za-z]?\d+)?: [^\n]+$/u;
+export const isAskedLine = (paragraph: string): boolean => ASKED_LINE.test(paragraph.trim());
+/** The line is not counted among the words of the first tab only while it is a short one; a longer one would hold what did not fit. */
+export const ASKED_LINE_WORDS = 15;
+
+/**
+ * What is needed: the last paragraph, when it is plain words and not the line that says what was asked. That line is passed over only in a Got it
+ * (or where the type is not known to the caller): in an item that asks, the last line is the wish, whatever it begins with.
+ */
+export const needOf = (now: string, type?: string): string | undefined => {
   const last = paragraphs(now).at(-1);
-  return last === undefined || NO_SENTENCE.test(last) ? undefined : last;
+  if (last === undefined || NO_SENTENCE.test(last)) return undefined;
+  return isAskedLine(last) && (type === undefined || type === 'got-it') ? undefined : last;
 };
 
 const IDEA = 'My idea';

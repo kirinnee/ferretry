@@ -107,7 +107,7 @@ const ASKS_NOTHING = `This got-it asks nothing of the owner (ack: false), so it 
 const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (ack: false), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_IT}.`;
 
 const refusePointer = (item: Pick<ItemDocument, 'type' | 'steps' | 'now'>): void => {
-  const problem = pointerProblem({ ...item, need: needOf(item.now) });
+  const problem = pointerProblem({ ...item, need: needOf(item.now, item.type) });
   if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
 };
 
@@ -586,7 +586,7 @@ export async function replaceItem(
       const now = {
         title: item.title,
         where: projection.whereWeAre,
-        need: needOf(item.now),
+        need: needOf(item.now, item.type),
       };
       if (
         answered &&

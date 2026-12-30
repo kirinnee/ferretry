@@ -19,6 +19,8 @@ Two fields:
   3. Why it comes up now.
   4. An empty line, then the LAST paragraph: the one thing they do now, in one sentence that the title does not already say. An item that asks always ends so; a Got it only tells.
 
+A Got it that answers a question has the answer first and, as its last paragraph, one line of yours: \`You asked: how fast is A?\`, or \`You asked ^A3: …\` / \`You asked &F1: …\` where their words stand in an item or task (no other link, no address you made up). It never starts with \`>\`: that mark is their own words, which stand in the \`more\` of the Context box. Two questions in one message: a short bold line each, then its answer. In another language the two words \`You asked\` stay as they are. In a chat, leave the line out when the answer says plainly what was asked; in an item it always stands, for the item is read without the chat.
+
 The boxes and \`now\` do not say the same. The last paragraph of \`now\` becomes the box "What I need from you" by itself: do not write that box as well, and pick two others at most in an item that asks.
 
 Everything else stands below the boxes, in this order: the news, what each answer does, what comes after. The buttons at the bottom show only the label of an answer, so every option has a \`detail\`: what happens when they press it, and what it costs them. Not "Build it: builds it", but "Build it: about an hour, and the shop stays open".

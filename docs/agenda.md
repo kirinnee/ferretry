@@ -21,8 +21,8 @@ until the ferret closes it with `done`**: the owner's answer rests it, waiting o
 never closes it. The owner's reply never turns
 it into a Got it; only the ferret finishing it does (`fy agenda done <id> --result "<what came out>"`: [Finished](#finished-is-a-got-it)). An answer is never a separate Got it standing in for it: tapping Got it on an item that only tells
 resolves only that item, never the question it was about. A question the owner asks about nothing in particular
-gets one `type: got-it` item holding the answer (`now` = their question, quoted, and the answer, readable with no chat
-open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
+gets one `type: got-it` item holding the answer (`now` = the answer, then one line "You asked: …" that names the question, readable with no chat
+open; their exact words in the `more` of its Context box); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
 `--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
 The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`): that the change it reports is not committed ([Board](board.md)). What the ferret told stays whole; only its Got it sentence and its `after` give way to the question.

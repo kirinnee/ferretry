@@ -1,6 +1,52 @@
 /** The one function every reader gets an item's words from: an item of today as it was written, one of before with every word it had. */
 import { describe, expect, test } from 'bun:test';
-import { itemWords, MAX_OVERVIEW_TEXT, needOf, paragraphs } from '../../../contract/v2/index.ts';
+import { isAskedLine, itemWords, MAX_OVERVIEW_TEXT, needOf, paragraphs } from '../../../contract/v2/index.ts';
+
+describe('the line that says what was asked', () => {
+  test('is only "You asked:" or "You asked ^A3:" (also & and #) with the colon right there, on one line', () => {
+    for (const line of [
+      'You asked: how fast is A?',
+      'You asked ^A3: how fast is A?',
+      'You asked &F1: the bus',
+      'You asked #T7: the bus',
+    ])
+      expect(isAskedLine(line)).toBe(true);
+    for (const line of [
+      'You asked for a faster page. May I merge it?',
+      'You asked for a price: pick one.',
+      'You asked: how fast?\nAnd the bus?',
+      'You asked ^A3 how fast is A?',
+      'You asked:',
+    ])
+      expect(isAskedLine(line)).toBe(false);
+  });
+
+  test('is no need in a Got it, or where the type is not known; in a choice, a form or a to-do it is the wish like any last line', () => {
+    const now = 'Bus 12, every 20 minutes.\n\nYou asked: how does the bus go?';
+    expect(needOf(now)).toBeUndefined();
+    expect(needOf(now, 'got-it')).toBeUndefined();
+    for (const type of ['choice', 'form', 'long-form', 'todo'])
+      expect(needOf(now, type)).toBe('You asked: how does the bus go?');
+  });
+
+  test('a true wish that begins the same way is a need as before, and an item of before with the quote on top is read as it was', () => {
+    expect(needOf('It is bare.\n\nYou asked for a price. Pick one.')).toBe('You asked for a price. Pick one.');
+    expect(needOf('It is bare.\n\nYou asked for a price: pick one.', 'choice')).toBe(
+      'You asked for a price: pick one.',
+    );
+    expect(needOf('> how does the bus go?\n\nBus 12, every 20 minutes.')).toBe('Bus 12, every 20 minutes.');
+  });
+
+  test('a Got it that ends with it has no need in its words, and its question stands in "Context" under "More"', () => {
+    const overview = [{ label: 'Context', text: 'Your trip on Sunday.', more: 'how does the bus go?' }];
+    const words = itemWords({
+      premise: 'x',
+      whereWeAre: 'Bus 12.\n\nYou asked: how does the bus go?',
+      page: { overview, leftOut: [] },
+    });
+    expect(words).toEqual({ overview, now: 'Bus 12.\n\nYou asked: how does the bus go?' });
+  });
+});
 
 describe('the words of an item', () => {
   test('one of today: its lines, its text, and the last paragraph as what is needed', () => {
