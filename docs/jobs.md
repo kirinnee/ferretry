@@ -198,7 +198,8 @@ program can set (`exec -a "fy job attach x" sleep 600`, or a perl that sets `$0`
 `dev:ino` of what `/proc/<pid>/exe` reaches; on macOS the first text mapping `lsof -a -p <pid> -d txt -Fn` reports (resolved); under a JavaScript runtime
 (`bun fy.ts`, a source checkout) the runtime's file plus the real path of the script it was handed, which must be this checkout's own CLI entry. The
 trusted identities are the `fy` installed beside the daemon's own executable and the one on the daemon's search path (a bare runtime is never trusted).
-The identity is stored in the entry when it registers and re-read, and re-compared, every time the gate asks; an entry with none (an earlier daemon wrote
+The identity is stored in the entry when it registers and re-read, and re-compared, every time the gate asks. It has to be a trusted one at
+the moment it registers, not for ever: after an update of the machine the attachment still runs the `fy` from before, and stays what it was. An entry with none (an earlier daemon wrote
 it), an executable that cannot be read, or one that changed, is not an attachment (fail closed). Neither check alone is enough: the registry takes any running
 pid the ferret's credential names, so a forged entry for another program stays whatever the classifier says; and an `fy job attach` the registry does not
 list stays whatever the classifier says too. The keeper itself refuses to register a pid whose command line is not `fy job attach|run` or whose executable is not
@@ -215,6 +216,24 @@ identity, so the gate lists it as a kept attachment and a move kills it. This is
 deliberate forgery with the ferret's own credential and uid, and the only harm is the move killing the forger's own disguised
 process; no other ferret's or the owner's work is reachable through it. The compiled `fy` turns off bunfig and `.env` autoloading
 (a separate change), which closes the accidental case; a check of the attachment's environment is not built (see below).
+
+**The harness's own helpers never hold a move or a restart, and never stand in a list of reasons.** They start again with their harness:
+
+| Helper                                                                      | How it is known (`lib/moves/harness-provenance.ts`)                                                                                     |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `fy mcp serve`, also one from before an update with the fresh one below it | By its program and words, below any program that is no shell. One typed in the ferret's own shell is the ferret's, and holds nothing      |
+| Claude's status line                                                        | By the words Ferretry writes it with                                                                                                    |
+| A tool server (MCP), what it starts, and the browser it drives              | A child of the harness whose standard input AND output lead to the harness itself, which holds the other end of both (Linux)             |
+| A language server                                                           | By its name or its package; on Linux by its two lines too                                                                               |
+| A start script between the pane's shell and the harness                     | It stands on the way from that shell to the harness, and is no shell that was handed a command                                          |
+
+"A child of the harness that is no shell" is **not** the rule: a shell often gives its place to the last command it runs, so a `git push` stands there too.
+Such a command never has both lines: Claude writes a call's output to a file, Codex gives a command a terminal or no input, and the last program of a
+pipeline hears another program. The proof is the kernel's: a pipe's two ends have one number, a pair of sockets (what Node and Bun give a child) two numbers in
+a row. In doubt it is a job, never a helper. A program that would leave
+something half done must have run for more than ten minutes before its lines are believed, because a hook looks the same while it runs.
+When the move comes they end with the pane like everything below it: asked, then forced, each by its number AND start time, read again before each signal
+(`adapters/tmux/session-tree-end.ts`).
 
 **Detach before the kill.** After the gate passes and before the pane is killed, the move asks the keeper to detach every attachment of
 the ferret (each prints its detach message and exits 75), then waits for them to be gone: 4 s IN TOTAL on the move's clock, the keeper questions included
@@ -279,6 +298,5 @@ that was SIGKILLed leaves the tool shell and the attachment running, reparented 
   or `LD_LIBRARY_PATH` (`DYLD_INSERT_LIBRARIES` on macOS) set on a real `fy` is not refused (the declared residual above).
 - The trusted `fy` on the daemon's search path is whatever resolves first, even from a directory the user can write; on nix, where
   `fy` and the daemon are separate store paths, trust rests on that search path alone.
-- After a daemon update moves `fy` to a new path, attachments still running the old one are no longer trusted, so a move of
-  that ferret blocks ("a program Ferretry doesn't recognise") until it re-attaches (fail closed).
+- macOS does not show a process's two lines, so a tool server there still counts as a program Ferretry does not recognise and blocks.
 - Orphan detection needs procfs; on macOS an attachment records no harness and is never swept.

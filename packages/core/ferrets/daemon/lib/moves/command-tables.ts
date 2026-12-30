@@ -80,7 +80,8 @@ export const rearmableToolNames = words('Write Edit MultiEdit NotebookEdit');
  * from the manifests, never by prefix: `guide` is safe only bare, as `guide show` or as `guide inventory` (`accept`,
  * `undo`, `clean-up` and `write` rewrite the routing prompt or start a model run), and `task show` / `task note` are the
  * read and the append-only note (every other `task` verb moves or rewrites a task). `wait` stops the session it awaited
- * only when that session settles, which the waiter being killed cannot cause. A verb absent here — `migrate`,
+ * only when that session settles, which the waiter being killed cannot cause. `mcp serve` keeps nothing of its own: it answers the
+ * program that started it and writes no file, so one an agent typed into its own shell holds nothing either. A verb absent here — `migrate`,
  * `restart`, `start`, `new`, `stop`, `signal`, `config`, `daemon` … — stays unclassified and refuses the move.
  */
 export const safeFyVerbLines: readonly string[] = [
@@ -95,9 +96,10 @@ export const safeFyVerbLines: readonly string[] = [
   'guide inventory',
   'task show',
   'task note',
+  'mcp serve',
 ];
 /** Verbs that have sub-verbs in {@link safeFyVerbLines}: the word after them must be one listed, or none. */
-export const fyVerbsWithSubverbs = words('guide task');
+export const fyVerbsWithSubverbs = words('guide task mcp');
 /**
  * `fy send` queues a message, so a killed send is a message to say again (`re_armable`) — except with a flag that
  * interrupts the peer (`--now`), parks this session until it answers (`--ask`) or waits on delivery (`--wait`), which
