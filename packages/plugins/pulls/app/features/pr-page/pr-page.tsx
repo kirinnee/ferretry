@@ -1,4 +1,4 @@
-import { type DaemonFerretScope, LinkPlaceProvider, useRead } from '@ferretry/app';
+import { type DaemonFerretScope, LinkPlaceProvider, QuoteSource, useRead } from '@ferretry/app';
 import { ExternalLink, Loading, UnderlineTabs, useDiffView } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
@@ -11,6 +11,7 @@ import { useEnqueueSend } from '../../lib/enqueue-send.ts';
 import { ComposeDock, ReviewButton } from '../compose/index.ts';
 import { keptKey } from '../compose/kept-words.ts';
 import { CiTab } from './ci-tab.tsx';
+import { pullQuoteSource } from './pull-quote-source.ts';
 import { Conversation } from './conversation.tsx';
 import { NarrowFrame } from '../diff/use-wide.ts';
 import { FilesTab } from './files-tab.tsx';
@@ -137,6 +138,10 @@ function Body({
   );
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
+  // The words of the header and of the CI tab are this pull request's: the app's own Quote button names it (the conversation and the files have their own, with the comment and the lines).
+  const source = pullQuoteSource(daemon, address, address.number);
+  const own = (part: ReactNode): ReactNode =>
+    source === undefined ? part : <QuoteSource {...source}>{part}</QuoteSource>;
   // Beside a chat the merge bar (method, branches, the amber sentences) is behind a press on Merge: its rule is the same bar.
   const [mergeOpen, setMergeOpen] = useState(false);
   return (
@@ -155,36 +160,38 @@ function Body({
     >
       {side === undefined ? (
         <>
-          <PullHeader pull={pull} />
+          {own(<PullHeader pull={pull} />)}
           <ReviewButton open={pull.state === 'open'} />
           <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
         </>
       ) : (
         <>
-          <PullHeaderCompact
-            actions={
-              <>
-                {canOfferMerge(pull) && (
-                  <button
-                    aria-expanded={mergeOpen}
-                    className="kt-btn kt-btn--sm"
-                    data-merge-toggle=""
-                    onClick={() => setMergeOpen(open => !open)}
-                    type="button"
-                  >
-                    Merge
-                  </button>
-                )}
-                <ReviewButton inline open={pull.state === 'open'} />
-              </>
-            }
-            now={Date.now()}
-            onBack={side.onBack}
-            onRefresh={refresh}
-            refreshing={refreshing}
-            whole={side.whole}
-            pull={pull}
-          />
+          {own(
+            <PullHeaderCompact
+              actions={
+                <>
+                  {canOfferMerge(pull) && (
+                    <button
+                      aria-expanded={mergeOpen}
+                      className="kt-btn kt-btn--sm"
+                      data-merge-toggle=""
+                      onClick={() => setMergeOpen(open => !open)}
+                      type="button"
+                    >
+                      Merge
+                    </button>
+                  )}
+                  <ReviewButton inline open={pull.state === 'open'} />
+                </>
+              }
+              now={Date.now()}
+              onBack={side.onBack}
+              onRefresh={refresh}
+              refreshing={refreshing}
+              whole={side.whole}
+              pull={pull}
+            />,
+          )}
           {mergeOpen && <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />}
         </>
       )}
@@ -207,7 +214,7 @@ function Body({
         )}
         {tab === 'ci' && (
           <div className="grid gap-panel">
-            <CiTab checks={page.checks} pull={pull} />
+            {own(<CiTab checks={page.checks} pull={pull} />)}
             <CiRunsTab
               client={client}
               daemon={daemon}

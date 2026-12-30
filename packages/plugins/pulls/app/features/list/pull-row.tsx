@@ -5,7 +5,7 @@
  * Everything a stranger wrote (a title, a login) is data: it is text, isolated for bidi (`<bdi>`), and breaks anywhere so
  * one unbroken name can never widen the page. The GitHub link is shown only for an `https://github.com` address.
  */
-import { useScreenHref } from '@ferretry/app';
+import { useQuoteSource, useScreenHref } from '@ferretry/app';
 import { Badge, ExternalLink, RouteLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import { ExternalLink as ExternalIcon } from 'lucide-react';
@@ -14,6 +14,7 @@ import type { CiState, WatchedPull } from '../../../contract/index.ts';
 import type { CiStatus } from '../../../contract/wire.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import { localTime, REVIEW_WORDS } from '../pr-page/format.ts';
+import { pullQuoteSource } from '../pr-page/pull-quote-source.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { agoLabel, CI_ROW_WORDS } from './model.ts';
 
@@ -44,6 +45,8 @@ export interface PullRowProps {
 
 export function PullRow({ daemon, project, pull, nowMs, onOpen }: PullRowProps) {
   const hrefOf = useScreenHref();
+  // The words of a row are this pull request's own: marked in it, the app's Quote button names it.
+  const quoteSource = useQuoteSource(pullQuoteSource(daemon, pull.repo, pull.number));
   const to = hrefOf(daemon, 'pulls', 'pull', {
     project,
     repo: repoSegment(pull.repo),
@@ -94,7 +97,7 @@ export function PullRow({ daemon, project, pull, nowMs, onOpen }: PullRowProps) 
   const row =
     'flex min-h-control min-w-0 flex-1 flex-col items-start gap-xs px-control-x py-row-y text-left no-underline sm:flex-row sm:gap-sm';
   return (
-    <li className="flex min-w-0 items-stretch" data-pull-row={pull.number}>
+    <li className="flex min-w-0 items-stretch" data-pull-row={pull.number} ref={quoteSource}>
       {to === undefined ? (
         <div className={row}>{body}</div>
       ) : (
