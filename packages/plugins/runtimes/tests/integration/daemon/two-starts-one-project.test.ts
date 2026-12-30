@@ -7,7 +7,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.t
 /**
  * TWO FERRETS THE DAEMON STARTED ITSELF, in one registered folder (a REAL `fyd` on an empty home, the repository's fake `claude`, the REAL `fy`
  * with the bearer each ferret was given). Their records name the folder and no project; nothing is written into them by hand. The second is
- * told of the first one's topic and of its like item, and its own item goes on that topic. A third works in another project.
+ * told of the first one's topic, and its own item goes on that topic; the same words are an item of its own. A third works in another project.
  */
 setDefaultTimeout(240_000);
 
@@ -136,7 +136,7 @@ beforeAll(async () => {
 afterAll(async () => await daemon?.stop());
 
 describe('two ferrets started in one registered folder', () => {
-  it('share its topics and are told of a like item, with no project in their records; one of another project does not', async () => {
+  it('share its topics, and the same words are an item of each, with no project in their records; one of another project shares none', async () => {
     const [amber, birch, cedar] = [await start(daemon.project), await start(daemon.project), await start(bakery)];
     for (const id of [amber, birch, cedar])
       expect(
@@ -149,11 +149,10 @@ describe('two ferrets started in one registered folder', () => {
     )?.[1];
     expect(await ran(birch, 'agenda', 'all')).toContain('Second shop');
     const notes = await topic(birch, 'Notes of the week');
-    const like = await fy(birch, ['agenda', 'add', '--file', await item(notes, 'Second shop needs')]);
-    expect([like.code === 0, like.err]).toEqual([
-      false,
-      expect.stringContaining(`^${needs ?? ''} «Second shop needs»`),
-    ]);
+    const same = await ran(birch, 'agenda', 'add', '--file', await item(notes, 'Second shop needs'));
+    expect(needs).toMatch(/^A\d+$/u);
+    expect(same).toMatch(/\bA\d+\b/u);
+    expect(same).not.toContain(needs ?? '');
     await ran(birch, 'agenda', 'add', '--file', await item(shop, 'Colour of the awning', 'Two cloths were sent.'));
 
     expect(await ran(cedar, 'agenda', 'all')).not.toContain('Second shop');
