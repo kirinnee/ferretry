@@ -86,7 +86,7 @@ export class AgendaAgentClearer {
         await this.asks
           .close(
             id,
-            { reason: 'dismissed', note: STOPPED_NOTE },
+            { reason: 'dismissed', note: STOPPED_NOTE, withItsFerret: true },
             { requestId: `agenda.stopped:${id}` as never, by: options.by },
           )
           .catch((reason: unknown) => {
