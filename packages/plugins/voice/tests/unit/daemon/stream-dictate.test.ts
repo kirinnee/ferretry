@@ -6,10 +6,12 @@ import {
   type StreamControl,
   type StreamSnapshot,
   type VoiceSpan,
+  type VoiceTurn,
   WordsAssembler,
   decodeDownlinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
+import { longQuiets } from '../../../daemon/lib/stream/dictate.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
@@ -84,6 +86,7 @@ async function rig(
     logged?: [string, object | undefined][];
     codecs?: ReturnType<typeof fakeCodecs>;
     badLine?: boolean;
+    openTurn?: () => Promise<VoiceTurn>;
   } = {},
 ) {
   const clock = fixedClock();
@@ -115,11 +118,13 @@ async function rig(
   const stream = new VoiceStream({
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
-      openTurn: turnsOver(async () => ({
-        text: options.text ?? 'please check the build and tell me what failed',
-        decodeMs: 10,
-        realTimeFactor: 0.1,
-      })),
+      openTurn:
+        options.openTurn ??
+        turnsOver(async () => ({
+          text: options.text ?? 'please check the build and tell me what failed',
+          decodeMs: 10,
+          realTimeFactor: 0.1,
+        })),
     },
     clock,
     codecs: options.codecs ?? fakeCodecs(),
@@ -188,6 +193,110 @@ async function rig(
     },
   };
 }
+
+/** An engine that keeps what it is given: seconds of sound for each turn it is asked for, and which of them it has finished. */
+function listening() {
+  const given: number[] = [];
+  const finished: number[] = [];
+  const openTurn = async (): Promise<VoiceTurn> => {
+    const at = given.push(0) - 1;
+    return {
+      push: async samples => {
+        given[at] = (given[at] ?? 0) + samples.length / 16_000;
+        return undefined;
+      },
+      finish: async () => {
+        finished.push(at);
+        return { text: `part ${at}.`, decodeMs: 10, realTimeFactor: 0.1 };
+      },
+      cancel: () => undefined,
+    };
+  };
+  return { given, finished, openTurn };
+}
+
+describe('a long quiet in a dictation', () => {
+  test('is not given to the engine: each spoken part is heard alone, the first while the person is still quiet', async () => {
+    const engine = listening();
+    const r = await rig({ openTurn: engine.openTurn });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    await r.talk(800); // no long quiet yet
+    expect(engine.finished).toEqual([]);
+    await r.talk(3_200);
+    expect(engine.finished).toEqual([0]);
+    await r.talk(1_000, { loud: true });
+    await r.talk(400);
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    // A second of voice each, with the margin a voice always gets on either side: none of the four seconds between.
+    expect(engine.given).toHaveLength(2);
+    for (const part of engine.given) {
+      expect(part).toBeGreaterThan(1.2);
+      expect(part).toBeLessThan(1.9);
+    }
+    expect(r.revisions().filter(revision => revision.final)).toEqual([{ text: 'part 0. part 1.', final: true }]);
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
+  });
+
+  test('Stop in it asks the engine for nothing more', async () => {
+    const engine = listening();
+    const r = await rig({ openTurn: engine.openTurn });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    await r.talk(3_000);
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    expect(engine.given).toHaveLength(1);
+    expect(r.revisions().filter(revision => revision.final)).toEqual([{ text: 'part 0.', final: true }]);
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
+  });
+
+  test('a shorter one is part of the sentence', async () => {
+    const engine = listening();
+    const r = await rig({ openTurn: engine.openTurn });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    await r.talk(800);
+    await r.talk(1_000, { loud: true });
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    expect(engine.given).toHaveLength(1);
+    expect(engine.given[0]).toBeGreaterThan(2.7);
+  });
+
+  test('ends no part of a turn that is no dictation, however long its style waits', async () => {
+    const engine = listening();
+    const r = await rig({ openTurn: engine.openTurn });
+    r.start({ ...dictate, purpose: 'test', style: 'thinker' });
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    await r.talk(1_200); // longer than a dictation's long quiet, shorter than this style's pause
+    await r.talk(1_000, { loud: true });
+    await r.talk(3_000);
+    expect(engine.given).toHaveLength(1);
+    expect(engine.given[0]).toBeGreaterThan(3);
+  });
+
+  test('is found wherever it lies in what was looked at, and a short one is none', () => {
+    const second = 16_000;
+    const margin = 0.3 * second;
+    const voice = (from: number, to: number): VoiceSpan => ({ start: from * second, end: to * second });
+    // Given up to the end of a voice (its margin included) at 1.3 s.
+    expect(longQuiets([voice(0, 1), voice(1.5, 2)], 1.3 * second)).toEqual([]);
+    expect(longQuiets([voice(0, 1), voice(4, 5)], 1.3 * second)).toEqual([
+      { from: 1.3 * second, to: 4 * second - margin },
+    ]);
+    // A pass that came late sees two of them at once.
+    expect(longQuiets([voice(0.5, 1), voice(4, 5), voice(8, 9)], 0.2 * second)).toEqual([
+      { from: second + margin, to: 4 * second - margin },
+      { from: 5 * second + margin, to: 8 * second - margin },
+    ]);
+  });
+});
 
 describe('dictation on the machine (V-6a)', () => {
   test('the take is heard live, a pause does not end it, and Stop (the mute) delivers the final text once, then the stream ends', async () => {
