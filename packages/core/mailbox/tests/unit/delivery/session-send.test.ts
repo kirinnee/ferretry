@@ -237,6 +237,16 @@ describe('POST interrupt', () => {
     expect(calls[0]).toEqual({ method: 'interrupt', args: ['f1'] });
   });
 
+  it('says when a ferret made the call: no words of the owner follow that stop', async () => {
+    const { subsystem, calls } = build({ value: { status: 'idle' } });
+    await answerOf(sessionSendRoutes(subsystem), 'POST', INTERRUPT, {
+      params: ID,
+      body: {},
+      standing: ferretStanding('lead-1' as FerretId),
+    });
+    expect(calls[0]).toEqual({ method: 'interrupt', args: ['f1', undefined, 'ferret'] });
+  });
+
   it('passes on a stop’s machine cause (voice mode’s speech wins), and refuses any other word for one', async () => {
     const { subsystem, calls } = build({ value: { status: 'idle' } });
     const routes = sessionSendRoutes(subsystem);
