@@ -64,6 +64,7 @@ describe('the Agenda instructions', () => {
       'In an item that asks, the LAST paragraph says what they do',
       '`fy agenda guide`',
       'a Got it they have not pressed is not',
+      'Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`.',
       '**Decide yourself what you can**',
       'never disturb them for it, nor with progress.',
       'Unclear, and the difference matters: an item that asks.',

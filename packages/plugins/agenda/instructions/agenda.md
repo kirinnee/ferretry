@@ -17,7 +17,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 
 ### Items
 
-- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). New, in one command:
+- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
   ```text
   fy agenda add --file - <<'E'
   type: got-it

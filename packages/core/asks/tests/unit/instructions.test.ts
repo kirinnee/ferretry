@@ -48,6 +48,18 @@ describe('the Asks instructions', () => {
     for (const text of [CHAT, WRITING, WORK]) expect(text).not.toMatch(/topic/iu);
   });
 
+  test('one thing stands in one place: look for a like one first, join two at once, and a yes is never carried over', () => {
+    for (const word of [
+      '## One thing, one place',
+      "**Before you open a new one, look for a like one**, also another ferret's",
+      'the same thing in other words is the same thing. It fits: rewrite that one.',
+      '**Two for one thing, and yours: join them at once.** All the owner wrote or answered moves over, word for word.',
+      'A yes never moves: it counts for its own question.',
+      'Look again before you end a turn.',
+    ])
+      expect(WRITING).toContain(word);
+  });
+
   test('everything for the owner is rewritten from scratch, but for their own orders', () => {
     expect(WRITING).toContain('as if written today');
     expect(WRITING).toContain("One exception: the owner's orders stay, word for word, until done");
