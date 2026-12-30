@@ -411,10 +411,10 @@ describe('project rules need their owner’s signed approval for stamped ferrets
   });
 
   describe('the answers that cannot be applied', () => {
-    const answerOf = (w: Awaited<ReturnType<typeof rig>>, answer: unknown, rule = w.record.body.id, revision = 1) =>
+    const answerOf = (w: Awaited<ReturnType<typeof rig>>, answer: unknown, revision = 1) =>
       ({
         by: `device:${DEVICE}`,
-        raiseKey: `rule-project-fill:${rule}:${revision}`,
+        raiseKey: w.raised[0]!.raiseKey!.replace(/:\d+$/u, `:${revision}`),
         ask: [...w.storeAsks.asks.keys()][0],
         answer,
       }) as never as ApplyingAnswer;
@@ -425,7 +425,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       w.fill();
       await w.drain();
       const still = (words: string) => ({ refused: expect.stringContaining(words) });
-      expect(await w.service.applyProjectFill(answerOf(w, no, w.record.body.id, 9))).toEqual(still('rule changed'));
+      expect(await w.service.applyProjectFill(answerOf(w, no, 9))).toEqual(still('rule changed'));
       expect(await w.service.applyProjectFill(answerOf(w, { effect: 'choose', choice: 'allow' }))).toEqual(
         still('Use Allow it'),
       );
@@ -536,7 +536,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       },
     } as never;
 
-    test('names the project and the No, and nothing of the request, and refuses a device that cannot approve', async () => {
+    test('shows the owner the request, shows a device that cannot approve only the project and the No, and refuses it the request list', async () => {
       const w = await rig();
       w.fill();
       await w.drain();
@@ -544,9 +544,17 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       const owner = await call('GET', '/v1/sign-in-rules');
       expect(owner.status).toBe(200);
       const [row] = (owner.body as { rules: { projectFill?: Record<string, unknown> }[] }).rules;
-      expect(row?.projectFill).toEqual({ project: 'Maple', declined: false });
+      expect(row?.projectFill).toEqual({
+        project: 'Maple',
+        declined: false,
+        request: expect.objectContaining({ version: 1 }),
+      });
       const plain = await call('GET', '/v1/sign-in-rules', { standing: limited });
       expect(plain.status).toBe(200);
+      expect((plain.body as { rules: { projectFill?: unknown }[] }).rules[0]?.projectFill).toEqual({
+        project: 'Maple',
+        declined: false,
+      });
       const asked = await call('GET', '/v1/sign-in-rules', {
         standing: limited,
         query: { projectFillRequests: 'true' },
