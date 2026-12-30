@@ -47,7 +47,9 @@ describe('a watch its ferret started for itself', () => {
     r.port.registerSource = registerSource;
     r.port.find = down;
     await r.items.reconcile();
-    expect([r.raised.length, r.warnings.length]).toEqual([0, 3]);
+    expect(r.raised).toEqual([]);
+    expect(r.warnings).toContain('old items could not be closed');
+    expect(r.warnings).toContain('the watch items could not be looked at');
     r.port.find = find;
     await r.items.reconcile();
     expect(r.raised).toHaveLength(1);
