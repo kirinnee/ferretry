@@ -300,10 +300,10 @@ describe('what stays', () => {
 
   test('what the owner asked back stays until its ferret has answered; a gone ferret does not hold it', async () => {
     const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
-    // By the real road: the owner types words back on the open question (a clarify act, the ferret's turn).
+    // By the real road: the owner types words back on the open question (a clarify act: the item is answered, the ferret's turn).
     for (const id of [near, far1]) await answer(id, { type: 'words', text: 'why not South?' });
     const before = await row(near);
-    expect(await refusal(close('lead-up', near))).toContain('said something on');
+    expect(await refusal(close('lead-up', near))).toContain('still has to act on it');
     expect(await row(near)).toEqual(before);
     gone('ferret-b');
     expect(await close('lead-up', far1)).toMatchObject({ closed: true });
@@ -340,8 +340,15 @@ describe('what stays', () => {
   test('a join writes the item it goes into anew, and that is no answer to the owner’s words', async () => {
     const on = await topic();
     const [mine, told] = [await item(on), await item(on, gotIt())];
-    await answer(mine, { type: 'words', text: 'wait, not this one' });
     await answer(told, { type: 'got-it' });
+    // The owner's line stands after the ferret's last version and before the join that writes the item anew.
+    tick += 1;
+    await write(
+      "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'device:phone', 'wait, not this one', ? FROM ask_messages WHERE ask_id = ?",
+      num(mine),
+      clock.now(),
+      num(mine),
+    );
     tick += 1;
     await topics.joinItems('ferret-a', mine as AskId, { from: [told as AskId], why: 'the same subject' });
     const before = await row(mine);
