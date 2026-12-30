@@ -151,6 +151,10 @@ const UNCONNECTED: PluginClient = {
   subscribe: () => () => undefined,
 };
 
+/** How often (and for how long) the notice of a send the daemon was not sure of reads that send again: it may still land. */
+const LATE_LOOK_MS = 2_000;
+const LATE_GIVE_UP_MS = 120_000;
+
 /** What a finished send tells its host: the owner's words, the queue id it went under, and what the transport did. */
 export interface ComposerSent {
   readonly words: string;
@@ -201,6 +205,8 @@ export interface ComposerProps {
   readonly answering?: string;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
+  /** How often a notice that a send is not sure is read again for the send's late landing (milliseconds; two minutes at most). */
+  readonly lateLookMs?: number;
   /** Told at the press, as soon as the message stands in the chat (this device's outbox holds it); without an outbox, once the machine took it. */
   readonly onInChat?: () => void;
   /**
@@ -491,6 +497,7 @@ export function Composer({
   busy = false,
   disabled = false,
   onFormSend,
+  lateLookMs = LATE_LOOK_MS,
   formLeaves,
   formFields,
   clearErrorOn,
@@ -1099,11 +1106,16 @@ export function Composer({
       }
       shared.abandonSend(mark);
       onSendFailed?.();
+      const unconfirmedId = unconfirmedSendOf(end.cause);
       // The words go back in front of whatever was typed since: into the box on screen for that scope, else the saved draft.
       // Not when the chat keeps them as a message that was not sent: they stand in one place, or they would be sent twice.
-      if (instant && end.kept !== true) giveWordsBack(draftStore, sentScope, typed);
+      // What was given back is remembered for a send the daemon was not sure of: if it lands after all, exactly that comes out again.
+      if (instant && end.kept !== true) {
+        giveWordsBack(draftStore, sentScope, typed);
+        givenBack.current =
+          unconfirmedId === undefined ? null : { sendId: unconfirmedId, text: typed, key: daemonFerretKey(sentScope) };
+      }
       const held = occupiedDraftOf(end.cause);
-      const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
@@ -1187,6 +1199,60 @@ export function Composer({
     ...(api.retrySend === undefined ? [] : (['retry'] as const)),
   ];
   const unconfirmedLock = useRef(false);
+  /** The words a send the daemon was not sure of gave back, as they stood right after: only exactly that comes out if the send lands. */
+  const givenBack = useRef<{ readonly sendId: string; readonly text: string; readonly key: string } | null>(null);
+  const pendingNotice = unconfirmed !== null && !unconfirmed.busy ? unconfirmed.sendId : undefined;
+  // While the notice stands the send is read again, slowly and with an end: a message the agent shows a moment late is a delivered one.
+  // Held in refs: a host that hands in a new `api` or `onSent` each render must not start the reading over.
+  const lateRead = useRef(api.readSend);
+  lateRead.current = api.readSend;
+  const lateSent = useRef(onSent);
+  lateSent.current = onSent;
+  const canReadLate = api.readSend !== undefined;
+  useEffect(() => {
+    if (pendingNotice === undefined || !canReadLate) return undefined;
+    let stopped = false;
+    let waited = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async (): Promise<void> => {
+      let landed = false;
+      try {
+        const record = await lateRead.current?.(ferretId, pendingNotice);
+        landed = record?.fate === 'delivered' && record.withdrawn !== true;
+      } catch {
+        landed = false;
+      }
+      if (stopped) return;
+      if (!landed) {
+        waited += lateLookMs;
+        if (waited < LATE_GIVE_UP_MS) timer = setTimeout(() => void look(), lateLookMs);
+        return;
+      }
+      const back = givenBack.current;
+      givenBack.current = null;
+      setUnconfirmed(null);
+      lastQueued.current = null;
+      // Only what was given back leaves, and only from the front: the box that IS those words empties; one that begins with
+      // them and a line break (what was typed meanwhile stands behind them on its own line) loses them and that break; any
+      // other box — a letter typed in them or taken out — is nobody's but the person's and stays as it is.
+      if (back !== null && back.sendId === pendingNotice && back.key === scopeKeyNow.current) {
+        const now = draftNow.current;
+        const rest =
+          now === back.text ? '' : now.startsWith(`${back.text}\n`) ? now.slice(back.text.length + 1) : undefined;
+        if (rest !== undefined) {
+          if (rest === '') draftStore.clear(scope);
+          else draftStore.save(scope, rest);
+          setDraft(rest);
+        }
+      }
+      lateSent.current?.({ words: back?.text ?? '', sendId: pendingNotice, disposition: 'delivered' });
+    };
+    timer = setTimeout(() => void look(), lateLookMs);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [pendingNotice, canReadLate, ferretId, lateLookMs, draftStore, scope, setDraft]);
   /**
    * "Send it", "Clear it" or "Retry" on the send the agent never showed as typed — each on that send's
    * own id, so the daemon acts only on that message. Send it and a retry that went through finish the
