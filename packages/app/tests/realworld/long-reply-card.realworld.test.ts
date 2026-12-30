@@ -98,15 +98,16 @@ beforeAll(async () => {
   // The REAL send: the daemon writes the turn document for a free pane. It must hold the whole text.
   const before = new Set(await readdir(join(sessionDir(), 'turns')).catch(() => [] as string[]));
   const token = await world.daemon.adminToken();
+  const sendId = crypto.randomUUID();
   const sent = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/send`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${token}`,
       'content-type': 'application/json',
       'x-ferretry-client': 'cli',
-      'x-fy-request-id': crypto.randomUUID(),
+      'x-fy-request-id': sendId,
     },
-    body: JSON.stringify({ message: REPLY, sendId: crypto.randomUUID() }),
+    body: JSON.stringify({ message: REPLY, sendId }),
   });
   console.log(`SEND answered ${sent.status}: ${(await sent.text()).slice(0, 300)}`);
   const after = await readdir(join(sessionDir(), 'turns')).catch(() => [] as string[]);
