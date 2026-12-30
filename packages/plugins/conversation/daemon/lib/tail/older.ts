@@ -576,7 +576,7 @@ export function snippetOf(text: string, at: number, length: number): string {
  * with the item's title before it, so it is never read as the person's own words. Any other message is cut around the match, as it always was.
  */
 function ownerSnippet(words: string, found: RegExpExecArray, pattern: RegExp): string {
-  const reply = replyHitParts(words);
+  const reply = replyHitParts(words, found.index);
   if (reply === undefined) return snippetOf(words, found.index, found[0].length);
   const typed = pattern.exec(reply.words);
   if (typed !== null) return snippetOf(reply.words, typed.index, typed[0].length);

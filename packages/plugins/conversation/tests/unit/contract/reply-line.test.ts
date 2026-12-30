@@ -108,25 +108,46 @@ describe('replyLineOf: what a list shows for a reply', () => {
     expect(line.slice(0, 120)).toBe(`${head}${'T'.repeat(120 - head.length)}`);
   });
 
-  test('a long label is cut at 60 letters, a title with a line break is one line', () => {
+  test('a long label is never cut here: a list masks the row from the text as written and cuts after, so a value past the 60th letter is still found', () => {
+    const value = `sk-live-${'x'.repeat(90)}`;
+    const label = `Use the key ${value} please`;
     const long: ReplyItem = {
       ...ITEM,
-      questions: [{ question: 'Q?', choices: [{ id: optionIds(['L'.repeat(100)])[0] ?? '', label: 'L'.repeat(100) }] }],
+      questions: [{ question: 'Q?', choices: [{ id: optionIds([label])[0] ?? '', label }] }],
     };
-    const line = replyLineOf(
-      press({ effect: 'choose', choice: optionIds(['L'.repeat(100)])[0] ?? '' }, long, 'L'.repeat(100)),
-    );
-    expect(line).toBe(`Picked "${'L'.repeat(59)}…": Which bed first`);
+    const line = replyLineOf(press({ effect: 'choose', choice: optionIds([label])[0] ?? '' }, long, label));
+    expect(line).toBe(`Picked "${label}": Which bed first`);
+    // the caller masks the whole value first: nothing of it is left, and nothing of its first letters either
+    expect(line.split(value).join('[secret:KEY]')).toBe('Picked "Use the key [secret:KEY] please": Which bed first');
+  });
+});
+
+describe('several replies in one turn', () => {
+  const second: ReplyItem = {
+    id: 'A6',
+    title: 'Mulch',
+    questions: [{ question: 'Which mulch?', choices: [{ id: 'bark', label: 'Bark' }, { id: 'straw', label: 'Straw' }] }],
+  };
+
+  test('the first reply’s own words are shown, then "and 1 more"', () => {
+    const one = press({ effect: 'choose', choice: 'ferns', text: 'but only the front row' }, ITEM, 'Ferns');
+    const two = press({ effect: 'choose', choice: 'bark' }, second, 'Bark');
+    expect(replyLineOf(`${one}\n\n${two}`)).toBe('Ferns: but only the front row and 1 more');
+  });
+
+  test('a hit in the second reply’s question stands behind the SECOND’s title, one in the first behind the first’s', () => {
+    const text = `${press({ effect: 'choose', choice: 'ferns' }, ITEM, 'Ferns')}\n\n${press({ effect: 'choose', choice: 'bark' }, second, 'Bark')}`;
+    expect(replyHitParts(text, text.lastIndexOf('Straw'))?.title).toBe('Mulch');
+    expect(replyHitParts(text, text.indexOf('Roses'))?.title).toBe('Which bed first');
   });
 });
 
 describe('replyHitParts: what a search hit in a reply is shown from', () => {
   test('a reply gives the typed words and the title; a plain message gives nothing', () => {
-    expect(replyHitParts(aboutItemText(ITEM, 'the roses'))).toEqual({ words: 'the roses', title: 'Which bed first' });
-    expect(replyHitParts(press({ effect: 'choose', choice: 'ferns' }, ITEM, 'Ferns'))).toEqual({
-      words: '',
-      title: 'Which bed first',
-    });
-    expect(replyHitParts('the roses')).toBeUndefined();
+    const typed = aboutItemText(ITEM, 'the roses');
+    expect(replyHitParts(typed, typed.indexOf('Roses'))).toEqual({ words: 'the roses', title: 'Which bed first' });
+    const pressed = press({ effect: 'choose', choice: 'ferns' }, ITEM, 'Ferns');
+    expect(replyHitParts(pressed, pressed.indexOf('Roses'))).toEqual({ words: '', title: 'Which bed first' });
+    expect(replyHitParts('the roses', 0)).toBeUndefined();
   });
 });
