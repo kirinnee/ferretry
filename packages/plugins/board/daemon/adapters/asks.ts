@@ -33,13 +33,14 @@ export type LeadsAbove = (ferret: string) => Promise<readonly string[]>;
 const MAX_ABOVE = 8;
 /**
  * Where a question for a yes is seen: on an open item of the ferret that leads the task, or of a lead above it, whom the person may be talking to. A task
- * that no ferret leads has nobody to show it, so its question stands alone. Leads that cannot be read are left out: the ferret's own item is enough.
+ * that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item (`items` says no): there the question stands alone. Leads that cannot be read are left out: the ferret's own item is enough.
  */
 export const seenOnItemOf = async (
   ferret: string | undefined,
   above: LeadsAbove | undefined,
+  items: () => boolean = () => true,
 ): Promise<Pick<RaiseMeta, 'onItemOnly' | 'alsoOn'>> => {
-  if (ferret === undefined) return {};
+  if (ferret === undefined || !items()) return {};
   const leads = ((await above?.(ferret).catch(() => [])) ?? []).slice(0, MAX_ABOVE);
   return { onItemOnly: true, ...(leads.length === 0 ? {} : { alsoOn: [...leads] }) };
 };

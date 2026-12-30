@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import {
+  type AsksApiV2,
+  AskIdSchema,
+  AskStateSchema,
+  clipAtWord,
+  NOTICE_BUZZ_URGENCY,
+} from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { parseDesignEntry } from '../lib/work/design-rules.ts';
 import type { NotShownPorts, YesQuestion } from '../lib/work/not-shown.ts';
@@ -109,7 +115,8 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
           ],
           links: { tasks: [task.id], artifacts: [] },
         },
-        urgency: 1,
+        // Work stands still and nobody showed why: this one rings the phone, as a plan that waits always did.
+        urgency: NOTICE_BUZZ_URGENCY,
       },
       { requestId: requestIdOf('not-shown', key), raiseKey: key },
     );

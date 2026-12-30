@@ -90,6 +90,8 @@ export interface BuiltFirstNeeds {
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
+  /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. */
+  readonly itemsOn?: () => boolean;
   readonly warn: (message: string) => void;
 }
 
@@ -303,6 +305,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
     loopsOff: () => true,
+    ...(needs.itemsOn === undefined ? {} : { itemsOn: needs.itemsOn }),
     ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
     ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });

@@ -40,6 +40,8 @@ export interface ResultPorts {
   readonly reviewed: (task: Task) => Promise<boolean>;
   /** Whether Loops is off: then the item says no word of a loop. Absent: it is on. */
   readonly loopsOff?: () => boolean;
+  /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. With none the ferret is not told where the result goes: nobody could do it. */
+  readonly itemsOn?: () => boolean;
   /** Whether git says that its change lies in the folder uncommitted; `undefined`: git had no time, ask again. Absent: nobody asks git here. */
   readonly notCommitted?: (task: Task) => Promise<boolean | undefined>;
   /** Whether git shows that this task was built before `since` and not touched after it, and its ferret holds no other open task. Absent: nobody can say. */
@@ -154,13 +156,20 @@ export class ResultService {
   /** Whether he has the result now; `false`: git had no time to say whether it is committed, so the clock asks again. */
   private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<boolean> {
     const entry = resultEntry(task.id, finish);
-    if (await this.ports.items.known(entry)) return true;
-    const told = await this.toldIn(task, finish, await this.ports.items.own(ferret, task.id));
+    if (await this.ports.items.known(entry)) {
+      this.toldAt.delete(entry);
+      return true;
+    }
+    // Only a lead may raise an item, so the result may stand on the lead's as well as on the holder's.
+    const mine = await this.ports.items.own(ferret, task.id);
+    const leads = task.owner === ferret ? [] : await this.ports.items.own(task.owner, task.id);
+    const told = await this.toldIn(task, finish, [...mine, ...leads]);
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
     const notCommitted = since < RECENT_MS ? await this.ports.notCommitted?.(task) : false;
     if (notCommitted === undefined && this.ports.notCommitted !== undefined && since < LONG_ENOUGH_MS) return false;
     if (told.length > 0) {
+      this.toldAt.delete(entry);
       if (notCommitted === true) await this.sayNotCommitted(told, ferret, entry);
       return true;
     }
@@ -191,6 +200,8 @@ export class ResultService {
    * cannot be told (stopped for good, gone, or the send fails) is passed at once, and any other is given ten minutes.
    */
   private async ferretHadItsWord(task: Task, entry: string): Promise<boolean> {
+    // With the Agenda off no ferret can raise an item, so there is nothing to wait for: the owner has the plain notice at once.
+    if (this.ports.itemsOn?.() === false) return true;
     const at = this.toldAt.get(entry);
     if (at !== undefined) {
       const done = this.ports.now() - at >= FERRET_FIRST_MS;

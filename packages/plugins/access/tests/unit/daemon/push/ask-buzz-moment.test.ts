@@ -31,6 +31,12 @@ describe('which asks buzz the phone by themselves', () => {
     expect(askBuzzKind(ask({ type: 'notice', urgency: 1 }))).toBeUndefined();
   });
 
+  test('so does a line the program itself puts up on the Agenda, and never an item of a ferret by its weight', () => {
+    expect(askBuzzKind(ask({ type: 'agenda', urgency: 2 }))).toBe('notice');
+    expect(askBuzzKind(ask({ type: 'agenda', urgency: 1 }))).toBeUndefined();
+    expect(askBuzzKind(ask({ type: 'agenda', urgency: 3, raisedBy: 'agent', from: 'f1' }))).toBeUndefined();
+  });
+
   test('an ordinary ask, a closed one, a snoozed one and one resting on its ferret never do', () => {
     expect(askBuzzKind(ask())).toBeUndefined();
     expect(askBuzzKind(ask({ type: 'notice', urgency: 3, state: 'answered' }))).toBeUndefined();

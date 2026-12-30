@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import type { RaiseMeta } from '@ferretry/core-asks/contract/v2';
+import { NOTICE_BUZZ_URGENCY, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { requiredSections, triageDepth } from '../../../contract/index.ts';
@@ -26,7 +26,7 @@ const SPEC = [
 const LEAD = 'f1';
 const MINUTE = 60_000;
 
-const world = async (owner = LEAD) => {
+const world = async (owner = LEAD, agenda = true) => {
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
   /** The questions that rest; who leads the thing of each now, as Asks was told. */
@@ -41,6 +41,7 @@ const world = async (owner = LEAD) => {
   const talk = fakeConversation({ now: () => clock.now() });
   const base = await boot({
     ...{ store, clock, uses: { conversation: talk } },
+    pluginInventory: () => [{ id: 'agenda', version: '5.0.0', core: false, on: agenda }],
     through: view => {
       const whole = withAgendas(view);
       return new Proxy(whole, {
@@ -139,6 +140,15 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
+  test('stands alone, as it always did, where the Agenda is off: no ferret has an item to show it on, and nobody is told to', async () => {
+    const w = await world(LEAD, false);
+    expect(w.metas.get(w.question.id)).toMatchObject({ raiseKey: w.question.raiseKey });
+    expect(w.metas.get(w.question.id)?.onItemOnly).toBeUndefined();
+    await w.later(60);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    await w.host.stop();
+  });
+
   test('its ferret hears it once more after ten minutes, and after ten more the owner has ONE notice; Got it moves nothing', async () => {
     const w = await world();
     await w.later(9);
@@ -154,6 +164,8 @@ describe('a plan no item shows', () => {
     expect(more).toEqual([]);
     expect(notice).toMatchObject({ state: 'open', about: { kind: 'task', ref: w.id } });
     expect(notice?.why).toContain('waits for your yes, and its ferret has not shown it to you');
+    // It rings the phone: the work stands still, and nothing else has said so.
+    expect(notice?.urgency).toBeGreaterThanOrEqual(NOTICE_BUZZ_URGENCY);
     expect(w.metas.get(notice?.id ?? '')?.onItemOnly).toBeUndefined();
 
     await w.ownerAnswer(notice?.id ?? '', undefined);
