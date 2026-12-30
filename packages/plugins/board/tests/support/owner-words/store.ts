@@ -28,16 +28,16 @@ import { as, boot, NEW_TASK } from '../../integration/daemon/harness.ts';
 import { type Dump, dumpDatabase } from './dump.ts';
 
 /** Two projects of the Board (made-up ids). */
-export const PROJECT_ONE = '11111111-1111-4111-8111-111111111111';
-export const PROJECT_TWO = '22222222-2222-4222-8222-222222222222';
+const PROJECT_ONE = '11111111-1111-4111-8111-111111111111';
+const PROJECT_TWO = '22222222-2222-4222-8222-222222222222';
 
 /** Two leads and a helper under the first one. */
-export const ZEUS = 'zeus';
-export const HERA = 'hera';
-export const PIP = 'pip';
+const ZEUS = 'zeus';
+const HERA = 'hera';
+const PIP = 'pip';
 
 /** The numbers of what the world made. Every value is the text a person types: `A12`, `F3`. */
-export interface WorldIds {
+interface WorldIds {
   readonly ferrets: { readonly zeus: string; readonly hera: string; readonly pip: string };
   readonly projects: { readonly one: string; readonly two: string };
   readonly topics: {
@@ -120,7 +120,7 @@ const LONG = 200_000;
 const GARDEN_STATUS = '# Status\n\nThe beds are marked out.\n';
 
 /** A text of exactly `length` characters whose every line says where it is: a cut of one character is a different text. */
-export const longText = (label: string, length: number): string => {
+const longText = (label: string, length: number): string => {
   let text = '';
   for (let line = 1; text.length < length; line += 1)
     text += `${label} line ${String(line).padStart(6, '0')} of the made-up record\n`;
