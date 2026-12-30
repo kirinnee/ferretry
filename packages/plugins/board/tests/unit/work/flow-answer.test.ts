@@ -121,20 +121,22 @@ describe('an answer that is refused', () => {
     expect(world.store.cards.size).toBe(3);
   });
 
-  it('should pass on what else is wrong with its design in the words of the design, and what broke as it broke', async () => {
+  it('should end the Discovery all the same when its design waits or cannot be read, and say in its story what it ended without', async () => {
     const refusing = (error: Error): World =>
       workWorld([discovery()], {
         designGo: async () => {
           throw error;
         },
       });
-    const drawn = refusing(new BoardError('blocked-by', 'the design has no page yet'));
-    expect(await refusal(drawn, () => drawn.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD))).toBe(
-      'the design has no page yet',
-    );
-    const broken = refusing(new Error('the disk is gone'));
-    await expect(broken.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD)).rejects.toThrow('the disk is gone');
-    expect(stored(broken, F1).work.stage).toBe('work');
+    const notes = (world: World): string[] =>
+      stored(world, F1).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    // A design that waits, and one that cannot be read, hold nobody back: a lead ends it, and the story says it ended without the yes.
+    for (const error of [new BoardError('blocked-by', 'the design has no page yet'), new Error('the disk is gone')]) {
+      const world = refusing(error);
+      await world.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
+      expect(stored(world, F1).work.stage).toBe('done');
+      expect(notes(world)).toContain('ended without the owner’s yes to its design');
+    }
   });
 });
 

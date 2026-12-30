@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Task } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
+import { leaveNote } from '../../../daemon/lib/work/owner-go.ts';
 import { reviewRefusal, unreviewedDoneWords } from '../../../daemon/lib/work/review-gate.ts';
 import { unseenRead, wholeOfTheFour } from '../../../daemon/lib/work/unseen.ts';
 import { boardTask } from '../../support/board.ts';
@@ -134,23 +135,21 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(task(), { kept: said('no', 'ferret') })).be.true();
     should(await asked(task(), { kept: said('no', 'ferret'), loops: true })).be.true();
     should(await asked(task(), { kept: 'unreadable' })).be.true();
-    // "Just do it": the move to work that quoted him. At work with no approved plan and no such move is no word of his.
+    // "Just do it": only the Board's own line that it found his sentence is his word. A move whose reason quotes him is none, and neither is a
+    // line a ferret wrote. At work with no approved plan and no such line is no word of his.
     const at = '2026-01-01T00:00:00.000Z';
     const lead = { kind: 'ferret', ferret: 'lead', name: 'lead' };
-    const history = [
-      { seq: 1, at, actor: lead, type: 'created', laneId: 'new' },
-      {
-        seq: 2,
-        at,
-        actor: lead,
-        type: 'staged',
-        from: 'triage',
-        to: 'work',
-        reason: 'the owner said: "just do it"',
-        lane: 'doing',
-      },
-    ] as never;
-    should(await asked(task({ spec: undefined }, { history }))).be.false();
+    const daemon = { kind: 'daemon' };
+    const created = { seq: 1, at, actor: lead, type: 'created', laneId: 'new' };
+    const quoted = {
+      ...{ seq: 2, at, actor: lead, type: 'staged', from: 'triage', to: 'work', lane: 'doing' },
+      reason: 'the owner said: "just do it"',
+    };
+    const found = { seq: 3, at, actor: daemon, type: 'note', text: leaveNote('just do it') };
+    const forged = { ...found, actor: lead };
+    should(await asked(task({ spec: undefined }, { history: [created, quoted, found] as never }))).be.false();
+    should(await asked(task({ spec: undefined }, { history: [created, quoted] as never }))).be.true();
+    should(await asked(task({ spec: undefined }, { history: [created, quoted, forged] as never }))).be.true();
     should(await asked(task({ spec: undefined }))).be.true();
   });
 
@@ -168,10 +167,10 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(part)).be.true();
   });
 
-  it('should say who finishes it, for built and for done, with no word of a loop or a round', () => {
+  it('should say that a helper does not finish it and its lead does, for built and for done, with no word of a loop or a round', () => {
     const unseen = { kind: 'none', noRounds: 'unseen' } as const;
     const words =
-      'nobody else has looked at &F12 yet, so only the owner finishes it. The owner is asked by itself to accept it: ask nothing about it yourself';
+      'nobody else has looked at &F12 yet, so a helper does not finish it. Tell your lead what you did and how you checked it: a lead moves it';
     should(reviewRefusal(task(), 'built', unseen)).equal(words);
     should(reviewRefusal(task({ kind: 'act' }), 'done', unseen)).equal(words);
     should(unreviewedDoneWords(task({ kind: 'act' }), unseen)).equal(words);
