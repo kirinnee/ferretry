@@ -16,6 +16,9 @@ export interface StuckItem {
   readonly context: string;
 }
 
+/** Why nobody has to press anything for it. */
+const GOES_AWAY = 'A thing leaves this item by itself when its work moves.';
+
 const bodyOf = (rows: readonly string[], hidden: number): string =>
   [...rows, ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])].join('\n');
 
@@ -33,20 +36,18 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
     shown.pop();
   const subject = clipAtWord(stuckTitle(ordered), NOTICE_TITLE_LENGTH);
   const [first] = ordered;
-  // One thing: its line comes first, in the box that is always whole, then what one can do. In the context it lay cut behind "More" on a phone.
+  // The page shows `howToResolve` first, then `why`, both whole, then the context, which a phone cuts when it is long.
   if (ordered.length === 1 && first !== undefined)
     return {
       subject,
-      howToResolve: `${clipAtWord(first.line, MAX_ROW_LENGTH)} Tell the ferret to go on, or that it can drop it.`,
-      why: 'Nobody below you moved it on.',
-      context:
-        'If the ferret has ended, start it again or tell its lead who takes it over. This goes away by itself when the work moves.',
+      howToResolve: clipAtWord(first.line, MAX_ROW_LENGTH),
+      why: 'Tell the ferret to go on, or that it can drop it.',
+      context: GOES_AWAY,
     };
   return {
     subject,
-    why: 'Nobody below you moved them on. Each line says what it is and who has it.',
-    howToResolve:
-      'Open the ferret in a line and tell it to go on, or that it can drop it. If it has ended, start it again or tell its lead who takes it over. A line goes away by itself when the work moves.',
+    howToResolve: 'Tell each ferret to go on, or that it can drop it.',
+    why: GOES_AWAY,
     context: bodyOf(shown, ordered.length - shown.length),
   };
 }

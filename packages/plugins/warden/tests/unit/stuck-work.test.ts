@@ -752,9 +752,9 @@ describe('the "Stuck work" item', () => {
 
     // Assert
     should(item?.subject).equal('task:F1 waits');
-    should(item?.howToResolve).equal('&F1 “A” is stuck. Tell the ferret to go on, or that it can drop it.');
-    should(item?.why).equal('Nobody below you moved it on.');
-    should(item?.context).containEql('goes away by itself');
+    should(item?.howToResolve).equal('&F1 “A” is stuck.');
+    should(item?.why).equal('Tell the ferret to go on, or that it can drop it.');
+    should(item?.context).equal('A thing leaves this item by itself when its work moves.');
   });
 
   it('should count several, oldest first, and say how many are not shown', () => {
@@ -766,9 +766,8 @@ describe('the "Stuck work" item', () => {
 
     // Assert
     should(item?.subject).equal('“task:F15” and 14 more are stuck');
-    should(item?.why).equal('Nobody below you moved them on. Each line says what it is and who has it.');
-    should(item?.howToResolve).containEql('tell it to go on, or that it can drop it');
-    should(item?.howToResolve).not.containEql('close it');
+    should(item?.howToResolve).equal('Tell each ferret to go on, or that it can drop it.');
+    should(item?.why).equal('A thing leaves this item by itself when its work moves.');
     const lines = item?.context.split('\n') ?? [];
     should(lines[0]).containEql('task:F15');
     should(lines.at(-1)).equal('…and 3 more.');
