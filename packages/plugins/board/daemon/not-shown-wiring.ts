@@ -6,7 +6,7 @@ import type { LeadsAbove } from './adapters/asks.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import { type LeadStands, NotShown, type NotShownPorts } from './lib/work/not-shown.ts';
 
-export interface NotShownNeeds extends Pick<NotShownPorts, 'get' | 'note' | 'tell' | 'nowMs' | 'warn'> {
+export interface NotShownNeeds extends Pick<NotShownPorts, 'get' | 'road' | 'leave' | 'nowMs' | 'warn'> {
   readonly asks: ConstructorParameters<typeof NotShownAsks>[0] & Pick<AsksApiV2, 'find'>;
   readonly above: LeadsAbove;
   readonly ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>;

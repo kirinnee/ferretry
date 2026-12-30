@@ -306,7 +306,7 @@ describe('a ferret does not call such a task tiny or low risk', () => {
     const { refused, stored } = await triaged({ size: 'tiny', risk: low });
 
     expect(refused?.message).toBe(
-      `&F8 is about the sign-in ("type their code"), which always gets a plan first: run \`fy task triage F8 --kind make --size small --risk medium\` and write the plan (ask nothing yourself: the Board asks the owner when the plan needs a yes). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage F8 work --reason 'the owner said: "<those words>"'\`.`,
+      `&F8 is about the sign-in ("type their code"), which always gets a plan first: run \`fy task triage F8 --kind make --size small --risk medium\` and write the plan (ask nothing beside it: when the plan needs the owner's yes, the answer says how to show it on your item). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage F8 work --reason 'the owner said: "<those words>"'\`.`,
     );
     expect(stored?.work.stage).toBe('triage');
     expect(stored?.work.triage).toBeUndefined();
