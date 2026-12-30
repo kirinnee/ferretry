@@ -19,9 +19,14 @@ const VALUE = 'synthetic-cover-640182';
 const INK = 'color:#f0f;font:bold 22px monospace;background:#fff';
 const CODE = `<input id="f" autocomplete="one-time-code" value="${VALUE}" style="position:absolute;left:30px;top:40px;width:300px;height:40px;${INK}">`;
 const move = { go: "f.style.top='240px'", back: "f.style.top='40px'" };
-/** A frame that holds the field, moved by the page around it. */
+/** Where the server writes its own port, which nobody knows before it listens. */
+const PORT = '{port}';
+/**
+ * A frame that holds the field, moved by the page around it. Its address is whole when the page is sent: a frame whose address a script changes
+ * while it loads is loaded twice, and in a frame of a frame a load could be lost, so its letters never came.
+ */
 const framed = (host: string, inner = 'inner') => ({
-  body: `<iframe id="f" src="//${host}/cover?${inner}" style="position:absolute;left:30px;top:40px;width:360px;height:120px"></iframe><script>f.src=f.src.replace('//${host}','//${host}:'+location.port)</script>`,
+  body: `<iframe id="f" src="//${host}:${PORT}/cover?${inner}" style="position:absolute;left:30px;top:40px;width:360px;height:120px"></iframe>`,
   ...move,
   sent: true,
 });
@@ -192,8 +197,22 @@ const INNER: Readonly<Record<string, string>> = {
 export const coverPage = (url: URL): string => {
   const name = decodeURIComponent(url.search.slice(1));
   if (url.pathname !== '/cover') return '';
-  return `<body style="margin:0;background:#fff">${INNER[name] ?? DURING[name]?.body ?? ''}</body>`;
+  const body = INNER[name] ?? DURING[name]?.body ?? '';
+  return `<body style="margin:0;background:#fff">${body.replaceAll(PORT, url.port)}</body>`;
 };
+
+/** What a page and each of its frames show, for the words of a red. A frame that does not answer is said to. */
+export async function shownBy(page: Page): Promise<string> {
+  const each = page.frames().map(async frame => {
+    const said = frame
+      .evaluate(() => `${document.readyState}, ${String(document.querySelectorAll('input,p').length)} fields or texts`)
+      .catch(() => 'gone');
+    const late = Bun.sleep(ANSWER_MS).then(() => 'no answer');
+    return `${frame.url()}: ${await Promise.race([said, late])}`;
+  });
+  return (await Promise.all(each)).join('; ');
+}
+const ANSWER_MS = 2_000;
 
 /** How many pixels of a picture are magenta. */
 export async function lettersIn(decoder: Page, base64: string): Promise<number> {

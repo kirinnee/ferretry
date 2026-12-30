@@ -9,7 +9,7 @@ import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 import { waitFor } from '../../support/wait-for.ts';
-import { DURING, coverPage, lettersIn } from '../../support/cover-cases.ts';
+import { DURING, coverPage, lettersIn, shownBy } from '../../support/cover-cases.ts';
 
 /**
  * REPRO (security review of PR 2738): the FROZEN (masked-screenshot) live-view path can send a native picture of a
@@ -32,6 +32,34 @@ const pages: Record<string, string> = {
   '/plain': `<body style="margin:0;background:#00aa00">${field('text')}</body>`,
   '/flip': `<body style="margin:0;background:#00aa00">${field('text')}<script>setTimeout(()=>{f.value=${JSON.stringify(SECRET)};f.type='password';document.body.style.background='#fff'},700)</script></body>`,
 };
+/** The page of a case with its letters on it (a frame of another site draws them a little after the load). */
+async function drawn(own: BrowserContext, name: string): Promise<Page> {
+  const opened = async (): Promise<Page> => {
+    const page = await own.newPage();
+    await page.goto(`http://127.0.0.1:${site.port}/cover?${encodeURIComponent(name)}`, { waitUntil: 'load' });
+    return page;
+  };
+  const letters = async (page: Page): Promise<void> =>
+    await waitFor(
+      async () => (await lettersIn(decoder, (await page.screenshot()).toString('base64'))) > 0,
+      `the letters of: ${name}`,
+    );
+  const page = await opened();
+  if (name.includes('comes') || name.includes('dots') || name.includes('for a moment')) return page;
+  try {
+    await letters(page);
+    return page;
+  } catch (error) {
+    // Setting up, not what is proven: Chrome gets ONE more try, and it is said. No picture of Ferretry was asked for yet.
+    console.info(`cover: ${name}: opened anew, ${String(error)}; it showed ${await shownBy(page)}`);
+    await page.close();
+  }
+  const again = await opened();
+  await letters(again).catch(async (error: unknown) => {
+    throw new Error(`${String(error)}, twice; the page showed ${await shownBy(again)}`);
+  });
+  return again;
+}
 let root = '';
 let context: BrowserContext;
 let decodingBrowser: Browser;
@@ -185,14 +213,7 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
     );
     expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
     for (const [name, { go, back, sent, late, options }] of Object.entries(DURING)) {
-      const page = await own.newPage();
-      await page.goto(`http://127.0.0.1:${site.port}/cover?${encodeURIComponent(name)}`, { waitUntil: 'load' });
-      // The letters are on the page (a frame of another site draws them a little after the load).
-      if (!name.includes('comes') && !name.includes('dots') && !name.includes('for a moment'))
-        await waitFor(
-          async () => (await lettersIn(decoder, (await page.screenshot()).toString('base64'))) > 0,
-          `the letters of: ${name}`,
-        );
+      const page = await drawn(own, name);
       if (late === true) page.frames = () => [page.mainFrame()];
       // The page's own list is whole when it names every frame that is there, and only then.
       const inEach = await Promise.all(page.frames().map(async each => await each.locator('iframe').count()));
