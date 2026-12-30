@@ -6547,6 +6547,7 @@ int	5.2	packages/cli/tests/integration/daemon/tool-bundle.test.ts
 int	0.0	packages/cli/tests/integration/docker-credential-home.test.ts
 int	0.0	packages/cli/tests/integration/docker-credential-socket.test.ts
 int	2.4	packages/cli/tests/integration/exit-now.test.ts
+int	15.0	packages/cli/tests/integration/lead-closes-real-daemon.test.ts
 int	2.7	packages/cli/tests/integration/machine-agent-control-real-daemon.test.ts
 int	5.6	packages/cli/tests/integration/machine-settings-owners-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/mcp-token-credential.test.ts
