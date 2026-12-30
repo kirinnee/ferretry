@@ -189,6 +189,8 @@ export const workWorld = (
     raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
+      if (raised.autonomy.some(each => `autonomy:${each.topic.id}` === entry))
+        return raised.withdrawn.includes(entry) ? undefined : 'A77';
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
@@ -231,6 +233,7 @@ export const workWorld = (
   const standingMade: string[] = [];
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
+    saidOn: async topic => options.topics?.[topic.id]?.autonomy,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
     endOf: async topic => {
       const end = options.endsAt?.[topic.id];

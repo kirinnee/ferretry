@@ -42,6 +42,9 @@ interface TopicWordCase {
   readonly onTopic: readonly PlanOnTopic[];
 }
 
+/** What the question about a topic's word ends with when the owner said the word on the topic's page or with the command. */
+export const WORD_SAID_NOTE = 'You said on the topic how it runs.';
+
 /** Whether the topic's word is raised now. */
 export const topicWordDue = (given: TopicWordCase): boolean =>
   !given.wordKnown &&

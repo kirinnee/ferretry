@@ -111,7 +111,13 @@ import {
 import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
 import { type SeenNow, seenSentence } from './seen-words.ts';
 import { stagedWork } from './stage-rules.ts';
-import { isStandingTopic, JOINED_TOPIC_NOTE, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
+import {
+  isStandingTopic,
+  JOINED_TOPIC_NOTE,
+  STANDING_TOPIC_NOTE,
+  topicWordDue,
+  WORD_SAID_NOTE,
+} from './topic-word-rule.ts';
 import { wholeOfTheFour } from './unseen.ts';
 
 export { specEntry } from './spec-rules.ts';
@@ -123,6 +129,8 @@ export interface SpecTopics {
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
   /** `ferrets`: who holds the part and the task above it; while the Topics of any of them are off a stored "own" reads as "ask". */
   fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined>;
+  /** The word the owner said on this very topic, as it is stored; `undefined`: none, or nobody can tell. A switch that shuts a right is not read here. */
+  saidOn(topic: AskRef): Promise<Autonomy | undefined>;
   /** The topic a topic leads to through joins (the END of the chain), the topic itself when it was never joined: where its word is asked and kept. */
   endOf(topic: AskRef): Promise<AskRef>;
   /**
@@ -1620,6 +1628,17 @@ export class SpecService {
         `the owner’s question about how this topic runs could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /**
+   * A topic was written: with the owner's word on it now, the open question about that word is answered, wherever they said it (the topic's page,
+   * the command). An answer on the question itself is not open any more when the word is written, so this never touches it.
+   */
+  async wordSaid(topic: AskRef): Promise<void> {
+    const entry = autonomyEntry(topic);
+    if ((await this.asks.open(entry)) === undefined) return;
+    if ((await this.topics.saidOn(topic)) === undefined) return;
+    await this.asks.withdraw(entry, 'withdrawn', WORD_SAID_NOTE);
   }
 
   /** A note on the task saying what could not be done; a note that fails is lost, never thrown (the spec write it follows stands). */
