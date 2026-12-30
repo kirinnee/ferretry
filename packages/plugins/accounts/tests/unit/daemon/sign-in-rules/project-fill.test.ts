@@ -8,6 +8,8 @@ import {
   type SignInRuleRecord,
   type SignInRuleId,
 } from '../../../../contract/routes/index.ts';
+import { signInRuleRoutes } from '../../../../daemon/lib/runtime/mounts/sign-in-rules.ts';
+import { allowedDevice, driverOf } from '../mounts/driver.ts';
 import { RuleSignInGrants } from '../../../../daemon/lib/sign-in-grants/rules.ts';
 import { SignInGrantLedger } from '../../../../daemon/lib/sign-in-grants/ledger.ts';
 import { RegistryAuthority } from '../../../../daemon/features/registry-run/lib/authority.ts';
@@ -23,7 +25,11 @@ type ProjectRules = Awaited<ReturnType<typeof world>>['service'] & {
   applyProjectFill(answer: ApplyingAnswer): Promise<'applied' | { refused: string }>;
 };
 
-async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project: PROJECT }, mayDecline = true) {
+async function rig(
+  scope: SignInRuleDraft['scope'] = { kind: 'project', project: PROJECT },
+  mayDecline = true,
+  gate: Promise<void> = Promise.resolve(),
+) {
   const store = new StubAsksV2Store();
   const clock = { now: NOW };
   store.at = () => new Date(clock.now).toISOString() as ReturnType<typeof store.at>;
@@ -44,7 +50,11 @@ async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project:
     );
     return { id: ref, etag: `${ref}.v1`, joined: false, covered: false };
   };
-  const w = await world({ asks, projectName: async () => 'Maple', mayDeclineProjectFill: async () => mayDecline });
+  const w = await world({
+    asks,
+    projectName: async () => 'Maple',
+    mayDeclineProjectFill: async () => (await gate, mayDecline),
+  });
   const service = w.service as ProjectRules;
   asks.registerSource({ apply: answer => service.applyProjectFill(answer) });
   await approvedSwitch(w, { signIn: GITHUB, fields: ['username', 'password'], scope, uses: 8 });
@@ -354,5 +364,194 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       }),
     ).rejects.toThrow('already answered');
     expect(w.fill()).toBe(false);
+  });
+  test('a rules source with no fill check of its own fills only on the rule’s own signed word', async () => {
+    const w = await rig();
+    const bare = () =>
+      new RuleSignInGrants({
+        rules: {
+          fillable: () => w.service.fillable(),
+          verified: (id, revision) => w.service.verified(id, revision),
+          fillCheck: (id, revision) => w.service.fillCheck(id, revision),
+          used: (id, revision, session) => w.service.used(id, revision, session),
+          suspend: (id, because, context) => w.service.suspend(id, because, context),
+          scriptedOn: host => w.service.scriptedOn(host),
+          scriptedEverywhere: () => w.service.scriptedEverywhere(),
+        },
+        ledger: new SignInGrantLedger(),
+        keys: async () => KEY as AccountKey,
+        switchAuto: () => true,
+        terminal: () => true,
+        stampedProject: async () => PROJECT,
+        clock: { now: () => w.clock.now },
+      });
+    const holds = (source: RuleSignInGrants) =>
+      source.holds(source.of(FERRET)[0]!, {
+        sessionId: FERRET,
+        project: PROJECT,
+        roles: ['password'],
+        now: w.clock.now,
+      });
+    expect(holds(bare())).toBe(false);
+    await reapprove(w);
+    expect(holds(bare())).toBe(true);
+  });
+
+  test('an answer on the card that its passkey never closed is not raised again, not even after a day', async () => {
+    const w = await rig();
+    w.fill();
+    await w.drain();
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
+    const held = w.storeAsks.asks.get(ask)!;
+    held.full = { ...held.full, answer: { effect: 'choose', choice: 'allow' } } as never;
+    w.advance(LIFE + 2 * DAY);
+    w.fill();
+    await w.drain();
+    expect(w.raised).toHaveLength(1);
+  });
+
+  describe('the answers that cannot be applied', () => {
+    const answerOf = (w: Awaited<ReturnType<typeof rig>>, answer: unknown, rule = w.record.body.id, revision = 1) =>
+      ({
+        by: `device:${DEVICE}`,
+        raiseKey: `rule-project-fill:${rule}:${revision}`,
+        ask: [...w.storeAsks.asks.keys()][0],
+        answer,
+      }) as never as ApplyingAnswer;
+    const no = { effect: 'choose', choice: 'no' };
+
+    test('another revision, a request that ended, an Allow here, and a choice that is neither', async () => {
+      const w = await rig();
+      w.fill();
+      await w.drain();
+      const still = (words: string) => ({ refused: expect.stringContaining(words) });
+      expect(await w.service.applyProjectFill(answerOf(w, no, w.record.body.id, 9))).toEqual(still('rule changed'));
+      expect(await w.service.applyProjectFill(answerOf(w, { effect: 'choose', choice: 'allow' }))).toEqual(
+        still('Use Allow it'),
+      );
+      expect(await w.service.applyProjectFill(answerOf(w, { effect: 'choose', choice: 'maybe' }))).toEqual(
+        still('Choose Allow or No'),
+      );
+      w.advance(LIFE + 1);
+      expect(await w.service.applyProjectFill(answerOf(w, no))).toEqual(still('request has ended'));
+      expect(w.store.document!.projectFillDeclined).toBeUndefined();
+    });
+
+    test('a No whose write fails says so, leaves nothing declined, and counts when it is tried again', async () => {
+      const w = await rig();
+      w.fill();
+      await w.drain();
+      w.store.failWrites = true;
+      expect(await w.service.applyProjectFill(answerOf(w, no))).toEqual({
+        refused: expect.stringContaining('could not be saved'),
+      });
+      expect((await w.service.list(HOST_OWNER)).rules[0]).toMatchObject({ projectFill: { declined: false } });
+      w.store.failWrites = false;
+      expect(await w.service.applyProjectFill(answerOf(w, no))).toBe('applied');
+      expect((await w.service.list(HOST_OWNER)).rules[0]).toMatchObject({ projectFill: { declined: true } });
+    });
+
+    test('a No that finds its rule approved again meanwhile is refused, and the new revision stands', async () => {
+      let open: () => void = () => undefined;
+      const w = await rig(undefined, true, new Promise<void>(resolve => (open = resolve)));
+      w.fill();
+      await w.drain();
+      const pending = w.service.applyProjectFill(answerOf(w, no));
+      await reapprove(w);
+      open();
+      expect(await pending).toEqual({ refused: expect.stringContaining('could not be saved') });
+      expect(w.store.document!.projectFillDeclined).toBeUndefined();
+      expect(w.fill()).toBe(true);
+    });
+  });
+
+  describe('Allow again, staged from Accounts', () => {
+    const stageAgain = (w: Awaited<ReturnType<typeof rig>>, replaces = w.record.body.id) =>
+      w.service.stage(deviceOwner(), {
+        signIn: GITHUB,
+        fields: ['password'],
+        replaces,
+        projectFill: true,
+      } as SignInRuleDraft);
+
+    test('names only a project rule, and not a suspended one', async () => {
+      const any = await rig({ kind: 'any' });
+      await expect(stageAgain(any)).rejects.toThrow('Choose the project rule');
+      const w = await rig();
+      await w.service.suspend(w.record.body.id, 'sign-in-changed' as never);
+      await expect(stageAgain(w)).rejects.toThrow('suspended');
+    });
+
+    test('does not go on when the project’s name cannot be read', async () => {
+      const w = await world({ projectName: async () => undefined });
+      await expect(
+        approvedSwitch(w, { signIn: GITHUB, fields: ['password'], scope: { kind: 'project', project: PROJECT } }),
+      ).rejects.toThrow('project name could not be read');
+    });
+
+    test('is refused when the sign-in changed since, or when under an hour is left', async () => {
+      const w = await rig();
+      const before = w.state.listing;
+      w.state.listing = {
+        ...before,
+        signIns: before.signIns.map(each => (each.id === GITHUB ? ({ ...each, recipeVersion: 99 } as never) : each)),
+      };
+      await expect(stageAgain(w)).rejects.toThrow('The sign-in changed');
+      w.state.listing = before;
+      w.advance(Date.parse(w.record.body.expiresAt) - w.clock.now - 30 * 60_000);
+      await expect(stageAgain(w)).rejects.toThrow('Less than an hour remains');
+    });
+
+    test('keeps the card open when the passkey does not match the rule', async () => {
+      const w = await rig();
+      w.fill();
+      await w.drain();
+      const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
+      const staged = await w.service.stage(deviceOwner(), {
+        signIn: GITHUB,
+        fields: ['password'],
+        replaces: w.record.body.id,
+        projectFill: true,
+        projectFillRequest: { ask, version: w.storeAsks.asks.get(ask)!.full.version },
+      });
+      const challenge = w.service.challengeOf(staged.stage, DEVICE)!;
+      w.proofs.broken = true;
+      await expect(w.service.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge))).rejects.toThrow(
+        'does not match this rule',
+      );
+      expect(w.storeAsks.asks.get(ask)!.full.state).toBe('open');
+      expect(w.fill()).toBe(false);
+    });
+  });
+
+  describe('listing the rules for the owner of the machine', () => {
+    const limited = {
+      ...allowedDevice(),
+      governance: {
+        governed: true,
+        decide: (demand: { capability: string; axis?: string }) =>
+          demand.capability === 'secrets' && demand.axis === 'configure'
+            ? { allowed: false, refusal: 'not-granted' as const }
+            : { allowed: true, refusal: 'granted' as const },
+      },
+    } as never;
+
+    test('names the project and the No, and nothing of the request, and refuses a device that cannot approve', async () => {
+      const w = await rig();
+      w.fill();
+      await w.drain();
+      const call = driverOf(signInRuleRoutes(w.service, async () => undefined));
+      const owner = await call('GET', '/v1/sign-in-rules');
+      expect(owner.status).toBe(200);
+      const [row] = (owner.body as { rules: { projectFill?: Record<string, unknown> }[] }).rules;
+      expect(row?.projectFill).toEqual({ project: 'Maple', declined: false });
+      const plain = await call('GET', '/v1/sign-in-rules', { standing: limited });
+      expect(plain.status).toBe(200);
+      const asked = await call('GET', '/v1/sign-in-rules', {
+        standing: limited,
+        query: { projectFillRequests: 'true' },
+      });
+      expect(asked.status).toBe(403);
+    });
   });
 });
