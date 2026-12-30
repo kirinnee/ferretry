@@ -26,8 +26,8 @@ import {
   SPEC_APPROVE,
   SPEC_CHANGE,
   SPEC_NOT_NOW,
+  type SpecDoor,
 } from './adapters/spec-asks.ts';
-import type { LeadsAbove } from './adapters/asks.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import {
@@ -55,7 +55,6 @@ export interface SpecWiringPorts {
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
-    | 'raiseAgenda'
     | 'find'
     | 'show'
     | 'close'
@@ -67,9 +66,8 @@ export interface SpecWiringPorts {
     | 'setTopicAutonomy'
     | 'standingTopic'
   >;
-  /** The leads above a ferret: the question for a yes may be seen on their items too. */
-  readonly above?: LeadsAbove;
-  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly door: SpecDoor;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;
@@ -252,7 +250,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.ports,
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
-    new AsksSpecAsks(wiring.asks, wiring.above, wiring.items),
+    new AsksSpecAsks(wiring.asks, wiring.door, wiring.items),
     {
       ...wiring.effects,
       told,

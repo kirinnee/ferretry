@@ -10,15 +10,18 @@
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import { LANE_CATEGORIES } from '../../../contract/index.ts';
 import type { RetentionStore } from '../../lib/retention/index.ts';
+import { UNREAD_LINK } from './card-rows.ts';
 import type { BoardDb } from './lazy-db.ts';
 import { refusalOf } from './sqlite-task-store.ts';
 
 /** The mark: the `archived_at` the history purge has reached (tasks archived earlier have none left to purge). */
 const EVENTS_MARK = 'events-from';
 
+/** One the owner has not read yet stays on the board however old it is. */
 export const DUE_CARDS_SQL = (nullCategory: boolean): string =>
   `SELECT id, closed_at AS at FROM tasks INDEXED BY tasks_archive
    WHERE archived_at IS NULL AND category ${nullCategory ? 'IS NULL' : '= ?'} AND closed_at <= ?
+     AND NOT EXISTS (SELECT 1 FROM card_links WHERE card_id = tasks.id AND kind = '${UNREAD_LINK}')
    ORDER BY closed_at LIMIT ?`;
 
 export const ARCHIVE_CARD_SQL =

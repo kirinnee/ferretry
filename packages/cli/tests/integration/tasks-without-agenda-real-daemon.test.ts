@@ -7,7 +7,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * TASKS AND THE AGENDA, EACH WITHOUT THE OTHER, on a real daemon with the real `fy`. Tasks on and the agenda off: a plan still waits for the
- * owner's yes, he finds it, and his press is the yes. The way back: what waits is on the agenda once it is on. Tasks off: an item is
+ * owner's yes: its task says so, and the yes is given there. The way back: with the agenda on it waits all the same. Tasks off: an item is
  * raised and found as before.
  */
 
@@ -52,6 +52,9 @@ const PLAN = [
 const stageOf = async (id: string): Promise<string | undefined> =>
   ((await owner(['task', 'show', id, '--json'])).json as { task: { work?: { stage: string } } }).task.work?.stage;
 
+const badgesOf = async (id: string): Promise<readonly string[]> =>
+  ((await owner(['task', 'show', id, '--json'])).json as { task: { badges: string[] } }).task.badges;
+
 const waiting = async (task: string): Promise<OpenQuestions['questions']> => {
   const read = await daemon.call('GET', `/v1/questions?task=${task}`);
   expect(read.status, read.text).toBe(200);
@@ -88,37 +91,22 @@ const planned = async (title: string): Promise<string> => {
 describe('tasks and the agenda, each without the other, on a real daemon', () => {
   let later = '';
 
-  it('agenda off: the plan waits where the owner finds it, and his press is the yes', async () => {
+  it('agenda off: the plan waits on its task, which says that it needs the owner, and the yes is given there', async () => {
     const id = await planned('Warm the porch lamp');
     expect(await stageOf(id)).toBe('spec');
 
-    const [question, ...more] = await waiting(id);
-    expect(more).toEqual([]);
-    const action = question?.read.action;
-    const yes = action?.type === 'choice' ? action.options.find(option => option.id === 'approve') : undefined;
-    expect(yes, JSON.stringify(action)).toBeDefined();
-    const pressed = await daemon.call(
-      'POST',
-      `/v1/agendas/${question?.read.id ?? ''}/answer`,
-      { etag: question?.read.etag, reply: { type: 'choice', choice: yes?.id } },
-      { 'x-fy-request-id': 'press-1' },
-    );
-    expect(pressed.status, pressed.text).toBe(200);
-    expect(await stageOf(id)).toBe('work');
+    expect(await badgesOf(id)).toContain('needs-you');
+    // It is no item of the program's: nothing about it stands anywhere else.
     expect(await waiting(id)).toEqual([]);
+    await owner(['task', 'approve', id]);
+    expect(await stageOf(id)).toBe('work');
+    expect(await badgesOf(id)).not.toContain('needs-you');
   });
 
-  it('the way back: a plan that waited while the agenda was off is there when it is on, and is answered there', async () => {
+  it('the way back: a plan that waited while the agenda was off still waits on its task when it is on, and is answered there', async () => {
     later = await planned('Oil the garden gate');
-    const [before] = await waiting(later);
-    expect(before).toBeDefined();
-
     await owner(['plugin', 'on', 'agenda']);
-    const shown = await daemon.call('GET', `/v1/agendas/${before?.read.id ?? ''}`);
-    expect(shown.status, shown.text).toBe(200);
-    expect(shown.text).toContain('Oil the garden gate');
-    const [after] = await waiting(later);
-    expect(after?.read.id).toBe(before?.read.id as never);
+    expect(await badgesOf(later)).toContain('needs-you');
     expect(await stageOf(later)).toBe('spec');
     await owner(['task', 'approve', later]);
     expect(await stageOf(later)).toBe('work');
