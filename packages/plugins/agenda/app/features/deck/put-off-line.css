@@ -10,7 +10,18 @@
   font-size: var(--text-sm);
 }
 .fy-ferret-end {
-  padding: var(--gap-xs) 4px 0;
+  padding: var(--gap-xs) 4px;
+}
+/* Alone under the Inbox's "All done": in the middle like those words, its press below them where the line is too narrow for both. */
+.fy-put-off {
+  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
+}
+.fy-ferret-end .fy-put-off {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  text-align: start;
 }
 .fy-ferret-end span,
 .fy-put-off span {

@@ -157,6 +157,7 @@ export function Deck({
   const { opened, order, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop } = useDeckLap(
     start,
     rows,
+    later,
   );
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
