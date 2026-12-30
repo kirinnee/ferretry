@@ -227,7 +227,7 @@ const quickly = (task: Task, part: PartOf | undefined): Task =>
           },
         };
 
-const NO_DESIGN_YES = 'the owner’s yes to its design';
+const NO_DESIGN_YES = 'a yes to its design';
 const STILL_RUNS = 'the end of what still runs on it';
 
 /** Runs a check that refuses: for a lead what is missing is said (`what`) and refuses nothing, also when it cannot be read just now. */

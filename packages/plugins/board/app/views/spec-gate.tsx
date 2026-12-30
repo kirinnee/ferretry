@@ -5,7 +5,7 @@
  * "this option is mine", which the panel says, so the row draws no Approve of its own either.
  *
  * WHICH ROW IS THE GATE is the daemon's word, not a guess: `GET .../spec` names the open agenda it raised for the version the task holds
- * (`agenda`), and the panel draws only when that is THIS row's agenda, for a task whose yes is awaited (`waiting-owner`) and whose yes THIS
+ * (`agenda`), and the panel draws only when that is THIS row's agenda, for a task whose yes is awaited (the owner’s, or one its lead decides about) and whose yes THIS
  * caller may say (`canApprove`). Any other agenda about the same task (a plain Yes/No about it, one with an option that happens to be
  * called `approve`), an agenda of a replaced version, or a state that says no yes is awaited, draws nothing and claims nothing: the row
  * keeps its own actions. A design is asked the same way: `GET .../design` says `waits`, `canApprove` and its `agenda`.
@@ -33,7 +33,7 @@ const gateOf = async (runtime: BoardRuntime, agenda: string, tasks: readonly str
     const state = await runtime.store.specState(THIS_MACHINE, task);
     if (
       state !== null &&
-      state.state === 'waiting-owner' &&
+      (state.state === 'waiting-owner' || state.state === 'waiting-lead') &&
       state.canApprove &&
       state.version !== null &&
       state.agenda === agenda

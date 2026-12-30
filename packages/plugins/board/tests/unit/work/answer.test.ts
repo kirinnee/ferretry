@@ -171,7 +171,7 @@ describe('the end of a Discovery', () => {
     });
     await waits.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
     expect(stored(waits, 'F1').work.stage).toBe('done');
-    expect(JSON.stringify(stored(waits, 'F1').history)).toContain('without the owner’s yes to its design');
+    expect(JSON.stringify(stored(waits, 'F1').history)).toContain('without a yes to its design');
 
     const pr = PrLinkSchema.parse({
       repo: 'pebble/garden',

@@ -207,14 +207,14 @@ describe.each([[6], [70]])('%d notes after the line that says from when on', man
     await w.host.stop();
   });
 
-  test('"Build it" pressed on the topic before is no yes to its plan: he is asked', async () => {
+  test('"Build it" pressed on the topic before is no yes to its plan: its lead decides who says one', async () => {
     const w = await world();
     await stands(w, 'spec', TOPIC);
     w.item.at = await w.later();
     await w.line(putOnNote('#T7'));
     await w.goesOn(many);
 
-    expect(await w.plans()).toBe('waiting-owner');
+    expect(await w.plans()).toBe('waiting-lead');
     expect((await w.get()).work.stage).toBe('spec');
     await w.host.stop();
   });
@@ -240,7 +240,7 @@ describe.each([[6], [70]])('%d notes after the owner moved it to another topic',
 
   test('"Build it" pressed there before is no yes to its plan, and one pressed there later is', async () => {
     for (const [when, state] of [
-      ['before', 'waiting-owner'],
+      ['before', 'waiting-lead'],
       ['after', 'approved'],
     ] as const) {
       const w = await world();

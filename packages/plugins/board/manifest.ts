@@ -1181,7 +1181,7 @@ export default definePlugin({
           { flag: '--check <folder>', help: 'look the folder over and send nothing' },
           { flag: '--get <folder>', help: 'write the design into a new folder: the approved version, else the newest' },
           { flag: '--version <n>', help: 'read or get this version' },
-          { flag: '--withdraw <why>', help: 'take back the version that waits; the spec then asks the owner' },
+          { flag: '--withdraw <why>', help: 'take back the version that waits' },
         ],
       }),
       verb('task comments', {
@@ -1216,12 +1216,14 @@ export default definePlugin({
         ],
       }),
       verb('task approve', {
-        summary: 'say yes to a task’s spec (only who the model names may: the owner, or the lead)',
+        summary: 'say yes to a task’s spec or design: the ferret that leads the task, or the owner',
         args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--version <n>', help: 'the spec version you read (refused when the task holds another)' },
+          { flag: '--design', help: 'the yes to its design, not to its spec' },
+          { flag: '--note <why>', help: 'who read it, and why it is right: a line in the task’s story' },
         ],
       }),
       verb('task supersede', {
