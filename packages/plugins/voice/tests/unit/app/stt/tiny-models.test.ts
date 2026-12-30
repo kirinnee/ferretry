@@ -21,7 +21,7 @@ import {
 import { TINY_PACKS } from '../../../../app/lib/stt/tiny-packs.ts';
 import {
   PENDING_SHA256,
-  PIN_PENDING,
+  TINYASR_PINS,
   TINY_MODELS,
   TINYASR_REPOSITORY,
   TINYASR_REVISION,
@@ -101,31 +101,34 @@ describe('the TinyASR entries', () => {
   });
 });
 
-describe('the open pins', () => {
-  it('are exactly these: three packs, the voice finder, the program (size and hash) and the licence', () => {
-    should(Object.keys(PIN_PENDING).sort()).eql(['licence', 'packSha256', 'vadSha256', 'wasmBytes', 'wasmSha256']);
-    should(Object.keys(PIN_PENDING.packSha256)).eql(TINY_PACKS.map(pack => pack.id));
+describe('the pins', () => {
+  it('are these: three packs, the voice finder, the program (size and hash) and the licence', () => {
+    should(Object.keys(TINYASR_PINS).sort()).eql(['licence', 'packSha256', 'vadSha256', 'wasmBytes', 'wasmSha256']);
+    should(Object.keys(TINYASR_PINS.packSha256)).eql(TINY_PACKS.map(pack => pack.id));
+    should(TINYASR_PINS.licence).equal('Apache-2.0');
   });
 
-  it('are reported by the catalog check, each by name, unless the suite allows them', () => {
-    const problems = validateModelCatalog(ON_DEVICE_MODELS);
-    should(problems).containEql('tinyasr-wasm: the runtime: the SHA-256 is still the pending placeholder.');
-    for (const pack of TINY_PACKS) {
-      should(problems).containEql(`${pack.id}: asr: the SHA-256 is still the pending placeholder.`);
-      should(problems).containEql(`${pack.id}: vad: the SHA-256 is still the pending placeholder.`);
-    }
-    should(problems).have.length(1 + 2 * TINY_PACKS.length);
-    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES, { allowPending: true })).eql([]);
+  it('are the values of the build and of the pinned commit, as named by their makers', () => {
+    should(TINYASR_PINS.packSha256).eql({
+      'tinyasr-en-ru-uk': '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53',
+      'tinyasr-en-es-it-pt': '7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20',
+      'tinyasr-fr-de': 'bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226',
+    });
+    should(TINYASR_PINS.vadSha256).equal('4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13');
+    should(TINYASR_PINS.wasmBytes).equal(860_951);
+    should(TINYASR_PINS.wasmSha256).equal('37566eb970751d96d0706271a816bc799459a8a305d5735da23f58f11573d841');
   });
 
-  it('are the ONLY ones open: no other entry or program carries the placeholder', () => {
-    const others = ON_DEVICE_MODELS.filter(entry => entry.runtime !== 'tinyasr-wasm');
-    should(
-      validateModelCatalog(others, {
-        ...SPEECH_RUNTIMES,
-        'tinyasr-wasm': { ...TINYASR_RUNTIME, file: { ...TINYASR_RUNTIME.file, sha256: 'a'.repeat(64) } },
-      }),
-    ).eql([]);
+  it('leave none open: the whole catalog passes the check with no placeholder allowed', () => {
+    should(validateModelCatalog(ON_DEVICE_MODELS)).eql([]);
+  });
+
+  it('would report a placeholder, each by name, if one were left', () => {
+    const entry = first();
+    const open = { ...entry, files: entry.files.map(file => ({ ...file, sha256: PENDING_SHA256 })) } as OnDeviceModel;
+    const problems = validateModelCatalog([open], SPEECH_RUNTIMES);
+    should(problems).containEql(`${entry.id}: asr: the SHA-256 is still the pending placeholder.`);
+    should(problems).containEql(`${entry.id}: vad: the SHA-256 is still the pending placeholder.`);
     should(PENDING_SHA256).equal('0'.repeat(64));
   });
 });

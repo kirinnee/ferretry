@@ -19,9 +19,9 @@ const SHERPA_DIST = dirname(createRequire(import.meta.url).resolve('@sherpaw/asr
 
 /**
  * The TinyASR WebAssembly program this project builds from the maker's pinned source (`lib/stt/tiny-models.ts`), kept as a
- * finished file in this package and emitted under `/assets/` like the sherpa binary, fetched only by an Install.
+ * finished file in this package (`native/tinyasr/web/`, with its build script and licence) and emitted under `/assets/` like the sherpa binary, fetched only by an Install.
  */
-const TINYASR_WASM = join(dirname(fileURLToPath(import.meta.url)), 'runtime', 'tinyasr.wasm');
+const TINYASR_WASM = join(dirname(fileURLToPath(import.meta.url)), '..', 'native', 'tinyasr', 'web', 'tinyasr.wasm');
 
 /** A module id that asks for a `.wasm` file's bytes (`import bytes from 'x.wasm?bytes'`). */
 const WASM_BYTES = /\.wasm\?bytes$/u;

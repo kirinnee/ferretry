@@ -12,9 +12,8 @@
  * the three packs. A second build for browsers with relaxed SIMD can take over by setting {@link TINYASR_RUNTIME_RELAXED}
  * and the build's second URL (`speech-assets.ts`); until then every browser runs the one file.
  *
- * PINS NOT KNOWN YET. A value marked {@link PIN_PENDING} is a placeholder the catalog validator reports
- * (`validateModelCatalog`), so a build with one cannot pass the catalog rows; fill them from the pinned commit and from
- * the build that makes the WebAssembly.
+ * THE PINS stand in {@link TINYASR_PINS}, from the pinned commit and from the build that makes the WebAssembly. A
+ * placeholder hash (64 zeros) is reported by `validateModelCatalog`, so a pin left open cannot pass the catalog rows.
  */
 
 import type { OnDeviceModelBase, SpeechRuntime } from './model-catalog.ts';
@@ -24,27 +23,28 @@ import { TINY_PACKS, type TinyPack, type TinyPackId } from './tiny-packs.ts';
 export const TINYASR_REPOSITORY = 'dkaraush/tinyasr';
 export const TINYASR_REVISION = 'c2e03f26442ab2e4b9e14c3919a85eede2f86d84';
 
-/** A hash that is not known yet: 64 zeros. `validateModelCatalog` reports it unless told a suite may carry one. */
+/** A hash that is not known: 64 zeros. `validateModelCatalog` reports it unless told a suite may carry one. */
 export const PENDING_SHA256 = '0'.repeat(64);
 
 /**
- * EVERY VALUE STILL TO FILL, in one place: the SHA-256 of each pack and of the voice-activity file (from the pinned
- * commit), and the size, SHA-256, file name and licence of the WebAssembly this project builds.
+ * EVERY PIN THAT IS NOT A SIZE, in one place: the SHA-256 of each pack and of the voice-activity file (of the gzipped
+ * files as they lie at the pinned commit), and the size, SHA-256 and licence of the WebAssembly this project builds
+ * (`packages/plugins/voice/native/tinyasr/`, built twice on two machines to the same bytes).
  */
-export const PIN_PENDING = {
-  /** The voice-activity model, `models/silero_vad.onnx.gz` (size known, hash not). */
-  vadSha256: PENDING_SHA256,
-  /** Each pack's `models/<file>.tzf.gz` (sizes known, hashes not). */
+export const TINYASR_PINS = {
+  /** The voice-activity model, `models/silero_vad.onnx.gz` (gzipped, as it lies at the pinned commit). */
+  vadSha256: '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13',
+  /** Each pack's `models/<file>.tzf.gz` (gzipped, as it lies at the pinned commit). */
   packSha256: {
-    'tinyasr-en-ru-uk': PENDING_SHA256,
-    'tinyasr-en-es-it-pt': PENDING_SHA256,
-    'tinyasr-fr-de': PENDING_SHA256,
+    'tinyasr-en-ru-uk': '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53',
+    'tinyasr-en-es-it-pt': '7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20',
+    'tinyasr-fr-de': 'bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226',
   } satisfies Record<TinyPackId, string>,
   /** The WebAssembly built from the pinned source. */
-  wasmBytes: 1,
-  wasmSha256: PENDING_SHA256,
-  /** The licence the maker publishes the source and the models under, to be named in the small print. */
-  licence: 'to be named',
+  wasmBytes: 860_951,
+  wasmSha256: '37566eb970751d96d0706271a816bc799459a8a305d5735da23f58f11573d841',
+  /** The licence the maker publishes the source and the models under; the training-data credit stands in the small print. */
+  licence: 'Apache-2.0',
 };
 
 /** Gzipped sizes at the pinned commit, as they lie there. */
@@ -62,8 +62,8 @@ export const TINYASR_RUNTIME: SpeechRuntime = {
   id: 'tinyasr-wasm',
   label: `TinyASR WebAssembly (${TINYASR_RUNTIME_VERSION})`,
   version: TINYASR_RUNTIME_VERSION,
-  licence: PIN_PENDING.licence,
-  file: { role: 'runtime', label: 'Speech runtime', bytes: PIN_PENDING.wasmBytes, sha256: PIN_PENDING.wasmSha256 },
+  licence: TINYASR_PINS.licence,
+  file: { role: 'runtime', label: 'Speech runtime', bytes: TINYASR_PINS.wasmBytes, sha256: TINYASR_PINS.wasmSha256 },
   shared: { cache: 'fy:voice:runtime-tinyasr', keyRoot: '/fy-stt/runtime/tinyasr' },
 };
 
@@ -93,7 +93,7 @@ const modelOf = (pack: TinyPack): TinyCatalogModel => ({
   label: `TinyASR (${pack.languages.join(', ')})`,
   shortName: 'TinyASR',
   family: 'tinyasr',
-  licence: PIN_PENDING.licence,
+  licence: TINYASR_PINS.licence,
   languages: pack.languages,
   runtime: 'tinyasr-wasm',
   streaming: false,
@@ -104,14 +104,14 @@ const modelOf = (pack: TinyPack): TinyCatalogModel => ({
       label: 'Speech model',
       url: raw(`models/${pack.file}.tzf.gz`),
       bytes: PACK_BYTES[pack.id],
-      sha256: PIN_PENDING.packSha256[pack.id],
+      sha256: TINYASR_PINS.packSha256[pack.id],
     },
     {
       role: 'vad',
       label: 'Voice finder',
       url: raw('models/silero_vad.onnx.gz'),
       bytes: VAD_BYTES,
-      sha256: PIN_PENDING.vadSha256,
+      sha256: TINYASR_PINS.vadSha256,
     },
   ],
   cache: `fy:voice:${pack.id}`,
