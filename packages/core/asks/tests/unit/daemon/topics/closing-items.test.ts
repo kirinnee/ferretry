@@ -90,10 +90,9 @@ const write = async (sql: string, ...params: readonly (string | number)[]): Prom
 };
 const factOf = async (id: string) => {
   const found = (
-    await rows(
-      "SELECT json_extract(content_json, '$.tidy') AS t FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
-      [num(id)],
-    )
+    await rows("SELECT json_extract(content_json, '$.tidy') AS t FROM ask_versions WHERE ask_id = ? ORDER BY v DESC", [
+      num(id),
+    ])
   )[0]?.t;
   return typeof found === 'string' ? (JSON.parse(found) as Record<string, unknown>) : undefined;
 };
@@ -263,7 +262,10 @@ describe('what stays', () => {
     await program(on, 'board.spec:F77:v1');
     expect(await refusal(close('lead-up', holds))).toContain('question that waits for the owner stands on');
     const request = await item(on);
-    await write('UPDATE ask_objects SET request_json = ? WHERE ask_id = ?', '{}', num(request));
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'request', '2030-01-01T00:00:00.000Z', 'k1')",
+      num(request),
+    );
     expect(await refusal(close('lead-up', request))).toContain('a Request');
     const plan = await item(on);
     await write(
