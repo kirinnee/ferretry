@@ -14,10 +14,7 @@ export interface HeldWhere {
 }
 
 /** The part of a mounted message box the card reads and empties. */
-export type HeldBox = Pick<
-  NonNullable<ReturnType<typeof composerQuoteTarget>>,
-  'draft' | 'replaceDraft' | 'holdsMore' | 'unseen'
->;
+export type HeldBox = Pick<NonNullable<ReturnType<typeof composerQuoteTarget>>, 'draft' | 'replaceDraft' | 'holdsMore'>;
 
 /** The message box of the item's page, or `null` where none is mounted. */
 export const heldBoxOf = (where: HeldWhere | undefined): HeldBox | null =>
@@ -35,13 +32,10 @@ export interface HeldWords {
 }
 
 /**
- * Reads the box. Words alone go; a file or a place in the box cannot (only a message carries it), words over the limit cannot, and a box
- * that is out of sight while another has its place on the screen says so, so nothing leaves it that the person does not see. Nothing is cut.
+ * Reads the box. Words alone go; a file or a place in the box cannot (only a message carries it), and words over the limit cannot. Nothing is cut.
  */
 export const heldWordsOf = (box: HeldBox | null): HeldWords => {
   const words = box?.draft().trim() ?? '';
-  const unseen = box?.unseen?.();
-  if (unseen !== undefined) return { words, holds: unseen };
   if (box?.holdsMore?.() === true) return { words, holds: NO_FILES };
   if (words.length > MAX_HOLD_WORDS)
     return {

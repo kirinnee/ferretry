@@ -170,7 +170,7 @@ describe('the stopped-loop card of ask:loops', () => {
     expect((root.textContent ?? '').split('takes no file and no place').length).toBe(2);
   });
 
-  test('words too long for a choice, or a box out of sight: said before the press, never cut, never sent', async () => {
+  test('words too long for a choice: said before the press, never cut, never sent', async () => {
     const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
     const long = 'x'.repeat(MAX_HOLD_WORDS + 7);
     const box = inBox(long);
@@ -179,15 +179,6 @@ describe('the stopped-loop card of ask:loops', () => {
     await press(root, '[data-held-choice="new-spec"]');
     expect(sent(HOLD_ROUTE).length).toBe(0);
     expect(box.draft()).toBe(long);
-    dropBoxes();
-    inBox('words', { unseen: () => 'The box is under the chat. Open it first.' });
-    await reset();
-    const unseen = await draw(client);
-    expect(unseen.querySelector('[data-held-box="held"]')?.textContent).toBe(
-      'The box is under the chat. Open it first.',
-    );
-    await press(unseen, '[data-held-choice="new-spec"]');
-    expect(sent(HOLD_ROUTE).length).toBe(0);
   });
 
   test('words typed after the card was drawn still go: the box is read again at the press, and a change meanwhile stays', async () => {
