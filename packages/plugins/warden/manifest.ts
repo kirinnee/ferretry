@@ -230,6 +230,8 @@ export default definePlugin({
       panel(ACTIONS_ROW_SLOT, { id: 'ask-warden-row', order: 90 }),
       // The first-run step's body (the setup flow offers this slot): one simple page, not the Settings tab.
       panel('onboarding.step', { id: 'onboarding-step', order: 60 }),
+      // The same offer as one card on the setup's closing page (subject `warden.offer`): Express keeps its one press.
+      panel('onboarding.step', { id: 'onboarding-offer', order: 61 }),
     ],
     settings: [settingsTab('warden', { icon: 'shield', group: 'supervision', label: 'Warden', order: 60 })],
   },
@@ -258,7 +260,7 @@ export default definePlugin({
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 
-  // One daemon-side page; its group is the plugin title. The id stays `warden` so an answer recorded before r10 still counts.
+  // One daemon-side page, ASKED in the setup rail (it answered itself before, so nobody saw it); its group is the plugin title. The id stays `warden` so an answer recorded before r10 still counts.
   onboarding: [
     {
       id: 'warden',
@@ -267,7 +269,6 @@ export default definePlugin({
       side: 'daemon',
       group: 'Warden',
       stepHost: true,
-      asked: false,
     },
   ],
   // What waits for the owner is asked, not only thought; WHERE they read is said by the agenda's text (or the chat's, Asks). `role: 'lead'`: a helper
