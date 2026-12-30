@@ -300,15 +300,8 @@ describe('what stays', () => {
 
   test('what the owner asked back stays until its ferret has answered; a gone ferret does not hold it', async () => {
     const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
-    for (const id of [near, far1]) {
-      await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(id));
-      await write(
-        "INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, by, effect, answer_json, at) VALUES (?, ?, ?, 'asks', 'host', 'needs-info', '{}', '2026-12-27T10:00:00.000Z')",
-        crypto.randomUUID(),
-        2_000_000_000 + num(id),
-        num(id),
-      );
-    }
+    // By the real road: the owner types words back on the open question (a clarify act, the ferret's turn).
+    for (const id of [near, far1]) await answer(id, { type: 'words', text: 'why not South?' });
     const before = await row(near);
     expect(await refusal(close('lead-up', near))).toContain('said something on');
     expect(await row(near)).toEqual(before);
@@ -323,6 +316,18 @@ describe('what stays', () => {
       num(mine),
       num(mine),
     );
+    const before = await row(mine);
+    expect(await refusal(close('lead-up', mine))).toContain('said something on');
+    expect(await row(mine)).toEqual(before);
+  });
+
+  test('a join writes the item it goes into anew, and that is no answer to the owner’s words', async () => {
+    const on = await topic();
+    const [mine, told] = [await item(on), await item(on, gotIt())];
+    await answer(mine, { type: 'words', text: 'wait, not this one' });
+    await answer(told, { type: 'got-it' });
+    tick += 1;
+    await topics.joinItems('ferret-a', mine as AskId, { from: [told as AskId], why: 'the same subject' });
     const before = await row(mine);
     expect(await refusal(close('lead-up', mine))).toContain('said something on');
     expect(await row(mine)).toEqual(before);
