@@ -290,7 +290,7 @@ const planFirst = ({ card, route, made, grew }: WorkMoveResponse, binary: string
     card.work.stage === 'spec'
       ? ''
       : `\`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then `;
-  const now = `Write the plan now, in this same turn: ${move}\`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
+  const now = `Write the plan now, in this same turn: ${move}\`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. The answer to the last command says what comes next: approved means go on with it now; if it needs the owner's yes, it says how to show it to them on your item.`;
   const first =
     grew === true
       ? 'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.'

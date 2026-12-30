@@ -66,6 +66,7 @@ import {
   InMemoryReceipts,
   LATER_DEFAULT_DAYS,
   answerCursor,
+  askReference,
   checkRaiseAuthority,
   digestOf,
   HUNG_ACTS_READ,
@@ -128,8 +129,9 @@ import {
   planDismissers,
   planFeed,
   planLastVersion,
-  planNearCard,
+  OWNER_SPOKE,
   planNearOwn,
+  planOwnerSpoke,
   planVersion,
 } from './store/queries.ts';
 import { type AskDb, idNumber, idText, type ItemFacts, toFull } from './store/rows.ts';
@@ -420,7 +422,7 @@ export class AsksService {
   // ─── writes ───────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * `near` (a ferret's question or update): refuse it when it repeats an open item (its own, or any ferret's on the same card) unless it
+   * `near` (a ferret's question or update): refuse it when it repeats an open item of its own unless it
    * names a `reason`, which is then stored as the item's first message in the SAME transaction and is part of the request's digest.
    * The check runs after a replay of the same request id and one ferret's raises go one at a time, so a lost response is replayed and two
    * at once cannot both pass.
@@ -474,10 +476,7 @@ export class AsksService {
     if (replay !== undefined) return (replay as { ask: AskRef }).ask;
     if (near !== undefined && near.reason === undefined) {
       const refused = nearRefusal(
-        nearItems(
-          { title: parsed.title, ask: parsed.why, from: by, card: near.card },
-          await this.nearOpen(by, near.card),
-        ),
+        nearItems({ title: parsed.title, ask: parsed.why, card: near.card }, await this.nearOpen(by)),
         item => `^${item.id}`,
         () => 'item',
       );
@@ -792,6 +791,8 @@ export class AsksService {
           // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
           if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
             if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
+            if (!isOwner(by) && by !== row.raiser && (await this.#deps.store.one(planOwnerSpoke(row.id))) !== undefined)
+              throw new AskForbiddenError(`${askReference(idText(row.id))} ${OWNER_SPOKE}`);
             return;
           }
           requireOwnerOrRaiser(by, row.raiser);
@@ -1168,10 +1169,9 @@ export class AsksService {
   }
 
   /**
-   * The open items a new ask of `ferret` may repeat: its own, and any ferret's about the same card (`card`, `F12`). At most 50 of each, by
-   * the two indexes `asks_ferret` and `asks_about`; no scan.
+   * The open items a new ask of `ferret` may repeat: its own, at most 50, by the index `asks_ferret`; no scan.
    */
-  async nearOpen(ferret: string, card: string | undefined): Promise<readonly NearCandidate[]> {
+  async nearOpen(ferret: string): Promise<readonly NearCandidate[]> {
     const { store } = this.#deps;
     type Row = {
       id: number;
@@ -1181,22 +1181,12 @@ export class AsksService {
       about_kind: string;
       about_ref: string | null;
     };
-    const own = await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT));
-    const onCard = card === undefined ? [] : await store.rows<Row>(planNearCard(card, NEAR_LIMIT));
-    const seen = new Set<number>();
-    const found: NearCandidate[] = [];
-    for (const row of [...own, ...onCard]) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      found.push({
-        id: idText(row.id),
-        title: row.title,
-        ask: row.why,
-        from: row.from_ferret ?? undefined,
-        card: row.about_kind === 'task' ? (row.about_ref ?? undefined) : undefined,
-      });
-    }
-    return found;
+    return (await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT))).map(row => ({
+      id: idText(row.id),
+      title: row.title,
+      ask: row.why,
+      card: row.about_kind === 'task' ? (row.about_ref ?? undefined) : undefined,
+    }));
   }
 
   async tell(

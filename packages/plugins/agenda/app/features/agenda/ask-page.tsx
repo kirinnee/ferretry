@@ -18,7 +18,12 @@
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
 
-import { INPUT_LIST_SUBJECT, isRightQuestionRow, NEED_CARD } from '@ferretry/core-asks/contract/v2';
+import {
+  INPUT_LIST_SUBJECT,
+  isRightQuestionRow,
+  NEED_CARD,
+  PLAIN_INPUT_SUBJECT,
+} from '@ferretry/core-asks/contract/v2';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -1121,9 +1126,13 @@ export function AskPage({
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
   // A CLOSED secure entry says only what is true: it is closed. The list's fixed sentence ("A secure entry is waiting: open it to
   // fill it in") and the two cards under it ask for something that can no longer be done; no ferret's own text is shown for it.
-  const closedEntry = subject.type === 'input' && subject.state !== 'open' && subject.title === INPUT_LIST_SUBJECT;
+  const closedPlain = subject.title === PLAIN_INPUT_SUBJECT;
+  const closedEntry =
+    subject.type === 'input' && subject.state !== 'open' && (closedPlain || subject.title === INPUT_LIST_SUBJECT);
   const title = closedEntry
-    ? 'Secure entry'
+    ? closedPlain
+      ? 'Answer for a ferret'
+      : 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
   /** What it is about stands in the box of what is asked, over its buttons: a press there ALLOWS something and rests on those words. */
   const boxed = readyRound !== undefined && itemPage === undefined && allows;

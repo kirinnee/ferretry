@@ -12,6 +12,7 @@ import { titleAfterJoin } from '../../../../daemon/lib/topics/joining-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { planVerifyPending } from '../../../../daemon/lib/topics/statements.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { joinedByAnOlderBuild } from '../../../support/daemon/joined-by-an-older-build.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 let rig: AsksRig;
@@ -466,12 +467,76 @@ describe('who may join, and what', () => {
     const other = await item(await topic(), gotIt());
     await answer(other, { type: 'got-it' });
     expect(await refusal(join('helper-1', one, other))).toContain('ask your lead');
-    expect(await refusal(join('ferret-b', one, other))).toContain('belongs to another lead: write to Name-');
+    expect(await refusal(join('ferret-b', one, other))).toContain('an item belongs to its ferret');
     expect(await stateOf(other)).toBe('answered');
     const theirs = await item(await topic('ferret-b'), gotIt(), 'ferret-b');
     told.length = 0;
     expect(await join('lead-up', theirs, other)).toMatchObject({ joined: [other] });
     expect(told.map(each => each.ferret).sort()).toEqual(['ferret-a', 'ferret-b']);
+  });
+
+  test('an item the owner wrote on, or answered, is taken from its ferret by no lead: not joined, not closed; its ferret and the owner may', async () => {
+    rig.leads.set('helper-1', 'lead-up');
+    const mine = await topic('helper-1');
+    const make = async (shape: Shape) => await item(mine, shape, 'helper-1');
+    const dismissed = async (id: string, by: string) =>
+      await rig.service().close('asks', id as AskId, { reason: 'dismissed' }, meta(by));
+    const into = await make(gotIt());
+    const [answered, spoken, filled, pressed, quiet] = [
+      await make(choice()),
+      await make(choice()),
+      await make({
+        type: 'form',
+        now: 'Two things are open.\n\nFill them in.',
+        fields: [{ id: 'posts', type: 'text', label: 'How many?' }],
+      }),
+      await make(gotIt()),
+      await make(choice()),
+    ];
+    // A form they filled in with no words, and its ferret made a Got it of the item since.
+    await answer(filled, { type: 'form', values: { posts: 'Twelve' } });
+    await topics.replaceItem(
+      'asks',
+      filled as AskId,
+      {
+        etag: (await read(filled)).etag,
+        item: { ...gotIt(), topic: mine, title: 'The posts', tabs: 'not-needed', after: 'Then.' },
+      } as never,
+      meta('helper-1'),
+    );
+    await answer(answered);
+    await answer(spoken, { type: 'words', text: 'Not before the rain is over.' });
+    await answer(pressed, { type: 'got-it' });
+    for (const id of [answered, spoken, filled]) {
+      const before = await dump(id, into);
+      expect(await refusal(join('lead-up', into, id, true))).toBe(
+        `^${id} holds words of the owner to its ferret: only that ferret or the owner closes or joins it`,
+      );
+      if (id === spoken) expect(await refusal(dismissed(id, 'lead-up'))).toContain('holds words of the owner');
+      expect(await dump(id, into)).toBe(before);
+    }
+    // A bare press on a Got it says nothing, and one the owner only put off is its lead's to put away.
+    expect(await join('lead-up', into, pressed)).toMatchObject({ joined: [pressed] });
+    await answer(quiet, { type: 'later' });
+    await dismissed(quiet, 'lead-up');
+    expect(await stateOf(quiet)).toBe('dismissed');
+    expect(await join('helper-1', into, answered)).toMatchObject({ joined: [answered] });
+    expect(await join('host', into, spoken, true)).toMatchObject({ joined: [spoken] });
+  });
+
+  test('a ferret takes back its own old join into the item of a ferret that is gone; another ferret’s it does not', async () => {
+    const theirs = await item(await topic('ferret-b'), gotIt(), 'ferret-b');
+    const [own, led] = [await item(await topic(), gotIt()), await item(await topic(), gotIt())];
+    for (const [mine, by] of [
+      [own, 'ferret-a'],
+      [led, 'lead-up'],
+    ] as const) {
+      await answer(mine, { type: 'got-it' });
+      await joinedByAnOlderBuild(topics, rig.store(), { mine, theirs, by, byName: `Name-${by}`, stands: false });
+    }
+    expect(await refusal(undo('ferret-a', led))).toContain('an item belongs to its ferret');
+    expect(await undo('ferret-a', own)).toMatchObject({ undone: true });
+    expect(await stateOf(own)).toBe('answered');
   });
 
   test('two projects, Unfiled, what the owner put away and a call with no reason are refused; the owner may', async () => {

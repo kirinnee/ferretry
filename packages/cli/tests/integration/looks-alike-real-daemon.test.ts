@@ -67,7 +67,7 @@ const itemFile = (topic: string, title: string, context: string): string =>
 const REASON = ['--new', '--reason', 'this is the fence of the field'];
 
 describe('a second one for the same thing is told once, and made with its reason', () => {
-  it('a topic: the own like one with the command that writes into it, and another ferret’s with who to tell', async () => {
+  it('a topic: the own like one with the command that writes into it; another ferret’s is not told of, and its own is made', async () => {
     const posts = await file('posts.yaml', topicFile('Garden fence posts', 'Which wood do we buy for the posts?'));
     const wood = await file('wood.yaml', topicFile('New wood for the garden fence', 'The boards are rotten.'));
     const first = idIn(await ran('fx-dune', 'topic', 'new', '--file', posts), 'T');
@@ -77,19 +77,13 @@ describe('a second one for the same thing is told once, and made with its reason
     expect(own).toContain('Which wood do we buy for the posts?');
     expect(own).toContain(`fy topic put ${first} --file f`);
 
-    const theirs = await refused('fx-elm', 'topic', 'new', '--file', wood);
-    expect(theirs).toContain(`#${first} «Garden fence posts»`);
-    expect(theirs).toContain('fy send fx-dune');
-    expect(theirs).toContain(`your items may stand on it: \`topic: ${first}\``);
-    expect(theirs).not.toContain('topic put');
-
-    const made = idIn(await ran('fx-elm', 'topic', 'new', '--file', wood, ...REASON), 'T');
+    const made = idIn(await ran('fx-elm', 'topic', 'new', '--file', wood), 'T');
     expect(made).not.toBe(first);
-
-    // Two are alike now: both are named, the own one first.
-    const both = await refused('fx-elm', 'topic', 'new', '--file', posts);
-    expect(both.indexOf(`1. #${made} `)).toBeGreaterThan(-1);
-    expect(both.indexOf(`2. #${first} `)).toBeGreaterThan(both.indexOf(`1. #${made} `));
+    // Its own is named to it, and that one alone.
+    const again = await refused('fx-elm', 'topic', 'new', '--file', posts);
+    expect(again).toContain(`#${made} «New wood for the garden fence»`);
+    expect(again).not.toContain(`#${first} `);
+    expect(idIn(await ran('fx-elm', 'topic', 'new', '--file', posts, ...REASON), 'T')).not.toBe(first);
   });
 
   it('an item: the open one in other words is named with the command that rewrites it', async () => {
@@ -137,44 +131,19 @@ describe('a second one for the same thing is told once, and made with its reason
 });
 
 describe('what other ferrets of the project have open', () => {
-  it('stands on one line near the top of the page, for the ferrets of that project alone', async () => {
+  it('is named on no page of a ferret: its agenda is its own', async () => {
     const shop = await file('shop.yaml', topicFile('Second shop', 'Where does it open?'));
-    const id = idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
-    const page = (await ran('fx-birch', 'agenda', 'all')).split('\n');
-    const at = page.indexOf(
-      `Other ferrets have 1 open topic here (titles only; your item may go on one that fits): ${id} «Second shop» (all: fy topic ls)`,
-    );
-    expect(at).toBeGreaterThan(0);
-    // The page is often read by its first lines alone.
-    expect(at).toBeLessThan(12);
-    for (const who of ['fx-amber', 'fx-cedar']) expect(await ran(who, 'agenda', 'all')).not.toContain('Other ferrets');
-  });
-
-  it('an item like one on another ferret’s topic is told of once, and goes through with its reason', async () => {
-    const shop = idIn(await ran('fx-amber', 'topic', 'ls'), 'T');
-    const till = await file('till.yaml', itemFile(shop, 'Till for the second shop', 'It has none yet.'));
-    const first = idIn(await ran('fx-amber', 'agenda', 'add', '--file', till), 'A');
-    const small = await file('small.yaml', topicFile('Small questions', 'What fits nowhere else.'));
-    const mine = idIn(await ran('fx-birch', 'topic', 'new', '--file', small), 'T');
-    const like = await file('like.yaml', itemFile(mine, 'Which till does the second shop get?', 'We need one.'));
-    const said = await refused('fx-birch', 'agenda', 'add', '--file', like);
-    expect(said).toContain(`^${first} «Till for the second shop»`);
-    // Both only tell, so the one act is offered, and no letter to its ferret.
-    expect(said).toContain(`fy agenda add --file <the same file> --same-as ${first} --reason`);
-    expect(said).not.toContain('fy send');
-    await ran('fx-birch', 'agenda', 'add', '--file', like, '--new', '--reason', 'this is about its price');
+    idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
+    expect(await ran('fx-amber', 'agenda', 'all')).toContain('Second shop');
+    for (const who of ['fx-birch', 'fx-cedar']) expect(await ran(who, 'agenda', 'all')).not.toContain('Second shop');
   });
 });
 
 describe('an item on the topic of another ferret of the project', () => {
-  it('goes there by the words of the refusal, its answer goes to its ferret alone, and the lead reads whose it is', async () => {
+  it('goes there when its ferret names it, its answer goes to its ferret alone, and the lead reads whose it is', async () => {
     const shop = (await ran('fx-birch', 'topic', 'ls')).match(/#(T\d+) {2}Second shop/u)?.[1] as string;
     const asks = (topic: string): string =>
       `type: choice\n${topic}\ntitle: Which awning for the shop front\noverview:\n  - { label: Context, text: "The second shop opens in May and has no awning." }\nnow: "The second shop opens in May, and its front has no awning yet. We looked at three of them last week, and one was too dear. Two are left, and the shop keeps both for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: Striped }\n  - { label: Plain }\nrecommended: Striped\nwhy: It is seen from afar.\nafter: I order it.\n`;
-    const own = await file('own.yaml', asks('newTopic: The second shop'));
-    const said = await refused('fx-birch', 'agenda', 'add', '--file', own);
-    expect(said).toContain(`put the item on it: \`topic: ${shop}\` instead of \`newTopic:\``);
-
     const there = await file('there.yaml', asks(`topic: ${shop}`));
     const id = idIn(await ran('fx-birch', 'agenda', 'add', '--file', there), 'A');
     const others = await file('others.yaml', asks(`topic: ${shop}`).replace('Which awning', 'What lamp'));

@@ -34,17 +34,15 @@ export type LeadsAbove = (ferret: string) => Promise<readonly string[]>;
 /** The most leads above one that are named. */
 const MAX_ABOVE = 8;
 /**
- * Where a question for a yes is seen: on an open item of the ferret that leads the task, or of a lead above it, whom the person may be talking to. A task
- * that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item (`items` says no): there the question stands alone. Leads that cannot be read are left out: the ferret's own item is enough.
+ * Where a question for a yes is seen: on an open item of whoever leads the task, or of a lead above it, whom the person may be talking to, and nowhere else:
+ * while none shows it, the task's page has it. Leads that cannot be read are left out: the ferret's own item is enough.
  */
 export const seenOnItemOf = async (
-  ferret: string | undefined,
-  above: LeadsAbove | undefined,
-  items: () => boolean = () => true,
+  leads: string,
+  above: LeadsAbove,
 ): Promise<Pick<RaiseMeta, 'onItemOnly' | 'alsoOn'>> => {
-  if (ferret === undefined || !items()) return {};
-  const leads = ((await above?.(ferret).catch(() => [])) ?? []).slice(0, MAX_ABOVE);
-  return { onItemOnly: true, ...(leads.length === 0 ? {} : { alsoOn: [...leads] }) };
+  const also = (await above(leads).catch(() => [])).slice(0, MAX_ABOVE);
+  return { onItemOnly: true, ...(also.length === 0 ? {} : { alsoOn: [...also] }) };
 };
 /** Whether an item sleeps: the owner answered it, and it is off the agenda, with the Approve on it, until its ferret writes it again. */
 export const sleeps = async (asks: Pick<AsksApiV2, 'readAgenda'>, item: string): Promise<boolean> =>

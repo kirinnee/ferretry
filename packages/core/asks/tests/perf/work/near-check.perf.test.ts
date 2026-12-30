@@ -3,9 +3,7 @@ import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
-import { neighbourTopics } from '../../../daemon/lib/topics/neighbours.ts';
-import { openBeside } from '../../../daemon/lib/topics/open-beside.ts';
-import { othersTopics } from '../../../daemon/lib/topics/topic-writes.ts';
+import { ownOpen } from '../../../daemon/lib/topics/own-open.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 import { agentIn, jsonBody, routeDispatcher } from '../../unit/daemon/routes/support.ts';
@@ -91,7 +89,8 @@ beforeAll(async () => {
     [first.id, 20_000],
   ] as const) {
     await copies('asks', 'id', Number(ref.slice(1)), from, over);
-    await copies('ask_objects', 'ask_id', Number(ref.slice(1)), from, {});
+    // The copies of the item ask something: one that only tells is no question a ferret could ask twice.
+    await copies('ask_objects', 'ask_id', Number(ref.slice(1)), from, ref === topic ? {} : { action: "'choice'" });
   }
 });
 afterAll(async () => await rig.dispose());
@@ -101,25 +100,15 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
   ['a new item on a topic', async () => refusal(await topics.nearOpen(LEAD, topic as never), topic)],
   ['a new item on no topic', async () => refusal(await topics.nearOpen(LEAD, undefined), undefined)],
   [
-    'the line that names the others',
-    async () => (await neighbourTopics(ctx, LEAD, await othersTopics(ctx, LEAD))).count,
-  ],
-  [
-    'the list of what else is open',
-    async () =>
-      (
-        await openBeside(ctx, LEAD, {
-          id: own,
-          title: 'New wood for the garden fence',
-          type: 'got-it',
-          overview: [{ text: 'The boards are rotten.' }],
-          now: '> Which wood do we buy for the fence, and what does it cost?\n\nI ask two shops.',
-        })
-      )?.count ?? 0,
+    'the list of what it asks already',
+    async () => {
+      const said = await ownOpen(ctx, LEAD, { id: own, title: 'New wood for the garden fence', type: 'choice' });
+      return Number(/yet \((\d+)\)/u.exec(said ?? '')?.[1] ?? 0);
+    },
   ],
 ];
 const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>, card: string | undefined): number => {
-  const made = { title: 'New wood for the garden fence', ask: 'The boards are rotten.', from: LEAD, card };
+  const made = { title: 'New wood for the garden fence', ask: 'The boards are rotten.', card };
   nearRefusal(
     nearItems(made, open),
     each => each.id,

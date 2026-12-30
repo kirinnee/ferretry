@@ -18,6 +18,7 @@ import { MAX_WATCH_MESSAGES, stopWatch, type WatchSpec } from '../../../contract
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
+import { type AloneStanding, type LeadMode, standsAlone } from './look.ts';
 import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
@@ -58,8 +59,8 @@ export interface TimerDeps {
    * a crash, a computer that went down or a login that ended is `waiting` (no check, no wake, the watch stays). `unknown`: the records cannot be read now.
    */
   readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
-  /** The lead's own mode NOW: `free` runs any command unasked with no sandbox. Read before every check of a watch it started alone. */
-  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
+  /** The lead's own mode NOW (`LeadMode`). Read before every check of a watch it started alone. */
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<LeadMode>;
   /**
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
@@ -344,26 +345,32 @@ export class WatchTimer {
 
   /**
    * Is `approved` still the watch the owner approved, as the row stands NOW: active, the same start, the same lead and the lead's
-   * folder is the one approved and can be read. Asked by the probe runner directly before it launches or reads.
+   * folder is the one approved and can be read. Asked by the probe runner directly before it launches or reads. `look`: its lead started it alone and may not run
+   * anything unasked, so only the bounded look goes out.
    */
-  async stillApproved(approved: ApprovedWatch, folder: string): Promise<boolean> {
+  async stillApproved(approved: ApprovedWatch, folder: string): Promise<'free' | 'look' | false> {
     const row = await this.deps.store.get(approved.task);
     if (row === undefined) return false;
     const now = this.approvedNow(row);
-    if (
-      row.approvedBy === 'self' &&
-      ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' ||
-        (await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const)) !== 'free')
-    )
-      return false;
-    return (
+    let stands: AloneStanding = 'free';
+    if (row.approvedBy === 'self') {
+      if ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return false;
+      stands = await this.standing(row, folder);
+    }
+    if (stands !== 'free' && stands !== 'look') return false;
+    const same =
       now !== undefined &&
       now.generation === approved.generation &&
       now.lead === approved.lead &&
       approved.folder !== undefined &&
       now.folder === approved.folder &&
-      folder === approved.folder
-    );
+      folder === approved.folder;
+    return same && stands;
+  }
+
+  private async standing(row: WatchRecord, folder: string): Promise<AloneStanding> {
+    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
+    return standsAlone(mode, row.spec, folder);
   }
 
   /** Can this approved row run now? A lead that is gone stops its watch here (nothing to wake); everything else that stops it is silent. */
@@ -382,7 +389,7 @@ export class WatchTimer {
       return false;
     }
     // A watch the lead started ALONE is looked at again before every check (point 176): the ferret must be alive, its mode must still run any command
-    // unasked, and its folder must be the one the start was bound to. Else it goes on under NOTHING of the old rule: ended with its ferret, or the yes is
+    // unasked (or the check be only a look), and its folder must be the one the start was bound to. Else it goes on under NOTHING of the old rule: ended with its ferret, or the yes is
     // taken back and the owner is asked once.
     if (row.approvedBy === 'self' && !(await this.stillAlone(row))) return false;
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
@@ -392,8 +399,8 @@ export class WatchTimer {
   }
 
   /**
-   * The rule of a watch started alone, asked of the row as it stands now: `true` only while its ferret lives, its mode runs any command unasked and its
-   * folder is the approved one. A ferret that ended ends the watch (no message, no wake); a mode or place that changed takes the self-given yes back, so the
+   * The rule of a watch started alone, asked of the row as it stands now: `true` only while its ferret lives, its mode runs any command unasked (or the check
+   * is only a look) and its folder is the approved one. A ferret that ended ends the watch (no message, no wake); a mode or place that changed takes the self-given yes back, so the
    * owner's card is raised once. What cannot be read changes nothing (it fails closed for THIS check only).
    */
   private async stillAlone(row: WatchRecord): Promise<boolean> {
@@ -416,10 +423,10 @@ export class WatchTimer {
     }
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
-    const mode = await this.deps.leadMode(row.lead as FerretId, row.spec).catch(() => 'unknown' as const);
+    const stands = await this.standing(row, folder);
     // Not known just now (the harness is late, the catalogue throws) is no check this time and NOTHING written: only a sure "asks" takes the yes back.
-    if (mode === 'unknown') return false;
-    if (mode === 'free' && this.approvedNow(row) !== undefined) return true;
+    if (stands === 'unknown' || stands === 'restart') return false;
+    if (stands !== 'ask' && this.approvedNow(row) !== undefined) return true;
     this.deps.warn(
       'a watch started alone is asked about now: its ferret no longer runs anything unasked, or its place moved',
       { task: row.task },
@@ -440,7 +447,7 @@ export class WatchTimer {
     if (approved === undefined || approved.folder === undefined) return undefined;
     if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
     const run = await this.deps.runner.run(approved, control.signal);
-    if (control.signal.aborted) return undefined;
+    if (control.signal.aborted || run.noRoom === true) return undefined;
     const finishedMs = epochMs(run.observation.at);
     // A probe that ran past its time does not count, but its tick is spent: running it again at once would be a loop.
     if (!countsForTick(row.spec, run.startedAtMs, finishedMs)) {

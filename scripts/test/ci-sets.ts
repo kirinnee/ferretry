@@ -451,7 +451,7 @@ assert.ok(
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
 assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cache'), 'compile stays a 2x4');
-// SIT is a job of its own in two halves (`sit`, matrix a and b), not a step of compile: it downloads the very files compile uploaded
+// SIT is a job of its own in three parts (`sit`, matrix a, b and c), not a step of compile: it downloads the very files compile uploaded
 // (held to the manifest by the download action) and never rebuilds them; the smokes hang on `compile` alone.
 {
   const stepNames = need(jobOf(ci, 'compile').steps, "'steps' of job 'compile'").map(step => step.name);
@@ -471,8 +471,8 @@ assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cach
   const sit = jobOf(ci, 'sit');
   assert.deepEqual(
     (sit as unknown as { strategy?: { matrix?: { part?: string[] } } }).strategy?.matrix?.part,
-    ['a', 'b'],
-    'SIT runs as two halves, a and b',
+    ['a', 'b', 'c'],
+    'SIT runs as three parts, a, b and c',
   );
   assert.deepEqual([...needsList(sit)].sort(), ['compile', 'proof'], 'SIT hangs on compile (and the proof job) only');
   assert.equal(sit.name, 'SIT (${{ matrix.part }})');
@@ -483,9 +483,9 @@ assert.ok(prRunner('compile').includes('nscloud-ubuntu-24.04-amd64-2x4-with-cach
     'SIT downloads the shipped bytes (checked against the manifest)',
   );
   assert.equal(sitNames.includes('Cross-compile standalone binaries'), false, 'SIT never rebuilds the binaries');
-  assert.ok(sitNames.indexOf('Download compiled binaries') < sitNames.indexOf('Run SIT (this half)'));
+  assert.ok(sitNames.indexOf('Download compiled binaries') < sitNames.indexOf('Run SIT (this part)'));
   assert.equal(
-    sitSteps.find(step => step.name === 'Run SIT (this half)')?.run,
+    sitSteps.find(step => step.name === 'Run SIT (this part)')?.run,
     './scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit ${{ matrix.part }}',
     'each leg runs its own half',
   );
@@ -567,7 +567,7 @@ for (const result of ['failure', 'cancelled', 'skipped']) {
   assert.notEqual(judge({ ...successful, perf: { result } }, '', 'push'), 0, `main accepted a ${result} perf job`);
 }
 assert.notEqual(judge({ ...successful, quick: { result: 'failure' }, perf: { result: 'failure' } }), 0);
-// SIT (both halves) must have SUCCEEDED, literally: a missing job, an empty result, skipped, cancelled and failure are all red on a
+// SIT (all three parts) must have SUCCEEDED, literally: a missing job, an empty result, skipped, cancelled and failure are all red on a
 // pull request and on a push. (The loop over Full CI's needs above also covers failure, cancelled and skipped.)
 for (const sitNeed of [
   undefined,

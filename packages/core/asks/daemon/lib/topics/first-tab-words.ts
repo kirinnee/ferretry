@@ -1,4 +1,4 @@
-import type { ItemDocument } from '../../../contract/v2/index.ts';
+import { ASKED_LINE_WORDS, isAskedLine, type ItemDocument } from '../../../contract/v2/index.ts';
 
 /**
  * THE FIRST TAB OF AN ITEM IS SHORT (owner, 2026-12-27: "at most about 80 words on the first tab"). `now` has about
@@ -12,13 +12,16 @@ const REFUSED_OVER = 90;
 const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
 /**
- * The words a person reads. The owner's own words, quoted with ">", are not counted: they stand exactly as they wrote them. Of a link only its
+ * The words a person reads. The owner's own words, quoted with ">", are not counted: they stand exactly as they wrote them. Nor is the line that says what
+ * was asked ("You asked ^A3: how fast is A?"), while it is short: it names the question, it is no news. Of a link only its
  * words count, never its address. Chinese and Japanese have no spaces: two letters are about one word.
  */
 export function wordsRead(text: string): number {
   const plain = text
     .split(/\r?\n/u)
-    .filter(line => !/^\s*>/u.test(line))
+    .filter(
+      line => !/^\s*>/u.test(line) && !(isAskedLine(line) && line.trim().split(/\s+/u).length <= ASKED_LINE_WORDS),
+    )
     .join(' ')
     .replace(/\]\([^)\s]*\)/gu, ']');
   const east = plain.match(EAST_ASIAN)?.length ?? 0;

@@ -159,7 +159,15 @@ describe('the card of a plugin a ferret asks for', () => {
   it('allowed: the same card offers the restart, says what it does to the ferrets, and nothing restarts by itself', async () => {
     const restart: FerretAskView = { ...ASK, phase: 'restart' };
     const w = await drawn(() => ({}), restart);
-    expect(w.text()).toContain(RESTART_AND_FERRETS);
+    // One short line in sight; which ferrets, on which computer, is one press away.
+    const which = w.view.container.querySelector('details[data-ferret-ask-which]');
+    expect(which?.previousElementSibling?.textContent).toBe(
+      'A restart takes a moment. Some ferrets can lose the turn they are in.',
+    );
+    expect([(which as HTMLDetailsElement).open, which?.querySelector('p')?.textContent]).toEqual([
+      false,
+      RESTART_AND_FERRETS,
+    ]);
     expect(w.calls).toEqual([]);
     await press(w.view.container, '[data-ferret-ask-restart]');
     expect(w.calls.map(call => call.route)).toEqual(['POST /v1/daemon/restart']);
