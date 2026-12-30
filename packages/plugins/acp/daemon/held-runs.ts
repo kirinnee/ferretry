@@ -153,6 +153,7 @@ export function liveOfRun(
     correlateTool,
     queue: [...run.queue],
     heldIds: [],
+    leavingId: undefined,
     ending: false,
     refused: undefined,
     told: false,

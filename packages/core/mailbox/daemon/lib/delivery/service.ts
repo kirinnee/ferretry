@@ -1023,9 +1023,11 @@ export class SessionSendService {
    * Every condition is re-read under the session's lock, because the look that asked was not holding
    * it: the record must still be unsettled, the pane idle and undialogued, and the composer must hold
    * exactly this send's text. The nudge is counted BEFORE the key, as an attempt is, so a daemon that
-   * dies mid-press cannot come back and press without limit. Anything else answers the record unchanged.
+   * dies mid-press cannot come back and press without limit. Anything else answers the record unchanged, and asks for no
+   * look: a pane that refuses for a whole long turn would otherwise be looked at every few seconds until it ends.
    */
   async resubmit(id: SessionId, sendId: string): Promise<SendRecord | undefined> {
+    let pressed = false;
     const record = await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) return undefined;
@@ -1033,9 +1035,10 @@ export class SessionSendService {
       // queue's and the next send's to finish (&B153), never a nudge's.
       if (current.fate === 'delivered' || current.passive === true) return current;
       const outcome = await this.enterOwnText(id, current, 'daemon', STRANDED_ENTER_LIMIT);
+      pressed = outcome.outcome !== 'refused';
       return outcome.record;
     });
-    if (record !== undefined) this.ports.tracking.track(id);
+    if (pressed) this.ports.tracking.track(id);
     return record;
   }
 

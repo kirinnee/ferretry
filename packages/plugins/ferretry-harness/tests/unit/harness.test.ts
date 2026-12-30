@@ -125,12 +125,12 @@ function fakeAcp(
 ) {
   const trusted: string[] = [];
   const environment: string[] = [];
-  const sent: { ferret: string; text: string }[] = [];
+  const sent: { ferret: string; text: string; sendId?: string }[] = [];
   const api: AcpApi = {
     trust: names => void trusted.push(...names),
     trustEnvironment: names => void environment.push(...names),
-    async send(ferret, text) {
-      sent.push({ ferret, text });
+    async send(ferret, text, sendId) {
+      sent.push({ ferret, text, ...(sendId === undefined ? {} : { sendId }) });
       return options.send ?? 'handed';
     },
     async session() {
@@ -736,6 +736,10 @@ for (const [key, mode, name, permissions] of [
       const { harness, spec } = await f.open(key);
       expect(await harness.inject?.(spec.ferret, 'hello')).toBe('handed');
       expect(f.acp.sent).toEqual([{ ferret: 'f1', text: 'hello' }]);
+      // The send id of a message goes to the session with it, and none where none came.
+      expect(await harness.inject?.(spec.ferret, 'again', 'send-7')).toBe('handed');
+      expect(f.acp.sent.at(-1)).toEqual({ ferret: 'f1', text: 'again', sendId: 'send-7' });
+      f.acp.sent.splice(1);
       expect(await harness.deliver(spec.ferret, '%1' as never, { id: 'm1', text: 'x' })).toMatchObject({
         status: 'refused',
         id: 'm1',

@@ -78,6 +78,11 @@ export interface SendTrackerSettings {
    */
   readonly deferredNudgeMs: number;
   /**
+   * The first looks for the text of a send never yet seen in the composer, counted from when it was settled UNCONFIRMED: a pane
+   * that was slow for a moment has mostly drawn it by then, and its Enter need not wait for the first `busyExtensionMs`.
+   */
+  readonly unseenLooksMs: readonly number[];
+  /**
    * How long after its typing an UNCONFIRMED send's composer is looked at on the FAST cadence (`busyExtensionMs`)
    * for its own text to press Enter on (B144): a stalled pane usually draws keys within this. It is the end of the
    * fast cadence, not of the watch (B187): past it the composer is still looked at, on a back-off that starts at
@@ -133,6 +138,7 @@ export const defaultSendTrackerSettings: SendTrackerSettings = {
   typedStableMs: 4_000,
   submitNudgesMs: [4_000, 12_000, 30_000],
   deferredNudgeMs: 1_000,
+  unseenLooksMs: [5_000, 15_000],
   strandedWatchMs: 10 * 60_000,
   strandedBackoffMaxMs: 10 * 60_000,
 };
