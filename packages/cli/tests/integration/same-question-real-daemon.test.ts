@@ -127,6 +127,8 @@ describe('an item that was made', () => {
       'task',
       'new',
       'Cold room',
+      '--kind',
+      'feature',
       '--ask',
       'Find a cold room.',
       '--ask-source',
