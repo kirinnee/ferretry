@@ -22,7 +22,7 @@ const PLAN = [
 ].join('\n');
 const TOPICS = {
   A7: { autonomy: 'own' as const, pinned: [] },
-  A8: { autonomy: 'ask' as const, pinned: [] },
+  A8: { autonomy: 'ask' as const, saidAsk: true as const, pinned: [] },
   A9: { autonomy: undefined, pinned: [] },
 };
 /** A task a ferret had the idea for, at its plan. */
@@ -35,7 +35,7 @@ const at = (id: string, work: Partial<WorkBlock>, over: Partial<Task> = {}): Tas
   });
 
 describe('the plan of a task that others were joined into', () => {
-  test('goes on by itself where the topic says so; comes to the owner when one that came had no such word, and says why', async () => {
+  test('goes on by itself where the topic says so; comes to the owner when the owner said "Ask me first" where one that came lay, and says why', async () => {
     const written = async (joinedAsks?: () => Promise<boolean>) => {
       const world = workWorld([at('F1', { topic: topic('A7') })], {
         topics: TOPICS,
@@ -50,12 +50,12 @@ describe('the plan of a task that others were joined into', () => {
     expect(asked).toMatchObject({ state: 'waiting-owner', approver: 'owner' });
     expect(asked.reasons).toEqual([
       expect.objectContaining({
-        code: 'topic-asks',
+        code: 'joined-asks',
         text: 'a task was joined into it whose plans come to the owner: so this one comes to them too',
       }),
     ]);
-    // Nobody can read the joins: the owner is asked.
-    expect((await written(async () => await Promise.reject(new Error('busy')))).state).toBe('waiting-owner');
+    // Nobody can read the joins: it waits, and nobody is asked for that.
+    expect((await written(async () => await Promise.reject(new Error('busy')))).state).toBe('waiting-lead');
   });
 
   test('its design is judged by the same word', async () => {
@@ -77,7 +77,7 @@ describe('the plan of a task that others were joined into', () => {
     ]);
   });
 
-  test('which word goes along: none from a topic that goes on by itself, none within one topic, else it does', async () => {
+  test('which word goes along: "Ask me first" from another topic, none within one topic, and none where the owner said nothing', async () => {
     const tasks = [
       at('F1', { topic: topic('A7') }),
       at('F2', { topic: topic('A8') }),
@@ -99,7 +99,7 @@ describe('the plan of a task that others were joined into', () => {
       await come('F2', 'F1'),
       await come('F5', 'F1'),
       await come('F6', 'F1'),
-    ]).toEqual([false, false, false, true, true, true]);
+    ]).toEqual([false, false, false, true, false, false]);
     const before = workWorld(tasks, { topics: TOPICS, joinedAsks: async () => true });
     // One that asked because of an earlier join takes that along.
     expect(await before.spec.plansCome(tasks[1] as Task, tasks[2] as Task)).toBe(true);

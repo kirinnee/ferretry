@@ -182,7 +182,8 @@ longer in the rule either: the command's own refusals and `--help` say every fla
 The rule names no gate: **the board runs itself and a task never asks** (the owner, 2026-11-04: _"TASK no longer have
 user interactivity anymore! agenda tracks all those and are the one request user to test so it can move it. the board
 is almost fully autonomous!"_). The owner's answers about a task — approve this plan, try this release, Done or Not
-good — belong in the task's agenda, which moves the task ([One task, one outcome](#one-task-one-outcome)). How the
+good — belong in the task's agenda, which moves the task ([One task, one outcome](#one-task-one-outcome)). Whether a plan needs the owner at all is
+its lead's to say, but for the four ([Who says yes to a plan](#who-says-yes-to-a-plan)). How the
 daemon puts them there is [Task asks](agenda.md#task-asks).
 
 The rest of the rule is the owner's too (2026-11-04):
@@ -347,7 +348,7 @@ that sends it to its lead. Nothing else ever is: its lead hands it over (`fy new
   before, only an item that names the task counts (`putOnTopicAt`). The same holds for a task that `fy topic move` puts on another topic.
 - **A wish for a topic that is there already** (`daemon/lib/work/named-topic.ts`, `daemon/lib/work/named-topics-service.ts`): `--topic` takes a topic the ferret did not raise only when **the owner's own message names it**: by its number or by its whole title, with the word "topic" or a # beside it. The daemon reads
   that from the stored messages (`ConversationLedger.ownerFor`), never from the task's own text: the message the task was made from, one that names the task, and their answers on an item about it; and only when one of these names exactly ONE open topic of the task's project. In doubt it is a no, with its reason and the way on: triage without `--topic`, and ask in the item. What cannot be read just now is
-  said as that ("run the same command again in a moment"), never as "no such topic". Being there lends the task nothing: until the owner's first yes to a plan of it the topic's "keep going on its own" reads as "ask" and an idea pinned there counts for nothing; a "Build it" or "just do it" on an item there counts only when the
+  said as that ("run the same command again in a moment"), never as "no such topic". From then on the topic's word counts for the task as for any other there; a "Build it" or "just do it" on an item there counts only when the
   item names the task; its helpers start under the ferret that has the task, not under the topic's lead. It is no way round `fy topic move`: a task that has a topic, or stands under another task, keeps its place. The mark stands on the `topic-at` row (`topicNamed`); a move ends it, and from then on the word of the topic it was moved to counts. GAPs: a message with two wishes in it names the topic
   for both; a task that landed on the wrong topic cannot be taken off again (a move joins only a topic that holds no other task), so it is dropped and made anew; and a program from before this rule that changes a link of the task drops the mark and the moment.
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
@@ -1649,15 +1650,15 @@ pages:
 ```
 
 - **Where it can be handed over.** While a task stands in Discovery, or a find-out stands at work. Later only as the next version of an approved design.
-- **Who says yes.** The rules of a spec (`whoApproves`, subject `design`): whose idea, the topic's word, what is hard to undo, and a new decision in the `Decisions` part of
-  **any** page. A topic the owner lets run by itself is not asked. A find-out's bound and a tiny plan's loop let a spec run on, not a design.
+- **Who says yes.** The lead, by the rules of a spec ([Who says yes to a plan](#who-says-yes-to-a-plan)), with `fy task approve F12 --design`; its pages are read for the four one after the other.
+  A topic that goes on by itself is not asked. A find-out's bound and a tiny plan let a spec run on, not a design.
 - **The yes names its version.** A version is written once and never changed. A new version closes the item of the one before, and a yes to an older one is refused.
 - **Approve** ends the Discovery `clear` and moves the task to its spec; a find-out is done, and the design is its result. The yes is written first: when the move is refused (a blocking
   question was opened meanwhile) the yes stays and the task waits.
 - **A yes with a word** (a spec's too, and a spec's "Not now"): the yes is to the version as it was shown, and the words change nothing in it. They stand whole on the task as a clarification of the owner's, and its ferret reads yes and words in one message, which says that a wish beyond that version needs a new one and a new yes. A refused or late yes writes neither.
-- **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says.
+- **Change it** leaves the task in Discovery, and its ferret gets the words. The next version always comes back to the owner, whatever the topic says; so does every version after a "Not now".
 - **A design that waits, or was sent back, holds its task**: no ferret moves it past Discovery (a find-out: to done), by no jump either. The owner's own hand does.
-- **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
+- **Taking it back** frees the Discovery. Where the yes was the owner's it does not free it from them: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
 - **A later version of an approved design** is a proposal: the approved one counts until the yes, the task keeps its stage and nobody stops. A spec written before it that names a page which changed
   since (`&C12/rain`) is said to stand on an older design, on its page and in `fy task show`. That holds nothing up.
 - **Comments.** The owner writes on marked words of a page, or on a whole page. All of it goes to the task's ferret together, with one press or with Approve or Change it, as one
@@ -1668,7 +1669,41 @@ pages:
 - **Where it is kept.** `state/board/designs.sqlite` and one file for each page and picture under `state/board/designs/`, named by its sha-256 (`contract/designs-db.ts`). Not in
   `board.sqlite`: an older Ferretry refuses a database with a table it does not know. Stepping back to one leaves the designs where they are, unseen. A page or a picture is given
   only to a reader of a task whose version names it, always as JSON.
+- **What is kept.** A version whose yes is the lead's is stored with no approver, which every build reads; who said yes stands in the task's story.
 - **GAP.** On a step back to an older Ferretry a task whose design waits is not held by it, and shows an open block "the owner's yes to design version n" until it is freed by hand.
+
+### Who says yes to a plan
+
+**The ferret that leads the task decides who says yes**, to a spec and to a design (`whoApproves`, `contract/work/approval.ts`; `daemon/lib/work/spec-service.ts`). It has three ways:
+
+1. it says yes itself: `fy task approve F12` (`--design` for a design);
+2. another ferret reads the plan first, then it says yes: `--note "<who read it, and why it is right>"` puts that into the task's story;
+3. it shows the plan to the owner on an item of its own, where Approve, Change it and Not now stand. The first answer counts, whoever gives it.
+
+That holds whoever had the idea, also with a new decision, a crossed bound, a step with no way back, or the tags `data` and `hard-to-undo`: the answer of the command names what is
+worth a second look. The task's story says who said yes. **A helper never does**, to its own work least of all: it tells its lead that the plan is ready.
+
+**The yes stays the owner's**, and the lead's is refused with the reason:
+
+- **One of the four**: sign-in, money, deleting, going live. Read (`plan-four.ts`, `never-tiny.ts`) in the title, the owner's ask, their words beside "Build it", the plan's own words and its Risk part, and the
+  tags `money` and `prod`. A sentence that says outright that something is left alone is free; in doubt it is one of the four. Two are free of it: what stops the harm of an emergency (money excepted),
+  and a part of a task about the SAME one of the four once the whole has the owner's yes. Nobody but the owner says yes to a part before that.
+- **The owner said "Ask me first"** on the task's topic. Only that stored word on an open topic counts, never a missing one. A task joined into another brings it along.
+- **The owner answered a version of this plan with Change or Not now.** Every version after it is theirs, also when the task is small.
+
+When one of these cannot be read just now, the lead's yes is refused with "run the same command again in a moment", and the owner is not asked for that.
+
+**Nobody's yes is needed**, as before, for a ferret's own idea on a topic set to "Keep going", a tiny and clear wish, a find-out with a strict `Bound`, and a mitigation that can be taken back.
+
+**After the owner's yes** the next version is the lead's again, and the story says `changed after the owner’s yes to version n`; one that brings in one of the four is theirs.
+
+**Both at once.** Before a lead's yes is written its open question is taken back, so nobody presses on a plan that is being built. While the owner is just answering, the lead's yes is refused: their answer
+comes first. When the owner's press arrives a moment AFTER the lead's yes, and it is not a yes, it still wins (`AskSourceV2.late`): the lead's yes counts no more, the task stands at its plan again, and the press lands on the
+question asked anew, so the ferret hears it like any other. Work that has ended stays as it is, and the words reach the ferret and the task.
+
+**Plans that were open when this rule came**: none is approved and none is closed. Its ferret hears once that it may decide.
+
+GAPs: the same plan on a NEW task, or after a join, does not know that the owner said no to it before; one of the four in words the lists do not know passes, as it does for a tiny task.
 
 ### The spec and its yes
 
@@ -1733,36 +1768,27 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
   BEFORE that table existed is kept by its first rewrite or removal, in the same transaction, as the version it replaced); the history
   keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
-- **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
-  topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
-  that ASKS the owner: an act is **reversible only in the strict `Steps` form** and nothing else is read: numbered steps, each
+- **Who approves** is said in [Who says yes to a plan](#who-says-yes-to-a-plan). It is judged from an input the daemon DERIVES from the stored task, its
+  topic and the spec text (`approvalInputOf`); the caller claims none of it. What is to be weighed before the yes is read strictly: an act is **reversible only in the strict `Steps` form** and nothing else is read: numbered steps, each
   followed by its own `Undo: <instruction>` line (a real instruction: not empty, not `none`, `n/a`, `N.A.`, `not applicable`, `TBD`, `?` or nothing but punctuation) and optionally one
   `Check:` line, one `Undo:` line per step. The form follows MARKDOWN BLOCKS: the steps are a real top-level ordered list (a step
   written as an indented code block, four or more spaces outside a list, is no step), the `## Steps` heading appears once (a second
   `## Steps`, or a step and its `Undo:` held apart by another heading, is not strict), and an `Undo:` line after a blank line stays
-  indented under its own step. Any other shape is NOT reversible and asks the owner (`step-without-undo`): a fenced or
+  indented under its own step. Any other shape is NOT reversible (`step-without-undo`): a fenced or
   prose step, a bullet instead of a number, a step without its `Undo:` line, an undo written on the step's own line, two `Undo:` lines,
   an indented code block, a second `## Steps` section, an unlabelled line, a comment beside words, a line that says it cannot be undone, a missing or empty section. No word is ever read
   as an undo: "rollback", "revert" or "restore" in a check says nothing, and only the labelled line counts. There is ONE reader:
   the section scanner classifies every line (fence, comment, words), the validator fills `Steps` from it and the approval input
   reads the same lines, so a fenced step cannot fill the section for one and vanish for the other. The act spec template shows the
-  form with one example (`1. Publish the announcement.` / `Check: the page shows it.` / `Undo: delete it.`), and the sentence the
-  owner and lead read is "an act is reversible only when its Steps are numbered and each step has its own `Undo: <instruction>`
-  line …; these are not in that form, so it asks you". A `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
+  form with one example (`1. Publish the announcement.` / `Check: the page shows it.` / `Undo: delete it.`), and the lead reads which form is missing. A `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
   "none" sentinel, and a sentinel such as "None" or "No decisions" is the WHOLE sentence: "None of the templates cover it" is a decision); a
   find-out's `Bound` is bounded ONLY in a strict form, and nothing else is read: the section is nothing but labelled lines, `Time: <number>
 <minutes|hours>` (required, above zero) and optionally `Money: <amount>` (`5 USD`, `$5`) or `Money: none`, at most one line per label,
   blank lines allowed (`Time: 20 minutes` then `Money: none` on the next line). The label and the unit may be in any case, with spaces
   around the colon; a bullet, bold, `=`, a code block (a fence on ANY line, one opened after a comment included), a comment beside words on the same line, prose ("as long as needed", "no limit", "at most 5 minutes, then ..."), a second
   `Time` line or a missing `Time` is NOT bounded. No word around a number is ever read, and there is ONE reader: the section scanner classifies every line (fence, comment, words) and the approval input, `SpecService.write` and `SpecService.supersede` all use that one result. The find-out spec template shows the form with one
-  example, and the lead's approval sentence says "not in the Time: … form, so it asks you". Any task a person asked for (`askedBy: person`, or what its ask names
-  when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
-  no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
-  pinned on the topic is a `mix`: the intent comes to him first. A find-out whose `Bound` is in the strict form runs on; with any other `Bound` the lead is
-  asked. A crossed bound (a discovery that ended at its bound, or a replacement that changed the cap an approved spec stated, or took it away: a valid `Time:` cap that became another cap, or no cap at all (a fence, prose, a second `Time` line, no section); a spec that stated no cap has none to cross: recorded as
-  `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
-  triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
-  undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
+  example. A crossed bound is a discovery that ended at its bound, or a replacement that changed the cap an approved spec stated, or took it away: a valid `Time:` cap that became another cap, or no cap at all (a fence, prose, a second `Time` line, no section); a spec that stated no cap has none to cross (recorded as
+  `spec.boundCrossed`). A plan has no yes of its own.
 - **The question for the yes is SEEN on an item of the ferret that leads the task, and nowhere else** (a spec and a design alike; `adapters/asks.ts` `seenOnItemOf`). It is raised with
   `onItemOnly` and, in `alsoOn`, the leads above that ferret, nearest first ([agenda.md](agenda.md), "An item holds the yes to what it shows"). The record, its version and the one press of the owner's are
   what they were: the ferret decides only WHERE it stands. A task that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item: there its question stands on the task's page, and rings nothing. One raised before this rule stands alone, in sight, until an item holds it or it is answered.
@@ -1771,40 +1797,28 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   no record, and ten minutes after it stopped in any other way: nobody starts it for this. A ferret nobody can read hides a question thirty minutes at most. The notice goes by itself when an item shows the question or it is
   over; "Got it" on it moves nothing and keeps it away for that question. **Every time it goes out of sight counts anew**: its item closed or lost the link; or the owner answered that item with words, which puts the button to rest until the ferret
   writes the item again (the word then says that); or the task was handed on. At an adoption and on every look Asks is told who leads the task now (`leadsNow`), so the question leaves the old lead's item and stands on one of the new lead's. A question of before this rule goes the same way: onto the item of its ferret that names the task, and until then it stands alone, in sight.
+  A question whose yes is the LEAD'S to give gets the first word alone: that ferret hears once that it decides, and the owner is told nothing.
 - **The plan of a task that is put aside is asked about no more** (`adapters/dropped-asks.ts`): a yes to it moved nothing. On the Board's clock its question is taken back with one sentence, and asked again when the task stands at its plan
   again, whoever put it there. The owner's own "Not now" stays his answer to that version. Before each such close the task is read once more, so one that went back to its plan in that moment keeps its question.
-- **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
-  (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
+- **The question for the yes is an AGENDA** (Asks' E7a objects), on the task's topic when it lies on one: one agenda per spec version, linked to the task
+  (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it). Where the yes is the owner's the task also holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
   For a **make** task the item (and the Approve button on the task page) also names the real
-  stops of rounds: the loops contract's round cap and missed-round limit, and says nothing about money (a loop's only limit is its login's). No deadline is named: nothing can give a task one yet. How a topic runs is
-  the owner's word on the topic's page, and the Board asks nobody for it: after the yes to a second plan on it, the lead of that task hears once that the press is there.
-  **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
-  `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
-  the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
+  stops of rounds: the loops contract's round cap and missed-round limit, and says nothing about money (a loop's only limit is its login's). No deadline is named: nothing can give a task one yet.
+  **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
   read-only `readAgenda` names it, the task stores it (`topic`), and triage puts the top task's first Work block on it (`work.topic`),
-  so the owner's yes is asked there and not on the standing topic. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
-  may carry more than one task (`AsksThreads.link` writes nothing). A topic that cannot be
-  made (topics are on, the write failed) leaves a note and `fy task approve` as the owner says the yes.
-  **Topics off** (the Topics plugin is off: Asks' view has no `standingTopic`, looked at each time): the plan question is stored all the same, with the topic
-  LEFT OUT. The task is put on no topic; one that has a topic keeps it, and its items name it. No topic's word is read then, so a ferret's
-  own idea comes to the owner, and nobody hears how a topic could run: nothing could apply that word. Raising is once per
+  so the question stands there. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
+  may carry more than one task (`AsksThreads.link` writes nothing). A task on no topic is asked about on none, as with topics off. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
   option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
   first write's answer before the task is read, so Approve says the yes once and moves the task to `work` (to `plans` when the spec has a
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
-  A lead approves only what the model gives the lead; a helper never approves.
 - **The template's remarks are not the plan.** What a template says to its writer under a heading (`<!-- … -->`) is taken out when a plan is
   handed in, before the version is made (`withoutTemplateRemarks`): only a line that is the template's own, letter for letter. Every other
   remark stays, and the reader sees it, because what is approved is shown whole.
-- **Once per topic, and not before the second plan.** "Ask me every time" is the default and needs no question, so the first plan of a topic comes
-  to the owner as that one yes alone, and starting work asks nothing. After the owner's yes to a SECOND plan that needed him (another task
-  of the topic whose plan the owner already said yes to exists: a new version of the same task's plan is no second plan, and a finished or
-  archived task still counts), ONE agenda (`board.autonomy:<topic id>`) with words that name no task, so every later plan finds the same
-  agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`). It is never raised again, whatever state its agenda stands in
-  (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
+- **What the item says.** A task a session starts
   with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
   its plan is asked as "Approve the spec: <title>" (while the title is still "New work", the first words of the plan's goal).
   The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more), which decisions are new in the words of the plan (three, then how many more; a row that says `owner:` or `rule:` at its FRONT is only counted, and it still asks: only a mark at the end counts for who says yes),
@@ -1883,8 +1897,8 @@ work and how to fit into this work graph"). One line each, four forms and no oth
   close a loop. On a project with no other open task the Board writes `nothing fits: no other open task (written by Ferretry)` itself.
 - **`waits for`** is the Board's own dependency (`shipped`, its cycle rule included), written in the SAME write as the plan, so a plan
   that needs no yes never reaches work before its wait exists.
-- **`joins` and `replaces` happen only with the owner's yes**, and the approval item says so before the button under "Your yes also:"
-  (three rows, then "and N more"). A plan that needs no yes from the owner (a topic that runs on its own) may not join or replace.
+- **`joins` and `replaces` happen only with a yes to the plan**, the owner's or its lead's; a lead's yes does it only to tasks that ferret leads as well, and else says whom to ask. The approval item says so before the button under "Your yes also:"
+  (three rows, then "and N more"). A plan that needs no yes at all may not join or replace.
   `joins &F12`: the new task becomes a part of &F12 (its child); &F12's plan and rounds are as they were; if &F12 is being built the part
   waits for it from the instant of the yes. `replaces &F9`: &F9 is dropped with the reason and what waited on it waits on the new task.
   A task being built is never replaced: a yes stops no ferret (write `waits for`).

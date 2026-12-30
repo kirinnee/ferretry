@@ -1,13 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { ROUNDS_STOPS } from '../../../contract/index.ts';
-import {
-  AsksSpecAsks,
-  SPEC_APPROVE,
-  SPEC_CHANGE,
-  SPEC_NOT_NOW,
-} from '../../../daemon/adapters/spec-asks.ts';
+import { AsksSpecAsks, SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from '../../../daemon/adapters/spec-asks.ts';
 import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
 import { boardTask } from '../../support/board.ts';
 import { doorTo } from '../../support/old-item.ts';
@@ -204,22 +198,6 @@ describe('AsksSpecAsks', () => {
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
-  it('should say the word about a topic along the road, raise nothing for it, and find in any story of the topic that it was said', async () => {
-    const { raised } = view();
-    const road = roadRig({ now: Date.parse('2026-10-30T10:00:00.000Z'), hears: new Set(['lead']), above: {}, names: {}, warned: [] });
-    const adapter = new AsksSpecAsks({} as never, road.door());
-    const task = boardTask({ id: 'F1' as never, owner: 'lead' as never, createdAt: '2026-10-30T09:00:00.000Z' });
-    const other = boardTask({ id: 'F2' as never, createdAt: '2026-10-30T09:00:00.000Z' });
-    const draft = { topic: TOPIC as never, title: 'Apples', task, tasks: [other, task], put: async () => undefined };
-    should(await adapter.autonomySaid(draft)).be.false();
-    await adapter.autonomy(draft);
-    await adapter.autonomy(draft);
-    should(road.sent.map(each => each.to)).eql(['lead']);
-    should(raised).eql([]);
-    should(await adapter.autonomySaid(draft)).be.true();
-    should(await adapter.autonomySaid({ topic: TOPIC as never, tasks: [other] })).be.false();
-  });
-
   it('should say no word of a loop, of rounds or of another ferret on any item while Loops is off', async () => {
     const make = { id: 'F1', title: 'Badge colour', work: { kind: 'make' as const } } as never;
     for (const byMerge of [{}, { byMerge: true as const }]) {
@@ -300,22 +278,6 @@ describe('AsksSpecAsks', () => {
   });
 });
 
-describe('AsksSpecTopics.off', () => {
-  it('should see topics go off and come back on the one view it was given', () => {
-    let on = true;
-    const topics = new AsksSpecTopics({
-      get standingTopic() {
-        return on ? async () => 'A1' : undefined;
-      },
-    } as never);
-    should(topics.off()).be.false();
-    on = false;
-    should(topics.off()).be.true();
-    on = true;
-    should(topics.off()).be.false();
-  });
-});
-
 describe('AsksSpecTopics', () => {
   const topics = (found: unknown, fails = false) =>
     new AsksSpecTopics({
@@ -325,7 +287,7 @@ describe('AsksSpecTopics', () => {
       },
     } as never);
 
-  it('should read the owner’s word and his pins, and read an unreadable or missing topic as none', async () => {
+  it('should read the owner’s word and his pins, and read a missing topic as none, and one that cannot be read as unread', async () => {
     const pins = [{ id: 'dark', text: 'dark mode' }];
 
     should(await topics({ autonomy: 'own', pinned: pins, title: 't' }).fieldsOf({ ferret: 'lead', id: 'A7' })).eql({
@@ -334,81 +296,12 @@ describe('AsksSpecTopics', () => {
       pinned: pins,
     });
     should(await topics(undefined).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
-    should(await topics(undefined, true).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
+    should(await topics(undefined, true).fieldsOf({ ferret: 'lead', id: 'A7' })).eql({
+      autonomy: undefined,
+      pinned: [],
+      unread: true,
+    });
     should(await topics(undefined).fieldsOf({ ferret: 'lead', id: 'nope' })).equal(undefined);
     should(await new AsksSpecTopics({} as never).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
-  });
-});
-
-describe('AsksSpecTopics.standing', () => {
-  const PROJECT = '11111111-1111-4111-8111-111111111111' as never;
-
-  it('should ask Asks for the project’s ONE standing topic under a key made from the project, named for it', async () => {
-    const seen: unknown[] = [];
-    const topics = new AsksSpecTopics(
-      {
-        standingTopic: async (input: unknown) => {
-          seen.push(input);
-          return 'A44';
-        },
-      } as never,
-      async () => 'Ferretry',
-    );
-
-    should(await topics.standing(PROJECT)).eql({ ferret: 'board', id: 'A44' });
-    should(seen[0]).containEql({ key: `board.approvals:${PROJECT as string}`, title: 'Approvals · Ferretry' });
-  });
-
-  it('should answer none for a build with no topics or a write that fails, and name the project by its id when its name is unknown', async () => {
-    should(await new AsksSpecTopics({} as never).standing(PROJECT)).equal(undefined);
-    should(
-      await new AsksSpecTopics({
-        standingTopic: async () => {
-          throw new Error('asks is down');
-        },
-      } as never).standing(PROJECT),
-    ).equal(undefined);
-    let title = '';
-    await new AsksSpecTopics(
-      {
-        standingTopic: async (input: { title: string }) => {
-          title = input.title;
-          return 'A1';
-        },
-      } as never,
-      async () => {
-        throw new Error('no name');
-      },
-    ).standing(PROJECT);
-    should(title).equal(`Approvals · ${PROJECT as string}`);
-  });
-
-  it('should bound a project name Asks would refuse: one line, within its limits, the project id when nothing is left', async () => {
-    const made = async (name: string): Promise<{ key: string; title: string; premise: string }> => {
-      let input = { key: '', title: '', premise: '' };
-      await new AsksSpecTopics(
-        {
-          standingTopic: async (given: typeof input) => {
-            input = given;
-            return 'A1';
-          },
-        } as never,
-        async () => name,
-      ).standing(PROJECT);
-      return input;
-    };
-    const multiline = await made('Ferretry\r\n  core\u2028team\u0000');
-    should(multiline.title).equal('Approvals · Ferretry core team');
-    should(multiline.premise).containEql('work on Ferretry core team that');
-    const long = await made(`${'x'.repeat(1_999)}😀`);
-    should(long.title.length).be.belowOrEqual(120);
-    should(long.premise.length).be.belowOrEqual(2_048);
-    should(long.title.isWellFormed()).equal(true);
-    const half = await made(`${'y'.repeat(79)}😀 tail`);
-    should(half.title.isWellFormed()).equal(true);
-    should((await made(' \n\t ')).title).equal(`Approvals · ${PROJECT as string}`);
-    should((await made('\ud800')).title).equal(`Approvals · ${PROJECT as string}`);
-    should(multiline.key).equal(`board.approvals:${PROJECT as string}`);
-    should((await made(' \n ')).key).equal(`board.approvals:${PROJECT as string}`);
   });
 });

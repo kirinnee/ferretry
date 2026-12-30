@@ -59,6 +59,9 @@ const world = async (owner = LEAD, agenda = true) => {
                 });
               return id;
             };
+          // The owner said "Ask me first" on the topic: every plan of it is theirs.
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
+          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => ({
               id,

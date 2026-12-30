@@ -3,13 +3,17 @@
  * clock. The approval itself is `whoApproves` (contract/work/approval.ts) over an input `approvalInputOf` derives from the
  * spec text; this file only answers the two questions that input needs from the TASK and its TOPIC.
  */
-import type { Idea, NonCardBlock, Task, WorkApprovalAnswer } from '../../../contract/index.ts';
+import type { ApprovalResult, Idea, NonCardBlock, Task, WorkApprovalAnswer } from '../../../contract/index.ts';
 import { taskAskedBy } from '../board/origin.ts';
 
 /** What the board knows of a task's topic: the owner's word and the suggestions he pinned. */
 export interface TopicFields {
   readonly title?: string | undefined;
   readonly autonomy: 'own' | 'ask' | undefined;
+  /** The owner SAID "ask me first" on this topic, and it is open: read from what is stored, never from the "ask" a closed switch makes of it. */
+  readonly saidAsk?: boolean;
+  /** The topic is there and could not be read: whether the owner said it is not known. */
+  readonly unread?: true;
   readonly pinned: readonly { readonly id: string; readonly text: string }[];
 }
 
@@ -24,12 +28,25 @@ const touchesPinned = (markdown: string, fields: TopicFields | undefined): boole
 
 /** What the closed question about a plan says when its ferret went on without the yes. */
 export const WENT_ON = 'Its ferret went on without your yes to this plan: nothing to answer here.';
+/** What it says when the ferret that leads the task said yes itself. */
+export const LEAD_SAID_YES =
+  'Its ferret said yes to this itself: nothing to answer here. To change it, write its ferret a line.';
+
+/** The judgement with what of the owner's could not be read: a plan that needed no yes needs one then, so that nothing goes on past words nobody read. */
+export const withUnread = (judged: ApprovalResult, unread: string | undefined): ApprovalResult & { readonly unread?: string } =>
+  unread === undefined
+    ? judged
+    : {
+        ...(judged.approver === 'none'
+          ? { approver: 'lead' as const, reasons: [{ code: 'unread' as const, text: `${unread} cannot be read right now` }] }
+          : judged),
+        unread,
+      };
 
 /**
  * Whose idea a task was. The owner's own idea is a task a person asked for, a child of one included (read as the board reads it
  * everywhere else: the stored `askedBy`, else what its ask says, so a task no boot has stamped yet is never read as the agent's,
- * which is the direction that does not ask him); a ferret's task that touches a pinned suggestion is a `mix` (the intent goes
- * to him first); anything else is the agent's.
+ * which could run on with no yes at all); a ferret's task that touches a pinned suggestion is a `mix`; anything else is the agent's.
  */
 export const ideaOf = (
   task: Pick<Task, 'ask' | 'askedBy'>,
