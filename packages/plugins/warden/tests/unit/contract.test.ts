@@ -34,7 +34,7 @@ describe('warden wire schemas', () => {
   test('moves ON by default is no loosening, but turning an explicit false back on is held', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['rate_limited'] } })).toEqual([]);
     expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual([
-      'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
+      'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
       "The Warden may stop a ferret's background jobs to move it",
     ]);
   });
@@ -213,7 +213,7 @@ describe('warden loosening (§7.2)', () => {
         moving({ enabled: true, forceStopBackground: true }),
       ),
     ).toEqual([
-      'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
+      'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
       "The Warden may stop a ferret's background jobs to move it",
     ]);
   });
