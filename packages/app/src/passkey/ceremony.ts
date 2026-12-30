@@ -94,11 +94,16 @@ export class PasskeyCeremonyError extends Error {
 
 /**
  * The plain sentence for a failed ceremony at `origin`, the app's own origin, ending with what the
- * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}).
+ * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}). A ceremony that was
+ * cancelled (dismissed, timed out, or never offered a passkey) ends with no browser words: the person
+ * knows what they pressed, and the browser's name for it goes to the console (see `ceremonyError`). Every
+ * other kind keeps them, since a person who could not add a passkey needs to see why (owner, 2026-11-18).
  */
 export function passkeySentence(kind: PasskeyCeremonyError['kind'], origin: string, browser?: BrowserSaid): string {
   const sentence = kindSentence(kind, origin);
-  return browser === undefined ? sentence : `${sentence} The browser said: ${saidText(browser)}`;
+  return browser === undefined || kind === 'cancelled'
+    ? sentence
+    : `${sentence} The browser said: ${saidText(browser)}`;
 }
 
 /** `Name: message.`, or the name alone when the message is empty; always one closed sentence. */
@@ -113,7 +118,7 @@ function kindSentence(kind: CeremonyKind, origin: string): string {
     case 'no-passkey':
       return `This copy of the app at ${origin} has no passkey for this machine. Add one from a device that already has access, or ask the owner to run \`fy passkey window <this device>\` at the machine.`;
     case 'cancelled':
-      return `The passkey check at ${origin} did not finish. It was dismissed or timed out, or this browser had no passkey for this machine to offer. Try again, or add a passkey from a device that already has access.`;
+      return 'The passkey check did not finish. Try again, or add a passkey from a device that already has access.';
     case 'unsupported':
       return `This browser cannot use passkeys at ${origin}. Update it, or use a device whose browser supports passkeys.`;
     case 'insecure-origin':
@@ -214,7 +219,11 @@ async function ceremony(run: () => Promise<Credential | null>): Promise<unknown>
 function ceremonyError(error: unknown): unknown {
   const said = browserSaid(error);
   if (said === undefined || said.name === 'Error') return error;
-  if (said.name === 'NotAllowedError' || said.name === 'AbortError') return new PasskeyCeremonyError('cancelled', said);
+  if (said.name === 'NotAllowedError' || said.name === 'AbortError') {
+    // The sentence a person reads leaves the browser's words out; they are kept here, once, for whoever looks.
+    console.warn(`ferretry: the passkey check ended: ${saidText(said)}`);
+    return new PasskeyCeremonyError('cancelled', said);
+  }
   if (said.name === 'SecurityError') return new PasskeyCeremonyError('insecure-origin', said);
   if (said.name === 'NotSupportedError') return new PasskeyCeremonyError('unsupported', said);
   return new PasskeyCeremonyError('failed', said);
