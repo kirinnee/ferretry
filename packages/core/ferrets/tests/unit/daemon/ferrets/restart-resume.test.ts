@@ -152,6 +152,16 @@ describe('a Restart’s relaunch', () => {
     await relaunch(request({ committed }));
 
     expect(asked[0]?.options.committed).toBe(committed);
+    expect(asked[0]?.options).not.toHaveProperty('afterPane');
+  });
+
+  test('and its look once the pane is gone', async () => {
+    const { asked, relaunch } = fixture();
+    const afterPane = async () => 'one call may have been cut';
+
+    await relaunch(request({ afterPane }));
+
+    expect(asked[0]?.options.afterPane).toBe(afterPane);
   });
 
   test('the service’s own refusal reaches the Restart as a ResumeRefused with its sentence', async () => {
