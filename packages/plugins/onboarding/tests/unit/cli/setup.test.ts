@@ -1162,6 +1162,71 @@ describe('daemon setup › how the Warden helps', () => {
     expect(result.report.join('\n')).toContain('Nothing to change.');
   });
 
+  /** A machine that already runs the LLM Warden on the account "main" with its model "m": Enter keeps all, a typed model changes only the model. */
+  const standingRoutes = (customIds: boolean) => ({
+    [W.file]: { exists: true },
+    [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+    [W.runtimes]: catalogOf(
+      runtime('claude-work', { name: 'work' }),
+      runtime('codex-main', {
+        name: 'main',
+        harness: 'codex',
+        models: models(customIds, { id: 'm', label: 'M' }, FAST),
+      }),
+    ),
+    [W.config]: wardenConfig({
+      jevKey: 'named',
+      layers: { jev: true, llm: true },
+      accounts: [{ agent: 'codex-main', model: 'm' }],
+    }),
+  });
+  const accountOf = (body: unknown) => (body as { accounts: { agent: string; model?: string }[] }).accounts[0];
+
+  test('a standing account: "none" hands the model back to the account, and a model the catalog does not offer is refused and asked again', async () => {
+    const result = await run({
+      answers: ['y', '', '', 'weird', 'none', ''],
+      secrets: [''],
+      routes: standingRoutes(false),
+    });
+    expect(result.code).toBe(0);
+    expect(result.report).toContain('main does not offer that model.');
+    expect(accountOf(result.bodies(W.patch)[0])).toEqual({ agent: 'codex-main' });
+  });
+
+  test('a standing account: a model typed by its label is taken by its id, and a catalog that takes any id takes the typed one', async () => {
+    const byLabel = await run({ answers: ['y', '', '', 'fast', ''], secrets: [''], routes: standingRoutes(false) });
+    expect(accountOf(byLabel.bodies(W.patch)[0])).toEqual({ agent: 'codex-main', model: 'fast-id' });
+    const anyId = await run({ answers: ['y', '', '', 'a-new-model', ''], secrets: [''], routes: standingRoutes(true) });
+    expect(accountOf(anyId.bodies(W.patch)[0])).toEqual({ agent: 'codex-main', model: 'a-new-model' });
+  });
+
+  test('a secret store that cannot be listed reads as no key: the key is asked, and the setup goes on', async () => {
+    const result = await run({
+      answers: ['2'],
+      secrets: [''],
+      routes: { [W.secrets]: new Error('the store cannot be listed') },
+    });
+    expect(result.code).toBe(0);
+    expect(result.secretQuestions).toEqual([KEY_QUESTION]);
+    expect(result.bodies(W.put)).toEqual([]);
+  });
+
+  test('the default login question: a word that is neither yes nor no is asked again, and "n" chooses an account', async () => {
+    const on = wardenConfig({ jevKey: 'named', layers: { jev: true, llm: true }, accounts: [] });
+    const result = await run({
+      answers: ['y', '', 'x', 'n', '', ''],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: on,
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.report).toContain('Please answer y or n.');
+    expect(result.asked).toContain('Number [1]:');
+  });
+
   test('LLM on with an EMPTY list is the machine’s default login: Enter all the way changes nothing, and with no runtime that can launch there is no raw error', async () => {
     const on = wardenConfig({ jevKey: 'named', layers: { jev: true, llm: true }, accounts: [] });
     const base = {
