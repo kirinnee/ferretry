@@ -93,6 +93,31 @@ const slotFor = (
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
 };
 
+/** A page of Settings an item of the program can lead to. */
+export type WayPage = 'logins' | 'warden';
+
+/** The raise keys of Logins' quiet lines about automatic moves, and the pages each one speaks of (the moves line may carry the sentence about jobs too). */
+const MOVES_WAYS: Readonly<Record<string, readonly WayPage[]>> = {
+  'logins.moves-allowed': ['logins', 'warden'],
+  'logins.moves-jobs': ['warden'],
+  'logins.moves-stop-jobs': ['warden'],
+};
+
+/**
+ * THE PAGES OF SETTINGS THAT AN ITEM THE PROGRAM RAISED IS ABOUT, decided by who raised it and its key and by nothing in its words: a row's raiser is the
+ * plugin's own (a ferret cannot write it), and a ferret's item of the same words has none. Logins' lines about moves and the sign-in it asks for ahead
+ * of time (raised with no key; it names no single login in anything but its text, so the way is to the list).
+ */
+export const waysOf = (ask: {
+  readonly raiser?: string | undefined;
+  readonly raisedBy?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+}): readonly WayPage[] => {
+  if (ask.raiser !== 'logins' || ask.raisedBy !== 'daemon') return [];
+  if (ask.raiseKey === undefined || ask.raiseKey === null) return ['logins'];
+  return MOVES_WAYS[ask.raiseKey] ?? [];
+};
+
 /** An input request's id: 32 hex digits, the id the input form routes by. */
 const REQUEST_ID = /^[0-9a-f]{32}$/u;
 

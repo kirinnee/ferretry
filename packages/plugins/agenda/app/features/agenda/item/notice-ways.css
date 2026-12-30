@@ -1,0 +1,18 @@
+/* THE WAYS BESIDE A PROGRAM'S NOTICE (notice-ways.tsx): quiet links, one per page, 44 px to press, side by side where they fit. */
+.fy-notice-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+.fy-notice-ways__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--accent);
+  font-size: max(14px, var(--text-sm));
+  text-decoration: none;
+}
+.fy-notice-ways__link:hover {
+  text-decoration: underline;
+}

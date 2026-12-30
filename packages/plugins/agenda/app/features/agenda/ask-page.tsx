@@ -164,12 +164,20 @@ import { AnswersBelow } from './answers-below.tsx';
 import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret, staysAfterYes } from './ask-renderers.tsx';
+import {
+  askFormFor,
+  askFromOf,
+  contextStandsFirst,
+  drawnWithoutFerret,
+  staysAfterYes,
+  waysOf,
+} from './ask-renderers.tsx';
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
 import { PlanFirst } from './plan-pages.tsx';
 import { askedOf, currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
+import { NoticeWays } from './item/notice-ways.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, type PlanTabAt, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -2265,6 +2273,10 @@ export function AskPage({
                     text={once.background}
                   />
                 )}
+                <NoticeWays
+                  daemon={daemon}
+                  pages={waysOf({ raiser: shown?.raiser, raisedBy: shown?.raisedBy, raiseKey: shown?.raiseKey })}
+                />
                 {(readyRound === undefined
                   ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
                   : where
