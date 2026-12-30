@@ -247,7 +247,7 @@ describe('a lead is told when its task can go on', () => {
   it('at the time it was snoozed until, once, and the task stays where it is', async () => {
     const task = await wish('reed', 'Open the shutters', 'act', 'tiny');
     const { stage } = (await shown(task)).work;
-    const at = new Date(Date.now() + 2_000).toISOString();
+    const at = new Date(Date.now() + 10_000).toISOString();
 
     await ran('reed', 'task', 'snooze', task, 'the shop opens', '--until', at);
 
