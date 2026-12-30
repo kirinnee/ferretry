@@ -1,5 +1,5 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { Clock, FencedPath, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, FencedPath, PublicWebPort, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { WatchSpec } from '../../contract/index.ts';
 import { type ApprovedWatch, approvedWatch, bindingDigest } from '../../daemon/lib/watch/approval.ts';
@@ -14,6 +14,8 @@ export const folderRoot = (
   files: {
     stat: (path: string) => Promise<{ kind: 'file' | 'directory'; size: number } | undefined>;
     read: (path: string) => Promise<string>;
+    /** The name the disk gives a path (default: the same one, no link anywhere). */
+    real?: (path: string) => Promise<string>;
   } = {
     stat: async () => undefined,
     read: async () => '',
@@ -25,6 +27,7 @@ export const folderRoot = (
         ? err('outside')
         : ok(`${folder}${relative === '' ? '' : `/${relative}`}` as FencedPath),
     stat: files.stat,
+    realPath: files.real ?? (async (path: string) => path),
     readText: files.read,
   }) as unknown as RootHandle;
 
@@ -55,14 +58,23 @@ export const probeRunner = (input: {
   /** The clock the runner's deadline reads (default: one whose timers never fire). */
   clock?: Pick<Clock, 'after'>;
   /** The last question before a launch (default: yes). */
-  confirm?: (approved: ApprovedWatch, folder: string) => Promise<boolean>;
+  confirm?: (approved: ApprovedWatch, folder: string) => Promise<'free' | 'look' | false>;
+  /** The kernel's guarded reads of public pages (default: nothing may ask them). */
+  web?: PublicWebPort['get'];
 }) =>
   new ProbeRunner({
     spawn: input.spawn,
     clock: { ...virtualClock().clock, ...input.clock } as Clock,
     place: input.place ?? (async (_ferret, command) => ok(command)),
     work: () => input.root ?? folderRoot(input.folder),
-    confirm: input.confirm ?? (async () => true),
+    confirm: input.confirm ?? (async () => 'free' as const),
+    web: {
+      get:
+        input.web ??
+        (async () => {
+          throw new Error('no page was to be read');
+        }),
+    },
     github: input.github,
   });
 

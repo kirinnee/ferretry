@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
-import { OTHER_ITEMS_SQL, OTHER_TOPICS_SQL, OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
+import { OTHER_TOPICS_SQL, OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
@@ -62,26 +62,19 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     expect((await create(human, 'Pricing page copy')).status).toBe(200);
   });
 
-  test('another ferret’s open topic is named with its ferret, and the own items may stand on it: never a command the daemon would refuse', async () => {
-    const made = await create(agentIn('f-near-4'), 'Garden fence posts');
-    const word = `T${(jsonBody(made) as { id: string }).id.slice(1)}`;
-    const again = await create(agentIn('f-near-5'), 'Posts for the garden fences');
-    expect(again.status).toBe(400);
-    const said = JSON.stringify(again.body);
-    expect(said).toContain(`#${word} `);
-    expect(said).toContain('fy send f-near-4');
-    expect(said).toContain(`your items may stand on it: \`topic: ${word}\``);
-    expect(said).not.toContain('topic put');
-    const other = { newItem: { reason: 'this is the fence of the field' } };
-    expect((await create(agentIn('f-near-5'), 'Posts for the garden fences', other)).status).toBe(200);
-    // Two now: the own one first, then the other ferret's.
-    const third = JSON.stringify((await create(agentIn('f-near-5'), 'The garden fence posts')).body);
-    expect(third.indexOf('(yours, open)')).toBeGreaterThan(0);
-    expect(third.indexOf("(f-near-4's, open)")).toBeGreaterThan(third.indexOf('(yours, open)'));
+  test('another ferret’s like topic is never named: both are made, and each is stopped for a double of its own alone', async () => {
+    const theirs = await create(agentIn('f-near-4'), 'Garden fence posts');
+    const mine = await create(agentIn('f-near-5'), 'Posts for the garden fences');
+    expect([theirs.status, mine.status]).toEqual([200, 200]);
+    const word = (made: typeof mine) => `#T${(jsonBody(made) as { id: string }).id.slice(1)} `;
+    const third = await create(agentIn('f-near-5'), 'The garden fence posts');
+    expect(third.status).toBe(400);
+    expect(JSON.stringify(third.body)).toContain(word(mine));
+    expect(JSON.stringify(third.body)).not.toContain(word(theirs));
   });
 });
 
-describe('what a new topic is compared with is read by an index', () => {
+describe('the open topics are read by an index', () => {
   test('the own topics by their raiser, the other ferrets’ newest by the index of topics: no scan, no sort', async () => {
     const plan = async (sql: string): Promise<string> => {
       const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ['f-near-1']);
@@ -92,9 +85,7 @@ describe('what a new topic is compared with is read by an index', () => {
     expect(own).toContain('SEARCH asks USING INDEX asks_raiser');
     const others = await plan(OTHER_TOPICS_SQL);
     expect(others).toContain('SEARCH asks USING INDEX asks_topics');
-    const items = await plan(OTHER_ITEMS_SQL);
-    expect(items).toContain('SEARCH a USING INDEX asks_sweep (state=? AND closed_at=?)');
-    expect(own + others + items).not.toMatch(/SCAN|TEMP B-TREE/u);
+    expect(own + others).not.toMatch(/SCAN|TEMP B-TREE/u);
   });
 });
 
@@ -132,7 +123,7 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
       body: JSON.stringify(body),
     });
   };
-  const compared = (): boolean => read.some(sql => sql === OTHER_TOPICS_SQL || sql.includes('LIMIT 50'));
+  const compared = (): boolean => read.some(sql => sql === OWN_TOPICS_SQL || sql.includes('LIMIT 50'));
   const topic = { topic: { title: 'Orchard gate hinges', premise: 'Why it exists.', tabs: [] } };
   const item = {
     item: {
@@ -147,15 +138,17 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
   };
 
   test('topics off: a topic is refused unread, an item makes none and looks at no topic', async () => {
-    expect((await create(agentIn('f-near-8'), 'Hinges of the orchard gate')).status).toBe(200);
+    expect((await create(agentIn('f-near-9'), 'Hinges of the orchard gate')).status).toBe(200);
     Object.assign(PLACES, { topics: false, agenda: true });
     expect((await add('/v1/topics', topic)).status).toBe(409);
     expect(compared()).toBe(false);
     expect((await add('/v1/agendas', item)).status).toBe(200);
-    expect(read).not.toContain(OTHER_TOPICS_SQL);
+    expect(read).not.toContain(OWN_TOPICS_SQL);
     PLACES.topics = true;
     expect((await add('/v1/topics', topic)).status).toBe(400);
-    expect(read).toContain(OTHER_TOPICS_SQL);
+    expect(read).toContain(OWN_TOPICS_SQL);
+    // Never the topics of the others.
+    expect(read).not.toContain(OTHER_TOPICS_SQL);
   });
 
   test('agenda off: an item is refused unread', async () => {
