@@ -237,15 +237,6 @@ describe('on the page', () => {
     }
   });
 
-  test('before the card is there it says the item and what was said, never the text the ferret gets', async () => {
-    const record = must(joinDeviceReplies([], [reply()], new Set()).rows[0], 'the row');
-    const view = await mount(<LedgerMessage record={record} write={async () => {}} />);
-    views.push(view);
-    const quiet = must(view.container.querySelector('[data-quiet-reply]'), 'the quiet lines');
-    expect(quiet.textContent).toBe('Which bed firstFerns · the front row');
-    expect(view.container.textContent).not.toContain('The owner answered');
-  });
-
   /** The half that holds the replies, driven by hand. */
   const provider = (first: readonly DeviceReply[]) => {
     const listeners = new Set<() => void>();

@@ -268,11 +268,29 @@ describe('what stays the chat’s own words', () => {
   });
 });
 
-/** An item as the person read it: one question with these labels (their ids are option-1, option-2, ...: as the daemon makes them). */
+/** The ids a daemon makes of a list of labels (the label's slug cut at 36, `-2` after a collision, `option-N` with no letters): the reader only drops a bracket that is such an id. */
+const idsOf = (labels: readonly string[]): string[] => {
+  const taken = new Set<string>();
+  return labels.map((label, index) => {
+    let base = label
+      .toLowerCase()
+      .normalize('NFKD')
+      .replaceAll(/[^a-z0-9]+/gu, '-')
+      .replaceAll(/^-+|-+$/gu, '')
+      .slice(0, 36);
+    if (!/^[a-z]/u.test(base)) base = `option-${index + 1}`;
+    let id = base;
+    for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  });
+};
+
+/** An item as the person read it: one question with these labels (their ids are the ones a daemon makes). */
 const itemOf = (labels: readonly string[], question = 'Which bed shall I water first?'): ReplyItem => ({
   id: 'A5',
   title: 'Which bed first',
-  questions: [{ question, choices: labels.map((label, at) => ({ id: `option-${at + 1}`, label })) }],
+  questions: [{ question, choices: labels.map((label, at) => ({ id: idsOf(labels)[at] as string, label })) }],
 });
 /** The id an item gave one of its choices. */
 const idOf = (item: ReplyItem, label: string): string =>
@@ -337,6 +355,27 @@ describe('the reply card holds the item: the question, the choices and what was 
     expect(answered.root.textContent).not.toContain('Wrote about');
   });
 
+  it('the second half of the line ("only a press on the item counts") is said only when the reader kept needsPress', async () => {
+    const part = {
+      kind: 're',
+      items: [{ id: 'A5', title: 'Which bed first' }],
+      words: 'Only the front row.',
+      nothingAnswered: true,
+    } as const;
+    const show = async (reply: unknown) => {
+      mounted = await mountShell(
+        <OwnerReplyCards reply={reply as never} text="sent text" titleOf={() => undefined} />,
+        AGENDA_SCREENS as never,
+      );
+      return mounted.container;
+    };
+    const without = await show({ parts: [part] });
+    expect(textOf(without, '.fy-agenda-msg-nothing')).toBe('Nothing was answered.');
+    await mounted?.unmount();
+    const withPress = await show({ parts: [{ ...part, needsPress: true }] });
+    expect(textOf(withPress, '.fy-agenda-msg-nothing')).toBe('Nothing was answered: only a press on the item counts.');
+  });
+
   it('words about something only a press can allow: one small line says that nothing was answered', async () => {
     const text = aboutItemText(itemOf(['Allow', 'Not now'], 'May I run the script?'), 'Yes, the front row.', {
       needsPress: true,
@@ -383,7 +422,7 @@ describe('the reply card holds the item: the question, the choices and what was 
     expect(lines(six.root)).toHaveLength(6);
     expect(six.root.querySelector('.fy-agenda-msg-more')).toBeNull();
     await mounted?.unmount();
-    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const long = 'Water the ferns first, then the roses, at dusk';
     const folded = await draw(picked(itemOf([long, 'Leave it', 'Not today']), 'Leave it'));
     expect(lines(folded.root)).toEqual(['Leave it Picked']);
     expect(textOf(folded.root, '.fy-agenda-msg-more')).toBe('and 2 more');
@@ -415,7 +454,7 @@ describe('the reply card holds the item: the question, the choices and what was 
   });
 
   it('one long choice that is the only one has nothing to fold: no "and 0 more"', async () => {
-    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const long = 'Water the ferns first, then the roses, at dusk';
     const { root } = await draw(picked(itemOf([long]), long));
     expect(lines(root)).toEqual([`${long} Picked`]);
     expect(root.querySelector('.fy-agenda-msg-more')).toBeNull();
@@ -498,7 +537,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A8',
         'Path colour',
-        { effect: 'choose', choice: 'option-1' },
+        { effect: 'choose', choice: 'grey' },
         'host',
         undefined,
         undefined,
@@ -521,7 +560,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A5',
         'Which bed first',
-        { effect: 'choose', choice: 'option-2', text: 'but only the front row' },
+        { effect: 'choose', choice: 'ferns', text: 'but only the front row' },
         'host',
         undefined,
         undefined,
@@ -533,7 +572,7 @@ describe('the reply card holds the item: the question, the choices and what was 
   });
 
   it('a long pressed label is held to two lines in the header only when the list below names it whole', async () => {
-    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const long = 'Water the ferns first, then the roses, at dusk';
     const named = await draw(picked(itemOf([long, 'Leave it']), long));
     expect(named.root.querySelector('.fy-agenda-msg-option')?.getAttribute('data-clamp')).toBe('');
     await mounted?.unmount();

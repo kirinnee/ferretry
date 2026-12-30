@@ -1318,7 +1318,9 @@ describe('the live event stream, as the screen wires it', () => {
 
     /** The rows of the answer after each draw: how many, and under which ids. */
     const rows = () =>
-      [...view.container.querySelectorAll('article')].filter(row => row.textContent?.includes('(Which bed first)'));
+      [...view.container.querySelectorAll('article')].filter(row =>
+        /Which bed first(?!\?)/u.test(row.textContent ?? ''),
+      );
     const draws: string[] = [];
     const see = () =>
       void draws.push(
@@ -1344,6 +1346,9 @@ describe('the live event stream, as the screen wires it', () => {
       });
       expect(rows().map(row => row.getAttribute('data-send-id'))).toEqual([id]);
       expect(view.container.querySelector('[data-send-receipt="sending"]')).not.toBeNull();
+      // No card is here to draw it (this chat runs without Agenda's panel): the item and what was said, never the text the ferret gets.
+      expect(view.container.querySelector('[data-quiet-reply]')?.textContent).toBe('Which bed firstAnswered');
+      expect(shown()).not.toContain('The owner answered');
 
       // The machine's own row is there before the answer to the POST; then the answer comes.
       const record = {
