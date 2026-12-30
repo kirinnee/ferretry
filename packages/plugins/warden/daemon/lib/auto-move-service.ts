@@ -105,6 +105,7 @@ import {
   MovePreflightRefusal,
   moveNeverSucceeds,
   nearRetryLater,
+  refusedAtWork,
   refusedUntouched,
   retryableMoveRefusal,
   retryLater,
@@ -2663,7 +2664,12 @@ export class WardenAutoMoveService {
           refused: detail,
           memory: withSession(memory, subject.id, entry => ({
             ...entry,
-            asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+            asked: {
+              at: isoFromMs(nowMs),
+              trigger: subject.trigger,
+              from: subject.agent,
+              ...(subject.resetAt === undefined ? {} : { reset: subject.resetAt }),
+            },
           })),
           action: {
             at: isoFromMs(nowMs),
@@ -2828,6 +2834,16 @@ export class WardenAutoMoveService {
           ...(reason === undefined ? {} : { reason }),
         });
         return { memory: nearRetryLater(start, subject, nowMs, config, error), moved: false };
+      }
+      const notNow =
+        approved || subject.near !== undefined ? undefined : refusedAtWork(start, incoming, subject, nowMs, error);
+      if (notNow !== undefined) {
+        this.ports.journal.record('fleet.warden_move_not_now', {
+          sessionId: subject.id,
+          from: subject.agent,
+          to: target.wrapper,
+        });
+        return { memory: notNow, moved: false };
       }
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);
