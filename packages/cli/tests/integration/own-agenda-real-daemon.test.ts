@@ -148,7 +148,12 @@ describe('a ferret and its own agenda', () => {
 describe('a question the owner answered or put away', () => {
   it('asked again by its ferret: stopped after "Not needed", not when it went with its stopped ferret; the next step goes on, and hears that the old answer is not for it', async () => {
     const add = async (name: string, title: string, topic: string) => {
-      const path = await file(`${name}.yaml`, asks(title, `About: ${topic}?`, topic));
+      // The words a new topic is compared by are its own each time, so only the question is the same.
+      const text = asks(title, `About: ${topic}?`, topic).replace(
+        'The shop has none now.',
+        `${topic} it is, and no more.`,
+      );
+      const path = await file(`${name}.yaml`, text);
       return await daemon.fy('fx-cedar', ['agenda', 'add', '--file', path]);
     };
     const oven = itemIn((await add('oven', 'Buy the second oven?', 'Oven')).out);

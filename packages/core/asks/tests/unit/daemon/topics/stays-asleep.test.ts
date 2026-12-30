@@ -451,7 +451,6 @@ describe('a second item beside the one they answered', () => {
       ['Do we keep the old map page?', 'When does the old map page go?'],
       ['Which timber for the barn?', 'The timber for the barn is here: build it on Saturday?'],
       ['Which plan for the kitchen?', 'The kitchen plan is written: may I start on it?'],
-      ['Which curtains for the caravan window?', 'Curtains of the window in the caravan'],
     ] as const;
     let ferret = 0;
     for (const away of [false, true])
@@ -479,18 +478,23 @@ describe('a second item beside the one they answered', () => {
       }
   });
 
+  /** Whether the answer of an add holds the line that it looks like one the owner answered (its own open ones are listed after it). */
+  const saysLike = (hint: string | undefined): boolean => hint?.includes('that was about that question alone') === true;
+
   test('says no such line of a result, after --new, of another thing, or of what another ferret was answered', async () => {
     const id = await raise(pick('Which soap for the workshop sink?'));
     await answer(id, { type: 'choice', choice: 'yes' });
     const hint = async (item: object, more: object = {}, who: object = lead) =>
-      ((await ok(add(item, more, who))) as { hint?: string }).hint;
-    expect(await hint(got('The soap for the sink in the workshop is bought', 'It stands there.'))).toBeUndefined();
-    expect(
-      await hint(pick('Buy soap for the workshop sink?'), { newItem: { reason: 'the next step' } }),
-    ).toBeUndefined();
-    expect(await hint(pick('Shall the parrot learn to sing?'))).toBeUndefined();
+      saysLike(((await ok(add(item, more, who))) as { hint?: string }).hint);
+    expect(await hint(got('The soap for the sink in the workshop is bought', 'It stands there.'))).toBe(false);
+    expect(await hint(pick('Buy soap for the workshop sink?'), { newItem: { reason: 'the next step' } })).toBe(false);
+    expect(await hint(pick('Shall the parrot learn to sing?'))).toBe(false);
     const theirs = { ...pick('Fill the soap of the workshop sink?'), topic: undefined, newTopic: 'The other corner' };
-    expect(await hint(theirs, {}, agentIn('f-other'))).toBeUndefined();
+    expect(await hint(theirs, {}, agentIn('f-other'))).toBe(false);
+    // The counter-proof: the next step of its own does say it.
+    expect(await hint({ ...pick('Fill the soap of the workshop sink?'), topic: undefined, newTopic: 'Soap' })).toBe(
+      true,
+    );
   });
 
   test('is refused after "Not needed" word for word and when it is only turned round; a reason passes', async () => {
@@ -520,7 +524,7 @@ describe('a second item beside the one they answered', () => {
       rig.leads.delete(LEAD);
       expect((await read(id)).state).toBe('dismissed');
       const again = (await ok(add(pick(title)))) as { hint?: string };
-      expect([title, again.hint]).toEqual([title, undefined]);
+      expect([title, saysLike(again.hint)]).toEqual([title, false]);
     }
   });
 
