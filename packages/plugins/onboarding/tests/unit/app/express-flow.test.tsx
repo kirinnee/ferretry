@@ -424,6 +424,38 @@ describe('Express, as the person meets it', () => {
     }
   });
 
+  it('a plan: while the code is asked about it shows as taken, and Back is a way out', async () => {
+    const world = planWorld();
+    const held = gate();
+    const slow = routed(world.client as never, async (route, next) => {
+      if (route === 'POST /v1/logins/sign-in/:flowId') await held.open;
+      return next();
+    });
+    try {
+      await draw({ client: slow });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await press('[data-express-sign-in]');
+      await turns(40);
+      await paste('right#x');
+      expect(find('[data-sent-value]')?.textContent).toContain('Got it. Asking Claude');
+      expect(find('[data-express-key]')).toBeNull();
+      expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(true);
+      await press('[data-step-back]');
+      await turns(40);
+      expect(find('[data-express-go="claude"]')).not.toBeNull();
+      expect(world.ended).toEqual([{ flowId: 'f1' }]);
+      // The late answer moves nothing: the person has left this sign-in.
+      held.release();
+      await turns(40);
+      expect(find('[data-express-go="claude"]')).not.toBeNull();
+      expect([...world.machine.logins]).toEqual([]);
+    } finally {
+      held.release();
+      world.restore();
+    }
+  });
+
   it('a plan: one code is one request however many presses reach it (paste, Check, a double press)', async () => {
     const world = planWorld();
     try {

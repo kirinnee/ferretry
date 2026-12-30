@@ -442,7 +442,8 @@ export function PlanPage({
       page={`express.plan.${have.id}`}
       pose={wrong ? 'worried' : state.kind === 'accepted' ? 'cheer' : 'sit'}
       progress={progressAt(2)}
-      back={{ onClick: onBack, disabled: checking }}
+      // Lit while the answer is out too: a provider that does not answer never holds a person here. Back ends the sign-in.
+      back={{ onClick: onBack }}
       next={{ label: 'Next', disabled: state.kind !== 'accepted', onClick: onNext }}
     >
       <div className="fy-ex-stack">
@@ -459,7 +460,7 @@ export function PlanPage({
             {checking ? (
               <SentValue
                 words={takenWords(have.name)}
-                late={`${have.name} has not answered yet. This page goes on by itself when it does.`}
+                late={`${have.name} has not answered yet. You can wait, or go Back and start over.`}
               />
             ) : (
               <div className="fy-ex-key-row" data-express-code-row="">

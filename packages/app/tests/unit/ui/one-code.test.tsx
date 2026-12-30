@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { rememberOwn } from '@ferretry/std/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { SignInCode } from '../../../src/ui/one-code.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
