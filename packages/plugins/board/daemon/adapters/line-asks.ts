@@ -41,7 +41,9 @@ export class LineAsks {
     const quoted = wholeName(task.title, NAME_ROOM);
     const name = quoted ?? 'its task';
     const named = ferret === undefined || ferret.length > FERRET_ROOM ? undefined : ferret;
-    const did = held.verb === 'approve' ? 'You approved the plan of' : 'You asked for changes to the plan of';
+    // A design is a design and a spec is the plan: the answer's own id says which (`design-wiring.ts`), as the chat's line already does.
+    const thing = held.sendId.startsWith('design-') ? 'design' : 'plan';
+    const did = held.verb === 'approve' ? `You approved the ${thing} of` : `You asked for changes to the ${thing} of`;
     await this.asks.raiseAgenda(
       {
         agenda: {
