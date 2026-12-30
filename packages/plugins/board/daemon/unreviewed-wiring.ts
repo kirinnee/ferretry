@@ -3,12 +3,11 @@
  * here and not in `wiring.ts`, which a feature does not grow: `wiring.ts` makes the reader and the reason, calls this once and hands
  * it the ferrets' moves, dones and the owner's answers.
  */
-import { type ApplyingAnswer, AskIdSchema, type AsksApiV2, clipAtWord, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
-import type { BoardProjectId, RoundRolesSource, Task, TaskId, WorkStageRequest } from '../contract/index.ts';
+import type { RoundRolesSource, Task, TaskId, WorkStageRequest } from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
-import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, BoardCaller } from './lib/board/index.ts';
 import {
@@ -50,9 +49,6 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
   };
 };
 
-/** How an item names its task: by its title, on one line (the item's own title may have cut it short). */
-export const inWords = (task: Pick<Task, 'title'>): string => `“${clipAtWord(task.title, 100)}”`;
-
 export interface UnreviewedNeeds {
   readonly ports: {
     readonly store: {
@@ -63,30 +59,15 @@ export interface UnreviewedNeeds {
   readonly change: (task: Task) => Promise<RealChange>;
   /** Whoever runs the rounds: it says whether this machine has a second runtime to review on. */
   readonly roundRoles: () => readonly RoundRolesSource[];
-  readonly asks: Pick<
-    AsksApiV2,
-    'raiseAgenda' | 'find' | 'show' | 'close' | 'topicFields' | 'topicEnd' | 'standingTopic'
-  >;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close'>;
   /** One message to a ferret about a task, typed once per key; a stopped ferret is started again for it, or finds it on the task (`about`). */
   readonly send: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
-  readonly projectName: (project: BoardProjectId) => Promise<string>;
   readonly move: (id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId: string) => Promise<unknown>;
   readonly warn: (message: string) => void;
 }
 
 export function unreviewedWiring(needs: UnreviewedNeeds) {
   const asks = new UnreviewedAsks(needs.asks);
-  const topics = new AsksSpecTopics(needs.asks, needs.projectName);
-
-  /** The task's own topic, else its project's one standing topic for the owner's yes. While topics are off: its own, or none. */
-  const topicOf = async (task: Task): Promise<string | undefined> => {
-    const off = topics.off();
-    const own = task.work.topic ?? (off ? undefined : await topics.standing(task.projectId));
-    if (own === undefined && off) return undefined;
-    if (own === undefined) throw new Error('no topic could be made to ask on');
-    return AskIdSchema.parse(own.id);
-  };
-
   const rounds = roundsHere({
     childrenOf: async ids => await needs.ports.store.childrenOf(ids),
     change: needs.change,
@@ -103,9 +84,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   });
 
   return {
-    /** For the other rule about work nobody looked at (`built-first-wiring.ts`): the same item, topic and look. */
+    /** For the other rule about work nobody looked at (`built-first-wiring.ts`): the items of before and the look. */
     asks,
-    topicOf,
     rounds,
     /** The Board asks this no more: a lead moves its task by itself. What still stands open closes. */
     tidy: async (): Promise<void> => await service.closeAll(),

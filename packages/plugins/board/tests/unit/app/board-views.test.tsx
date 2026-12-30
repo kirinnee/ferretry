@@ -13,6 +13,7 @@ import type { BoardModel } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { taskPlaces } from '../../../app/lib/board-view.ts';
 import { freeDesignBlock, withDesignBlock } from '../../../daemon/lib/work/design-rules.ts';
+import { UNREAD_KIND } from '../../../contract/index.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { boardModelOf, boardTask, OTHER_PROJECT } from './board-support.ts';
 
@@ -261,6 +262,23 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     view = await mount(list(await boardModelOf([asked as never])));
     expect(heads(view.container)).toEqual(['Done:1']);
     expect(view.container.textContent).not.toContain('still waits');
+  });
+
+  it('what the owner has not read waits for them at any end of the task, and says so; read, it is Done', async () => {
+    const block = { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: '2026-08-01T10:00:00.000Z', note: 'x' };
+    for (const stage of ['done', 'proven'] as const) {
+      const ended = { laneId: 'done', lane: 'done', work: { kind: 'make', stage } };
+      const unread = boardTask('F5', { ...ended, badges: ['needs-you'], worldBlocks: [block] });
+      view = await mount(list(await boardModelOf([unread])));
+      expect([stage, heads(view.container)]).toEqual([stage, ['Waits for you:1']]);
+      expect(view.container.querySelector('[data-task="F5"]')?.textContent).toContain(
+        'Ended, with something for you to read',
+      );
+      await view.unmount();
+      view = await mount(list(await boardModelOf([boardTask('F5', ended)])));
+      expect([stage, heads(view.container)]).toEqual([stage, ['Done:1']]);
+      await view.unmount();
+    }
   });
 
   it('the question answered: the task is back under its stage', async () => {
