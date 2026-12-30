@@ -19,6 +19,7 @@ import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import { actName, actTabName, itemActTab, type ItemAct, tabName } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
+import { ItemTopicLine } from './item-topic-line.tsx';
 import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
 import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
 import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
@@ -106,56 +107,60 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
   // The page that was there stays while a read fails: one lost read must never replace a page he is reading with a false statement.
   const last = useRef<TopicReadView | undefined>(undefined);
   if (state.kind === 'ready') last.current = state.value;
-  const pages = (state.kind === 'ready' ? state.value : last.current)?.topic.tabs ?? [];
+  const shown = state.kind === 'ready' ? state.value : last.current;
+  const pages = shown?.topic.tabs ?? [];
   return (
-    <Parts
-      {...props}
-      renderTopicTab={tabId => {
-        const page = pages.find(each => each.id === tabId);
-        // Always the slot: while the machine's plugins are read again it keeps what it drew, and it says its own reason when it cannot draw.
-        if (page !== undefined)
-          return (
-            <PanelSlot
-              daemon={daemon}
-              key={tabId}
-              props={{
-                ...({
-                  tab: page,
-                  tabs: pages,
-                  docKey: `item:${props.read.id}:topic:${tabId}`,
-                  lead: (state.kind === 'ready' ? state.value : last.current)?.lead,
-                } satisfies ItemTopicPageSlotProps),
-              }}
-              slot={ITEM_TOPIC_PAGE_SLOT}
-              subject={topic}
-            />
-          );
-        if (state.kind === 'reading') return <p role="status">Reading…</p>;
-        if (state.kind === 'gone')
+    <>
+      <ItemTopicLine id={topic} runtime={props.runtime} view={shown} />
+      <Parts
+        {...props}
+        renderTopicTab={tabId => {
+          const page = pages.find(each => each.id === tabId);
+          // Always the slot: while the machine's plugins are read again it keeps what it drew, and it says its own reason when it cannot draw.
+          if (page !== undefined)
+            return (
+              <PanelSlot
+                daemon={daemon}
+                key={tabId}
+                props={{
+                  ...({
+                    tab: page,
+                    tabs: pages,
+                    docKey: `item:${props.read.id}:topic:${tabId}`,
+                    lead: (state.kind === 'ready' ? state.value : last.current)?.lead,
+                  } satisfies ItemTopicPageSlotProps),
+                }}
+                slot={ITEM_TOPIC_PAGE_SLOT}
+                subject={topic}
+              />
+            );
+          if (state.kind === 'reading') return <p role="status">Reading…</p>;
+          if (state.kind === 'gone')
+            return (
+              <p className="fy-item__line" role="status">
+                This topic can’t be shown here: it is gone, or topics are switched off on this machine.
+              </p>
+            );
+          if (state.kind === 'failed')
+            return (
+              <p className="fy-item__line" data-item-topic-failed="" role="alert">
+                Couldn’t read this page.{' '}
+                <Button onClick={reload} size="sm" type="button" variant="quiet">
+                  Try again
+                </Button>
+              </p>
+            );
           return (
             <p className="fy-item__line" role="status">
-              This topic can’t be shown here: it is gone, or topics are switched off on this machine.
+              This page is not in the topic any more.
             </p>
           );
-        if (state.kind === 'failed')
-          return (
-            <p className="fy-item__line" data-item-topic-failed="" role="alert">
-              Couldn’t read this page.{' '}
-              <Button onClick={reload} size="sm" type="button" variant="quiet">
-                Try again
-              </Button>
-            </p>
-          );
-        return (
-          <p className="fy-item__line" role="status">
-            This page is not in the topic any more.
-          </p>
-        );
-      }}
-      topicComing={state.kind === 'reading' && last.current === undefined}
-      topicPages={pages.map(each => each.id)}
-      topicTabTitle={tabId => pages.find(each => each.id === tabId)?.title}
-    />
+        }}
+        topicComing={state.kind === 'reading' && last.current === undefined}
+        topicPages={pages.map(each => each.id)}
+        topicTabTitle={tabId => pages.find(each => each.id === tabId)?.title}
+      />
+    </>
   );
 }
 
