@@ -149,18 +149,19 @@ once the daemon lists it as running.
 
 ## Failure behaviour
 
-| What fails                                                                            | What the person sees                                                                                | What runs                   |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------- |
-| The list cannot be read                                                               | Nothing new; what was loaded stays                                                                  | as before                   |
-| The list is refused                                                                   | One sentence naming why                                                                             | nothing from that daemon    |
-| The half is not the signed hash, too large, not text                                  | "The client half the daemon sent is not the one it signed. It was not loaded." (or its sibling)     | nothing                     |
-| The security-path or in-tree hash is not the app's                                    | "This daemon runs a version of this plugin that this app does not have. Update the app."            | nothing                     |
-| The shell does not announce itself within 10 s                                        | "<id> stopped working on this screen."                                                              | frame removed               |
-| A hidden describe frame says nothing about its half within 10 s of the shell being up | The plugin's row: "Its screen could not start: The client half did not say what it offers in time." | frame, gate and port closed |
-| The half throws, fails to build, or has no such panel                                 | The same line                                                                                       | frame removed               |
-| A drawn panel sends no heartbeat for 30 s **while the page is visible**               | The same line                                                                                       | frame removed               |
-| The frame loads a second time (a navigation)                                          | The same line                                                                                       | frame removed               |
-| A walled panel is drawn for a plugin not running here                                 | "This plugin is not running on this machine."                                                       | nothing                     |
+| What fails                                                                                               | What the person sees                                                                                    | What runs                   |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------- |
+| The list cannot be read                                                                                  | Nothing new; what was loaded stays                                                                      | as before                   |
+| The list is refused                                                                                      | One sentence naming why                                                                                 | nothing from that daemon    |
+| The half is not the signed hash, too large, not text                                                     | "The client half the daemon sent is not the one it signed. It was not loaded." (or its sibling)         | nothing                     |
+| The security-path or in-tree hash is not the app's                                                       | "This daemon runs a version of this plugin that this app does not have. Update the app."                | nothing                     |
+| The shell does not announce itself within 10 s                                                           | "<id> stopped working on this screen."                                                                  | frame removed               |
+| A hidden describe frame says nothing about its half within 10 s of the shell being up                    | The plugin's row: "Its screen could not start: The client half did not say what it offers in time."     | frame, gate and port closed |
+| The half throws, fails to build, or has no such panel                                                    | The same line                                                                                           | frame removed               |
+| A drawn panel sends no heartbeat for 30 s **while the page is visible**                                  | The same line                                                                                           | frame removed               |
+| The frame loads a second time (a navigation)                                                             | The same line                                                                                           | frame removed               |
+| A part of the app itself cannot get its file (a page left open over two updates, a part it never opened) | "<title> did not load." and one button, "Reload to open this", which brings the page the computer is on | that part only              |
+| A walled panel is drawn for a plugin not running here                                                    | "This plugin is not running on this machine."                                                           | nothing                     |
 
 A failed frame is not retried until the half's hash changes.
 

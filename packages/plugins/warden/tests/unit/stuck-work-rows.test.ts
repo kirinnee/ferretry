@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { StuckRowSources, stuckRowSourcesOf } from '../../daemon/lib/stuck-work-rows.ts';
 
-const row = (key: string, since: string) => ({ key, line: `${key}.`, since });
+const row = (key: string, since: string) => ({ key, title: key, name: key, line: `${key}.`, since });
 
 describe('the registry of rows other watchers add to the "Stuck work" item', () => {
   it('should answer every source’s rows once per key, oldest first', async () => {
