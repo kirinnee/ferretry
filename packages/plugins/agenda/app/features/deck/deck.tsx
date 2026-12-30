@@ -40,6 +40,8 @@ import { useDeckLap } from './use-deck-lap.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
 import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
+import { type AnsweredItem, answeredNotice } from '../../lib/answered-notice.ts';
+import { boardOf } from '../../lib/ask-answer.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
@@ -93,7 +95,12 @@ const realAfter = (ms: number, fn: () => void): (() => void) => {
 
 /** What the bar says until the next act. */
 type Bar =
-  | { readonly kind: 'sent'; readonly text: string }
+  | {
+      readonly kind: 'sent';
+      readonly text: string;
+      /** The item that was answered, for "Back to it": a further line is one press away. */
+      readonly item: AnsweredItem | undefined;
+    }
   | {
       readonly kind: 'later';
       readonly id: string;
@@ -129,6 +136,9 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const skipButton = sort.show === 'buttons' || (swipes && !coarse);
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const skipNow = useRef<() => void>(() => undefined);
+  /** Every row the deck has been given, whether the list still holds it or not: an answered item leaves the list as the answer lands. */
+  const rowsNow = useRef(new Map<string, AskRow>());
+  for (const each of [...start, ...rows]) rowsNow.current.set(each.id, each);
   const onwardNow = useRef<() => Onward>(() => onwardTo(undefined, () => undefined));
   const { opened, order, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop } = useDeckLap(
     start,
@@ -147,8 +157,8 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const [lock, setLock] = useState<Lock | null>(null);
   /** An item whose answer nobody knows arrived: its card stays until the owner looks and moves on. */
   const [unsure, setUnsure] = useState<string | null>(null);
-  /** An item answered in typed words: its card stays for a further line, until the owner goes on. */
-  const [stays, setStays] = useState<string | null>(null);
+  /** An answered item the owner came back to with "Back to it": its card is on screen again, and what is sent there is a further line. */
+  const [backTo, setBackTo] = useState<AskRow['id'] | null>(null);
   const take = useCallback((item: string, act: Lock['act']): boolean => {
     if (lockNow.current !== null) return false;
     lockNow.current = { item, act };
@@ -164,9 +174,9 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const live = keepOpen(
     order,
     rows,
-    new Set([lock?.item, unsure, stays].filter((id): id is string => id !== undefined && id !== null)),
+    new Set([lock?.item, unsure, backTo].filter((id): id is string => id !== undefined && id !== null)),
   );
-  const current = live.find(id => !passed.has(id));
+  const current = live.find(id => id === backTo) ?? live.find(id => !passed.has(id));
   const currentNow = useRef<string | undefined>(undefined);
   currentNow.current = current;
   /** A card is new for half a second: worked out while drawing, never in an effect, so its first paint is already still. */
@@ -209,7 +219,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
     startPass(counts.skipped);
     setPassed(before => new Set([...before].filter(id => !again.has(id))));
     setSkipped(new Set());
-    setStays(null);
+    setBackTo(null);
     setUnsure(null);
     setNotice(null);
   };
@@ -217,6 +227,8 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const surface = useRef<HTMLElement | null>(null);
 
   const pass = useCallback((id: string, add: boolean) => {
+    // Whatever passes a card ends the way back to it: the card he came back to does not stand there for good.
+    if (add) setBackTo(held => (held === id ? null : held));
     setPassed(before => {
       const next = new Set(before);
       if (add) next.add(id);
@@ -253,21 +265,27 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, sent) => {
+      onSent: (id, sent, round) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
+        // Taken here, while the card is still on screen: the way back to it is the version that was answered.
+        const answered = rowsNow.current.get(id);
+        const item: AnsweredItem | undefined =
+          answered === undefined
+            ? undefined
+            : {
+                daemon,
+                ferret: boardOf(answered),
+                ask: id,
+                href: `${window.location.pathname}${window.location.search}`,
+                // The round that was answered: a question asked anew on the item is told from it when he comes back.
+                etag: round,
+              };
         pass(id, true);
         handle(id);
+        setBackTo(null);
         setUnsure(null);
         setNotice(null);
-        setBar(sent?.sent === 'closed' ? null : { kind: 'sent', text: sentLine(sent) });
-        free();
-      },
-      onStays: id => {
-        if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
-        setStays(id);
-        setUnsure(null);
-        setNotice(null);
-        setBar(null);
+        setBar(sent?.sent === 'closed' ? null : { kind: 'sent', text: sentLine(sent), item });
         free();
       },
       onward: () => onwardNow.current(),
@@ -286,15 +304,14 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
         free();
       },
     }),
-    [pass, take, free, toEnd, handle],
+    [pass, take, free, toEnd, handle, daemon],
   );
 
   /** The one fact of the card on screen: an id never pairs with another item's version or Later. */
   const shown = fact !== null && fact.id === current ? fact : null;
   const canLater = shown !== null && shown.later !== null;
   /** What a side does on THIS card: a Later this card cannot take is not named; arrow keys only work with a wide window and the swipe mode. */
-  const sideOf = (act: DeckSide): DeckSide =>
-    done && act !== 'nothing' ? 'next' : act === 'later' && !canLater ? 'nothing' : act;
+  const sideOf = (act: DeckSide): DeckSide => (act === 'later' && !canLater ? 'nothing' : act);
   const arrowOf = (act: 'skip' | 'later'): string =>
     !swipes || !wide
       ? ''
@@ -306,12 +323,24 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const shownNow = useRef(shown);
   shownNow.current = shown;
 
-  /** This card's words went and nothing is left to answer on it (they were not refused): every way off it is "Next". */
-  const done = current !== undefined && stays === current && !rows.some(row => row.id === current);
+  /** "Back to it": the answered card is drawn again, and the page there takes what is typed as a further line, never a second answer. */
+  const backToIt = (item: AnsweredItem): void => {
+    if (lockNow.current !== null || freshNow.current) return;
+    const id = opened.find(each => each === item.ask);
+    if (id === undefined) return;
+    // Before the card is drawn: the page reads it when it opens.
+    answeredNotice.comeBack(item);
+    pass(id, false);
+    // In a review pass the card may not be in the pass: it joins it, where it was.
+    join(id);
+    setBackTo(id);
+    setBar(null);
+    setNotice(null);
+  };
   const skip = (): void => {
     if (current === undefined || lockNow.current !== null || freshNow.current) return;
     pass(current, true);
-    setStays(null);
+    setBackTo(null);
     setSkipped(before => new Set(before).add(current));
     setUnsure(null);
     setNotice(null);
@@ -431,7 +460,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   /** What a swipe or an arrow key does is read from one small object (`deck-actions.ts`), so a setting can replace it later. */
   const act = (direction: Direction, held?: { readonly id: string; readonly version: string }): void => {
     const what = actions[direction];
-    if (what === 'skip' || (done && what === 'later')) skip();
+    if (what === 'skip') skip();
     else if (what === 'later') doLater(held);
   };
 
@@ -491,7 +520,18 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
       ) : null}
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
-          {bar.text}
+          <span>{bar.text}</span>
+          {bar.item === undefined ? null : (
+            <Button
+              data-deck-back-to-it=""
+              disabled={busy || fresh}
+              onClick={() => backToIt(bar.item as AnsweredItem)}
+              type="button"
+              variant="quiet"
+            >
+              Back to it
+            </Button>
+          )}
         </p>
       ) : (
         <div data-deck-later="" role="status">
