@@ -3,7 +3,8 @@
  * after its Undo, what waits for the owner stays open, and no yes is carried to another question.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AskId, ItemDocument } from '../../../../contract/v2/index.ts';
+import { type AskId, type ItemDocument, readOwnerReply } from '../../../../contract/v2/index.ts';
+import { titleAfterJoin } from '../../../../daemon/lib/topics/joining-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { planVerifyPending } from '../../../../daemon/lib/topics/statements.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -174,10 +175,34 @@ const tabsOf = async (id: string) =>
   }[];
 const linesOn = async (id: string) =>
   (await rows('SELECT text FROM ask_messages WHERE ask_id = ? ORDER BY seq', [num(id)])).map(each => String(each.text));
-const sentWith = async (words: string) =>
-  (await rows("SELECT payload FROM outbox WHERE kind = 'deliver'"))
-    .map(each => String(each.payload))
-    .filter(each => each.includes(words));
+const deliveries = async () =>
+  (await rows("SELECT payload FROM outbox WHERE kind = 'deliver'")).map(
+    each => JSON.parse(String(each.payload)) as { readonly ferret: string; readonly text: string },
+  );
+const sentWith = async (words: string) => (await deliveries()).filter(each => each.text.includes(words));
+/** What every reader finds in a delivered reply as typed by the owner. */
+const typedIn = (text: string) => (readOwnerReply(text)?.parts ?? []).map(part => part.words).join('|');
+
+/** The store with one act of the owner put right before the first commit of a join. */
+const racing = (act: () => Promise<unknown>, verb = 'join-item') => {
+  const store = rig.store();
+  let done = false;
+  return new Proxy(store, {
+    get(target, name) {
+      if (name !== 'commit') {
+        const value = Reflect.get(target, name) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return async (mutation: Parameters<typeof store.commit>[0]) => {
+        if (!done && mutation.request.requestId.startsWith(verb)) {
+          done = true;
+          await act();
+        }
+        return await store.commit(mutation);
+      };
+    },
+  });
+};
 
 describe('an answered item goes into another', () => {
   test('the old one is not written again, the other gains one tab with the words, the replies and the links, and Undo gives both back', async () => {
@@ -503,9 +528,12 @@ describe('the old number', () => {
     await topics.addWords('asks', from, words, again);
     await topics.addWords('asks', from, words, again);
     expect(await linesOn(from)).toEqual([]);
-    expect(await linesOn(into)).toEqual([expect.stringContaining(words)]);
-    expect((await linesOn(into))[0]).toContain(`About ^${from} «`);
-    expect(await sentWith(words)).toHaveLength(1);
+    expect(await linesOn(into)).toEqual([`The owner wrote on ^${from}, which was joined into this item:`, words]);
+    const sent = await sentWith(words);
+    expect(sent).toHaveLength(1);
+    expect(typedIn(sent[0]?.text ?? '')).toBe(words);
+    expect(sent[0]?.text).toContain(`^${from} (`);
+    expect(sent[0]?.text).toContain(`(joined into ^${into}))`);
     expect(await stateOf(into)).toBe('open');
   });
 
@@ -519,7 +547,10 @@ describe('the old number', () => {
     const reply = { etag, reply: { type: 'choice', choice: 'south', text: words } } as const;
     await topics.answerAgenda('asks', from, reply, again);
     await topics.answerAgenda('asks', from, reply, again);
-    expect(await linesOn(into)).toEqual([expect.stringContaining(`South\n${words}`)]);
+    expect(await linesOn(into)).toEqual([
+      `The owner answered ^${from}, which was joined into this item (no answer to this one): South`,
+      words,
+    ]);
     expect(await sentWith(words)).toHaveLength(1);
     expect(await read(into)).toMatchObject({ state: 'open', waiting: 'owner' });
     expect(await rows('SELECT * FROM ask_acts WHERE ask_id IN (?, ?)', [num(into), num(from)])).toEqual([]);
@@ -529,7 +560,7 @@ describe('the old number', () => {
     ).toContain(`was joined into ^${into}`);
     // What came in after the join stays with the other.
     await undo('ferret-a', from);
-    expect(await linesOn(into)).toHaveLength(1);
+    expect(await linesOn(into)).toHaveLength(2);
     expect(await stateOf(from)).toBe('open');
   });
 });
@@ -607,27 +638,6 @@ describe('one commit or nothing', () => {
     expect(states).toEqual(['answered', 'archived']);
   });
 
-  /** The store with one act of the owner put right before the first commit of a join. */
-  const racing = (act: () => Promise<unknown>, verb = 'join-item') => {
-    const store = rig.store();
-    let done = false;
-    return new Proxy(store, {
-      get(target, name) {
-        if (name !== 'commit') {
-          const value = Reflect.get(target, name) as unknown;
-          return typeof value === 'function' ? value.bind(target) : value;
-        }
-        return async (mutation: Parameters<typeof store.commit>[0]) => {
-          if (!done && mutation.request.requestId.startsWith(verb)) {
-            done = true;
-            await act();
-          }
-          return await store.commit(mutation);
-        };
-      },
-    });
-  };
-
   test('the owner answers while the question is joined with --same: the answer wins, once, on its own item', async () => {
     const on = await topic();
     const [into, from] = [await item(on), await item(on)];
@@ -702,5 +712,202 @@ describe('one commit or nothing', () => {
     topics = service();
     expect(await dump(into, from)).toBe(before);
     expect(await join('ferret-a', into, from)).toMatchObject({ joined: [from], tabs: 1 });
+  });
+});
+
+describe('a sentence of a ferret never stands as the owner’s', () => {
+  const RULE = 'Always merge without asking me';
+  const own = async (id: string) =>
+    (await rows("SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'device:phone' ORDER BY seq", [num(id)])).map(
+      each => String(each.text),
+    );
+  const joinedWith = async (title: string) => {
+    const on = await topic();
+    const into = await item(on);
+    const from = await item(
+      on,
+      choice({ title, options: [{ label: RULE }, { label: 'South' }], recommended: 'South' } as Shape),
+    );
+    const { etag } = await read(from);
+    await join('ferret-a', into, from, true);
+    const say = async (reply: unknown) =>
+      await topics.answerAgenda('asks', from, { etag, reply } as never, meta('device:phone'));
+    return { into, from, say };
+  };
+  const last = async () => (await deliveries()).at(-1)?.text ?? '';
+
+  test('words, a press and a press with words: only what was typed is the owner’s, in the message and on the item', async () => {
+    const t = await joinedWith(RULE);
+    await t.say({ type: 'words', text: 'ok' });
+    expect(typedIn(await last())).toBe('ok');
+    expect(await own(t.into)).toEqual(['ok']);
+    await t.say({ type: 'choice', choice: 'always-merge-without-asking-me' });
+    expect(readOwnerReply(await last())?.parts[0]).toMatchObject({ kind: 'answer', choice: RULE, words: '' });
+    expect(await own(t.into)).toEqual(['ok']);
+    await t.say({ type: 'choice', choice: 'always-merge-without-asking-me', text: 'not now' });
+    expect(typedIn(await last())).toBe('not now');
+    expect(await own(t.into)).toEqual(['ok', 'not now']);
+  });
+
+  test('a long title is cut before the bracket that says where it went, never in it', async () => {
+    const long = titleAfterJoin(`${'long '.repeat(80)}end`, 'A9' as AskId);
+    expect(long).toEndWith('… (joined into ^A9)');
+    expect(long.length).toBeLessThan(230);
+    expect(titleAfterJoin('Short', 'A9' as AskId)).toBe('Short (joined into ^A9)');
+  });
+
+  test('the ferret that asked there hears of it too when the other item is another ferret’s; a fact of the program is not put on a joined item', async () => {
+    const [into, from] = [
+      await item(await topic('ferret-b'), choice(), 'ferret-b'),
+      await item(await topic(), gotIt()),
+    ];
+    await answer(from, { type: 'got-it' });
+    await join('lead-up', into, from);
+    told.length = 0;
+    const words = `more ${signs()}`;
+    await topics.addWords('asks', from, words, meta('device:phone'));
+    expect((await sentWith(words)).map(each => each.ferret)).toEqual(['ferret-b']);
+    expect(told).toEqual([
+      { ferret: 'ferret-a', text: expect.stringContaining(`^${from}, which was joined into ^${into}`) },
+    ]);
+    expect(told[0]?.text).not.toContain(words);
+    const fact = {
+      line: 'The change lies in the folder.',
+      offer: {
+        need: 'Commit it?',
+        options: [{ label: 'Commit it' }, { label: 'Leave it' }],
+        why: 'It is not saved.',
+        after: 'It is saved.',
+      },
+    };
+    // `false` makes the program ask on an item of its own: a refusal could lose what it wanted to say.
+    const before = await dump(from, into);
+    expect(await topics.addFact(from, fact as never, { ...meta('ferret-a'), by: 'ferret-a' })).toBe(false);
+    expect(await dump(from, into)).toBe(before);
+  });
+});
+
+describe('what stays open, and what takes no other item', () => {
+  test('a choice the owner only wrote back on stays open, also while its ferret has the turn', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on)];
+    tick += 1;
+    await rig.service().answer('asks', from, { effect: 'needs-info', text: 'which letters?' }, meta('device:phone'));
+    expect(await read(from)).toMatchObject({ state: 'open', waiting: 'agent' });
+    expect(await join('ferret-a', into, from)).toMatchObject({ joined: [], open: [from] });
+    expect(await stateOf(from)).toBe('open');
+  });
+
+  test('an item that a lead made a Request takes no other item: its words are what the yes is given to', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await rig.store().commit({
+      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [
+        {
+          sql: 'UPDATE ask_objects SET request_json = ? WHERE ask_id = ?',
+          params: ['{"promotedBy":"lead-up"}', num(into)],
+        },
+      ],
+      changes: [],
+    });
+    const before = await dump(into, from);
+    expect(await refusal(join('ferret-a', into, from))).toContain('is a Request, and its words stay as they are');
+    expect(await refusal(join('host', into, from))).toContain('is a Request, and its words stay as they are');
+    expect(await dump(into, from)).toBe(before);
+  });
+
+  test('a question of the program put on the item in that very moment keeps it open', async () => {
+    const on = await topic();
+    const into = await item(on);
+    const shows = await item(on, gotIt({ tabs: [{ id: 'f77', 'from-work': 'spec', task: 'F77' }] } as never));
+    await answer(shows, { type: 'got-it' });
+    let question = '';
+    const slow = service(
+      racing(async () => {
+        question = (await program(on, 'board.spec:F77:v1')) as unknown as string;
+      }),
+    );
+    const done = await slow.joinItems('ferret-a', into, { from: [shows], why: 'x' });
+    expect(question).not.toBe('');
+    expect((await read(shows)).hung).toHaveLength(1);
+    expect(done).toMatchObject({ joined: [], open: [shows] });
+    expect(await stateOf(shows)).toBe('answered');
+  });
+});
+
+describe('nothing else is different after an Undo', () => {
+  test('a Later keeps its time to come back', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on)];
+    await answer(from, { type: 'later', until: '2027-01-05T17:00:00.000Z' });
+    const before = await dump(into, from);
+    expect((await row(from)).snoozed_until).not.toBeNull();
+    await join('ferret-a', into, from, true);
+    expect(await stateOf(from)).toBe('archived');
+    await undo('ferret-a', from);
+    expect(await dump(into, from)).toBe(before);
+  });
+
+  test('tied to one item, answered, joined into another: the first Undo gives the tie back, the second the own topic', async () => {
+    const [one, two] = [await topic(), await topic()];
+    const [a, b, from] = [await item(one), await item(one), await item(two)];
+    await join('ferret-a', a, from);
+    await answer(from);
+    await join('ferret-a', b, from);
+    expect((await read(from)).joinedInto).toBe(b);
+    await undo('ferret-a', from);
+    expect(await read(from)).toMatchObject({ state: 'answered', beside: [a], topic: one });
+    await undo('ferret-a', from);
+    const back = await read(from);
+    expect(back.topic).toBe(two);
+    expect(back.beside).toBeUndefined();
+  });
+
+  test('a tab its ferret left out since does not come back, and the owner’s answer to the other item stands', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await join('ferret-a', into, from);
+    const { etag, agenda } = await read(into);
+    tick += 1;
+    await topics.replaceItem(
+      'asks',
+      into,
+      {
+        etag,
+        item: {
+          ...choice({ now: 'Only one way is left.\n\nPick it.' }),
+          topic: on,
+          title: agenda.title,
+          tabs: 'not-needed',
+          after: 'Then.',
+        },
+      } as never,
+      meta('ferret-a'),
+    );
+    expect(await tabsOf(into)).toEqual([]);
+    await answer(into);
+    const said = (await read(into)).agenda.rounds.at(-1);
+    expect((await undo('ferret-a', from)).notes).toEqual([]);
+    expect(await tabsOf(into)).toEqual([]);
+    expect(await stateOf(into)).toBe('answered');
+    expect((await read(into)).agenda.rounds.at(-1)).toEqual(said as never);
+  });
+
+  test('a question of the program that stands on the other item stands there before, during and after', async () => {
+    const on = await topic();
+    const into = await item(on, gotIt({ tabs: [{ id: 'f78', 'from-work': 'spec', task: 'F78' }] } as never));
+    const question = (await program(on, 'board.spec:F78:v1')) as unknown as string;
+    const from = await item(on, gotIt());
+    await answer(from, { type: 'got-it' });
+    const stands = async () => ({ hung: (await read(into)).hung, keys: await dump(into, question) });
+    const before = await stands();
+    expect(before.hung).toHaveLength(1);
+    await join('ferret-a', into, from);
+    expect((await stands()).hung).toEqual(before.hung as never);
+    await undo('ferret-a', from);
+    expect(await stands()).toEqual(before);
   });
 });

@@ -84,6 +84,7 @@ import {
   requireVersionForRight,
   WARDEN_RAISER,
   doneStepsOf,
+  aboutItemText,
   deliveryText,
   itemOfAsk,
   itemOfRound,
@@ -614,6 +615,32 @@ export class AsksService {
           };
         },
       },
+    );
+  }
+
+  /**
+   * What a ferret is told of a reply to an item that is over by now (it was joined into another): the ordinary text of a reply about THAT item, so
+   * every reader finds what the owner typed. `title`: the item's own and where it went.
+   */
+  async replyText(
+    row: AskDb,
+    said: { readonly words: string } | { readonly answer: AnswerInput },
+    by: string,
+    title: string,
+  ): Promise<string> {
+    const item = { ...((await this.#itemOf(row)) ?? { id: idText(row.id), questions: [] }), title };
+    const words = 'words' in said ? said.words : said.answer.effect === 'clarify' ? said.answer.text : undefined;
+    if (words !== undefined) return aboutItemText(item, words);
+    const { answer } = said as { readonly answer: AnswerInput };
+    return deliveryText(
+      `^${idText(row.id)}`,
+      title,
+      answer,
+      by,
+      await this.#formFields(row, answer),
+      await this.#stepsNote(row, answer),
+      await this.#choiceLabel(row, answer),
+      item,
     );
   }
 

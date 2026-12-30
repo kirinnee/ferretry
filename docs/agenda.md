@@ -1403,17 +1403,18 @@ Their prompt carries no Agenda mode section even when the switch is on
 
 - **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
   (`GET /v1/tidy`, `what: item`). What a lead left that has ended for good follows the rule for topics. Two ferrets' items are joined only inside one project that is
-  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches. A question of the program takes no other item (its words are what the yes is given to).
+  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
 - **The other gains one tab**: the old title, its words, what the owner answered and wrote in the order of time, its links, and where it all came from. A reply stands there as the reply to
   the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
   item; no word is cut. An item without pages gets the same words as a section of its context.
-- **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item whose own question is not answered are only TIED: they move to
+- **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item that is open and not answered (whoever has the turn) are only TIED: they move to
   the other's topic when that is another open one, the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab; only while the other still waits for
   the owner, else it stays open.
-- **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes as words to the end of the chain and to its ferret, once, and says which item it was about.
+- **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
+  reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s. The ferret that asked there hears of it too.
 - **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
   the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
 - **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,

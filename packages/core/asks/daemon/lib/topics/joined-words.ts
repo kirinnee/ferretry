@@ -24,6 +24,9 @@ export interface MessageDb {
   readonly at: string;
 }
 
+/** Who writes a line of the program's own. */
+const PROGRAM: ReadonlySet<string> = new Set(['daemon', 'asks']);
+
 /** The longest title a tab may have. */
 const MAX_TAB_TITLE = 80;
 
@@ -137,7 +140,7 @@ export function joinedBody(input: {
     ),
     ...messages.map(message => ({
       at: message.at,
-      who: isOwner(message.who) ? 'The owner' : 'Its ferret',
+      who: isOwner(message.who) ? 'The owner' : PROGRAM.has(message.who) ? 'Ferretry' : 'Its ferret',
       text: message.text,
     })),
   ].sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0));
@@ -148,8 +151,9 @@ export function joinedBody(input: {
     ...stored.links.tasks.map(task => `- &${task}`),
     ...stored.links.artifacts.map(artifact => `- ${artifact.title}: ${artifact.ref}`),
   ];
+  const titled = tabTitleOf(row) === `${ref} · ${row.title}` ? ref : `${ref} «${row.title}»`;
   const parts = [
-    `From ${ref}, joined here on ${pacific(input.at)} by ${input.by}${input.why === undefined ? '' : `: ${input.why}`}. It stays whole under ${ref}.`,
+    `From ${titled}, joined here on ${pacific(input.at)} by ${input.by}${input.why === undefined ? '' : `: ${input.why}`}. It stays whole under ${ref}.`,
     overviewOf(row, page),
     stored.whereWeAre,
     ...(row.context === null || row.context === '' ? [] : [row.context]),

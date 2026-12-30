@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import {
   type AgendaReplyInput,
+  type AnswerInput,
   answerOfReply,
   AskForbiddenError,
   type AskId,
@@ -28,6 +29,7 @@ import {
   AskRefusedError,
   type AskRef,
   askReference,
+  clipText,
   digestOf,
   isOwner,
   type ItemJoin,
@@ -39,7 +41,7 @@ import {
   topicReference,
 } from '../../../contract/v2/index.ts';
 import { receiptKey, replyPayload } from '../agenda-answers.ts';
-import { planOpenActs } from '../hung/statements.ts';
+import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
@@ -247,11 +249,16 @@ async function sideOf(ctx: TopicsContext, id: number): Promise<Side> {
   };
 }
 
-/** Changes nothing, and fails when the item moved since it was read: its version, an answer on its way, a line or a tick of the owner. */
-const holds = (side: Side): Statement => ({
+/**
+ * Changes nothing, and fails when the item moved since it was read: its version, an answer on its way, a line or a tick of the owner. `closes`: also
+ * when a question that waits was put on it since, which moves no version: it would stand on a closed item, where nobody looks.
+ */
+const holds = (side: Side, closes = false): Statement => ({
   sql: `UPDATE asks SET version = version WHERE id = ? AND version = ?
           AND (SELECT coalesce(max(seq), 0) FROM ask_messages WHERE ask_id = asks.id) = ?
-          AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.answering IS NULL AND json_extract(o.body_json, '$.page.ticks.at') IS ?)`,
+          AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.answering IS NULL AND json_extract(o.body_json, '$.page.ticks.at') IS ?)${
+            closes ? `\n          AND ${openActsSql('asks.id')} = 0` : ''
+          }`,
   params: [side.row.id, side.row.version, side.lines, side.stored.page?.ticks.at ?? null],
   expectChanges: 1,
 });
@@ -386,6 +393,20 @@ const isRequest = (side: Side): boolean => side.object.request_json !== null;
 /** It still wants something of the owner. */
 const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
 
+/**
+ * Open, and what it asked is not answered: also while the turn is its ferret's, for the owner may have written back without choosing. Only a result
+ * its ferret told (a Got it that waits for no press) asks nothing, unless the last thing the owner did was to write back on it.
+ */
+async function unanswered(ctx: TopicsContext, side: Side): Promise<boolean> {
+  if (side.row.state !== 'open') return false;
+  if (waits(side.row) || side.stored.rounds.at(-1)?.action.type !== 'got-it') return true;
+  const last = await ctx.deps.store.one<{ effect: string }>({
+    sql: 'SELECT effect FROM ask_acts WHERE ask_id = ? ORDER BY seq DESC LIMIT 1',
+    params: [side.row.id],
+  });
+  return last?.effect === 'needs-info';
+}
+
 /** Why an item is not closed by a join, in one sentence; `undefined`: it closes. */
 async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: boolean): Promise<string | undefined> {
   const [ref, other] = [refOf(from.row.id), refOf(into.row.id)];
@@ -394,11 +415,11 @@ async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: bool
     return `${ref} is a question of the program: it stays as it is, and ${other} and ${ref} name each other`;
   if (((await ctx.deps.store.one<{ n: number }>(planOpenActs(from.row.id)))?.n ?? 0) > 0)
     return `a question that waits for the owner stands on ${ref}: it stays open, and ${other} and ${ref} name each other`;
-  if (!waits(from.row)) return undefined;
+  if (!(await unanswered(ctx, from))) return undefined;
   if (!same)
-    return `${ref} still waits for the owner: it stays open, and ${other} and ${ref} name each other. If both ask the same thing, say it again with --same`;
+    return `${ref} is not answered yet: it stays open, and ${other} and ${ref} name each other. If both ask the same thing, say it again with --same`;
   if (!waits(into.row))
-    return `${ref} still waits for the owner and ${other} does not: it stays open, or its question would be lost`;
+    return `${ref} is not answered yet and ${other} does not wait for the owner: it stays open, or its question would be lost`;
   return undefined;
 }
 
@@ -442,7 +463,7 @@ async function joinOne(
       touched: [],
       result: { kind: 'already' as const, tab: false, notes, until: '' },
     });
-    const ferret = await allowed(ctx, by, from.row, into.row, input);
+    const ferret = await allowed(ctx, by, from, into, input);
     const before = await joinOf(ctx, from.row);
     if (before !== undefined)
       return nothing([`${refOf(fromId)} was joined into ${refOf(await itemEnd(ctx, fromId))} already`]);
@@ -524,7 +545,7 @@ async function joinOne(
             ];
     return {
       statements: [
-        holds(from),
+        holds(from, true),
         holds(into),
         writeTidy(fromId, fact),
         {
@@ -581,10 +602,11 @@ const moveTopic = (id: number, was: number, set: number): Statement => ({
 async function allowed(
   ctx: TopicsContext,
   by: string,
-  from: AskDb,
-  into: AskDb,
+  { row: from }: Side,
+  target: Side,
   input: ItemJoin,
 ): Promise<string | undefined> {
+  const into = target.row;
   if (from.id === into.id) throw new AskRefusedError(`${refOf(from.id)} cannot be joined into itself`, 'invalid');
   const ferret = await mayJoin(ctx, by, from);
   await mayJoin(ctx, by, into);
@@ -593,10 +615,10 @@ async function allowed(
   await requireOneProject(ctx, by, from, into);
   await refuseOwnersClose(ctx, by, from);
   await refuseOwnersClose(ctx, by, into);
-  // A yes is given to its words as they stand: nothing is added to a question of the program.
-  if (into.raised_by === 'daemon')
+  // A yes is given to its words as they stand: nothing is added to a question of the program, nor to what a lead made a Request.
+  if (into.raised_by === 'daemon' || isRequest(target))
     throw new AskRefusedError(
-      `${refOf(into.id)} is a question of the program, and its words stay as they are: join it into ${refOf(from.id)} instead`,
+      `${refOf(into.id)} is ${isRequest(target) ? 'a Request' : 'a question of the program'}, and its words stay as they are: join it into ${refOf(from.id)} instead`,
       'invalid',
     );
   return ferret;
@@ -629,7 +651,7 @@ export async function joinItems(ctx: TopicsContext, by: string, ref: AskRef, inp
   const names = [...new Set(input.from.map(numberOf))];
   const end = await itemEnd(ctx, asked);
   const into = await sideOf(ctx, end);
-  for (const id of names) await allowed(ctx, by, (await sideOf(ctx, id)).row, into.row, input);
+  for (const id of names) await allowed(ctx, by, await sideOf(ctx, id), into, input);
   for (const id of [end, ...names]) await settled(ctx, id);
   const notes = end === asked ? [] : [`${refOf(asked)} was joined into ${refOf(end)}: everything went there`];
   const result = { joined: [] as AskId[], open: [] as AskId[], already: [] as AskId[] };
@@ -765,40 +787,80 @@ export async function refuseIfJoined(ctx: TopicsContext, row: AskDb): Promise<vo
   if ((await joinOf(ctx, row)) !== undefined) throw new ItemWasJoined();
 }
 
+/** The longest old title a message names; it is cut before the bracket that says where the item went. */
+const MAX_NAMED_TITLE = 200;
+/** The old title and where the item went: every reader takes a title off what the owner said. */
+export const titleAfterJoin = (title: string, into: AskId): string =>
+  `${title.length <= MAX_NAMED_TITLE ? title : `${clipText(title, MAX_NAMED_TITLE - 1).trimEnd()}…`} (joined into ${askReference(into)})`;
+
+/** What the owner said on the old number: one more line, or the reply to its round. */
+type Said = { readonly words: string } | { readonly answer: AnswerInput };
+
+/** What stands on the other item: a line of the program's that says where it was said and what was pressed, then only what the owner typed, as theirs. */
+function linesAfterJoin(from: Side, into: Side, by: string, said: Said, at: string): readonly Statement[] {
+  const answer = 'answer' in said ? said.answer : undefined;
+  const typed = 'answer' in said ? said.answer.text : said.words;
+  const { text: _typed, ...pressed } = answer ?? { effect: 'clarify' as const };
+  const where = `${refOf(from.row.id)}, which was joined into this item`;
+  const head =
+    pressed.effect === 'clarify'
+      ? `The owner wrote on ${where}:`
+      : `The owner answered ${where} (no answer to this one): ${replyWords(pressed, from.stored.rounds.at(-1)?.action)}`;
+  return [
+    insertMessage(into.row.id, 'daemon', head, at),
+    ...(typed === undefined || typed === '' ? [] : [insertMessage(into.row.id, by, typed, at)]),
+  ];
+}
+
 /**
- * What the owner wrote on an item that was joined goes, as WORDS, to the end of the chain and to its ferret: never lost, never refused, and never an
- * answer to the question that stands there. It is stamped with the request it came by, so a retry is the same line. `undefined`: it was not joined.
+ * What the owner wrote on an item that was joined goes to the end of the chain and to its ferret: never lost, never refused, and never an answer to
+ * the question that stands there. The ferret gets the ordinary reply about the OLD item, with where it went in its title. It is stamped with the
+ * request it came by, so a retry is the same. `false`: it was not joined.
  */
 async function sayAtEnd(
   ctx: TopicsContext,
   by: string,
-  id: number,
-  stamp: { readonly key: string; readonly digest: string },
-  wordsOf: (from: Side) => string,
+  ref: AskRef,
+  stamp: { readonly key: string; readonly digest: string; readonly requestId: string },
+  said: Said,
 ): Promise<boolean> {
+  const id = numberOf(ref);
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const from = await sideOf(ctx, id);
     if ((await joinOf(ctx, from.row)) === undefined) return false;
     const into = await sideOf(ctx, await itemEnd(ctx, id));
     const at = ctx.deps.clock.now();
-    const text = `About ${refOf(id)} «${from.row.title}», which was joined into this item: ${wordsOf(from)}`;
+    const end = idText(into.row.id);
+    const ferret = into.row.from_ferret ?? from.row.from_ferret;
+    const text = await ctx.deps.asks.replyText(from.row, said, by, titleAfterJoin(from.row.title, end));
     const done = await ctx.deps.store.commit({
       request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: '{}' },
-      statements: [holds(from), standsAt(into.row), insertMessage(into.row.id, by, text, at)],
+      statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
       changes: [mark(into.row.id)],
       outbox:
-        into.row.from_ferret === null
+        ferret === null
           ? []
           : [
               {
-                effectId: `more:${stamp.key}`,
+                effectId: `more:${receiptKey(end, `${ref}/${stamp.requestId}`)}`,
                 kind: 'deliver',
-                payload: JSON.stringify({ ferret: into.row.from_ferret, text: `${refOf(into.row.id)} ${text}`, at }),
+                payload: JSON.stringify({ ferret, text, at }),
               },
             ],
     });
     if (!done.ok && done.error.kind === 'stale') continue;
-    if (!unwrap(done).replayed) ctx.deps.publish.changed({ ask: idText(into.row.id) });
+    if (unwrap(done).replayed) return true;
+    ctx.deps.publish.changed({ ask: end });
+    // The ferret that asked there hears of it too, where it is another one.
+    if (from.row.from_ferret !== ferret)
+      await tellLeads(
+        ctx,
+        undefined,
+        [from.row],
+        `item-said:${String(id)}:${stamp.requestId}`,
+        () =>
+          `The owner wrote on ${refOf(id)}, which was joined into ${askReference(end)}: it stands there, and went to its ferret.`,
+      );
     return true;
   }
   throw moving();
@@ -822,12 +884,12 @@ export const lineAtEnd = async (
   await sayAtEnd(
     ctx,
     by,
-    numberOf(ref),
-    { key: meta.requestId, digest: digestOf('more', [ref, { words }]) },
-    () => words,
+    ref,
+    { key: meta.requestId, digest: digestOf('more', [ref, { words }]), requestId: meta.requestId },
+    { words },
   );
 
-/** A reply to the round of an item that was joined, taken to where it went as words. A Later says nothing and is not taken. */
+/** A reply to the round of an item that was joined, taken to where it went. A Later says nothing and is not taken. */
 export async function replyAtEnd(
   ctx: TopicsContext,
   by: string,
@@ -841,6 +903,7 @@ export async function replyAtEnd(
   const stamp = {
     key: receiptKey(ref, meta.requestId),
     digest: digestOf('answer', [ref, replyPayload(answer, etag)]),
+    requestId: meta.requestId,
   };
-  return await sayAtEnd(ctx, by, numberOf(ref), stamp, from => replyWords(answer, from.stored.rounds.at(-1)?.action));
+  return await sayAtEnd(ctx, by, ref, stamp, { answer });
 }
