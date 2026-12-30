@@ -109,7 +109,7 @@ describe('a task dropped while its plan waits for the yes', () => {
 
     expect(answer.status).toBe(400);
     expect(answer.body).toContain(
-      who === 'owner' ? `bring it back first (fy task bring-back ${id})` : 'Only the owner brings it back',
+      who === 'owner' ? `bring it back first (fy task bring-back ${id})` : 'only the owner brings it back',
     );
     expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
     expect(w.asked(id)).toEqual([GONE]);

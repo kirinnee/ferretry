@@ -3,7 +3,7 @@
  * does a drop nobody can name any more. ONE function for the bring back and the stage move of a lead. Every name is invented.
  */
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskActor, TaskId } from '../../../contract/index.ts';
+import { type Task, type TaskActor, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { BoardService, type DroppedBy } from '../../../daemon/lib/board/index.ts';
 import { backSentence } from '../../../daemon/lib/work/bring-back.ts';
 import { boardTask, ferretActor, MemoryBoardStore, NOW, world } from '../../support/board.ts';
@@ -11,7 +11,7 @@ import { boardTask, ferretActor, MemoryBoardStore, NOW, world } from '../../supp
 const F1 = 'F1' as TaskId;
 const OWNER = { kind: 'owner' } as const;
 const ferret = (name: string) => ({ kind: 'ferret', ferret: name }) as const;
-const SPEC = { version: 1, markdown: '# Spec' } as never;
+const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nit is said\n' });
 
 /** F1 of `lead`, held by `child`, dropped by `by`; `notes`: later words in its story; `cut`: the drop is not in the story any more. */
 const dropped = (by: TaskActor, options: { readonly notes?: number; readonly cut?: boolean } = {}): Task => {
