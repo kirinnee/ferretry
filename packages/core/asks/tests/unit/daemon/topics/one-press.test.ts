@@ -92,7 +92,7 @@ describe('the item shows the plan and asks nothing but "Build it" or a no', () =
       {
         id: 'why-build-it',
         title: 'Why build it',
-        body: 'It is the smallest change that helps.\n\n- **Build it:** About an hour, and the shop stays open.',
+        body: 'Pick whether I change it.\n\nIt is the smallest change that helps.\n\n- **Build it:** About an hour, and the shop stays open.',
       },
     ] as never);
     await answer(question, { type: 'choice', choice: 'approve' });
@@ -149,6 +149,7 @@ describe('in doubt the question stays, and its ferret is told', () => {
     ['the tab is the one a read adds', { tabs: [{ id: 'spec-f1', 'from-work': 'spec', task: 'F1' }] }],
     ['another answer', { options: [{ label: 'Build it' }, { label: 'With a list' }] }],
     ['money', { options: [{ label: 'Build it', detail: 'It costs 20 dollars a month.' }, { label: 'No' }] }],
+    ['money, a paragraph higher', { now: `${NOW} It costs 20 dollars a month.\n\nPick whether I change it.` }],
     ['going public', { now: `${NOW}\n\nPick whether it goes live today.` }],
     ['a sign-in', { why: 'I need your sign-in at the shop for it.' }],
     ['no room for its reasons', { tabs: [...showing('F1'), { id: 'why-build-it', title: 'Mine', body: 'Words.' }] }],
@@ -206,6 +207,58 @@ test('another item was joined into it, or stands beside it: its question stays, 
   expect([await read(told), await read(waits)].map(each => JSON.stringify([each.agenda, each.page]))).toEqual(before);
   await topics.onePressAll();
   expect(await asks(id)).toBe('got-it');
+});
+
+const NEED = 'Read the plan in its tab. Approve starts the work, Not now leaves it.';
+const fileOf = async (id: AskId) => {
+  const { topic, agenda, page } = await read(id);
+  return itemOfRead({ id, topic, agenda, page: page as never });
+};
+/** What an older program, or a broken disk, left of an item. */
+const left = async (id: AskId, set: string) =>
+  await rig.db().mutate({
+    request: { caller: 'old', requestId: crypto.randomUUID(), digest: 'x', result: '{}' },
+    statements: [{ sql: `UPDATE ask_objects SET body_json = json_set(body_json, ${set}) WHERE ask_id = ?`, params: [Number(id.slice(1))] }],
+  });
+
+test('the last paragraph moves into the tab whole; where it is a table, nothing is taken away', async () => {
+  const says = 'It takes two evenings, and the shed is closed so long. Shall I do it?';
+  const [one, two] = [await write({ now: `${NOW}\n\n${says}` }), await write({ title: 'The door is red', tabs: showing('F2') })];
+  const table = '| Day | Hours |\n| --- | --- |\n| Monday | 2 |';
+  await left(two, `'$.whereWeAre', '${NOW}\n\n${table}'`);
+  await plan();
+  await plan('F2');
+  const [first, second] = [await fileOf(one), await fileOf(two)];
+  expect(first.now).toBe(`${NOW}\n\n${NEED}`);
+  expect(JSON.stringify(first.tabs)).toContain(says);
+  expect([second.type, second.now]).toEqual(['got-it', `${NOW}\n\n${table}\n\n${NEED}`]);
+});
+
+test('an item that would not fit, or that does not read, stays as it is and holds up no other', async () => {
+  await plan();
+  await plan('F2');
+  await plan('F3');
+  const good = await write();
+  const long = await write({ title: 'The door is red', tabs: showing('F2'), now: `${'word '.repeat(476)}end.\n\nPick one.` });
+  const broken = await write({ title: 'The roof leaks', tabs: showing('F3') });
+  await left(broken, `'$.page.tabs', 7, '$.page.was', json('{"fromWork":"spec"}')`);
+  const { etag } = await read(long);
+  expect(await topics.onePressAll()).toEqual([expect.stringContaining(`${broken}: `)]);
+  expect(await asks(good)).toBe('got-it');
+  expect([await asks(long), (await read(long)).etag]).toEqual(['choice', etag]);
+  expect((await topics.onePress(long)).hint).toContain('&F2');
+});
+
+test('the item was given back to its ferret with a question: the clock does not answer for it, and the button rests', async () => {
+  await plan();
+  const id = await write();
+  await rig.service().answer('asks', id, { effect: 'needs-info', text: 'Which letters?', version: 1 } as never, meta('device:phone'));
+  const { etag, waiting } = await read(id);
+  expect(waiting).toBe('ferret');
+  await topics.onePressAll();
+  await topics.onePressAll();
+  const after = await read(id);
+  expect([after.etag, after.action.type, after.hung?.[0]?.state]).toEqual([etag, 'choice', 'resting']);
 });
 
 test('the plan ends without a word of the owner: the item leaves their list and is its ferret’s again', async () => {

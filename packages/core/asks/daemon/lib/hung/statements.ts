@@ -406,7 +406,7 @@ export const planHomeless: Plan = {
 export const ASK_BESIDE: Plan = {
   sql: `SELECT DISTINCT i.id FROM raise_keys f JOIN raise_keys o ON o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT)
         JOIN asks i ON i.id = o.ask_id JOIN ask_objects b ON b.ask_id = i.id
-        WHERE f.raiser = '${OFFERED}' AND i.state = 'open' AND b.action = 'choice' AND instr(b.body_json, '"fromWork":"spec"') > 0 ORDER BY i.id LIMIT 50`,
+        WHERE f.raiser = '${OFFERED}' AND i.state = 'open' AND b.action = 'choice' AND instr(b.body_json, '"fromWork":"spec"') > 0 ORDER BY i.id DESC LIMIT 50`,
   params: [],
 };
 /** The offers whose question is over: an older program answered it. */

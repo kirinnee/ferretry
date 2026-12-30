@@ -12,6 +12,7 @@ import {
   AskRefusedError,
   type AskRef,
   type ItemDocument,
+  ItemReplaceSchema,
   itemOfRead,
   MAX_ITEM_TABS,
   NOT_NEEDED,
@@ -40,12 +41,18 @@ const NEED = 'Read the plan in its tab. Approve starts the work, Not now leaves 
 type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;
 
 /** What is to be done about the item's own question: the item without it, or a word to its ferret. `undefined`: it asks nothing a plan on it asks. */
-export type OnePress = { readonly item: Written } | { readonly tell: string };
+interface OnePress {
+  readonly tell: string;
+  /** The item without its question; absent: the question stays. */
+  readonly item?: Written;
+}
 
 /** `page`: the item as its ferret WROTE it. A read adds a tab for each plan that waits on an item, so in a read every such item seems to show it. */
-export function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress | undefined {
+function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress | undefined {
   const { action } = read;
   if (read.state !== 'open' || read.answering === true || read.request !== undefined) return undefined;
+  // The owner wrote something: it is the ferret's turn, and only its own next word brings a button back.
+  if (read.waiting !== 'owner' || read.hung?.some(act => act.state === 'resting') === true) return undefined;
   if (page?.type !== 'choice' || action.type !== 'choice') return undefined;
   const build = action.options.find(option => BUILD.test(option.label));
   const waiting = (read.hung ?? []).filter(act => act.state !== 'ended');
@@ -66,18 +73,21 @@ export function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress
     // Added by the machine at a read, and written back with the file: the ferret put no plan there.
     !plans[0].id.startsWith(actTabId(plan)) &&
     options.every(option => BUILD.test(option.label) || NOT_BUILD.test(option.label));
-  const asked = [item.title, needOf(now), why, ...options.map(option => option.detail)];
+  const asked = [item.title, now, why, item.after, ...options.map(option => option.detail)];
   const room = own.length < MAX_ITEM_TABS && !own.some(tab => tab.id === TAB);
   if (!marked || !room || saysHeavy(asked) || asked.some(text => text !== undefined && SIGN_IN.test(text)))
     return { tell };
-  // Nothing the ferret wrote is lost: only the sentence for the press that is gone gives way to one for the press that is there.
+  // Nothing the ferret wrote is lost: the paragraph that asks for the press that is gone moves into the tab, whole.
+  const asks = needOf(now) === undefined ? undefined : paragraphs(now).at(-1);
+  const told = asks === undefined ? now : paragraphs(now).slice(0, -1).join('\n\n');
   const says = options.flatMap(({ label, detail }) => (detail === undefined ? [] : [`- **${label}:** ${detail}`]));
   return {
+    tell,
     item: {
       ...rest,
       type: 'got-it',
-      now: [...paragraphs(now).slice(0, -1), NEED].join('\n\n'),
-      tabs: [...own, { id: TAB, title: 'Why build it', body: [why, says.join('\n')].filter(Boolean).join('\n\n') }],
+      now: [told, NEED].filter(Boolean).join('\n\n'),
+      tabs: [...own, { id: TAB, title: 'Why build it', body: [asks, why, says.join('\n')].filter(Boolean).join('\n\n') }],
     } as Written,
   };
 }
@@ -95,14 +105,15 @@ export async function foldOne(
   const stored = JSON.parse((await objectOf(ctx, numberOf(ref))).body_json) as StoredAgenda;
   const press = onePressOf(read, stored.page);
   if (press === undefined) return {};
-  if ('tell' in press) return { hint: press.tell };
-  if (read.lead === undefined) return {};
+  // One that would not fit, or that today's rules take no more, stays as it is.
+  const input = ItemReplaceSchema.safeParse({ etag: read.etag, item: press.item });
+  if (press.item === undefined || !input.success || read.lead === undefined) return { hint: press.tell };
   try {
     const { etag } = await replaceItem(
       ctx,
       'asks',
       ref,
-      { etag: read.etag, item: press.item } as never,
+      input.data,
       { requestId: `one-press:${read.etag}`, by: read.lead },
       { ferret: false },
     );
@@ -116,7 +127,13 @@ export async function foldOne(
   }
 }
 
-/** Every so often, and when a plan is put up: an item written before its plan, or by an older program. */
-export async function foldAll(ctx: TopicsContext): Promise<void> {
-  for (const { id } of await ctx.deps.store.rows<{ readonly id: number }>(ASK_BESIDE)) await foldOne(ctx, idText(id));
+/**
+ * Every so often, and when a plan is put up: an item written before its plan, or by an older program. Each by itself: one that breaks holds up no other. The
+ * answer says which broke, and why.
+ */
+export async function foldAll(ctx: TopicsContext): Promise<readonly string[]> {
+  const broke: string[] = [];
+  for (const { id } of await ctx.deps.store.rows<{ readonly id: number }>(ASK_BESIDE))
+    await foldOne(ctx, idText(id)).catch((error: unknown) => broke.push(`${idText(id)}: ${String(error)}`));
+  return broke;
 }

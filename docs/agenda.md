@@ -1208,9 +1208,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
     presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone; for one raised with
     `onItemOnly` the plugin that raised it says it sooner (the Board: [board.md](board.md)).
   - **One press for one plan** (`daemon/lib/topics/one-press.ts`): an open item that shows a waiting plan in a tab of its own (`from-work: spec`) and asks nothing but "Build it" or a no
-    (No, Not now, Not yet, Later, Change it) loses that question: it becomes a `got-it` with the buttons of the plan alone, its reasons and what each answer does move into the tab "Why build it", and its
+    (No, Not now, Not yet, Later, Change it) loses that question: it becomes a `got-it` with the buttons of the plan alone, its last paragraph, its reasons and what each answer does move into the tab "Why build it", and its
     ferret hears one answer. It happens when the item is written, when the plan is put up, and every half minute for what an older program left. The mark is what the ferret set, never a guess from its sentences:
-    an item that only names the task, shows two plans, is joined with another item, offers any other answer, or speaks of money, a sign-in, deleting or going public in its question keeps its question, and its ferret is told in the answer
+    an item that only names the task, shows two plans, is joined with another item, offers any other answer, or speaks of money, a sign-in, deleting or going public keeps its question, and its ferret is told in the answer
     of the command. Never the other way: "Build it" is no yes to a plan that waits. GAP: between the two writes, well under a second, both can be pressed.
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
