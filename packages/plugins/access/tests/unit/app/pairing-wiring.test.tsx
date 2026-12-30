@@ -100,8 +100,8 @@ describe('"Pair a phone" in the command bar', () => {
     expect(changes).toBe(1);
     expect(entries).toHaveLength(1);
     expect(entries[0]?.label).toBe('Pair a phone with this machine');
-    const seen: (string | null)[] = [];
-    pairPhoneRequests.subscribe(() => seen.push(pairPhoneRequests.snapshot()));
+    const seen: (string | undefined)[] = [];
+    pairPhoneRequests.subscribe(() => seen.push(pairPhoneRequests.snapshot()?.daemon));
     entries[0]?.run();
     expect(seen).toEqual(['d1']);
     pairPhoneRequests.close();

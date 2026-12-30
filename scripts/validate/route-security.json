@@ -4413,6 +4413,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/pair/asks",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "pairing",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "pairing",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/pair/code/:pairingId",
       "minimum": "operator",
       "caller": "person",
@@ -10735,6 +10751,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/pair/asks/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "pairing",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "pairing",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/pair/code",
       "minimum": "operator",
       "caller": "person",
@@ -14903,6 +14935,14 @@
       "key": "lessons_suggest",
       "minimum": "authenticated",
       "caller": "any",
+      "guard": "none"
+    },
+    {
+      "table": "tool",
+      "key": "pair_ask",
+      "minimum": "authenticated",
+      "caller": "any",
+      "privilegedOnly": true,
       "guard": "none"
     },
     {

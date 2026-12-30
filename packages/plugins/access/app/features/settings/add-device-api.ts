@@ -21,6 +21,9 @@
  */
 
 import {
+  type PairAskRights,
+  type PairAsksView,
+  PairAsksViewSchema,
   type DeviceForm,
   type DeviceGrantsPatch,
   DeviceGrantsPatchSchema,
@@ -34,6 +37,7 @@ import {
   PairingCodeStatusResponseSchema,
   type PairingId,
 } from '../../../contract/index.ts';
+import { z } from 'zod';
 import type { IFyApiClient } from '../../shell-pairing.ts';
 
 /** The only client capability this surface uses. */
@@ -49,11 +53,36 @@ export const PAIRED_DEVICES_PATH = '/v1/pair/devices';
  * the redeeming device says about itself is untrusted, so the form travels in the mint and the daemon holds it with the
  * code. The redeeming device still names ITSELF. The request schema is strict, so a field invented here is refused.
  */
-export async function mintPairingCode(client: PairingClient, form: DeviceForm): Promise<PairingCodeMintResponse> {
+export async function mintPairingCode(
+  client: PairingClient,
+  form: DeviceForm,
+  /** What the person chose on the screen of a ferret's ask: the rights, and the ask the code is made for (`docs/pairing.md`). */
+  forAsk?: { readonly grants: PairAskRights; readonly ask?: string },
+): Promise<PairingCodeMintResponse> {
   return await client.request(PAIRING_CODE_PATH, PairingCodeMintResponseSchema, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ form }),
+    body: JSON.stringify(
+      forAsk === undefined
+        ? { form }
+        : { form, grants: forAsk.grants, ...(forAsk.ask === undefined ? {} : { ask: forAsk.ask }) },
+    ),
+  });
+}
+
+export const PAIR_ASKS_PATH = '/v1/pair/asks';
+
+/** The asks of ferrets that wait for a device to be added: names and words, never a code. */
+export async function readPairAsks(client: PairingClient): Promise<PairAsksView> {
+  return await client.request(PAIR_ASKS_PATH, PairAsksViewSchema, { quiet: true });
+}
+
+/** The person's no to one ask. The yes is the mint above, which names the ask. */
+export async function refusePairAsk(client: PairingClient, id: string): Promise<void> {
+  await client.request(`${PAIR_ASKS_PATH}/answer`, z.looseObject({}), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, answer: 'no' }),
   });
 }
 
