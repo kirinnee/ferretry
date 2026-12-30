@@ -4,7 +4,7 @@
  * CLASS B (snapshots): a topic or agenda is read as one moment, never a row from one version and a document from another.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { agendaAnswerId } from '../../../../daemon/lib/agenda-answers.ts';
+import { agendaAnswerId } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';

@@ -10,6 +10,7 @@
 
 import type { PluginFeed } from '@ferretry/kernel/manifest';
 import { createElement, type ReactNode, useContext, useEffect, useMemo, createContext } from 'react';
+import { DraftSnapshotSchema } from '../../contract/index.ts';
 import { uploadAttachment } from './attachment-upload.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
 import {
@@ -35,6 +36,13 @@ export const outboxSender = (
       type: file.type,
       arrayBuffer: async () => await file.blob.arrayBuffer(),
     }).then(view => ({ id: view.id, filename: view.filename })),
+  draft: async (ferretId, slot) =>
+    DraftSnapshotSchema.parse(
+      await client.call('GET /v1/ferrets/:ferretId/shared-draft', {
+        params: { ferretId },
+        ...(slot === undefined ? {} : { query: { item: slot } }),
+      }),
+    ),
 });
 
 export interface OutboxWatchEnvironment {

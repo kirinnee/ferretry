@@ -83,8 +83,20 @@ export const RUNNER_KEYS = ['tmux', 'acp'] as const;
 export const RunnerKeySchema = z.enum(RUNNER_KEYS);
 export type RunnerKey = z.infer<typeof RunnerKeySchema>;
 
-/** A login kind key under `logins` (§4.4). */
-export const LOGIN_KIND_KEYS = ['anthropic', 'openai', 'api-key', 'proxy', 'endpoint', 'chatgpt'] as const;
+/**
+ * A login kind key under `logins` (§4.4). `kiro` and `antigravity` are those tools' own sign-ins kept as a login of their own;
+ * nothing fills them yet (`ports-pending/unwired/hook-logins-kiro.json`, `…-antigravity.json`).
+ */
+export const LOGIN_KIND_KEYS = [
+  'anthropic',
+  'openai',
+  'api-key',
+  'proxy',
+  'endpoint',
+  'chatgpt',
+  'kiro',
+  'antigravity',
+] as const;
 export const LoginKindKeySchema = z.enum(LOGIN_KIND_KEYS);
 export type LoginKindKey = z.infer<typeof LoginKindKeySchema>;
 

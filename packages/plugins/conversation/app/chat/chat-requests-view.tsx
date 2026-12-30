@@ -2,11 +2,16 @@
  * THE REQUESTS OF A FERRET, DRAWN BETWEEN THE MESSAGES OF ITS CHAT. One card per Request through the same seam as the window, an item and a list
  * (`RequestHere`, surface `chat`): the card itself where its kind may be drawn whole outside the window, "Open the request" where not, and a quiet line,
  * from the machine's own record, once it is over. A press here is the same press as in the window; the window never opens over a card that stands in sight.
+ *
+ * A card that carries the Undo of a change (`afterwards`) is drawn in the LIFT, the strip at the foot of the chat's own box, and not between the rows:
+ * the ferret's follow-up message comes in within a second and the chat follows its tail, which would take the card, and its Keep, out of sight for most
+ * of the ten seconds. The strip is above the composer and below whatever the page holds over the chat, so nothing covers it.
  */
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
 import { nameTheFerret, requestEnd } from '@ferretry/core-asks/contract/v2';
 import { expectRequestOnScreen, RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ChatRequestRows, readChatRequests } from './chat-requests-read.ts';
 import type { ChatRequestPlan } from './chat-requests-plan.ts';
@@ -18,6 +23,8 @@ interface Place {
   readonly refresh: () => void;
   /** What this chat calls its ferret: the stored title of a Request names none. */
   readonly ferretName?: string | undefined;
+  /** The strip at the foot of the chat where a card with an Undo stands; none where the chat has no such place. */
+  readonly lift?: HTMLElement | null | undefined;
 }
 
 const ChatRequestsContext = createContext<Place | null>(null);
@@ -27,15 +34,17 @@ export function ChatRequestsProvider({
   plan,
   refresh,
   ferretName,
+  lift,
   children,
 }: {
   readonly daemon: string;
   readonly plan: ChatRequestPlan;
   readonly refresh: () => void;
   readonly ferretName?: string | undefined;
+  readonly lift?: HTMLElement | null | undefined;
   readonly children: ReactNode;
 }) {
-  const place = useMemo(() => ({ daemon, plan, refresh, ferretName }), [daemon, plan, refresh, ferretName]);
+  const place = useMemo(() => ({ daemon, plan, refresh, ferretName, lift }), [daemon, plan, refresh, ferretName, lift]);
   return <ChatRequestsContext.Provider value={place}>{children}</ChatRequestsContext.Provider>;
 }
 
@@ -47,7 +56,12 @@ const clockOf = (at: string): string => {
 
 function ChatRequest({ request }: { readonly request: FerretRequest }) {
   const place = useContext(ChatRequestsContext);
+  const feed = useRequestFeed(place?.daemon ?? '');
   if (place === null) return null;
+  const lifted =
+    place.lift !== undefined &&
+    place.lift !== null &&
+    (feed?.cards ?? []).some(card => card.ask === request.id && card.afterwards === true);
   const end = request.state === 'open' ? undefined : requestEnd(request, clockOf);
   const over =
     end === undefined ? undefined : (
@@ -58,9 +72,12 @@ function ChatRequest({ request }: { readonly request: FerretRequest }) {
         when={end.when}
       />
     );
+  const card = (
+    <RequestHere ask={request.id} daemon={place.daemon} over={over} onAnswered={place.refresh} surface="chat" />
+  );
   return (
-    <div className="fy-chat-request" data-chat-request={request.id}>
-      <RequestHere ask={request.id} daemon={place.daemon} over={over} onAnswered={place.refresh} surface="chat" />
+    <div className="fy-chat-request" data-chat-request={request.id} data-chat-request-lifted={lifted ? '' : undefined}>
+      {lifted && place.lift !== undefined && place.lift !== null ? createPortal(card, place.lift) : card}
     </div>
   );
 }

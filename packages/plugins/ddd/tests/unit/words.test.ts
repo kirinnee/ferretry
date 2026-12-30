@@ -7,7 +7,16 @@ import {
 } from '@ferretry/core-asks/contract';
 import { CONTEXT_LIMITS, type Mark } from '../../contract/index.ts';
 import { readContextsFile } from '../../daemon/lib/contexts-file.ts';
-import { askForMark, pageLines, planLinesOf, reviewText, tagOf, workText } from '../../daemon/lib/words.ts';
+import {
+  agreedIn,
+  askForMark,
+  missingFrom,
+  pageLines,
+  planLinesOf,
+  reviewText,
+  tagOf,
+  workText,
+} from '../../daemon/lib/words.ts';
 import { SHOP } from '../support/shop.ts';
 
 const known = readContextsFile(SHOP).contexts;
@@ -40,7 +49,6 @@ describe('what ddd says', () => {
       'Orders: What a customer asked for, from the basket to the delivery day.',
       'What belongs to it: services/orders, web/checkout',
       'What it may use: Stock (for the free amount of a thing, through services/stock/api)',
-      'Stays in Orders.',
     ]);
   });
 
@@ -51,6 +59,14 @@ describe('what ddd says', () => {
     ]);
     expect(pageLines(over).at(-1)).toBe('Crosses into Stock: needs the free amount');
     expect(pageLines(over)).not.toContain('Stands in Orders.');
+    const many = Array.from({ length: CONTEXT_LIMITS.crossings + 2 }, (_, at) => ({
+      context: 'Stock',
+      why: `w${String(at)}`,
+    }));
+    expect(pageLines({ ...over, crossings: many }).slice(-2)).toEqual([
+      'Crosses into Stock: w4',
+      'And 2 more crossings.',
+    ]);
   });
 
   test('two contexts are both named, the row shows the first', () => {
@@ -80,12 +96,25 @@ describe('what ddd says', () => {
     expect(text).toContain('A folder of no context (root files, docs, shared tools) is not one by itself.');
   });
 
+  test('what the plan names is agreed, and what it does not name is asked for again', () => {
+    const mark: Mark = { ...over, crossings: [...over.crossings, { context: 'Payments', why: 'takes the money' }] };
+    const named = '## Also in this plan\n\n- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n';
+    expect(agreedIn(mark, named).crossings).toEqual(over.crossings);
+    expect(agreedIn(mark, named.replace(' (new)', '')).crossings).toEqual([]);
+    expect(agreedIn(mark, undefined).crossings).toEqual([]);
+    expect(missingFrom(over, named, 'F12', 'fy')).toBeUndefined();
+    expect(missingFrom(mark, named, 'F12', 'fy')).toBe(
+      'The plan of F12 does not name a crossing, so no yes covers it. Write it again with `fy task spec`. Missing: Payments',
+    );
+    expect(PlaceSentenceSchema.safeParse(missingFrom(biggest, '', 'F123456', 'fy')).success).toBe(true);
+  });
+
   test('a context that says only what it is gets only that', () => {
     const bare: Mark = {
       contexts: [{ name: 'Orders', desc: 'What was asked for.', folders: [], uses: [{ context: 'Stock' }] }],
       crossings: [],
     };
-    expect(pageLines(bare)).toEqual(['Orders: What was asked for.', 'What it may use: Stock', 'Stays in Orders.']);
+    expect(pageLines(bare)).toEqual(['Orders: What was asked for.', 'What it may use: Stock']);
     expect(workText(bare, 'F1', 'fy')).not.toContain('Folders:');
   });
 

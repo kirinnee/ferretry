@@ -53,6 +53,8 @@ export interface PreparedFile {
   readonly isNew: boolean;
   /** The version of the file this was made from: a write names it, so a file that moved is never written. */
   readonly etag: string;
+  /** What the file said when this was made: the Undo of a yes puts it back. */
+  readonly before: string;
   readonly text: string;
   readonly loosens: readonly string[];
   readonly lines: readonly SettingLine[];
@@ -300,6 +302,7 @@ export async function prepareSettings(
       ...(note === undefined ? {} : { note }),
       isNew: !file.exists,
       etag: file.etag,
+      before: file.text ?? '',
     };
     if (lines.length === 0) {
       files.push({ ...common, text: file.text ?? '', loosens: [], lines: [] });

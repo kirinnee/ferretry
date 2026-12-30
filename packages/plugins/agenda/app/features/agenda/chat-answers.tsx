@@ -139,7 +139,7 @@ const GOES: Readonly<Record<Exclude<InBox, undefined>, string>> = {
   more: 'What is in the box goes with your answer.',
 };
 /** They stood there before, they are a command, or the item takes a press alone. */
-const LONG = 'Too long for an answer: the arrow sends it as a message about this.';
+const LONG = 'Too long: the arrow sends it as a message.';
 const TO_CHAT = 'Arrow: to the chat. An answer takes this along.';
 
 /** Items whose answers were put away here, by the words they asked with: written anew, they stand here again. */
@@ -297,10 +297,10 @@ function Answers({
     itemAtBox({
       title,
       send: () => sendWords.current(),
-      longer: { than: FORM_ANSWER_LIMIT, item: itemOnScreen({ id: row.id, title }, ready).item },
+      longer: { than: FORM_ANSWER_LIMIT, item: itemOnScreen(row, ready) },
     });
     return () => itemAtBox(undefined);
-  }, [takes, title, itemAtBox, row.id, ready]);
+  }, [takes, title, itemAtBox, row, ready]);
   if (hidden) return null;
   return (
     <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id} ref={at}>

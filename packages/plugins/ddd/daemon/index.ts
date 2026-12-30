@@ -7,6 +7,7 @@ import { MarkFiles } from './adapters/mark-files.ts';
 import { MarkBook } from './lib/mark-book.ts';
 import { dddPlaces } from './lib/place-source.ts';
 import { Things } from './lib/things.ts';
+import { ulNames } from './lib/ul-names.ts';
 import { dddRoutes } from './routes.ts';
 
 /** ddd's daemon half: reads a project's contexts, keeps which thing stands in which, and says it in the general places. */
@@ -31,7 +32,10 @@ export default implementDaemon(manifest, {
     });
     return {
       routes: dddRoutes(book, things, files),
-      hooks: { places: () => [{ id: 'ddd', item: dddPlaces(things, files, kernel.identity.binaries.client) }] },
+      hooks: {
+        places: () => [{ id: 'ddd', item: dddPlaces(things, files, kernel.identity.binaries.client) }],
+        'ul.spaces': () => [{ id: 'ddd', item: ulNames(things, book) }],
+      },
     };
   },
 });

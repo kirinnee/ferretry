@@ -95,6 +95,7 @@ import {
   sameCarrier,
 } from '../lib/connection.ts';
 import { hostedAllowanceSentence } from '../lib/relay-allowance.ts';
+import { tunnelCannotOpen } from '../lib/tunnel-blocked.ts';
 import { noTunnelReason, TUNNEL_SWITCHED_OFF, type TunnelServiceState } from '../lib/tunnel-service.ts';
 import {
   type CarrierSocketDependencies,
@@ -467,6 +468,9 @@ const HOSTED_ONLY_CODES: ReadonlySet<number> = new Set([
  * in this device's local time (R159); every other failure keeps the words the carrier gave, and its close code.
  */
 const legDetail = (failure: LegFailure): string =>
+  // A tunnel the browser could not even open says which side fails and which address (`lib/tunnel-blocked.ts`): the
+  // browser reports a block, a missing name and a refusal alike (1006, no reason), so the words claim no cause.
+  (failure.method.kind === 'tunnel' && !failure.opened ? tunnelCannotOpen(failure.method.tunnelUrl) : undefined) ??
   (failure.code === RELAY_CLOSE_CODES.hostedBandwidth ? hostedAllowanceSentence(failure.reason) : undefined) ??
   `${failure.reason} (${String(failure.code)})`;
 
