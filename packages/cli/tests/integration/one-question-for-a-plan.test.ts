@@ -113,6 +113,6 @@ it('an item that names no task while a plan waits alone goes back once with the 
   const back = await add('A lamp for the night', gotIt());
   expect(back.code).not.toBe(0);
   expect(back.out + back.err).toContain(`links: {tasks: [${id}]}`);
-  expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Night lamp')]);
+  expect((await fresh()).map(row => row.title)).toEqual([]);
   expect((await add('A lamp for the night', gotIt())).code).toBe(0);
 });
