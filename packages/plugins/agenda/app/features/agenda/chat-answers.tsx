@@ -18,7 +18,7 @@
 
 import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { answeredInChat, saysHeavy } from '@ferretry/core-asks/contract/v2';
+import { answeredInChat, type ReplyItem, saysHeavy } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
@@ -30,21 +30,30 @@ import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import { takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
-import { askAnswers } from '../../lib/ask-answer.ts';
+import { askAnswers, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
 import { answerWordsKey } from '../../lib/ask-answers.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
-import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
+import { boxHolds, boxWords, emptyBoxOf, isTooLong, tooLong, withWords } from '../../lib/box-words.ts';
 import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
 import { toneOf } from '../../lib/item-cards.ts';
 import { askedOf, itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
-import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
+import { itemOnScreen } from '../../lib/reply-item.ts';
+import { composerQuoteTarget, daemonFerretScope, isCommandWords, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 
 /** The chat's own door to its box (`ConversationAboveComposerProps.itemAtBox`), as far as it is used here. */
-export type ItemAtBox = (item: { readonly title: string; readonly send: () => void } | undefined) => void;
+export type ItemAtBox = (
+  item:
+    | {
+        readonly title: string;
+        readonly send: () => void;
+        readonly longer: { readonly than: number; readonly item: ReplyItem };
+      }
+    | undefined,
+) => void;
 
 /** An answer the machine did not take, in words, until the owner has seen it. */
 interface Refused {
@@ -57,8 +66,10 @@ type InBox = 'words' | 'more' | undefined;
 
 interface Box {
   readonly holds: InBox;
-  /** What it holds stood there before the answers came: it was written for something else. */
-  readonly before: boolean;
+  /** It stood there before the answers came, so it was written for something else; or it is a command to the agent's program. */
+  readonly forChat: boolean;
+  /** More than an answer holds: the arrow sends it as a message about the item. */
+  readonly long: boolean;
 }
 
 /** Whose words stand in a chat's box: the item under which they were begun. For this page load, so a chat that is left and opened again knows it still. */
@@ -69,7 +80,7 @@ function useInBox(
   at: { readonly current: HTMLElement | null },
   { daemon, ferret, item, drawn }: { daemon: string; ferret: string; item: string; drawn: boolean },
 ): Box {
-  const [inBox, setInBox] = useState<Box>({ holds: undefined, before: true });
+  const [inBox, setInBox] = useState<Box>({ holds: undefined, forChat: true, long: false });
   useLayoutEffect(() => {
     if (!drawn) return undefined;
     const key = `${daemon}/${ferret}`;
@@ -78,8 +89,11 @@ function useInBox(
       const holds = (box?.draft().trim() ?? '') !== '' ? 'words' : box?.holdsMore?.() === true ? 'more' : undefined;
       // An empty box belongs to what is in sight, and so does what is typed in it from then on.
       if (box !== null && holds === undefined) begunUnder.set(key, item);
-      const before = begunUnder.get(key) !== item;
-      setInBox(last => (last.holds === holds && last.before === before ? last : { holds, before }));
+      const forChat = begunUnder.get(key) !== item || isCommandWords(box?.draft() ?? '');
+      const long = isTooLong(box?.draft().trim() ?? '');
+      setInBox(last =>
+        last.holds === holds && last.forChat === forChat && last.long === long ? last : { holds, forChat, long },
+      );
     };
     look();
     const foot = at.current?.closest('.fy-chat-input') ?? null;
@@ -124,8 +138,9 @@ const GOES: Readonly<Record<Exclude<InBox, undefined>, string>> = {
   words: 'Your words go with your answer.',
   more: 'What is in the box goes with your answer.',
 };
-/** They stood there before, or the item takes a press alone. */
-const TO_CHAT = 'An answer takes this along, the arrow does not.';
+/** They stood there before, they are a command, or the item takes a press alone. */
+const LONG = 'Too long for an answer: the arrow sends it as a message about this.';
+const TO_CHAT = 'Arrow: to the chat. An answer takes this along.';
 
 /** Items whose answers were put away here, by the words they asked with: written anew, they stand here again. */
 const putAway = new Map<string, string>();
@@ -269,7 +284,7 @@ function Answers({
   const full = useFootFull(content, !hidden);
   const inBox = useInBox(at, { daemon, ferret, item: row.id, drawn: !hidden });
   // Words alone are an answer to what a ferret asks itself, in its own round; an older kind of question takes a press.
-  const takes = !hidden && !inBox.before && ready !== undefined && takesWords(shown?.raisedBy, ready);
+  const takes = !hidden && !inBox.forChat && ready !== undefined && takesWords(shown?.raisedBy, ready);
   const sendWords = useRef((): void => undefined);
   sendWords.current = () => {
     if (ready === undefined || giving.current) throw new Error('Your answer is on its way.');
@@ -279,9 +294,13 @@ function Answers({
   };
   useEffect(() => {
     if (!takes || itemAtBox === undefined) return undefined;
-    itemAtBox({ title, send: () => sendWords.current() });
+    itemAtBox({
+      title,
+      send: () => sendWords.current(),
+      longer: { than: FORM_ANSWER_LIMIT, item: itemOnScreen({ id: row.id, title }, ready).item },
+    });
     return () => itemAtBox(undefined);
-  }, [takes, title, itemAtBox]);
+  }, [takes, title, itemAtBox, row.id, ready]);
   if (hidden) return null;
   return (
     <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id} ref={at}>
@@ -326,7 +345,7 @@ function Answers({
         <div className="fy-chat-answers__content" ref={content}>
           {inBox.holds === undefined ? null : (
             <p className="fy-chat-answers__goes" data-box-goes={inBox.holds} data-arrow-to={takes ? 'item' : 'chat'}>
-              {takes ? GOES[inBox.holds] : TO_CHAT}
+              {!takes ? TO_CHAT : inBox.long ? LONG : GOES[inBox.holds]}
             </p>
           )}
           {/* Back from being folded they are new again: the finger that made the room is still on the screen. */}

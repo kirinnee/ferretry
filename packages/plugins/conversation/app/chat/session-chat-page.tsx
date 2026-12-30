@@ -36,7 +36,7 @@ import {
   useHeadCovered,
   usePageCovered,
 } from '@ferretry/app';
-import type { LiveActivityFeed } from '@ferretry/app';
+import { isCommandWords, type LiveActivityFeed } from '@ferretry/app';
 import { cn, useEnterPause } from '@ferretry/app/ui';
 import {
   FERRETS_FILE_OPEN_HOOK,
@@ -58,7 +58,7 @@ import {
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
-import { composerApi } from '../composer/composer-api.ts';
+import { type ComposerApi, composerApi } from '../composer/composer-api.ts';
 import type { FormFields } from '../composer/app-draft-note.tsx';
 import { Composer } from '../composer/composer.tsx';
 import { useComposerPreferences } from '../composer/use-composer-preferences.ts';
@@ -140,6 +140,8 @@ export interface AskReply {
   readonly onDraft?: ((words: string) => void) | undefined;
   /** The item as it stands on the screen: a message typed under it carries all of it to the ferret. */
   readonly about?: AboutItem | undefined;
+  /** The most letters the answer of Send holds: longer words go as a message about the item. */
+  readonly most?: number | undefined;
   /**
    * Who gets an answer pressed on the item, for the line over the box of a ferret that has ended: this ferret (which starts it again when it has ended) or the
    * plugin that raised the item. Absent: it has no button to press.
@@ -384,6 +386,7 @@ export function SessionChatPage({
   const aboutItem = useRef(ask?.about);
   aboutItem.current = ask?.about;
   const sendForm = answerForm ?? besideBox?.send;
+  const plainApi = useMemo(() => composerApi(client), [client]);
   const onSent = useCallback(() => {
     setPinSignal(signal => signal + 1);
     onRefresh?.();
@@ -394,12 +397,26 @@ export function SessionChatPage({
       askId === undefined
         ? undefined
         : clientAbout(
-            composerApi(client),
+            plainApi,
             () => [askId],
             () => aboutItem.current,
           ),
-    [client, askId],
+    [plainApi, askId],
   );
+  /** What is no answer under the item in sight goes as a message: a command to the agent itself (from the chat's own box), a text too long for an answer with the item. */
+  const formLeaves = (words: string): ComposerApi | undefined => {
+    const typed = words.trim();
+    if (besideBox === undefined) return ask?.most !== undefined && typed.length > ask.most ? askApi : undefined;
+    if (isCommandWords(typed)) return plainApi;
+    const { longer } = besideBox;
+    return longer === undefined || typed.length <= longer.than
+      ? undefined
+      : clientAbout(
+          plainApi,
+          () => [longer.item.id],
+          () => ({ item: longer.item }),
+        );
+  };
   // LIVE is not WORKING. `running` means the agent's terminal is up; whose turn it is comes from the daemon's turn
   // watcher (`state.turnState`, read through `session-activity.ts`). The pane is Terminals' to read, and the line says
   // what the harness itself says on it, so the page reads one visible frame through Terminals' snapshot route while the
@@ -810,6 +827,7 @@ export function SessionChatPage({
                       ? {
                           // An item's Send answers IT, from the press itself: never a chat message, never the outbox.
                           onFormSend: sendForm,
+                          formLeaves,
                           ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                           ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                         }

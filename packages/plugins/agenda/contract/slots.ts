@@ -62,6 +62,8 @@ export interface AgendaConversationSlotProps {
    * `needsPress`: only a press can allow what it asks, and the message says so. Absent while it is not read.
    */
   readonly about?: { readonly item: ReplyItem; readonly needsPress?: boolean };
+  /** The most letters Send's answer holds: longer words go as a message about the item. Absent: they are Send's all the same. */
+  readonly most?: number;
   /**
    * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
    * the plugin's). Absent: the ask has no button to press. The line over the box of a ferret that has ended promises a start by it.

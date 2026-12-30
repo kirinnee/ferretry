@@ -561,6 +561,22 @@ describe('SessionChatPage', () => {
     expect(inItem.itemAtBox).toBeUndefined();
   });
 
+  test('under an item above it, a command goes to the chat plain and a text too long for an answer with the item', () => {
+    const page = draw();
+    const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
+    const item = { id: 'A5', title: 'Roses or ferns?', questions: [{ question: 'Which first?', choices: ['Roses'] }] };
+    run(() => slot().itemAtBox({ title: item.title, send: () => undefined, longer: { than: 10, item } }));
+    const leaves = (words: string) => page.root.findByType(Composer).props.formLeaves(words);
+    expect(leaves('the roses')).toBeUndefined();
+    expect([referencesOf(leaves('/compact')), aboutOf(leaves('/compact'))]).toEqual([[], undefined]);
+    expect([referencesOf(leaves('the roses, all')), aboutOf(leaves('the roses, all'))]).toEqual([['A5'], { item }]);
+    // The item's own page: a command under it is words, a long text a message about it.
+    const under = draw({ ask: { id: 'A3', about: { item }, most: 10, answerForm: () => undefined } });
+    const inItem = (words: string) => under.root.findByType(Composer).props.formLeaves(words);
+    expect([inItem('/compact'), inItem('the roses')]).toEqual([undefined, undefined]);
+    expect(aboutOf(inItem('the roses, all'))).toEqual({ item });
+  });
+
   test('without an ask the composer is the ferret’s own chat box: no item draft, no prefix', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.draftSlot).toBeUndefined();

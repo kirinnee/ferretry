@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
-import { Composer } from '../../../../app/composer/composer.tsx';
+import { Composer, type ComposerProps } from '../../../../app/composer/composer.tsx';
 import type { ComposerAttachmentUploader } from '../../../../app/composer/composer-attachments.ts';
 import { type AgendaId, daemonConnection, clientAbout } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
@@ -77,6 +77,7 @@ const mount = async (
   chips: readonly AgendaId[] = [],
   uploadAttachment?: ComposerAttachmentUploader,
   onFormSend?: () => void,
+  more: Pick<ComposerProps, 'formLeaves' | 'busy'> = {},
 ) => {
   const store = await storeWith(send);
   const direct: unknown[] = [];
@@ -94,6 +95,7 @@ const mount = async (
       ferretId="s1"
       {...(uploadAttachment === undefined ? {} : { uploadAttachment })}
       {...(onFormSend === undefined ? {} : { onFormSend })}
+      {...more}
     />
   );
   const tree = render(withStore ? store.provide(composer) : composer);
@@ -112,6 +114,46 @@ const mount = async (
     });
   return { store, direct, tree, type, submit, attach };
 };
+
+describe('what is no answer, while the arrow answers an item', () => {
+  const under = async (more: Pick<ComposerProps, 'formLeaves' | 'busy'>) => {
+    let answered = 0;
+    const sent: { readonly message: string; readonly now?: boolean }[] = [];
+    const box = await mount(
+      async (_ferret, body) => {
+        sent.push(body as { message: string; now?: boolean });
+        return { sendId: 's1', disposition: 'delivered' };
+      },
+      true,
+      [],
+      undefined,
+      () => (answered += 1),
+      more,
+    );
+    return { ...box, sent, answered: () => answered };
+  };
+
+  test('goes to the chat as a message, the words beside it to the item', async () => {
+    const plain = { send: async () => ({ disposition: 'delivered' }) } as never;
+    const { type, submit, sent, answered } = await under({
+      formLeaves: words => (words.startsWith('/') ? plain : undefined),
+    });
+    type('/compact');
+    await submit();
+    expect([sent.map(each => each.message), answered()]).toEqual([['/compact'], 0]);
+    type('the roses');
+    await submit();
+    expect([sent.length, answered()]).toEqual([1, 1]);
+  });
+
+  test('an interrupt is always for the agent at work: it goes to the chat, now', async () => {
+    const { type, tree, sent, answered } = await under({ busy: true });
+    type('stop, not that folder');
+    await runAsync(async () => tree.root.findByProps({ 'aria-label': 'Interrupt & send' }).props.onClick());
+    expect(sent.map(each => [each.message, each.now])).toEqual([['stop, not that folder', true]]);
+    expect(answered()).toBe(0);
+  });
+});
 
 describe('a form card’s Send, with an earlier message stuck in the device outbox', () => {
   test('answers the form once from the press and never enters the chat outbox, so nothing replays as a message later', async () => {

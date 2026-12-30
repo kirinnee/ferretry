@@ -630,7 +630,7 @@ describe('what stands in the box', () => {
     const world = worldOf([question()]);
     const root = await draw(world);
     expect(root.querySelector('[data-box-goes="words"]')?.textContent).toBe(
-      'An answer takes this along, the arrow does not.',
+      'Arrow: to the chat. An answer takes this along.',
     );
     await click(root, answer('choice-0'));
     expect(world.sent).toHaveLength(1);
@@ -647,7 +647,7 @@ describe('what stands in the box', () => {
     const root = await draw(world);
     await click(root, answer('choice-0'));
     expect(world.sent).toEqual([]);
-    expect(refusedWords(root)).toContain('Make it shorter, or send it as a message first.');
+    expect(refusedWords(root)).toContain('Make it shorter, or send it alone first, with the arrow.');
   });
 
   it('what was typed after the press stays: only the words that went leave the box', async () => {
@@ -797,13 +797,30 @@ describe('the arrow of the chat’s box', () => {
   it('never takes along what stood in the box before the answers came by themselves, until the box was empty once', async () => {
     const { root, told, type } = await over({ draft: 'about something else' }, 2);
     expect(told.at(-1)).toBeUndefined();
-    expect(goes(root)?.textContent).toBe('An answer takes this along, the arrow does not.');
+    expect(goes(root)?.textContent).toBe('Arrow: to the chat. An answer takes this along.');
     await type('about something else, and more');
     expect(told.at(-1)).toBeUndefined();
     await type('');
     expect(told.at(-1)?.title).toBe('Tonight or Monday?');
     await type('Monday is fine');
     expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+  });
+
+  it('leaves a command to the chat, and words again are a reply', async () => {
+    const { root, told, type } = await over({ draft: '' }, 6);
+    await type('/compact');
+    expect(told.at(-1)).toBeUndefined();
+    expect(goes(root)?.textContent).toBe('Arrow: to the chat. An answer takes this along.');
+    await type('/home/me is full');
+    expect(told.at(-1)?.title).toBe('Tonight or Monday?');
+  });
+
+  it('says before the press that more than an answer holds goes as a message, and gives the chat the item for it', async () => {
+    const { root, told, type } = await over({ draft: '' }, 7);
+    await type('x'.repeat(2_049));
+    expect(goes(root)?.textContent).toBe('Too long for an answer: the arrow sends it as a message about this.');
+    expect(goes(root)?.getAttribute('data-arrow-to')).toBe('item');
+    expect(told.at(-1)?.longer).toMatchObject({ than: 2_048, item: { id: 'A7', title: 'Tonight or Monday?' } });
   });
 
   it('knows words begun under the item when the chat was left and is opened again', async () => {

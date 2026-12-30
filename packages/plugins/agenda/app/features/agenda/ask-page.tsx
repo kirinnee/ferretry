@@ -73,6 +73,7 @@ import {
   askAnswers,
   boardOf,
   descriptionTextTarget,
+  FORM_ANSWER_LIMIT,
   formAnswer,
   isMachineAsk,
   notNeededBody,
@@ -792,7 +793,7 @@ export function AskPage({
       (goesWithWords(held, picked) ||
         (picked.type === 'choice' && asksForWords({ raiser: subject?.raiser }, picked.choice)));
     const along = !without && (takesWords(subject?.raisedBy, held) || goes) ? words() : '';
-    const over = tooLong(along);
+    const over = tooLong(along, picked.type === 'choice' && wantedNow === undefined);
     if (over !== undefined) {
       working(false);
       setHint(over);
@@ -1604,6 +1605,10 @@ export function AskPage({
                 },
               }),
           ...(answerable ? { answersGoTo } : {}),
+          ...(wantedNow === undefined &&
+          (stayed !== null || (wordsAnswer && filled === undefined && olderForm.state !== 'ready'))
+            ? { most: FORM_ANSWER_LIMIT }
+            : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),

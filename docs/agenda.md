@@ -1387,6 +1387,8 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
 so the item sleeps and the ferret gets them once, by the item's own delivery. Words that no answer can take stay a chat message about the item and leave it open: a quoted part of what a part of the program asks in words,
 and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+Longer words sent alone go as a message about the item, which stays open. Under answers that stand over the chat's own box a command (`/compact`, `!ls`) goes to the chat, and
+Interrupt & send is a message everywhere: neither ever answers.
 
 History keeps what he answered: the finishing row of an old-kind item stores the answer and the row it finished, so the Log shows the answer (and when he gave it) on the version he answered, before and after he taps Got it; a `needs info` reply is not an answer.
 

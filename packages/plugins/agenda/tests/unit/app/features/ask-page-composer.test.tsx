@@ -1776,6 +1776,14 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.more, 'the file leaves the box with the answer').toBe(false);
   });
 
+  it('longer than an answer holds and alone, they are the box’s to send as a message; beside filled fields they are not', async () => {
+    const { box } = await open(ITEM, undefined, colour());
+    expect(box.props.most).toBe(2_048);
+    expect(box.props.about).toMatchObject({ item: { id: 'A3' } });
+    const older = await open(CHOICE);
+    expect(older.box.props.most).toBeUndefined();
+  });
+
   it('too long beside a pressed option: how much is too much, and nothing leaves', async () => {
     const { root, type, posts, box } = await open(ITEM, undefined, colour());
     await type('x'.repeat(2_050));

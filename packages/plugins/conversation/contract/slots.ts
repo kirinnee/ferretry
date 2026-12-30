@@ -14,6 +14,8 @@
  *                                 Voice's auto-read chip (it sees the rows, the turn, what the ferret waits on and the send ledger).
  */
 
+import type { ReplyItem } from '@ferretry/core-asks/contract/v2';
+
 export const CONVERSATION_ROW_SLOT = 'conversation.row' as const;
 export const CONVERSATION_ROW_ACTIONS_SLOT = 'conversation.row-actions' as const;
 /**
@@ -241,6 +243,8 @@ export interface ConversationItemAtBox {
   readonly says?: string;
   /** The box's Send is this: the panel takes what stands in the box as the answer. It may throw the one sentence the box shows. */
   readonly send: () => void;
+  /** The most letters it takes, and the item as it stands on the screen: longer words go as a message that carries it. */
+  readonly longer?: { readonly than: number; readonly item: ReplyItem };
 }
 
 /**

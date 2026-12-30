@@ -181,6 +181,11 @@ export interface ComposerProps {
    * may throw the one sentence the box shows. The host empties the box itself when the answer goes.
    */
   readonly onFormSend?: (() => void) | undefined;
+  /**
+   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds); `undefined`: the form's.
+   * Words sent with an interrupt are always a message, through {@link ComposerProps.api}.
+   */
+  readonly formLeaves?: ((words: string) => ComposerApi | undefined) | undefined;
   /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
   readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
@@ -486,6 +491,7 @@ export function Composer({
   busy = false,
   disabled = false,
   onFormSend,
+  formLeaves,
   formFields,
   clearErrorOn,
   placeholder: placeholderProp,
@@ -1017,8 +1023,12 @@ export function Composer({
   };
 
   const submit = async (interrupt = false, byKey = false) => {
-    if (!canSubmit || submitLock.current || (onFormSend === undefined && sentFrom.current === draft)) return;
-    if (byKey && onFormSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
+    // An interrupt is for the agent at work: with words in the box it is a message, whatever item is in sight.
+    const asMessage = draft.trim() === '' ? undefined : interrupt ? api : formLeaves?.(draft);
+    const formSend = asMessage === undefined ? onFormSend : undefined;
+    const via = asMessage ?? api;
+    if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;
+    if (byKey && formSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -1026,10 +1036,10 @@ export function Composer({
       return;
     }
     // A form card's Send is the form's answer: it runs now, bound to this press's item, outside the chat's send path.
-    if (onFormSend !== undefined) {
+    if (formSend !== undefined) {
       try {
         setError(null);
-        onFormSend();
+        formSend();
       } catch (cause) {
         setError(sendFailure(cause));
       }
@@ -1051,7 +1061,7 @@ export function Composer({
         ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
         : typed || 'See the attached files.';
     const started = startSend(
-      { outbox, api, daemonId: daemon.daemonId, ferretId },
+      { outbox, api: via, daemonId: daemon.daemonId, ferretId },
       {
         message,
         attachmentIds,
@@ -1066,8 +1076,8 @@ export function Composer({
         // Files that waited for the connection: the outbox uploads them before it sends.
         files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
         interrupt,
-        references: referencesOf(api),
-        about: aboutOf(api),
+        references: referencesOf(via),
+        about: aboutOf(via),
         // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
         // at all (the send still goes) if it is not. The row is on screen before it is known.
         clear: shared.sendClear(mark),
