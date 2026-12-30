@@ -46,6 +46,12 @@ afterAll(async () => await rig.dispose());
 
 const meta = (by = 'host') => ({ requestId: crypto.randomUUID(), by });
 const number = (id: AskId): number => Number(id.slice(1));
+/** The owner writes the topic whole as it stands: the word is the same, his write leaves no version, only the note that he spoke. */
+const ownerSaysSame = async (id: AskId): Promise<void> => {
+  const read = await topics.readTopic(id, { existing: false });
+  if (read === undefined) throw new Error('no topic');
+  await topics.replaceTopic('asks', id, { etag: read.etag, topic: read.topic } as never, meta('host'));
+};
 const refusal = async (promise: Promise<unknown>): Promise<string> => {
   const error: unknown = await promise.then(
     () => undefined,
@@ -494,7 +500,7 @@ describe('nothing ends a join without a word', () => {
     expect((await bodyOf(into)).autonomy).toBe('ask');
     // The owner says "ask me every time" himself: the word is the same, his own write leaves no other trace.
     tick += 1;
-    await topics.noteOwnerWord(into);
+    await ownerSaysSame(into);
     tick += 1;
     const back = await topics.unjoinTopic('host', from);
     expect((await bodyOf(into)).autonomy).toBe('ask');
@@ -840,7 +846,7 @@ describe('what the target carries from one version to the next', () => {
     tick += 1;
     await topics.joinTopics('host', into, { from: [from] });
     tick += 1;
-    await topics.noteOwnerWord(into);
+    await ownerSaysSame(into);
     tick += 1;
     const read = await topics.readTopic(into, { existing: false });
     if (read === undefined) throw new Error('no topic');
@@ -933,7 +939,7 @@ describe('what the owner said about the word stands over every join before it', 
       expect((await bodyOf(t4)).autonomy).toBe('ask');
       // The owner says ask on T4 himself: the word is the same, only the note shows that he spoke.
       tick += 1;
-      await topics.noteOwnerWord(t4);
+      await ownerSaysSame(t4);
       tick += 1;
       await topics.joinTopics('host', t4, { from: [t11] });
       for (const id of order === 'T9 first' ? [t9, t11] : [t11, t9]) {
@@ -941,6 +947,35 @@ describe('what the owner said about the word stands over every join before it', 
         await topics.unjoinTopic('host', id);
         expect((await bodyOf(t4)).autonomy).toBe('ask');
       }
+    });
+});
+
+describe('a word the owner says about the target after the join is about the target with everything in it', () => {
+  const setWord = async (id: AskId, word: 'own' | 'ask') =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', ?) WHERE ask_id = ?", [
+      word,
+      number(id),
+    ]);
+
+  for (const old of ['ask', 'own'] as const)
+    test(`T4 asks, T9 (${old}) is joined, the owner then says on its own for T4: T4 keeps his word after the Undo and T9 has its own old word, never T4's new one`, async () => {
+      const t4 = await made();
+      const t9 = await made();
+      await setWord(t4, 'ask');
+      await setWord(t9, old);
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t9] });
+      expect((await fields.topicFields(t9))?.autonomy).toBe('ask');
+      // He says "on its own" for T4 as it stands, with T9's things in it.
+      tick += 1;
+      await setWord(t4, 'own');
+      await ownerSaysSame(t4);
+      expect((await fields.topicFields(t9))?.autonomy).toBe('own');
+      tick += 1;
+      await topics.unjoinTopic('host', t9);
+      expect((await bodyOf(t4)).autonomy).toBe('own');
+      expect((await bodyOf(t9)).autonomy).toBe(old);
+      expect((await fields.topicFields(t9))?.autonomy).toBe(old);
     });
 });
 

@@ -388,22 +388,6 @@ export const spokeWord = (id: number, at: string): Statement => ({
   params: [at, id, id],
 });
 
-/** The owner's own write of a topic's word, noted (the answer to its question notes itself in the commit that applies it). */
-export async function noteOwnerWord(ctx: TopicsContext, ref: AskRef): Promise<void> {
-  const id = numberOf(ref);
-  const at = ctx.deps.clock.now();
-  await ctx.deps.store.commit({
-    request: {
-      caller: 'asks',
-      requestId: `word-spoken:${String(id)}:${at}:${crypto.randomUUID()}`,
-      digest: digestOf('word-spoken', id),
-      result: '{}',
-    },
-    statements: [spokeWord(id, at)],
-    changes: [],
-  });
-}
-
 const spokenAtOf = async (ctx: TopicsContext, id: number): Promise<string | undefined> =>
   (
     await ctx.deps.store.one<{ at: string | null }>({
@@ -447,7 +431,7 @@ export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise
   // A fact that names the topic whatever else the join wrote (no list on the target, no record of what moved) still counts: it is read as it stands.
   const named = await ctx.deps.store.rows<{ id: number }>({
     sql: `SELECT a.id FROM asks a WHERE a.kind = 'topic' AND a.state = 'archived'
-          AND (SELECT json_extract(v.content_json, '$.tidy.into') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) = ? LIMIT 50`,
+          AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.tidy.into') END FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) = ? LIMIT 50`,
     params: [idText(topic)],
   });
   for (const { id } of named) {
