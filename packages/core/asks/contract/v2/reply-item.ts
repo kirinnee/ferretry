@@ -6,17 +6,9 @@
  * what the daemon holds a moment later. What a ferret wrote (title, question, choices) goes in as one line each; the person's own words stay whole.
  * The grammar is `reply-part.ts`; the text of an answer is `deliveryText`; this file is the words that answer nothing and the way back to the person's words.
  */
-import {
-  askedLines,
-  cutAddedPart,
-  END_OF_WORDS,
-  NEEDS_PRESS,
-  NOTHING_ANSWERED,
-  oneLine,
-  sealWords,
-} from './reply-part.ts';
+import { askedLines, fencedWords, lineOf, NEEDS_PRESS, NOTHING_ANSWERED } from './reply-part.ts';
 import { optionIds } from './item-page.ts';
-import { readOwnerReply } from './agenda-reply.ts';
+import { readOwnerReply, rewriteWords } from './agenda-reply.ts';
 
 /** One question of the item with its choices, as the person READ them. A form has several, every other item at most one. */
 export interface ReplyQuestion {
@@ -34,14 +26,14 @@ export interface ReplyItem {
 
 /** Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so. */
 export function aboutItemText(item: ReplyItem, words: string, options?: { readonly needsPress?: boolean }): string {
-  const head = `The owner wrote about ^${item.id} (${oneLine(item.title)}):`;
+  const head = `The owner wrote about ^${item.id} (${lineOf(item.title)}):`;
   const nothing = `${NOTHING_ANSWERED}${options?.needsPress === true ? NEEDS_PRESS : '.'}`;
-  return [head, sealWords(words), '', ...askedLines(item), nothing].join('\n');
+  return [head, fencedWords(words), '', ...askedLines(item), nothing].join('\n');
 }
 
 /** The person's own words of a message alone (Edit, Take back): without the item, the question, the choices and our last lines. The text itself when it is no reply. */
 export function ownWordsOf(text: string): string {
-  // The reader cuts our part off itself, once: cutting here too would cut the person's own lines that look like it.
+  // The reader takes our part and our last line off itself, once: doing it here too would cut the person's own lines that look like them.
   const reply = readOwnerReply(text);
   if (reply === undefined || reply.parts.length === 0) return text;
   return reply.parts
@@ -51,24 +43,16 @@ export function ownWordsOf(text: string): string {
 }
 
 /**
- * The same message with other words of the person in it, the item kept (its head, the pick, the question and the choices stay); the new words
- * themselves when the text is no reply. A burst of several replies, and a board form with a note under its words, are not edited in place: the
- * text comes back as it was (the caller can ask first). `withOwnWords(t, ownWordsOf(t)) === t` for a reply of one part.
+ * The same message with other words of the person in it, the item kept (its head, the pick, the question and the choices stay, and so does the
+ * note of a form answered in words alone); the new words themselves when the text is no reply. The message is taken apart and written again from its
+ * parts, never searched for the old words. A burst of several replies is not edited in place: the text comes back as it was (the caller can ask
+ * first). `withOwnWords(t, ownWordsOf(t)) === t` for every text of one reply.
  */
 export function withOwnWords(text: string, words: string): string {
-  const { above, tail } = cutAddedPart(text);
   const reply = readOwnerReply(text);
   if (reply === undefined || reply.parts.length === 0) return words;
-  const only = reply.parts[0];
-  if (reply.parts.length > 1 || only === undefined || only.note !== undefined) return text;
-  const old = only.words;
-  const at = old === '' ? -1 : above.lastIndexOf(old);
-  const inline = /^\s*(?:[\^@]A[1-9]|\[)/u.test(above);
-  const head = at >= 0 ? above.slice(0, at) : `${above.trimEnd()}${inline ? ' ' : '\n'}`;
-  // The seal that stood after the old words goes with them; the new words are sealed only when nothing of ours follows them.
-  const after = tail.startsWith(`\n\n${END_OF_WORDS}`) ? tail.slice(END_OF_WORDS.length + 2) : tail;
-  const written = after === '' ? sealWords(words) : words;
-  return words === '' && after === '' ? head.trimEnd() : `${head}${written}${after}`;
+  if (words === ownWordsOf(text)) return text;
+  return rewriteWords(text, words) ?? text;
 }
 
 /** What the outbox keeps beside an answer: the item as read, its round, and whom the machine will tell. Made by one function from the round on screen. */

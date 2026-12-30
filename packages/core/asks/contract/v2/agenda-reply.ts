@@ -21,7 +21,7 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
-import { type AskedPart, cutAddedPart } from './reply-part.ts';
+import { type AskedPart, cutAddedPart, fencedWords, withoutFence } from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -129,23 +129,41 @@ const isIdOf = (label: string, id: string): boolean => {
   return id.startsWith(`${base}-`) && /^[0-9]+$/u.test(id.slice(base.length + 1));
 };
 
-const readDelivered = (form: string): OwnerReplyPart | undefined => {
+/** One reply read, and where its words stand in the text it was read from (`words` is that stretch, trimmed). */
+interface ReadForm {
+  readonly part: OwnerReplyPart;
+  readonly from: number;
+  readonly to: number;
+}
+
+const readDelivered = (form: string): OwnerReplyPart | undefined => readForm(form)?.part;
+
+const readForm = (form: string): ReadForm | undefined => {
   const wrote = WROTE_ABOUT.exec(form);
   if (wrote !== null)
     return {
-      kind: 're',
-      items: [{ id: wrote[1] as string, title: wrote[2] as string }],
-      words: (wrote[3] ?? '').trim(),
+      part: {
+        kind: 're',
+        items: [{ id: wrote[1] as string, title: wrote[2] as string }],
+        words: (wrote[3] ?? '').trim(),
+      },
+      from: form.length - (wrote[3]?.length ?? 0),
+      to: form.length,
     };
   const dismissed = DISMISSED.exec(form);
   if (dismissed !== null)
     return {
-      kind: 'dismissed',
-      items: [{ id: dismissed[1] as string, title: dismissed[2] as string }],
-      words: (dismissed[3] ?? '').trim(),
+      part: {
+        kind: 'dismissed',
+        items: [{ id: dismissed[1] as string, title: dismissed[2] as string }],
+        words: (dismissed[3] ?? '').trim(),
+      },
+      from: form.length - (dismissed[3]?.length ?? 0),
+      to: form.length,
     };
   const match = DELIVERED.exec(form);
   if (match === null) return undefined;
+  const bodyAt = form.length - (match[4]?.length ?? 0);
   const item = { id: match[1] as string, title: match[2] as string };
   const effect = match[3] as string;
   const lines = match[4] === undefined ? [] : match[4].split('\n');
@@ -157,19 +175,24 @@ const readDelivered = (form: string): OwnerReplyPart | undefined => {
     const press = picked === COMMIT_PRESS;
     const typed = (press && rest[0] === COMMIT_ORDER ? rest.slice(1) : rest).join('\n').trim();
     const base = { kind: 'answer', items: [item], words: typed } as const;
-    if (press) return { ...base, choice: withLabel ? (labelled[1] as string) : COMMIT_LABEL };
-    if (withLabel) return { ...base, choice: labelled[1] as string };
+    const skipped = press && rest[0] === COMMIT_ORDER ? COMMIT_ORDER.length + 1 : 0;
+    const place = { from: Math.min(form.length, bodyAt + first.length + 1 + skipped), to: form.length };
+    if (press) return { ...place, part: { ...base, choice: withLabel ? (labelled[1] as string) : COMMIT_LABEL } };
+    if (withLabel) return { ...place, part: { ...base, choice: labelled[1] as string } };
     // An id the daemon made from a label (`option-1` when it started with no letter, or cut at 36 letters) is not the owner's words.
-    if (/^option-[0-9]+$/u.test(picked)) return { ...base, unlabelled: picked.replace('-', ' ') };
-    if (picked.length >= ID_CUT && ID_SHAPE.test(picked)) return { ...base, unlabelled: picked };
-    return { ...base, choice: readable(picked) };
+    if (/^option-[0-9]+$/u.test(picked)) return { ...place, part: { ...base, unlabelled: picked.replace('-', ' ') } };
+    if (picked.length >= ID_CUT && ID_SHAPE.test(picked)) return { ...place, part: { ...base, unlabelled: picked } };
+    return { ...place, part: { ...base, choice: readable(picked) } };
   }
   // The note a form answered in words alone ends with is the program's, not the owner's.
-  const words = (lines.at(-1) === FORM_NOT_FILLED_IN ? lines.slice(0, -1) : lines).join('\n').trim();
-  if (effect === 'done') return { kind: 'done', items: [item], words };
-  if (effect === 'needs-info') return { kind: 'needs-info', items: [item], words };
+  const noted = lines.at(-1) === FORM_NOT_FILLED_IN;
+  const words = (noted ? lines.slice(0, -1) : lines).join('\n').trim();
+  const from = bodyAt;
+  const to = Math.max(from, noted ? form.length - FORM_NOT_FILLED_IN.length - 1 : form.length);
+  if (effect === 'done') return { from, to, part: { kind: 'done', items: [item], words } };
+  if (effect === 'needs-info') return { from, to, part: { kind: 'needs-info', items: [item], words } };
   if (!KNOWN_ACTS.has(effect)) return undefined;
-  return { kind: 'answer', items: [item], words, act: effect };
+  return { from, to, part: { kind: 'answer', items: [item], words, act: effect } };
 };
 
 const fromBoardForm = (text: string): OwnerReply | undefined => {
@@ -185,22 +208,51 @@ const fromBoardForm = (text: string): OwnerReply | undefined => {
   };
 };
 
+/** Whether a blank line before the head of another reply falls inside the counted words of the reply that stands before it. */
+const insideWords = (piece: string): boolean => {
+  const found = /^(?:In the message box: )?\(The owner's words, ([1-9][0-9]*) letters, follow\.\)$/mu.exec(piece);
+  if (found === null) return false;
+  const end = found.index + found[0].length;
+  return piece[end] === '\n' && end + 1 + Number(found[1]) > piece.length;
+};
+
+/** The replies of a burst: cut where a blank line is followed by the head of another, and never inside the words the person wrote. */
+export function splitBurst(text: string): readonly string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  for (const found of text.matchAll(new RegExp(NEXT.source, 'gu'))) {
+    const at = found.index as number;
+    if (insideWords(text.slice(start, at))) continue;
+    pieces.push(text.slice(start, at));
+    start = at + 2;
+  }
+  pieces.push(text.slice(start));
+  return pieces;
+}
+
+/** One reply of the delivered kinds, taken apart: our last line and our part off the end, the counted words' marker out, then read. */
+const readPiece = (piece: string): OwnerReplyPart | undefined => {
+  const cut = cutAddedPart(piece);
+  const read = readForm(withoutFence(cut.above, cut.fence));
+  if (read === undefined) return undefined;
+  const { part } = read;
+  // The person's paragraphs after our part (a burst: a reply, then a chat line of theirs) are their words as well.
+  const words = cut.after === undefined ? part.words : [part.words, cut.after].filter(each => each !== '').join('\n\n');
+  const added = cut.part;
+  return {
+    ...part,
+    words,
+    ...(added === undefined || added.asked.length === 0 ? {} : { asked: added.asked }),
+    ...(added?.nothingAnswered === undefined ? {} : { nothingAnswered: true as const }),
+  };
+};
+
 const fromDelivered = (text: string): OwnerReply | undefined => {
   const parts: OwnerReplyPart[] = [];
-  for (const form of text.trim().split(NEXT)) {
-    // The part ours adds at the end of a reply (what the item asked) is read off first; what stays is the reply of today.
-    const { above, part: added } = cutAddedPart(form);
-    const part = readDelivered(above);
+  for (const piece of splitBurst(text.trim())) {
+    const part = readPiece(piece);
     if (part === undefined) return undefined;
-    parts.push(
-      added === undefined
-        ? part
-        : {
-            ...part,
-            ...(added.asked.length === 0 ? {} : { asked: added.asked }),
-            ...(added.nothingAnswered === undefined ? {} : { nothingAnswered: true as const }),
-          },
-    );
+    parts.push(part);
   }
   return { parts };
 };
@@ -233,6 +285,29 @@ const fromLeadingReference = (text: string): OwnerReply | undefined => {
   const items = [...(match[1] as string).matchAll(EACH_ID)].map(each => ({ id: each[1] as string }));
   return { parts: [{ kind: 're', items, words: (match[2] as string).trim() }] };
 };
+
+/**
+ * The same text of a reply of ONE part with other words of the person in it, written again from its parts: the head, the new words (behind the
+ * marker when their lines could be taken for ours), what stood between them and our part (the note of a form answered in words alone), our part
+ * and our last line as they were. `undefined` when the text is no reply of that kind, or has more than one (a burst is not edited in place).
+ */
+export function rewriteWords(text: string, words: string): string | undefined {
+  const sole = text.trim();
+  const pieces = splitBurst(sole);
+  if (pieces.length !== 1) return undefined;
+  const cut = cutAddedPart(sole);
+  if (cut.after !== undefined) return undefined;
+  const canon = withoutFence(cut.above, cut.fence);
+  const read = readForm(canon);
+  if (read === undefined) {
+    const leading = LEADING.exec(sole);
+    if (leading === null || parseAgendaMessage(sole) !== undefined) return undefined;
+    return `${sole.slice(0, sole.length - (leading[2] as string).length)}${words}`;
+  }
+  const head = canon.slice(0, read.from);
+  const core = words === '' ? head.trimEnd() : `${head}${fencedWords(words)}`;
+  return `${core}${canon.slice(read.to)}${cut.tail}`;
+}
 
 /** A text read as the owner's reply on agenda items, or `undefined` when it is anything else. */
 export function readOwnerReply(text: string): OwnerReply | undefined {
