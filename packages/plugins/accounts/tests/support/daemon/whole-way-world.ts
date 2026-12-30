@@ -1,3 +1,4 @@
+import type { AccountList } from '../../../contract/routes/index.ts';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { InputDeliverBody, PageFacts, SignInWay } from '@ferretry/core-vault/contract';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
@@ -386,4 +387,13 @@ export async function wholeWayWorld(options: WorldOptions) {
     },
     stop: async () => await inputs.signIns.abort((await request()).id, 'owner'),
   };
+}
+
+/** What the REAL Vault reads of an owner's list, through the real hook of Accounts: it throws when the Vault refuses the list. */
+export async function readByTheVault(list: Pick<AccountList, 'accounts' | 'signIns'>) {
+  const hook = new AccountsSavedLogins({
+    logins: { accounts: { list: async () => list } } as never,
+    choice: { of: async () => ({ defaults: {} }) as never },
+  });
+  return await new SavedLoginsThroughHook(() => hook).listing();
 }
