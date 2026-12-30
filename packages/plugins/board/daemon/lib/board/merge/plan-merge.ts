@@ -43,7 +43,7 @@ export interface MergeInput {
   /** The tasks that went into another one before: each can stand again, so its place and its waits go along as those of a living one do. */
   readonly joined: ReadonlySet<TaskId>;
   /** The ferrets that stand on a task now. */
-  readonly on: (id: TaskId) => readonly string[];
+  readonly on: (id: TaskId) => Pick<MergeRecord, 'on' | 'anchored'>;
   /** How the other task stood out of sight, when one that is in it already brought it into sight. */
   readonly hidden: MergeRecord['hidden'];
 }
@@ -350,7 +350,7 @@ const mergeOne = (step: Step, id: TaskId, asks: boolean, earlier: MergeRecord['h
     ...links,
     ...(hidden === undefined ? {} : { hidden }),
     asks,
-    on: [...on(id)],
+    ...on(id),
   };
 };
 

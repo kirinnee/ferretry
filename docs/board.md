@@ -2544,7 +2544,8 @@ Two tasks about one thing become one: `fy task merge F8 --into F2 --why "<reason
 - **Who may:** the owner any; a lead its own tasks and those of ferrets below it, on one project (Unfiled is none), never a helper. A task the owner dropped or closed is the owner's. The task of a lead that ended for good may be joined by any lead
   of the project, once no ferret above it lives; an end is read from the record, and one that cannot be read is no end.
 - **Undo** (`fy task merge --undo F8`, the button on the entry, "Bring back" on the old task) is there for 30 days. The old task stands where it stood, with its plan and its yes; a question that waited is asked again once. Only
-  what is still as the join left it goes back; what somebody changed since stays, and so does everything that came to the other task after the join. After `F8` into `F2` and `F2` into `F5` the second is undone first. A join the owner made is the owner's to take back.
+  what is still as the join left it goes back; what somebody changed since stays, and so does everything that came to the other task after the join. Whoever
+  stood on the old task stands on it again, unless it took another one since. After `F8` into `F2` and `F2` into `F5` the second is undone first. A join the owner made is the owner's to take back.
 - **One write or none** (`adapters/store/task-write-together.ts`): every task, its history and links, the record and the request row are one mutation, each row guarded on its version. A press of the owner's in the same moment waits
   for it and is judged on what stands then.
 - **The record** (`adapters/store/merge-records.ts`) is one row of `card_links` under a key that is no task's (`joined:F8`). It is no table of its own, because an older build refuses a file with a table it does not know. That build

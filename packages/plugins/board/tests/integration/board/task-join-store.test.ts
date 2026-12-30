@@ -100,7 +100,7 @@ describe('the rows of a join', () => {
       {
         ...{ format: 1, old: 'F1000', into: 'F2', at: NOW, by: { kind: 'owner' }, why: 'one', until: NOW },
         ...{ droppedAt: NOW, was: null, parts: [], waits: [], prs: [], ended: [], commits: [], docs: [] },
-        ...{ asks: false, on: [] },
+        ...{ asks: false, on: [], anchored: [] },
       } as unknown as MergeRecord,
     ];
     const columns = (await w.rows("SELECT name FROM pragma_table_info('tasks')")).map(row => String(row.name));

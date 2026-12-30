@@ -60,7 +60,7 @@ export interface TaskMergePorts extends MergeAuthorityPorts {
   readonly moved?: (move: Move) => void;
   /** Whether the plans of `old` come to the owner by a word that does not stand for `into` anyway. */
   readonly asks: (old: Task, into: Task) => Promise<boolean>;
-  readonly focus: Pick<FerretFocus, 'focusOf' | 'focusOfAll' | 'setFocus'>;
+  readonly focus: Pick<FerretFocus, 'focusOfAll' | 'anchorOf'>;
   /** One line to a ferret that runs, in its own name; the same key twice is one line. One that does not run hears nothing. */
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   /** What waited for the owner's yes is asked again, once; the sentence for the ferret when something is. */
@@ -133,14 +133,17 @@ export class TaskMerges {
         requireOneProject(caller, named);
         const asks = new Set<TaskId>();
         for (const old of olds) if (await this.ports.asks(old, target)) asks.add(old.id);
-        const stand = [...(await this.ports.focus.focusOfAll())];
+        const stand = await this.standOn(from);
         const plan = planMerge({
           cards: [...cards.values()],
           machineId: this.machine(),
           ...{ from, into, why: request.why, now, actor, asks },
           joined: new Set((await this.ports.records.ways()).map(way => way.old)),
           hidden: (await this.ports.records.into(into)).find(record => record.hidden !== undefined)?.hidden,
-          on: id => stand.flatMap(([ferret, at]) => (at?.id === id ? [ferret] : [])).sort(),
+          on: id => ({
+            on: stand.flatMap(each => (each.id === id ? [each.ferret] : [])),
+            anchored: stand.flatMap(each => (each.id === id && each.anchored ? [each.ferret] : [])),
+          }),
         });
         return {
           tasks: plan.tasks,
@@ -399,6 +402,22 @@ export class TaskMerges {
     return task;
   }
 
+  /** Which ferrets stand on these tasks now, and whether what they hand on goes under them too. */
+  private async standOn(tasks: readonly TaskId[]) {
+    const on = [...(await this.ports.focus.focusOfAll())].flatMap(([ferret, task]) => {
+      const id = tasks.find(each => each === task?.id);
+      return id === undefined ? [] : [{ ferret, id }];
+    });
+    return await Promise.all(
+      on
+        .sort((left, right) => left.ferret.localeCompare(right.ferret))
+        .map(async each => ({
+          ...each,
+          anchored: (await this.ports.focus.anchorOf(each.ferret))?.id === each.id,
+        })),
+    );
+  }
+
   /** The join that took the task, while it stands. */
   private async standing(old: TaskId): Promise<MergeRecord> {
     const found = await this.ports.records.of(old);
@@ -506,14 +525,11 @@ export class TaskMerges {
     return moves;
   }
 
-  /** After a join: who worked on the old task stands on the other one, and hears where it went. */
+  /** After a join: who worked on the old task hears where it went. It stands on the other one by the write itself. */
   private async joined(record: MergeRecord): Promise<void> {
     await this.quietly(record.old, async () => {
       const [old, target] = await this.both(record);
       if (old === undefined || target === undefined) return;
-      const on = [...(await this.ports.focus.focusOfAll())].filter(([, task]) => task?.id === old.id);
-      for (const [ferret] of on)
-        await this.ports.focus.setFocus(ferret, { id: target.id }, target.title, { anchor: true });
       for (const ferret of this.workers(record, old)) await this.sayJoined(record, target, ferret);
     });
   }
@@ -535,9 +551,6 @@ export class TaskMerges {
     await this.quietly(record.old, async () => {
       const [old, target] = await this.both(record);
       if (old === undefined || target === undefined || old.dropped !== null || record.was === null) return;
-      for (const ferret of record.on)
-        if (effectiveAssignee(target) !== ferret && (await this.ports.focus.focusOf(ferret))?.id === target.id)
-          await this.ports.focus.setFocus(ferret, { id: old.id }, old.title, { anchor: true });
       const asked = await this.ports.askAgain(old);
       for (const ferret of this.workers(record, old))
         await this.ports.tell(

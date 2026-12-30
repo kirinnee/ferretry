@@ -64,8 +64,10 @@ export const MergeRecordSchema = z.object({
     .optional(),
   /** The owner's word on the old one's topic was not "go on by yourself": while the merge stands, plans of the other one come to them. */
   asks: z.boolean(),
-  /** The ferrets that worked on the old one: they went along, and hear it when the join is taken back. */
+  /** The ferrets that stood on the old one: they went along, and stand on it again when the join is taken back. */
   on: z.array(z.string().min(1)).default([]),
+  /** Those of them whose own delegations went under the old one too. */
+  anchored: z.array(z.string().min(1)).default([]),
   /** When it was taken back. */
   undoneAt: BoardInstantSchema.optional(),
 });

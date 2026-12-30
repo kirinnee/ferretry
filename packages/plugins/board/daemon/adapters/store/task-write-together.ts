@@ -9,7 +9,7 @@ import { applyEvents, CardSchema, factsOf, type Task, type TaskId } from '../../
 import { BoardUnavailableError, type WriteStamp } from '../../lib/board/index.ts';
 import type { TogetherWrite } from '../../lib/board/merge/ports.ts';
 import { linkRows } from './card-rows.ts';
-import { madeStatements, undoneStatement } from './merge-records.ts';
+import { madeStatements, undoneStatements } from './merge-records.ts';
 import type { TaskWriteHost } from './task-write.ts';
 import { eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
 import { specStatements } from './work-rows.ts';
@@ -82,7 +82,7 @@ export const writeTogether = async <T>(
     const [head] = written;
     if (head === undefined) throw new BoardUnavailableError('a write of several tasks named none');
     for (const record of decided.made ?? []) statements.push(...madeStatements(record));
-    if (decided.undone !== undefined) statements.push(undoneStatement(decided.undone.record, decided.undone.at));
+    if (decided.undone !== undefined) statements.push(...undoneStatements(decided.undone.record, decided.undone.at));
     const version = (held.get(head.task.id)?.version ?? 0) + 1;
     const sent = await host.db.mutate({
       request:

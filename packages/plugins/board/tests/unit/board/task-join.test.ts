@@ -539,6 +539,20 @@ describe('nobody is stopped', () => {
     expect([await stand(), w.asked]).toEqual([[{ id: 'F8' }, { id: 'F8' }], ['F8']]);
   });
 
+  test('a lead that joins two of its own stands on the old one again after the undo, and a start moves nobody', async () => {
+    const w = joinWorld([task('F8'), task('F2'), task('F9')]);
+    const at = async () => [await w.focus.focusOf('lead'), await w.focus.anchorOf('lead')].map(each => each?.id);
+    await w.focus.setFocus('lead', { id: 'F8' as TaskId }, undefined, { anchor: true });
+    await w.join('F8', 'F2');
+    expect(await at()).toEqual(['F2', 'F2']);
+    await w.undo('F8');
+    expect(await at()).toEqual(['F8', 'F8']);
+    // It goes to the other one by itself: the next start leaves it there.
+    await w.focus.setFocus('lead', { id: 'F2' as TaskId });
+    await w.merges.look();
+    expect(await at()).toEqual(['F2', 'F8']);
+  });
+
   test('a start says once more what a stop kept back; what failed is in the log and never undoes the join', async () => {
     const w = joinWorld(
       [task('F8', { assignee: 'child' }), task('F2', { assignee: 'child' }), task('F9', { assignee: 'child' })],
