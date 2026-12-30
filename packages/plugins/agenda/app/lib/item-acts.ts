@@ -50,7 +50,8 @@ export function itemActsOf(read: AgendaRound | undefined): ItemActs {
   for (const act of (hung as readonly HungAct[]).filter(pressedHere)) {
     const thing = `${act.kind}:${act.thing}`;
     const held = newest.get(thing);
-    if (held === undefined || act.version > held.version || (act.version === held.version && act.state !== 'ended'))
+    // The same version asked again (its task was joined and taken back, or put aside): what waits counts, else the question asked last.
+    if (held === undefined || act.version > held.version || (act.version === held.version && held.state === 'ended'))
       newest.set(thing, act);
   }
   const place = (act: ItemAct): number => {
