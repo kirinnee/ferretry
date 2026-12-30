@@ -11,7 +11,7 @@ const stuck = (sinceMs: number, over: Partial<StuckRun> = {}): StuckRun => ({
   cause: 'disk',
   sinceMs,
   lead: 'lead-1',
-  startedAt: 500,
+  from: 500,
   ...over,
 });
 

@@ -48,7 +48,7 @@ describe('a stuck-run item that cannot be written', () => {
       task: 'F1',
       generation: 1,
       line: 'Waiting since 4:05 PM: the disk of this computer is nearly full.',
-      ...{ kind: 'busy' as const, cause: 'disk' as const, lead: 'lead-1', startedAt: 500 },
+      ...{ kind: 'busy' as const, cause: 'disk' as const, lead: 'lead-1', from: 500 },
       sinceMs: 1000,
     };
     const found = { stuck: [run], recovered: [], active: new Set(['F1']) };
@@ -111,15 +111,16 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     });
     await run();
     await settle(() => warns.length > 0);
-    expect(warns).toEqual(['loops: the owner items of the rounds could not be updated']);
+    expect(warns).toEqual(['loops: what stands still in the rounds could not be said']);
     await run();
     await settle(() => warns.length > 1);
     expect(warns).toHaveLength(2);
   });
 
-  test('the Board hears at each look all that stands still; what is owed is not named over on a look that could not read it', async () => {
-    const said: [string, number][] = [];
-    const say = async (kind: string, words: readonly unknown[]) => void said.push([kind, words.length]);
+  test('the Board hears at each look all that stands still; of what it could not read it says so', async () => {
+    const said: [string, number, boolean][] = [];
+    const say = async (kind: string, words: readonly unknown[], unread: (task: string) => boolean) =>
+      void said.push([kind, words.length, unread('F1')]);
     const { run } = await wire(
       () => undefined,
       () => ({ say }),
@@ -127,16 +128,16 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     await run();
     await settle(() => said.length >= 2);
     expect(said).toEqual([
-      ['loop-result', 0],
-      ['loop-stuck', 0],
+      ['loop-result', 0, false],
+      ['loop-stuck', 0, false],
     ]);
     const spy = spyOn(Ledger.prototype, 'pending').mockImplementation(() =>
       Promise.reject(new Error('it cannot be read')),
     );
     try {
       await run();
-      await settle(() => said.length >= 3);
-      expect(said.slice(2)).toEqual([['loop-stuck', 0]]);
+      await settle(() => said.length >= 4);
+      expect(said[2]).toEqual(['loop-result', 0, true]);
     } finally {
       spy.mockRestore();
     }

@@ -1254,8 +1254,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     remindedAt: async () => (await sweepMemory.read()).nudged,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
-      // A plan that waits for a yes waits for nobody to work on it.
-      const waits = await Promise.all(views.map(async ({ id }) => (await waitsForYes(id)) !== 'no'));
+      // A plan that waits for a yes waits for nobody to work on it. One that cannot be read stays named, and hides no other.
+      const waits = await Promise.all(views.map(async ({ id }) => (await waitsForYes(id).catch(() => 'no')) !== 'no'));
       return { cards: views.filter((_, at) => waits[at] !== true) };
     },
     focusCard: async ferret => {
