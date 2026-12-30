@@ -94,8 +94,6 @@ import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { useAddressesStay } from '../links/own-pages.tsx';
-import { ownAppComputer } from '../links/own-app-path.ts';
-import { useOptionalShell } from '../shell/context.tsx';
 import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
 import { CodeCopy } from './code-copy.tsx';
@@ -307,22 +305,9 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
 const browserKeeps = (event: MouseEvent<HTMLAnchorElement>): boolean =>
   event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/**
- * A page of THIS app that somebody's words name: `/d/<computer>/…` of a computer this device is paired with (`links/own-app-path.ts` is strict about
- * what counts). It is an ordinary same-frame anchor, so the shell's own links (`shell/in-app-links.tsx`) take a plain press as a step of the router, with its
- * question about unsaved words: no new tab, no reload; Ctrl, Cmd and a middle press still give a new tab. A computer this device never paired keeps the
- * outside anchor: the shell would hand that press to the browser, and a page loaded anew in the same tab would end a voice call.
- */
-function useOwnAppPage(href: string | undefined): boolean {
-  const computer = href === undefined ? undefined : ownAppComputer(href);
-  const shell = useOptionalShell();
-  return computer !== undefined && shell?.runtime.daemons.get(computer) !== undefined;
-}
-
 function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'a'>) {
   const { trustedResolvers, hasOpener, destination, referenceClick } = useMarkdownRendering();
   const { pageLink } = useReferenceSurface();
-  const ownAppPage = useOwnAppPage(href);
   const parsed = parseReferenceHref(href);
   if (parsed === null) {
     // A page of the document this text is a page of: only that document can say so.
@@ -341,12 +326,6 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
           }}
           title={rest.title ?? page.title}
         >
-          {children}
-        </a>
-      );
-    if (ownAppPage)
-      return (
-        <a {...rest} href={href} onClick={onClick}>
           {children}
         </a>
       );
