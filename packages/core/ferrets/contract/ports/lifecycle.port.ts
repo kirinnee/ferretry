@@ -255,6 +255,8 @@ export interface ResumeOptions {
 export interface MoveFailure {
   readonly code: string;
   readonly reason: string;
+  /** Its safety check refused it while a turn of the ferret was running: nothing was touched, and the same move may go once the turn is over. */
+  readonly atWork?: true;
 }
 
 /** What a move may carry beyond where it goes (today's move request, minus what only the route sets). */
@@ -279,6 +281,19 @@ export interface MoveOptions {
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
+  /**
+   * Asked twice: `first` before anything is written of the move, where a sentence leaves no trace at all, and `last`
+   * as the LAST thing before the live pane is let go, when everything else that can refuse has passed: a sentence refuses the
+   * move with the ferret untouched and nothing written. For a move that may only happen at a certain moment of its turn. In this
+   * process only: no route sets it.
+   */
+  readonly lastLook?: (when: 'first' | 'last') => Promise<string | undefined>;
+  /**
+   * Asked once the old pane is gone and before the ferret is told anything on its new login: words that join what it is told, for what
+   * only shows then (a step that began after `lastLook` and was cut). It cannot refuse any more; one that throws adds nothing. In this
+   * process only: no route sets it.
+   */
+  readonly afterPane?: () => Promise<string | undefined>;
   /** `warden` for the Warden's own moves, so the turn is drawn as theirs. */
   readonly actor?: 'warden';
   /** Who asked, as history records it: `owner`, `session:<id>`, or `warden`. */

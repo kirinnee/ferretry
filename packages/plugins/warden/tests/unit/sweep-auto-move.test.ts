@@ -1,5 +1,5 @@
 import { recordWardenAction } from '../../daemon/lib/record-action.ts';
-import type { AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
+import type { AutoMoveMemory, AutoMoveSubject } from '../../daemon/lib/auto-move.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -372,6 +372,63 @@ describe('moving in the sweep when the mover fails', () => {
     should(quiet.state().actions ?? []).deepEqual([]);
     should(kept).be.false();
     should(holding.state().actions?.[0]).match({ action: 'failover', outcome: 'held', detail: 'Not moved.' });
+  });
+});
+
+describe('moving a ferret at work, between two sweeps', () => {
+  const working = { id: 's1', agent: 'claude-a-wrapper' } as unknown as AutoMoveSubject;
+  const action = {
+    at: new Date(NOW).toISOString(),
+    sessionId: 's1',
+    action: 'failover' as const,
+    outcome: 'done' as const,
+    by: 'warden' as const,
+    actor: 'auto' as const,
+    detail: 'Moved at a break.',
+  };
+  const over = (result: unknown, options: { readonly offline?: boolean } = {}) => {
+    const begun: number[] = [];
+    const service = {
+      beginWorkingRound: async (nowMs: number) => void begun.push(nowMs),
+      moveWorking: async () => {
+        if (result instanceof Error) throw result;
+        return result;
+      },
+    } as unknown as WardenAutoMoveService;
+    const subject = harness({
+      config: moving(),
+      fleet: [],
+      unobservedAutoMove: service,
+      offline: async () => options.offline === true,
+    });
+    return { subject, begun, moves: async () => await subject.service.moveWorking(working, moving()) };
+  };
+
+  it('should say whether it moved, stays, or is to be tried at its next break, and write down what was done', async () => {
+    const moved = over({ moved: true, action });
+    should(await moved.moves()).equal('moved');
+    should(moved.subject.state().actions?.[0]).match({ outcome: 'done', detail: 'Moved at a break.' });
+    const passed = over({ moved: false, breakPassed: true });
+    should(await passed.moves()).equal('wait');
+    should(passed.subject.state().actions ?? []).deepEqual([]);
+    should(await over({ moved: false }).moves()).equal('stays');
+    should(await over(undefined).moves()).equal('stays');
+  });
+
+  it('should leave it where it is while the internet is down, without a mover, and when the mover threw, which is journalled', async () => {
+    should(await over({ moved: true, action }, { offline: true }).moves()).equal('stays');
+    const alone = harness({ config: moving(), fleet: [] });
+    should(await alone.service.moveWorking(working, moving())).equal('stays');
+    await alone.service.beginWorkingRound();
+    const broken = over(new Error('disk full'));
+    should(await broken.moves()).equal('stays');
+    should(broken.subject.journal.map(entry => entry.type)).containEql('fleet.warden_auto_move_failed');
+  });
+
+  it('should begin a round with the time of the sweep’s own clock', async () => {
+    const round = over(undefined);
+    await round.subject.service.beginWorkingRound();
+    should(round.begun).deepEqual([NOW]);
   });
 });
 

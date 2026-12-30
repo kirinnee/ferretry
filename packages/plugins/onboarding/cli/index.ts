@@ -8,10 +8,19 @@ import { runMcpScan } from './lib/mcp-first-run.ts';
 import { type McpSetupDeps, runMcpImport, runMcpSignIn, runMcpStatus, runMcpTest } from './lib/mcp-setup.ts';
 import { BIN } from './lib/words.ts';
 
-/** A question is asked only where the shell's terminal can ask one: stdin and stdout both a terminal (never for a secret). */
-const promptOf = (io: TerminalIo): OnboardPrompt | undefined =>
+/**
+ * A question is asked only where the shell's terminal can ask one: stdin and stdout both a terminal. A secret is asked only
+ * through the shell's hidden prompt (no echo); a shell that offers none leaves `askSecret` out, and it is never asked plainly.
+ */
+const promptOf = (
+  io: TerminalIo,
+  hidden?: (question: string) => Promise<string | undefined>,
+): OnboardPrompt | undefined =>
   io.isTty && io.ask !== undefined
-    ? { ask: message => (io.ask as (message: string) => Promise<string>)(message) }
+    ? {
+        ask: message => (io.ask as (message: string) => Promise<string>)(message),
+        ...(hidden === undefined ? {} : { askSecret: async (message: string) => (await hidden(message)) ?? '' }),
+      }
     : undefined;
 
 const outputOf = (io: TerminalIo): OnboardOutput => ({
@@ -27,7 +36,7 @@ const on = (invocation: VerbInvocation, ...names: readonly string[]): boolean =>
  * Onboarding's CLI half: `onboard`, `onboard status`, `onboard reset` (`lib/controller.ts`) and `daemon setup` (`lib/setup.ts`). Thin.
  */
 export default implementCli(manifest, {
-  build: ({ client, io }) => {
+  build: ({ client, io, promptHidden }) => {
     const api = endpointsClient(OnboardingEndpoints, client);
     const controller = (): OnboardController =>
       new OnboardController({
@@ -52,7 +61,7 @@ export default implementCli(manifest, {
           }),
         'daemon setup': async invocation =>
           runDaemonSetup(
-            { client, prompt: promptOf(io), out: outputOf(io), bin: BIN },
+            { client, prompt: promptOf(io, promptHidden), out: outputOf(io), bin: BIN },
             { dryRun: on(invocation, 'dry-run'), json: on(invocation, 'json') },
           ),
         'onboard status': invocation => controller().status({ json: on(invocation, 'json') }),
