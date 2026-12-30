@@ -839,7 +839,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       roundRoles: needs.roundRoles,
       openOn: course.open,
       tell: tellOutcome,
-      itemsOn: () => !agendaOff(),
       deaf: async ferret => {
         const to = await messages.deaf(ferret);
         return to === undefined ? undefined : { ferret: to, byOwner: await ownersStop(ferrets, to).catch(() => false) };

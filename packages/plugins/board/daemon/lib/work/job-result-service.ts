@@ -40,8 +40,6 @@ export interface ResultPorts {
   readonly reviewed: (task: Task) => Promise<boolean>;
   /** Whether Loops is off: then the item says no word of a loop. Absent: it is on. */
   readonly loopsOff?: () => boolean;
-  /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. With none the ferret is not told where the result goes: nobody could do it. */
-  readonly itemsOn?: () => boolean;
   /** Whether git says that its change lies in the folder uncommitted; `undefined`: git had no time, ask again. Absent: nobody asks git here. */
   readonly notCommitted?: (task: Task) => Promise<boolean | undefined>;
   /** Whether git shows that this task was built before `since` and not touched after it, and its ferret holds no other open task. Absent: nobody can say. */
@@ -60,8 +58,7 @@ export interface ResultPorts {
     addFact?(ferret: string, item: string, fact: ItemFact, key: string): Promise<boolean>;
   };
   /** `'stopped'`: nobody read it. */
-  /** `start`: a ferret that has ended is started again for these words (the owner's answers); without it an ended ferret is only passed (`stopped`) and nothing wakes. */
-  readonly tell: (task: Task, text: string, key: string, start: boolean) => Promise<'stopped' | undefined>;
+  readonly tell: (task: Task, text: string, key: string) => Promise<'stopped' | undefined>;
   /** Tells the owner that his answer reached nobody, on one item. */
   readonly unheard: (
     task: Task,
@@ -79,12 +76,6 @@ const RECENT_MS = 60 * 60_000;
 const GRACE_MS = 30_000;
 /** However busy its ferret is, the Board tells the owner once this long has passed since the job finished (a lead whose turns never leave a quiet half minute). */
 const UPPER_MS = 30 * 60_000;
-/** The ferret is told once that no item of its own tells the owner; this long after, with none, the owner gets the Board's plain notice. */
-const FERRET_FIRST_MS = 10 * 60_000;
-
-/** What the ferret is told once, before the owner is told anything: where the result goes is its own choice. */
-const noItemWords = (task: Task): string =>
-  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) as you would for anything the owner should read. If none does in 10 minutes, the Board sends the owner one plain notice.`;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -93,8 +84,6 @@ export class ResultService {
   private started = false;
   /** When each ferret's last turn ended: the Board only notes it. */
   private readonly ended = new Map<string, number>();
-  /** When the ferret was told that no item of its own tells the owner, for each result (the entry): nothing is stored, a restart tells again once. */
-  private readonly toldAt = new Map<string, number>();
 
   constructor(private readonly ports: ResultPorts) {}
 
@@ -156,26 +145,16 @@ export class ResultService {
   /** Whether he has the result now; `false`: git had no time to say whether it is committed, so the clock asks again. */
   private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<boolean> {
     const entry = resultEntry(task.id, finish);
-    if (await this.ports.items.known(entry)) {
-      this.toldAt.delete(entry);
-      return true;
-    }
-    // Only a lead may raise an item, so the result may stand on the lead's as well as on the holder's.
-    const mine = await this.ports.items.own(ferret, task.id);
-    const leads = task.owner === ferret ? [] : await this.ports.items.own(task.owner, task.id);
-    const told = await this.toldIn(task, finish, [...mine, ...leads]);
+    if (await this.ports.items.known(entry)) return true;
+    const told = await this.toldIn(task, finish, await this.ports.items.own(ferret, task.id));
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
     const notCommitted = since < RECENT_MS ? await this.ports.notCommitted?.(task) : false;
     if (notCommitted === undefined && this.ports.notCommitted !== undefined && since < LONG_ENOUGH_MS) return false;
     if (told.length > 0) {
-      this.toldAt.delete(entry);
       if (notCommitted === true) await this.sayNotCommitted(told, ferret, entry);
       return true;
     }
-    // The ferret decides where the result goes: it is told once, and only when it did nothing in ten minutes (or cannot be reached) the owner
-    // gets the Board's plain notice. A ferret that puts the result on its own item meanwhile settles it: `toldIn` finds that item.
-    if (!(await this.ferretHadItsWord(task, entry))) return false;
     const answer = task.work.kind === 'find-out' ? task.work.answer : undefined;
     const words = answer?.text ?? closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
@@ -192,28 +171,6 @@ export class ResultService {
       },
       task,
     );
-    return true;
-  }
-
-  /**
-   * Whether the owner may be told now: the ferret has had its word. The first look tells it (once, by the entry) and waits; a ferret that
-   * cannot be told (stopped for good, gone, or the send fails) is passed at once, and any other is given ten minutes.
-   */
-  private async ferretHadItsWord(task: Task, entry: string): Promise<boolean> {
-    // With the Agenda off no ferret can raise an item, so there is nothing to wait for: the owner has the plain notice at once.
-    if (this.ports.itemsOn?.() === false) return true;
-    const at = this.toldAt.get(entry);
-    if (at !== undefined) {
-      const done = this.ports.now() - at >= FERRET_FIRST_MS;
-      if (done) this.toldAt.delete(entry);
-      return done;
-    }
-    this.toldAt.set(entry, this.ports.now());
-    const outcome = await this.ports
-      .tell(task, noItemWords(task), `result-ask-${entry}`, false)
-      .catch(() => 'stopped' as const);
-    if (outcome !== 'stopped') return false;
-    this.toldAt.delete(entry);
     return true;
   }
 
@@ -280,7 +237,7 @@ export class ResultService {
     text: string,
   ): Promise<void> {
     const { task, answerId, commit, words } = said;
-    if ((await this.ports.tell(task, text, `result-${answerId}`, true)) === 'stopped')
+    if ((await this.ports.tell(task, text, `result-${answerId}`)) === 'stopped')
       await this.ports.unheard(task, unheardEntry(task.id, finishOf(task), answerId), { commit, words });
   }
 }
