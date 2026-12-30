@@ -69,7 +69,7 @@ export class MemoryNotices implements PullNotices {
 }
 
 const EMPTY_PULLS: PullsFile = { format: 1, waiting: [], seen: {}, heard: {}, owed: [], follows: [] };
-const PULL_TIMES: PullTimes = { greenAfter: 10, hangsAfter: 60, noChecksAfter: 15 };
+const PULL_TIMES: PullTimes = { greenAfter: 10, hangsAfter: 60, noChecksAfter: 15, takeWithin: 10 };
 
 /** The look over notices and a file in memory. `began`: the machine looks since then; absent, this is its first look. */
 export const pullWorld = (
