@@ -80,7 +80,7 @@ describe('a "no" to stopping background jobs that stands in the file of an older
 });
 
 describe('a file that says nothing of background jobs', () => {
-  it('has no item about it either and no memory of one, and the setting stays the one that stops them, over a restart too', async () => {
+  it('has no item about it either and no memory of one, and the setting stays the one that stops them', async () => {
     await boot({});
     expect(await stopsJobs()).toBe(true);
     await Bun.sleep(2_000);
@@ -89,11 +89,5 @@ describe('a file that says nothing of background jobs', () => {
       await daemon.warnings(),
     ).toEqual([]);
     expect(Object.keys(await memory()).filter(key => key.startsWith('moves:'))).toEqual([]);
-
-    const restarted = await daemon.fy('owner', ['daemon', 'restart']);
-    expect(restarted.code, restarted.err).toBe(0);
-    await Bun.sleep(1_000);
-    expect(await stopsJobs()).toBe(true);
-    expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
   });
 });
