@@ -1,6 +1,7 @@
 import { Check, CircleHelp } from 'lucide-react';
 import { formLabelFor } from './question-pick-model.ts';
 import { useQuestionPick } from './question-pick.tsx';
+import { useStoodStill } from './use-stood-still.ts';
 import './questions.css';
 
 /**
@@ -31,6 +32,8 @@ export interface QuestionCardProps {
 export function QuestionCard({ questions, toolUseId }: QuestionCardProps) {
   const open = questions.some(item => item.answer === undefined);
   const lent = useQuestionPick();
+  /** A card that came in under a finger takes no answering press: its choice only picks until the card has stood still for half a second. */
+  const stood = useStoodStill();
   // This card IS the pending question when the page names its call id (a pane question is matched there, not here).
   const isPending = open && toolUseId !== undefined && lent?.cardId === toolUseId;
   const formLabel = (index: number, item: AskedQuestion, label: string): string | undefined =>
@@ -72,9 +75,11 @@ export function QuestionCard({ questions, toolUseId }: QuestionCardProps) {
                 <li data-chosen={item.answer?.includes(option.label) ? '' : undefined} key={option.label}>
                   {formsOwn !== undefined ? (
                     <button
-                      aria-label={`Pick ${option.label}${option.description ? `: ${option.description}` : ''}. Opens Answer; nothing is sent yet.`}
+                      aria-label={`Pick ${option.label}${option.description ? `: ${option.description}` : ''}. ${
+                        lent?.answersAtOnce === true ? 'Sends your answer now.' : 'Opens Answer; nothing is sent yet.'
+                      }`}
                       className="fy-question-card-choice"
-                      onClick={() => lent?.pick(index, formsOwn)}
+                      onClick={() => lent?.pick(index, formsOwn, lent.answersAtOnce && stood())}
                       type="button"
                     >
                       {body}

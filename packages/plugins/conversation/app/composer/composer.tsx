@@ -138,8 +138,13 @@ const sendFailure = (cause: unknown): SendFailure => {
       outage: true,
       recovered: 'Back online — check the transcript before sending again; this message may already be there.',
     };
+  if (cause instanceof Error && cause.message.includes('is holding an unanswered structured question'))
+    return { text: WAITING_QUESTION_LINE, outage: false };
   return { text: cause instanceof Error ? cause.message : 'Message could not be sent', outage: false };
 };
+
+/** The machine refuses a command or a file while the ferret's question waits; the person is told what to do, not the machine's sentence. */
+const WAITING_QUESTION_LINE = 'This can’t go while a question waits. Answer it first; your words stay in the box.';
 
 /**
  * The client of a composer drawn outside a Conversation surface (a suite that hands it its calls): every call it would

@@ -95,4 +95,15 @@ describe('Composer send failures', () => {
     expect(refused.afterRecovery).toBe('session is stopped');
     expect((await failSend('opaque')).error).toBe('Message could not be sent');
   });
+
+  test('a ferret holding a question refuses a command: the person is told to answer first, in plain words, and keeps the draft', async () => {
+    const shown = await failSend(
+      new Error(
+        'session s is holding an unanswered structured question (call_4); answer or abandon it before sending prose',
+      ),
+    );
+    expect(shown.error).toBe('This can’t go while a question waits. Answer it first; your words stay in the box.');
+    expect(shown.error).not.toContain('call_4');
+    expect(shown.draft).toBe('hello');
+  });
 });
