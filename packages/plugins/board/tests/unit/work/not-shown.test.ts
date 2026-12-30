@@ -94,14 +94,14 @@ describe('the road for a plan nobody shows', () => {
     expect(word).toMatchObject({
       task: 'F3',
       ferret: 'f1',
-      key: `not-shown.A12.${String(ASKED)}`,
+      key: `not-shown:A12:${String(ASKED)}`,
       since: '2026-11-06T09:00:00.000Z',
     });
     expect(word?.line).toContain('The spec of &F3 (version 2) waits for the owner');
     expect(word?.line).toContain('Put `links: {tasks: [F3]}`');
     expect(await word?.leadLine('Nova')).toContain('which Nova leads');
     await word?.leave();
-    expect(w.left).toEqual([expect.stringContaining('F3 not-shown.A12.')]);
+    expect(w.left).toEqual([expect.stringContaining('F3 not-shown:A12:')]);
     expect(w.left[0]).toContain('A spec waits for your yes. Approve is on this page.');
     expect(w.left[0]).toContain(
       'No ferret showed you the spec (version 2) when it was written. The whole spec is on this page, with Approve while it is open.',
@@ -119,7 +119,7 @@ describe('the road for a plan nobody shows', () => {
   test('a question that stands on an item says nothing, and only the hidden ones go the road', async () => {
     const w = world([{ ...QUESTION, id: 'A10', stands: 'seen' }, QUESTION], stopped(0));
     await w.rule.look();
-    expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown.A12.${String(ASKED)}`]);
+    expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown:A12:${String(ASKED)}`]);
   });
 
   test('ten hidden plans, one look: Asks is read once, and nothing again for a word', async () => {
@@ -150,7 +150,7 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks).toHaveLength(1);
     w.held.now = at(26);
     await w.rule.look();
-    expect(w.looks.at(-1)?.[0]?.key).toBe(`not-shown.A12.${String(at(15))}`);
+    expect(w.looks.at(-1)?.[0]?.key).toBe(`not-shown:A12:${String(at(15))}`);
   });
 
   test('its item was answered with words: the word is to write that item again', async () => {
@@ -192,8 +192,8 @@ describe('the road for a plan nobody shows', () => {
     await w.rule.look();
     expect(w.looks).toHaveLength(1);
     expect(w.looks[0]?.map(word => word.key)).toEqual([
-      `not-shown.A12.${String(ASKED)}`,
-      `not-shown.A13.${String(ASKED)}`,
+      `not-shown:A12:${String(ASKED)}`,
+      `not-shown:A13:${String(ASKED)}`,
     ]);
   });
 
@@ -223,7 +223,7 @@ describe('the road for a plan nobody shows', () => {
       },
     });
     await w.rule.look();
-    expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown.A13.${String(ASKED)}`]);
+    expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown:A13:${String(ASKED)}`]);
     Object.assign(w.ports.questions, { open: async () => await Promise.reject(new Error('asks is away')) });
     await w.rule.look();
     expect(w.warned).toEqual([
