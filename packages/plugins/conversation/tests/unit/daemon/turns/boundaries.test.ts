@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { type TurnBoundary, TurnBoundaries } from '../../../../daemon/turns/lib/boundaries.ts';
+import { wroteBetween } from '../../../../daemon/turns/lib/launch-round.ts';
 
 const build = () => {
   const ended: TurnBoundary[] = [];
@@ -46,6 +47,106 @@ describe('TurnBoundaries', () => {
     boundaries.look('f1', 'working', 't3');
     boundaries.look('f1', 'starting', 't4');
     expect(ended).toEqual([]);
+  });
+});
+
+describe('a round that began with a launch', () => {
+  const launched = (wrote: () => Promise<boolean>) => {
+    const ended: TurnBoundary[] = [];
+    const asked: string[][] = [];
+    const boundaries = new TurnBoundaries(
+      boundary => void ended.push(boundary),
+      async (...window) => {
+        asked.push(window);
+        return await wrote();
+      },
+    );
+    boundaries.look('f1', 'starting', 't1');
+    boundaries.look('f1', 'working', 't2');
+    return { boundaries, ended, asked };
+  };
+
+  it('should end only when something was written since the launch began', async () => {
+    const silent = launched(async () => false);
+    silent.boundaries.look('f1', 'idle', 't3');
+    await Bun.sleep(0);
+    expect([silent.ended, silent.asked]).toEqual([[], [['f1', 't1', 't3']]]);
+    expect(silent.boundaries.current('f1')).toBeUndefined();
+    // Its first message comes now: an ordinary round, told at once and asked about by nobody.
+    silent.boundaries.look('f1', 'working', 't4');
+    silent.boundaries.look('f1', 'idle', 't5');
+    expect(silent.ended).toEqual([{ ferret: 'f1', turn: 't4', outcome: 'completed', endedAt: 't5' }]);
+    expect(silent.asked).toHaveLength(1);
+
+    const spoken = launched(async () => true);
+    spoken.boundaries.look('f1', 'idle', 't3');
+    await Bun.sleep(0);
+    expect(spoken.ended).toEqual([{ ferret: 'f1', turn: 't2', outcome: 'completed', endedAt: 't3' }]);
+  });
+
+  it('should be told when the conversation cannot be read, and at once when it was stopped or interrupted', async () => {
+    const unread = launched(async () => {
+      throw new Error('unread');
+    });
+    unread.boundaries.look('f1', 'idle', 't3');
+    await Bun.sleep(0);
+    expect(unread.ended.map(each => each.outcome)).toEqual(['completed']);
+    const died = launched(async () => false);
+    died.boundaries.look('f1', 'stopped', 't3');
+    const halted = launched(async () => false);
+    halted.boundaries.markInterrupted('f1');
+    halted.boundaries.look('f1', 'idle', 't3');
+    expect([died.ended[0]?.outcome, halted.ended[0]?.outcome]).toEqual(['failed', 'interrupted']);
+    expect([died.asked, halted.asked]).toEqual([[], []]);
+  });
+
+  it('should be asked again after every launch, a move or a revive too', async () => {
+    const twice = launched(async () => false);
+    twice.boundaries.look('f1', 'idle', 't3');
+    twice.boundaries.look('f1', 'starting', 't4');
+    twice.boundaries.look('f1', 'working', 't5');
+    twice.boundaries.look('f1', 'idle', 't6');
+    await Bun.sleep(0);
+    expect(twice.asked).toEqual([
+      ['f1', 't1', 't3'],
+      ['f1', 't4', 't6'],
+    ]);
+    expect(twice.ended).toEqual([]);
+  });
+});
+
+describe('what was written from a launch to the first idle look', () => {
+  const [since, until] = ['2027-01-04T20:00:00.000Z', '2027-01-04T20:00:05.000Z'];
+  const inside = '2027-01-04T20:00:02.000Z';
+  const said = (role: string, text: string, more: object = {}) => ({
+    kind: 'message' as const,
+    role,
+    text,
+    timestamp: inside,
+    ...more,
+  });
+
+  it('should be a round when somebody asked, the model answered or a tool ran', () => {
+    for (const event of [
+      said('user', 'Look at the gate.'),
+      said('assistant', 'It is open.'),
+      { kind: 'tool-call' as const, role: 'assistant', timestamp: inside },
+      said('user', 'At the very start.', { timestamp: since }),
+    ])
+      expect([event, wroteBetween([event], since, until)]).toEqual([event, true]);
+  });
+
+  it('should be none when only the old conversation, a later message or the opening of the tool stands there', () => {
+    for (const event of [
+      said('assistant', 'Done yesterday.', { timestamp: '2027-01-03T20:00:00.000Z' }),
+      said('user', 'Its first message.', { timestamp: '2027-01-04T20:00:07.000Z' }),
+      { kind: 'message' as const, role: 'user', text: 'Without a time.' },
+      said('user', '<environment_context>a folder</environment_context>'),
+      said('user', '# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>...</INSTRUCTIONS>'),
+      said('user', 'A note of its own.', { inputSource: 'harness' }),
+    ])
+      expect([event, wroteBetween([event], since, until)]).toEqual([event, false]);
+    expect(wroteBetween([], since, until)).toBe(false);
   });
 });
 

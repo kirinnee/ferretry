@@ -4,10 +4,11 @@ import type { Instant } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import { TurnEnded } from '../../contract/index.ts';
 import { SessionCompactAtError, SessionCompactAtService } from '../turns/compact-at/lib/service.ts';
-import { TurnBoundaries } from '../turns/lib/index.ts';
+import { TurnBoundaries, wroteBetween } from '../turns/lib/index.ts';
 import { sessionCompactAtRoutes } from '../turns/lib/mounts/session-compact-at.ts';
 import { routeTable } from '../seams/api.ts';
 import { parseSessionId, tryParseSessionId } from '../seams/ferret-id.ts';
+import { harnessFamily } from '../seams/harness-family.ts';
 import { built, type ConversationFeature } from './types.ts';
 
 /** A ferret nobody knows has no setting to read (the port answers `undefined`); anything else is a real failure. */
@@ -16,20 +17,35 @@ const compactAtAbsent = (error: unknown): undefined => {
   throw error;
 };
 
+/** How many of the newest events are read for whether a launch became a round. */
+const LAUNCH_ROUND_EVENTS = 60;
+
 /** The turn boundaries (what `turn.ended` announces), and the ferret's compaction trigger. */
 export default {
   id: 'turns',
   register: f => {
     const { kernel, ferrets, hooks } = f;
     // The round that ends is announced to whoever takes `turn.ended`; Ferrets' own phase is what the daemon can see.
-    const boundaries = new TurnBoundaries(boundary => {
-      hooks.observe(TurnEnded, {
-        ferret: parseSessionId(boundary.ferret),
-        turn: boundary.turn,
-        outcome: boundary.outcome,
-        endedAt: boundary.endedAt as Instant,
-      });
-    });
+    const boundaries = new TurnBoundaries(
+      boundary => {
+        hooks.observe(TurnEnded, {
+          ferret: parseSessionId(boundary.ferret),
+          turn: boundary.turn,
+          outcome: boundary.outcome,
+          endedAt: boundary.endedAt as Instant,
+        });
+      },
+      async (ferret, launchedAt, idleAt) => {
+        const id = parseSessionId(ferret);
+        const read = await built(f.late.reading, 'reading half').api.transcriptEvents(id, {
+          limit: LAUNCH_ROUND_EVENTS,
+        });
+        if (read.ok) return wroteBetween(read.value.events, launchedAt, idleAt);
+        // A conversation nobody has written in yet has no file. A tool whose conversations are not read here never has one: not known.
+        const harness = (await ferrets.get(id))?.harness;
+        return read.error.code !== 'not_found' || harness === undefined || harnessFamily(harness) === undefined;
+      },
+    );
     f.late.boundaries = boundaries;
     f.late.turns = {
       look: (ferret, phase) => {

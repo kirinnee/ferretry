@@ -5,6 +5,9 @@
  * round the owner interrupted ends as `interrupted` whichever way the ferret then settles. The only memory held is the
  * previous phase per ferret and when its round began: a restart costs at most one missed boundary, never a wrong one.
  *
+ * A LAUNCH IS NOT A ROUND YET. Ferrets records it as working, with or without a message, and the first look at the idle screen follows it.
+ * So the end of a phase that began with a launch is told only when the conversation holds something written since ({@link LaunchRound}).
+ *
  * What feeds it is Ferrets' `ferret.changed`: every write of a ferret's state is one look, so no round is missed
  * between two polls. The transcript and pane evidence of the full turn watcher (`./service.ts`) feeds the same
  * {@link TurnBoundaries.look} when its ports exist.
@@ -19,8 +22,13 @@ export interface TurnBoundary {
   readonly endedAt: string;
 }
 
+/** Whether anything was written in the ferret's conversation from its launch to the look that found it idle. */
+export type LaunchRound = (ferret: string, launchedAt: string, idleAt: string) => Promise<boolean>;
+
 interface Held {
   readonly phase: TurnPhase;
+  /** When the launch began that this working phase, or this start, came from. */
+  readonly launched?: string | undefined;
   /** When the current round began; set while `phase` is `working`. */
   readonly began: string | undefined;
 }
@@ -29,7 +37,10 @@ export class TurnBoundaries {
   readonly #held = new Map<string, Held>();
   readonly #interrupted = new Set<string>();
 
-  constructor(private readonly emit: (boundary: TurnBoundary) => void) {}
+  constructor(
+    private readonly emit: (boundary: TurnBoundary) => void,
+    private readonly launchRound: LaunchRound = async () => true,
+  ) {}
 
   /**
    * The owner interrupted this ferret's round; however it settles, it ends as interrupted. Only a round in progress is
@@ -44,15 +55,26 @@ export class TurnBoundaries {
   look(ferret: string, phase: TurnPhase, at: string): void {
     const before = this.#held.get(ferret);
     if (phase === 'working') {
-      this.#held.set(ferret, { phase, began: before?.phase === 'working' ? before.began : at });
+      this.#held.set(ferret, {
+        phase,
+        began: before?.phase === 'working' ? before.began : at,
+        launched: before?.launched,
+      });
       return;
     }
     if (before?.phase === 'working' && before.began !== undefined && (phase === 'idle' || phase === 'stopped')) {
       const outcome = this.#interrupted.has(ferret) ? 'interrupted' : phase === 'idle' ? 'completed' : 'failed';
-      this.emit({ ferret, turn: before.began, outcome, endedAt: at });
+      const boundary: TurnBoundary = { ferret, turn: before.began, outcome, endedAt: at };
+      if (outcome === 'completed' && before.launched !== undefined) void this.#endLaunch(boundary, before.launched);
+      else this.emit(boundary);
     }
     this.#interrupted.delete(ferret);
-    this.#held.set(ferret, { phase, began: undefined });
+    this.#held.set(ferret, { phase, began: undefined, ...(phase === 'starting' ? { launched: at } : {}) });
+  }
+
+  /** Not known counts as a round: an end too many is asked about again by whoever hears it, one too few is never made good. */
+  async #endLaunch(boundary: TurnBoundary, launchedAt: string): Promise<void> {
+    if (await this.launchRound(boundary.ferret, launchedAt, boundary.endedAt).catch(() => true)) this.emit(boundary);
   }
 
   /** The round a ferret is in the middle of, named as `turn.ended` will name it. */
