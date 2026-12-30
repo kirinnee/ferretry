@@ -31,7 +31,8 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
  */
 const SHOP = '11111111-1111-4111-8111-111111111111';
 const BLOG = '22222222-2222-4222-8222-222222222222';
-const FOLDERS: Record<string, string | undefined> = {
+const FOLDERS: Record<string, string | { readonly homeOnly: true } | undefined> = {
+  '/home/me/notes': { homeOnly: true },
   '/work/shop': SHOP,
   '/work/shop/app': SHOP,
   '/work/blog': BLOG,
@@ -110,6 +111,16 @@ describe('the owner starts a lead: the project that owns its folder, by the one 
     expect(f.asked).toEqual(['/work/shop/link-to-blog', '/work/blog']);
   });
 
+  test('a folder only the HOME project covers stamps nothing, and the start says why once', async () => {
+    const f = fixture();
+    const lead = await f.start({ folder: '/home/me/notes', by: 'owner' }, PERSON_ORIGIN);
+    expect(f.stamp(lead)).toBeUndefined();
+    const notice = f.registry.detailsOf(lead)?.notice ?? '';
+    expect(notice.match(/covered only by your home project/gu)).toHaveLength(1);
+    // The Vault answers nothing for it, so a project secret never reaches it.
+    expect(await ferretProjects(f.registry).projectOf(lead)).toBeUndefined();
+  });
+
   test('a question that fails or takes too long stamps nothing, and the start says so once', async () => {
     const failing = fixture({
       ask: async () => {
@@ -185,6 +196,17 @@ describe('every other start takes the stamp of the ferret it belongs to, and nev
     const bare = await f.start({ folder: '/work/nobody', by: 'owner' }, PERSON_ORIGIN);
     const bareFork = await f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN, { stampFrom: bare });
     expect(f.stamp(bareFork)).toBeUndefined();
+  });
+
+  test('a ferret MOVED IN from another machine stamps nothing, the folder is never asked, and the start says why once', async () => {
+    const f = fixture();
+    const moved = await f.start(
+      { folder: '/work/shop', by: 'owner', relocated: { bytes: new Uint8Array(), relPath: 'c.jsonl' } as never },
+      PERSON_ORIGIN,
+    );
+    expect(f.stamp(moved)).toBeUndefined();
+    expect(f.asked).toEqual([]);
+    expect((f.registry.detailsOf(moved)?.notice ?? '').match(/moved here from another machine/gu)).toHaveLength(1);
   });
 
   test('a start on a linked machine stamps nothing', async () => {

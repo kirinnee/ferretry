@@ -58,6 +58,7 @@ import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
+import type { HomeOnlyFolder } from '../../../contract/hooks/launch-roots.hook.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
 import {
@@ -207,6 +208,12 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 /** How long the owner's start waits for Projects to name the project of its folder before it is stamped with none. */
 const PROJECT_STAMP_WAIT_MS = 3000;
 
+const RELOCATED_SAID =
+  "This ferret was moved here from another machine, so no project was noted for it: it reads only the machine's secrets and sign-in rules. Start a new ferret in the project's folder to give it the project's.";
+
+const HOME_ONLY_SAID =
+  "This folder is covered only by your home project, which is too broad to hand its secrets to a ferret, so no project was noted for this ferret: it reads only the machine's secrets and sign-in rules. Start it inside a repository or folder that a project lists itself to give it a project's.";
+
 export interface FerretsPorts {
   /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
   machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
@@ -270,7 +277,7 @@ export interface FerretsPorts {
    * The project that owns `folder` by the one ownership rule, or none (Projects off, nobody, a tie, Unfiled). Only the OWNER's own
    * start asks it (`projectStamp`); unbound, no ferret is stamped.
    */
-  projectOfFolder?(folder: string): Promise<string | undefined>;
+  projectOfFolder?(folder: string): Promise<string | HomeOnlyFolder | undefined>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -1240,6 +1247,10 @@ export class FerretsService
     real: string,
   ): Promise<{ readonly project?: NonNullable<FerretRecord['projectId']>; readonly said?: string }> {
     if (admission.linked !== undefined) return {};
+    // A ferret MOVED IN from another machine has no lead here and a folder beside the repository, but it is not the owner starting a
+    // fresh ferret in a project: its conversation came from elsewhere (a helper of another project's checkout may be in it), so it
+    // is never judged by its folder.
+    if (request.relocated !== undefined) return { said: RELOCATED_SAID };
     const ownerStart = origin.kind === 'person' && request.parent === undefined && admission.stampFrom === undefined;
     if (!ownerStart) {
       const from = request.parent ?? admission.stampFrom ?? (origin.kind === 'agent' ? origin.ferret : undefined);
@@ -1260,8 +1271,10 @@ export class FerretsService
           cancel = this.ports.after?.(PROJECT_STAMP_WAIT_MS, () => reject(new Error('timed out')));
         }),
       ]);
+      // A folder only the home project covers is too broad for a project's secrets: none, and the start says why.
+      if (answers.some(answer => typeof answer === 'object')) return { said: HOME_ONLY_SAID };
       const [first] = answers;
-      return first !== undefined && answers.every(answer => answer === first)
+      return typeof first === 'string' && answers.every(answer => answer === first)
         ? { project: first as NonNullable<FerretRecord['projectId']> }
         : {};
     } catch {

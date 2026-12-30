@@ -62,11 +62,15 @@ describe('the project a ferret the owner starts is stamped with', () => {
     expect(await roots(gitSays).projectOfFolder?.('/nowhere')).toBeUndefined();
   });
 
-  test('a Git that fails is just no repository', async () => {
+  test('a Git that cannot say is NOT "no repository": the question throws, so a work tree of one project under another is never judged by its path', async () => {
     const broken = async (): Promise<string | undefined> => {
       throw new Error('git is gone');
     };
-    expect(await roots(broken).projectOfFolder?.('/home/k/scratch/wt')).toBe(BROAD.id);
+    await expect(roots(broken).projectOfFolder?.('/home/k/scratch/wt') ?? Promise.resolve()).rejects.toThrow(
+      'git is gone',
+    );
+    // A folder TRULY outside any repository (git says so) still gets the project that holds it.
+    expect(await roots(async () => undefined).projectOfFolder?.('/home/k/docs')).toBe(BROAD.id);
   });
 
   test('a repository attached to two projects is nobody’s decision: no project', async () => {
@@ -83,5 +87,39 @@ describe('the project a ferret the owner starts is stamped with', () => {
       async () => '/work/shared/.git',
     );
     expect(await tied.projectOfFolder?.('/work/shared')).toBeUndefined();
+  });
+});
+
+describe('the home project is too broad for a ferret’s secrets', () => {
+  const HOME = '/home/k';
+  const withHome = (common: (folder: string) => Promise<string | undefined>) =>
+    launchRoots(
+      { list: async () => [BROAD, REPO] } as unknown as ProjectRegistry,
+      () => undefined,
+      common,
+      async () => HOME,
+    );
+  const gitSays = async (folder: string) => (folder === '/home/k/scratch/wt' ? '/work/repo/.git' : undefined);
+
+  test('a folder only the home project covers is homeOnly, not its project', async () => {
+    expect(await withHome(gitSays).projectOfFolder?.('/home/k/docs')).toEqual({ homeOnly: true });
+    expect(await withHome(gitSays).projectOfFolder?.('/home/k')).toEqual({ homeOnly: true });
+  });
+
+  test('a repository another project names still answers that project, even under the home folder', async () => {
+    expect(await withHome(gitSays).projectOfFolder?.('/home/k/scratch/wt')).toBe(REPO.id);
+  });
+
+  test('a repository the home project itself lists is the home project’s: it names it', async () => {
+    const listed = make('99999999-9999-4999-8999-999999999999', '/home/k', {
+      repos: [{ path: 'code/app' }] as never,
+    });
+    const roots = launchRoots(
+      { list: async () => [listed] } as unknown as ProjectRegistry,
+      () => undefined,
+      async () => '/home/k/code/app/.git',
+      async () => HOME,
+    );
+    expect(await roots.projectOfFolder?.('/home/k/code/app')).toBe(listed.id);
   });
 });

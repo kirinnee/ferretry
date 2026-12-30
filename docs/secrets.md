@@ -63,9 +63,28 @@ fy secret rm STRIPE_KEY --project <project-id>
   nothing (the machine only) when the helper's own stamp differs from the root's or the chain cannot be read. A later folder
   change rewrites nothing. A terminal does not yet launch with its ferret named, so a `${secret:NAME}` in a terminal's environment reaches
   the machine's secrets only (it fails closed; GAP).
+  **Who is stamped, and with what** (`FerretsService.projectStamp`, one place, written in the same write as the record):
+  - **Only the owner's own start asks the folder**: origin person, no parent, not a fork, not a ferret moved in from another machine.
+    That includes the Board's Start on a task and the app's and the terminal's start; it asks Projects' ONE ownership rule
+    (`decideFolder`), for the folder as spelled AND as it really is, and the two must agree (a link into another project gives
+    none). A tie, nobody, Unfiled, or a folder that only the owner's HOME project covers (below the home folder, in no repository
+    or folder that project names itself) gives no stamp. Git must SAY there is no repository (its own "not a git repository",
+    exit 128); a git that fails, is missing or is too slow is "not known", never "no repository", so it gives none, not the
+    project of the path. The question has 3 seconds; no answer gives none, for good.
+  - **Every other start never reads a folder**: a helper (a parent named, even by the owner), a loop round, a Board or Warden
+    or daemon start, a fork (it is cut from a ferret's conversation and takes THAT ferret's stamp) take the OWN stamp of the ferret
+    they belong to, none when that has none. A helper told ANOTHER project's folder is of its lead's project. A start on a linked
+    machine and a ferret moved in from another machine get none.
+  - **None says so**: when the question failed, was too slow, the folder is home-only or the ferret was moved in, the start's own
+    notice says in one sentence that the ferret reads only the machine's secrets and sign-in rules.
+  - The Board resolves a helper's board from its folder (the owner of the folder's repository can win over its lead), the stamp
+    does not: for a helper told another project's folder the two can differ, both safe. Ferrets from before this change have no
+    stamp and so do their helpers: the owner starts a NEW lead to give a ferret its project's secrets.
+
   The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
   archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
   never another project's.
+
 - **A ferret may ASK for typed secrets, many at once.** `secret_request` raises ONE input request of up to 12 rows (secret rows the owner types,
   ordinary rows the ferret reads): the value goes from the owner's box straight to the Vault, one write per row, and **no route, result,
   journal event, audit line, message or log carries it**. The owner can leave a row empty, must tick "Replace it" per row that would
