@@ -580,11 +580,13 @@ describe('the opened question is in sight', () => {
 
 describe("a lead's own question that stood with its helper's", () => {
   const leadPair = async () => {
+    // The command refuses a lead's question onto its own helper's: it can only stand so when the other ferret came below the lead later.
     facts.boss = { project: 'garden' };
-    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.mara = { project: 'garden' };
     const theirs = await item('mara');
     const mine = await item('boss');
     await join('boss', mine, theirs);
+    facts.mara = { project: 'garden', parent: 'boss' };
     return { mine, theirs };
   };
 
@@ -629,6 +631,41 @@ describe('the owner typed his answer in his own words', () => {
     expect(await stateOf(mine)).toBe('archived');
     expect(await handedOf('mara', theirs)).toHaveLength(1);
     expect(await pass()).toBe(0);
+  });
+});
+
+describe('nothing but a real answer to a question that stood starts a ferret', () => {
+  test('an answer to a question that stood starts it, as before', async () => {
+    const { mine, theirs } = await pair();
+    await answer(theirs);
+    await unheardAnswer(mine);
+    await pass();
+    const [told] = await handedOf('mara', theirs);
+    expect(told).toMatchObject({ hold: true, wake: expect.any(String), at: expect.any(String) });
+  });
+
+  test('put away, asked back, an item that only tells, and a join that did not stand: held, and no start', async () => {
+    const away = await pair();
+    await close(away.theirs, 'device:phone', 'dismissed');
+    await unheardAnswer(away.mine);
+    const back = await pair();
+    await askBack(back.theirs);
+    await unheardAnswer(back.mine);
+    const tells = await pair(TELLS, TELLS);
+    await answer(tells.theirs, { type: 'got-it' });
+    await unheardAnswer(tells.mine);
+    const plain = await pair();
+    await plainJoin(plain.mine);
+    await answer(plain.theirs);
+    await pass();
+    for (const each of [away, back, tells, plain]) {
+      const told = await handedOf('mara', each.theirs);
+      expect(told.length).toBeGreaterThan(0);
+      for (const line of told) {
+        expect(line.hold).toBe(true);
+        expect(line.wake).toBeUndefined();
+      }
+    }
   });
 });
 
