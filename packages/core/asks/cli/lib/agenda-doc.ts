@@ -344,14 +344,14 @@ export class AgendaDocController {
   }
 }
 
-/** The item named with `--same-as`, and why both ask the same. */
+/** The item named with `--same-as`, and why this one belongs to it: both ask the same, or that question needs what was found. */
 function sameAsId(typed: string, distinct: boolean, reason: string | undefined): { id: string; why: string } {
   if (distinct)
-    throw new Error('--same-as and --new cannot go together: it asks the same, or it is a different question');
+    throw new Error('--same-as and --new cannot go together: it belongs to that item, or it is an item of its own');
   const id = AskIdSchema.safeParse(stripAskReferenceSigil(typed.trim()));
   if (!id.success) throw new Error(`"${typed}" is no agenda item: write its number, like --same-as A7`);
   if (reason === undefined || reason.trim() === '')
-    throw new Error('--same-as needs --reason "<why both ask the same>"');
+    throw new Error('--same-as needs --reason "<why it belongs to that item>"');
   return { id: id.data, why: reason.trim() };
 }
 

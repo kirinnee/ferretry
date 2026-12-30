@@ -61,6 +61,10 @@ export interface PullNoticeDue {
 /** A notice nobody took: only the owner is left. */
 export interface PullNoticeLeft {
   readonly n: number;
+  /** The pull request and who does not answer, as a title. */
+  readonly title: string;
+  /** The pull request alone, for the title of a list. */
+  readonly name: string;
   readonly line: string;
   readonly since: string;
 }

@@ -228,13 +228,14 @@ describe('the owner is asked once, and both hear the answer', () => {
     why: undefined,
     steps: [{ id: 'dig', text: 'Dig the bed.' }],
   } as never;
+  // What mine wants stands on theirs too, else the two do not stand together (`asked-parts.ts`).
   for (const [road, shape, reply, words] of [
     ['a form', form, { type: 'form', values: { when: 'on Friday' } }, 'on Friday'],
     ['own words on a choice', {}, { type: 'words', text: 'neither of them, wait' }, 'neither of them, wait'],
     ['a to-do', todo, { type: 'got-it' }, 'Dig the bed.'],
   ] as const)
     test(`${road} reaches both, once`, async () => {
-      const { theirs } = await pair({}, shape);
+      const { theirs } = await pair(shape, shape);
       await answer(theirs, reply);
       const told = await heard(theirs);
       expect(told.map(each => each.text.includes(words))).toEqual([true]);
@@ -563,6 +564,34 @@ describe('nobody answered it there', () => {
     await answer(theirs);
     expect(await heard(theirs)).toEqual([]);
     await write('DELETE FROM raise_keys WHERE raiser = ?', HOLDS);
+    await pass();
+    expect(await stateOf(mine)).toBe('open');
+    expect(await heard(theirs)).toEqual([]);
+  });
+
+  test('theirs was made a Request, and its answer landed without mine: the pass tells nothing of it, and mine is open again', async () => {
+    const { mine, theirs } = await pair();
+    const plan = await item('theo');
+    // Held back in the commit of the answer, and the number that says so is put back: only the pass can tell it now.
+    await write(
+      'INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES (?, ?, ?)',
+      HOLDS,
+      `${String(num(theirs))}/${String(num(plan)).padStart(12, '0')}/yes`,
+      num(plan),
+    );
+    await answer(theirs);
+    await write('DELETE FROM raise_keys WHERE raiser = ?', HOLDS);
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy.stands.heard', 0) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
+      num(theirs),
+      JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
+    );
+    expect(await stateOf(mine)).toBe('archived');
     await pass();
     expect(await stateOf(mine)).toBe('open');
     expect(await heard(theirs)).toEqual([]);
