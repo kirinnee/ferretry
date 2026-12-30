@@ -18,7 +18,12 @@
  * by its RAISER (`ask-renderers.tsx`), in the place of the options.
  */
 
-import { INPUT_LIST_SUBJECT, isRightQuestionRow, NEED_CARD } from '@ferretry/core-asks/contract/v2';
+import {
+  INPUT_LIST_SUBJECT,
+  isRightQuestionRow,
+  NEED_CARD,
+  PLAIN_INPUT_SUBJECT,
+} from '@ferretry/core-asks/contract/v2';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -169,6 +174,7 @@ import {
   askFromOf,
   contextStandsFirst,
   drawnWithoutFerret,
+  isWatchAsk,
   staysAfterYes,
   waysOf,
 } from './ask-renderers.tsx';
@@ -399,11 +405,12 @@ export function AskPage({
       isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey }));
   // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is neither an input nor such a question, it says
   // its card is coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
-  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : isRight;
+  const drawsRequest = isRight || (shown?.state === 'open' && isWatchAsk(shown));
+  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : drawsRequest;
   useRequestComing(daemon, id, mayCome || (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
   // Such a question has no card here: the page itself is the card, and the window would only show the same buttons over it.
   const sheet = useRef<HTMLElement | null>(null);
-  useRequestInFront(daemon, isRight ? id : undefined, sheet);
+  useRequestInFront(daemon, drawsRequest ? id : undefined, sheet);
   const cardTitle = useRequestOnScreenTitle(daemon, id);
   const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
@@ -1131,9 +1138,13 @@ export function AskPage({
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
   // A CLOSED secure entry says only what is true: it is closed. The list's fixed sentence ("A secure entry is waiting: open it to
   // fill it in") and the two cards under it ask for something that can no longer be done; no ferret's own text is shown for it.
-  const closedEntry = subject.type === 'input' && subject.state !== 'open' && subject.title === INPUT_LIST_SUBJECT;
+  const closedPlain = subject.title === PLAIN_INPUT_SUBJECT;
+  const closedEntry =
+    subject.type === 'input' && subject.state !== 'open' && (closedPlain || subject.title === INPUT_LIST_SUBJECT);
   const title = closedEntry
-    ? 'Secure entry'
+    ? closedPlain
+      ? 'Answer for a ferret'
+      : 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
   /** What it is about stands in the box of what is asked, over its buttons: a press there ALLOWS something and rests on those words. */
   const boxed = readyRound !== undefined && itemPage === undefined && allows;

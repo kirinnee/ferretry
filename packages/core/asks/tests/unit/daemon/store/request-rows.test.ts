@@ -45,6 +45,8 @@ const ROWS: Readonly<
   toolAsk: ['tools', 'tool-ask:ab12', 'task', 'own'],
   toolNeed: ['tools', 'tools.need:p:jq:1', 'task', 'own'],
   toolUpdate: ['tools', 'tools.update:p:jq:abc:1', 'task', 'own'],
+  watch: ['loops', 'loops.watch:F12:ab12', 'reply', 'own'],
+  stoppedLoop: ['loops', 'loops.held:F12:g1:3', 'reply', undefined],
   // Another plugin's copy of such a key, and a ferret's, is none.
   mergeCopied: ['board', 'merge-press:ab12:2', 'task', undefined],
 };
