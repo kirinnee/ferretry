@@ -336,7 +336,12 @@ describe('one question for one plan: an item that is about the task has its yes,
     expect(await leads(JAY)).toBe(true);
     expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
     expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
-    // Said again it is nothing; and back, with the one above beside it: that item keeps it while the lead has none.
+    // Said again it is nothing, also when the clock that puts an item with its task names somebody else meanwhile.
+    await rig.db().mutate({
+      request: { caller: 'asks', requestId: 'whose-1', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE asks SET about_ref = ? WHERE id = ?', params: ['f-owl', Number(question.slice(1))] }],
+    });
+    // And back, with the one above beside it: that item keeps it while the lead has none.
     expect(await leads(JAY)).toBe(false);
     expect(await leads('f-finch', [JAY])).toBe(true);
     expect((await acts(theirs)).map(act => act.id)).toEqual([question]);
