@@ -88,12 +88,28 @@ describe('the items of a ferret that is being stopped', () => {
     await t.store.read(D, t.world.client(), AGENDA_QUERY);
     const end = t.aside.put(D, 'w1');
     t.time.at = 2_000;
-    // It leaves now, with the item still open, and lands after the closing.
-    const early = t.store.refresh(D, t.world.client());
+    // It leaves now, with the item still open, and lands after the closing and after the read that follows it.
+    const line = t.world.client();
+    const slow = Promise.withResolvers<void>();
+    const served = Promise.withResolvers<void>();
+    const held = {
+      ...line,
+      conditional: (async (...call: Parameters<typeof line.conditional>) => {
+        const answer = await line.conditional(...call);
+        served.resolve();
+        await slow.promise;
+        return answer;
+      }) as typeof line.conditional,
+    };
+    const early = t.store.refresh(D, held);
+    await served.promise;
+    t.world.daemon.pages[''] = page([of(3, 'other')]);
     t.time.at = 2_010;
     end(true);
-    await early;
     await Promise.all(t.reads);
+    expect(t.ids()).toEqual(['A3']);
+    slow.resolve();
+    await early;
     expect(t.ids()).toEqual(['A3']);
     // Started again, the ferret raises a new one: it shows.
     t.time.at = 2_011;
