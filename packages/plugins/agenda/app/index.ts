@@ -197,10 +197,19 @@ export default provideToShell(half, {
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
     'ferrets.needs-you': ({ client }) =>
-      needsYouOf(client, fleetIn(fleet).store, titles =>
-        fleetIn(fleet)
-          .runtimeOf(client as RuntimeClient)
-          .names.learn(titles),
+      needsYouOf(
+        client,
+        fleetIn(fleet).store,
+        titles =>
+          fleetIn(fleet)
+            .runtimeOf(client as RuntimeClient)
+            .names.learn(titles),
+        () => {
+          const { daemonId } = fleetIn(fleet).runtimeOf(client as RuntimeClient).connection;
+          return fleetIn(fleet)
+            .answers.outbox.refusals()
+            .filter(each => each.daemonId === daemonId);
+        },
       ),
     // A person who stops a ferret is asked whether its open items are closed too: Ferrets asks, this half counts and closes them.
     'ferrets.open-items': ({ client }) =>

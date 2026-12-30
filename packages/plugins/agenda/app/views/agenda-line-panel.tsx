@@ -22,11 +22,13 @@ import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { AnsweredInChat } from '../components/answered-line.tsx';
 import { ChatAnswers, type ItemAtBox } from '../features/agenda/chat-answers.tsx';
+import { FerretEnd } from '../features/agenda/ferret-end.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useItemComes } from '../hooks/use-item-comes.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
-import { firstItem, openedByItself } from '../lib/first-item.ts';
+import { ferretOrder } from '../lib/ferret-order.ts';
+import { openedByItself } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
@@ -118,7 +120,10 @@ function AgendaLine({
   useFirstItem({
     ferret: `${daemon}/${ferret}`,
     settled,
-    item: firstItem(groups),
+    item: ferretOrder(
+      groups.find(group => group.id === 'needs-you')?.rows ?? [],
+      runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
+    )[0],
     bare,
     busy,
     // The address is still the ferret's page, an item of it, or the item this page opened (which may stand under another board's name).
@@ -215,6 +220,13 @@ function AgendaLine({
         : createPortal(
             <>
               <AnsweredInChat ferret={ferret} onBack={({ ask }) => openAgenda({ daemon, ferret, ask, alone: true })} />
+              <FerretEnd
+                ferret={ferret}
+                list={list}
+                onList={drawn ? () => setOpen(true) : undefined}
+                onOpen={openItem}
+                runtime={runtime}
+              />
               <ChatAnswers
                 ferret={ferret}
                 itemAtBox={itemAtBox}
