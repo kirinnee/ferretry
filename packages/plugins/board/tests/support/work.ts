@@ -1,3 +1,4 @@
+import type { AutonomyDraft } from '../../daemon/lib/work/autonomy-word.ts';
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
 import type { CourseRead } from '../../daemon/lib/work/course.ts';
 import {
@@ -13,7 +14,6 @@ import {
   type SpecEffects,
   SpecService,
   type SpecApprovalDraft,
-  type AutonomyDraft,
   type SpecAsks,
   type SpecTopics,
   type TopicFields,
@@ -181,6 +181,7 @@ export const workWorld = (
         raised.approvals.push(draft);
       options.whileAsking?.();
     },
+    autonomySaid: async draft => raised.autonomy.some(each => each.topic.id === draft.topic.id),
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       everRaised.add(`autonomy:${draft.topic.id}`);
@@ -335,3 +336,6 @@ export const roundWork = (world: { readonly rounds: RoundOutcomeService }) => {
     roundsRunning: async (tasks: readonly TaskId[]) => await world.rounds.running(tasks),
   };
 };
+
+/** The one door over a plain Asks and an item of before, for a rig of another package too. */
+export { doorTo, raiseOld } from './old-item.ts';

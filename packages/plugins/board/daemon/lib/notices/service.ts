@@ -110,8 +110,7 @@ export interface NoticesPorts {
   /** Which of these pull requests an open item of this ferret names already; `undefined`: nobody can tell now. */
   readonly namedBy: (ferret: string, pulls: readonly NamedPull[]) => Promise<ReadonlySet<string> | undefined>;
   /**
-   * Keeps exactly these items before the owner, and closes every other one of these; `isEarly`: but the one for what nobody took. `false`: it was refused, and is
-   * tried again.
+   * Puts what is left for the owner on its tasks (`left-words.ts`), each line once. `false`: some of it did not go through, and is tried again.
    */
   readonly items: (items: readonly OwnerItem[], isEarly: boolean) => Promise<boolean>;
   readonly mintSendId: () => string;
@@ -137,6 +136,7 @@ const lastOf = (notice: PullNotice): NoticeTold | undefined => notice.told.at(-1
 const RANK: Readonly<Record<NoticeStep, number>> = { first: 0, again: 1, lead: 2, owner: 3 };
 
 export class Notices implements PullNotices {
+  /** When this daemon started: what is told before it has a ferret's own time. */
   private readonly startedMs: number;
   /** When the Warden last asked; a daemon that has just started gives it the time to come. */
   private askedMs: number;
@@ -197,7 +197,7 @@ export class Notices implements PullNotices {
       const steps = isAlone ? (await this.overdue(file)).filter(each => !isFresh.has(each.notice.n)) : [];
       await this.tell(fresh, [...steps, ...this.withNobody(waiting, hearers)]);
     }
-    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: its item stays as it stands.
+    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: what stands of it stays as it stands.
     const isEarly = !isAlone && this.askedMs === this.startedMs;
     await this.keepItems(isAlone ? await this.left() : [], isEarly);
   }

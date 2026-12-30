@@ -11,6 +11,7 @@ import {
   uncertainWords,
   WAIT,
 } from '../lib/work/day-limit.ts';
+import type { BoardDoor } from '../board-door.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 const requestIdOf = (verb: string, key: string): string =>
@@ -34,7 +35,8 @@ const endsWith = (found: NoPriceToday): readonly string[] => {
 /** The day's one question about a limit that cannot be checked. The answer is kept in the item: the board has no second copy. */
 export class DayLimitAsks implements DayLimitItems {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close'>,
+    private readonly door: Pick<BoardDoor, 'raise'>,
     /** What a ferret is called, or nothing when nobody knows a name. */
     private readonly nameOf: (ferret: string) => Promise<string | undefined>,
   ) {}
@@ -44,14 +46,13 @@ export class DayLimitAsks implements DayLimitItems {
   }
 
   async raise(day: string, found: NoPriceToday): Promise<void> {
-    if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
     const { standing, count } = await this.asked(day);
     if (standing !== 'none') return;
-    const key = boardKeyOf(`${DAY_LIMIT}${day}:n${String(count + 1)}`);
     const words = noPriceWords(found.count);
     const uncertain = uncertainWords(found.uncertain);
-    await this.asks.raiseAgenda(
-      {
+    await this.door.raise('day-limit', {
+      entry: `${DAY_LIMIT}${day}:n${String(count + 1)}`,
+      item: {
         agenda: {
           title: `${words}: go on today?`,
           premise: `${words}, so the limit cannot be checked. You set it for what one day may cost.`,
@@ -83,8 +84,7 @@ export class DayLimitAsks implements DayLimitItems {
         },
         urgency: 1,
       },
-      { requestId: requestIdOf('day-limit', key), raiseKey: key },
-    );
+    });
   }
 
   async withdraw(keep: string | undefined): Promise<void> {

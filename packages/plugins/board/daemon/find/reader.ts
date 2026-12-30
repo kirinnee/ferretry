@@ -30,6 +30,7 @@ import {
   BoardError,
   type BoardStore,
   type LanePageCursor,
+  type LaneRef,
   inScope,
   isHeldReady,
   passesFilters,
@@ -47,6 +48,8 @@ export interface FindPorts {
     'lanePage' | 'childPage' | 'ferretPage' | 'many' | 'version' | 'changesSince' | 'cardEvents'
   >;
   readonly viewsOf: (tasks: readonly Task[]) => Promise<readonly TaskView[]>;
+  /** The tasks of a lane with something the owner has not read, the oldest first. */
+  readonly unread: (lane: LaneRef) => Promise<readonly TaskId[]>;
 }
 
 /** The query's own filters, in the board query's spelling, so one definition of "in this state / this PR state" serves both. */
@@ -94,18 +97,24 @@ export class FindReader {
       throw new BoardError('invalid', 'a lane page is public or private tasks: ask for each one');
     const visibility = query.visibility ?? 'public';
     const filters = boardQueryOf(query, 'public');
-    const kept: TaskView[] = [];
+    // What he has not read comes first, however far down the lane it stands: the list shows it under "Waits for you", which has no pages of its own.
+    const kept: TaskView[] =
+      query.cursor === undefined
+        ? await this.unreadFirst({ project, category: lane.category, lane: lane.id, visibility }, filters)
+        : [];
+    const first = new Set(kept.map(view => view.id));
+    const wanted = kept.length + query.limit;
     let after = decodeCursor(query, query.cursor) as LanePageCursor | undefined;
     let next: LanePageCursor | null = null;
-    for (let batch = 0; batch < MAX_BATCHES && kept.length < query.limit; batch += 1) {
+    for (let batch = 0; batch < MAX_BATCHES && kept.length < wanted; batch += 1) {
       const rows = await this.ports.store.lanePage(
         { project, category: lane.category, lane: lane.id, visibility },
-        { limit: query.limit - kept.length, ...(after === undefined ? {} : { after }) },
+        { limit: wanted - kept.length, ...(after === undefined ? {} : { after }) },
       );
       const views = await this.ports.viewsOf(rows.cards);
       for (const view of views) {
         const scoped = { view, category: taskCategory(view) };
-        if (inScope(filters, scoped) && passesFilters(filters, scoped)) kept.push(view);
+        if (!first.has(view.id) && inScope(filters, scoped) && passesFilters(filters, scoped)) kept.push(view);
       }
       next = rows.next;
       if (next === null) break;
@@ -118,6 +127,16 @@ export class FindReader {
       version,
       category: lane.category,
     };
+  }
+
+  private async unreadFirst(lane: LaneRef, filters: ReturnType<typeof boardQueryOf>): Promise<TaskView[]> {
+    const ids = await this.ports.unread(lane);
+    if (ids.length === 0) return [];
+    const views = await this.ports.viewsOf(await this.ports.store.many(ids));
+    return views.filter(view => {
+      const scoped = { view, category: taskCategory(view) };
+      return inScope(filters, scoped) && passesFilters(filters, scoped);
+    });
   }
 
   private async idPage(query: FindQuery, version: number): Promise<FindPage> {

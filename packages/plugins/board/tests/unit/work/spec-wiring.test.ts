@@ -6,6 +6,7 @@ import { requiredSections, triageDepth } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask } from '../../support/board.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -55,8 +56,8 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
       reviews: world.reviews,
     } as never,
     host: world.board,
+    door: doorTo({ raiseAgenda: async input => (raised.push(input), 'A9') as never }),
     asks: {
-      raiseAgenda: async input => (raised.push(input), 'A9') as never,
       find: async () => ({ rows: [] }) as never,
       show: async () => undefined,
       close: async () => undefined,
