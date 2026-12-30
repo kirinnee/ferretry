@@ -55,7 +55,7 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
           : 'approved'
         : undefined;
 
-/** In a request's card the place draws the frame, and says the title. */
+/** In a request the place draws the frame, and says the title. */
 const frameOf = (inRequest: boolean): string => `${inRequest ? 'fy-ask-card--bare' : 'kt-panel'} fy-ask-card`;
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
