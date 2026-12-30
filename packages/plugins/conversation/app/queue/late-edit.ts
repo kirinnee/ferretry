@@ -13,6 +13,9 @@ const WORDS_BACK_COPY = 'Your new words are in the message box.';
 /** What the row says when the message left while its editor stood open. */
 export const LEFT_WHILE_EDITED_COPY = `It has left the queue, so it can no longer be changed. ${WORDS_BACK_COPY}`;
 
+/** The same, when an earlier Save got no answer and the computer still does not say which words the ferret has. */
+export const UNSURE_WHILE_EDITED_COPY = `The ferret took this message, and the computer does not say whether it has your change. ${WORDS_BACK_COPY} Send them only if the message above has the old ones.`;
+
 /** The edit can never be made: typed, or gone. Any other failure changed nothing, and the editor keeps the words. */
 export const isTooLate = (error: unknown): error is QueueActionError =>
   error instanceof QueueActionError && error.kind !== 'other';
