@@ -1,6 +1,7 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { WatchSpec } from '../../../contract/index.ts';
+import type { LeadMode } from './look.ts';
 
 /**
  * The lead's own mode, read NOW from its runtime's agent permissions: `skip` runs any command unasked and without a sandbox of its own (Claude's
@@ -12,7 +13,7 @@ export const leadModeOf =
     ferrets: Pick<FerretsApi, 'get' | 'launchDrift'>,
     runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined,
     looks: () => { readonly lookSetting?: () => Promise<'on' | 'ask' | 'off' | 'unknown'> } | undefined,
-  ): ((lead: FerretId, spec: Pick<WatchSpec, 'probe'>) => Promise<'free' | 'ask' | 'unknown'>) =>
+  ): ((lead: FerretId, spec: Pick<WatchSpec, 'probe'>) => Promise<LeadMode>) =>
   async (lead, spec) => {
     try {
       if (spec.probe.kind === 'github') {
@@ -27,9 +28,9 @@ export const leadModeOf =
       // Only a SURE "asks": the setting says Auto or any mode that asks.
       if (view.fixedLayer?.agentPermissions !== 'skip') return 'ask';
       // The mode of the ferret that RUNS, not only the setting of this minute: a process keeps the permission mode it was launched with until its restart.
-      // Another section of its settings (a hook, an update) changes nothing here; a harness that cannot say is not known.
+      // Another section of its settings (a hook, an update) changes nothing here; a harness that cannot say is not known until a restart writes it down.
       const drift = await ferrets.launchDrift?.(lead);
-      return drift === 'current' || drift === 'other' ? 'free' : drift === 'mode' ? 'ask' : 'unknown';
+      return drift === 'current' || drift === 'other' ? 'free' : drift === 'mode' ? 'ask' : 'restart';
     } catch {
       return 'unknown';
     }
