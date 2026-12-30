@@ -72,5 +72,9 @@ export const HUNG_ACTS_READ = 40;
 export const nothingPressed = (waiting: number): string =>
   `Ferretry: these words pressed no button. ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. After a day without a word from you it stands on the agenda by itself.`;
 
+/** What a ferret hears in the answer of the command that closed its item, when a yes waited there and no other item shows it now. */
+export const shownNoMore = (act: Pick<HungAct, 'kind' | 'thing'>): string =>
+  `the ${act.kind} of &${act.thing} still waits for the owner's yes, and no open item of yours shows it now. Put ${act.thing} into the links of the item it belongs to (fy agenda put), or raise one for it (fy agenda add): the text and Approve then stand on it by themselves.`;
+
 export const WORDS_FIRST = 'You wrote something. Your ferret reads it first. Show the button to press it now.';
 export const PRESS_FIRST = 'A question still waits on this item: say yes or no to it first, or write what you want.';

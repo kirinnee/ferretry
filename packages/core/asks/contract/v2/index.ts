@@ -128,6 +128,7 @@ export {
   hungThingOf,
   nothingPressed,
   PRESS_FIRST,
+  shownNoMore,
   WORDS_FIRST,
 } from './hung.ts';
 export {
