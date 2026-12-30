@@ -54,6 +54,21 @@ describe('what is never tiny', () => {
     should(await stageOf(id)).equal('work');
   });
 
+  it('should let a line of text that names an amount start at once, and hold what is bought to a plan', async () => {
+    const line = await wish(
+      'Order line',
+      'I want a line of text for an order: "2 x Apple, 0.90 dollars". Plan it first.',
+    );
+    await ran('f1', 'task', 'triage', line, ...TINY);
+    should(await stageOf(line)).equal('work');
+
+    const shoes = await wish('Shoes', 'Order shoes, the label says "only 40 euros today".');
+    const refused = await daemon.fy('f1', ['task', 'triage', shoes, ...TINY]);
+    expect(refused.code).not.toBe(0);
+    should(refused.err).containEql(`&${shoes} is about money ("40 euros"), which always gets a plan first`);
+    should(await stageOf(shoes)).equal('triage');
+  });
+
   it('should hold the sign-in to a plan, and tell the owner why on one item', async () => {
     const id = await wish('Garden guests', 'Keep my guests signed in for a month.');
     const refused = await daemon.fy('f1', ['task', 'triage', id, ...TINY]);
