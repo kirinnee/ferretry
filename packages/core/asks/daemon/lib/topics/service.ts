@@ -175,8 +175,11 @@ export class TopicsService {
     return reads.topics(this.#ctx, ...args);
   }
 
-  closeTopic(...args: Rest<typeof closing.closeTopic>) {
-    return closing.closeTopic(this.#ctx, ...args);
+  /** Closes a topic; a joined one answers with where it went (it is archived by the join, and nothing is to close). */
+  async closeTopic(...args: Rest<typeof closing.closeTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    return await closing.closeTopic(this.#ctx, ...args);
   }
 
   tidyLines(...args: Rest<typeof tidy.readLines>) {
