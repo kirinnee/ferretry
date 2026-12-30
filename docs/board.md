@@ -919,7 +919,8 @@ never the owner on the strength of arriving at loopback: it is governed like any
 asked).
 
 **Three ways to read the Board**, remembered per device: **Board** (lanes), **List** (groups by lane, a few facts a line) and **Table**. Tree, Dependencies
-and Archive are visits under More views.
+and Archive are visits under More views. The Tasks tab beside a ferret has the same three over this ferret's tasks, remembered apart from the page, a List until
+one is chosen; its Table has the same lines in the same order and no choices of its own.
 
 **The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL", and later that all the
 tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the
