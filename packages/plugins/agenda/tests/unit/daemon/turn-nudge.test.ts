@@ -24,6 +24,7 @@ import {
   sentByOwner,
   sentSeveral,
   silentNudgeMessage,
+  askedSomething,
   startedByNudge,
   writesOnAgenda,
   type FinishedTurn,
@@ -268,6 +269,21 @@ describe('the last finished turn of a transcript tail', () => {
     });
     expect(finishedTurn([said('user', 'go'), said('assistant', '  ')])).toBeUndefined();
     expect(finishedTurn([])).toBeUndefined();
+  });
+});
+
+describe('what the owner asked or ordered', () => {
+  test('a plain wait asks nothing; a question mark, an order and any other words do', () => {
+    for (const waits of ['Wait for work, please', 'wait', 'Ok, stand by.', 'please hold on', 'Just sit tight for now'])
+      expect(askedSomething(waits), waits).toBe(false);
+    for (const asks of [
+      'Wait, why is the page slow?',
+      'Why is the first page slow today?',
+      'Fix the typo in the readme',
+      'Wait for the build to finish, then run the tests and tell me what failed.',
+      'Hold the release until I say so, and list what is left',
+    ])
+      expect(askedSomething(asks), asks).toBe(true);
   });
 });
 
@@ -758,6 +774,29 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('"Wait for work, please" asked nothing: the ferret that answers it gets no nudge; a question or an order does', async () => {
+    const WAIT = 'Wait for work, please';
+    const waiting = await run({
+      events: [
+        said('user', WAIT),
+        said('assistant', 'Understood, I will wait here until something comes. Nothing is open on my side.'),
+      ],
+      sends: [ownerSend(WAIT)],
+    });
+    expect(waiting.sent).toEqual([]);
+    // A turn that worked and ended with no word is left alone for the same reason.
+    const silent = await run({
+      events: [said('user', WAIT), call('Bash', { command: 'ls' }, 'c9'), result('c9')],
+      sends: [ownerSend(WAIT)],
+    });
+    expect(silent.sent).toEqual([]);
+    // The same ferret answering a real question gets its one nudge, and so does an order.
+    expect((await run()).sent).toHaveLength(1);
+    const ORDER = 'Check why the first page is slow and tell me.';
+    const ordered = await run({ events: [said('user', ORDER), said('assistant', ANSWER)], sends: [ownerSend(ORDER)] });
+    expect(ordered.sent).toHaveLength(1);
   });
 
   test('the sentence about a topic stands only while topics are on', async () => {

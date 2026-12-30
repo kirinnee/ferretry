@@ -379,6 +379,21 @@ const endedOnALimit = (reply: string): boolean => reply.length < 400 && ENDED_ON
 const terse = (opener: string, reply: string): boolean =>
   !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
 
+/**
+ * Words that ask nothing and order nothing: "Wait for work, please", "stand by", "hold on". The check is for a question of the owner's
+ * that has no item, so a message that only tells the ferret to wait gets none, whatever the ferret answers.
+ */
+const WAITING =
+  /^\W*(?:(?:ok(?:ay)?|then|now|please|just|and|so)\W+)*(?:wait|hold on|stand by|standby|idle|pause|sit tight)\b/iu;
+const WAITING_WORDS_MAX = 8;
+
+/** Whether the owner's words ask something or give an order: a question mark, or anything that is not a plain "wait". */
+export const askedSomething = (words: string): boolean => {
+  const said = words.trim();
+  if (said.includes('?')) return true;
+  return !(WAITING.test(said) && said.split(/\s+/u).length <= WAITING_WORDS_MAX);
+};
+
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
@@ -454,6 +469,7 @@ export function attentionNudge(
   lastNudge?: string,
   byOwner = false,
   topics = true,
+  asked = true,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
   // Agenda off for this ferret: it answers in its chat, and nothing reminds it of an agenda.
   if (subject.parent || !subject.agenda) return undefined;
@@ -465,11 +481,11 @@ export function attentionNudge(
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
     // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).
-    return byOwner && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
+    return byOwner && asked && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
       ? { asks: [], message: silentNudgeMessage(binary) }
       : undefined;
   if (left.length === 0 && raise === undefined)
-    return byOwner && turn.wrote === 0 && !endedOnALimit(turn.reply) && !terse(turn.opener, turn.reply)
+    return byOwner && asked && turn.wrote === 0 && !endedOnALimit(turn.reply) && !terse(turn.opener, turn.reply)
       ? { asks: [], message: answerNudgeMessage(binary, topics) }
       : undefined;
   if (left.length === 0) return { asks, message: raise as string };
@@ -685,6 +701,7 @@ export class AgendaTurnNudge {
       own.newest,
       byOwner,
       this.ports.topicsLive?.() ?? true,
+      askedSomething(turnWords(finished.opener, sends, documents)),
     );
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);
