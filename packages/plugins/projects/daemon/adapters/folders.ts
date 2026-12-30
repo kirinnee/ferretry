@@ -230,8 +230,12 @@ export function kernelExactCommonDirectory(
       throw new Error('git could not be asked');
     }
   };
+  // ONLY the sentence of a folder with no repository above it ("... (or any of the parent directories): .git", or "... (or any parent
+  // up to mount point ...)") is "truly none". A work tree whose repository was moved, removed or is not mounted answers exit 128 too, with
+  // "fatal: not a git repository: (null)" or a path: that is NOT KNOWN.
   const notARepository = (done: { readonly exitCode: number | null; readonly stderr: string }): boolean =>
-    done.exitCode === 128 && /not a git repository/iu.test(done.stderr);
+    done.exitCode === 128 &&
+    /not a git repository \(or any (of the parent directories|parent up to mount point)/iu.test(done.stderr);
   return async folder => {
     const absolute = await ask(['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
     if (absolute.exitCode === 0 && absolute.stdout.trim().startsWith('/')) return absolute.stdout.trim();

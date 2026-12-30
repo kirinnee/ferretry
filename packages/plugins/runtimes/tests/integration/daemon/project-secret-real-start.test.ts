@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type FreshDaemon, startFreshDaemon } from '../../../../plugins/runtimes/tests/support/fresh-daemon.ts';
+import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
 /**
  * Which project secrets does a ferret made by the REAL start get (a real `fyd`, the app's start route and the ferret's own `fy new`, a
@@ -10,7 +10,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../../../plugins/runtimes
  * project and never the folder's; an owner's start in a folder no project owns is of none.
  */
 setDefaultTimeout(400_000);
-const ROOT = path.resolve(import.meta.dir, '../../../../..');
+const ROOT = path.resolve(import.meta.dir, '../../../../../..');
 const FAKE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-claude-tui.sh');
 const FY = `#!/bin/sh\nexec "${process.execPath}" "${path.join(ROOT, 'packages/cli/bin/fy.ts')}" "$@"\n`;
 const NAMES = ['FAKE_MACHINE_Q1', 'FAKE_P1_Q2', 'FAKE_P2_Q3'] as const;
@@ -144,7 +144,11 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
 
   // A: the owner's own start in project one's folder.
   const a = await start(p1dir);
-  expect((await record(a)).projectId).toBe(p1);
+  // On a red, say what the start said about the project (the notice it keeps in details.json).
+  const said = await readFile(path.join(daemon.home, 'state/ferrets', a, 'details.json'), 'utf8').catch(
+    () => '(no details)',
+  );
+  expect({ projectId: (await record(a)).projectId, details: said.slice(0, 600) }).toMatchObject({ projectId: p1 });
   let all = await until(3);
   expect(answers(all, a)).toEqual(['FAKE_MACHINE_Q1 GOT', 'FAKE_P1_Q2 GOT', 'FAKE_P2_Q3 NOT GOT']);
 

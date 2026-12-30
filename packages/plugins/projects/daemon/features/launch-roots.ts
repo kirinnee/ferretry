@@ -44,7 +44,9 @@ export const launchRoots = (
   // A folder only the HOME project covers (below the home folder, in nothing that project names itself: a listed or attached
   // repository, its root) is too broad for a project's secrets and sign-in rules: `homeOnly`, no project.
   projectOfFolder: async folder => {
-    const at = await home?.().catch(() => undefined);
+    // No catch on the home either: with no home known the home project would not be seen as one, and its secrets would go to every
+    // folder below it. A throw reaches the start, which stamps nothing and says so.
+    const at = await home?.();
     const decided = decideFolder({
       projects: await registry.list(),
       folder,
