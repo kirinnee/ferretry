@@ -7,10 +7,11 @@
 import { viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { type LoopsAskCard, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
-import { everyWords, refusalWords } from '../../lib/ask-words.ts';
+import { useStopWatch } from '../../hooks/use-stop-watch.ts';
+import { everyWords } from '../../lib/ask-words.ts';
 import './ask-cards.css';
 import { VisibleText } from './visible-text.tsx';
 
@@ -47,8 +48,7 @@ export function AloneCard({
     () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
   );
-  const [sending, setSending] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const { sending, refusal, stop } = useStopWatch(client, reload);
   if (state.kind === 'reading')
     return (
       <p className="fy-ask-card__line" data-ask-card="alone" data-watch-state="reading" role="status">
@@ -64,20 +64,6 @@ export function AloneCard({
   const row = state.value;
   const past = pastOf(row);
   const until = row.spec.window === 'forever' ? undefined : row.spec.window.until;
-  const stop = async (): Promise<void> => {
-    if (sending) return;
-    setSending(true);
-    setRefusal(null);
-    try {
-      // The digest of the row that is SHOWN: a watch that changed since is refused, read again, and shown before it can be pressed.
-      await client.call('POST /v1/watches/:task/stop', { params: { task: card.task }, body: { digest: row.digest } });
-    } catch (failure) {
-      setRefusal(refusalWords(failure));
-    } finally {
-      setSending(false);
-      reload();
-    }
-  };
   return (
     <section
       aria-label="Watch started on its own"
@@ -107,7 +93,7 @@ export function AloneCard({
             className="fy-ask-card__button"
             data-ask-stop=""
             disabled={sending}
-            onClick={() => void stop()}
+            onClick={() => void stop(row)}
             type="button"
           >
             Stop
