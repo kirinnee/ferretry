@@ -552,9 +552,9 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
             Save
           </Button>
-          <Button variant="quiet" onClick={() => void decline()}>
+          <ActionButton variant="quiet" onAction={decline} busyLabel="Saving…">
             No thanks
-          </Button>
+          </ActionButton>
         </div>
       ) : choiceSpends(choice) ? (
         <div className="wd-step__note" data-warden-actions="">
