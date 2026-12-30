@@ -1,5 +1,5 @@
 /**
- * WHETHER THE RESULT IS COMMITTED IS A FACT FROM GIT, never a word of the ferret (docs/board.md "A job ends on one result item"). A result that says nothing of
+ * WHETHER THE RESULT IS COMMITTED IS A FACT FROM GIT, never a word of the ferret (docs/board.md "A job's result reaches the owner"). A result that says nothing of
  * it reads as if the change were in. Pure: what git says, what an item says already, and what it still needs.
  */
 import { type AgendaRound, COMMIT_LABEL, COMMIT_PRESS, type ItemFact } from '@ferretry/core-asks/contract/v2';

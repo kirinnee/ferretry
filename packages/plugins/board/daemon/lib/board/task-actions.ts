@@ -29,6 +29,8 @@ import {
   isStoredUntil,
   kindOfUntil,
   openNonCardBlocks,
+  UNREAD_KIND,
+  unreadOf,
   applyEvent,
   factsFromHistory,
   factsOf,
@@ -243,12 +245,22 @@ const depend = (
   };
 };
 
+/** What the owner has not read is put there by the program and ends when he read it: a ferret that could end it would put his result away for him. */
+const requireNotFerrets = (task: Task, kind: string, context: Pick<TaskContext, 'actor'>): void => {
+  if (kind === UNREAD_KIND && context.actor.kind === 'ferret')
+    throw new BoardError(
+      'forbidden',
+      `${UNREAD_KIND} on ${formatTaskRef(task)} ends when the owner has read it: tell the owner on an item that names ${formatTaskRef(task)}, and it ends by itself`,
+    );
+};
+
 /** A block of a kind (Work): on a task it is a dependency of that kind; on the world it is a note in `worldBlocks`. */
 const blockOfKind = (
   task: Task,
   action: Extract<TaskActionRequest, { action: 'block' }> & { readonly kind: string },
   context: TaskContext,
 ): TaskOutcome => {
+  requireNotFerrets(task, action.kind, context);
   if (action.on !== undefined) {
     return depend(
       task,
@@ -277,6 +289,7 @@ const unblockOfKind = (
   action: Extract<TaskActionRequest, { action: 'unblock' }> & { readonly kind: string },
   context: TaskContext,
 ): TaskOutcome => {
+  requireNotFerrets(task, action.kind, context);
   if (action.on !== undefined) {
     const dependsOn = freeDependency(task, action.kind, action.on, context.index.machineId);
     // The clash order is waived only by a ship wait freed while the queue holds the task behind that target NOW (the claims
@@ -716,6 +729,7 @@ const applyOne = (
     case 'drop':
       requireStanding('drop', context.standing, task);
       requireOpen(task, 'drop');
+      if (unreadOf(task) !== undefined) requireNotFerrets(task, UNREAD_KIND, context);
       return {
         task: stageDropped({
           ...withEvent(task, { type: 'dropped', reason: action.reason }, context),

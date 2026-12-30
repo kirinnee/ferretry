@@ -77,6 +77,8 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
+import { StoryLines } from './adapters/store/story-lines.ts';
+import { UnreadTasks } from './adapters/store/unread-tasks.ts';
 import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
 import { CountsReader, FindReader, ProjectHistoryReader } from './find/index.ts';
 import { readProjectHistory } from './adapters/store/project-history.ts';
@@ -134,6 +136,8 @@ import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { unseenRead } from './lib/work/unseen.ts';
 import { type AskFirst, askFirstWiring } from './ask-first-wiring.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
+import { roadWiring } from './one-road-wiring.ts';
+import { unreadWiring } from './unread-wiring.ts';
 import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -335,6 +339,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   kernel.lifecycle.onStop(async () => await cardsDb.close());
   const focus = new SqliteFerretFocus(cardsDb, ferrets, serial, diagnostics);
   const retention = new SqliteRetentionStore(cardsDb);
+  const unreadTasks = new UnreadTasks(cardsDb);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
   // ── ferrets ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -913,6 +918,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ kernel, ferrets, store, note, warn: diagnostics.warn },
     tell: async (task, words) => await leadNews.tell(task, 'grown', words),
   });
+  // What the Board has to say about a ferret's work goes one road (`lib/work/one-road.ts`), and ends as something the owner has not read on the task.
+  const road = roadWiring({
+    ...{ ferrets, helpers, above, note, warn: diagnostics.warn },
+    story: new StoryLines(cardsDb),
+    send: tellOutcome,
+    deaf: async ferret => await messages.deaf(ferret),
+    nowMs: () => kernel.clock.nowMs(),
+  });
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
     ...{ kernel, asks, ferrets, store, machineId, focus, heldBy, boardOn, note },
@@ -929,11 +942,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       warn: diagnostics.warn,
     },
-    ...{ unreviewed, outgrown },
+    ...{ unreviewed, outgrown, road, above },
+    unread: unreadWiring({
+      found: unreadTasks,
+      act: async (id, action, requestId) => await service.act(id, action, { kind: 'daemon' }, requestId),
+    }),
     news: leadNews,
     waiting: async task => await waitingOn(task, workPorts),
     standing: async task => await reviewStandingOf(task, reviews),
-    // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
+    // The result is also asked for of a bigger task decided no loop (`loops.json`): nobody else will look at it, so its item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
       const decision = await loops.of(task.id);
@@ -1100,6 +1117,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const find = new FindReader({
     store,
     viewsOf: async tasks => await findViews.viewsOf(tasks),
+    unread: async lane => await unreadTasks.in(lane),
   });
   const counts = new CountsReader({
     store,
