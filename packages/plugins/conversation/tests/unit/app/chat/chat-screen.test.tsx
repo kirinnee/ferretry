@@ -350,10 +350,12 @@ describe('the chat screen', () => {
       return real(() => undefined, 0);
     }) as typeof setTimeout);
     try {
-      const view = await open(
-        daemon(() => '', true),
-        'shared',
-      );
+      const client = daemon(() => '', true);
+      // A message went to it long ago, and still there is no log.
+      client.on(SENDS, () => ({
+        sends: [{ sendId: 's1', acceptedAt: '2026-12-20T10:11:12.000Z', message: 'Hello', fate: 'delivered' }],
+      }));
+      const view = await open(client, 'shared');
       await waitFor(
         () => view.container.textContent?.includes('no replies can be read for this ferret right now') === true,
         'the notice',
@@ -368,19 +370,34 @@ describe('the chat screen', () => {
     }
   });
 
-  test('a ferret started moments ago is starting, not unreadable; after its first seconds the notice comes', async () => {
+  test('a new ferret is never called unreadable before it was asked something, and only some seconds after that', async () => {
     const started = new Date(Date.now()).toISOString();
-    const view = await open(
-      daemon(() => '', true, started),
-      'shared',
-    );
+    const client = daemon(() => '', true, started);
+    const emit = withEvents(client);
+    const sends: Record<string, unknown>[] = [];
+    client.on(SENDS, () => ({ sends: [...sends] }));
+    const view = await open(client, 'shared');
     const text = () => view.container.textContent ?? '';
     await waitFor(() => text().includes('Starting. The first answer will stand here.'), 'the starting words', text);
     expect(text()).not.toContain('no replies can be read');
 
     await runAsync(async () => await clock.wait(FRESH_FERRET_MS));
-    await waitFor(() => text().includes('no replies can be read for this ferret right now'), 'the notice', text);
+    await waitFor(() => text().includes('No messages to show yet.'), 'the calm words', text);
     expect(text()).not.toContain('Starting.');
+    expect(view.container.querySelector('[data-session-error]')).toBeNull();
+
+    sends.push({
+      sendId: 's1',
+      acceptedAt: new Date(Date.now()).toISOString(),
+      message: 'Hello',
+      fate: 'delivered',
+    });
+    emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await waitFor(() => text().includes('The first answer will stand here.'), 'the words after the message', text);
+    expect(text()).not.toContain('no replies can be read');
+
+    await runAsync(async () => await clock.wait(FRESH_FERRET_MS));
+    await waitFor(() => text().includes('no replies can be read for this ferret right now'), 'the notice', text);
   });
 
   test('a chat opened on a stopped ferret shows the answers after a resume, with no reload', async () => {

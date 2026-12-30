@@ -406,15 +406,23 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     void refreshControl.current?.refresh(true);
   }, []);
 
-  const fresh = useFreshFerret(view?.createdAt);
-  // Nothing written yet by a ferret that has only just started: the log is not there, and nothing is wrong.
-  const starting =
-    fresh &&
+  const asked = [...sends.map(row => row.acceptedAt), ...queue.map(row => row.enqueuedAt)].sort().at(0);
+  const fresh = useFreshFerret(asked ?? view?.createdAt);
+  // There is no log before a ferret has written anything, and then nothing is wrong: it only just started, nobody has sent it a message, or
+  // the first one went out moments ago. A message was sent and there is still no log after that: it is said as what it is.
+  const unwritten =
     log.available &&
     log.error === null &&
     log.status === 'gone' &&
     log.rows.length === 0 &&
     (ferretStatus === 'starting' || ferretStatus === 'running');
+  const calm = !unwritten
+    ? null
+    : fresh
+      ? `${asked === undefined ? 'Starting. ' : ''}The first answer will stand here.`
+      : asked === undefined && view?.state.turnState !== 'working'
+        ? 'No messages to show yet. The Console tab shows this ferret’s screen.'
+        : null;
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;
   const chatState: ChatState =
@@ -425,7 +433,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     : (log.error ??
       (!log.available
         ? 'Transcript: conversation sync is unavailable.'
-        : log.status === 'gone' && !starting
+        : log.status === 'gone' && calm === null
           ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
           : null));
   const issue =
@@ -502,7 +510,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 opening={view === null && error === null && !deleted}
                 deleted={deleted}
                 refreshError={issue}
-                starting={starting}
+                calm={calm}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
                 sends={machineSends}
