@@ -51,10 +51,12 @@ async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project:
   const record = w.store.document!.rules[0]!;
   // This is an authentic pre-update body: remove the new opt-in, then sign those bytes with the fixture passkey.
   const { projectFill: _word, ...oldBody } = record.body as SignInRuleRecord['body'] & { projectFill?: true };
-  const { signInRuleChallenge } = await import('../../../../contract/routes/index.ts');
-  const { NONCE } = record.proof as unknown as { NONCE?: string };
-  void NONCE;
-  const challenge = signInRuleChallenge(oldBody, record.proof.stage, record.proof.nonce);
+  const { canonicalSignInRule, signInRuleChallenge, signInRuleSubject } = await import(
+    '../../../../contract/routes/index.ts'
+  );
+  const canonical = canonicalSignInRule(oldBody);
+  if (!canonical.ok) throw new Error(canonical.reason);
+  const challenge = signInRuleChallenge(record.proof.nonce, signInRuleSubject(record.proof.stage, canonical.text));
   w.store.document = {
     v: 1,
     rules: [
