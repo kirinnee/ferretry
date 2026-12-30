@@ -915,13 +915,13 @@ describe('the composer under an open ask', () => {
       expect(posts()).toEqual([]);
     });
 
-    it('words that are too long are neither cut nor sent, and stand where they were', async () => {
+    it('words that are too long for it are never cut: they follow it whole, as his message', async () => {
       const { root, posts, type, box } = await onSpec();
       await type('x'.repeat(2_055));
       await click(root, '[data-answer="change"]');
-      expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('7 characters too long');
-      expect(posts()).toEqual([]);
-      expect(box.draft).toHaveLength(2_055);
+      await spin();
+      expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'change' } }]);
+      expect([box.messages, box.draft]).toEqual([['x'.repeat(2_055)], '']);
     });
 
     it('Not good on a review is asked the same way, and never goes without a word', async () => {
@@ -1628,13 +1628,13 @@ describe('words typed on an item a ferret raised', () => {
     expect(older.box.props.most).toBeUndefined();
   });
 
-  it('too long beside a pressed option: how much is too much, and nothing leaves', async () => {
+  it('too long beside a pressed option: the option goes, and they follow it whole, as his message', async () => {
     const { root, type, posts, box } = await open(ITEM, undefined, colour());
     await type('x'.repeat(2_050));
     await click(root, '[data-answer="green"]');
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('2 characters too long');
-    expect(box.draft).toHaveLength(2_050);
-    expect(posts()).toEqual([]);
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'green' } }]);
+    expect([box.messages, box.draft]).toEqual([['x'.repeat(2_050)], '']);
   });
 
   it('wait while the item is still being read, and say so when it could not be', async () => {
