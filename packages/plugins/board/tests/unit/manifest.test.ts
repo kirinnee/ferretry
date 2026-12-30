@@ -32,7 +32,7 @@ describe('board manifest', () => {
       key =>
         key.includes('/v1/board/tasks') &&
         key !== 'GET /v1/board/tasks/:taskId/start' &&
-        !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|merge|merge\/undo|design|design\/.+)$/u.test(
+        !/\/(triage|answer|unknown|stage|on-merge|spec|spec\/approve|supersede|hold|merge|merge\/undo|design|design\/.+)$/u.test(
           key,
         ),
     );
@@ -65,6 +65,7 @@ describe('board manifest', () => {
       // Tasks about one thing become one, and one of them stands by itself again.
       ['POST /v1/board/tasks/:taskId/merge', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/merge/undo', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/on-merge', 'task.acted'],
       // The owner's answer to a stop the rounds made: a person's act, audited as any other on a task.
       ['POST /v1/board/tasks/:taskId/hold', 'task.acted'],
       // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).
@@ -139,7 +140,7 @@ describe('board manifest', () => {
     const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;
     expect(audit !== undefined && 'record' in audit && String(audit.record)).toBe('task.acted');
   });
-  test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets and for leads, the answers cursor, the review marks, the loop answers, the watch, the planning skill and the designs, all format 1', () => {
+  test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets and for leads, the notices about pull requests, the answers cursor, the review marks, the loop answers, the watch, the look at the pull requests, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
@@ -147,10 +148,12 @@ describe('board manifest', () => {
       ['sweep.json', 1],
       ['held-lines.json', 1],
       ['lead-news.json', 1],
+      ['pull-notices.json', 1],
       ['answers.json', 1],
       ['reviews.json', 1],
       ['loops.json', 1],
       ['github.json', 1],
+      ['pulls.json', 1],
       ['planning-skill/*', 1],
       ['modes.json', 1],
       ['designs.sqlite', 1],
