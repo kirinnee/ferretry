@@ -59,3 +59,29 @@ export function ferretSessionFolderOf(readable: readonly string[] | undefined): 
   const turns = readable?.find(folder => folder.endsWith(`/${FERRET_TURNS_FOLDER}`));
   return turns === undefined ? undefined : turns.slice(0, -(FERRET_TURNS_FOLDER.length + 1));
 }
+
+/** What a queued-message file may be called: lower case, so two names never differ by case alone (macOS ignores it). */
+const QUEUED_NAME = /^[a-z0-9_-]{1,128}$/u;
+/** A letter that may not stand in a name, written as its number: `:` is `__3a__`. */
+const ESCAPED = /__([0-9a-f]{1,6})__/gu;
+const escaped = (letter: string): string => `__${(letter.codePointAt(0) ?? 0).toString(16)}__`;
+
+/** The send id a queued-message file is named after: {@link queuedMessageName} read back. */
+export function sendIdOfQueuedName(name: string): string {
+  return name.replace(ESCAPED, (whole, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return code > 0x10ffff ? whole : String.fromCodePoint(code);
+  });
+}
+
+/**
+ * The name a send's queued-message file goes by, `queued-<name>.md`: the send id itself where a file may be called so, else the id with every other
+ * letter escaped (`deliver:an_1` is `deliver__3a__an_1`). THE ONE OWNER of that name, with its way back above: who writes the file, who opens it
+ * and who finds the send of a pointer in a transcript. Only a name that reads back as its own id is given, so two ids never share a file.
+ * `undefined`: no id, or one too long to be a name.
+ */
+export function queuedMessageName(sendId: string): string | undefined {
+  return [sendId, sendId.replace(/[^a-z0-9_-]/gu, escaped), sendId.replace(/[^a-z0-9-]/gu, escaped)].find(
+    name => QUEUED_NAME.test(name) && sendIdOfQueuedName(name) === sendId,
+  );
+}
