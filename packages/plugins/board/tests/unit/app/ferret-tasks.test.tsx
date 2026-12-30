@@ -160,8 +160,12 @@ describe('a task opened beside the chat', () => {
       expect(line.querySelector('.fy-table__facts')?.textContent).not.toBe('');
       expect(line.getAttribute('href')).toContain('/task/F1');
       expect(root.querySelector('.fy-table__choices')).toBeNull();
-      expect(window.localStorage.getItem('fy-board-side-view-v1')).toBe('table');
-      expect(window.localStorage.getItem('fy-board-view-v1')).toBeNull();
+      // Drawn anew it is the Table still; the key it is kept under, apart from the Board page's, is `board-side-view.test.ts`'s. Read there and
+      // not here: the page's own store finds the browser's storage when its module loads, which is before this file has made a window.
+      await view?.unmount();
+      const { root: again } = await draw(new WorkspaceInstances());
+      await until(() => again.querySelector('[data-board-side-table]') !== null, 'the Table again');
+      options.splice(0, 3, ...again.querySelectorAll<HTMLButtonElement>('[data-board-side-views] button'));
     } finally {
       await interact(() => must(options[1], 'List').click());
     }
