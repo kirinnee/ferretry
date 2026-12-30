@@ -307,7 +307,7 @@ describe('a lead is refused nothing', () => {
     const merged = { state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) } as const;
     for (const over of [merged, { state: 'closed' } as const]) {
       const shut = world({ stage: 'work' }, { links: links(over) });
-      expect((await shut.say('done')).next).not.toContain('PR #7');
+      expect((await shut.say('done')).next ?? '').not.toContain('PR #7');
     }
   });
 

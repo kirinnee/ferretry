@@ -93,7 +93,7 @@ describe('pollArguments', () => {
     should(query).containEql('b1: pullRequests(headRefName: $b1, first: 5');
     should(query).containEql('releases(first: 50');
     should(query).containEql(
-      'fragment pr on PullRequest { number url state isDraft createdAt mergedAt mergeCommit { oid }',
+      'fragment pr on PullRequest { number url state isDraft createdAt updatedAt closedAt mergedAt mergeCommit { oid }',
     );
     // A caller's string is a variable, never a piece of the query.
     should(query).not.containEql('evil');

@@ -604,7 +604,7 @@ describe('the first look', () => {
     const minutesAgo = (minutes: number): string => new Date(Date.parse(NOW) - minutes * 60_000).toISOString();
     const never = (number: number): Task => {
       const task = withPulls([], { id: `F${String(number)}` as never });
-      const link = linkTo(number, { state: 'unknown', checks: 'unknown', polledAt: null });
+      const link = linkTo(number, { state: 'unknown', checks: 'none', polledAt: null });
       return { ...task, links: { ...task.links, prs: [link] } };
     };
     const flow = pullFlow([1, 2, 3, 4, 5, 6].map(never), { first: true });

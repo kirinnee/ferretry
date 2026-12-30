@@ -1648,12 +1648,12 @@ flag	task loop --json
 flag	task loop --said
 flag	task loop --session
 flag	task loop --why
-flag	task mode --ferret
 flag	task merge --into
 flag	task merge --json
 flag	task merge --session
 flag	task merge --undo
 flag	task merge --why
+flag	task mode --ferret
 flag	task new --approval
 flag	task new --ask
 flag	task new --ask-source
@@ -2154,6 +2154,7 @@ route	GET /v1/board/follows
 route	GET /v1/board/history
 route	GET /v1/board/ids
 route	GET /v1/board/merge-gate
+route	GET /v1/board/notices
 route	GET /v1/board/projects
 route	GET /v1/board/projects/:projectId/needs
 route	GET /v1/board/projects/:projectId/switch
@@ -2604,6 +2605,7 @@ route	POST /v1/board/cards/:cardId
 route	POST /v1/board/cards/:cardId/start
 route	POST /v1/board/follows
 route	POST /v1/board/follows/end
+route	POST /v1/board/notices/take
 route	POST /v1/board/skip
 route	POST /v1/board/tasks
 route	POST /v1/board/tasks/:taskId
