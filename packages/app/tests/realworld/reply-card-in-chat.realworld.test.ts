@@ -223,7 +223,7 @@ describe('the reply card in the real chat', () => {
             }));
             throw new Error(`no card: ${JSON.stringify(seen)} (${String(error).slice(0, 80)})`);
           });
-        await pageSettled(page);
+        await page.waitForTimeout(2_000);
         const bubbles = page.locator('.fy-message-user:has(> .fy-agenda-msg)');
         expect(await bubbles.count()).toBe(STATES.length);
         for (const [at, state] of STATES.entries()) {
