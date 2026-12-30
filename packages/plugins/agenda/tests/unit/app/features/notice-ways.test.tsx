@@ -65,9 +65,7 @@ describe('the ways beside the notice about automatic moves', () => {
   );
 
   it('holds the Logins page for the sign-in that is asked for ahead of time (raised with no key)', async () => {
-    expect(waysIn(await drawn({ raiseKey: null, type: 'agenda' }))).toEqual([
-      'logins Open Settings › Logins /settings/logins/logins',
-    ]);
+    expect(waysIn(await drawn({ raiseKey: null }))).toEqual(['logins Open Settings › Logins /settings/logins/logins']);
   });
 
   it('holds none for the same words raised by a ferret, and none for a Logins item that names no page', async () => {
