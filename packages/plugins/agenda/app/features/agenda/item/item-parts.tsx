@@ -116,8 +116,8 @@ export interface ItemPartsProps {
   readonly daemon: string;
   /** The first tab, "Now": what the ferret says, the question last with its answers. Absent: the row holds the pages alone. */
   readonly children?: ReactNode;
-  /** Stands under what "Now" says. It makes no "Now" by itself, and may come and go: what is typed above it stays. */
-  readonly underNow?: ReactNode;
+  /** The first line of "Now". It makes no "Now" by itself, and may come and go: what is typed under it stays. */
+  readonly overNow?: ReactNode;
   /** The steps of a to-do: the tab "To do", right after the first. */
   readonly todo?: ReactNode;
   /** Whose item it is: where a task's document leads to its task. */
@@ -425,7 +425,7 @@ export function ItemParts({
   read,
   daemon,
   children,
-  underNow,
+  overNow,
   todo,
   ferret,
   overPlan,
@@ -499,8 +499,8 @@ export function ItemParts({
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
   const now = (
     <>
+      {overNow}
       {children}
-      {underNow}
     </>
   );
   /** The parts the page hands in, which stay mounted and stand before the pages. */
