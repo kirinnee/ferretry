@@ -602,6 +602,153 @@ describe('SendOutbox', () => {
     expect(outbox.snapshot()).toEqual([]);
   });
 
+  describe('cancel and edit of a send that got no answer', () => {
+    /** A message whose request left and was never answered, and one behind it. */
+    const unanswered = async (backend: OutboxBackend = new MemoryOutboxBackend()) => {
+      const host = machine({ failWith: () => new SendNoAnswerError() });
+      const outbox = outboxOver(backend, host, { timers: [] });
+      await outbox.submit(input('old words'));
+      return { host, outbox, backend, id: outbox.snapshot()[0]?.id ?? '' };
+    };
+
+    test('edit: the ferret has it already, so the words stay as they were sent and the page is told', async () => {
+      const { outbox, id } = await unanswered();
+      expect(await outbox.edit(id, 'new words', async () => 'has')).toBe('typed');
+      expect(outbox.snapshot().map(entry => entry.message)).toEqual(['old words']);
+    });
+
+    test('edit: it still waits at the machine, so it is changed there and this device lets it go', async () => {
+      const { outbox, id, backend, host } = await unanswered();
+      const asked: string[] = [];
+      expect(
+        await outbox.edit(id, 'new words', async words => {
+          asked.push(words);
+          return 'changed';
+        }),
+      ).toBe('edited');
+      expect(asked).toEqual(['new words']);
+      expect(await backend.all()).toEqual([]);
+      // Nothing goes again: a repeat would be answered from the machine's own record.
+      host.state.failWith = undefined;
+      await outbox.drainAll();
+      expect(host.received).toEqual([]);
+    });
+
+    test('edit: it never came, so the new words go, once', async () => {
+      const { outbox, id, host } = await unanswered();
+      expect(await outbox.edit(id, 'new words', async () => 'never')).toBe('edited');
+      host.state.failWith = undefined;
+      await outbox.drainAll();
+      expect(host.received.map(call => call.message)).toEqual(['new words']);
+    });
+
+    test('cancel: taken back at the machine or never there, it is gone; with the ferret, it stays and the page is told', async () => {
+      for (const reach of ['changed', 'never'] as const) {
+        const { outbox, id, backend } = await unanswered();
+        expect(await outbox.cancel(id, async () => reach)).toBe('cancelled');
+        expect(await backend.all()).toEqual([]);
+      }
+      const { outbox, id } = await unanswered();
+      expect(await outbox.cancel(id, async () => 'has')).toBe('typed');
+      expect(outbox.has(id)).toBe(true);
+    });
+
+    test('a machine that cannot be asked: nothing is changed, and the message still goes by itself later', async () => {
+      const { outbox, id, host } = await unanswered();
+      const silent = async (): Promise<never> => {
+        throw new Error('no answer');
+      };
+      expect(outbox.cancel(id, silent)).rejects.toThrow('no answer');
+      expect(outbox.edit(id, 'new words', silent)).rejects.toThrow('no answer');
+      expect(outbox.snapshot().map(entry => entry.message)).toEqual(['old words']);
+      host.state.failWith = undefined;
+      await outbox.drainAll();
+      expect(host.received.map(call => call.message)).toEqual(['old words']);
+    });
+
+    test('while the machine is asked the message does not leave, and nothing goes past it', async () => {
+      const { outbox, id, host } = await unanswered();
+      await outbox.submit(input('behind'));
+      host.state.failWith = undefined;
+      let answer: (reach: 'never') => void = () => undefined;
+      const cancelled = outbox.cancel(
+        id,
+        async () =>
+          await new Promise<'never'>(resolve => {
+            answer = resolve;
+          }),
+      );
+      await Promise.resolve();
+      await outbox.drainAll();
+      expect(host.received).toEqual([]);
+      answer('never');
+      expect(await cancelled).toBe('cancelled');
+      await outbox.drainAll();
+      expect(host.received.map(call => call.message)).toEqual(['behind']);
+    });
+
+    test('a message that provably never left is changed here alone, as ever', async () => {
+      const host = machine({ up: false });
+      const outbox = outboxOver(new MemoryOutboxBackend(), host, { timers: [] });
+      const { entry } = await outbox.submit(input('on the train'));
+      let asked = 0;
+      const ask = async () => {
+        asked += 1;
+        return 'has' as const;
+      };
+      expect(await outbox.edit(entry.id, 'better', ask)).toBe('edited');
+      expect(await outbox.cancel(entry.id, ask)).toBe('cancelled');
+      expect(asked).toBe(0);
+    });
+
+    test('a later try that did not leave does not undo an earlier one that may have arrived', async () => {
+      const { outbox, id, host } = await unanswered();
+      host.state.up = false;
+      await outbox.drainAll();
+      expect(await outbox.cancel(id, async () => 'has')).toBe('typed');
+    });
+
+    test('a connection that broke in the middle may have carried it; one that proves it did not leave has not', async () => {
+      for (const [delivery, answer] of [
+        ['unknown', 'typed'],
+        ['unsent', 'cancelled'],
+      ] as const) {
+        const broke = Object.assign(new DaemonCallError(0, 'carrier', 'the connection closed', undefined, true), {
+          delivery,
+        });
+        const outbox = outboxOver(new MemoryOutboxBackend(), machine({ failWith: () => broke }), { timers: [] });
+        const { entry } = await outbox.submit(input('on the way'));
+        expect(await outbox.cancel(entry.id, async () => 'has')).toBe(answer);
+      }
+    });
+
+    test('a page closed while the request was out: the next page asks too', async () => {
+      const backend = new MemoryOutboxBackend();
+      const host = machine();
+      const never: OutboxSender = { ...host.sender, send: async () => await new Promise(() => undefined) };
+      const closed = new SendOutbox({
+        backend,
+        mintId: () => 'm1',
+        resolve: async () => never,
+        ...noTimer,
+      });
+      void closed.submit(input('old words'));
+      for (let turn = 0; turn < 50 && (await backend.all())[0]?.out !== true; turn += 1)
+        await new Promise(resolve => setTimeout(resolve, 1));
+      const next = outboxOver(backend, machine({ up: false }), { timers: [] });
+      await next.load();
+      expect(await next.edit('m1', 'new words', async () => 'has')).toBe('typed');
+    });
+
+    test('a refused one is put away by Drop without a question, whatever became of it', async () => {
+      const host = machine({ failWith: () => new DaemonCallError(409, 'send_unconfirmed', 'not sure') });
+      const outbox = outboxOver(new MemoryOutboxBackend(), host, { timers: [] });
+      const { entry } = await outbox.submit(input('unsure'));
+      expect(await outbox.edit(entry.id, 'new words', async () => 'has')).toBe('typed');
+      expect(await outbox.cancel(entry.id, async () => 'has')).toBe('cancelled');
+    });
+  });
+
   test('a TypeError that is not a fetch failing is a bug: shown as a refusal, never retried as offline', async () => {
     const host = machine({ failWith: () => new TypeError("Cannot read properties of undefined (reading 'id')") });
     const timers: (() => void)[] = [];

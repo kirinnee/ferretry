@@ -62,6 +62,8 @@ export interface OutboxEntry {
   readonly reason?: string;
   /** A machine answered "no" (not "I can't be reached"): the person must edit or cancel it. */
   readonly refused?: true;
+  /** A request with these words left and nothing proved that it did not arrive: only the machine knows whether the ferret has them. */
+  readonly out?: true;
   /** Written, or let go by the person's own press, in a build where a refusal holds nothing. A row without it may have stood behind one for days. */
   readonly passes?: true;
   /** It stood behind a refusal, not only without a connection: once its words are old it goes by the person's press alone ({@link HELD_WORDS_MS}). */
@@ -162,7 +164,14 @@ export interface OutboxVia {
   readonly send: OutboxSender['send'];
 }
 
-export type OutboxChange = 'edited' | 'cancelled' | 'elsewhere';
+/** `typed`: it is still on this device, but the ferret has its words already, so nothing was changed. */
+export type OutboxChange = 'edited' | 'cancelled' | 'elsewhere' | 'typed';
+
+/**
+ * What the machine says about a message whose request got no answer: it `never` came, it was still waiting there and the
+ * change was made (`changed`), or the ferret `has` it. A machine that cannot be asked throws, and nothing is changed.
+ */
+export type OutboxReach = 'never' | 'changed' | 'has';
 
 export const WAITING_REASON = 'waiting for connection';
 
@@ -208,6 +217,19 @@ const isWaitingFailure = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
   if (NETWORK_ERROR_NAMES.has(error.name)) return true;
   return error.name === 'TypeError' && FETCH_NETWORK_FAILURE.test(error.message.trim());
+};
+
+/**
+ * Whether a failed send is known NOT to have reached the machine: it never left, or the machine read it and said no. A 409
+ * can be "typed, not proven", and a timeout or a server fault says nothing.
+ */
+const provedAbsent = (error: unknown): boolean => {
+  if (error instanceof Error && error.name === 'RelayRequestNotSentError') return true;
+  // A connection that broke in the middle also has the status 0: its own mark is asked first.
+  const delivery = carrierDelivery(error);
+  if (delivery !== undefined) return delivery === 'unsent';
+  const status = statusOf(error);
+  return status !== undefined && status < 500 && status !== 408 && status !== 409;
 };
 
 /** A refusal about this DEVICE, not the message: the machine wants its passkey first, and the person did not give it. */
@@ -326,6 +348,8 @@ export class SendOutbox {
   readonly #locked = new Set<string>();
   /** The id each ferret's drain is sending right now. */
   readonly #sending = new Map<string, string>();
+  /** The entries whose fate the machine is being asked right now: such a one does not leave, and holds its place. */
+  readonly #asking = new Set<string>();
   readonly #outcomes = new Map<string, OutboxOutcome>();
   /** Messages the machine accepted whose own record this device has not seen yet: still drawn, never sent again. */
   readonly #landed = new Map<string, { readonly entry: OutboxEntry; readonly at: number }>();
@@ -559,14 +583,33 @@ export class SendOutbox {
     await Promise.all([...ferrets].map(ferretId => this.drain(daemonId, ferretId)));
   }
 
-  /** Changes an entry's words while it is still on this device. `elsewhere`: it has left; ask the daemon's queue. */
-  async edit(id: string, text: string): Promise<OutboxChange> {
-    const entry = await this.#settled(id);
+  /**
+   * Changes an entry's words while it is still on this device. `elsewhere`: it has left; ask the daemon's queue.
+   *
+   * A repeat of an id is answered from the machine's first record. So the words of an entry whose request may have arrived are
+   * never changed here alone: the ferret would have the old ones while this page shows the new ones as sent. `ask` makes the
+   * change at the machine, or says that the message never came.
+   */
+  async edit(id: string, text: string, ask?: (text: string) => Promise<OutboxReach>): Promise<OutboxChange> {
+    const found = await this.#settled(id);
+    if (found === undefined) return 'elsewhere';
+    const whole = found.about !== undefined || found.references !== undefined ? ownWordsOf(text) : text;
+    if (found.out === true && ask !== undefined) {
+      const reach = await this.#asked(
+        id,
+        async () => await ask(messageText(whole, found.references ?? [], found.about)),
+      );
+      if (reach === 'has') return 'typed';
+      if (reach === 'changed') {
+        await this.#drop(id);
+        return 'edited';
+      }
+    }
+    const entry = this.#entries.get(id);
     if (entry === undefined) return 'elsewhere';
-    const rest = released(entry);
+    const { out: _out, ...rest } = released(entry);
     // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
-    const about = rest.about !== undefined || rest.references !== undefined;
-    const next: OutboxEntry = { ...rest, message: about ? ownWordsOf(text) : text };
+    const next: OutboxEntry = { ...rest, message: whole };
     this.#entries.set(id, next);
     this.#publish();
     await this.#persist(next);
@@ -597,14 +640,35 @@ export class SendOutbox {
     return entry !== undefined && entry.refused !== true;
   }
 
-  /** Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. */
-  async cancel(id: string): Promise<OutboxChange> {
+  /**
+   * Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. One whose request may have
+   * arrived is taken back at the machine first (`ask`). A refused one is only put away: it does not go again.
+   */
+  async cancel(id: string, ask?: () => Promise<OutboxReach>): Promise<OutboxChange> {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
+    if (entry.out === true && entry.refused !== true && ask !== undefined && (await this.#asked(id, ask)) === 'has')
+      return 'typed';
+    if (!this.#entries.has(id)) return 'elsewhere';
+    await this.#drop(id);
+    return 'cancelled';
+  }
+
+  /** Asks the machine about one entry, which does not leave meanwhile. */
+  async #asked(id: string, ask: () => Promise<OutboxReach>): Promise<OutboxReach> {
+    this.#asking.add(id);
+    try {
+      return await ask();
+    } finally {
+      this.#asking.delete(id);
+      this.#scheduleRetry();
+    }
+  }
+
+  async #drop(id: string): Promise<void> {
     this.#entries.delete(id);
     this.#publish();
     await this.#backend.delete(id).catch(() => undefined);
-    return 'cancelled';
   }
 
   /**
@@ -662,9 +726,10 @@ export class SendOutbox {
 
   /** The oldest entry of a ferret that may leave. */
   #next(daemonId: string, ferretId: string): OutboxEntry | undefined {
-    return this.#snapshot.find(
+    const oldest = this.#snapshot.find(
       entry => entry.daemonId === daemonId && entry.ferretId === ferretId && entry.refused !== true,
     );
+    return oldest !== undefined && this.#asking.has(oldest.id) ? undefined : oldest;
   }
 
   async #drainFerret(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
@@ -762,6 +827,12 @@ export class SendOutbox {
         );
       }
     }
+    // Marked before it leaves, so that a page closed in the middle knows it too. Not waited for: the send never waits for this device's storage.
+    const before = current.out;
+    if (this.#entries.has(entry.id)) {
+      this.#entries.set(entry.id, { ...(this.#entries.get(entry.id) as OutboxEntry), out: true });
+      void this.#persist({ ...current, out: true });
+    }
     try {
       const result = await (viaThis ? via : (sender as OutboxSender)).send(
         entry.ferretId,
@@ -783,8 +854,10 @@ export class SendOutbox {
       await this.#backend.delete(current.id).catch(() => undefined);
       return true;
     } catch (error) {
+      // An earlier request of it that may have arrived is not undone by a later one that did not leave.
+      const maybeThere = before === true || !provedAbsent(error);
       return await this.#hold(
-        current,
+        maybeThere ? { ...current, out: true } : current,
         isWaitingFailure(error)
           ? { kind: 'waiting', reason: isNoAnswer(error) ? NO_ANSWER_REASON : WAITING_REASON }
           : { kind: 'refused', reason: reasonOf(error), error },
@@ -820,10 +893,12 @@ export class SendOutbox {
     this.#outcomes.set(entry.id, outcome);
     // Here, so that a file refused for want of the passkey counts as much as the message itself.
     if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) await this.#lock(entry.daemonId, entry.id);
-    const live = this.#entries.get(entry.id);
-    if (live === undefined) return false;
+    const held = this.#entries.get(entry.id);
+    if (held === undefined) return false;
+    const { out: _out, ...live } = held;
     const next: OutboxEntry = {
       ...live,
+      ...(entry.out === true ? { out: true as const } : {}),
       attachmentIds: entry.attachmentIds,
       ...(entry.attachmentNames === undefined ? {} : { attachmentNames: entry.attachmentNames }),
       files: entry.files,

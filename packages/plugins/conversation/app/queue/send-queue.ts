@@ -18,6 +18,7 @@ import {
   type OutboxEntry,
   type OutboxFile,
   type OutboxPhase,
+  type OutboxReach,
   type SendOutbox,
   WAITING_REASON,
 } from '../composer/send-outbox.ts';
@@ -369,6 +370,9 @@ export class QueueActionError extends Error {
 
 const TYPED_COPY = 'It was just typed into the agent, so it can no longer be changed or taken back.';
 const UNKNOWN_COPY = 'The queue no longer has this message.';
+/** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
+const NOT_ASKED_COPY =
+  'The computer may already have this message, and it does not answer right now. Try again when it does.';
 
 const refused = (reason: unknown): never => {
   const status = statusOf(reason);
@@ -388,19 +392,47 @@ export const queueActions = (
   outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
-  const run = async (
-    id: string,
-    change: { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' },
-  ): Promise<boolean> => {
-    if (client === null) return false;
+  type Change = { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' };
+  const change = async (asked: QueueClient, id: string, what: Change): Promise<void> => {
     const params = { ferretId, messageId: id };
+    if (what.route === 'PATCH')
+      await asked.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
+        params,
+        body: QueueEditRequestSchema.parse({ text: what.text }),
+      });
+    else await asked.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params });
+  };
+  /**
+   * The same change on a message whose send got no answer. The queue's 404 alone does not say it never came: a message typed
+   * at once was never in the queue. So the send's own record is read too, and only two 404 mean "never".
+   */
+  const reach = async (id: string, what: Change): Promise<OutboxReach> => {
+    const notAsked = (): never => {
+      throw new QueueActionError(NOT_ASKED_COPY, 'other');
+    };
+    if (client === null) return notAsked();
     try {
-      if (change.route === 'PATCH')
-        await client.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
-          params,
-          body: QueueEditRequestSchema.parse({ text: change.text }),
-        });
-      else await client.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params });
+      await change(client, id, what);
+      return 'changed';
+    } catch (reason) {
+      if (statusOf(reason) === 409) return 'has';
+      if (statusOf(reason) !== 404) return notAsked();
+    }
+    try {
+      await client.call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId: id } });
+      return 'has';
+    } catch (reason) {
+      return statusOf(reason) === 404 ? 'never' : notAsked();
+    }
+  };
+  const typed = (): never => {
+    refresh();
+    throw new QueueActionError(TYPED_COPY, 'typed');
+  };
+  const run = async (id: string, what: Change): Promise<boolean> => {
+    if (client === null) return false;
+    try {
+      await change(client, id, what);
     } catch (reason) {
       refresh();
       return refused(reason);
@@ -420,14 +452,22 @@ export const queueActions = (
           },
         }),
     edit: async (record, text) => {
-      if ((await outbox?.edit(record.sendId, text)) === 'edited') {
+      const here = await outbox?.edit(
+        record.sendId,
+        text,
+        async whole => await reach(record.sendId, { route: 'PATCH', text: whole }),
+      );
+      if (here === 'typed') return typed();
+      if (here === 'edited') {
         refresh();
         return true;
       }
       return await run(record.sendId, { route: 'PATCH', text });
     },
     cancel: async record => {
-      if ((await outbox?.cancel(record.sendId)) === 'cancelled') {
+      const here = await outbox?.cancel(record.sendId, async () => await reach(record.sendId, { route: 'DELETE' }));
+      if (here === 'typed') return typed();
+      if (here === 'cancelled') {
         markTakenBack(record.sendId);
         refresh();
         return true;

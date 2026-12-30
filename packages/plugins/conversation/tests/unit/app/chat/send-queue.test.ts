@@ -858,6 +858,83 @@ describe('queueActions with an outbox', () => {
   });
 });
 
+describe('queueActions on a send that got no answer', () => {
+  const LOOK = 'GET /v1/ferrets/:ferretId/sends/:sendId';
+  const record = { sendId: 'o1' };
+  const failing = (status: number) => () => {
+    throw new DaemonCallError(status, 'refused', 'server words');
+  };
+  /** An outbox that asks, and gives back what it was told, as the real one does. */
+  const asking = () => {
+    const told: string[] = [];
+    const outbox = {
+      edit: async (_id: string, text: string, ask?: (text: string) => Promise<'never' | 'changed' | 'has'>) => {
+        const reach = (await ask?.(text)) ?? 'never';
+        told.push(reach);
+        return reach === 'has' ? ('typed' as const) : ('edited' as const);
+      },
+      cancel: async (_id: string, ask?: () => Promise<'never' | 'changed' | 'has'>) => {
+        const reach = (await ask?.()) ?? 'never';
+        told.push(reach);
+        return reach === 'has' ? ('typed' as const) : ('cancelled' as const);
+      },
+    };
+    return { told, outbox };
+  };
+
+  test('it waits in the queue: changed and taken back there, without a look at the record', async () => {
+    const { told, outbox } = asking();
+    const client = fakeClient({ [PATCH]: () => message(), [DELETE]: () => message() });
+    const actions = queueActions(client, 's', () => undefined, outbox);
+    expect(await actions.edit(record, 'x')).toBe(true);
+    expect(await actions.cancel(record)).toBe(true);
+    expect(told).toEqual(['changed', 'changed']);
+    expect(client.calls.map(call => call.route)).toEqual([PATCH, DELETE]);
+  });
+
+  test('the ferret has it, from the queue or typed at once: the person is told, and it is not marked taken back', async () => {
+    const answers: Readonly<Record<string, CallHandler>>[] = [
+      { [PATCH]: failing(409), [DELETE]: failing(409) },
+      { [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: () => ({ sendId: 'o1', fate: 'delivered' }) },
+    ];
+    for (const routes of answers) {
+      const { outbox } = asking();
+      const actions = queueActions(fakeClient(routes), 's', () => undefined, outbox);
+      for (const act of [actions.edit({ sendId: 'with-ferret' }, 'x'), actions.cancel({ sendId: 'with-ferret' })]) {
+        const error = await act.catch((reason: unknown) => reason);
+        expect((error as QueueActionError).kind).toBe('typed');
+      }
+    }
+    expect(takenBackIds().has('with-ferret')).toBe(false);
+  });
+
+  test('neither the queue nor the record knows it: it never came', async () => {
+    const { told, outbox } = asking();
+    const client = fakeClient({ [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: failing(404) });
+    const actions = queueActions(client, 's', () => undefined, outbox);
+    expect(await actions.edit(record, 'x')).toBe(true);
+    expect(await actions.cancel(record)).toBe(true);
+    expect(told).toEqual(['never', 'never']);
+  });
+
+  test('a computer that does not answer, or no connection: nothing is changed, and the words say so', async () => {
+    for (const client of [
+      null,
+      fakeClient({ [PATCH]: failing(503), [DELETE]: failing(503) }),
+      fakeClient({ [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: failing(503) }),
+    ]) {
+      const { told, outbox } = asking();
+      const actions = queueActions(client, 's', () => undefined, outbox);
+      for (const act of [actions.edit(record, 'x'), actions.cancel(record)]) {
+        const error = await act.catch((reason: unknown) => reason);
+        expect((error as QueueActionError).kind).toBe('other');
+        expect((error as QueueActionError).message).toContain('may already have this message');
+      }
+      expect(told).toEqual([]);
+    }
+  });
+});
+
 describe('withdrawQueued', () => {
   test('a message still waiting on the machine is taken back through the queue route', async () => {
     const client = fakeClient({ [DELETE]: () => message() });
