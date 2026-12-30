@@ -144,7 +144,7 @@ describe('a card that takes a value, in the window', () => {
     const card = await opened(request());
     expect(card.root.querySelector('main [data-input-send]')).toBeNull();
     expect(card.root.querySelector('main [data-input-cancel]')).toBeNull();
-    expect(card.part('footer [data-input-cancel]').hasAttribute('data-request-at-once')).toBe(true);
+    expect(card.part('footer [data-input-cancel]')).toBeDefined();
     expect(card.send().disabled).toBe(true);
     for (const at of request().signIn === undefined ? [0] : [0, 1]) await typeInto(card.box(at), 'roses');
     expect(card.send().disabled).toBe(false);
@@ -263,57 +263,44 @@ describe('a card that takes a value, in the window', () => {
     expect(card.sent()).toBe(1);
   });
 
-  it('typed before the end was in sight: the way to it stands in the place of Send, Enter takes it, and the words are kept', async () => {
+  it('Send stands from the start, though the end of the card is not in sight: nothing waits for it, and Enter sends', async () => {
     endInSight = false;
     const card = await opened(terminalRequest());
     expect(card.send().disabled).toBe(true);
     await typeInto(card.box(), 'roses');
     await still();
-    expect(card.root.querySelector('[data-input-send]')).toBeNull();
-    expect(card.part('footer [data-request-look]')).toBeDefined();
-    await press(card.box(), 'Enter');
-    expect(card.sent()).toBe(0);
-    endInSight = true;
-    await interact(() => {
-      for (const say of tell) say();
-    });
-    await still();
-    expect(card.box().value).toBe('roses');
     expect(card.send().disabled).toBe(false);
-    // Seen stays seen: a keyboard that comes up pushes the end away, and Send stays Send.
-    endInSight = false;
-    await interact(() => {
-      for (const say of tell) say();
-    });
-    await still();
+    expect(card.root.querySelector('[data-request-look]')).toBeNull();
     await press(card.box(), 'Enter');
     await settle();
     expect(card.sent()).toBe(1);
   });
 
-  it('a new warning is another version of the card: its answers wait again, and what was typed stays', async () => {
+  it('a red warning stands as one short line right over Send; a neutral line and a one-time code card have none', async () => {
+    const red = await opened(terminalRequest({ risk: { level: 'red', reason: 'The ferret can read this value.' } }));
+    expect(red.part('footer [data-request-warning]').textContent).toContain('The ferret can read this value.');
+    const neutral = await opened(
+      terminalRequest({ risk: { level: 'neutral', reason: 'One-time code: the ferret never sees it.' } }),
+    );
+    expect(neutral.root.querySelector('footer [data-request-warning]')).toBeNull();
+    const code = await opened(pasteRequest());
+    expect(code.root.querySelector('footer [data-request-warning]')).toBeNull();
+  });
+
+  it('a new warning is another version of the card: a press right after it sends nothing, one after it stood still sends, and what was typed stays', async () => {
     const card = await opened(pageRequest());
     await typeInto(card.box(), 'roses');
     await still();
     expect(card.send().disabled).toBe(false);
-    endInSight = false;
-    await interact(() => {
-      for (const say of tell) say();
-    });
     await card.again(pageRequest({ risks: [{ level: 'amber', reason: 'Something lies over the field.' }] }));
-    expect(card.root.querySelector('footer [data-input-send]')).toBeNull();
     expect(card.box().value).toBe('roses');
-  });
-
-  it('is read up to its last box: a tick that is off holds nobody up below it, one that is on is read too', async () => {
-    const ends = (card: Awaited<ReturnType<typeof opened>>) =>
-      card.root.querySelectorAll('[data-input-field] [data-request-end="kind"]').length;
-    const off = await opened(terminalRequest({ submit: 'offer-owner', sensitivity: 'plain' }));
-    expect(off.part<HTMLInputElement>('[data-input-enter]').checked).toBe(false);
-    expect(ends(off)).toBe(1);
-    const on = await opened(terminalRequest({ submit: 'owner-default' }));
-    expect(on.part<HTMLInputElement>('[data-input-enter]').checked).toBe(true);
-    expect(ends(on)).toBe(0);
+    await interact(() => card.send().click());
+    await settle();
+    expect(card.sent()).toBe(0);
+    await still();
+    await interact(() => card.send().click());
+    await settle();
+    expect(card.sent()).toBe(1);
   });
 
   it('a press that did not go through says why beside the button', async () => {
@@ -332,7 +319,8 @@ describe('a card that takes a value, in the window', () => {
   it('that the ferret can see a value is said once, and at each field when the card does not say it', async () => {
     const fields = [{ id: 'value', label: 'Garden', sensitivity: 'plain' }];
     const once = await opened(terminalRequest({ fields, sensitivity: 'plain', risk: { level: 'red', reason: PLAIN } }));
-    expect((once.root.textContent ?? '').split(PLAIN)).toHaveLength(2);
+    // Once in the card and once over Send, where a warning stands: no third time at the field.
+    expect((once.root.textContent ?? '').split(PLAIN)).toHaveLength(3);
     const field = await opened(terminalRequest({ fields, sensitivity: 'plain' }));
     expect(field.root.querySelector('[data-input-plain-flag]')?.textContent).toContain(PLAIN);
   });

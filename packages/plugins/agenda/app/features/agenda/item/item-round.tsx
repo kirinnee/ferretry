@@ -22,7 +22,7 @@ import { AskedElsewhere } from './asked-elsewhere.tsx';
 import { ItemTopicLine } from './item-topic-line.tsx';
 import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
 import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
-import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
+import { ActFoot, ActNote, ActSeen, ActsTodo, actsLeft } from './item-acts.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -202,7 +202,7 @@ function Parts({
   const left = (several === undefined ? 0 : actsLeft(several)) + inTabs.filter(each => each.state === 'open').length;
   // Beside a question of the item's own, one yes that waits is said by its name and opened at once.
   const [only] = several?.each.filter(each => each.state !== 'ended') ?? [];
-  const lone = left === 1 && read.action.type !== 'got-it' && only?.state !== 'resting' ? only : undefined;
+  const lone = left === 1 && read.action.type !== 'got-it' ? only : undefined;
   const openRequestTab = (request: string): void => {
     const tab = itemPageOf(read)?.tabs.find(each => each.kind === 'request' && each.request === request);
     if (tab !== undefined) onGo?.(tab.id);
@@ -245,7 +245,6 @@ function Parts({
         return (
           <>
             <ActSeen act={act} acts={acts} seen={seen} />
-            <ActTextEnd act={act} acts={acts} />
             {acts.several ? <ActFoot act={act} acts={acts} /> : null}
           </>
         );
@@ -260,7 +259,7 @@ function Parts({
           each => each.kind === asked.kind && each.thing === asked.task && each.version === asked.version,
         );
         // The yes is pressed on this very item: nothing leads elsewhere, and what to look at before it stands here.
-        if (act !== undefined && acts !== undefined) return <ActNote act={act} acts={acts} runtime={runtime} />;
+        if (act !== undefined) return <ActNote act={act} runtime={runtime} />;
         return <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />;
       }}
       task={taskOfItem(read, plan?.plan.task)}

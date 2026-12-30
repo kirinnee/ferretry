@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
+import { footButtons } from '@ferretry/app/testing';
 import { PAIR_ASK_TITLE, pairAskKind } from '../../../../../app/features/pair-ask/pair-ask-request.tsx';
 import { pairPhoneRequests } from '../../../../../app/pair-phone-host.tsx';
 import { interact, type Mounted, mount, must } from '../../../../support/app/dom.ts';
@@ -59,6 +60,11 @@ describe('the pairing ask on the request card', () => {
     );
     expect(text).not.toMatch(/[A-Z0-9]{4}-[A-Z0-9]{4}/u);
     expect(document.querySelector('img, canvas, svg[data-qr], [data-pair-code], [data-pair-url]')).toBeNull();
+  });
+
+  it('stands in the foot of the window with both Allow and No from the start: nothing waits for its end', async () => {
+    const [card] = await cardsOf(client());
+    expect(await footButtons(must(card, 'a card'))).toEqual(['Allow: open Add a device', 'No']);
   });
 
   it('Allow opens this device’s own Add a device screen for the ask, and makes nothing itself', async () => {

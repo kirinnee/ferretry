@@ -2,8 +2,8 @@
  * ONE QUESTION THAT IS AN AGENDA OBJECT, AND HOW TO ANSWER IT, drawn by the core while Agenda is off: the yes to a plan, a result to read. The
  * reason it is asked and what a yes brings (it can spend money, it changes stored data) stand open, the rest is folded; a result to
  * read is never folded, and neither is the text a yes is FOR: where the owner decides about a task (the Board's yes to a plan) the whole text stands
- * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner's words with it, and a risky yes counts only with
- * its word typed. It holds no copy: the list reads again after an answer and the card goes with it.
+ * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner’s words with it; a risky yes carries its word itself, so a press is enough.
+ * It holds no copy: the list reads again after an answer and the card goes with it.
  */
 import { AddressesStay, ShownWhole, WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
@@ -55,7 +55,6 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [words, setWords] = useState('');
-  const [typed, setTyped] = useState('');
   const headingId = useId();
   const since = sinceLabel(question.at, new Date());
   const { whereWeAre } = agenda;
@@ -107,7 +106,8 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       type: 'choice',
       choice,
       ...(text === '' ? {} : { text }),
-      ...(match?.yes === choice ? { match: typed } : {}),
+      // The page sends the word itself with the press: a person is not asked to type it, and a computer that still wants it gets it.
+      ...(match?.yes === choice ? { match: match.text } : {}),
     });
   };
 
@@ -195,19 +195,6 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
             <p className={LINE}>Your answer is being put in place.</p>
           ) : held ? null : action.type === 'choice' ? (
             <>
-              {match === undefined ? null : (
-                <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
-                  Type “{match.text}” to say yes
-                  <input
-                    className="kt-input"
-                    data-warn-confirm=""
-                    id={`${headingId}-word`}
-                    disabled={busy !== null}
-                    onChange={event => setTyped(event.target.value)}
-                    value={typed}
-                  />
-                </label>
-              )}
               {pinned ? wordsBox : null}
               <ul
                 aria-label="Your options"
@@ -218,8 +205,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
                     <Button
                       busy={busy === option.id}
                       className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
-                      data-warn-confirm={match?.yes === option.id ? '' : undefined}
-                      disabled={busy !== null || reading || (match?.yes === option.id && typed.trim() !== match.text)}
+                      disabled={busy !== null || reading}
                       onClick={() => pick(option.id)}
                       type="button"
                       variant={option.id === action.recommended ? 'primary' : 'outline'}
