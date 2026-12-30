@@ -74,7 +74,12 @@ interface LateBindings {
   /** The Claude channel's outbox (the `channel` feature). */
   channelOutbox?: ChannelOutbox;
   /** What a ferret change does to the turn boundaries and to the channel (the `turns` feature). */
-  turns?: { look(ferret: string, phase: TurnPhase): void; forget(ferret: string): void };
+  turns?: {
+    look(ferret: string, phase: TurnPhase): void;
+    /** The harness reported the end of a turn. */
+    reported(ferret: string, at: string): void;
+    forget(ferret: string): void;
+  };
   /** The question watch: one look at a ferret, and the withdrawal of the question a stopped ferret was asking. */
   questions?: {
     look(ferret: string): void;

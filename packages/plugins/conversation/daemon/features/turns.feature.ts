@@ -51,6 +51,7 @@ export default {
       look: (ferret, phase) => {
         boundaries.look(ferret, phase, kernel.clock.now());
       },
+      reported: (ferret, at) => boundaries.reported(ferret, at),
       forget: ferret => {
         built(f.late.channelOutbox, 'channel outbox').forget(ferret);
         boundaries.forget(ferret);

@@ -14,6 +14,10 @@ export default {
       'ferret.stopping': followFerretStopping({
         release: ferret => built(f.late.reading, 'reading half').release(ferret),
       }),
+      // The harness's own report ends the round of a launch that was too short for any look to see.
+      'ferret.signal': ({ ferret, kind, at }) => {
+        if (kind === 'turn-done') built(f.late.turns, 'turns').reported(ferret, at);
+      },
       // A ferret stopped or is gone: its unlocked attachments are zeroed first; every change is a turn look.
       'ferret.changed': followFerretChanges({
         release: ferret => built(f.late.reading, 'reading half').release(ferret),

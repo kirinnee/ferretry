@@ -84,6 +84,46 @@ describe('a round that began with a launch', () => {
     expect(spoken.ended).toEqual([{ ferret: 'f1', turn: 't2', outcome: 'completed', endedAt: 't3' }]);
   });
 
+  it('should end once, also when it was so short that no look saw the ferret at work', async () => {
+    let wrote = false;
+    const short = launched(async () => wrote);
+    short.boundaries.look('f1', 'idle', 't3');
+    await Bun.sleep(0);
+    // A report before anything was written ends nothing.
+    short.boundaries.reported('f1', 't4');
+    await Bun.sleep(0);
+    expect(short.ended).toEqual([]);
+    wrote = true;
+    short.boundaries.reported('f1', 't5');
+    short.boundaries.look('f1', 'idle', 't6');
+    await Bun.sleep(0);
+    short.boundaries.reported('f1', 't7');
+    await Bun.sleep(0);
+    expect(short.ended).toEqual([{ ferret: 'f1', turn: 't2', outcome: 'completed', endedAt: 't5' }]);
+  });
+
+  it('should leave a round that was seen at work to the looks, whatever is reported', async () => {
+    const seen = launched(async () => true);
+    seen.boundaries.reported('f1', 't2');
+    await Bun.sleep(0);
+    expect([seen.ended, seen.asked]).toEqual([[], []]);
+    const silent = launched(async () => false);
+    silent.boundaries.look('f1', 'idle', 't3');
+    silent.boundaries.look('f1', 'working', 't4');
+    silent.boundaries.reported('f1', 't5');
+    silent.boundaries.look('f1', 'idle', 't6');
+    await Bun.sleep(0);
+    expect(silent.ended).toEqual([{ ferret: 'f1', turn: 't4', outcome: 'completed', endedAt: 't6' }]);
+  });
+
+  it('should be told of nobody who is gone meanwhile', async () => {
+    const gone = launched(async () => true);
+    gone.boundaries.look('f1', 'idle', 't3');
+    gone.boundaries.forget('f1');
+    await Bun.sleep(0);
+    expect(gone.ended).toEqual([]);
+  });
+
   it('should be told when the conversation cannot be read, and at once when it was stopped or interrupted', async () => {
     const unread = launched(async () => {
       throw new Error('unread');

@@ -11,6 +11,7 @@ import {
   CONVERSATION_STAGE_KEY,
   ConversationStage,
   FerretChanged,
+  FerretSignal,
   FerretStopping,
   LaunchParts,
   OPENING_ATTACHMENTS_KEY,
@@ -40,6 +41,8 @@ export default fragment({
       { hook: FerretChanged },
       // A stop is being attempted: the unlocked attachments are zeroed whether or not it then succeeds.
       { hook: FerretStopping },
+      // The harness reports a finished turn: the end of a launch's round no look saw at work (`turn.ended`).
+      { hook: FerretSignal },
       // What a launch says about hypermedia: only a switch the owner set (a ferret with none keeps its mode default).
       { hook: LaunchParts },
       // The files a start was given (`fy start -f`): this plugin owns attachments, so it is THE one provider that plans
