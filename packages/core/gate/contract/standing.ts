@@ -217,6 +217,8 @@ declare module '@ferretry/kernel/contract' {
     /** Absent on a `minimum: 'none'` route. */
     readonly actor?: ApiActor;
     readonly credential?: AuthenticatedCredential;
+    /** The call is a GUEST's: the device is held to tags, and nothing it says is the owner's word. `device` is the person's word for it. */
+    readonly guest?: { readonly device: string };
     /** Present only when the remedy authorizer allowed this warden here. */
     readonly wardenRemedy?: WardenRemedyGrant;
     /** Present exactly on routes with `capability` or `consultsGrants`. */

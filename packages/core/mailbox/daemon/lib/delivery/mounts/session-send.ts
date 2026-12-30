@@ -198,6 +198,19 @@ function senderSessionId(context: RouteContext): string | undefined {
   return ferretOf(context);
 }
 
+/** What a send may carry when a guest writes it: their words and the message's own key. */
+const GUEST_FIELDS: ReadonlySet<string> = new Set(['message', 'sendId']);
+
+/**
+ * A guest's send is words alone. Every other field acts for somebody else: it cuts a turn, takes the owner's draft, names a file or
+ * a label. Refused rather than dropped, so nobody believes it was done; a field this route learns later is refused too.
+ */
+function refuseGuestFields(request: SendRequest): void {
+  const other = Object.entries(request).find(([field, value]) => value !== undefined && !GUEST_FIELDS.has(field))?.[0];
+  if (other !== undefined)
+    throw new ApiError(403, `a guest sends words alone, not ${other}. Nothing was sent.`, 'guest_field');
+}
+
 /** Hands a running session its next turn. */
 async function send(
   subsystem: SessionSendSubsystem,
@@ -206,6 +219,8 @@ async function send(
 ): Promise<ApiResponse> {
   const id = pathSessionId(context);
   const request = await parseBody(context.request, SendRequestSchema);
+  const { guest } = context;
+  if (guest !== undefined) refuseGuestFields(request);
   const sender = senderSessionId(context);
   const requestId = sendId(context);
   // The key lives in the header; a body that names a different one is two requests in one, so neither is honoured.
@@ -219,6 +234,7 @@ async function send(
     .send(id, {
       message: request.message,
       sendId: requestId,
+      ...(guest === undefined ? {} : { guest }),
       ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
       ...(request.attachmentNames === undefined ? {} : { attachmentNames: request.attachmentNames }),
       ...(request.now === undefined ? {} : { now: request.now }),

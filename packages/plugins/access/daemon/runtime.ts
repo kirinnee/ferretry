@@ -47,6 +47,7 @@ import {
 import { JournalGrantAudit } from './adapters/grants/runtime-grant-ports.ts';
 import { NodePairingCryptography } from './adapters/pairing/node-pairing-cryptography.ts';
 import { StatePairingRepository } from './adapters/pairing/state-pairing-repository.ts';
+import { StateHeldDevices } from './adapters/pairing/state-held-devices.ts';
 import { WebCryptoPasskeyCrypto } from './adapters/passkeys/webcrypto-passkey-crypto.ts';
 import { StatePushRepository } from './adapters/push/state-push-repository.ts';
 import { WebPushFetchTransport } from './adapters/push/web-push-transport.ts';
@@ -200,7 +201,7 @@ export class AccessRuntime {
   async #wire(): Promise<Wired> {
     const { kernel, gate, host } = this.#deps;
     const clock = kernel.clock;
-    const repository = new StatePairingRepository(kernel.state);
+    const repository = new StatePairingRepository(kernel.state, new StateHeldDevices(kernel.state));
     const { daemonId, daemonName, binaries } = kernel.identity;
     const clientName = binaries.client;
     const state = await repository.open({ daemonId, daemonName });
@@ -585,6 +586,7 @@ export class AccessRuntime {
         holder,
         grants,
         platform: wired.pairing.isWorker(holder) ? 'worker' : 'browser',
+        ...wired.pairing.held(holder),
         ...(until === undefined || until <= epochMs(now) ? {} : { unlockedUntil: instantFromEpochMs(until) }),
       };
     },
