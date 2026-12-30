@@ -167,7 +167,7 @@ function TidyWords({ line }: { readonly line: TidyLineView | undefined }) {
     timeZone: 'America/Los_Angeles',
   });
   return (
-    <span className="fy-topic__muted" data-topic-tidy="">
+    <span className="fy-topic__muted fy-topic-closed__why" data-topic-tidy="">
       {line.byName} {line.kind === 'deleted' ? 'deleted it' : 'closed it'}
       {line.why === undefined ? '' : `: ${line.why}`}. Undo until {until}.
     </span>
@@ -220,7 +220,7 @@ export function ClosedFoot({
         onClick={() => setShown(open => !open)}
         type="button"
       >
-        Closed ({cut ? `${rows.length}+` : rows.length})
+        Closed ({cut ? `${rows.length + deleted.length}+` : rows.length + deleted.length})
       </button>
       {shown ? (
         <ul className="fy-topic-closed">
