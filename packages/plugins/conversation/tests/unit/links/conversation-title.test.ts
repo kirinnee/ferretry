@@ -468,8 +468,15 @@ describe('a chat that begins with a reply to an agenda item', () => {
   };
   const plain: ScrubText = text => text;
 
-  test('is named by the person’s own words in it, never by the item, its question or the program', () => {
+  test('is named by the person’s own words in it; a press alone is named by the item, never by the program’s line', () => {
     expect(deriveTitle(aboutItemText(item, 'Fix the broken garden tap'), plain)).toBe('Fix the Broken Garden Tap');
-    expect(deriveTitle('The owner answered ^A5 (Which bed first): chose\nRoses (roses)', plain)).toBeUndefined();
+    expect(deriveTitle('The owner answered ^A5 (Which bed first): chose\nRoses (roses)', plain)).toBe(
+      'Which Bed First',
+    );
+    expect(fileTitle({ firstMessage: 'The owner answered ^A5 (Which bed first): done' }, plain)).toBe(
+      'Which Bed First',
+    );
+    // An item that names a credential makes no title, as a message that does.
+    expect(deriveTitle('The owner answered ^A5 (The password is hunter2): done', plain)).toBeUndefined();
   });
 });

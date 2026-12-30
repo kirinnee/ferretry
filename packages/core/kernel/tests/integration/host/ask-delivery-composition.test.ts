@@ -322,6 +322,26 @@ describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real
     expect(board.resolved.map(item => item.id)).toEqual(['A1']);
   });
 
+  test("an answer stands in the ferret's queue at once: nobody runs the drain and no tick comes (the host has no clock of jobs), the answer's own commit wakes it", async () => {
+    const w = await open();
+    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
+    await add(w, lead.id);
+
+    expect((await answer(w, lead.id)).status).toBe(200);
+    // No `runJob('asks-drain')` here: only the wake that the commit of the answer gives. Bounded to a second, far below the 5 s tick.
+    const until = Date.now() + 1_000;
+    while (typed(w).length === 0 && Date.now() < until) {
+      await w.h.settle();
+      await Bun.sleep(10);
+    }
+
+    expect(typed(w)).toHaveLength(1);
+    expect(typed(w)[0]?.delivery.text).toContain('Yes');
+    const sends = (await w.h.request('GET', `/v1/ferrets/${lead.id}/sends`)).json<{ sends: { sendId: string }[] }>()
+      .sends;
+    expect(sends).toHaveLength(1);
+  });
+
   test('with Conversation off the answer is recorded and held: nothing is typed, nothing is lost', async () => {
     const w = await open({ conversation: false });
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });

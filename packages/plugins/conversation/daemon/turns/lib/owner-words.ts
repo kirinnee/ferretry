@@ -1,5 +1,7 @@
+import { readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import { type QueueAuthor, type QueuedMessage, withoutCarriedNotes } from '@ferretry/core-mailbox/contract';
+import { typedWordsOf } from '../../../contract/typed-words.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { withoutAttachmentSection } from '../../attachments/lib/initial-attachments.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
@@ -65,10 +67,34 @@ const firstLine = (text: string): string => text.trimStart().split('\n', 1)[0] ?
 const OPENINGS: readonly RegExp[] = [
   /^The owner asked you to take over task &/u,
   ...NOTICES,
-  /^The owner (?:answered|dismissed|removed|changed) /u,
+  /^The owner (?:answered|dismissed|removed|changed|wrote about) /u,
   /^\[answer to [\^!]/u,
   /^\[re [\^!]/u,
 ];
+
+/** The reply of the owner that Asks writes about an item: what stands around the person's own words is a ferret's (its question, its choices) and ours. */
+const OWNER_REPLY = /^The owner (?:answered|wrote about) /u;
+
+/**
+ * What the person TYPED in such a reply (`null`: nothing: a press, or words about nothing), or `undefined` when the text is no reply Asks can read.
+ * A ferret's question and choices stand in every reply now, so the whole text is never the person's.
+ */
+const typedInReply = (text: string): string | null | undefined => {
+  if (!OWNER_REPLY.test(firstLine(text)) || readOwnerReply(text) === undefined) return undefined;
+  const typed = typedWordsOf(text).trim();
+  return typed === '' ? null : typed;
+};
+
+/** What of a part Asks delivered is the person's: the words they typed in a reply, else the part as it stands. */
+const narrowed = (part: string | null): string | null => {
+  if (part === null) return null;
+  const typed = typedInReply(part);
+  if (typed !== undefined) return typed;
+  // Not one reply (several messages joined, a chat line beside an answer): a ferret's question and choices come out wherever they stand.
+  const rest = typedWordsOf(part);
+  if (rest === part) return part;
+  return rest.trim() === '' ? null : rest.trim();
+};
 
 /** Whether a text opens as one of Ferretry's own does (a notice, an agenda answer it relays): never what a person typed. */
 export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern => pattern.test(firstLine(text)));
@@ -101,15 +127,23 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     if (part === null) return null;
     const spoken = readVoiceMessage(part);
     const words = (spoken === null ? part : spoken.words).trim();
+    // An answer or words about an item: only what the person typed in it, never the ferret's question or the choices beside it.
+    const replied = typedInReply(words);
+    if (replied !== undefined) return replied === null || openedByFerretry(replied) ? null : replied;
+    // A text that opens as Ferretry's own do (the old "[answer to …]" form too) is never what a person typed, whatever it holds after the opening.
+    if (openedByFerretry(words)) return null;
+    const own = typedWordsOf(words).trim();
+    if (own !== words) return own === '' || openedByFerretry(own) ? null : own;
     // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
     return words === '' || openedByFerretry(words) ? null : words;
   }
-  if (by === undefined) return ownerPartOf(text);
+  if (by === undefined) return narrowed(ownerPartOf(text));
   if (by.kind !== 'owner') return null;
   // A send that names a part of Ferretry carries that part's words, not the owner's (Board's notice holds a task title a ferret wrote). Asks'
   // delivery of an answer is the one exception, and even there Ferretry's own paragraphs come out.
-  if (by.feature === undefined) return text;
-  return by.feature === 'Asks' ? ownerPartOf(text) : null;
+  // An ordinary chat message may be about an item (the box beside an item sends one that way): its words are the typed ones, never the item's.
+  if (by.feature === undefined) return narrowed(text);
+  return by.feature === 'Asks' ? narrowed(ownerPartOf(text)) : null;
 };
 
 /**

@@ -110,6 +110,22 @@ export interface Admission<Standing extends object = CallStanding, Member extend
    * changes the answer; a throw is swallowed.
    */
   secretSent?(note: SecretSendNote): void;
+  /**
+   * Told once when the daemon, by itself and with nobody at the machine, put a ferret-asked change back at the end of its ten
+   * seconds (or could not): Gate writes it into the security log. Names and an id only — the note has no field for a value.
+   * Never changes the answer; a throw is swallowed.
+   */
+  configReturned?(note: ConfigReturnNote): void;
+}
+
+/** One change put back by the daemon alone: the ask's id, the titles of what was touched, and whether it went back. */
+export interface ConfigReturnNote {
+  readonly ask: string;
+  readonly names: readonly string[];
+  /** `returned`: everything the daemon owed went back. `stayed`: some of it did not, and stands as it is now. */
+  readonly outcome: 'returned' | 'stayed';
+  /** The titles of what stayed (only when `outcome` is `stayed`). */
+  readonly stayed?: readonly string[];
 }
 
 /** One secret placed on one request by the kernel: which plugin, which secret NAME, which host, what came back. */

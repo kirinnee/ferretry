@@ -1169,3 +1169,15 @@
   min-width: 0;
   scroll-margin-top: 12px;
 }
+
+/*
+ * The notes slot under the facts at the head of an item: its boxes take no room of their own (a slot that draws nothing leaves no gap), and
+ * what is drawn there stands in the page's own inset, as the facts above it do.
+ */
+.fy-slot[data-slot='agenda.item-notes'],
+.fy-slot[data-slot='agenda.item-notes'] > .fy-panel {
+  display: contents;
+}
+.fy-slot[data-slot='agenda.item-notes'] > .fy-panel > * {
+  margin: var(--gap-sm) var(--ask-inset) 0;
+}

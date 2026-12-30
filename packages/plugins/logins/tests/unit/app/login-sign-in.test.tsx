@@ -221,20 +221,22 @@ describe('LoginSignIn', () => {
     );
     expect(view.container.textContent).toContain('(3 runtimes)');
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
-    const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
-    await type(field, 'wrong');
+    // The box is here again after each answer, empty and ready for the next one.
+    const field = () =>
+      must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
+    await type(field(), 'wrong');
     await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[data-sign-in-code-said]')).toBe('Claude didn’t take that code. Copy all of it.');
     expect(state(view.container)).toBe('awaiting-code');
-    expect(field.value).toBe('');
+    expect(field().value).toBe('');
 
     answer = { outcome: 'conflict', reason: 'Another sign-in already finished this login.' };
-    await type(field, 'again');
+    await type(field(), 'again');
     await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[data-sign-in-code-said]')).toBe('Another sign-in already finished this login.');
 
     answer = refusal('This machine could not reach Claude.', 502, 'fleet_login_failed');
-    await type(field, 'third');
+    await type(field(), 'third');
     await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[data-sign-in-code-said]')).toBe('This machine could not reach Claude.');
     expect(signedIn).toEqual([]);
@@ -533,7 +535,7 @@ describe('LoginSignIn with a Codex link', () => {
     await type(must(view.container.querySelector('input'), 'the address field'), ADDRESS);
     await click(button(view.container, 'Check'), 'Check');
     expect(only(calls, FLOW_POST)[1]?.body).toEqual({ code: ADDRESS });
-    expect(view.container.textContent).toContain('Codex is finishing the sign-in…');
+    expect(view.container.textContent).toContain('Got it. Asking ChatGPT');
     expect(view.container.innerHTML).not.toContain('code-TESTONLY');
 
     // The daemon now answers, and the outcome is waited for rather than for a fixed time, so a slow machine cannot outrun it.
@@ -548,6 +550,69 @@ describe('LoginSignIn with a Codex link', () => {
     for (const spy of logged) spy.mockRestore();
     expect(kept).not.toContain('code-TESTONLY');
     expect(kept).not.toContain('localhost:1455');
+    await view.unmount();
+  });
+
+  it('keeps what is half typed in the field while the sign-in is read again and again', async () => {
+    const { view, calls } = await open({ [LOGIN]: codexLink('awaiting-callback') }, { login: CODEX, pollMs: 5 });
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    const field = must(view.container.querySelector('input'), 'the address field');
+    await type(field, 'http://localhost:1455/auth');
+    const before = only(calls, FLOW_GET).length;
+    await until(() => only(calls, FLOW_GET).length > before + 4);
+    expect(view.container.querySelector('input')).toBe(field);
+    expect(field.value).toBe('http://localhost:1455/auth');
+    await view.unmount();
+  });
+
+  it('reads on after a reading that did not get through, and takes its sentence away', async () => {
+    let reads = 0;
+    const { view, signedIn } = await open(
+      {
+        [LOGIN]: codexLink('finishing'),
+        [FLOW_GET]: () => {
+          reads += 1;
+          if (reads <= 2) return refusal('This machine did not answer.', 503, 'unavailable');
+          return reads < 5 ? codexLink('finishing') : codexFlow('complete');
+        },
+      },
+      { login: CODEX, pollMs: 5 },
+    );
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    await until(() => state(view.container) === 'complete');
+    expect(state(view.container)).toBe('complete');
+    expect(signedIn).toEqual(['signed-in']);
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('waits no longer when the machine has no such sign-in any more', async () => {
+    const { view, calls } = await open(
+      {
+        [LOGIN]: codexLink('finishing'),
+        [FLOW_GET]: refusal('This machine lost the sign-in.', 404, 'fleet_login_unknown'),
+      },
+      { login: CODEX, pollMs: 5 },
+    );
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    await until(() => state(view.container) === 'start');
+    await wait(30);
+    expect(only(calls, FLOW_GET)).toHaveLength(1);
+    expect(state(view.container)).toBe('start');
+    expect(text(view.container, '[data-change-refusal]')).toBe('This machine lost the sign-in.');
+    await view.unmount();
+  });
+
+  it('says signed in when a Cancel finds the login saved already', async () => {
+    const { view, signedIn } = await open(
+      { [LOGIN]: codexLink('finishing'), [FLOW_DELETE]: codexFlow('complete') },
+      { login: CODEX },
+    );
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    await click(button(view.container, 'Cancel'), 'Cancel');
+    await until(() => state(view.container) === 'complete');
+    expect(state(view.container)).toBe('complete');
+    expect(signedIn).toEqual(['signed-in']);
     await view.unmount();
   });
 
