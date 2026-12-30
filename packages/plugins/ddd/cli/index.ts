@@ -157,9 +157,8 @@ export default implementCli(manifest, {
           if (contexts.length === 0) throw new Error('name the context it stands in');
           const crossings = crossed(options.cross).map(crossingOf);
           const answer = await api.set({ params: { id }, body: { contexts: [...contexts], crossings } });
-          // A topic has no plan: only a task's ferret is told how its steps begin.
-          const first = answer.tag?.text.replace(/, …$/u, '') ?? contexts[0];
-          return markText(id, answer, true, id.startsWith('A') || first === undefined ? undefined : first);
+          // A topic has no plan: only a task's ferret is told how its steps begin, with the name it typed (the set accepted it).
+          return markText(id, answer, true, id.startsWith('A') ? undefined : contexts[0]);
         }),
         'ddd remove': run(async ({ args }) => {
           const id = thingOf(args[0]);

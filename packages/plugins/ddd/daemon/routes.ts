@@ -46,10 +46,11 @@ export function dddRoutes(book: MarkBook, things: Things, files: ContextFiles) {
       const { id } = await reached(params.id, ferretOf(call));
       const mark = await things.shownById(id);
       if (mark !== undefined) return answerOf(mark);
-      // A task of a project with NO file: the page says so and what to ask. Where a file stands and only the mark is missing, it says nothing.
-      const holder = await things.holderOf(id);
+      // A task that goes on, of a project with NO file, read by a person: the page says so and what to ask. Where a file stands and only the mark
+      // is missing, where the folder is gone, and for a ferret (its `fy ddd F12` tells it in its own words), it says nothing.
+      const holder = ferretOf(call) === undefined ? await things.holderOf(id) : undefined;
       const read = holder === undefined ? undefined : await files.read(holder).catch(() => undefined);
-      return read !== undefined && read.file === undefined
+      return read !== undefined && read.file === undefined && read.folderGone !== true
         ? { lines: [noPartsYet(CONTEXTS_FILE)], crosses: false }
         : answerOf(undefined);
     },

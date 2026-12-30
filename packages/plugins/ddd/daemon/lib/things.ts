@@ -8,7 +8,12 @@ import { type MarkBook, together } from './mark-book.ts';
 /** What ddd asks the owners of the things: only who holds one, and what an item is about. */
 export interface ThingReads {
   /** `undefined` too while Board is off. */
-  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic' | 'work'> | undefined>;
+  task(
+    id: TaskId,
+  ): Promise<
+    | (Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic' | 'work'> & Partial<Pick<TaskView, 'lane' | 'badges'>>)
+    | undefined
+  >;
   ask(
     ref: AskRef,
   ): Promise<Pick<AskFull, 'type' | 'from' | 'about' | 'raisedBy' | 'raiser' | 'raiseKey' | 'request'> | undefined>;
@@ -50,10 +55,15 @@ export class Things {
     return topic === undefined ? {} : { topic };
   }
 
-  /** The ferret that works on a task (its assignee, else its owner), whose project folder says where the task stands; a thing that is no task has none. */
+  /**
+   * The ferret that works on a task that still goes on (its assignee, else its owner), whose project folder says where the task stands; a thing
+   * that is no task, and a task that is done, superseded or dropped, has none.
+   */
   async holderOf(id: string): Promise<FerretId | undefined> {
     if (isAsk(id)) return undefined;
     const task = await this.reads.task(id as TaskId);
+    if (task?.lane === 'done' || task?.badges?.some(badge => badge === 'superseded' || badge === 'dropped') === true)
+      return undefined;
     const holder = task?.assignee ?? task?.owner;
     return typeof holder === 'string' && holder !== '' ? (holder as FerretId) : undefined;
   }
