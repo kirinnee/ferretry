@@ -19,6 +19,8 @@ Without Board it rests: there is no task to say anything about, and Board is swi
 
 ## The rules
 
+- **Work that is over was still work.** The sub-tasks that were dropped or archived count, and so does an archived task that a ferret held at
+  the same time (`gone` in both reads; only DORA asks for it).
 - **The clock counts once, money counts in full.** At each moment the first true part of `WISH_PARTS` names it: work before a wait, a wait
   somebody can end before one nobody can. The parts add up to the whole. Two ferrets side by side are one hour and twice the money.
 - **The start** is when the owner wrote it (`facts.askedAt`), else when the task was made, and the answer says which.
@@ -41,6 +43,5 @@ limits, so it can answer `time_busy`; a read a limit cut says `partial` and the 
 
 - **A lead's time** on a task somebody else holds is not counted, and neither is its time on a task that has not begun.
 - **Processor and memory of tools** have no price here.
-- **Dropped and archived sub-tasks** are not in the family.
 - **More than 40 ferrets, 200 tasks or the newest 60 moves** are not read; the answer says so.
 - **Turns older than the newest 300 of a ferret** are one sum: counted only when all of them were on this task.

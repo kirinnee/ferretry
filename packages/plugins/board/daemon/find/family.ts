@@ -32,10 +32,13 @@ const collect = async (page: Page, found: Map<string, Task>): Promise<boolean> =
 export const familyReads = (
   store: Store,
 ): {
-  readonly family: (id: TaskId) => Promise<TaskFamily | undefined>;
-  readonly tasksOf: (ferrets: readonly FerretId[]) => Promise<TasksRead>;
+  readonly family: (id: TaskId, options?: { readonly gone?: boolean }) => Promise<TaskFamily | undefined>;
+  readonly tasksOf: (
+    ferrets: readonly FerretId[],
+    options?: { readonly gone?: { readonly from: number; readonly to: number } },
+  ) => Promise<TasksRead>;
 } => ({
-  family: async id => {
+  family: async (id, options = {}) => {
     const task = await store.get(id, { tail: 1 });
     if (task === undefined) return undefined;
     const found = new Map<string, Task>([[task.id, task]]);
@@ -44,14 +47,21 @@ export const familyReads = (
     for (const parent of found.keys()) {
       cut = await collect(
         async after =>
-          await store.childPage(parent as TaskId, { limit: PAGE, tail: 1, ...(after === undefined ? {} : { after }) }),
+          await store.childPage(parent as TaskId, {
+            ...options,
+            limit: PAGE,
+            tail: 1,
+            ...(after === undefined ? {} : { after }),
+          }),
         found,
       );
       if (cut) break;
     }
     return { task, below: [...found.values()].slice(1), cut };
   },
-  tasksOf: async ferrets => {
+  tasksOf: async (ferrets, { gone } = {}) => {
+    const instant = (ms: number): string => new Date(ms).toISOString();
+    const during = gone === undefined ? {} : { gone: { from: instant(gone.from), to: instant(gone.to) } };
     const names = [...new Set<string>(ferrets)];
     const found = new Map<string, Task>();
     let cut = false;
@@ -59,6 +69,7 @@ export const familyReads = (
       cut = await collect(
         async after =>
           await store.ferretPage(names.slice(from, from + NAMES), {
+            ...during,
             limit: PAGE,
             tail: 1,
             ...(after === undefined ? {} : { after }),

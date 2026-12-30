@@ -393,10 +393,12 @@ export class MemoryBoardStore implements BoardStore {
 
   async childPage(
     parent: TaskId,
-    page: { readonly limit: number; readonly after?: TaskId },
+    page: { readonly limit: number; readonly after?: TaskId; readonly gone?: boolean },
   ): Promise<TaskPage<TaskId>> {
     return this.byId(
-      [...this.cards.values()].filter(task => task.dropped === null && task.parent?.id === parent),
+      [...this.cards.values()].filter(
+        task => (page.gone === true || task.dropped === null) && task.parent?.id === parent,
+      ),
       page,
     );
   }
