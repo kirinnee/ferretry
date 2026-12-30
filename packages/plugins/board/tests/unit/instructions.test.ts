@@ -37,13 +37,13 @@ describe('the Board instruction', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
     expect(first).toBe(
-      "- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title \"<2-5 words>\"`. It takes the owner's newest words; another wish of theirs: `--ask - <<'EOF'`, their words, `EOF`.",
+      "- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title \"<2-5 words>\"`. It takes the owner's newest words; another wish: `--ask - <<'EOF'`, their words, `EOF`.",
     );
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
       // Two tasks for one wish: the older keeps the words, the other goes.
-      `Two tasks for one wish: \`fy task clarify F12 - --source F8 <<'EOF'\`, the owner's words on F8, \`EOF\`; then \`fy task drop F8 --reason "now in &F12"\`.`,
+      `Two tasks for one wish: \`fy task clarify F12 - --source F8 <<'EOF'\`, words on F8, \`EOF\`; then \`fy task drop F8 --reason "now in &F12"\`.`,
       'You move your tasks: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
