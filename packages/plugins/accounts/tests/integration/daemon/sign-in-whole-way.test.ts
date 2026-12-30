@@ -54,8 +54,29 @@ describe('one press on a saved account, the whole way', () => {
     ]);
     should(w.cards).have.length(1);
     should(await w.pending()).eql([]);
-    should(await w.sign(SITE)).eql({ status: 'signed-in', account: { id: ACCOUNT, label: 'Work' }, profile: PROFILE });
-    should(w.windows).have.length(1);
+    // The site still has the person in: the page is LOOKED AT (a second window), shows no sign-in step, and the answer says only that.
+    should(await w.sign(SITE)).eql({
+      status: 'signed-in',
+      account: { id: ACCOUNT, label: 'Work' },
+      profile: PROFILE,
+      noStep: true,
+    });
+    should(w.windows).have.length(2);
+  });
+
+  it('should open the one request with the account on its card when the site signed the person out on its side, and nobody was told', async () => {
+    const w = await wholeWayWorld({ site: TWO_PAGES, way: WAY });
+    await w.sign(`${SITE}/start`);
+    await w.press();
+    await w.until('the graph to know the sign-in', async () => (await w.live()).length > 0);
+    w.signOut();
+
+    const answer = await w.sign(SITE);
+    const card = await w.request();
+
+    should(answer).eql({ status: 'waiting', request: card.id, window: 'machine' });
+    should(card.signIn?.saved?.entry).equal(ACCOUNT);
+    should(await w.pending()).have.length(1);
   });
 
   it('should cover a name and a password asked one after the other at one address with one press, though no way is kept yet', async () => {

@@ -192,6 +192,8 @@ export async function wholeWayWorld(options: WorldOptions) {
   // ── the made-up pages ────────────────────────────────────────────────────────────────────────────────────
   const own = new MadeUpPage('pg-1', options.own ?? [{ kind: 'home', origin: SITE }]);
   const windows: MadeUpPage[] = [];
+  /** The made-up site's own memory: once a sign-in WORKED in a window, a window opened later starts signed in (at its home) until the site signs out. */
+  let session: 'in' | 'out' = 'out';
   const pages = new Map<string, MadeUpPage>([[own.id, own]]);
   const opened: string[] = [];
   const browser: RecoveryBrowser = {
@@ -246,6 +248,7 @@ export async function wholeWayWorld(options: WorldOptions) {
         if (options_?.proceed?.() === false) return 'guard_refused';
         for (const each of list) page.typed.push({ origin: page.stop.origin, text: each.text });
         page.at += 1;
+        if (page !== own && page.stop.kind === 'home') session = 'in';
         return 'typed';
       },
       clear: async () => 'moved',
@@ -292,6 +295,11 @@ export async function wholeWayWorld(options: WorldOptions) {
       open: async ask => {
         opened.push(ask.url);
         const page = new MadeUpPage(`pg-${String(windows.length + 2)}`, options.site);
+        if (session === 'in')
+          page.at = Math.max(
+            0,
+            options.site.findIndex(stop => stop.kind === 'home'),
+          );
         windows.push(page);
         pages.set(page.id, page);
         return { id: page.id, lifetime: page.lifetime } as never;
@@ -386,6 +394,10 @@ export async function wholeWayWorld(options: WorldOptions) {
       return answer;
     },
     stop: async () => await inputs.signIns.abort((await request()).id, 'owner'),
+    /** The site signs the person out on ITS side, telling nobody: a window opened from now on starts at the login page again. */
+    signOut: (): void => {
+      session = 'out';
+    },
   };
 }
 
