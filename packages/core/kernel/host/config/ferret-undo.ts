@@ -8,7 +8,8 @@
  *   changed since is never written, and the words say so), and a way back that LOOSENS takes the passkey, bound to this very press and said before it.
  * - WHAT CAN BLIND THE APP goes back by itself ({@link BLINDING}): a daemon act with no caller, at the deadline, unless the person pressed Keep. It is made
  *   only when the way back narrows or gives no right: the writer is not told it may loosen, so one that would loosen touches nothing and says so. A
- *   page that is closed or dead changes nothing about it. It leaves a line in the daemon's log and one in the security log (`Admission.configReturned`, `fleet.configured`, `ferret-ask-return`), the ask's id and titles only.
+ *   page that is closed or dead changes nothing about it. The file goes first, then the line of the security log, then the entry is forgotten: a daemon
+ *   that ends anywhere in between ends it at its next start, where a file that already stands as before counts as returned. It leaves a line in the daemon's log and one in the security log (`Admission.configReturned`, `fleet.configured`, `ferret-ask-return`), the ask's id and titles only.
  * - A before-text that looks like a secret, or is too large, is not kept and no Undo is offered. Nothing here reads a secret value.
  * - HONEST ABOUT PLUGINS: only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back means nothing ever
  *   ran differently; once one happened, the words say the put back takes a restart too.
@@ -116,6 +117,8 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   let loaded = false;
   let tail: Promise<unknown> = Promise.resolve();
   const timers = new Map<string, () => void>();
+  /** The entries an earlier run of the daemon left: it may have ended in the middle of putting one back. */
+  const earlier = new Set<string>();
   /**
    * An Undo that takes the passkey is asked for it AFTER the seconds may be out: the first press in time, answered "passkey needed", holds its entry for
    * this version (`HOLD_MS`), so the press that carries the passkey is still a press in time. In memory only: a daemon that stops drops it.
@@ -234,6 +237,13 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
     return read === undefined ? undefined : read.exists ? read.etag : '';
   };
 
+  /** The file says what it said before the yes. */
+  const standsAsBefore = async (file: UndoFile, target: Resolved): Promise<boolean> => {
+    const read = await sources.writer()?.read(target);
+    if (read === undefined) return false;
+    return file.existed ? read.exists && read.text === file.before : !read.exists;
+  };
+
   const endTimer = (id: string): void => {
     timers.get(id)?.();
     timers.delete(id);
@@ -260,12 +270,12 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       try {
         wrote =
           target !== undefined && (await writing(file, target, { person: false, loosening: false })).kind === 'written';
+        if (!wrote && target !== undefined && earlier.has(id)) wrote = await standsAsBefore(file, target);
       } catch {
         wrote = false;
       }
       (wrote ? done : left).push(file.path);
     }
-    await save(state.entries.filter(each => each.id !== id));
     if (auto.length > 0) {
       const titles = listOf(entry.names);
       const says =
@@ -284,8 +294,9 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
           text: `${returnedWords(entry, done)}${left.length === 0 ? '' : ` Not put back: ${left.join(', ')}, which stands as it is now.`}`,
         };
       // The security log gets its line as for any other change: the ask's id and titles, never a value. A throw changes nothing.
+      // It stands before the entry is forgotten: a daemon that ends right here comes by again, and the log keeps one line for an ask.
       try {
-        sources.admission()?.configReturned?.({
+        await sources.admission()?.configReturned?.({
           ask: id,
           names: auditNames(entry, auto),
           outcome: left.length === 0 ? 'returned' : 'stayed',
@@ -295,6 +306,8 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
         sources.log.warn('the return of a change could not be told to the security log');
       }
     }
+    await save(state.entries.filter(each => each.id !== id));
+    earlier.delete(id);
     sources.changed();
     return word;
   };
@@ -522,6 +535,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       void inTurn(async () => {
         // Whatever came due while the daemon was not there is ended now; the rest waits for the seconds it has left.
         for (const entry of [...state.entries]) {
+          earlier.add(entry.id);
           if (entry.untilMs <= sources.nowMs()) words.push([entry.id, await expire(entry.id)]);
           else plan(entry);
         }

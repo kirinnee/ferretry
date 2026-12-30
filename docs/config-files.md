@@ -619,6 +619,8 @@ A press puts every file touched back as it was, text for text.
   waits for that minute too (the passkey cancelled or never given: up to a minute more), and goes back when it is over, or is put back by the second press.
   The return by itself, a press of **Undo** and a press of **Keep** each leave a line in the Security log ([audit.md](audit.md)), the
   ask's id and the titles only, never text; the daemon also says it in its own log.
+  A return by itself writes the file, then its line, and only then forgets the change. A daemon that ends in between finishes it when it
+  starts: a file that already stands as before counts as returned, and the log keeps one line for an ask.
 - **Plugins are honest:** only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back
   means nothing ever ran differently; once the plugin runs so, the words say that going back takes a restart too, which is the person's.
   What a change already did (a limit that let ferrets spend, a run that started, what Tidy cleared) is not undone: the words say so.
