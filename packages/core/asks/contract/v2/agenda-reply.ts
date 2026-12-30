@@ -208,14 +208,19 @@ const fromBoardForm = (text: string): OwnerReply | undefined => {
   };
 };
 
-/** Whether a blank line before the head of another reply falls inside the counted words of the reply that stands before it. */
-const insideWords = (piece: string): boolean => {
+/**
+ * Whether a blank line before the head of another reply falls inside the counted words of the reply that stands before it. A count is trusted only when it
+ * lands on the end of a line of the WHOLE text: one that overshoots (the words were shortened on the way) counts for nothing, and the next head starts a reply.
+ */
+const insideWords = (piece: string, start: number, text: string): boolean => {
   const found = /(?:^|\n)(?:In the message box: )?\(The owner's words, ([1-9][0-9]*) letters, follow\.\)(?=\n|$)/u.exec(
     piece,
   );
   if (found === null) return false;
   const end = found.index + found[0].length;
-  return piece[end] === '\n' && end + 1 + Number(found[1]) > piece.length;
+  if (piece[end] !== '\n' || end + 1 + Number(found[1]) <= piece.length) return false;
+  const stop = start + end + 1 + Number(found[1]);
+  return stop === text.length || (stop < text.length && text[stop] === '\n');
 };
 
 /** The replies of a burst: cut where a blank line is followed by the head of another, and never inside the words the person wrote. */
@@ -224,7 +229,7 @@ export function splitBurst(text: string): readonly string[] {
   let start = 0;
   for (const found of text.matchAll(new RegExp(NEXT.source, 'gu'))) {
     const at = found.index as number;
-    if (insideWords(text.slice(start, at))) continue;
+    if (insideWords(text.slice(start, at), start, text)) continue;
     pieces.push(text.slice(start, at));
     start = at + 2;
   }
