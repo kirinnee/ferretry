@@ -198,7 +198,7 @@ describe('one to three answers stand on the message box', () => {
     const said = [...root.querySelectorAll('[data-now-part="answers"] [data-ask-said] > li')].map(each =>
       each.textContent?.replace(/\s+/gu, ' ').trim(),
     );
-    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pickBecause it is free.']);
+    expect(said).toEqual(['Cloud: Costs 3 dollars.', 'Home server My pick Because it is free.']);
   });
 
   it('one press answers, with the words in the box, exactly once', async () => {
