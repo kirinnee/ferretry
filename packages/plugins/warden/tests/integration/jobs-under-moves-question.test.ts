@@ -53,10 +53,10 @@ async function asked(text?: string, platform = 'linux') {
     fakes: {
       ferrets: new FakeFerrets(),
       conversation: fakeConversation(),
-      logins,
       vault: new FakeVault(),
       asks: fakeAsks(),
     },
+    uses: { logins },
   });
   hosts.push(host);
   if (question === undefined) await host.runJob('warden-arm');
