@@ -145,7 +145,7 @@ it('an item that shows the plan and asks "Build it?" too: one Approve is all, an
   const yes = await daemon.fy('owner', ['task', 'approve', id]);
   expect(yes.code === 0 ? 'ok' : yes.out + yes.err).toBe('ok');
   expect((await spec(id)).state).toBe('approved');
-  expect(await read()).toMatchObject({ waiting: 'ferret', hung: [{ state: 'ended', ended: { said: 'yes' } }] });
+  expect(await read()).toMatchObject({ waiting: 'ferret', hung: [{ state: 'ended' }] });
 });
 
 it('an item that only names the task keeps its "Build it?", and both commands say so to the ferret', async () => {

@@ -264,9 +264,18 @@ test('an item that would not fit, or that does not read, stays as it is and hold
 test('the item was given back to its ferret with a question: the clock does not answer for it, and the button rests', async () => {
   await plan();
   const id = await write();
-  await rig
-    .service()
-    .answer('asks', id, { effect: 'needs-info', text: 'Which letters?', version: 1 } as never, meta('device:phone'));
+  // No button of today does this: it is what `needs-info` leaves, set by hand.
+  const question = await plan();
+  await rig.db().mutate({
+    request: { caller: 'old', requestId: crypto.randomUUID(), digest: 'x', result: '{}' },
+    statements: [
+      { sql: "UPDATE asks SET waiting = 'ferret' WHERE id = ?", params: [Number(id.slice(1))] },
+      {
+        sql: "INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES ('#rests', ?, ?)",
+        params: [question.slice(1), Number(question.slice(1))],
+      },
+    ],
+  });
   const { etag, waiting } = await read(id);
   expect(waiting).toBe('ferret');
   await topics.onePressAll();
@@ -305,7 +314,7 @@ test('a press on its way when the question goes is refused as old, says no yes t
     { etag, reply: { type: 'choice', choice: 'build-it', text: 'with a list' } } as never,
     meta('device:phone'),
   );
-  expect(await late.catch((error: { code?: string }) => error.code)).toBe('stale');
+  expect(await late.catch((error: { code?: string }) => error.code)).toBe('ask_changed');
   expect([(await read(question)).state, (await read(id)).hung?.[0]?.state]).toEqual(['open', 'open']);
   await answer(id, { type: 'words', text: 'with a list' });
   expect(JSON.stringify((await topics.talk(id)) ?? '')).toContain('with a list');
@@ -345,26 +354,11 @@ test('an answer that comes in between wins, and what breaks takes no plan back',
   first = async () => await answer(id, { type: 'choice', choice: 'no' });
   expect(await slow.onePress(id)).toEqual({});
   expect((await read(id)).state).toBe('answered');
-  const other = await write({ title: 'The door is red', tabs: showing('F1') });
+  await plan('F2');
+  const other = await write({ title: 'The door is red', tabs: showing('F2') });
   const broken = async () => {
     throw new Error('the disk is full');
   };
-  await topics.replaceItem(
-    'asks',
-    id,
-    {
-      etag: (await read(id)).etag,
-      item: item({
-        type: 'got-it',
-        options: undefined,
-        recommended: undefined,
-        why: undefined,
-        tabs: 'not-needed',
-        now: 'It stays as it is.',
-      }),
-    } as never,
-    meta(WREN),
-  );
   first = broken;
   expect(await slow.onePress(other).catch((error: Error) => error.message)).toBe('the disk is full');
   expect(await asks(other)).toBe('choice');
