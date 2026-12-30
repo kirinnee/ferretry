@@ -30,6 +30,21 @@ transcript="${dir}/${sid}.jsonl"
 # for a screen that never comes: here it ends the line, as Enter does.
 stty -ixon eol '^S'
 printf 'Fake Claude ready\n> '
+# A ferret AT WORK, for a test that needs one: while a file named busy stands beside this config, the screen shows a working line and
+# NO prompt (the daemon then reports "working" and queues what it is sent); once the file is gone the prompt is drawn again.
+(
+  was=0
+  while :; do
+    if [ -f "${config}/busy" ]; then
+      [ "$was" = 1 ] || printf '\r\033[KWorking (esc to interrupt)\n'
+      was=1
+    else
+      [ "$was" = 0 ] || printf '> '
+      was=0
+    fi
+    sleep 0.2
+  done
+) &
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
