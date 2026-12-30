@@ -279,6 +279,48 @@ const SHOP = {
     ],
   },
 };
+/** `?item=5`: the item of the owner's phone picture (A12 of the audit): three cards over the tabs, the line of its topic, three answers. */
+const MAP_ACTION = {
+  type: 'choice',
+  options: [
+    { id: 'picture', label: 'A picture', detail: 'A press on it opens the real map.' },
+    { id: 'keep', label: 'Keep it', detail: 'The map stays as it is.' },
+    { id: 'out', label: 'Take it out', detail: 'The page has no map.' },
+  ],
+  recommended: 'picture',
+  why: 'Nobody has to press twice.',
+};
+const MAP = {
+  ...SHOP,
+  action: MAP_ACTION,
+  page: {
+    type: 'choice',
+    overview: [
+      {
+        label: 'Context',
+        text: 'Your shop page is slow on phones, and people leave before they see it.',
+        more: 'the shop page is slow, fix it',
+      },
+      { label: 'Where we are', text: 'It opens in three seconds now, down from six. Only the map is left to make faster.' },
+      { label: 'What I need from you', text: 'Pick what happens to the map.' },
+    ],
+    leftOut: [],
+    tabs: [
+      { id: 'costs', title: 'Costs', body: 'A picture costs one day. Keeping it costs nothing. Taking it out costs an hour.' },
+      { id: 'todo', title: 'To do list', body: '- Make the picture\n- Test it on a phone' },
+      { id: 'look', title: 'Look', body: 'The map is under the shop name, as wide as the page.' },
+    ],
+  },
+  agenda: {
+    ...SHOP.agenda,
+    title: 'What happens to the map?',
+    premise: '',
+    context: '',
+    whereWeAre:
+      'Your shop page shows a map. On phones it took six seconds to open, and you wanted two. Smaller pictures brought it to three, so only the map is left.\n\nPick what happens to the map.',
+    rounds: [{ action: MAP_ACTION, after: 'I build it and show you the new time.' }],
+  },
+};
 const SHOP_TALK = {
   entries: [
     { kind: 'answer', round: 0, at: ago(400), by: 'ferret-1', words: 'The shop page takes six seconds to open.' },
@@ -297,6 +339,7 @@ const SHOP_TALK = {
 const itemOf = (): typeof ITEM => {
   const which = new URLSearchParams(location.search).get('item');
   if (which === '4') return SHOP as unknown as typeof ITEM;
+  if (which === '5') return MAP as unknown as typeof ITEM;
   return which === '2' ? (RISKY as unknown as typeof ITEM) : which === '3' ? (PAGED as unknown as typeof ITEM) : ITEM;
 };
 
@@ -404,7 +447,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
   }
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
-      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
+      ...row(60, { type: 'agenda', title: params.get('item') === '5' ? 'What happens to the map' : ITEM_TITLE, from: undefined }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
@@ -426,6 +469,16 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
           { id: 'ferret-2', name: 'mira' },
         ]
       : [];
+  // `?item=5`: the topic the item stands on is read whole, so its line ("On the topic Shop page #T2.") is drawn.
+  if (route === 'GET /v1/topics/:id' && params.get('item') === '5')
+    return {
+      id,
+      etag: 'e1',
+      state: 'open',
+      topic: { title: 'Shop page', premise: 'Phones open it fast.', context: '', tabs: [], pinned: [] },
+      agendas: [],
+      updatedAt: ago(10),
+    };
   if (route === 'GET /v1/topics/:id')
     return {
       id,
@@ -561,7 +614,8 @@ if (root !== null)
     ) : params.get('item') === '1' ||
       params.get('item') === '2' ||
       params.get('item') === '3' ||
-      params.get('item') === '4' ? (
+      params.get('item') === '4' ||
+      params.get('item') === '5' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
