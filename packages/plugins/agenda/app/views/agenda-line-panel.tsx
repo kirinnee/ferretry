@@ -79,6 +79,8 @@ function AgendaLine({
   const anchor = useRef<HTMLSpanElement>(null);
   const place = useDockPlace(anchor, 'agenda');
   const answersPlace = useDockPlace(anchor, 'chat-answers');
+  /** The item whose answers stand over the message box now. */
+  const [standing, setStanding] = useState<AskRow['id'] | undefined>(undefined);
   const close = useCallback(() => setOpen(false), []);
   const { list } = useAskList(runtime, ferretQuery(ferret), { names: false });
   // The harness's own card for a ferret's wait on a permission prompt or a dialog, while it is shown in this chat, says what the
@@ -226,6 +228,7 @@ function AgendaLine({
                 onList={drawn ? () => setOpen(true) : undefined}
                 onOpen={openItem}
                 runtime={runtime}
+                standing={standing}
               />
               <ChatAnswers
                 ferret={ferret}
@@ -233,6 +236,7 @@ function AgendaLine({
                 onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
                 // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
                 // A list this device only held, or one cut short, does not know that it is the only one.
+                onStand={setStanding}
                 row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
                 runtime={runtime}
               />

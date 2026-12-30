@@ -169,7 +169,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   press on its number and its lists ask the same function. The item he stands on never moves away under him: only its number may change.
 - **Skip sends nothing** and leaves the words in the box. In a ferret's chat it goes on to the next item, as in Answer quickly; from the Inbox it is the way back, and the X always is.
 - **The end of one ferret's items** is said over its chat's message box (`features/agenda/ferret-end.tsx`, decided in `features/deck/deck-end.ts` like every other end): "You skipped 2. Look at them again?" with
-  **Look again** and an X, which stays until he acts; else for eight seconds "Nothing more from Nova.", with "3 are put off. The next comes back at 4:00 PM today." and **Show them** when something is. It is about
+  **Look again** and an X, which stays until he acts (one skipped item that stands over the box with its answers is not asked about: it is there); else for eight seconds "Nothing more from Nova.", with "3 are put off. The next comes back at 4:00 PM today." and **Show them** when something is. It is about
   that ferret, never about the inbox. Nothing is said while an item or a Request of that ferret waits, nor while its list is cut or not read. What he skipped is kept for this page load and this ferret only (`lib/ferret-pass.ts`).
 - **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
   asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
