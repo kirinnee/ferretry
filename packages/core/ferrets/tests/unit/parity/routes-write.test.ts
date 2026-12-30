@@ -413,6 +413,7 @@ describe('R-0371 POST /v1/ferrets/:ferretId/signal', () => {
     expect((await view(h, id)).state).toBe('stopped');
     expect(await h.provided(FerretsPort).summary(id)).toBe('shipped the thing\n');
     expect(events(h, id).map(event => event.type)).toEqual([
+      'session.working_declared',
       'session.done_said',
       'session.stopped',
       'session.completed',

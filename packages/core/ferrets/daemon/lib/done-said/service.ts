@@ -9,7 +9,7 @@ export const DONE_PROMPT_MS = 3_000;
 /** The pause between two looks at the pane inside {@link DONE_PROMPT_MS}. */
 const LOOK_EVERY_MS = 250;
 /** How long after the done an idle ferret without a report is looked at: its own command is over by then. */
-export const DONE_IDLE_MS = 5_000;
+const DONE_IDLE_MS = 5_000;
 /** After a stop that failed: how long until it is tried again. */
 const TRY_AGAIN_MS = 30_000;
 

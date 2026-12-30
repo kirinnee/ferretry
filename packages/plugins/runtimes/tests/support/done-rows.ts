@@ -72,7 +72,7 @@ export function doneRows(rows: () => Rows, skip = false): void {
       () => world.daemon.logs().slice(-3000),
       10_000,
     );
-    expect((await result()).summary).toBe('it is built\n');
+    expect((await result()).summary).toBe('it is built');
   });
 
   row('a message of the owner takes the done back: it is read, and the ferret lives on', async () => {

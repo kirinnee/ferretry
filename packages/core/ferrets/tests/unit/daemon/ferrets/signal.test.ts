@@ -54,11 +54,12 @@ describe('signal done', () => {
     expect((await summary(h, id)).state).toBe('stopped');
     expect(await h.provided(FerretsPort).summary(ferretId(id))).toBe('shipped the thing\n');
     expect(history(h, id).map(event => event.type)).toEqual([
+      'session.working_declared',
       'session.done_said',
       'session.stopped',
       'session.completed',
     ]);
-    expect(history(h, id)[1]?.data).toEqual({ reason: 'completion' });
+    expect(history(h, id)[2]?.data).toEqual({ reason: 'completion' });
     const states = h.published
       .filter(event => event.event === FerretsChanged.name)
       .map(event => event.payload as { ferret: string; state: string })
