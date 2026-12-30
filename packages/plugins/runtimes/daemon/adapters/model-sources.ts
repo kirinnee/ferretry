@@ -5,6 +5,7 @@
  * a catalogue read).
  */
 import type { LoginLaunchStore, LoginsApi, StoreKind } from '@ferretry/plugin-logins/contract';
+import type { KitProviderRow } from '../../contract/index.ts';
 import { supportedKinds } from '../lib/harness-kind.ts';
 import type { ModelCatalogSources, ModelSourcePreset } from '../lib/models/catalog.ts';
 

@@ -4,7 +4,7 @@
  * (the scan, the plan's shapes, the harvest of each document) this planner reads. Pure: documents in, a plan out.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
-import type { RuntimesHarnessKit } from '../../../contract/index.ts';
+import { type KitFoundProvider, labelTaken, type RuntimesHarnessKit } from '../../../contract/index.ts';
 import { leftBehindText } from '../../../contract/left-behind.ts';
 import { harnessNamed, keepScope, ownMcpItem } from './import-scope.ts';
 import { displayNameOf, supportedKinds, UnsupportedHarnessError } from '../harness-kind.ts';
@@ -13,6 +13,7 @@ import { NO_STARTERS } from '../models/catalog.ts';
 import {
   type Candidate,
   credentialOf,
+  runsOnLabel,
   EMPTY_IMPORT_RECORD,
   freeName,
   type HarnessHarvest,
@@ -80,8 +81,8 @@ const importedHarnesses = (scans: readonly HostHarnessScan[], include?: readonly
   );
 
 /** Where the harness runs and what an import makes of it, in one note. */
-const runsOnNote = (harness: HarnessKind, { name, detail, lacksKey }: KitFoundProvider): string => {
-  const where = `${displayNameOf(harness)} runs on ${name}${detail === undefined ? '' : ` (${detail})`}, so it needs no sign-in of its own.`;
+const runsOnNote = (harness: HarnessKind, { name, lacksKey }: KitFoundProvider): string => {
+  const where = `${displayNameOf(harness)} runs on ${name}, so it needs no sign-in of its own.`;
   if (lacksKey === undefined) return where;
   return `${where} ${
     lacksKey === 'command'

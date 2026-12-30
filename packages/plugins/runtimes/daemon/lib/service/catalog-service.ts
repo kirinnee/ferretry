@@ -66,6 +66,7 @@ import type {
   CatalogFormat,
   CatalogRefusalCode,
   ComponentCatalog,
+  KitProviderRow,
   LayeredProfileCatalog,
   MachineAuthority,
   MachineView,
