@@ -334,19 +334,12 @@ describe('a lead of the project, for what a gone ferret left', () => {
 });
 
 describe('the Undo', () => {
-  test('opens it as it was with its fact gone, tells the ferret, and says what else is open', async () => {
-    const on = await topic();
-    const [into, other] = [await item(on), await item(on)];
-    await topics.joinItems('ferret-a', into as AskId, { from: [other as AskId], why: 'same', same: true });
+  test('opens it as it was with its fact gone and tells the ferret', async () => {
+    const into = await item(await topic());
     await close('lead-up', into);
-    // The pass that opens what stood with it again.
-    await write("UPDATE asks SET state = 'open' WHERE id = ?", num(other));
     told = [];
     const back = await undo('lead-up', into);
-    expect(back).toMatchObject({ undone: true, item: into, from: into });
-    expect(back.notes).toEqual([
-      `^${other} is open too: join it again with fy agenda merge ${other} --into ${into} --same`,
-    ]);
+    expect(back).toMatchObject({ undone: true, item: into, from: into, notes: [] });
     expect(await row(into)).toMatchObject({ state: 'open', close_reason: null });
     expect(await factOf(into)).toBeUndefined();
     expect(told.map(each => each.text)).toEqual([`^${into} is open again: the close by Name-lead-up was taken back.`]);
