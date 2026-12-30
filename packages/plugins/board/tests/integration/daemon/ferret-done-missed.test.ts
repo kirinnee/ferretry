@@ -91,7 +91,8 @@ async function missedWorld(full?: 'on' | 'off') {
     })
   ).json<{ task: { id: string } }>().task.id;
   await clock.advance(SECOND);
-  await post(`/v1/board/tasks/${id}`, { action: 'claim' }, 'ferret:lead');
+  await post(`/v1/board/tasks/${id}/triage`, { triage: TINY });
+  await post(`/v1/board/tasks/${id}`, { action: 'focus' }, 'ferret:lead');
   await clock.advance(SECOND);
   const task = async (of = id): Promise<Seen> =>
     (await host.request('GET', `/v1/board/tasks/${of}`, { headers: as('owner') })).json<{ task: Seen }>().task;
