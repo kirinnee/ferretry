@@ -168,7 +168,7 @@ import type { LaunchGate } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
-import { SessionMoveError } from '../runtime/mounts/session-move.ts';
+import { refusedAtWork, SessionMoveError } from '../runtime/mounts/session-move.ts';
 import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
 import type { SessionSpawnRequest } from '../session/provenance/types.ts';
@@ -2662,7 +2662,12 @@ export class FerretsService
     try {
       await this.ports.move(ferret, runtime, options);
     } catch (error) {
-      if (error instanceof SessionMoveError) return err({ code: error.failure, reason: error.message });
+      if (error instanceof SessionMoveError)
+        return err({
+          code: error.failure,
+          reason: error.message,
+          ...(refusedAtWork(error) ? { atWork: true as const } : {}),
+        });
       if (error instanceof ApiError && error.code === 'plugin_unavailable')
         return err({ code: 'plugin_unavailable', reason: error.message });
       throw error;

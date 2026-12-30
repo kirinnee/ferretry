@@ -4006,6 +4006,73 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(ledger().sessions.s1?.asked).equal(undefined);
   });
 
+  /** A message for a ferret on a full login is tried there first: for a moment its turn runs, and no job is proved to be left behind. */
+  const atWork = () => {
+    const now = { turn: false, jobs: [job] as readonly AgentJob[] };
+    const w = subject({
+      facts: async () => allowedFacts,
+      jobs: () => (now.turn ? [] : now.jobs),
+      stopsJobs: true,
+      stop: () => ({ stopped: [job], survivors: [] }),
+      move: () => {
+        if (now.turn)
+          throw new MovePreflightRefusal({
+            code: 'refused',
+            reason: 'refused: a command the agent runs',
+            atWork: true,
+          });
+      },
+    });
+    return { ...w, now };
+  };
+
+  it('should take a move refused while a turn runs for "not now": no line, nobody told, and the wait for the jobs goes on', async () => {
+    const { recorded, ledger, sweep, now } = atWork();
+    await sweep(NOW, config());
+    now.turn = true;
+
+    const during = await sweep(at(4), config());
+
+    should(during.actions).deepEqual([]);
+    should([recorded.leads, recorded.notices, recorded.moves, recorded.stoppedFor]).deepEqual([[], [], [], []]);
+    should(ledger().sessions.s1?.asked?.at).equal(new Date(NOW).toISOString());
+    should(ledger().sessions.s1?.moves).deepEqual([]);
+
+    now.turn = false;
+    await sweep(at(5), config());
+    should(recorded.stoppedFor).deepEqual(['s1']);
+    should(recorded.moves).have.length(1);
+  });
+
+  it('should go on with the wait when a look finds the ferret at work and at no limit, and end it when that lasts', async () => {
+    const { recorded, ledger, sweep } = atWork();
+    const working = [limited('s1', 'running')];
+    await sweep(NOW, config());
+
+    await sweep(at(3), config(), working);
+    await sweep(at(5), config());
+    should(recorded.moves).have.length(1);
+
+    const other = atWork();
+    await other.sweep(NOW, config());
+    await other.sweep(at(15), config(), working);
+    should(other.ledger().sessions.s1?.asked).equal(undefined);
+    should(ledger().sessions.s1?.asked).equal(undefined);
+  });
+
+  it('should speak of it as of any refused move once the turn has run for ten minutes', async () => {
+    const { recorded, sweep, now } = atWork();
+    now.turn = true;
+    await sweep(NOW, config());
+    await sweep(at(9), config());
+    should(recorded.leads).deepEqual([]);
+
+    const late = await sweep(at(10), config());
+
+    should(late.actions.map(action => action.outcome)).deepEqual(['failed']);
+    should(recorded.leads).have.length(1);
+  });
+
   it('should start a new wait for jobs that come back after one ended', async () => {
     const running = { current: [job] };
     const { recorded, ledger, sweep } = world(running);

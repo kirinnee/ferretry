@@ -105,6 +105,7 @@ import {
   MovePreflightRefusal,
   moveNeverSucceeds,
   nearRetryLater,
+  refusedAtWork,
   refusedUntouched,
   retryableMoveRefusal,
   retryLater,
@@ -385,7 +386,11 @@ export class WardenAutoMoveService {
       // The owner's No to the question about an ended login is kept for the login and its end BEFORE anything is pruned: the ferret it was
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
-      let memory = pruneAutoMoveMemory(settle(known, subjects, opened.unread, loginOf, nowMs), live, nowMs);
+      let memory = pruneAutoMoveMemory(
+        settle(known, subjects, opened.unread, loginOf, nowMs, config.autoMove.waitMinutes * 60_000),
+        live,
+        nowMs,
+      );
       memory = await settleLimitStops(this.ports.stops, read, memory);
       await settleEndedStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
@@ -2828,6 +2833,16 @@ export class WardenAutoMoveService {
           ...(reason === undefined ? {} : { reason }),
         });
         return { memory: nearRetryLater(start, subject, nowMs, config, error), moved: false };
+      }
+      const notNow =
+        approved || subject.near !== undefined ? undefined : refusedAtWork(start, incoming, subject, nowMs, error);
+      if (notNow !== undefined) {
+        this.ports.journal.record('fleet.warden_move_not_now', {
+          sessionId: subject.id,
+          from: subject.agent,
+          to: target.wrapper,
+        });
+        return { memory: notNow, moved: false };
       }
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);

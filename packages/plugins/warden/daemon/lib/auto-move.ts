@@ -47,7 +47,7 @@ import {
 } from './protocol.ts';
 import { z } from 'zod';
 import type { NearLimit } from './auto-move-near.ts';
-import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
+import { AtWorkSchema, FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
@@ -525,6 +525,8 @@ export interface AutoMoveSessionMemory {
   readonly retry?: z.infer<typeof MoveRetrySchema>;
   readonly failedMoves?: z.infer<typeof FailedMovesSchema>;
   readonly launchReadHold?: z.infer<typeof LaunchReadHoldSchema>;
+  /** Its move was refused because a turn of its own was running: nobody was told, and the next look tries again. */
+  readonly atWork?: z.infer<typeof AtWorkSchema>;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
@@ -760,6 +762,7 @@ const AutoMoveMemorySchema = z.object({
       retry: MoveRetrySchema.optional(),
       failedMoves: FailedMovesSchema.optional(),
       launchReadHold: LaunchReadHoldSchema.optional(),
+      atWork: AtWorkSchema.optional(),
       proposed: z
         .object({
           at: Instant,

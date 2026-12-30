@@ -255,6 +255,8 @@ export interface ResumeOptions {
 export interface MoveFailure {
   readonly code: string;
   readonly reason: string;
+  /** Its safety check refused it while a turn of the ferret was running: nothing was touched, and the same move may go once the turn is over. */
+  readonly atWork?: true;
 }
 
 /** What a move may carry beyond where it goes (today's move request, minus what only the route sets). */

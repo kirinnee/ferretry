@@ -196,6 +196,34 @@ export function recordEpisode(memory: AutoMoveMemory, subject: AutoMoveSubject, 
   }));
 }
 
+/** For how long a ferret may be at work on a full login before its refused move is a failure like any other: a turn there meets the limit in moments. */
+export const AT_WORK_MS = 10 * 60_000;
+
+/**
+ * A move at the limit that was refused because a turn of the ferret was running (a message is tried on the full login first): that is "not
+ * now" and no failure. `undefined` where it is one: another reason, or a turn that has run too long, so that a stuck one is not kept silent.
+ * What was remembered BEFORE the try stays, the wait for its jobs above all: while a turn runs no job is proved to be left behind, so the
+ * look saw none and took the wait for over.
+ */
+export function refusedAtWork(
+  memory: AutoMoveMemory,
+  before: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  error: unknown,
+): AutoMoveMemory | undefined {
+  if (!(error instanceof MovePreflightRefusal) || error.refusal.atWork !== true || error.paneLetGo) return undefined;
+  const key = autoMoveHoldKey(subject, 'at_work');
+  const { atWork, asked } = sessionMemory(before, subject.id);
+  const since = atWork?.key === key ? atWork.since : nowMs;
+  if (nowMs - since >= AT_WORK_MS) return undefined;
+  return withSession(memory, subject.id, entry => ({
+    ...entry,
+    ...(asked === undefined ? {} : { asked }),
+    atWork: { key, since },
+  }));
+}
+
 /** The pause of a refused move BEFORE the limit: its own key, so it never keeps the limit's rule (or an owner's Yes) waiting. */
 const NEAR_RETRY = 'near_retry';
 
