@@ -28,6 +28,7 @@ import {
   DEFAULT_SETTING_LABEL,
 } from '../../lib/carrier-preference.ts';
 import type { DirectNote } from '../../lib/direct-address.ts';
+import { type TunnelCheck, tunnelCheckFailed } from '../../lib/tunnel-blocked.ts';
 import { cn } from '../../lib/class-names.ts';
 import {
   TUNNEL_APPROVE_AT_MACHINE,
@@ -83,6 +84,11 @@ export interface CarrierPreferenceAvailability {
   readonly directNote?: DirectNote | undefined;
   /** What the machine says about its own tunnel switch, once it has said anything. */
   readonly tunnel?: TunnelSwitchOffer | undefined;
+  /**
+   * A check from THIS device, run when "Tunnel only" is chosen: the choice is kept only when it passes, and the page keeps
+   * the way it has until then. Absent where nothing can open a socket: the choice is kept as it was.
+   */
+  readonly checkTunnel?: (() => Promise<TunnelCheck>) | undefined;
 }
 
 /** One machine's tunnel switch, as a selector offers it. */
@@ -425,6 +431,9 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
   );
 }
 
+/** Said while this device opens the tunnel's address, before "Tunnel only" is kept. */
+export const TUNNEL_CHECKING = 'Checking that this device can open the tunnel…';
+
 export function CarrierPreferenceSelector({
   value,
   onChange,
@@ -435,6 +444,33 @@ export function CarrierPreferenceSelector({
   // One name per group: two machines' groups on one page must not share a radio set.
   const name = useId();
   const [more, setMore] = useState(false);
+  // "Tunnel only" is kept only after this device opened the tunnel: what the check is doing, and what it found.
+  const [checking, setChecking] = useState(false);
+  const [notKept, setNotKept] = useState<string | undefined>(undefined);
+  const drawn = useRef(true);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
+  const choose = (preference: CarrierSetting): void => {
+    setNotKept(undefined);
+    const check = availability.checkTunnel;
+    if (preference !== 'tunnel' || check === undefined || preference === value) {
+      onChange(preference);
+      return;
+    }
+    setChecking(true);
+    check()
+      .catch((): TunnelCheck => ({ ok: false, reason: 'this device could not run the check' }))
+      .then(result => {
+        if (!drawn.current) return;
+        setChecking(false);
+        if (result.ok) onChange(preference);
+        else setNotKept(tunnelCheckFailed(result.reason));
+      });
+  };
   const moreId = `${name}-more`;
   return (
     <fieldset className="m-0 min-w-0 border-0 p-0" data-carrier-preference={value}>
@@ -475,8 +511,8 @@ export function CarrierPreferenceSelector({
                   name={name}
                   value={preference}
                   checked={checked}
-                  disabled={refused !== undefined}
-                  onChange={() => (refused === undefined ? onChange(preference) : undefined)}
+                  disabled={refused !== undefined || checking}
+                  onChange={() => (refused === undefined ? choose(preference) : undefined)}
                   className="sr-only"
                   {...(note === undefined ? {} : { 'aria-describedby': noteId })}
                 />
@@ -506,6 +542,15 @@ export function CarrierPreferenceSelector({
             <TunnelProgress offer={availability.tunnel} unused={notUsedHere(value)} />
           )}
         </div>
+        {checking ? (
+          <p role="status" className="m-0 mt-1 text-meta leading-tight text-muted" data-tunnel-check="checking">
+            {TUNNEL_CHECKING}
+          </p>
+        ) : notKept === undefined ? null : (
+          <p role="status" className="m-0 mt-1 text-meta leading-tight text-warn" data-tunnel-check="failed">
+            {notKept}
+          </p>
+        )}
       </div>
     </fieldset>
   );

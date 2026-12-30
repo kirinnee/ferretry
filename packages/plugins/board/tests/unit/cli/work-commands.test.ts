@@ -175,7 +175,15 @@ describe('WorkController.triage', () => {
     const { gateway, work } = controller();
     should(await refusal(work.triage('F7', { ...FLAGS, ask: 'fix it' }))).match(/use it with --new and no id/u);
     should(await refusal(work.triage(undefined, { ...FLAGS, lessRisk: 'only a word' }))).match(/never for a new one/u);
+    should(await refusal(work.triage('F7', { ...FLAGS, another: 'it is' }))).match(/use it with --new and no id/u);
+    should(await refusal(work.triage(undefined, { ...FLAGS, another: ' ' }))).match(/say why it is another thing/u);
     should([gateway.triages.length, gateway.news.length]).eql([0, 0]);
+  });
+
+  it('should send why a new task is another one than the open task it looks like', async () => {
+    const { gateway, work } = controller();
+    await work.triage(undefined, { ...FLAGS, another: ' the other one is for the pond ' });
+    should(gateway.news[0]).containEql({ another: 'the other one is for the pond' });
   });
 
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {

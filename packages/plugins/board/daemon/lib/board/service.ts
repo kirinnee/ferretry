@@ -466,9 +466,15 @@ export class BoardService {
 
   /**
    * A new task (§3.1): a counter id, the caller as owner (or the assignee the owner named), the board of
-   * the caller's project unless one is named, born at stage `triage`.
+   * the caller's project unless one is named, born at stage `triage`. `first` is a caller's own look before anything is made: a repeat
+   * was answered before it, a caller who may make no task was refused before it, and it refuses by throwing.
    */
-  async create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
+  async create(
+    request: TaskCreateRequest,
+    caller: BoardCaller,
+    requestId?: string,
+    first?: () => Promise<void>,
+  ): Promise<TaskResponse> {
     await this.refuseSubFerret(caller, 'create tasks');
     // A retried create (the same request id and body) answers the first one's task before anything is judged again.
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, { create: request });
@@ -477,6 +483,7 @@ export class BoardService {
     // After the look for the first answer: a repeat of a task that was made already is answered, never refused.
     if (caller.kind === 'ferret' && !((await this.ports.workOn?.(caller.ferret)) ?? true))
       throw new BoardError('forbidden', WORK_OFF_REFUSAL);
+    await first?.();
     // One Yes makes one task: two creates on the same approval are decided one after the other.
     if (caller.kind === 'ferret' && request.approval !== undefined) {
       const key = `board:approval:${caller.ferret}:${request.approval}`;

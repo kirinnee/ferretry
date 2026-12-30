@@ -35,6 +35,8 @@ export interface AgendaConversationProps {
   readonly formChanges?: number;
   /** What the item's own fields hold: the arrow sends them with the words. */
   readonly fields?: 'empty' | 'before' | 'filled';
+  /** What the empty box says in grey in place of its own line. */
+  readonly says?: string;
   /** Told whether the box can take words now (not under an unread or moved ferret). */
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
@@ -135,6 +137,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     answersGoTo,
     closed,
     fields,
+    says,
     tasks,
     yes,
   } = props;
@@ -149,6 +152,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
         ...(typeof answerForm === 'function' ? { answerForm } : {}),
         ...(typeof formChanges === 'number' ? { formChanges } : {}),
         ...(fields === 'empty' || fields === 'before' || fields === 'filled' ? { fields } : {}),
+        ...(typeof says === 'string' && says !== '' ? { says } : {}),
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof asked === 'number' ? { asked } : {}),

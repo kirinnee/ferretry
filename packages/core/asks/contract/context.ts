@@ -25,6 +25,11 @@ export interface AgendaContextSession {
   readonly background?: boolean;
   /** Whether the session still runs. Unknown reads as live. */
   readonly live?: boolean;
+  /**
+   * The session has ENDED FOR GOOD: it left the live set and is read from the archive, stopped. Only that says so: a ferret that is asleep,
+   * restarting, moving or cannot be read is living. Absent reads as living.
+   */
+  readonly ended?: true;
 }
 
 /** Ferrets' half (key `ferrets`): which sessions exist and who started whom. */

@@ -106,7 +106,7 @@ import {
   showButton,
 } from './hung/statements.ts';
 import { KeyedQueue } from './keyed-queue.ts';
-import { type NearCandidate, nearItem, nearSentence } from './near.ts';
+import { type NearCandidate, nearItems, nearRefusal } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
@@ -447,11 +447,15 @@ export class AsksService {
     const replay = await this.#replayed(by, requestId, digest);
     if (replay !== undefined) return (replay as { ask: AskRef }).ask;
     if (near !== undefined && near.reason === undefined) {
-      const verdict = nearItem(
-        { title: parsed.title, ask: parsed.why, from: by, card: near.card },
-        await this.nearOpen(by, near.card),
+      const refused = nearRefusal(
+        nearItems(
+          { title: parsed.title, ask: parsed.why, from: by, card: near.card },
+          await this.nearOpen(by, near.card),
+        ),
+        item => `^${item.id}`,
+        () => 'item',
       );
-      if (verdict !== undefined) throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`), 'invalid');
+      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
     const stamp = (ask: AskRef) => ({ caller: by, requestId, digest, result: JSON.stringify({ ask }) });
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -743,6 +747,15 @@ export class AsksService {
             OUTCOME_REASONS.includes(closing.reason)
           )
             return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
+          // An item the owner answered stays as it was recorded, but its raiser is through with it: what still waits on it stands alone again, now.
+          if (only === undefined && row.kind === 'agenda' && row.state === 'answered') {
+            const freed = (await this.#deps.store.rows<{ id: number }>(planHeldOpen(row.id))).map(each => each.id);
+            if (freed.length > 0)
+              return {
+                statements: [...freed.map(showButton), ...settleHung(row.id, freed, true)],
+                changes: [mark(row.id)],
+              };
+          }
           if (row.state !== 'open') return { statements: [], result: { consumed: false } };
           // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
           if (closing.reason === 'withdrawn' && row.kind === 'notice') {

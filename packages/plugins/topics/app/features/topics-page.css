@@ -170,6 +170,7 @@
 }
 .fy-topic-closed__item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-sm);
 }
@@ -184,8 +185,14 @@
   cursor: pointer;
 }
 /* A closed topic's row takes the room, and "Open again" stands at the end of it. */
-.fy-topic-closed__item > .fy-topics {
-  flex: 1;
+/* On a phone the topic stands on a line of its own, then the words and the button below it; wide, all three share one line. */
+.fy-topic-closed__item > .fy-topics,
+.fy-topic-closed__item > span:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.fy-topic-closed__item > .fy-topic-closed__why {
+  flex: 1 1 10rem;
   min-width: 0;
 }
 .fy-topic-closed__item > .kt-btn {

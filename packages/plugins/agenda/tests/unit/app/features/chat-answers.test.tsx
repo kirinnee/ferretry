@@ -8,6 +8,7 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { AskFull, AskRow } from '../../../../contract/index.ts';
+import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -152,7 +153,12 @@ const draw = async (
   return mounted.container;
 };
 /** The chat's own box, as Conversation publishes it: every way into it is counted. */
-const boxOf = (state: { draft: string; more?: boolean }) => {
+const boxOf = (state: {
+  draft: string;
+  more?: boolean;
+  extras?: { words: string } | { wait: string };
+  away?: boolean;
+}) => {
   const touched: string[] = [];
   const target: ComposerQuoteTarget = {
     ...daemonFerretScope({ daemonId: DAEMON }, FERRET),
@@ -160,14 +166,26 @@ const boxOf = (state: { draft: string; more?: boolean }) => {
     holdsMore: () => state.more === true,
     extras: () => {
       touched.push('extras');
-      return { wait: 'A file is still on its way.' };
+      return state.extras ?? { wait: 'A file is still on its way.' };
     },
-    clearExtras: () => void touched.push('clearExtras'),
-    replaceDraft: () => void touched.push('replaceDraft'),
+    unseen: () => (state.away === true ? 'Something stands in the box.' : undefined),
+    clearExtras: () => {
+      state.more = false;
+      touched.push('clearExtras');
+    },
+    replaceDraft: (next, options) => {
+      state.draft = next;
+      // Never the caret: he answers with a press, and the keyboard of a phone stays where it was.
+      touched.push(options?.focus === false ? 'replaceDraft' : 'replaceDraft and focus');
+    },
   };
   release = registerComposerQuoteTarget(target);
   return touched;
 };
+
+/** The words that went with the first answer. */
+const noteOf = ({ sent }: Pick<World, 'sent'>): unknown =>
+  (sent[0]?.body as { readonly note?: string } | undefined)?.note;
 
 const strip = (root: ParentNode) => root.querySelector('[data-chat-answers]');
 const labels = (root: ParentNode) =>
@@ -606,28 +624,95 @@ describe('a device that keeps nothing', () => {
 });
 
 describe('what stands in the box', () => {
-  it('stays there: the words do not go with the answer, and nothing touches the box', async () => {
+  it('goes with the answer: a line says so before the press, and the box is empty once the answer is on this device', async () => {
     const state = { draft: 'and buy bread' };
     const touched = boxOf(state);
     const world = worldOf([question()]);
     const root = await draw(world);
-    expect(root.querySelector('[data-box-stays="words"]')?.textContent).toBe('What you typed stays in the box.');
-    await click(root, answer('choice-0'));
-    expect(JSON.stringify(world.sent)).not.toContain('bread');
-    await world.say(0);
-    expect(state.draft).toBe('and buy bread');
-    expect(touched).toEqual([]);
-  });
-
-  it('a file that is still on its way holds nothing back and is not taken along', async () => {
-    const touched = boxOf({ draft: '', more: true });
-    const world = worldOf([question()]);
-    const root = await draw(world);
-    expect(root.querySelector('[data-box-stays="more"]')?.textContent).toBe('What is in the box stays there.');
+    expect(root.querySelector('[data-box-goes="words"]')?.textContent).toBe('Your words go with your answer.');
     await click(root, answer('choice-0'));
     expect(world.sent).toHaveLength(1);
-    expect(Object.keys(world.sent[0]?.body as object).sort()).toEqual(['action', 'askVersion', 'id', 'response']);
-    expect(touched).toEqual([]);
+    expect(noteOf(world)).toBe('and buy bread');
+    await world.say(0);
+    expect(world.sent).toHaveLength(1);
+    expect(state.draft).toBe('');
+    expect(touched).toEqual(['replaceDraft']);
+  });
+
+  it('too long for an answer: nothing is sent, and it says what this box can do', async () => {
+    boxOf({ draft: 'x'.repeat(2_050) });
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    expect(world.sent).toEqual([]);
+    expect(refusedWords(root)).toContain('Make it shorter, or send it as a message first.');
+  });
+
+  it('what was typed after the press stays: only the words that went leave the box', async () => {
+    const state = { draft: 'and buy bread' };
+    boxOf(state);
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await interact(() => {
+      root.querySelector<HTMLButtonElement>(answer('choice-0'))?.click();
+      state.draft = 'and buy bread, and milk';
+    });
+    await spin();
+    expect(noteOf(world)).toBe('and buy bread');
+    await world.say(0);
+    expect(state.draft).toBe('and buy bread, and milk');
+  });
+
+  it('an answer that is refused puts the words back, before what was typed since, and once', async () => {
+    const state = { draft: 'and buy bread' };
+    const touched = boxOf(state);
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    state.draft = 'and milk';
+    await world.say(0, CLOSED);
+    expect(refusedWords(root)).toContain('was not taken');
+    expect(state.draft).toBe('and buy bread\n\nand milk');
+    expect(touched.filter(each => each === 'replaceDraft and focus')).toEqual([]);
+    flushKept();
+    expect(globalThis.localStorage.getItem(KEPT_STORAGE_KEY) ?? '').not.toContain('bread');
+  });
+
+  it('a file goes along by its name; one that is still on its way holds the press and says so', async () => {
+    const wait = { draft: '', more: true };
+    boxOf(wait);
+    let world = worldOf([question()]);
+    let root = await draw(world);
+    expect(root.querySelector('[data-box-goes="more"]')?.textContent).toBe('What is in the box goes with your answer.');
+    await click(root, answer('choice-0'));
+    expect(world.sent).toEqual([]);
+    expect(refusedWords(root)).toContain('A file is still on its way.');
+    await mounted?.unmount();
+    release?.();
+
+    const ready = { draft: 'this one', more: true, extras: { words: '%attachment:a1' } };
+    const touched = boxOf(ready);
+    world = worldOf([question()]);
+    root = await draw(world);
+    await click(root, answer('choice-0'));
+    expect(noteOf(world)).toBe('this one\n\n%attachment:a1');
+    expect(ready).toMatchObject({ draft: '', more: false });
+    expect(touched).toContain('clearExtras');
+  });
+
+  it('never unseen, and never cut: the press is held, says why, and the words stay', async () => {
+    for (const state of [{ draft: 'x'.repeat(2_050) }, { draft: 'words', away: true }]) {
+      const was = state.draft;
+      boxOf(state);
+      const world = worldOf([question()]);
+      const root = await draw(world);
+      await click(root, answer('choice-0'));
+      expect(world.sent).toEqual([]);
+      expect(refusedWords(root)).toMatch(/2 characters too long|Something stands in the box/u);
+      expect(state.draft).toBe(was);
+      await mounted?.unmount();
+      release?.();
+    }
   });
 
   it('is said as soon as something is typed, and no more when the box is empty again', async () => {
@@ -635,20 +720,20 @@ describe('what stands in the box', () => {
     boxOf(state);
     const root = await draw(worldOf([question()]));
     const field = root.querySelector('textarea') as HTMLTextAreaElement;
-    expect(root.querySelector('[data-box-stays]')).toBeNull();
+    expect(root.querySelector('[data-box-goes]')).toBeNull();
     state.draft = 'a';
     await interact(() => {
       field.dispatchEvent(new Event('input', { bubbles: true }));
       clock.advance(1);
     });
-    expect(root.querySelector('[data-box-stays="words"]')).not.toBeNull();
+    expect(root.querySelector('[data-box-goes="words"]')).not.toBeNull();
     // Emptied by the send, without a key: the field is measured anew.
     state.draft = '';
     await interact(() => {
       field.style.height = '40px';
     });
     await spin();
-    expect(root.querySelector('[data-box-stays]')).toBeNull();
+    expect(root.querySelector('[data-box-goes]')).toBeNull();
   });
 
   it('keeps the caret: a press on an answer takes no focus from it, and no key in the box answers', async () => {

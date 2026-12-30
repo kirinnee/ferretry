@@ -31,7 +31,7 @@ import {
   type AnswersFile,
   type HeldLinesFile,
 } from '../contract/index.ts';
-import { milliseconds } from '@ferretry/std';
+import { deadlineIn, milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import { entryOfKey, AsksTaskAskReader, AsksOptIn, AsksThreads, isBoardKey } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
@@ -137,6 +137,9 @@ import {
   ProjectAdoption,
   expandProjectRoots,
 } from './lib/projects/index.ts';
+
+/** The longest a new task waits for the look at the open ones like it; then it is made as if nobody had looked. */
+const ALIKE_BUDGET_MS = 250;
 
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
@@ -868,7 +871,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const askFirst = askFirstWiring({
     ...{ ferrets, store, heldBy, ledger: builtFirst.ledger, boardOn: turnBoardOn },
     focusOf: async ferret => await focus.focusOf(ferret),
-    create: async (request, caller, requestId) => await service.create(request, caller, requestId),
+    create: async (request, caller, requestId, first) => await service.create(request, caller, requestId, first),
+    // The same index `fy search` reads; what it cannot say in its time is no reason to hold a wish back.
+    near: async (ferret, { title }) =>
+      await taskSearch
+        .alike({ title, project: await projectBoards.projectOf(ferret), deadline: deadlineIn(ALIKE_BUDGET_MS) })
+        .catch((error: unknown) => {
+          diagnostics.warn(`the look for a task like a new one failed: ${String(error)}`);
+          return [];
+        }),
+    note: async (id, text, caller, requestId) => await service.act(id, { action: 'note', text }, caller, requestId),
   });
   // The task of a plain question goes out of sight, or comes back; asked first, so the checks after it read the task as it stands then.
   const heldReady = new HeldReady({

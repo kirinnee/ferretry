@@ -513,6 +513,10 @@ something new turns up; that there IS a triaged task before the work is not. Thr
 - **One command makes and triages**: `fy task triage --new --kind … --size … --risk … --title "…"` (`POST /v1/board/triage`, `daemon/lib/ask-first/new-task.ts`). The ask is the
   owner's newest message that asks for something; `--ask "<words>"` names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
   A task that waits untriaged with the same words is triaged, so the command run twice makes one. A ferret nobody wrote to makes a task whose ask is its own.
+- **An open task that looks like the same thing is named once, before anything is made** (`daemon/lib/ask-first/alike-tasks.ts`): at most three, the ferret's own first, each with its
+  title, the first line of its ask and the one way on: `fy task clarify F8 …` on its own task, `fy send <ferret>` for another ferret's. The same command with `--another "<why>"`
+  makes the task, and the reason is a note in its story. The candidates are the ferret's open tasks and the best 50 of the project's open ones in the board's search index, and the judge is the one a new item is
+  told by ([agenda.md](agenda.md#near-items-are-refused)). Parts of a task are not compared. When the index cannot answer in its time, only the ferret's own tasks are compared.
 - **A start by the owner makes no task any more**: the first message may be a question. A helper's task is still made at its start.
 - **Whom it holds**: a ferret the owner started, where the board is on and its Work switch is on. A helper, a ferret of a loop and one of a schedule work on what they
   were given, and are never held. A person is never held: a terminal, an editor and git itself know nothing of it.
@@ -919,7 +923,8 @@ never the owner on the strength of arriving at loopback: it is governed like any
 asked).
 
 **Three ways to read the Board**, remembered per device: **Board** (lanes), **List** (groups by lane, a few facts a line) and **Table**. Tree, Dependencies
-and Archive are visits under More views.
+and Archive are visits under More views. The Tasks tab beside a ferret has the same three over this ferret's tasks, remembered apart from the page, a List until
+one is chosen; its Table has the same lines in the same order and no choices of its own.
 
 **The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL", and later that all the
 tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the

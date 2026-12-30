@@ -73,9 +73,13 @@ export function shownRead(shown: readonly ShownDb[]): { readonly requests?: read
 
 /**
  * The page of an item with a tab for each thing whose yes stands on it: an item that only names its task has none of its own, and the button needs the
- * text beside it. Only read so: what the ferret wrote stays as it is.
+ * text beside it. One written with no tabs has some then, so it does not say `leftOut: tabs` any more: a page draws none of those it is told to leave out.
+ * Only read so: what the ferret wrote stays as it is.
  */
-export function withActTabs<P extends { readonly tabs?: ItemPage['tabs'] }>(page: P, acts: readonly HungAct[]): P {
+export function withActTabs<P extends { readonly tabs?: ItemPage['tabs']; readonly leftOut?: ItemPage['leftOut'] }>(
+  page: P,
+  acts: readonly HungAct[],
+): P {
   const tabs = page.tabs ?? [];
   const missing = acts.filter(
     (act, at) =>
@@ -89,7 +93,8 @@ export function withActTabs<P extends { readonly tabs?: ItemPage['tabs'] }>(page
     const id = `${kind}-${thing.toLowerCase()}`;
     return { id: taken.has(id) ? `${id}-yes` : id, fromWork: kind as 'spec' | 'design', task: thing };
   });
-  return { ...page, tabs: [...tabs, ...added] };
+  const leftOut = page.leftOut?.filter(part => part !== 'tabs');
+  return { ...page, ...(leftOut === undefined ? {} : { leftOut }), tabs: [...tabs, ...added] };
 }
 
 /** The acts of an item and, for a question that is one itself, the item it stands on: what a read of either adds. */

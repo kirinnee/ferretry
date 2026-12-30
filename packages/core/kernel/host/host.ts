@@ -55,6 +55,7 @@ import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import type { heldMakersStore } from './config/held-makers.ts';
 import { ferretAsks } from './config/ferret-asks.ts';
 import { memoryFerretAsks, type FerretAsksStore } from './config/ferret-asks-state.ts';
+import { type FerretUndoStore, memoryFerretUndo } from './config/ferret-undo-state.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
 import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
@@ -256,6 +257,8 @@ export interface HostConfig {
   heldMakers?(): ReturnType<typeof heldMakersStore>;
   /** What ferrets asked the owner for, kept across a restart (`state/kernel/ferret-asks.json`). Absent: kept in memory only. */
   ferretAsks?(): FerretAsksStore;
+  /** What an Undo would put back, kept for a few seconds across a restart (`state/kernel/ferret-undo.json`). Absent: kept in memory only. */
+  ferretUndo?(): FerretUndoStore;
 }
 
 /**
@@ -943,6 +946,7 @@ async function bootLocked(
     binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
     held,
     store: config.ferretAsks?.() ?? memoryFerretAsks(),
+    undoStore: config.ferretUndo?.() ?? memoryFerretUndo(),
     asks: () => boundValue(HeldRequestAsksPort),
     ferrets: () => boundValue(AgentControlPort),
     memoryBytes: async () => await hooks.contributions(MemoryBudgets)[0]?.item.bytes(),

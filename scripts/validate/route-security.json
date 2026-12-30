@@ -1488,6 +1488,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/agenda/waits",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/agenda/waits/:ask",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/agendas",
       "minimum": "operator",
       "caller": "any",
@@ -2406,6 +2422,22 @@
     {
       "table": "route",
       "key": "GET /v1/dora/tasks/:taskId",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/dora/tasks/:taskId/weeks",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -6040,6 +6072,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/tidy",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/tidy/worktrees/:project",
       "minimum": "operator",
       "caller": "any",
@@ -8307,6 +8347,22 @@
     {
       "table": "route",
       "key": "POST /v1/config/asks/answer",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/config/asks/undo",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -12900,6 +12956,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/topics/:id/delete",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/topics/:id/open",
       "minimum": "operator",
       "caller": "any",
@@ -13551,6 +13624,23 @@
       "demand": {
         "capability": "secrets",
         "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/agenda/waits/:ask",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
       }
     },
     {

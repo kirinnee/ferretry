@@ -14,9 +14,11 @@ const memory = (seed: Record<string, string> = {}): BoardSideViewStorage & { rea
 };
 
 describe('parseBoardSideView', () => {
-  test('reads the two views and resets anything else, the retired Cards view included, to the List', () => {
+  test('reads the three views and resets anything else, the retired Cards view included, to the List', () => {
     should(parseBoardSideView('list')).equal('list');
     should(parseBoardSideView('kanban')).equal('kanban');
+    should(parseBoardSideView('table')).equal('table');
+    should(parseBoardSideView('tree')).equal('list');
     should(parseBoardSideView('cards')).equal('list');
     should(parseBoardSideView('LIST')).equal('list');
     should(parseBoardSideView(null)).equal('list');

@@ -3,9 +3,10 @@
  * 2026: "<task name> <status> THATS ALL"). The whole line opens the task. What was asked for stands on the task.
  */
 import { SelectBox } from '@ferretry/app/ui';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { kindWord, WORK_KINDS } from '../../contract/index.ts';
 import type { BoardModel } from '../lib/board-model.ts';
+import type { BoardTaskOf } from '../lib/board-view.ts';
 import { needsYouLeftOut, TABLE_STATUSES, type TableChoices, tableRows } from '../lib/task-table.ts';
 import { type BoardTaskEnv, ShowMore } from './board-views.tsx';
 import { TaskLine } from './task-line.tsx';
@@ -57,6 +58,38 @@ function Choices({ choices, onChoose }: ChoiceProps): ReactElement {
   );
 }
 
+/** The lines under their three words, in the order given: the Table's, and the Tasks tab's beside a ferret. */
+export function TaskLines({
+  cards,
+  hrefFor,
+  onNavigate,
+  children,
+}: Pick<BoardTaskEnv, 'hrefFor' | 'onNavigate'> & {
+  readonly cards: readonly BoardTaskOf[];
+  /** What stands under the last line. */
+  readonly children?: ReactNode;
+}): ReactElement {
+  return (
+    <>
+      {cards.length === 0 ? null : (
+        <div aria-hidden="true" className="fy-table__head">
+          <span>Task</span>
+          <span>Type</span>
+          <span>Status</span>
+        </div>
+      )}
+      <ul className="fy-table__rows">
+        {cards.map(card => (
+          <li className="fy-table__row" data-task={card.task.id} key={card.key}>
+            <TaskLine onNavigate={onNavigate} task={card.task} to={hrefFor(card)} />
+          </li>
+        ))}
+        {children}
+      </ul>
+    </>
+  );
+}
+
 export function TaskTable({
   models,
   env,
@@ -103,29 +136,16 @@ export function TaskTable({
           The finished tasks could not be read.
         </p>
       ) : null}
-      {rows.length === 0 ? (
-        failed ? null : (
-          <p className="fy-board-empty" role="status">
-            {loading ? 'Reading the tasks…' : none}
-          </p>
-        )
-      ) : (
-        <div aria-hidden="true" className="fy-table__head">
-          <span>Task</span>
-          <span>Type</span>
-          <span>Status</span>
-        </div>
+      {rows.length > 0 || failed ? null : (
+        <p className="fy-board-empty" role="status">
+          {loading ? 'Reading the tasks…' : none}
+        </p>
       )}
-      <ul className="fy-table__rows">
-        {rows.map(({ row: { card } }) => (
-          <li className="fy-table__row" data-task={card.task.id} key={card.key}>
-            <TaskLine onNavigate={env.onNavigate} task={card.task} to={env.hrefFor(card)} />
-          </li>
-        ))}
+      <TaskLines cards={rows.map(({ row }) => row.card)} hrefFor={env.hrefFor} onNavigate={env.onNavigate}>
         {more && env.loadMoreAll !== undefined ? (
           <ShowMore onMore={env.loadMoreAll} variant="secondary" what="tasks" />
         ) : null}
-      </ul>
+      </TaskLines>
     </div>
   );
 }

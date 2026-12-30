@@ -23,6 +23,8 @@ const ANSWER_DOORS = [
   // Closing a topic and opening it again: the owner's word, so a limited device may not give it.
   'POST /v1/topics/:id/close',
   'POST /v1/topics/:id/open',
+  // Taking a topic out of every list (it comes back for 30 days): the same word, so a limited device may not give it either.
+  'POST /v1/topics/:id/delete',
   // Writing, ticking and ending: a word given in the owner's name, too.
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',
@@ -38,6 +40,8 @@ const ANSWER_DOORS = [
   'POST /v1/agenda/clear-agents',
   // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
   'POST /v1/agenda/notices',
+  // What an item is put off for: the Later that follows is an answer, and so is this.
+  'PUT /v1/agenda/waits/:ask',
   'POST /v1/lessons/proposals/:id',
   // Whether a ferret's questions come to the agenda at all, and whether it makes tasks and topics of its own.
   // Topics ON is a person's alone on top of this grant: the route itself refuses every other caller (`mode-switch.test.ts`).
@@ -51,6 +55,7 @@ const OWNERS_ALONE: readonly string[] = [
   'POST /v1/machine/agenda',
   'POST /v1/agenda/clear-agents',
   'POST /v1/agenda/notices',
+  'PUT /v1/agenda/waits/:ask',
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
   'POST /v1/agendas/:id/show-button',
@@ -60,7 +65,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the twenty-one answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the answer doors listed above and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)

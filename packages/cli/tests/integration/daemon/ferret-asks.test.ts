@@ -3,7 +3,7 @@
  * real Request with an item, no file moves before the yes, and the ferret can neither read the asks nor answer one.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from '../support/real-daemon.ts';
 
@@ -28,6 +28,7 @@ interface Ask {
   readonly ask?: string;
   readonly ferret: string;
   readonly why: string;
+  readonly undo?: { readonly etag: string; readonly kind: string; readonly leftMs: number; readonly passkey: boolean };
 }
 const wishSettings = async (changes: readonly Record<string, unknown>[], why = 'The big build needs more room') =>
   await daemon.call('POST', '/v1/agent/tools', { tool: 'config_ask', input: { changes, why } }, asFerret());
@@ -131,9 +132,30 @@ describe('a ferret asks for a setting', () => {
 
   test('the yes of the person writes exactly that, in effect at once; the no holds', async () => {
     const open = (await asks()).find(each => each.phase === 'open');
+    const was = limits();
     const yes = await daemon.call('POST', '/v1/config/asks/answer', { id: open?.id, etag: open?.etag, answer: 'yes' });
     expect(JSON.parse(yes.text), yes.text).toEqual({ outcome: 'allowed', restartNeeded: false });
     expect(limits()).toContain('memoryMax: 40G');
+    // For ten seconds the daemon keeps what the file said, and a press puts it back, through the same writer; no text of it is on the card.
+    const taking = (await asks()).find(each => each.id === open?.id);
+    expect(taking?.undo, JSON.stringify(taking)).toMatchObject({ kind: 'undo', leftMs: expect.any(Number) });
+    expect(JSON.stringify(taking)).not.toContain(was === '' ? 'memoryMax: 40G' : was);
+    const undone = await daemon.call('POST', '/v1/config/asks/undo', {
+      id: open?.id,
+      etag: taking?.undo?.etag,
+      answer: 'undo',
+    });
+    expect(JSON.parse(undone.text), undone.text).toMatchObject({ outcome: 'undone', restartNeeded: false });
+    expect(limits()).toBe(was);
+    expect((await asks()).find(each => each.id === open?.id)?.undo).toBeUndefined();
+    expect(
+      (await daemon.call('POST', '/v1/config/asks/undo', { id: open?.id, etag: taking?.undo?.etag, answer: 'undo' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await daemon.call('POST', '/v1/config/asks/undo', { id: open?.id, etag: 'x', answer: 'undo' }, asFerret()))
+        .status,
+    ).toBe(403);
     const status = await daemon.call('GET', '/v1/config/status');
     expect((JSON.parse(status.text) as { pending: unknown[] }).pending).toEqual([]);
     await wishSettings([{ path: 'agenda.yaml', key: ['deadlineWarnHours'], value: 5 }], 'You asked to be told earlier');
@@ -143,5 +165,56 @@ describe('a ferret asks for a setting', () => {
     expect((await wishSettings([{ path: 'agenda.yaml', key: ['deadlineWarnHours'], value: 6 }])).text).toContain(
       'The owner said no',
     );
+  }, 30_000);
+
+  test('a look the person said yes to goes back by itself, or stays on Keep, and the security log has a line for each', async () => {
+    writeFileSync(join(daemon.home, 'config', 'layout.yaml'), 'layout: default\n');
+    const look = (): string => readFileSync(join(daemon.home, 'config', 'layout.yaml'), 'utf8');
+    const lines = async (): Promise<
+      readonly { actor: { kind: string }; subject?: string; outcome: string; detail?: Record<string, unknown> }[]
+    > => (JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as { records: never[] }).records;
+    const said = await wishSettings([{ path: 'layout.yaml', key: ['theme'], value: 'night' }], 'It is easier to read');
+    expect(said.status, said.text).toBe(200);
+    const open = (await asks()).find(each => each.phase === 'open');
+    await daemon.call('POST', '/v1/config/asks/answer', { id: open?.id, etag: open?.etag, answer: 'yes' });
+    expect(look()).toContain('night');
+    const taking = (await asks()).find(each => each.id === open?.id);
+    expect(taking?.undo, JSON.stringify(taking)).toMatchObject({ kind: 'return' });
+    // Nobody presses: the daemon puts it back at ten seconds, and says so in the security log.
+    for (let waited = 0; look().includes('night') && waited < 14_000; waited += 250) await Bun.sleep(250);
+    expect(look()).not.toContain('night');
+    const returned = (await lines()).find(line => line.detail?.action === 'ferret-ask-return');
+    expect(returned, JSON.stringify(await lines())).toMatchObject({
+      actor: { kind: 'host' },
+      subject: open?.id,
+      outcome: 'succeeded',
+      detail: { names: 'layout.yaml' },
+    });
+    expect(JSON.stringify(await lines())).not.toContain('night');
+    // Keep: the look stays after the seconds, and the press is a line of its own.
+    await wishSettings([{ path: 'layout.yaml', key: ['theme'], value: 'dusk' }], 'It is easier to read');
+    const next = (await asks()).find(each => each.phase === 'open');
+    await daemon.call('POST', '/v1/config/asks/answer', { id: next?.id, etag: next?.etag, answer: 'yes' });
+    const again = (await asks()).find(each => each.id === next?.id);
+    const kept = await daemon.call('POST', '/v1/config/asks/undo', {
+      id: next?.id,
+      etag: again?.undo?.etag,
+      answer: 'keep',
+    });
+    expect(JSON.parse(kept.text), kept.text).toMatchObject({ outcome: 'kept' });
+    expect(look()).toContain('dusk');
+    // The line is written a moment after the answer is sent.
+    let written = await lines();
+    for (let tries = 0; tries < 20 && !written.some(line => line.detail?.outcome === 'kept'); tries += 1) {
+      await Bun.sleep(100);
+      written = await lines();
+    }
+    expect(
+      written.find(line => line.detail?.outcome === 'kept'),
+      JSON.stringify(written.filter(line => String(line.detail?.action ?? '').startsWith('ferret-ask'))),
+    ).toMatchObject({
+      outcome: 'succeeded',
+      detail: { action: 'ferret-ask-undo', names: 'layout.yaml' },
+    });
   }, 30_000);
 });

@@ -179,17 +179,20 @@ const itemOf = (title: string, tasks: readonly string[], now: string) => ({
   after: 'Then I build it.',
   tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
 });
-const show = async (title: string, tasks: readonly string[]): Promise<string> =>
+const show = async (title: string, tasks: readonly string[], over: object = {}): Promise<string> =>
   (
     (await call(
       'POST',
       '/v1/agendas',
       {
-        item: itemOf(
-          title,
-          tasks,
-          'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
-        ),
+        item: {
+          ...itemOf(
+            title,
+            tasks,
+            'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
+          ),
+          ...over,
+        },
       },
       TALK_FERRET,
     )) as { id: string }
@@ -274,7 +277,8 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
 
 test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
-  const item = await show('The cache is full', [id]);
+  // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
+  const item = await show('The cache is full', [id], { tabs: 'not-needed', links: { tasks: [id] } });
   await writeSpec(id, 'Empty the cache');
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);

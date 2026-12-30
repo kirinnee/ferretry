@@ -1715,6 +1715,7 @@ flag	task supersede --json
 flag	task supersede --session
 flag	task supersede --words
 flag	task supersede -f
+flag	task triage --another
 flag	task triage --ask
 flag	task triage --assume
 flag	task triage --assume-blocking
@@ -1848,6 +1849,7 @@ flag	topic agenda put -f
 flag	topic agenda show --changes
 flag	topic agenda show --yaml
 flag	topic close --why
+flag	topic delete --why
 flag	topic items --before
 flag	topic items --state
 flag	topic mode --ferret
@@ -2110,6 +2112,8 @@ route	GET /v1/agenda/asks
 route	GET /v1/agenda/asks/:ask
 route	GET /v1/agenda/asks/:ask/:child
 route	GET /v1/agenda/open
+route	GET /v1/agenda/waits
+route	GET /v1/agenda/waits/:ask
 route	GET /v1/agendas
 route	GET /v1/agendas/:id
 route	GET /v1/agendas/:id/previous
@@ -2176,6 +2180,7 @@ route	GET /v1/devices/:worker/:phone/tree
 route	GET /v1/diagnostics/profile/:id
 route	GET /v1/doctor
 route	GET /v1/dora/tasks/:taskId
+route	GET /v1/dora/tasks/:taskId/weeks
 route	GET /v1/events
 route	GET /v1/feed
 route	GET /v1/ferrets
@@ -2445,6 +2450,7 @@ route	GET /v1/speedups
 route	GET /v1/ssh-grants
 route	GET /v1/sync
 route	GET /v1/terminals
+route	GET /v1/tidy
 route	GET /v1/tidy/worktrees/:project
 route	GET /v1/tools
 route	GET /v1/tools/:tool
@@ -2607,6 +2613,7 @@ route	POST /v1/chatgpt-signin/sign-in/:flowId
 route	POST /v1/claude-code/update
 route	POST /v1/codex/update
 route	POST /v1/config/asks/answer
+route	POST /v1/config/asks/undo
 route	POST /v1/config/confirm
 route	POST /v1/config/confirm-set
 route	POST /v1/config/discard
@@ -2909,6 +2916,7 @@ route	POST /v1/tools/update
 route	POST /v1/tools/use
 route	POST /v1/topics
 route	POST /v1/topics/:id/close
+route	POST /v1/topics/:id/delete
 route	POST /v1/topics/:id/open
 route	POST /v1/unlock
 route	POST /v1/unlock/options
@@ -2952,6 +2960,7 @@ route	PUT /v1/accounts/:id/switch
 route	PUT /v1/accounts/defaults
 route	PUT /v1/accounts/docker-sign-in
 route	PUT /v1/accounts/sign-ins/:signIn
+route	PUT /v1/agenda/waits/:ask
 route	PUT /v1/agendas/:id
 route	PUT /v1/agendas/:id/ticks
 route	PUT /v1/board/projects/:projectId/switch
@@ -3552,6 +3561,7 @@ verb	topic agenda put
 verb	topic agenda show
 verb	topic autonomy
 verb	topic close
+verb	topic delete
 verb	topic items
 verb	topic ls
 verb	topic mode

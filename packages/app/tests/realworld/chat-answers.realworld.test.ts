@@ -1,6 +1,6 @@
 /**
  * THE ANSWERS ON THE CHAT'S MESSAGE BOX, in a real browser over the real app and the fake machine (`fixtures/mobile-scene.tsx?asks=1&cards=tonight`):
- * they stand right over the box, as wide as it and high enough for a finger; one press answers; the caret and the words in the box stay. At 390 with
+ * they stand right over the box, as wide as it and high enough for a finger; one press answers and takes the words in the box along; the caret stays. At 390 with
  * the height a phone has left over its keyboard, and at 1280, in Paint, dark and light. Set FY_CHATANSWERS_SHOTS_DIR to keep pictures. Made-up words only.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -51,14 +51,14 @@ const open = async (page: Page, run: { goto: (path: string) => Promise<void> }, 
 describe('the answers on the chat’s message box', () => {
   for (const scheme of ['dark', 'light'] as const)
     for (const size of SIZES)
-      it(`${size.width} px, ${scheme}: on the box, and one press answers while the words and the caret stay`, () =>
+      it(`${size.width} px, ${scheme}: on the box, and one press answers with the words of the box, and the caret stays`, () =>
         scene.open({ ...size, scheme }, async (page, run) => {
           const name = `${size.width}-${scheme}`;
           await open(page, run, 'tonight', scheme);
           await run.shot(page, `${name}-0-empty`);
           await field(page).click();
           await page.keyboard.type(WORDS);
-          await page.waitForSelector('[data-box-stays="words"]');
+          await page.waitForSelector('[data-box-goes="words"]');
           await run.shot(page, `${name}-1-words`);
           const at = await measure(page);
           expect(at.buttons).toHaveLength(2);
@@ -76,7 +76,8 @@ describe('the answers on the chat’s message box', () => {
           expect(at.screen.scrolls, 'nothing runs out to the side').toBeLessThanOrEqual(at.screen.width);
           await page.locator('[data-answer="choice-0"]').click();
           await page.waitForSelector('[data-chat-answers]', { state: 'detached' });
-          expect(await words(page), 'the words stay').toBe(WORDS);
+          await page.waitForFunction(() => document.querySelector('[data-box-goes]') === null);
+          expect((await words(page)).trim(), 'the words went with the answer').toBe('');
           expect(await field(page).evaluate(each => each.contains(document.activeElement)), 'and the caret').toBe(true);
           await settled(page, { within: 30_000 });
           await run.shot(page, `${name}-2-answered`);
