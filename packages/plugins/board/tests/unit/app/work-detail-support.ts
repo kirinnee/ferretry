@@ -2,6 +2,7 @@
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { specBytes } from '../../../contract/index.ts';
 import { interact, must } from '@ferretry/app/testing';
+import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
 import { boardTask } from './board-support.ts';
 
 /** Presses one tab of a task's page. */
@@ -88,6 +89,10 @@ export const specState = (over: Record<string, unknown> = {}) => ({
   reasons: [{ code: 'owner-idea', text: 'the owner asked for it' }],
   ...over,
 });
+
+/** Lets the view stand still for the half second a press needs: real time goes by, a little more than the wait itself. */
+export const stoodStill = (): Promise<unknown> =>
+  interact(() => new Promise<void>(resolve => setTimeout(resolve, APPROVE_SETTLE_MS + 100)));
 
 /** A window that cannot say what is in sight: nothing waits there for the end of a text, so a row can ask about the yes itself. Gives the way back. */
 export const withoutSight = (): (() => void) => {

@@ -615,7 +615,7 @@ describe('what a task asks, with Agenda off', () => {
     expect(failed.textContent).not.toContain('Nothing is waiting on you.');
   });
 
-  it('a yes that counts only with its word typed is not pressable before, and sends the word', async () => {
+  it('a yes that carries a word needs only a press, and sends the word itself', async () => {
     const w = await board();
     await w.ask('Delete the old backups', 'F12', PLAN);
     const { call } = w.client;
@@ -634,12 +634,12 @@ describe('what a task asks, with Agenda off', () => {
       return { ...body, questions } as never;
     };
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('input')).toBeNull();
     const yes = must(
       [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Approve'),
       'the yes',
     );
-    expect(yes.disabled).toBe(true);
-    await type(must(root.querySelector('input'), 'the word'), 'backups');
+    expect(yes.disabled).toBe(false);
     await press(root, 'Approve');
     expect(sent).toMatchObject({ reply: { type: 'choice', choice: 'approve', match: 'backups' } });
   });

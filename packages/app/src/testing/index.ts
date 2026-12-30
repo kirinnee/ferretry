@@ -59,6 +59,7 @@ export {
 export { ShellContext } from '../shell/context.tsx';
 /** The line a plugin's answer that did not count is told in, as the frame mounts it. */
 export { NotCountedNotices } from '../notices/not-counted.tsx';
+export { footButtons } from './foot-buttons.tsx';
 export { NavCount } from '../shell/device-panels.tsx';
 export {
   LEASE_ENDS,
