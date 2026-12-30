@@ -16,7 +16,7 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
   mergedAt: over.state === 'merged' ? NOW : null,
   mergeSha: null,
   releasedIn: null,
-  polledAt: null,
+  polledAt: NOW,
   ...over,
 });
 const links = (over: Partial<Task['links']>): Pick<Task, 'links'> => ({
@@ -432,27 +432,30 @@ describe('one write', () => {
     const lost = joinWorld([task('F8'), task('F2')]);
     await lost.join('F8', 'F2', LEAD, 'press-1');
     Object.assign(lost.store, { replayed: async () => undefined });
-    expect(lost.join('F8', 'F2', LEAD, 'press-1')).rejects.toThrow('could not be read');
+    expect(lost.join('F8', 'F2', LEAD, 'press-1')).rejects.toBeInstanceOf(BoardUnavailableError);
   });
 
   test('a wait that came in between is read again and goes along; one that never holds still is refused', async () => {
     const w = joinWorld([task('F8'), task('F2'), task('F3')]);
     w.between.hit = () => void w.store.cards.set('F3' as TaskId, { ...w.get('F3'), ...waits('F8') });
     await w.join('F8', 'F2');
-    // What was read before the write did not have the wait: the second look at a start of the write finds it.
-    expect(w.get('F3').dependsOn.map(each => each.task.id)).toEqual(['F8']);
+    expect(w.get('F3').dependsOn.map(each => each.task.id)).toEqual(['F2']);
 
     let tries = 0;
-    const busy = joinWorld([task('F8'), task('F2')]);
-    const { writeTogether } = busy.ports.store;
-    Object.assign(busy.ports.store, {
-      writeTogether: async (...call: Parameters<typeof writeTogether>) => {
-        tries += 1;
-        if (tries < 3) await writeTogether([], call[1] as never);
-        return await writeTogether(...call);
-      },
-    });
-    expect(await refusal(busy.join('F8', 'F2'))).toContain('not-found');
+    const busy = joinWorld([
+      task('F8'),
+      task('F2'),
+      ...Array.from({ length: 6 }, (_, at) => task(`F${String(at + 20)}`)),
+    ]);
+    const come = (): void => {
+      const id = `F${String(tries + 20)}` as TaskId;
+      busy.store.cards.set(id, { ...busy.get(id), ...waits('F8') });
+      tries += 1;
+      busy.between.hit = come;
+    };
+    busy.between.hit = come;
+    expect(await refusal(busy.join('F8', 'F2'))).toBe('version-conflict: another task came to it in the same moment');
+    expect([tries, busy.get('F8').dropped]).toEqual([5, null]);
   });
 });
 

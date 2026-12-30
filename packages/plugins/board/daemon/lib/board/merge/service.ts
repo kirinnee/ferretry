@@ -366,10 +366,14 @@ export class TaskMerges {
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, asked, () => (replayed = true));
     let moves: readonly Move[] = [];
     const attempt = async (): Promise<Landed> => {
-      const { cards, held } = await read();
+      const { held } = await read();
       return await this.ports.store.writeTogether<Landed>(
         held,
         async stored => {
+          // Read again now that they are held: a part or a wait that came to one of them a moment ago goes along too.
+          const { cards, held: named } = await read();
+          if (named.some(id => !held.includes(id)))
+            throw new BoardError('version-conflict', 'another task came to it in the same moment');
           const now = this.ports.clock.now();
           const actor = await actorOf(caller, this.ports.names);
           const all = new Map(cards.map(task => [task.id, stored.get(task.id) ?? task]));

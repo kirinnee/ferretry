@@ -78,6 +78,7 @@ const together = (
       }
       const { hit } = between;
       between.hit = undefined;
+      // Somebody writes between the first look at the tasks and the moment they are held.
       hit?.();
       const held = new Map(
         ids.flatMap(id => (memory.cards.has(id) ? [[id, memory.cards.get(id) as Task] as const] : [])),
