@@ -9,6 +9,7 @@
 import { type LaneCategory, WORK_LANES, workLaneName } from '../../contract/index.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardGroupOf, type BoardListRow, listRows } from './board-view.ts';
+import { doneAndAsks } from './discovery-links.ts';
 
 /** Whether a lane of this category is one where the OWNER acts (tries it): the verify lane. */
 const isActionCategory = (category: LaneCategory | null): boolean => category === 'verify';
@@ -45,10 +46,11 @@ const newestFirst = (left: BoardListRow, right: BoardListRow): number =>
 
 /**
  * Whether a task waits for the owner: it stands in the lane the owner tests in, or an open ask on it waits for the owner (the daemon's own
- * `needs-you` badge: the one rule, never a second). A finished task never does.
+ * `needs-you` badge: the one rule, never a second). A finished task does only when it is done and its design or a question on it is still open.
  */
 const waitsForOwner = (row: BoardListRow): boolean =>
   isActionCategory(row.category) ||
+  doneAndAsks(row.card.task) ||
   (row.category !== 'closed' && row.card.task.badges.includes('needs-you') && row.card.task.dropped === null);
 
 /** The group a row stands in: waits for the owner (once, not in its stage as well), or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
