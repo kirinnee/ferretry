@@ -1,9 +1,10 @@
 import { expect } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
@@ -202,7 +203,11 @@ export const world = async (told?: Told, spawn: Spawn = NO_GIT) => {
     (await talk.sends(ferretId(ferret))).sends.map(sent => sent.message).join('\n');
   const view = async (id: string) =>
     (await base.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
-      task: { goesOn?: { open: number; total: number }; laneId: string };
+      task: {
+        goesOn?: { open: number; total: number };
+        laneId: string;
+        worldBlocks?: readonly { freedAt?: string; freedBy: string }[];
+      };
     }>().task;
   const done = async (ferret: string, message: string) => {
     await base.observe('ferret.done', { ferret, message });
@@ -325,3 +330,21 @@ export const commandIn = (sentence: string, choices: Readonly<Record<string, str
   );
 };
 export const DISCOVERY = { kind: 'discovery', size: 'small', risk: 'low', title: 'Garden water times' };
+
+const PAGE = '# The garden\n\nHow it shall be.\n';
+const PAGE_SHA = createHash('sha256').update(PAGE).digest('hex');
+/** Hands over a design of one page, which then waits for the owner's yes. */
+export const design = async (w: World, id: string) => {
+  okay(await w.send('ferret:f1', `/${id}/design/parts/${PAGE_SHA}`, { kind: 'page', text: PAGE }, 'PUT'));
+  const pages = [{ id: 'start', title: 'start', sha: PAGE_SHA, bytes: PAGE.length }];
+  okay(await w.send('ferret:f1', `/${id}/design`, { content: { pages, pictures: [] } }, 'PUT'));
+};
+/** The owner answers the question about that design on his agenda, and the board hears it. */
+export const saysYes = async (w: World, id: string, choice = 'approve', words?: string): Promise<void> => {
+  const ask = w.openAsks().find(each => each.raiseKey === `board.design:${id}:v1`);
+  if (ask === undefined) throw new Error('the design is not in front of the owner');
+  await w.ownerAnswer(ask.id, choice, words, 'host', undefined, ask.version);
+  const answer = w.asks.answers.filter(each => each.ask === ask.id).at(-1);
+  w.host.emit(AskAnsweredV2, { ask: ask.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+  await w.host.settle();
+};

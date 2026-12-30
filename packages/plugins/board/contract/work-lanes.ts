@@ -224,14 +224,15 @@ export interface BadgeFacts {
   readonly review?: 'not-reviewed' | undefined;
 }
 
-/** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline, blocked or needs-you badge. */
+/** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline or blocked badge, and needs-you only when it is done and a question on it is open. */
 export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
   const finished = facts.dropped || (facts.stage !== null && workLaneOf(facts.stage, IDLE) === 'done');
   const wanted: Readonly<Record<WorkBadge, boolean>> = {
     blocked: !finished && facts.blocked,
     dangling: !finished && facts.dangling,
     stalled: facts.stage === 'stalled',
-    'needs-you': !finished && facts.asksOwner,
+    // Done says that its work is over and answers no question of the owner's: one that is open on it waits for them all the same.
+    'needs-you': facts.asksOwner && !facts.dropped && (!finished || facts.stage === 'done'),
     deadline: !finished && facts.hasDeadline,
     'not-reviewed': facts.review === 'not-reviewed',
     failed: facts.stage === 'failed',
