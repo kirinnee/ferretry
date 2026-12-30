@@ -140,6 +140,7 @@ const previewer = (
         nameId: conversation.row.id,
       },
       count,
+      work => index.scrubbed(work),
     );
   },
 });

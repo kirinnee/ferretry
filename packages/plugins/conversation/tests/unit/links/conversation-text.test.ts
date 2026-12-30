@@ -206,6 +206,32 @@ describe('the last exchanges', () => {
     should(recentExchanges(events)).have.length(7);
   });
 
+  it('should hand each message to the line maker as written, whole, before any fold or cut', () => {
+    // Arrange
+    const long = `${'a'.repeat(300)}\nsecond line`;
+    const seen: string[] = [];
+
+    // Act
+    const exchanges = recentExchanges([user(long), assistant('one\n\ntwo')], new Map(), 2, (text, max) => {
+      seen.push(text);
+      return `${max}:${text.length}`;
+    });
+
+    // Assert
+    should(seen).deepEqual([long, 'one\n\ntwo']);
+    should(exchanges).deepEqual([
+      { role: 'user', text: `${CONVERSATION_EXCHANGE_TEXT_MAX}:${long.length}` },
+      { role: 'assistant', text: `${CONVERSATION_EXCHANGE_TEXT_MAX}:8` },
+    ]);
+  });
+
+  it('should leave out a message nothing is left of', () => {
+    // Act & Assert
+    should(
+      recentExchanges([user('one'), assistant('reply')], new Map(), 1, text => (text === 'one' ? undefined : text)),
+    ).deepEqual([{ role: 'assistant', text: 'reply' }]);
+  });
+
   it('should cut a long message and mark the cut', () => {
     // Arrange
     const long = 'word '.repeat(600);
