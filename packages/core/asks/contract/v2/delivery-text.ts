@@ -3,7 +3,7 @@ import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
-import { askedLines, fencedWords, lineOf } from './reply-part.ts';
+import { ANSWER_TAIL, askedLines, fencedWords, lineOf } from './reply-part.ts';
 import type { ReplyItem } from './reply-item.ts';
 
 /**
@@ -43,9 +43,11 @@ export function deliveryText(
 ): string {
   // What a ferret wrote (the title, the label of the pick) is ONE line and never nothing; the person's words stand whole, behind a marker when their
   // own lines could be taken for ours.
+  // In the owner's own words an answer may be a wish that only came while the item waited: the ferret is told so behind the title.
+  const ownWords = item !== undefined && answer.effect === 'clarify' && answer.text !== undefined && isOwner(by);
   const text = told(
     ref,
-    lineOf(title),
+    ownWords ? `${lineOf(title)}) (${ANSWER_TAIL}` : lineOf(title),
     answer,
     by,
     fields,

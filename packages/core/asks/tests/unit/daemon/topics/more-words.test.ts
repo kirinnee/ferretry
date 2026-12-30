@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { AskFerretStoppedError } from '../../../../contract/v2/index.ts';
+import { ANSWER_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -84,7 +85,7 @@ test('two lines written one after the other reach the ferret of that item in tha
     expect(jsonBody(await send('POST', path, human, { more }))).toEqual({ added: true, told: WREN });
 
   expect(await delivered()).toEqual([
-    `${WREN}: The owner answered ^${id} (Paint the fence): clarify\nGreen, please.\n\nWhat you asked: Press Got it.`,
+    `${WREN}: The owner answered ^${id} (Paint the fence) (${ANSWER_TAIL}): clarify\nGreen, please.\n\nWhat you asked: Press Got it.`,
     `${WREN}: ^${id} And the gate too.`,
     `${WREN}: ^${id} Not the hinges.`,
   ]);

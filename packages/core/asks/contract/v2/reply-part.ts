@@ -46,6 +46,9 @@ export const HEAD_TAILS: readonly string[] = [
   'if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask',
   'these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask',
 ];
+/** The same behind the title of an answer in the owner's own words: whether they were meant for the question is the ferret's to read. */
+export const ANSWER_TAIL =
+  'if the words clearly answer it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits, so put it to them again as it was; if it is not clear, ask';
 const PICKED = ' (picked)';
 const CHOICE_SEPARATOR = ' | ';
 /** What stands where a ferret wrote nothing (or only signs that are taken out): the reader would give up on an empty line. */

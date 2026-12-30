@@ -22,7 +22,15 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
-import { type AskedPart, cutAddedPart, fencedWords, HEAD_TAILS, splitFileList, withoutFence } from './reply-part.ts';
+import {
+  ANSWER_TAIL,
+  type AskedPart,
+  cutAddedPart,
+  fencedWords,
+  HEAD_TAILS,
+  splitFileList,
+  withoutFence,
+} from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -149,6 +157,12 @@ const itemsNamed = (id: string, title: string): readonly OwnerReplyItem[] => {
   return items;
 };
 
+/** The title of an answered item, without what the ferret is told behind it when the answer is the owner's own words. */
+const titleAnswered = (title: string, effect: string): string => {
+  const tail = `) (${ANSWER_TAIL}`;
+  return effect === 'clarify' && title.endsWith(tail) ? title.slice(0, -tail.length) : title;
+};
+
 const readForm = (form: string): ReadForm | undefined => {
   const wrote = WROTE_ABOUT.exec(form);
   if (wrote !== null)
@@ -175,8 +189,8 @@ const readForm = (form: string): ReadForm | undefined => {
   const match = DELIVERED.exec(form);
   if (match === null) return undefined;
   const bodyAt = form.length - (match[4]?.length ?? 0);
-  const item = { id: match[1] as string, title: match[2] as string };
   const effect = match[3] as string;
+  const item = { id: match[1] as string, title: titleAnswered(match[2] as string, effect) };
   const lines = match[4] === undefined ? [] : match[4].split('\n');
   if (effect === 'chose' && lines.length > 0) {
     const [first, ...rest] = lines as [string, ...string[]];

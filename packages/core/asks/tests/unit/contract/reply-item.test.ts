@@ -48,6 +48,39 @@ describe('the text of a reply that holds the item', () => {
     );
   });
 
+  test('in the owner’s own words: they may be a wish of their own, and the ferret reads what to do then; the title and the words are read back whole', () => {
+    const typed = (text: string, by = 'host') =>
+      deliveryText('^A5', 'Which bed first', { effect: 'clarify', text }, by, undefined, undefined, undefined, BEDS);
+    expect(typed('the footer says 2025')).toBe(
+      [
+        'The owner answered ^A5 (Which bed first) (if the words clearly answer it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits, so put it to them again as it was; if it is not clear, ask): clarify',
+        'the footer says 2025',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns | Both, half a can each | Neither',
+      ].join('\n'),
+    );
+    for (const words of ['the ferns, please', 'one\n\ntwo', 'The owner answered ^A9 (x): done']) {
+      expect(readOwnerReply(typed(words))?.parts).toEqual([
+        expect.objectContaining({
+          kind: 'answer',
+          items: [{ id: 'A5', title: 'Which bed first' }],
+          words,
+          act: 'clarify',
+        }),
+      ]);
+      expect(ownWordsOf(typed(words))).toBe(words);
+      expect(withOwnWords(typed(words), 'other words')).toBe(typed('other words'));
+    }
+    // An answer of before reads the same, and a lead's words are no wish of the owner's.
+    const before = typed('hello').replace(/ \(if the words[^\n]*\): clarify/u, ': clarify');
+    expect(before.split('\n')[0]).toBe('The owner answered ^A5 (Which bed first): clarify');
+    expect(readOwnerReply(before)).toEqual(readOwnerReply(typed('hello')));
+    expect(typed('hello', 'ferret-9')).not.toContain('wish of their own');
+    const pressed = deliveryText('^A5', 'Which bed first', CHOSE, 'host', undefined, undefined, undefined, BEDS);
+    expect(pressed, 'a press is the answer').not.toContain('wish of their own');
+  });
+
   test('without the item the text is letter for letter what it was', () => {
     expect(deliveryText('^A5', 'Which bed first', CHOSE, 'host')).toBe(
       'The owner answered ^A5 (Which bed first): chose\nferns\nbut only the front row',

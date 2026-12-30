@@ -4,6 +4,7 @@
  */
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { ANSWER_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -488,7 +489,7 @@ describe('the owner’s own words instead of a press', () => {
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%' LIMIT 5");
     expect(told.ok ? told.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : told).toEqual([
-      `The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
+      `The owner answered ^${id} (Paint the bench?) (${ANSWER_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
