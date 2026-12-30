@@ -5,6 +5,7 @@ import type { ReactTestRenderer } from 'react-test-renderer';
 import { ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { testHref } from '../../../support/app/client.tsx';
 import type { ReactNode } from 'react';
+import { messageEntries } from '../../../../app/chat/message-entries.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { DaemonId } from '@ferretry/app';
@@ -293,6 +294,19 @@ describe('a Ferretry message from any part of Ferretry', () => {
       expect(textOf(view)).toContain(`Ferretry · ${feature}`);
       expect(textOf(view)).toContain('Still with us?');
       expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+    }
+  });
+
+  test('a guest’s message names the device and shows their words without the mark, with or without the send that says so', () => {
+    const text = '[message from a guest, Anna’s phone — not from the owner]\n> Is it ready?';
+    const [plain] = messageEntries({ id: 'g1', kind: 'user', text, at: 0 });
+    for (const entry of [entryFor('Guest', text), plain as TranscriptEntry]) {
+      const view = render(<TranscriptRow entry={entry} />);
+      expect(textOf(view)).toContain('Guest · Anna’s phone');
+      expect(textOf(view)).toContain('Is it ready?');
+      expect(textOf(view)).not.toContain('not from the owner');
+      expect(textOf(view)).not.toContain('> Is');
+      expect(view.root.findAll(node => String(node.props.className).includes('fy-message-user'))).toHaveLength(0);
     }
   });
 

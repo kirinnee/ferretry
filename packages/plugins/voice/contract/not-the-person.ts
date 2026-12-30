@@ -34,6 +34,8 @@ const FERRETRY_OPENINGS: readonly RegExp[] = [
   /^\[re [\^!]/u,
   // A ferret's message, as the mailbox wraps it, and a burst of them.
   /^\[(?:message|reply|question) from ferret\b/u,
+  // A guest's, whose words Ferretry puts under a line of its own.
+  /^\[message from a guest,/u,
   /^\[\d+ messages? from ferrets?\b/u,
 ];
 

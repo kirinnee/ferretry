@@ -9,13 +9,14 @@ import {
 import { carriedNote, isCarriedNote, partOfNote } from '../../contract/index.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 
-/** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake and a lead notice. */
+/** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake, a lead notice and a guest. */
 interface QuietCaller {
   readonly agenda?: true | undefined;
   readonly loops?: true | undefined;
   readonly board?: true | undefined;
   readonly monitor?: true | undefined;
   readonly liveLead?: true | undefined;
+  readonly guest?: true | undefined;
 }
 
 /** The flags besides the quiet ones that say a send is the daemon's, and who it is for. */
@@ -29,25 +30,28 @@ export const quietCaller = (request: QuietCaller): boolean =>
   request.agenda === true ||
   request.loops === true ||
   request.board === true ||
+  request.guest === true ||
   request.monitor === true;
 
 /** What a message that never revives a stopped ferret is called in the sentence that says so. */
 export const quietNoun = (request: QuietCaller & NamedSender): string =>
   request.liveLead === true
     ? 'a lead notice'
-    : request.monitor === true
-      ? 'a wake'
-      : request.loops === true
-        ? 'a loops message'
-        : request.board === true
-          ? 'a Board message'
-          : request.agenda === true
-            ? 'an Agenda message'
-            : request.warden === true
-              ? 'a Warden message'
-              : request.notice === true
-                ? 'a notice'
-                : 'a message';
+    : request.guest === true
+      ? 'a guest’s message'
+      : request.monitor === true
+        ? 'a wake'
+        : request.loops === true
+          ? 'a loops message'
+          : request.board === true
+            ? 'a Board message'
+            : request.agenda === true
+              ? 'an Agenda message'
+              : request.warden === true
+                ? 'a Warden message'
+                : request.notice === true
+                  ? 'a notice'
+                  : 'a message';
 
 /**
  * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again
