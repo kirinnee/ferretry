@@ -32,12 +32,12 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
     shown.pop();
   const subject = clipAtWord(stuckTitle(ordered), MAX_AGENDA_SUBJECT_LENGTH);
   const [first] = ordered;
-  // One thing: its line stands in the box that is always whole. Beside a long instruction it lay cut behind "More" on a phone.
+  // One thing: its line comes first, in the box that is always whole, then what one can do. In the context it lay cut behind "More" on a phone.
   if (ordered.length === 1 && first !== undefined)
     return {
       subject,
-      why: clipAtWord(first.line, MAX_ROW_LENGTH),
-      howToResolve: 'Tell the ferret to go on, or that it can drop it.',
+      howToResolve: `${clipAtWord(first.line, MAX_ROW_LENGTH)} Tell the ferret to go on, or that it can drop it.`,
+      why: 'Nobody below you moved it on.',
       context:
         'If the ferret has ended, start it again or tell its lead who takes it over. This goes away by itself when the work moves.',
     };

@@ -93,14 +93,14 @@ describe('a pull request nobody took, through the real subsystem', () => {
       left = [
         {
           n: 7,
-          title: 'Pull request 12 of acme/app waits: :nora does not take it',
+          title: 'Pull request 12 of acme/app waits: :nora does not answer',
           line: 'acme/app#12: two checks fail.',
           since: '2026-12-22T08:00:00.000Z',
         },
       ];
-      should(await pass(6)).containEql('Pull request 12 of acme/app waits: :nora does not take it');
+      should(await pass(6)).containEql('Pull request 12 of acme/app waits: :nora does not answer');
       left = [];
-      should(await pass(6)).not.containEql('Pull request 12 of acme/app waits: :nora does not take it');
+      should(await pass(6)).not.containEql('Pull request 12 of acme/app waits: :nora does not answer');
     } finally {
       disarm();
     }

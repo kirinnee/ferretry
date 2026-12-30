@@ -150,7 +150,7 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(items().map(each => each.title)).toEqual(['A pull request does not move on']);
     expect(items().map(each => each.context)).toEqual([
       expect.stringMatching(
-        /^- \[Pull request 12 of acme\/app\]\(https:\/\/github\.com\/acme\/app\/pull\/12\) for “Board store” has red checks\. \S.* was told on .* P[SD]T and did not take it\.$/u,
+        /^- \[Pull request 12 of acme\/app\]\(https:\/\/github\.com\/acme\/app\/pull\/12\) for “Board store” has red checks\. \S.* was told on .* P[SD]T and has not answered\.$/u,
       ),
     ]);
     await notices.reconcile([look({ task: 'F1' }, [])]);

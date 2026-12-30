@@ -64,7 +64,7 @@ const pullName = (url: string): string => {
   return parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
 };
 
-/** The ferret that was told last and did not take it; absent when none was left to tell. */
+/** The ferret that was told last and did not answer; absent when none was left to tell. */
 export interface LastTold {
   readonly name: string;
   readonly at: string;
@@ -72,7 +72,7 @@ export interface LastTold {
 
 /** The pull request nobody takes, as a title. */
 export const ownerTitle = (url: string, told: LastTold | undefined): string =>
-  `${pullName(url)} waits: ${told === undefined ? 'nobody takes it' : `${told.name} does not take it`}`;
+  `${pullName(url)} waits: ${told === undefined ? 'no ferret is left for it' : `${told.name} does not answer`}`;
 
 /** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
 export const ownerLine = (
@@ -93,7 +93,7 @@ export const ownerLine = (
   if (story === 'nobody')
     return told === undefined
       ? `${line}. There is no ferret left that could take it.`
-      : `${line}. ${told.name === 'its ferret' ? 'Its ferret' : told.name} was told on ${zonedWords(Date.parse(told.at), OWNER_ZONE, true)} and did not take it.`;
+      : `${line}. ${told.name === 'its ferret' ? 'Its ferret' : told.name} was told on ${zonedWords(Date.parse(told.at), OWNER_ZONE, true)} and has not answered.`;
   if (story === undefined) return `${line}.`;
   const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
   return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;

@@ -719,8 +719,8 @@ describe('the "Stuck work" item', () => {
 
     // Assert
     should(item?.subject).equal('task:F1 waits');
-    should(item?.why).equal('&F1 “A” is stuck.');
-    should(item?.howToResolve).equal('Tell the ferret to go on, or that it can drop it.');
+    should(item?.howToResolve).equal('&F1 “A” is stuck. Tell the ferret to go on, or that it can drop it.');
+    should(item?.why).equal('Nobody below you moved it on.');
     should(item?.context).containEql('goes away by itself');
   });
 
