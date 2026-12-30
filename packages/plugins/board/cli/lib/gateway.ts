@@ -17,6 +17,9 @@ import {
   readBoard,
   readTask,
   readMergeGate,
+  readTaskMerge,
+  type TaskMergeRequest,
+  type TaskMergeUndoRequest,
 } from '../../contract/index.ts';
 import type { BoardGateway, FerretDirectoryEntry, ProjectGateway } from './ports.ts';
 import type { RelatedResponse } from './related.ts';
@@ -95,6 +98,24 @@ export class ClientBoardGateway implements BoardGateway {
 
   async mergeGate(pr: string) {
     return readMergeGate(await this.client.call<unknown>('GET /v1/board/merge-gate', { query: { pr } }));
+  }
+
+  async join(into: string, request: TaskMergeRequest) {
+    return readTaskMerge(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/merge', {
+        params: { taskId: into },
+        body: request,
+      }),
+    );
+  }
+
+  async undo(old: string, request: TaskMergeUndoRequest) {
+    return readTaskMerge(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/merge/undo', {
+        params: { taskId: old },
+        body: request,
+      }),
+    );
   }
 
   async related(request: { kind: 'card'; title: string; ask?: string }) {

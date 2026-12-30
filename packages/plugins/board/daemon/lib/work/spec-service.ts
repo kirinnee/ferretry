@@ -221,6 +221,8 @@ export interface SpecEffects {
   hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
   /** A design of this task the owner was asked about and never said yes to: the spec then always asks them. It rejects when that cannot be read. */
   designUnsettled?(task: TaskId): Promise<{ readonly version: number; readonly words?: string } | undefined>;
+  /** Whether a task that was joined into this one, or into one above it, had no word of the owner's to go on by itself: then neither has this one. */
+  joinedAsks?(task: Task): Promise<boolean>;
   /** What other plugins add to the plan of `task` while this version of it is written (`places`); it never rejects. Absent: nobody adds. */
   planLines?(task: Task, version: number, markdown: string): Promise<readonly PlacePlanLine[]>;
 }
@@ -267,6 +269,8 @@ export const autonomyEntry = (topic: AskRef): string => `autonomy:${topic.id}`;
 export const parseAutonomyEntry = (entry: string): string | undefined => /^autonomy:(A[1-9][0-9]*)$/u.exec(entry)?.[1];
 
 const MAX_TREE = 500;
+/** Why the plan of a task asks since another one was joined into it (`SpecEffects.joinedAsks`). */
+const JOINED_ASKS = 'a task was joined into it whose plans come to the owner: so this one comes to them too';
 
 type Standing = Awaited<ReturnType<WorkHost['standing']>>;
 type Actor = Task['createdBy'];
@@ -518,6 +522,12 @@ export class SpecService {
     // to a plan that needed him can be the second one.
     if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
     return await this.withNext(done, caller);
+  }
+
+  /** Whether the owner is asked about the plan that stands, now: a question that was answered, closed or never raised is none. Throws when Asks cannot say. */
+  async isAsked({ id, work: { stage, spec } }: Task): Promise<boolean> {
+    if (stage !== 'spec' || spec === undefined || spec.approved !== undefined) return false;
+    return (await this.asks.open(specEntry(id, spec.version))) !== undefined;
   }
 
   /**
@@ -1105,10 +1115,25 @@ export class SpecService {
     const saidYes =
       whole?.work.spec?.approved?.via === 'owner' && deed !== undefined && neverTiny(whole)?.what === deed.what;
     const always = saidYes ? undefined : deed;
-    const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
+    const joined = always === undefined && (await this.joinedAsks(task));
+    const asks = always !== undefined || joined || (topic !== undefined && isStandingTopic(topic));
     // The topic itself says to go on: what asks is the missing first yes, and the ferret is told that, not a word the topic never said.
     const noYesYet = waits && read.autonomy === 'own';
-    return { topic, fields, always, noYesYet, word: asks ? ('ask' as const) : fields?.autonomy };
+    return { topic, fields, always, noYesYet, joined, word: asks ? ('ask' as const) : fields?.autonomy };
+  }
+
+  /** A read that fails asks. */
+  private async joinedAsks(task: Task): Promise<boolean> {
+    return (await this.effects.joinedAsks?.(task).catch(() => true)) ?? false;
+  }
+
+  /** Whether plans of `task` come to the owner by a word that does not stand for `beside` as well: what a join of the two must keep. */
+  async plansCome(task: Task, beside: Task): Promise<boolean> {
+    const own = await this.wordOf(task);
+    if (own.word === 'own') return false;
+    if (own.always !== undefined || own.joined || own.topic === undefined) return true;
+    const there = await this.topTask(beside);
+    return there.work.topic?.id !== own.topic.id;
   }
 
   /**
@@ -1120,7 +1145,7 @@ export class SpecService {
     texts: AsyncIterable<string>,
     newDecisions: boolean,
   ): Promise<{ readonly approver: 'owner' | 'none'; readonly reasons: Decided['reasons'] }> {
-    const { fields, always, noYesYet, word } = await this.wordOf(task);
+    const { fields, always, noYesYet, joined, word } = await this.wordOf(task);
     let idea = ideaOf(task, '', fields);
     for await (const text of texts) if (idea === 'agent') idea = ideaOf(task, text, fields);
     const result = whoApproves({
@@ -1145,9 +1170,11 @@ export class SpecService {
               text:
                 always !== undefined
                   ? `it is about ${always.what}: such a task always comes to the owner`
-                  : noYesYet
-                    ? NO_FIRST_YES
-                    : 'nobody said that this topic may go on by itself: a ferret’s design comes to the owner',
+                  : joined
+                    ? JOINED_ASKS
+                    : noYesYet
+                      ? NO_FIRST_YES
+                      : 'nobody said that this topic may go on by itself: a ferret’s design comes to the owner',
             },
       ),
     };
@@ -1187,7 +1214,7 @@ export class SpecService {
   /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
   private async decide(task: Task, markdown: string): Promise<Decided> {
     const work = task.work as WorkBlock;
-    const { topic, fields, always, noYesYet, word } = await this.wordOf(task);
+    const { topic, fields, always, noYesYet, joined, word } = await this.wordOf(task);
     const unsettled = await this.unsettledDesign(task.id);
     const idea = ideaOf(task, markdown, fields);
     const input = approvalInputOf(
@@ -1221,9 +1248,11 @@ export class SpecService {
         ? { ...reason, text: `it is about ${always.what}: such a task always comes to the owner` }
         : reason.code === 'topic-asks' && this.topics.off()
           ? { ...reason, text: AGENT_PLAN_ASKS }
-          : noYesYet && reason.code === 'topic-asks'
-            ? { ...reason, text: NO_FIRST_YES }
-            : reason,
+          : joined && reason.code === 'topic-asks'
+            ? { ...reason, text: JOINED_ASKS }
+            : noYesYet && reason.code === 'topic-asks'
+              ? { ...reason, text: NO_FIRST_YES }
+              : reason,
     );
     if (unsettled === undefined) return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
     const asked = { code: 'design-unsettled', text: unsettled.reason };

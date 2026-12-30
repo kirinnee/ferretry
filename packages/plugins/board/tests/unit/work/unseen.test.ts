@@ -1,9 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { Task } from '../../../contract/index.ts';
+import { leaveNote, type Task } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { leaveNote } from '../../../daemon/lib/work/owner-go.ts';
-import { reviewRefusal, unreviewedDoneWords } from '../../../daemon/lib/work/review-gate.ts';
+import { isUnreviewed } from '../../../daemon/lib/work/review-gate.ts';
 import { unseenRead, wholeOfTheFour } from '../../../daemon/lib/work/unseen.ts';
 import { boardTask } from '../../support/board.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
@@ -167,14 +166,11 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(part)).be.true();
   });
 
-  it('should say that a helper does not finish it and its lead does, for built and for done, with no word of a loop or a round', () => {
+  it('should say that nobody else looked, for built and for done and for every kind, and nothing before the end', () => {
     const unseen = { kind: 'none', noRounds: 'unseen' } as const;
-    const words =
-      'nobody else has looked at &F12 yet, so a helper does not finish it. Tell your lead what you did and how you checked it: a lead moves it';
-    should(reviewRefusal(task(), 'built', unseen)).equal(words);
-    should(reviewRefusal(task({ kind: 'act' }), 'done', unseen)).equal(words);
-    should(unreviewedDoneWords(task({ kind: 'act' }), unseen)).equal(words);
-    should(reviewRefusal(task(), 'spec', unseen)).be.null();
-    should(words).not.match(/\b(?:loop|round)/iu);
+    should(isUnreviewed(task(), 'built', unseen)).be.true();
+    should(isUnreviewed(task({ kind: 'act' }), 'done', unseen)).be.true();
+    should(isUnreviewed(task(), 'spec', unseen)).be.false();
+    should(isUnreviewed(task({ stage: 'built' }), 'done', unseen)).be.false();
   });
 });

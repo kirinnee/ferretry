@@ -136,13 +136,13 @@ export function endOf(facts: Pick<Facts, 'now' | 'createdAt' | 'laneId' | 'histo
   const merges = live.map(pr => pr.mergedAt);
   if (live.length > 0 && merges.every(at => at !== null)) {
     const last = Math.max(...(merges as number[]));
-    // Work after the merge: an active stretch that begins after it, is still open, or was ended by someone other than the daemon (the watcher moves the task a minute after the merge).
+    // Work after the merge: an active stretch that begins after it, or one that is still open. One that only ends after it is its lead saying where the task stands.
     const worked = segments.some(
       segment =>
         segment.lane !== null &&
         workLaneCategory(segment.lane) === 'active' &&
         segment.to > last &&
-        (segment.from > last || segment.by !== 'daemon'),
+        (segment.from > last || segment.to === facts.now),
     );
     if (!worked) return { end: last, kind: 'merged' };
   }
