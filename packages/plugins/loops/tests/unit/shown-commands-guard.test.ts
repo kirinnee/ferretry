@@ -9,13 +9,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createElement } from 'react';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
-import { heldAskKey, watchAskKey } from '../../contract/ask-keys.ts';
+import { watchAskKey } from '../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { loopsAskRenderer } from '../../app/features/ask-cards/renderer.tsx';
-import { tripAsk } from '../../daemon/lib/rounds/breaker.ts';
-import { heldClosedMessages, heldItemContext, watchItemContext } from '../../daemon/lib/items/texts.ts';
+import { passWords, tripWords } from '../../daemon/lib/rounds/lead-words.ts';
+import { watchItemContext } from '../../daemon/lib/items/texts.ts';
 import { buildWatchVerbs } from '../../cli/lib/watch-commands.ts';
-import { DIGEST, fakeClient, flush, heldTask, refused, watchRow } from './app/ask-cards-rig.ts';
+import { DIGEST, fakeClient, flush, refused, watchRow } from './app/ask-cards-rig.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
@@ -31,7 +31,7 @@ const SHOWN = new Set(Object.values(SHOWN_COMMANDS).flatMap(build => [build(TASK
 
 /** Every `fy watch|round|task <verb> <task>` with its flags, as written in a text (backticked or not). */
 const COMMAND =
-  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work| yes)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
+  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: built)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
 const commandsIn = (text: string): string[] => [...text.matchAll(COMMAND)].map(found => found[0]);
 
 /** Commands found in `text`, each of which must be the table's. */
@@ -62,38 +62,12 @@ describe('the text Loops produces shows only the table’s commands', () => {
     expect(found.length).toBe(0);
   });
 
-  test('the owner item of a stopped loop shows none: he presses', () => {
-    const found = expectShown(heldItemContext({ round: 3, words: 'three rounds ended on one finding.' }));
-    expect(found.length).toBe(0);
-  });
-
-  test('what a lead is told when the item of a stopped loop closes, for every stage and mover', () => {
-    const movers = [undefined, { kind: 'owner' }, { kind: 'ferret', name: 'maple' }, { kind: 'daemon' }] as const;
-    let shown = 0;
-    for (const stage of ['work', 'parked', 'dropped', 'done', undefined])
-      for (const by of movers)
-        for (const message of heldClosedMessages({
-          task: TASK,
-          stage,
-          reason: 'why not',
-          by,
-          holder: 'maple',
-          ownerFerret: 'rowan',
-        }))
-          shown += expectShown(message.text).length;
-    expect(shown).toBeGreaterThan(0);
-  });
-
-  test('the breaker’s question to the owner: why and context', () => {
-    const ask = tripAsk({
-      task: TASK,
-      generation: 1,
-      round: 3,
-      outcome: { stage: 'stalled', reasons: [], text: 'The rounds ended.' } as never,
-      choices: [],
-      board: { moved: true },
-    });
-    expect(expectShown(ask.context).length).toBe(4);
+  test('what a lead is told when rounds pass, and when they stop', () => {
+    const pass = { task: TASK, sha: 'a'.repeat(40), pr: null, prLinks: 0, notes: 2 };
+    expect(expectShown(passWords(pass))).toEqual([SHOWN_COMMANDS.taskStageBuilt(TASK), SHOWN_COMMANDS.roundShow(TASK)]);
+    expect(expectShown(tripWords({ task: TASK, when: 'after round 3', text: 'The rounds ended.' }))).toEqual([
+      SHOWN_COMMANDS.roundShow(TASK),
+    ]);
   });
 
   test('`fy watch show` of a pending watch names the approve command', async () => {
@@ -130,15 +104,6 @@ describe('the cards show only the table’s commands', () => {
     // The fallback is the card that cannot show the live watch: it must name show, approve and stop, each the table's.
     expect(expectShown(await draw(fallback.client, watchAskKey(TASK, DIGEST))).length).toBe(3);
   });
-
-  test('the stopped-loop card, readable and unreadable', async () => {
-    const readable = fakeClient({ 'GET /v1/board/tasks/:taskId': () => ({ task: heldTask() }) });
-    expectShown(await draw(readable.client, heldAskKey(TASK, 1, 3)));
-    await mounted?.unmount();
-    mounted = null;
-    const fallback = fakeClient({ 'GET /v1/board/tasks/:taskId': unreadable });
-    expect(expectShown(await draw(fallback.client, heldAskKey(TASK, 1, 3))).length).toBeGreaterThan(0);
-  });
 });
 
 describe('no source file that produces a shown text holds a command of its own', () => {
@@ -148,7 +113,7 @@ describe('no source file that produces a shown text holds a command of its own',
       .map(name => path.join(folder, name));
   const SOURCES = [
     'daemon/lib/items/texts.ts',
-    'daemon/lib/rounds/breaker.ts',
+    'daemon/lib/rounds/lead-words.ts',
     'daemon/lib/rounds/runner.ts',
     'cli/lib/watch-commands.ts',
     'daemon/lib/watch/step.ts',

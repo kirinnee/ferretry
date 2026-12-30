@@ -1,5 +1,5 @@
 import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
-import type { ItemsAsks, HoldFacts, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
+import type { ItemsAsks, ItemsDeps, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
 import { OwnerItems } from '../../daemon/lib/items/owner-items.ts';
 
 interface FakeItem {
@@ -77,9 +77,8 @@ export const itemsRig = () => {
   const asks = fakeAsks();
   const world = {
     watches: new Map<string, WatchFacts>(),
-    tripped: [] as TrippedRun[],
-    holds: new Map<string, HoldFacts>(),
-    leads: new Map<string, string>(),
+    /** What the Board says of a task. */
+    tasks: new Map<string, Awaited<ReturnType<ItemsDeps['board']['about']>>>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
     /** The Ferrets records are not all loaded: a lead not found then is NOT known to be gone. */
     rosterComplete: true,
@@ -103,8 +102,7 @@ export const itemsRig = () => {
       startAlone: async task => (await world.startAlone?.(task)) ?? false,
       turnedAway: async () => undefined,
     },
-    runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
-    board: { hold: async task => world.holds.get(task) },
+    board: { about: async task => world.tasks.get(task) },
     tell: async (ferret, sendId, message) => {
       if (!world.tellOk) return false;
       if (!told.some(each => each.ferret === ferret && each.sendId === sendId)) told.push({ ferret, sendId, message });

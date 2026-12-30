@@ -59,7 +59,6 @@ describe('the Work routes', () => {
       ['POST /v1/board/tasks/:taskId/triage', 'triage', { triage: triage() }],
       ['POST /v1/board/tasks/:taskId/stage', 'move', { stage: 'spec' }],
       ['POST /v1/board/tasks/:taskId/on-merge', 'onMerge', { to: 'built' }],
-      ['POST /v1/board/tasks/:taskId/hold', 'hold', { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' }],
       ['POST /v1/board/tasks/:taskId/answer', 'answer', { answer: 'It is the pictures.', next: [] }],
       ['POST /v1/board/tasks/:taskId/unknown', 'unknown', { question: 'Which key?', size: 'small' }],
       ['PUT /v1/board/tasks/:taskId/spec', 'writeSpec', { markdown: '# spec' }],
@@ -135,7 +134,6 @@ describe('workSubsystem', () => {
 
     await wired.triage('F1' as never, {} as never, caller, 'r1');
     await wired.move('F1' as never, {} as never, caller, 'r2');
-    await wired.hold('F1' as never, {} as never, caller, 'r2b');
     await wired.answer('F1' as never, {} as never, caller, 'r2c');
     await wired.unknown('F1' as never, {} as never, caller, 'r2d');
     await wired.writeSpec('F1' as never, {} as never, caller, 'r3');
@@ -147,7 +145,6 @@ describe('workSubsystem', () => {
     should(made.map(line => line.split(':')[0])).deepEqual([
       'work.triage',
       'work.move',
-      'work.hold',
       'answers.answer',
       'answers.unknown',
       'spec.write',
@@ -156,13 +153,12 @@ describe('workSubsystem', () => {
       'spec.state',
       'onMerge.say',
     ]);
-    should(made[7]).endWith(',r5');
+    should(made[6]).endWith(',r5');
   });
 });
 
 describe('what a paired device may do on the Board (the REAL grant rule)', () => {
   const APPROVE = 'POST /v1/board/tasks/:taskId/spec/approve';
-  const HOLD = 'POST /v1/board/tasks/:taskId/hold';
   const NO_CONFIGURE = { ...DEFAULT_CAPABILITY_GRANTS, fleet: { use: true, configure: false } };
   /** A device with no fresh passkey, unless a row says otherwise. `everyAct`: the owner turned "ask again for each act" on. */
   const device = (
@@ -184,7 +180,6 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
       governance: { governed: true, decide: (demand: CapabilityDemand) => decideCapability(demand, evaluation) },
     } as never;
   };
-  const MORE_ROUNDS = { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' };
   /** Whether the task the caller moved into work would be started by the scheduler. */
   const starts = async (as: Parameters<typeof device>[0]): Promise<boolean> => {
     calls.length = 0;
@@ -199,14 +194,11 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
     );
   };
 
-  it('should refuse the yes and More rounds from a limited device with the words it can read, and write nothing', async () => {
+  it('should refuse the yes from a limited device with the words it can read, and write nothing', async () => {
     calls.length = 0;
     for (const everyAct of [false, true]) {
       const refused = { status: 403, message: LIMITED_DEVICE_WORDS };
       await should(routes[APPROVE](device({ grants: LIMITED_DEVICE_GRANTS, everyAct }))).rejectedWith(refused);
-      await should(routes[HOLD](device({ grants: LIMITED_DEVICE_GRANTS, everyAct }, MORE_ROUNDS))).rejectedWith(
-        refused,
-      );
     }
     should(calls).have.length(0);
   });
@@ -220,12 +212,11 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
     should(calls).have.length(0);
   });
 
-  it('should take the yes and More rounds of a full device as the owner’s, never asking a passkey', async () => {
+  it('should take the yes of a full device as the owner’s, never asking a passkey', async () => {
     for (const everyAct of [false, true]) {
       calls.length = 0;
       await routes[APPROVE](device({ everyAct }));
-      await routes[HOLD](device({ everyAct }, MORE_ROUNDS));
-      should(calls.map(made => made.args[2])).eql([{ kind: 'owner' }, { kind: 'owner' }]);
+      should(calls.map(made => made.args[2])).eql([{ kind: 'owner' }]);
     }
   });
 

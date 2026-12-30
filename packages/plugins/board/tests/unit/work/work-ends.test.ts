@@ -125,7 +125,6 @@ describe('nothing is said', () => {
     ['while a proof runs', built({ work: { proof: { since: NOW } as never } })],
     ['where a person put it there', built({ by: { kind: 'owner' } })],
     ['stepped back from done, by whoever it was', steppedBack()],
-    ['held for the owner', built({ work: { ownerHold: { by: 'rounds' } as never } })],
     ['a quick task: its ferret’s done ends it', built({ work: { triage: { ...triage(), quick: true } as never } })],
     ['another kind', built({ work: { kind: 'act' } })],
     ['dropped', built({ task: { dropped: { at: NOW } as never } })],

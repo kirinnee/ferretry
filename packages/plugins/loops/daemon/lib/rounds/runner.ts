@@ -19,7 +19,7 @@
  * another generation's rounds. A new spec version STOPS the run (the Work model's supersede): its checkpoint and verdicts are void.
  *
  * DECIDE, THEN TELL. A terminal decision (passed, tripped, stopped, missed, "another round") is ONE transaction with the round's
- * close and the outbox rows that tell it (`Ledger.decide`); the tick delivers the outbox afterwards (the Board's built move, the
+ * close and the outbox rows that tell it (`Ledger.decide`); the tick delivers the outbox afterwards (what the Board keeps of a pass, the
  * task note, the wake), each part recorded, retried until it lands. A decision that is not stored tells nobody.
  *
  * VISITS AND THE NEEDS LEDGER. A round has VISITS: every checkpoint of a head (a head that comes back is a new visit). A finding and
@@ -34,11 +34,10 @@
  * VERIFY AND QUICK FIX (E11), both between the reviewers' verdicts and the judge (`verifyStage`, `quickFixStage`): every code-reading
  * finding gets a verifier (a fresh ferret, `verify.ts`) and an unfinished one is a pending review, so nothing is judged while it
  * runs; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and the push it leaves moves the head, which
- * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline) and tells the lead;
- * for a stalled task the owner-items reconcile raises ONE agenda item with the choices offered (three: More rounds, New spec, Drop it; Split is stored, never offered). Both parts are outbox parts, retried until each lands.
+ * voids the verdicts the usual way. A TRIP (`breaker.ts`) tells the lead why, and nothing else: the task stays where it is and nobody is asked.
  *
  * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's topic grant, Part M), merge,
- * rule on a finding, or move a task but through the Board's port. A fact it cannot read means DO NOT JUDGE this round: an
+ * rule on a finding, or move a task. A fact it cannot read means DO NOT JUDGE this round: an
  * unreadable head is never "unchanged", an unreadable check is never "green"; it waits and says what it waits on.
  */
 import { createHash } from 'node:crypto';
@@ -70,7 +69,7 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
-import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripOutcome } from './breaker.ts';
 import { HELPERS_LINE } from './ended-leads.ts';
 import { forLead, helpersWords, type Placement, passWords, tripWords } from './lead-words.ts';
 import { passPull } from './pull.ts';
@@ -118,7 +117,7 @@ export interface RunnerDeps {
 
 const BUILT_STAGES = ['built', 'proven', 'done'];
 
-/** The deadline passing before a round is even judged: the same trip the breaker would give, so the task fails and the owner is asked. */
+/** The deadline passing before a round is even judged: the same trip the breaker would give. */
 const DEADLINE_TRIP: BreakerTrip = {
   reason: 'deadline-passed',
   reasons: ['deadline-passed'],
@@ -161,7 +160,7 @@ const epochOf = (step: Step): Epoch => ({
   spec: step.digest,
 });
 
-/** The outbox row that tells a trip: the Board's stage move, then the lead (the owner's item is raised by the owner-items reconcile, not here). */
+/** The outbox row that tells a trip to the lead. */
 const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: BreakerTrip): OutboxEntry => {
   const outcome = tripOutcome(trip);
   return {
@@ -176,6 +175,12 @@ const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: 
       choices: [...trip.choices],
     },
   };
+};
+
+/** Why the Board does not count a pass, from what was kept of its answer: `{refused}`, or `{moved: false, reason}` as an earlier build wrote it. */
+const refusedIn = (kept: string): string | undefined => {
+  const answer = JSON.parse(kept) as { readonly refused?: string; readonly reason?: string };
+  return answer.refused ?? answer.reason;
 };
 
 /** The seat a reviewer fills. */
@@ -524,34 +529,19 @@ export class RoundRunner {
 
   /**
    * Whether a NEWER run of the task exists NOW. Read fresh right before the Board is asked, never from the entry (its `runGeneration`
-   * was read when the pass began, and the rows before it can take minutes): the owner's Go on may have started the next run since,
-   * and an older run's trip or pass must then neither move the task (stalled/built under a run that works) nor tell the lead so.
+   * was read when the pass began, and the rows before it can take minutes): the lead may have started the next run since,
+   * and it is then told nothing of the older one.
    */
   private async newerRun(entry: PendingEntry): Promise<boolean> {
     const run = await this.deps.runs.get(entry.task);
     return run !== undefined && run.generation > entry.generation;
   }
 
-  /**
-   * Why the WORDS of a terminal row are no longer true, read fresh right before they are told (the Board's answer to a trip is kept
-   * first, and a lead that has ended leaves the text owed for a day):
-   *  1. a newer run exists (any trip, moved or not, and the end text of an older run);
-   *  2. for a trip that really STALLED the task (the Board said moved), the Board no longer holds THIS trip's question: the owner
-   *     already answered it. A refused stall and a trip that FAILED the task never made a hold, so the check never applies to them
-   *     (it would swallow their text); a Board that cannot be read THROWS here and the row stays owed.
-   */
-  private async wordsGone(entry: PendingEntry, built: string | null): Promise<string | undefined> {
-    const { message } = entry;
-    const trip = message.type === 'trip' ? message : undefined;
-    if (trip === undefined && !(message.type === 'text' && entry.kind.startsWith('end:'))) return undefined;
-    if (await this.newerRun(entry)) return 'a newer run was started';
-    if (trip?.stage !== 'stalled' || built === null) return undefined;
-    if ((JSON.parse(built) as { moved?: boolean }).moved !== true) return undefined;
-    const held = await this.deps.board.hold(entry.task);
-    if (held === undefined) return undefined;
-    return held.hold?.ask === tripKey(entry.task, entry.generation, entry.round)
-      ? undefined
-      : 'the owner already answered it';
+  /** Why the WORDS of a stop or an end are no news any more, read fresh right before they are told (a lead that has ended leaves the text owed for a day). */
+  private async wordsGone(entry: PendingEntry): Promise<string | undefined> {
+    if (entry.message.type !== 'trip' && !(entry.message.type === 'text' && entry.kind.startsWith('end:')))
+      return undefined;
+    return (await this.newerRun(entry)) ? 'a newer run was started' : undefined;
   }
 
   private async deliver(entry: PendingEntry): Promise<void> {
@@ -564,16 +554,17 @@ export class RoundRunner {
     let text = message.type === 'text' ? message.text : '';
     let current = entry;
     if (message.type === 'pass') {
-      // The board moves first, once; what it answered is kept so a retry tells the same words.
+      // The Board is told first, once; what it answered is kept so a retry tells the same words.
       let built = entry.built;
       if (built === null) {
         if (await this.newerRun(entry)) return await ledger.progress(entry, { voided: 'a newer run was started' });
         const facts = await board.facts(entry.task);
         const unchanged = facts?.specApproved === true && facts.specDigest === message.spec;
-        const moved = unchanged
-          ? await board.built(entry.task, message.sha, message.spec)
-          : { moved: false as const, reason: 'the approved spec changed after the rounds passed' };
-        built = JSON.stringify(moved);
+        built = JSON.stringify(
+          unchanged
+            ? await board.passed(entry.task, message.sha, message.spec)
+            : { refused: 'the approved spec changed after the rounds passed' },
+        );
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
@@ -581,25 +572,11 @@ export class RoundRunner {
       const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
       // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
       const placed = await readPlacement(this.deps, entry.task, message.sha);
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small, placed);
+      text = this.passText(entry, refusedIn(built), message, small, placed);
     }
-    if (message.type === 'trip') {
-      // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
-      // again, so it can neither lose the hold nor put it back after the owner's disposition. The OWNER'S ITEM is not raised here: the
-      // owner-items reconcile raises it while the Board's hold stands (the task is the truth, the item its picture), so this row only
-      // moves the task and tells the lead. A refusal throws and the row is tried again from where it stopped.
-      const key = tripKey(entry.task, entry.generation, entry.round);
-      let built = entry.built;
-      if (built === null) {
-        if (await this.newerRun(entry)) return await ledger.progress(entry, { voided: 'a newer run was started' });
-        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
-        built = JSON.stringify(await board.stage(entry.task, { stage: message.stage, words: message.text, ask: key }));
-        await ledger.progress(entry, { built });
-        current = { ...entry, built };
-      }
-      text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
-    }
-    const gone = await this.wordsGone(entry, current.built);
+    if (message.type === 'trip')
+      text = tripWords({ task: entry.task, when: stoppedWhen(entry.round), text: message.text });
+    const gone = await this.wordsGone(entry);
     if (gone !== undefined) return await ledger.progress(current, { voided: gone });
     if ((message.type !== 'text' || message.note) && !entry.noted) {
       await board.note(entry.task, entry.lead, text);
@@ -617,24 +594,9 @@ export class RoundRunner {
     await ledger.progress(current, { done: true });
   }
 
-  private tripText(
-    entry: PendingEntry,
-    moved: { readonly moved: boolean; readonly reason?: string },
-    message: Extract<PendingEntry['message'], { type: 'trip' }>,
-  ): string {
-    return tripWords({
-      task: entry.task,
-      when: stoppedWhen(entry.round),
-      text: message.text,
-      stage: message.stage,
-      moved: moved.moved,
-      ...(moved.reason === undefined ? {} : { reason: moved.reason }),
-    });
-  }
-
   private passText(
     entry: PendingEntry,
-    moved: { readonly moved: boolean; readonly reason?: string },
+    refused: string | undefined,
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
     small: number,
     placed: Placement | undefined,
@@ -642,8 +604,7 @@ export class RoundRunner {
     return passWords({
       task: entry.task,
       sha: message.sha,
-      moved: moved.moved,
-      ...(moved.reason === undefined ? {} : { reason: moved.reason }),
+      refused,
       pr: message.pr,
       prLinks: message.prLinks ?? 0,
       notes: message.unverified + small,
@@ -1213,8 +1174,8 @@ export class RoundRunner {
 
   private async passed(step: Step, visit: number, head: string, unverified: number): Promise<StepOutcome> {
     const epoch = epochOf(step);
-    // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
-    // included, which is made from the outbox, after the spec is read once more).
+    // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (what the
+    // Board keeps of it included, from the outbox, after the spec is read once more).
     if (!(await this.holds(epoch))) return;
     await this.deps.ledger.decide(
       step.run,
@@ -1240,7 +1201,7 @@ export class RoundRunner {
     );
   }
 
-  /** The breaker tripped: ONE decision that ends the run and owes the Board and the lead (the owner-items reconcile raises the owner's item for a stalled task) (see `tripLine`). */
+  /** The breaker tripped: ONE decision that ends the run and owes its words to the lead (see `tripLine`). */
   private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<StepOutcome> {
     const epoch = epochOf(step);
     if (step.round.state !== 'closed' && !(await this.holds(epoch))) return;

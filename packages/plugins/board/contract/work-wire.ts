@@ -266,30 +266,15 @@ export const WorkBlockSchema = z
      * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
      * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.
      */
-    /**
-     * Set by a breaker trip: the rounds stopped this task and only the OWNER's disposition lets it go back to work. A stage move out of
-     * `stalled` or `parked` into a phase is refused while it stands (unless the owner moves it), the
-     * scheduler never resumes it and a new round start cannot release it. A drop or a supersede closes the task, which the scheduler and the rounds ignore.
-     */
+    /** What an older build wrote when a loop stopped ({@link WorkOwnerHoldSchema}): read and never written; the next move takes it off. */
     ownerHold: WorkOwnerHoldSchema.optional(),
-    /**
-     * The round trips the board has already applied (each trip's own key, the last {@link TRIPS_KEPT}): a replay of one is answered and
-     * writes nothing, also after the owner's disposition lifted its hold. The newest key rejects any earlier generation/round,
-     * including evicted keys. Written only by the round outcome.
-     */
+    /** The stops an older build kept beside it: read and never written. */
     roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
       context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
-    // A hold is the owner's to lift before the task goes back to a phase; a task that ENDED (dropped, superseded, failed) may carry it.
-    if (work.ownerHold !== undefined && (CARD_PHASES as readonly string[]).includes(work.stage))
-      context.addIssue({
-        code: 'custom',
-        message: 'an owner hold does not stand on a task at a phase: only the owner sends a held task back',
-        path: ['ownerHold'],
-      });
   });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 

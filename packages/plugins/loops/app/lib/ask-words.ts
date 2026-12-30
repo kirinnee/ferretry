@@ -1,5 +1,5 @@
 /**
- * THE WORDS OF LOOPS' TWO OWNER CARDS (`ask:loops`): plain values in, plain strings out, so the cards only draw them.
+ * THE WORDS OF LOOPS' OWNER CARDS (`ask:loops`): plain values in, plain strings out, so the cards only draw them.
  * What a command shows as (hidden characters made visible), how often and how long in words, what wakes a watch, and the
  * daemon's refusal as one sentence.
  */

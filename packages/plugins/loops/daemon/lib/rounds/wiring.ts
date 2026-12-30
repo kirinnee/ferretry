@@ -203,9 +203,6 @@ export function buildRounds(input: {
     limits,
     nowMs: () => kernel.clock.nowMs(),
     watch: task => input.watch.show(task),
-    ask: async key =>
-      (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
-        ?.ref ?? null,
   });
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
     if ((await runs.get(task))?.state !== 'passed') return undefined;

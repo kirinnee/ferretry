@@ -1,12 +1,9 @@
-/** The shared rig of the `ask:loops` card tests: a fake client that records every call, rows and tasks with invented words, and two small DOM helpers. */
-import { type ComposerQuoteTarget, daemonFerretScope, registerComposerQuoteTarget } from '@ferretry/app';
+/** The shared rig of the `ask:loops` card tests: a fake client that records every call, rows with invented words, and two small DOM helpers. */
 import { interact } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { taskView } from '../../support/task-view.ts';
 
 export const DIGEST = 'a1'.repeat(32);
 export const OTHER_DIGEST = 'b2'.repeat(32);
-export const HOLD = 'loops.trip:F12:g1:3';
 
 export const flush = async (): Promise<void> => {
   for (let n = 0; n < 16; n++) await Promise.resolve();
@@ -40,25 +37,6 @@ export const watchRow = (extra: Record<string, unknown> = {}, target = './check-
   ...extra,
 });
 
-export const heldTask = (hold: { readonly ask: string } | null = { ask: HOLD }, stage = 'stalled') =>
-  taskView('F12', {
-    title: 'Sort the pine ledger',
-    work: {
-      kind: 'make',
-      stage,
-      ...(hold === null
-        ? {}
-        : {
-            ownerHold: {
-              by: 'rounds',
-              ask: hold.ask,
-              since: '2026-12-23T17:00:00.000Z',
-              words: 'three rounds ended with the same open finding',
-            },
-          }),
-    },
-  });
-
 export interface Call {
   readonly route: string;
   readonly init: { readonly params?: Record<string, string>; readonly body?: unknown } | undefined;
@@ -83,27 +61,4 @@ export const press = async (root: ParentNode, selector: string): Promise<void> =
   if (node === null) throw new Error(`nothing matches ${selector}`);
   await interact(() => node.click());
   await flush();
-};
-
-const boxes: (() => void)[] = [];
-
-/** A message box that stands on the item's page (machine, ferret f1, item A6) with these words in it; `over` adds what a real box may hold. */
-export const inBox = (text: string, over: Partial<ComposerQuoteTarget> = {}): { readonly draft: () => string } => {
-  let draft = text;
-  boxes.push(
-    registerComposerQuoteTarget({
-      ...daemonFerretScope({ daemonId: 'machine' }, 'f1', 'A6'),
-      draft: () => draft,
-      replaceDraft: next => {
-        draft = next;
-      },
-      ...over,
-    }),
-  );
-  return { draft: () => draft };
-};
-
-/** Takes every box a test put on the page away. */
-export const dropBoxes = (): void => {
-  for (const off of boxes.splice(0)) off();
 };
