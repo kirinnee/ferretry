@@ -1,6 +1,6 @@
 /** Tasks about one thing become one, and can be parted again: every rule of it over the store in memory. */
 import { describe, expect, test } from 'bun:test';
-import type { PrLink, Task, TaskId } from '../../../contract/index.ts';
+import { type PrLink, type Task, type TaskId, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { ferretActor, NOW, OTHER_PROJECT } from '../../support/board.ts';
 import { joinWorld, LEAD, OWNER, refusal, still, task, waits } from '../../support/merge.ts';
@@ -14,7 +14,7 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
   draft: false,
   checks: 'none',
   mergedAt: over.state === 'merged' ? NOW : null,
-  mergeSha: null,
+  mergeSha: over.state === 'merged' ? 'a'.repeat(40) : null,
   releasedIn: null,
   polledAt: NOW,
   ...over,
@@ -113,7 +113,7 @@ describe('the old task', () => {
     expect(w.warnings).toEqual(['what was joined with &F8 could not be read: Error: busy']);
   });
 
-  test.each([
+  test.each<[string, Parameters<typeof task>[1]]>([
     ['done', { laneId: 'done' }],
     ['at work', { laneId: 'doing', assignee: 'child' }],
   ])('%s: its state is no reason to refuse', async (_name, over) => {
@@ -320,6 +320,24 @@ describe('what goes along', () => {
     await w.undo('F8');
     expect([w.get('F2').visibility, w.get('F2').visibilitySource]).toEqual(['private', 'chosen']);
 
+    // Three came, two of them public: the last public one that goes gives it back.
+    const three = joinWorld([
+      task('F8', { visibility: 'public' }),
+      task('F9', { visibility: 'private' }),
+      task('F10', { visibility: 'public' }),
+      task('F2', { visibility: 'private', visibilitySource: 'chosen' }),
+    ]);
+    await three.join(['F8', 'F9'], 'F2');
+    await three.join('F10', 'F2');
+    expect((await three.undo('F9')).left).toEqual([]);
+    expect(three.get('F2').visibility).toBe('public');
+    expect((await three.undo('F8')).left).toEqual([
+      '&F2 was private before the join: it stays public while another public task is still in it.',
+    ]);
+    expect(three.get('F2').visibility).toBe('public');
+    await three.undo('F10');
+    expect([three.get('F2').visibility, three.get('F2').visibilitySource]).toEqual(['private', 'chosen']);
+
     // One whose sight nobody had chosen, and that somebody took out of sight again since.
     const again = joinWorld([
       task('F8', { visibility: 'public' }),
@@ -365,6 +383,33 @@ describe('who may', () => {
     );
   });
 
+  test('outside any project two folders have nothing in common: only the owner, or a lead above, speaks for a task there', async () => {
+    const tasks = [
+      task('F8', { owner: 'aide', projectId: UNFILED_PROJECT_ID }),
+      task('F2', { projectId: UNFILED_PROJECT_ID }),
+      task('F3', { owner: 'child', projectId: UNFILED_PROJECT_ID }),
+    ];
+    const w = joinWorld(tasks, { ended: async () => true, projectOf: async () => UNFILED_PROJECT_ID });
+    expect(await refusal(w.join('F8', 'F2'))).toBe(
+      'forbidden: &F8 is on no project, so nobody can tell that it belongs to the work of yours: ask the owner',
+    );
+    expect(w.after).toEqual([]);
+    expect((await w.join('F3', 'F2')).tasks).toEqual(['F3']);
+    expect((await w.join('F8', 'F2', OWNER)).tasks).toEqual(['F8']);
+  });
+
+  test('a join the owner made is the owner’s to take back, also of a task a ferret had dropped before', async () => {
+    const w = joinWorld([dropped('F8', 'lead'), task('F2')]);
+    await w.join('F8', 'F2', OWNER);
+    expect(await refusal(w.undo('F8'))).toBe(
+      'forbidden: the owner joined &F8 into &F2, so only the owner takes that back',
+    );
+    expect((await w.undo('F8', OWNER)).tasks).toEqual(['F8']);
+    // One that a ferret made, any lead of theirs takes back.
+    await w.join('F8', 'F2');
+    expect((await w.undo('F8')).tasks).toEqual(['F8']);
+  });
+
   test('two projects are the owner’s to join', async () => {
     const w = joinWorld([task('F8', { projectId: OTHER_PROJECT }), task('F2')]);
     expect(await refusal(w.join('F8', 'F2'))).toBe(
@@ -395,7 +440,8 @@ describe('who may', () => {
     expect(await refusal(w.join('F8', 'F2'))).toBe('forbidden: the owner dropped &F8, so only the owner touches it');
     expect(await refusal(w.join('F9', 'F2'))).toBe('forbidden: the owner closed &F9, so only the owner touches it');
     await w.join('F9', 'F2', OWNER);
-    expect(await refusal(w.undo('F9'))).toBe('forbidden: the owner dropped &F9, so only the owner touches it');
+    const his = (id: string) => `forbidden: the owner joined &${id} into &F2, so only the owner takes that back`;
+    expect(await refusal(w.undo('F9'))).toBe(his('F9'));
     expect((await w.undo('F9', OWNER)).tasks).toEqual(['F9']);
   });
 
@@ -462,23 +508,21 @@ describe('one write', () => {
 describe('nobody is stopped', () => {
   test('who works on the old task hears one line, and stands on the other task', async () => {
     const w = joinWorld([task('F8', { assignee: 'child' }), task('F2', { assignee: 'worker' })]);
-    await w.focus.setFocus('child', { id: 'F8' as TaskId });
+    for (const ferret of ['child', 'grandchild']) await w.focus.setFocus(ferret, { id: 'F8' as TaskId });
     await w.join('F8', 'F2');
-    expect(w.told).toEqual([
-      {
-        ferret: 'child',
-        text: '&F8 was joined into &F2: go on there. worker has it. Read it first: fy task show F2',
-        key: `joined.F8.${NOW}`,
-      },
-    ]);
-    expect(await w.focus.focusOf('child')).toEqual({ id: 'F2' });
+    const text = '&F8 was joined into &F2: go on there. worker has it. Read it first: fy task show F2';
+    expect(w.told).toEqual(['child', 'grandchild'].map(ferret => ({ ferret, text, key: `joined.F8.${NOW}` })));
+    const stand = async () => [await w.focus.focusOf('child'), await w.focus.focusOf('grandchild')];
+    expect(await stand()).toEqual([{ id: 'F2' }, { id: 'F2' }]);
     expect([await w.merges.cameAlong('F2', 'child'), await w.merges.cameAlong('F2', 'worker')]).toEqual([true, false]);
 
     await w.undo('F8');
-    expect(w.told[1]?.text).toBe(
-      '&F8 stands by itself again, the join into &F2 was taken back. Go on with it where it was: fy task show F8',
+    expect(w.told.slice(2).map(each => each.text)).toEqual(
+      Array(2).fill(
+        '&F8 stands by itself again, the join into &F2 was taken back. Go on with it where it was: fy task show F8',
+      ),
     );
-    expect([await w.focus.focusOf('child'), w.asked]).toEqual([{ id: 'F8' }, ['F8']]);
+    expect([await stand(), w.asked]).toEqual([[{ id: 'F8' }, { id: 'F8' }], ['F8']]);
   });
 
   test('a start says once more what a stop kept back; what failed is in the log and never undoes the join', async () => {
@@ -539,6 +583,14 @@ describe('a word the owner has not given', () => {
     await w.undo('F2');
     await w.undo('F8');
     expect(await asks()).toEqual([false, false, false, false]);
+
+    // Three into one, and the middle one taken back: the word of the others holds until the one that brought it goes.
+    const three = joinWorld([task('F8'), task('F9'), task('F10'), task('F2')], { asks: async old => old.id === 'F8' });
+    await three.join(['F8', 'F9', 'F10'], 'F2');
+    await three.undo('F9');
+    expect(await three.merges.asksAlong(three.get('F2'))).toBe(true);
+    await three.undo('F8');
+    expect(await three.merges.asksAlong(three.get('F2'))).toBe(false);
   });
 });
 
@@ -648,6 +700,28 @@ describe('taking a join back', () => {
       'invalid: &F8 is not joined into another task: there is nothing to take back',
     );
   });
+});
+
+describe('several tasks at once, or one after the other', () => {
+  test.each([
+    ['together', [['F8', 'F9', 'F7']]],
+    ['together, the other way round', [['F7', 'F9', 'F8']]],
+    ['one by one', [['F9'], ['F7'], ['F8']]],
+  ])(
+    '%s: a part and a waiting one that went too stand under it and wait on it again, whichever is taken back first',
+    async (_name, calls) => {
+      const before = [task('F8'), task('F9', parents('F8')), task('F7', waits('F8')), task('F2')];
+      for (const order of [
+        ['F8', 'F9', 'F7'],
+        ['F7', 'F9', 'F8'],
+      ]) {
+        const w = joinWorld(before);
+        for (const from of calls) await w.join(from, 'F2');
+        for (const id of order) await w.undo(id);
+        for (const each of before) expect([order, still(w.get(each.id))]).toEqual([order, still(each)]);
+      }
+    },
+  );
 });
 
 describe('an act on a number that was joined', () => {

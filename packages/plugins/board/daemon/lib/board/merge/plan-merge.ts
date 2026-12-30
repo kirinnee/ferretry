@@ -40,6 +40,12 @@ export interface MergeInput {
   readonly actor: TaskActor;
   /** Of which old tasks the plans come to the owner by the word of their topic (or by no word at all). */
   readonly asks: ReadonlySet<TaskId>;
+  /** The tasks that went into another one before: each can stand again, so its place and its waits go along as those of a living one do. */
+  readonly joined: ReadonlySet<TaskId>;
+  /** The ferrets that stand on a task now. */
+  readonly on: (id: TaskId) => readonly string[];
+  /** How the other task stood out of sight, when one that is in it already brought it into sight. */
+  readonly hidden: MergeRecord['hidden'];
 }
 
 export interface MergePlan {
@@ -48,7 +54,8 @@ export interface MergePlan {
   readonly left: readonly string[];
 }
 
-type Step = Pick<MergeInput, 'into' | 'why' | 'now' | 'actor'> & {
+type Step = Pick<MergeInput, 'into' | 'why' | 'now' | 'actor' | 'on'> & {
+  readonly joined: ReadonlySet<TaskId>;
   readonly work: Working;
   readonly left: string[];
 };
@@ -56,8 +63,9 @@ type Step = Pick<MergeInput, 'into' | 'why' | 'now' | 'actor'> & {
 const ref = (id: TaskId): string => formatTaskRef({ id });
 const list = (ids: readonly TaskId[]): string => ids.map(ref).join(', ');
 
-/** Whether nobody works on it any more: it is dropped, or stands in a closed lane. */
-const isOver = (task: Task): boolean => task.dropped !== null || taskCategory(task) === 'closed';
+/** Whether nobody works on it any more: it is dropped for good, or stands in a closed lane. */
+const isOver = (task: Task, joined: ReadonlySet<TaskId>): boolean =>
+  task.dropped === null ? taskCategory(task) === 'closed' : !joined.has(task.id);
 
 const required = (work: Working, id: TaskId): Task => {
   const task = work.get(id);
@@ -77,11 +85,11 @@ const upFrom = (work: Working, id: TaskId): ReadonlySet<TaskId> => {
 
 /** The parts of the old task go under the other one. A part that holds the other one goes up to where the old one stood, or it would hold itself. */
 const moveParts = (step: Step, old: Task): MergeRecord['parts'] => {
-  const { work, into, now, actor } = step;
+  const { work, into, now, actor, joined } = step;
   const above = upFrom(work, into);
   return work.index
     .children(old.id)
-    .filter(part => part.dropped === null)
+    .filter(part => part.dropped === null || joined.has(part.id))
     .map(({ id }) => {
       const part = required(work, id);
       const to = above.has(id) ? (old.parent?.id ?? null) : into;
@@ -125,9 +133,9 @@ interface Waits {
 }
 
 /** Who waits on the old task and how each wait stands, read while the old task still is what it was. */
-const waitsOn = (work: Working, old: Task): readonly Waits[] =>
+const waitsOn = ({ work, joined }: Step, old: Task): readonly Waits[] =>
   work.index.dependents(old.id).flatMap(waiter => {
-    if (isOver(waiter)) return [];
+    if (isOver(waiter, joined)) return [];
     // The clash of two claims made this wait: a dropped task claims nothing, and the queue takes it away by itself.
     if (factsOf(waiter).claimWaits.some(wait => wait.id === old.id)) return [];
     const was = waiter.dependsOn.find(wait => work.index.isLocal(wait.task) && wait.task.id === old.id);
@@ -279,12 +287,12 @@ const tellWhatStays = ({ work, into, left }: Step, old: Task): void => {
     );
 };
 
-const mergeOne = (step: Step, id: TaskId, asks: boolean): MergeRecord => {
-  const { work, into, why, now, actor } = step;
+const mergeOne = (step: Step, id: TaskId, asks: boolean, earlier: MergeRecord['hidden']): MergeRecord => {
+  const { work, into, why, now, actor, on } = step;
   const old = required(work, id);
   if (id === into) throw new BoardError('invalid', `${ref(id)} cannot be joined into itself`);
   tellWhatStays(step, old);
-  const waits = waitsOn(work, old);
+  const waits = waitsOn(step, old);
   if (old.dropped === null) {
     const reason = `joined into ${ref(into)}: ${why}`;
     const { proof: _ended, ...rest } = old.work;
@@ -308,17 +316,16 @@ const mergeOne = (step: Step, id: TaskId, asks: boolean): MergeRecord => {
     { now, actor },
   );
   // What everybody sees does not go out of sight in a task that nobody sees. A part of another task is seen on that one.
-  const hides =
-    old.dropped === null &&
-    target.parent === null &&
-    taskVisibility(old) === 'public' &&
-    taskVisibility(target) === 'private';
+  const seen = old.dropped === null && target.parent === null && taskVisibility(old) === 'public';
+  const hides = seen && taskVisibility(target) === 'private';
   const hidden = hides
     ? {
         ...(target.visibility === undefined ? {} : { visibility: target.visibility }),
         ...(target.visibilitySource === undefined ? {} : { source: target.visibilitySource }),
       }
-    : undefined;
+    : seen
+      ? earlier
+      : undefined;
   if (hides) target = { ...target, visibility: 'public', visibilitySource: 'chosen' };
   work.put(target);
   return {
@@ -339,6 +346,7 @@ const mergeOne = (step: Step, id: TaskId, asks: boolean): MergeRecord => {
     ...links,
     ...(hidden === undefined ? {} : { hidden }),
     asks,
+    on: [...on(id)],
   };
 };
 
@@ -351,7 +359,13 @@ export const planMerge = (input: MergeInput): MergePlan => {
       `${ref(target.id)} was dropped, and what goes into it would be out of sight: bring it back first (fy task bring-back ${target.id}), or merge the other way round`,
     );
   const left: string[] = [];
-  const step: Step = { ...input, work, left };
-  const records = [...new Set(input.from)].map(id => mergeOne(step, id, input.asks.has(id)));
+  const from = [...new Set(input.from)];
+  const step: Step = { ...input, joined: new Set([...input.joined, ...from]), work, left };
+  let { hidden } = input;
+  const records = from.map(id => {
+    const record = mergeOne(step, id, input.asks.has(id), hidden);
+    hidden ??= record.hidden;
+    return record;
+  });
   return { tasks: work.written(), records, left };
 };

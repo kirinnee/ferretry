@@ -58,12 +58,14 @@ export const MergeRecordSchema = z.object({
   docs: z.array(z.string().min(1)),
   /** The branch of the old task: `carried` where the other had none, else it stays here and the GitHub watch reads it from here. */
   branch: z.object({ name: z.string().min(1), carried: z.boolean() }).optional(),
-  /** The other task was private, and a public one went into it: how it stood. */
+  /** The other task was private, and a public one went into it: how it stood. Each public one keeps it, so that the last that goes gives it back. */
   hidden: z
     .object({ visibility: CardVisibilitySchema.optional(), source: CardVisibilitySourceSchema.optional() })
     .optional(),
   /** The owner's word on the old one's topic was not "go on by yourself": while the merge stands, plans of the other one come to them. */
   asks: z.boolean(),
+  /** The ferrets that worked on the old one: they went along, and hear it when the join is taken back. */
+  on: z.array(z.string().min(1)).default([]),
   /** When it was taken back. */
   undoneAt: BoardInstantSchema.optional(),
 });

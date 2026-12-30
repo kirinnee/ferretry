@@ -205,8 +205,8 @@ export class BoardController {
   ): Promise<void> {
     const ref = requireTaskRef(idText);
     const { card: named } = await this.gateway.card(ref.id);
-    const follows = named.joinedInto !== undefined && options.itself !== true && options.json !== true;
-    const task = follows ? (await this.gateway.card(named.joinedInto.id)).card : named;
+    const end = options.itself === true || options.json === true ? undefined : named.joinedInto;
+    const task = end === undefined ? named : (await this.gateway.card(end.id)).card;
     const led = task === named ? [] : [leadsHere(named, task)];
     if (options.yaml === true) {
       const shown = formatTaskRef(task);

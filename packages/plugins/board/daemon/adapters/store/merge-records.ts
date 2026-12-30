@@ -28,7 +28,7 @@ export const MERGE_OF_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS
 export const MERGED_INTO_SQL = `SELECT l.state_at AS record ${FROM} WHERE l.kind = '${KIND}' AND l.ref = ? AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
 export const MERGE_WAYS_SQL = `SELECT l.card_id AS key, l.ref AS into_id, json_extract(l.state_at, '$.branch') AS branch ${FROM} WHERE l.kind = '${KIND}' AND l.state = '${STANDS}' AND ${DROP_COUNTS} AND l.card_id > ? ORDER BY l.card_id LIMIT ${PAGE}`;
 
-export const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.kind = '${KIND}' AND (json_extract(l.state_at, '$.at') > ?1 OR json_extract(l.state_at, '$.undoneAt') > ?1) ORDER BY l.card_id LIMIT ${PAGE}`;
+export const MERGES_SINCE_SQL = `SELECT l.state, l.state_at AS record, ${DROP_COUNTS} AS counts ${FROM} WHERE l.kind = '${KIND}' AND (json_extract(l.state_at, '$.at') > ?1 OR json_extract(l.state_at, '$.undoneAt') > ?1) ORDER BY json_extract(l.state_at, '$.at') DESC LIMIT ${PAGE}`;
 
 /** The record of a new merge; one that was taken back before gives its place to it. */
 export const madeStatements = (record: MergeRecord): readonly Statement[] => [

@@ -1,9 +1,10 @@
 /**
  * WHO MAY JOIN TASKS, AND TAKE A JOIN BACK: the owner any of them; a lead those that are its own or a ferret's below it, on one project. What the
  * owner dropped or closed no ferret touches. The task of a lead that ENDED for good may be tidied by any lead of the same project, but a ferret
- * above the ended one that lives is asked first; an end is read from the record, and one that cannot be read is no end.
+ * above the ended one that lives is asked first; an end is read from the record, and one that cannot be read is no end. All work outside a repository
+ * lies on the one board "Unfiled", so that board says nothing about whose folder it was: there only the owner, or a lead above, tidies it.
  */
-import { type BoardProjectId, formatTaskRef, type Task } from '../../../../contract/index.ts';
+import { type BoardProjectId, formatTaskRef, type Task, UNFILED_PROJECT_ID } from '../../../../contract/index.ts';
 import { type BoardCaller, type BoardStanding, effectiveAssignee, mayDo } from '../authority.ts';
 import { BoardError } from '../errors.ts';
 import { taskCategory } from '../graph.ts';
@@ -57,6 +58,11 @@ export const requireMayJoin = async (ports: MergeAuthorityPorts, caller: BoardCa
         `${ref} is not yours: it is ${address}'s to say. Write to it (fy send ${address} "…"), or ask the lead above you`,
       );
     }
+  if (task.projectId === UNFILED_PROJECT_ID)
+    throw new BoardError(
+      'forbidden',
+      `${ref} is on no project, so nobody can tell that it belongs to the work of yours: ask the owner`,
+    );
   if ((await ports.projectOf(caller.ferret)) !== task.projectId)
     throw new BoardError('forbidden', `${ref} is on another project than the one you work on: ask the owner`);
 };

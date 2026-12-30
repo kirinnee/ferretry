@@ -30,6 +30,8 @@ export interface UndoInput {
   readonly why: string | undefined;
   readonly now: string;
   readonly actor: TaskActor;
+  /** Whether another task that everybody sees is still in the same one. */
+  readonly others: boolean;
 }
 
 export interface UndoPlan {
@@ -106,7 +108,7 @@ const waitsBack = (step: Step): void => {
   const reason = `the join of ${ref(old)} into ${ref(into)} was taken back`;
   for (const { id, did, was, over, place: before } of record.waits) {
     const waiter = work.get(id);
-    if (waiter === undefined || waiter.dropped !== null || taskCategory(waiter) === 'closed') continue;
+    if (waiter === undefined || (waiter.dropped === null && taskCategory(waiter) === 'closed')) continue;
     const on = (target: TaskId) =>
       waiter.dependsOn.find(wait => work.index.isLocal(wait.task) && wait.task.id === target);
     const there = on(old);
@@ -184,7 +186,9 @@ const linksBack = ({ work, record, left }: Step): void => {
     }
     // It merged while it was the other task's: what it did there has happened.
     if (seen.state === 'merged') {
-      left.push(`Pull request ${url} merged since: it stands on both tasks.`);
+      const { stage } = target.work;
+      const by = stage === 'built' || stage === 'done' ? `, and ${ref(record.into)} is ${stage} with it` : '';
+      left.push(`Pull request ${url} merged since: it stands on both tasks${by}.`);
       continue;
     }
     rows = rows.filter(pr => pr !== seen);
@@ -203,14 +207,19 @@ const linksBack = ({ work, record, left }: Step): void => {
   if (own.some((pr, at) => pr !== prHistory(old)[at])) work.put({ ...old, links: { ...old.links, prs: own } });
 };
 
-const lastLine = ({ work, record, why, now, actor }: Step): void => {
+const lastLine = ({ work, record, why, now, actor, others, left }: Step): void => {
   const target = work.get(record.into);
   if (target === undefined) return;
   const { hidden } = record;
   const { visibility: _now, visibilitySource: _by, ...rest } = target;
-  // One that went out of sight by somebody's hand since stays so.
+  // One that went out of sight by somebody's hand since stays so, and what else came to it is not taken out of sight with it.
+  const stays = hidden === undefined || target.visibility !== 'public';
+  if (!stays && others)
+    left.push(
+      `${ref(record.into)} was private before the join: it stays public while another public task is still in it.`,
+    );
   const again: Task =
-    hidden === undefined || target.visibility !== 'public'
+    stays || others
       ? target
       : {
           ...rest,

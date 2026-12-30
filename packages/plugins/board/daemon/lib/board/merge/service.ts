@@ -10,6 +10,7 @@ import {
   formatTaskRef,
   type JoinedFrom,
   type JoinedInto,
+  MERGE_UNDO_DAYS,
   type Task,
   type TaskActionRequest,
   type TaskActor,
@@ -72,6 +73,8 @@ export interface TaskMergePorts extends MergeAuthorityPorts {
 const TRIES = 5;
 /** How far back a start looks for a join whose lines may be missing. */
 const LOOK_BACK_MS = 24 * 60 * 60 * 1000;
+/** How far back a ferret that is started again is told where its task went: as long as a join can be taken back. */
+const AGAIN_MS = MERGE_UNDO_DAYS * LOOK_BACK_MS;
 
 const ref = (id: TaskId): string => formatTaskRef({ id });
 
@@ -107,6 +110,10 @@ export class TaskMerges {
         for (const id of from)
           for (const task of await this.ports.store.neighbourhood(id))
             if (!cards.has(task.id)) cards.set(task.id, task);
+        // One that went into another task before may be a part of these too: it stands under them again when its own join is taken back.
+        const gone = (await this.ports.records.ways()).map(way => way.old).filter(id => !cards.has(id));
+        for (const task of await this.ports.store.many(gone))
+          if (task.parent !== null && from.includes(task.parent.id)) cards.set(task.id, task);
         const around = new BoardIndex([...cards.values()], index.machineId);
         const beside = from.flatMap(id => [...around.children(id), ...around.dependents(id)]).map(task => task.id);
         return { cards: [...cards.values()], held: [into, ...from, ...beside] };
@@ -119,10 +126,14 @@ export class TaskMerges {
         requireOneProject(caller, named);
         const asks = new Set<TaskId>();
         for (const old of olds) if (await this.ports.asks(old, target)) asks.add(old.id);
+        const stand = [...(await this.ports.focus.focusOfAll())];
         const plan = planMerge({
           cards: [...cards.values()],
           machineId: this.machine(),
           ...{ from, into, why: request.why, now, actor, asks },
+          joined: new Set((await this.ports.records.ways()).map(way => way.old)),
+          hidden: (await this.ports.records.into(into)).find(record => record.hidden !== undefined)?.hidden,
+          on: id => stand.flatMap(([ferret, at]) => (at?.id === id ? [ferret] : [])).sort(),
         });
         return {
           tasks: plan.tasks,
@@ -155,6 +166,12 @@ export class TaskMerges {
       async (cards, now, actor) => {
         const record = await this.standing(old);
         const target = this.required(cards, record.into);
+        // The record knows who joined them. The task's own story may not: one that was dropped before got only a note.
+        if (record.by.kind === 'owner' && caller.kind === 'ferret')
+          throw new BoardError(
+            'forbidden',
+            `the owner joined ${ref(old)} into ${ref(record.into)}, so only the owner takes that back`,
+          );
         const further = await this.ports.records.of(record.into);
         if (further?.stands === true)
           throw new BoardError(
@@ -172,6 +189,9 @@ export class TaskMerges {
           cards: [...cards.values()],
           machineId: this.machine(),
           ...{ record, why: request.why, now, actor },
+          others: (await this.ports.records.into(record.into)).some(
+            each => each.old !== old && each.hidden !== undefined,
+          ),
         });
         return {
           tasks: plan.tasks,
@@ -313,14 +333,28 @@ export class TaskMerges {
 
   /** Once after a start: a stop right after a join, or after its undo, may have kept a line or a question back. */
   async look(): Promise<void> {
-    const since = new Date(Date.parse(this.ports.clock.now()) - LOOK_BACK_MS).toISOString();
-    for (const { record, stands } of await this.ports.records.recent(since)) {
+    for (const { record, stands } of await this.recent(LOOK_BACK_MS)) {
       if (stands) await this.joined(record);
       else if (record.undoneAt !== undefined) await this.apart(record);
     }
   }
 
+  /** A ferret that had stopped runs again: a task of its own may have gone into another one meanwhile, and it hears so now. */
+  async runsAgain(ferret: string): Promise<void> {
+    for (const { record, stands } of await this.recent(AGAIN_MS))
+      if (stands)
+        await this.quietly(record.old, async () => {
+          const [old, target] = await this.both(record);
+          if (old !== undefined && target !== undefined && this.workers(record, old).includes(ferret))
+            await this.sayJoined(record, target, ferret);
+        });
+  }
+
   // ── inside ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private async recent(ms: number) {
+    return await this.ports.records.recent(new Date(Date.parse(this.ports.clock.now()) - ms).toISOString());
+  }
 
   private machine(): string {
     const machineId = this.ports.machineId();
@@ -446,17 +480,20 @@ export class TaskMerges {
       const on = [...(await this.ports.focus.focusOfAll())].filter(([, task]) => task?.id === old.id);
       for (const [ferret] of on)
         await this.ports.focus.setFocus(ferret, { id: target.id }, target.title, { anchor: true });
-      if (record.was === null) return;
-      const holder = effectiveAssignee(old);
-      if (record.by.kind === 'ferret' && record.by.ferret === holder) return;
-      const has = effectiveAssignee(target);
-      const whose = has === holder ? '' : ` ${await this.ports.names.nameOf(has)} has it.`;
-      await this.ports.tell(
-        holder,
-        `${ref(old.id)} was joined into ${ref(target.id)}: go on there.${whose} Read it first: fy task show ${target.id}`,
-        `joined.${old.id}.${record.at}`,
-      );
+      for (const ferret of this.workers(record, old)) await this.sayJoined(record, target, ferret);
     });
+  }
+
+  /** The one line of a join: the same key each time, so a ferret reads it once. Whoever joined them knows it. */
+  private async sayJoined(record: MergeRecord, target: Task, ferret: string): Promise<void> {
+    if (record.by.kind === 'ferret' && record.by.ferret === ferret) return;
+    const has = effectiveAssignee(target);
+    const whose = has === ferret ? '' : ` ${await this.ports.names.nameOf(has)} has it.`;
+    await this.ports.tell(
+      ferret,
+      `${ref(record.old)} was joined into ${ref(target.id)}: go on there.${whose} Read it first: fy task show ${target.id}`,
+      `joined.${record.old}.${record.at}`,
+    );
   }
 
   /** After the join was taken back: what still needs the owner's yes is asked again, and the ferret of the old task hears that it is its own again. */
@@ -464,16 +501,22 @@ export class TaskMerges {
     await this.quietly(record.old, async () => {
       const [old, target] = await this.both(record);
       if (old === undefined || target === undefined || old.dropped !== null || record.was === null) return;
-      const holder = effectiveAssignee(old);
-      if (effectiveAssignee(target) !== holder && (await this.ports.focus.focusOf(holder))?.id === target.id)
-        await this.ports.focus.setFocus(holder, { id: old.id }, old.title, { anchor: true });
+      for (const ferret of record.on)
+        if (effectiveAssignee(target) !== ferret && (await this.ports.focus.focusOf(ferret))?.id === target.id)
+          await this.ports.focus.setFocus(ferret, { id: old.id }, old.title, { anchor: true });
       const asked = await this.ports.askAgain(old);
-      await this.ports.tell(
-        holder,
-        `${ref(old.id)} stands by itself again, the join into ${ref(target.id)} was taken back. ${asked ?? `Go on with it where it was: fy task show ${old.id}`}`,
-        `apart.${old.id}.${record.undoneAt ?? record.at}`,
-      );
+      for (const ferret of this.workers(record, old))
+        await this.ports.tell(
+          ferret,
+          `${ref(old.id)} stands by itself again, the join into ${ref(target.id)} was taken back. ${ferret === effectiveAssignee(old) && asked !== undefined ? asked : `Go on with it where it was: fy task show ${old.id}`}`,
+          `apart.${old.id}.${record.undoneAt ?? record.at}`,
+        );
     });
+  }
+
+  /** Who works on the old task: whoever holds it, unless it was dropped before, and all who stood on it. */
+  private workers(record: MergeRecord, old: Task): readonly string[] {
+    return [...new Set([...(record.was === null ? [] : [effectiveAssignee(old)]), ...record.on])];
   }
 
   private async both(record: MergeRecord): Promise<readonly [Task | undefined, Task | undefined]> {
