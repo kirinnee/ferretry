@@ -64,6 +64,36 @@ export const DevicesFile = defineState({
   mode: 0o600,
 });
 
+// ─── held-devices.json ────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A device's record and the tags it is held to: it is known for the ferrets that carry one of them, and for nothing else. */
+const HeldDeviceRecordSchema = DeviceRecordSchema.extend({
+  /** Tags as Ferrets spells them, compared letter for letter. Never empty: a device held to nothing would read like a free one. */
+  heldTo: z.array(z.string().min(1).max(64)).min(1).max(20),
+});
+
+const HeldDevicesFileSchema = z.strictObject({
+  format: z.literal(1),
+  daemonId: DaemonIdSchema,
+  devices: z.array(HeldDeviceRecordSchema),
+});
+
+/**
+ * `state/access/held-devices.json`: the devices that are held to tags. A FILE OF ITS OWN, and none of them stands in
+ * `devices.json`: a build that does not know this file knows no such device and refuses it, where a word it does not know
+ * inside `devices.json` would make it refuse every device. A device that stands in both is held.
+ */
+export const HeldDevicesFile = defineState({
+  name: 'held-devices',
+  path: 'held-devices.json',
+  store: 'json',
+  format: 1,
+  schema: HeldDevicesFileSchema,
+  onDamaged: { narrower: 'a damaged held-devices.json shuts out every device held to tags; the other devices go on' },
+  maxBytes: 1024 * 1024, // some 1,500 devices; one past it is refused, and what stands stays
+  mode: 0o600,
+});
+
 // ─── passkeys.json ────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const StoredPasskeySchema = z.strictObject({
