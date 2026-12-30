@@ -1281,7 +1281,8 @@ task (it is snoozed, someone else) is told once that is over too.
 `fy task snooze <id> [why] --until <iso>` puts a task aside until a time; snoozed again, the new time stands in the place of the old. When the time has
 come its lead is told **once**, and woken if it rests: `&F20 was snoozed until now: the shop opens (next: fy task unblock F20 --kind snoozed).` The date of
 `fy task block --nudge <iso>` is told the same way while the wait is still open: `&F20 still waits on &F18. You asked to hear of it now.` Both are found by the
-board's tick, within a minute. The board moves nothing: the lead goes on.
+board's tick, within a minute. The board moves nothing: the lead goes on. From that time the snooze holds nothing: a task still untouched then goes stale like
+any other, and the Warden tells its lead. A date of `--nudge` more than a day old is not said any more.
 
 ## PR facts move stages
 

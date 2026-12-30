@@ -378,6 +378,18 @@ describe('the sweep plan: a time its lead named has come', () => {
     should(plan(task).due.map(each => each.message)).eql(['&F2 still waits on &F9. You asked to hear of it now.']);
     should(plan(over).due).eql([]);
   });
+
+  it('should not say a date of long ago on another wait, but always a snooze', () => {
+    const nudgeAt = ago(30 * 24 * HOUR);
+    const waits = (kind: string) => view(childTask([], { worldBlocks: [wait({ kind, nudgeAt })] } as Partial<Task>));
+    const onTask = view(
+      childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'legal-review', nudgeAt }] } as Partial<Task>),
+      { blockedBy: [{ id: 'F9' }] },
+    );
+
+    should([plan(waits('access')).due, plan(onTask).due]).eql([[], []]);
+    should(plan(waits('snoozed')).due).have.length(1);
+  });
 });
 
 describe('a look at once', () => {

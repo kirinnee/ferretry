@@ -29,7 +29,7 @@ import {
   type TaskView,
   formatTaskRef,
   isNonCardOpen,
-  openNonCardBlocks,
+  heldByWorld,
   type SweepFile,
   workLaneName,
 } from '../../../contract/index.ts';
@@ -144,9 +144,12 @@ const shippedBlockers = (
 const come = (nudgeAt: string | undefined, now: string): nudgeAt is string =>
   nudgeAt !== undefined && Date.parse(nudgeAt) <= Date.parse(now);
 
-/** Whether something that is no task still holds `view`: a snooze whose time has come holds nothing. */
-const heldByWorld = (view: TaskView, now: string): boolean =>
-  openNonCardBlocks(view).some(wait => wait.kind !== SNOOZED_KIND || !come(wait.nudgeAt, now));
+/** A date named on a wait that is no snooze is not said when it came longer ago than this: many were stored before anybody read them. */
+const OLD_DATE_MS = 24 * 60 * 60_000;
+
+/** {@link come}, for a wait that is no snooze: the time has come, and not long ago. */
+const cameLately = (nudgeAt: string | undefined, now: string): nudgeAt is string =>
+  come(nudgeAt, now) && Date.parse(now) - Date.parse(nudgeAt) <= OLD_DATE_MS;
 
 /** Every wait of `view` whose named time has come while it is still open. */
 const dueWaits = (view: TaskView, now: string): readonly Due[] => {
@@ -157,12 +160,14 @@ const dueWaits = (view: TaskView, now: string): readonly Due[] => {
     key: `due.${view.id}.${on}.${nudgeAt}`,
     mark: `${view.id}:due:${on}:${nudgeAt}`,
   });
-  const world = (view.worldBlocks ?? []).flatMap(wait =>
-    isNonCardOpen(wait) && come(wait.nudgeAt, now) ? [due(wait.nudgeAt, wait.kind, dueMessage(view, wait))] : [],
-  );
+  const world = (view.worldBlocks ?? []).flatMap(wait => {
+    if (!isNonCardOpen(wait)) return [];
+    const says = wait.kind === SNOOZED_KIND ? come : cameLately;
+    return says(wait.nudgeAt, now) ? [due(wait.nudgeAt, wait.kind, dueMessage(view, wait))] : [];
+  });
   const stillWaits = new Set(view.blockedBy.map(refKey));
   const tasks = view.dependsOn.flatMap(wait =>
-    stillWaits.has(refKey(wait.task)) && come(wait.nudgeAt, now)
+    stillWaits.has(refKey(wait.task)) && cameLately(wait.nudgeAt, now)
       ? [due(wait.nudgeAt, wait.task.id, dueMessage(view, { kind: wait.until, note: wait.note }, wait.task))]
       : [],
   );
@@ -209,7 +214,7 @@ export const planSweep = (
   for (const view of board.views) {
     if (!isOpen(view)) continue;
     const waited = memory.seen[view.id]?.blockedBy ?? [];
-    const held = heldByWorld(view, now);
+    const held = heldByWorld(view, nowMs);
     const go = goAhead(view, waited, held, memory.sweptAt, byId);
     if (go !== null) goAheads.push(go);
     // While something else holds it, what has shipped meanwhile is kept: it is said with the go-ahead.
