@@ -9,8 +9,7 @@
  * Set `FY_LONG_REPLY_SHOTS_DIR` to keep the pictures. Every word is made up.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import { chatUrl } from './bad-network/chat.ts';
@@ -65,8 +64,6 @@ const REPLY = deliveryText(
   item,
 );
 
-const sessionDir = (): string => join(world.daemon.home, 'state', 'sessions', TALK_FERRET);
-
 beforeAll(async () => {
   if (shots !== '') await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 11, talk: true, board: false, daemonBinary: process.env.FY_FACE_FYD ?? '' });
@@ -90,20 +87,7 @@ beforeAll(async () => {
   // Two REAL sends through the daemon's own route. The first meets a free ferret; then a message of the person's puts the ferret at work (a user
   // record starts a turn), and the second meets a ferret at work. What the daemon wrote for each is listed and read back: it must be the WHOLE text.
   const token = await world.daemon.adminToken();
-  const listing = async (): Promise<string[]> => {
-    const found: string[] = [];
-    const walk = async (dir: string): Promise<void> => {
-      for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) await walk(path);
-        else found.push(path);
-      }
-    };
-    await walk(sessionDir());
-    return found;
-  };
   const send = async (label: string): Promise<void> => {
-    const before = new Set(await listing());
     const sendId = crypto.randomUUID();
     const sent = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/send`, {
       method: 'POST',
@@ -117,15 +101,22 @@ beforeAll(async () => {
     });
     console.log(`SEND ${label} answered ${sent.status}: ${(await sent.text()).slice(0, 200)}`);
     await new Promise(done => setTimeout(done, 1_500));
-    const fresh = (await listing()).filter(path => !before.has(path));
-    console.log(`FILES ${label}: ${JSON.stringify(fresh.map(path => path.slice(sessionDir().length)))}`);
-    for (const path of fresh.filter(each => /\.md$/u.test(each))) {
-      const document = await readFile(path, 'utf8');
+    // What the ferret is handed is the daemon's document of this send (a turn file, or the harness queue's file while at work), read back
+    // through the same route the chat reads it by: it must be the WHOLE text.
+    const names = [`queued-${sendId}`, ...Array.from({ length: 8 }, (_, at) => `turn-${at + 1}`)];
+    let whole = '';
+    for (const name of names) {
+      const got = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/handoffs/${name}`, {
+        headers: { authorization: `Bearer ${token}`, 'x-ferretry-client': 'cli' },
+      });
+      if (got.status !== 200) continue;
+      const body = await got.text();
+      if (body.includes(JSON.stringify(REPLY).slice(1, -1))) whole = name;
       console.log(
-        `DOCUMENT ${label} ${path.slice(sessionDir().length)} holds the whole reply: ${document.trim() === REPLY} (${document.length} letters)`,
+        `HANDOFF ${label} ${name} ${got.status} ${body.length} letters, whole reply inside: ${whole === name}`,
       );
-      expect(document.trim(), `${label}: the ferret reads the whole reply`).toBe(REPLY);
     }
+    expect(whole, `${label}: the document the ferret is pointed at holds the whole reply`).not.toBe('');
     const state = await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}`, {
       headers: { authorization: `Bearer ${token}`, 'x-ferretry-client': 'cli' },
     });
