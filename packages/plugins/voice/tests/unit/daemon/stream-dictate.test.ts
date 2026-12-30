@@ -35,17 +35,77 @@ const settle = async (): Promise<void> => {
 
 const dictate = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' } as const;
 
-async function rig(options: { text?: string; mayChat?: () => boolean; logged?: [string, object | undefined][] } = {}) {
+/**
+ * A socket that goes bad: it delivers like waiting-socket.ts until `choke()`, then takes every frame and delivers none until
+ * `release()`; a close throws away what still waits, as the kernel's does.
+ */
+function badLine(
+  arrived: (frame: Uint8Array) => void,
+  closed: (code: number, reason: string) => void,
+  sent: () => void,
+) {
+  const waiting: Uint8Array[] = [];
+  const listeners = new Set<() => void>();
+  let choked = false;
+  const socket: SocketDownstream = {
+    send(frame) {
+      waiting.push(frame as Uint8Array);
+      sent();
+      if (!choked) queueMicrotask(release);
+      return (frame as Uint8Array).byteLength;
+    },
+    close(code, reason) {
+      waiting.length = 0;
+      closed(code, reason);
+    },
+    bufferedBytes: () => waiting.reduce((sum, frame) => sum + frame.byteLength, 0),
+    drained(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  function release(): void {
+    for (const frame of waiting.splice(0)) arrived(frame);
+    for (const listener of [...listeners]) if (listeners.delete(listener)) listener();
+  }
+  return {
+    socket,
+    release,
+    choke: (): void => {
+      choked = true;
+    },
+  };
+}
+
+async function rig(
+  options: { text?: string; mayChat?: () => boolean; logged?: [string, object | undefined][]; badLine?: boolean } = {},
+) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
   const sent: string[] = [];
   let counter = 0;
   let ended = 0;
-  const downstream: SocketDownstream = waitingSocket(
-    frame => void frames.push(frame),
-    (code, reason) => void closes.push({ code, reason }),
-  );
+  const arrived = (frame: Uint8Array): void => void frames.push(frame);
+  // The clock's own count of milliseconds, to say when the last unit went out and when the close came.
+  let elapsed = 0;
+  let lastSentAt = 0;
+  let closedAt: number | undefined;
+  const step = async (ms: number): Promise<void> => {
+    elapsed += ms;
+    await clock.advance(ms);
+  };
+  const closed = (code: number, reason: string): void => {
+    closedAt ??= elapsed;
+    closes.push({ code, reason });
+  };
+  const line =
+    options.badLine === true
+      ? badLine(arrived, closed, () => {
+          lastSentAt = elapsed;
+        })
+      : undefined;
+  const downstream: SocketDownstream = line?.socket ?? waitingSocket(arrived, closed);
   const stream = new VoiceStream({
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
@@ -78,7 +138,7 @@ async function rig(options: { text?: string; mayChat?: () => boolean; logged?: [
   const snapshots = (): StreamSnapshot[] => frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot);
   const talk = async (ms: number, opts: { loud?: boolean; control?: StreamControl } = {}): Promise<void> => {
     for (let at = 0; at < ms; at += 40) {
-      await clock.advance(40);
+      await step(40);
       const latest = frames.at(-1);
       if (latest !== undefined) echo = decodeDownlinkUnit('clean', latest).snapshot.nonce;
       // The control rides one unit only, as the browser's does.
@@ -102,6 +162,15 @@ async function rig(options: { text?: string; mayChat?: () => boolean; logged?: [
   };
   return {
     stream,
+    /** Waits in 100 ms steps, `ms` in all. */
+    wait: async (ms: number): Promise<void> => {
+      for (let at = 0; at < ms; at += 100) await step(100);
+    },
+    /** How long ago the last unit went out, and how long after it the close came (`undefined`: not yet). */
+    sinceLastSend: () => elapsed - lastSentAt,
+    closeCameAfter: () => (closedAt === undefined ? undefined : closedAt - lastSentAt),
+    release: () => line?.release(),
+    choke: () => line?.choke(),
     talk,
     revisions,
     snapshots,
@@ -205,6 +274,38 @@ describe('dictation on the machine (V-6a)', () => {
     await r.talk(4_000);
     expect(r.revisions().filter(revision => revision.final)).toEqual([{ text: long, final: true }]);
     expect(r.closes).toEqual([STREAM_CLOSES.ended]);
+  });
+
+  test('the last unit of a dictation waits for a bad line: the text arrives when the socket empties 3 s after it went out, and nothing closed before', async () => {
+    const r = await rig({ badLine: true });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    r.choke();
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    expect(r.closes).toEqual([]);
+    await r.wait(3_000 - r.sinceLastSend()); // a call's 1 s is long past
+    expect(r.closes).toEqual([]);
+    r.release();
+    await settle();
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
+    expect(r.revisions().filter(revision => revision.final)).toHaveLength(1);
+  });
+
+  test('a dictation whose socket never empties is closed 5 s after its last unit, not before', async () => {
+    const r = await rig({ badLine: true });
+    r.start(dictate);
+    await r.talk(400);
+    await r.talk(1_000, { loud: true });
+    r.choke();
+    await r.talk(200, { control: 'muted' });
+    await r.talk(1_000);
+    await r.wait(8_000);
+    expect(r.closes).toEqual([STREAM_CLOSES.ended]);
+    const after = r.closeCameAfter() ?? -1;
+    expect(after).toBeGreaterThanOrEqual(5_000);
+    expect(after).toBeLessThan(5_300);
   });
 
   test('a dictate start that asks for the reply voice or a pause style is a protocol error', async () => {

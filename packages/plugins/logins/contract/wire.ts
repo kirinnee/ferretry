@@ -1163,6 +1163,8 @@ export const ClaudeLoginFlowSchema = z.discriminatedUnion('state', [
      * still awaiting a code has not expired. Cleared by the next submission.
      */
     lastCode: HarnessLoginLastCodeSchema.extract(['rejected']).optional(),
+    /** A code is with Claude and its answer is still out, so there is nothing to bring back right now. */
+    checking: z.literal(true).optional(),
   }),
   z.strictObject({ harness: z.literal('claude-code'), ...flowShape, state: z.literal('complete') }),
   z.strictObject({ harness: z.literal('claude-code'), ...flowShape, state: z.literal('failed'), ...failureShape }),

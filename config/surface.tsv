@@ -2178,6 +2178,7 @@ route	GET /v1/devices/:worker/:phone/tree
 route	GET /v1/diagnostics/profile/:id
 route	GET /v1/doctor
 route	GET /v1/dora/tasks/:taskId
+route	GET /v1/dora/tasks/:taskId/weeks
 route	GET /v1/events
 route	GET /v1/feed
 route	GET /v1/ferrets
@@ -2609,6 +2610,7 @@ route	POST /v1/chatgpt-signin/sign-in/:flowId
 route	POST /v1/claude-code/update
 route	POST /v1/codex/update
 route	POST /v1/config/asks/answer
+route	POST /v1/config/asks/undo
 route	POST /v1/config/confirm
 route	POST /v1/config/confirm-set
 route	POST /v1/config/discard

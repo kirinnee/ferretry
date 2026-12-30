@@ -35,6 +35,7 @@ import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreen
 import { useNow } from '@ferretry/app/ui';
 import {
   AGENDA_CONVERSATION_SLOT,
+  AGENDA_ITEM_NOTES_SLOT,
   AGENDA_ITEM_WORK_SLOT,
   type AgendaConversationSlotProps,
   type AskRow,
@@ -73,6 +74,7 @@ import {
   askAnswers,
   boardOf,
   descriptionTextTarget,
+  FORM_ANSWER_LIMIT,
   formAnswer,
   isMachineAsk,
   notNeededBody,
@@ -792,7 +794,7 @@ export function AskPage({
       (goesWithWords(held, picked) ||
         (picked.type === 'choice' && asksForWords({ raiser: subject?.raiser }, picked.choice)));
     const along = !without && (takesWords(subject?.raisedBy, held) || goes) ? words() : '';
-    const over = tooLong(along);
+    const over = tooLong(along, picked.type === 'choice' && wantedNow === undefined);
     if (over !== undefined) {
       working(false);
       setHint(over);
@@ -1599,11 +1601,15 @@ export function AskPage({
             ? {}
             : {
                 about: {
-                  item: itemOnScreen({ id: subject.id, title: plainTitle(subject.title), answers }, readyRound).item,
+                  item: itemOnScreen(shown, readyRound),
                   ...(open && !wordsAnswer && inWords === undefined ? { needsPress: true } : {}),
                 },
               }),
           ...(answerable ? { answersGoTo } : {}),
+          ...(wantedNow === undefined &&
+          (stayed !== null || (wordsAnswer && filled === undefined && olderForm.state !== 'ready'))
+            ? { most: FORM_ANSWER_LIMIT }
+            : {}),
           ...(open ? {} : { closed: true as const }),
           topic: plainTitle(subject.title),
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),
@@ -2051,6 +2057,16 @@ export function AskPage({
             </p>
           ) : null}
         </div>
+        {/* Short notes from any plugin, on a ferret's own item alone: a note may hold a ferret's words, and none stand above a yes Ferretry asks for. */}
+        {ferretsOwn ? (
+          <PanelSlot
+            daemon={daemon}
+            props={{ stamp: String(shown?.version ?? 0) }}
+            quietWhenOff
+            slot={AGENDA_ITEM_NOTES_SLOT}
+            subject={subject.id}
+          />
+        ) : null}
         <AskReferences ferret={subject.from} runtime={runtime} shown={shownText}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>

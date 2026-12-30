@@ -1,4 +1,4 @@
-import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
+import { ownWordsOf, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { taskTitleFor } from '@ferretry/core-ferrets/contract';
 import { SECRET_TOKEN_SOURCE, shownWord } from '@ferretry/std/credential-words';
 import { CONVERSATION_NAME_MAX, CONVERSATION_PREVIEW_MAX } from '../../../contract/index.ts';
@@ -339,13 +339,22 @@ const GREETING_ONLY = /^(?:(?:hey|hi|hello|yo|ok|okay|thanks|thank you|thx)[\s,.
 const GREETING_TITLE = 'New conversation';
 
 /**
+ * What a title is made from. A reply to an agenda item brings the item's question along, so it is the person's own words in it; a press alone
+ * holds none, and then the chat is about the item: its title names it, never the program's line around it.
+ */
+function titleSource(message: string): string {
+  const own = ownWordsOf(message);
+  if (own.trim() !== '') return own;
+  return readOwnerReply(message)?.parts.at(0)?.items.at(0)?.title ?? '';
+}
+
+/**
  * A title made from the first thing the owner said: its first heading, else its first sentence that names work, at most five
  * words (`taskTitleFor`'s rule), from the text AFTER the scrub. The made title is scrubbed once more, as any title is.
  * `undefined` when nothing readable is left (the caller's fallback shows the message's own opening instead).
  */
 export function deriveTitle(message: string, scrub: ScrubText): string | undefined {
-  // A reply to an agenda item brings the item's question along: the title is made of the person's own words in it, never of the program's or the ferret's.
-  const firstMessage = ownWordsOf(message);
+  const firstMessage = titleSource(message);
   // FAIL CLOSED: a message that names a credential makes no heuristic title (the masking below is the second layer, not the first).
   if (hasCredentialCue(firstMessage)) return undefined;
   // Masked from the WHOLE message, then cut to what a title reads: a value that crosses the cut is gone before it.

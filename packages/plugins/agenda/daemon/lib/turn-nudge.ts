@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
+import {
+  ANSWER_ON_ITEM,
+  ASK_REFERENCE_SIGIL,
+  ownerAsks,
+  parseAgendaMessage,
+  readOwnerReply,
+  withoutOurParts,
+} from '@ferretry/core-asks/contract/v2';
 import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -126,7 +133,10 @@ const isBoardSendBack = (text: string, sends: readonly NudgeSend[]): boolean => 
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {
   const [first] = parseAgendaMessage(opener)?.parts ?? [];
-  return first?.kind === 're' ? [...new Set(first.items.map(item => item.id))] : [];
+  if (first?.kind === 're') return [...new Set(first.items.map(item => item.id))];
+  // The box beside an item sends "The owner wrote about ^A5 (title):" with its words: the item was discussed as much as with `[re ^A5 …]`.
+  const wrote = /^\s*The owner wrote about /u.test(opener) ? readOwnerReply(opener)?.parts[0] : undefined;
+  return wrote?.kind === 're' ? [...new Set(wrote.items.map(item => item.id))] : [];
 };
 
 /**
@@ -413,7 +423,8 @@ async function answeredWithTypedWords(
   opener: string,
   typedOn: (item: string) => Promise<string | undefined>,
 ): Promise<boolean> {
-  const delivered = DELIVERED_ANSWER.exec(opener);
+  // What the item asked is ours, wherever it stands in the text: the words are what is left.
+  const delivered = DELIVERED_ANSWER.exec(withoutOurParts(opener));
   if (delivered?.[1] !== undefined) {
     const typed = squeezed((await typedOn(delivered[1]).catch(() => undefined)) ?? '');
     if (typed.split(' ').length >= HELD_WORDS_MIN && borderHeld(squeezed(delivered[2] ?? ''), typed)) return true;

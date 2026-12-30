@@ -1,8 +1,9 @@
 import { Places } from '@ferretry/core-asks/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
 import { BoardPort } from '@ferretry/plugin-board/contract';
+import { UlSpaces } from '@ferretry/plugin-ul/contract';
 import { MARKS } from './contract/state.ts';
 
 const GUARD = {
@@ -21,7 +22,7 @@ export default definePlugin({
   api: 5,
   core: false,
   startsOff: true,
-  kinds: ['command'],
+  kinds: ['command', 'view'],
 
   // Who raised an item and what it is about; who leads whom.
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
@@ -83,7 +84,17 @@ export default definePlugin({
   // How the parts of a project are set up, when the owner asks for it; what one task stands in reaches its ferret through the places.
   instructions: [{ id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } }],
 
+  // The section that says which context a thing stands in: on a task's page (Board's `card.detail`), a topic's and an item's, each in a slot its page
+  // offers to every plugin. With this plugin off no panel is placed, and no page asks for anything (app/views/mark-panel.tsx).
+  ui: {
+    panels: [
+      panel('card.detail', { id: 'mark-task', order: 40 }),
+      panel('topics.notes', { id: 'mark-topic', order: 10 }),
+      panel('agenda.item-notes', { id: 'mark-item', order: 10 }),
+    ],
+  },
+
   data: { state: [MARKS] },
-  hooks: { takes: [{ hook: Places }] },
+  hooks: { takes: [{ hook: Places }, { hook: UlSpaces }] },
   permissions: { roots: ['work'] },
 });

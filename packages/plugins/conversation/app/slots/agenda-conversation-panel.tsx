@@ -43,6 +43,8 @@ export interface AgendaConversationProps {
   readonly onDraft?: (words: string) => void;
   /** The item as the page shows it: a message typed under it carries all of it to the ferret. */
   readonly about?: AskReply['about'];
+  /** The most letters Send's answer holds: longer words go as a message about the ask. */
+  readonly most?: AskReply['most'];
   /** Who gets an answer pressed on the ask: this ferret or the plugin that raised it. Absent: it has no button to press. */
   readonly answersGoTo?: 'ferret' | 'plugin';
   /** The ask is closed: the box says "Reply to <ferret>". */
@@ -116,6 +118,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
     onUsable,
     onDraft,
     about,
+    most,
     answersGoTo,
     closed,
     fields,
@@ -138,6 +141,7 @@ function ItemConversation(props: AgendaConversationProps): ReactNode {
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof about === 'object' && about !== null ? { about } : {}),
+        ...(typeof most === 'number' ? { most } : {}),
         ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
         ...(closed === true ? { closed } : {}),
         ...(Array.isArray(tasks) ? { tasks } : {}),
