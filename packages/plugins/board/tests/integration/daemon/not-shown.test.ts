@@ -177,7 +177,7 @@ describe('a plan no item shows', () => {
     await w.later(0.5);
     expect([await w.words(), w.notices().length, (await w.waits()).length]).toEqual([[], 0, 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1), which`)]);
     await w.later(9);
     expect(await w.waits()).toHaveLength(0);
     await w.later(3);
@@ -263,7 +263,7 @@ describe('a plan no item shows', () => {
     await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining('Approve is away until you write that item again')]);
+    expect(await w.words()).toEqual([expect.stringContaining('Approve is away until that item is written again')]);
     await w.later(13);
     expect(await w.waits()).toHaveLength(1);
     expect(w.notices()).toEqual([]);
@@ -443,7 +443,7 @@ describe('the plan of a task that was joined into another one', () => {
     await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1), which`)]);
     await w.later(12);
     expect(w.notices()).toEqual([]);
     expect(await w.waits()).toHaveLength(1);

@@ -61,6 +61,8 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
   const items = new PullNoticesAsks(needs.asks);
   /** Why the owner's items were last refused: said once, and tried again at each beat. */
   let refused: string | undefined;
+  /** What was last said of what is left for the owner, so that a beat that fails again says nothing twice. */
+  let lastWarned: string | undefined;
   const asked = async <Answer>(work: () => Promise<Answer>): Promise<Answer | undefined> => {
     try {
       const answer = await work();
@@ -114,15 +116,22 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
     namedBy: async (ferret, pulls) => await asked(async () => await items.namedBy(ferret, pulls)),
-    items: async (wanted, isEarly) =>
-      await leaveOnTasks(wanted, isEarly, {
+    items: async (wanted, isEarly) => {
+      const through = await leaveOnTasks(wanted, isEarly, {
         hand: needs.hand,
         look: needs.look,
         over: needs.over,
         tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
         leave: needs.leave,
-        warn: message => needs.diagnostics.warn(message),
-      }),
+        warn: message => {
+          // Said once while it stays so: the next beat asks again.
+          if (message !== lastWarned) needs.diagnostics.warn(message);
+          lastWarned = message;
+        },
+      });
+      if (through) lastWarned = undefined;
+      return through;
+    },
     mintSendId: () => `board-notice-${needs.kernel.ids.mint('notice')}`,
     now: () => clock.now() as string,
     bin: 'fy',
