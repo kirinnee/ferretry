@@ -6,15 +6,12 @@ import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts'
 
 /**
  * WHAT A FERRET IS TOLD OF OTHER FERRETS: the open topics and items of the ferrets of ITS project, and of nobody else. Made-up ferrets: amber and
- * birch work in one project, cedar in another, dune, elm and ivy in a third (the last two have ended), moss and nell in none, the Warden started fern, and nobody can read who gale is.
+ * birch work in one project, cedar in another, moss and nell in none, the Warden started fern, and nobody can read who gale is.
  */
 const FACTS: Record<string, { ended: boolean; project?: string; parent?: string; warden?: true }> = {
   'f-amber': { ended: false, project: 'orchard' },
   'f-birch': { ended: false, project: 'orchard' },
   'f-cedar': { ended: false, project: 'bakery' },
-  'f-dune': { ended: false, project: 'cellar' },
-  'f-elm': { ended: true, project: 'cellar' },
-  'f-ivy': { ended: true, project: 'cellar', parent: 'f-dune' },
   'f-moss': { ended: false, project: 'unfiled' },
   'f-nell': { ended: false },
   'f-hazel': { ended: false, project: 'orchard' },
@@ -78,31 +75,21 @@ const said = (made: Awaited<ReturnType<typeof send>>): string => {
 const othersOf = async (ferret: string) => (await topics.ownTopics(ferret))?.others;
 
 describe('the other ferrets of one project', () => {
-  test('a like topic is told of within the project, its words masked, and never across projects', async () => {
-    const id = idOf(await topic('f-amber', `Garden fence posts ${SAVED}`));
-    const refused = said(await topic('f-birch', 'Posts for the garden fences'));
-    expect(refused).toContain(`#T${id.slice(1)} «Garden fence posts [secret]»`);
-    expect(refused).toContain('and it is f-amber');
-    expect(refused).toContain('fy send f-amber');
-    expect(refused).not.toContain(SAVED);
-    idOf(await topic('f-cedar', 'Posts for the garden fences'));
-  });
-
-  test('a like item is told of wherever it stands, within the project only', async () => {
-    const amber = idOf(await topic('f-amber', 'Kitchen'));
-    const birch = idOf(await topic('f-birch', 'Winter jobs'));
-    const cedar = idOf(await topic('f-cedar', 'Bakery jobs'));
-    const first = idOf(await item('f-amber', amber, 'The kitchen tap is leaking'));
-    const refused = said(await item('f-birch', birch, 'Fix the leaking tap in the kitchen'));
-    expect(refused).toContain(`^${first} «The kitchen tap is leaking»`);
-    expect(refused).toContain('you cannot rewrite it. The same thing? fy agenda add --file <the same file> ');
-    expect(refused).toContain(`--same-as ${first} --reason`);
-    idOf(await item('f-cedar', cedar, 'Fix the leaking tap in the kitchen'));
-    // With the reason the same words go through, and the own one is then named before the other ferret's.
-    const own = idOf(await item('f-birch', birch, 'Fix the leaking tap in the kitchen', 'this is the tap outside'));
-    const both = said(await item('f-birch', birch, 'Leaking tap of the kitchen'));
-    expect(both.indexOf(`1. ^${own} `)).toBeGreaterThan(-1);
-    expect(both.indexOf(`2. ^${first} `)).toBeGreaterThan(both.indexOf(`1. ^${own} `));
+  test('a like topic and a like item of another ferret are made with no word of theirs; a double of its own is still stopped', async () => {
+    const kitchen = idOf(await topic('f-amber', `Garden fence posts ${SAVED}`));
+    const jobs = idOf(await topic('f-birch', 'Posts for the garden fences'));
+    const first = idOf(await item('f-amber', kitchen, 'The kitchen tap is leaking'));
+    const own = idOf(await item('f-birch', jobs, 'The kitchen tap is leaking'));
+    // On the very topic of the other one neither.
+    const beside = idOf(await item('f-birch', kitchen, 'The attic window rattles'));
+    idOf(await item('f-amber', kitchen, 'The attic window rattles'));
+    const again = said(await item('f-birch', kitchen, 'Fix the leaking tap in the kitchen'));
+    expect(again).toContain(`^${own} «The kitchen tap is leaking»`);
+    expect(again).not.toContain(first);
+    const topicAgain = said(await topic('f-birch', 'Garden fence and its posts'));
+    expect(topicAgain).toContain(`#T${jobs.slice(1)} «Posts for the garden fences»`);
+    expect(topicAgain).not.toContain(`#T${kitchen.slice(1)}`);
+    expect(beside).not.toBe(own);
   });
 
   test('the title of an item is masked wherever a topic lists it: the topic, its items, the page of its lead', async () => {
@@ -151,48 +138,11 @@ describe('the other ferrets of one project', () => {
     await loose('f-birch', 'Garden plan');
     // One title inside the other is the same thing only among those on one topic: these are two questions.
     idOf(await item('f-amber', shop, 'Garden plan for the second house'));
-    // The very same words are told of all the same.
-    expect(said(await item('f-amber', shop, 'Merge the price page'))).toContain(`^${price} `);
+    // Nor are the very same words.
+    expect(idOf(await item('f-amber', shop, 'Merge the price page'))).not.toBe(price);
   });
 
-  test('of a ferret that has ended the words say so, and never to write to it', async () => {
-    const bench = idOf(await topic('f-elm', 'Bench under the walnut tree'));
-    const first = idOf(await item('f-elm', bench, 'Oil for the walnut bench'));
-    const second = idOf(await item('f-elm', bench, 'Screws of the porch lamp'));
-    const onTopic = said(await topic('f-dune', 'The bench under the walnut tree'));
-    expect(onTopic).toContain(
-      `and it is f-elm's, who has ended: your items may stand on it: \`topic: T${bench.slice(1)}\`.`,
-    );
-    const own = idOf(await topic('f-dune', 'Evening jobs'));
-    const one = said(await item('f-dune', own, 'Oil for the walnut bench'));
-    expect(one).toContain(`^${first} «Oil for the walnut bench»`);
-    expect(one).toContain('who has ended: you cannot rewrite it. If yours is needed all the same');
-    idOf(await item('f-dune', own, 'Screws of the porch lamp', 'fixture'));
-    const both = said(await item('f-dune', own, 'Screws of the porch lamp'));
-    expect(both).toContain(`^${second} «Screws of the porch lamp» (f-elm's, open)`);
-    expect(both).toContain('you cannot rewrite it, and its ferret has ended');
-    for (const words of [onTopic, one, both]) expect(words).not.toContain('fy send');
-  });
-
-  test('of one that has ended below a living ferret the words name that one', async () => {
-    const pond = idOf(await topic('f-ivy', 'Lilies of the pond'));
-    const first = idOf(await item('f-ivy', pond, 'Pump of the pond is loud'));
-    expect(said(await topic('f-elm', 'Lilies of the pond'))).toContain(
-      'to change it, tell f-dune, who is above it (fy send f-dune',
-    );
-    const own = idOf(await topic('f-elm', 'Night noises'));
-    const one = said(await item('f-elm', own, 'Pump of the pond is loud'));
-    expect(one).toContain(`^${first} `);
-    expect(one).toContain(
-      "it is f-ivy's, who has ended: you cannot rewrite it. Tell f-dune, who is above it (fy send f-dune",
-    );
-    idOf(await item('f-elm', own, 'Pump of the pond is loud', 'fixture'));
-    const both = said(await item('f-elm', own, 'Pump of the pond is loud'));
-    expect(both).toContain('and its ferret has ended, tell f-dune, who is above it: fy send f-dune');
-    for (const words of [one, both]) expect(words).not.toContain('fy send f-ivy');
-  });
-
-  test('a ferret with no project has no neighbours: no title, no comparison, and no item on another’s topic', async () => {
+  test('a ferret with no project has no neighbours: no title, and no item on another’s topic', async () => {
     const lid = idOf(await topic('f-moss', 'Rain barrel lid'));
     idOf(await topic('f-nell', 'Lid of the rain barrel'));
     idOf(await topic('f-birch', 'Lid of the rain barrel'));
@@ -220,7 +170,7 @@ describe('the other ferrets of one project', () => {
       'Bee hives',
       'Mill wheel',
     ]);
-    // Five of these, and the winter jobs and the lid of the rows above.
+    // Five of these, and the posts and the lid of the rows above.
     expect(others?.count).toBe(7);
     expect(others).not.toHaveProperty('more');
     // Asked for the rows above already, and it never changes.
@@ -344,7 +294,7 @@ describe('the other ferrets of one project', () => {
       activity: () => 'unavailable',
       ferretFacts: async ferret => FACTS[ferret],
     }).ownTopics('f-amber');
-    expect(own?.topics.map(each => each.topic.title)).toContain('Kitchen');
+    expect(own?.topics.map(each => each.topic.title)).toContain('Shop papers');
     expect(own).not.toHaveProperty('others');
   });
 });
