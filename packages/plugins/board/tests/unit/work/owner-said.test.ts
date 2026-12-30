@@ -84,6 +84,48 @@ describe('what the owner wrote about a task', () => {
     expect(await ledger([{ message: about }]).ownerOn('f1', task())).toEqual(['Write a plan']);
   });
 
+  test('one more line on an item opens no work from here (the item is read for that), and the brakes still hear it', async () => {
+    const since = '2026-12-24T11:00:00.000Z';
+    const line = { message: `^A5 ${GO}`, sendId: 'more:A5/r1', by: { kind: 'owner' } };
+    const its = task();
+    expect(await ledger([line]).ownerOn('f1', its)).toEqual([]);
+    expect(await ledger([{ ...line, message: `^A5 &F1 ${GO}` }]).ownerFor('f1', its)).toEqual([]);
+    // Nor as the words the task was made from: they stand on the item alone.
+    expect(await ledger([line]).ownerOn('f1', task(GO))).toEqual([]);
+    // What the item says for this task counts, and so does the same sentence typed in the chat.
+    expect(await ledger([line], ['make it small']).ownerOn('f1', its)).toEqual(['make it small']);
+    expect(await ledger([line, { message: GO }]).ownerOn('f1', its)).toEqual([GO]);
+    // "Build it" on ^A2, then "wait" on ^A5: the press is no plain yes any more.
+    expect(await ledger([line]).wroteSince('f1', since)).toBe(true);
+    expect((await ledger([line]).writtenSince('f1', since)).map(each => each.text)).toEqual([GO]);
+    expect((await ledger([line]).all('f1'))[0]?.byOwner).toBe(true);
+  });
+
+  test('several messages in one turn: a reply on the number of a joined item opens nothing, his other line does', async () => {
+    const by = { kind: 'owner', feature: 'Several' };
+    const onJoined = aboutItemText(
+      { id: 'A7', title: 'Fence paint (joined into ^A3)', questions: [] } as ReplyItem,
+      GO,
+    );
+    const both = ledger([{ message: `make it blue\n\n${onJoined}`, by }], [], ['make it blue', GO]);
+    expect(await both.ownerOn('f1', task())).toEqual(['make it blue']);
+    expect(await ledger([{ message: onJoined, by }], [], [GO]).ownerOn('f1', task())).toEqual([]);
+    // An answer pressed there with words beside it, which stand on a line of their own behind the box marker.
+    const pressed = deliveryText(
+      '^A7',
+      'Fence paint (joined into ^A3)',
+      { effect: 'choose', choice: 'red', text: GO },
+      'host',
+    );
+    const turn = `${pressed}\n\n${onJoined}`;
+    for (const message of [pressed, turn, `make it blue\n\n${turn}`])
+      expect(await ledger([{ message, by }], [], ['make it blue', GO]).ownerOn('f1', task())).toEqual(
+        message.startsWith('make') ? ['make it blue'] : [],
+      );
+    // The brakes go on hearing it.
+    expect(await ledger([{ message: onJoined, by }], [], [GO]).wroteSince('f1', '2026-12-24T11:00:00.000Z')).toBe(true);
+  });
+
   test('a ferret that repeats his old words does not make them new', async () => {
     const rows = [
       { message: GO, at: '2026-12-24T10:00:00.000Z' },

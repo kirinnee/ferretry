@@ -1,3 +1,4 @@
+import { withoutRepliesOnJoined } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import {
   type ConversationApi,
@@ -28,6 +29,13 @@ const byPerson = (sent: Sent): boolean =>
  */
 const isHis = (sent: Sent): boolean =>
   byPerson(sent) && !/^(?:board|work-next:|work-lead:|deliver:|tell:)/u.test(sent.sendId);
+
+/**
+ * A message that may OPEN WORK (`read`, and nothing else): his, and no further line he wrote on an item (`more:`). Such a line is read from the ITEM
+ * ({@link OwnerAnswers}), where it is asked which work it is about; here it would count for any. The brakes keep reading it (`wroteSince`,
+ * `writtenSince`): a press he made before he wrote again is no plain yes, wherever he wrote.
+ */
+const mayOpen = (sent: Sent): boolean => isHis(sent) && !sent.sendId.startsWith('more:');
 
 const folded = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 
@@ -238,12 +246,16 @@ export class ConversationLedger {
     // What he typed, once, at the door: nothing below reads a ferret's sentence as his.
     const words = said.value.words.map(ownWords).filter(each => each !== '');
     const since = Date.parse(from ?? task.createdAt);
-    const his = sends.filter(isHis);
-    const later = his.filter(sent => Date.parse(sent.acceptedAt) >= since).flatMap(sent => partOf(words, sent) ?? []);
+    const his = sends.filter(mayOpen);
+    const later = his
+      .filter(sent => Date.parse(sent.acceptedAt) >= since)
+      // A turn of several messages: what was said on the number of a joined item is about that item.
+      .map(sent => (isSeveral(sent) ? { ...sent, message: withoutRepliesOnJoined(sent.message) } : sent))
+      .flatMap(sent => partOf(words, sent) ?? []);
     const standsIn = (each: string, among: readonly Sent[]): boolean =>
       among.some(sent => folded(sent.message).includes(folded(each)));
-    // Words that stand only in a message another wrote are that one's, whatever the task was made from.
-    const others = sends.filter(sent => !isHis(sent));
+    // Words that stand only in a message another wrote (or in his line on an item) are read there, whatever the task was made from.
+    const others = sends.filter(sent => !mayOpen(sent));
     // What the task was made from has no time of its own: it is as old as the task.
     const asked = (from === undefined ? words : []).filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
