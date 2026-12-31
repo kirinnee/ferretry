@@ -142,7 +142,7 @@ async function probeStdio(
   }
   const stderr: string[] = [];
   let stderrBytes = 0;
-  void (async () => {
+  const stderrRead = (async () => {
     const decoder = new TextDecoder();
     for await (const chunk of child.stderr) {
       if (stderrBytes >= MAX_STDERR_BYTES) continue;
@@ -185,7 +185,11 @@ async function probeStdio(
   try {
     return await exchange(async (message, id) => {
       if (id !== undefined) inbox.expect(id);
-      child.write(`${message}\n`);
+      try {
+        child.write(`${message}\n`);
+      } catch {
+        // The command ended before it read this. Its end and its last words, read below, say why; the broken pipe says nothing.
+      }
       if (id === undefined) return undefined;
       for (;;) {
         const found = inbox.answer(id);
@@ -194,6 +198,8 @@ async function probeStdio(
           const failure = timedOut(signal);
           if (failure !== undefined) throw failure;
           const code = await Promise.race([exited, ports.clock.sleep(200 as never).then(() => undefined)]);
+          // A command that ended at once: its last words can still be on their way.
+          await Promise.race([stderrRead, ports.clock.sleep(200 as never)]);
           throw new McpProbeFailure(
             'unreachable',
             `The command stopped${code === undefined ? '' : ` (exit code ${code})`} before it answered.${lastStderr()}`,
