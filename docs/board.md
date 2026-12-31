@@ -2212,7 +2212,9 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
   (the task row, the roster, Ferrets' `reservationOf(key)`, the Mailbox ledger, the taker), runs at most 4 steps an intent a tick, and holds no rule of its
   own. **A fact that cannot be read is `unknown`, and unknown is a WAIT** (a reservation it cannot read, Conversation off, an unreadable ledger): it is never
   read as "none", so nothing is launched, re-sent, given up on or stopped on a guess. Launches, resumes, stops and orders are paced (30 s doubling to 10 min,
-  at most 5 attempts, then `gave-up` / `refused`); a send's own attempts belong to the Mailbox's ledger alone.
+  at most 5 attempts, then `gave-up` / `refused`); a send's own attempts belong to the Mailbox's ledger alone. **A start refused because the computer is full**
+  (its disk, its memory, its load) is no attempt: it is made again every minute for as long as it takes. The task's story and its lead hear once that it waits,
+  and the lead once more when a ferret is on it.
 - **Every effect re-checks what it stands on.** The facts a step was chosen from are read across several awaits, so right before each effect (after its last await) the
   reconciler re-reads the task (the same open intent, still at work, no block, not past its deadline; a failed one for a stop), the carrier (live and holding nothing
   else) and then, with no await left, the switch and the work config. A start, send, retry, resume, stop or order never runs under a switch that went off, a cap that
