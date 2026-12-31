@@ -997,3 +997,46 @@ describe('words that are not the daemon’s', () => {
     ).toBe(true);
   });
 });
+
+describe('the machine took his press', () => {
+  const drawn = async (give: (ask: AskFull, body: unknown) => Promise<unknown>, taken: string[]) => {
+    mounted = await mount(
+      <RightQuestionCard
+        daemon="made-up"
+        ask={WHOLE.A3 as AskFull}
+        give={give as never}
+        onDone={() => undefined}
+        onRefresh={() => undefined}
+        onTaken={() => void taken.push('taken')}
+        tabs={[]}
+      />,
+    );
+  };
+  const press = (label: string) =>
+    interact(() =>
+      mounted?.container.querySelector<HTMLButtonElement>(`[data-right-question-answer="${label}"]`)?.click(),
+    );
+
+  it('is said once, after the answer was taken, for a yes and for a no', async () => {
+    const order: string[] = [];
+    const taken: string[] = [];
+    await drawn(async () => void order.push('answer'), taken);
+    await press('Yes');
+    expect(order).toEqual(['answer']);
+    expect(taken).toEqual(['taken']);
+    await mounted?.unmount();
+    const no: string[] = [];
+    await drawn(async () => undefined, no);
+    await press('No');
+    expect(no).toEqual(['taken']);
+  });
+
+  it('is never said for a refused answer', async () => {
+    const taken: string[] = [];
+    await drawn(async () => {
+      throw new Error('This question was changed.');
+    }, taken);
+    await press('Yes');
+    expect(taken).toEqual([]);
+  });
+});

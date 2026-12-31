@@ -51,16 +51,18 @@ async function drawn(
 ) {
   const recorded = recordingClient(route => reply(route));
   const done: string[] = [];
+  const taken: string[] = [];
   const view = await mount(
     <FerretAskCard
       client={recorded.client}
       ask={ask}
       {...(askPasskey === undefined ? {} : { askPasskey })}
       onDone={() => void done.push('done')}
+      onTaken={() => void taken.push('taken')}
       onRefresh={() => void done.push('refresh')}
     />,
   );
-  return { ...recorded, done, view, text: () => view.container.textContent ?? '' };
+  return { ...recorded, done, taken, view, text: () => view.container.textContent ?? '' };
 }
 const throwing = (error: unknown) => (): unknown => {
   throw error;
@@ -182,6 +184,25 @@ describe('the card of a plugin a ferret asks for', () => {
     expect(later.calls.map(call => call.init?.body)).toEqual([{ id: 'ask-1', etag: 'etag-1', answer: 'later' }]);
     expect(later.text()).toContain('with the next restart');
     await later.view.unmount();
+  });
+
+  it('says the machine took his press once it did: a yes, a no, and never for a refusal or a card that left by itself', async () => {
+    const yes = await drawn(() => ({ outcome: 'allowed', restartNeeded: false }));
+    await press(yes.view.container, '[data-ferret-ask-yes]');
+    expect(yes.taken).toEqual(['taken']);
+    await yes.view.unmount();
+    const no = await drawn(() => ({ outcome: 'refused', restartNeeded: false }));
+    await press(no.view.container, '[data-ferret-ask-no]');
+    expect(no.taken).toEqual(['taken']);
+    await no.view.unmount();
+    const refused = await drawn(throwing(new Refusal(409, 'gone', 'This was decided already.')));
+    await press(refused.view.container, '[data-ferret-ask-no]');
+    expect(refused.taken).toEqual([]);
+    await refused.view.unmount();
+    const left = await drawn(() => ({}), { ...ASK, phase: 'gone', says: 'The ferret that asked has ended.' });
+    expect(left.done).toEqual(['done']);
+    expect(left.taken).toEqual([]);
+    await left.view.unmount();
   });
 
   it('one that left by itself says why, with nothing to press', async () => {

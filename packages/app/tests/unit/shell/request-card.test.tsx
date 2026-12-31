@@ -12,6 +12,7 @@ import {
   REQUEST_WAITS,
   RequestButtons,
   type RequestCard,
+  RequestAlongProvider,
   RequestHere,
   type RequestHereProps,
   RequestLine,
@@ -657,6 +658,77 @@ describe('a Request that is over', () => {
     expect(answered).toEqual(['no']);
     expect(page.find('button')).toBeNull();
     expect(reads).toBe(before + 1);
+  });
+});
+
+describe('the words in the host message box', () => {
+  const around = (along: (() => (() => void) | undefined) | null) => (card: ReactNode) => (
+    <RequestAlongProvider along={along}>{card}</RequestAlongProvider>
+  );
+  /** A card with a press the machine takes, one it answers by itself (another device decided), and one that only opens a page. */
+  const kind = (): RequestCard =>
+    cardOf({
+      render: ({ onDone, onTaken }) => (
+        <RequestButtons>
+          <button data-take="" onClick={() => (onTaken?.(), onDone())} type="button">
+            Take
+          </button>
+          <button data-elsewhere="" onClick={() => onDone()} type="button">
+            Decided elsewhere
+          </button>
+          <button data-open="" type="button">
+            Open
+          </button>
+        </RequestButtons>
+      ),
+    });
+
+  it('are read at the press and follow it once the card says the machine took it, once', async () => {
+    list([kind()]);
+    const order: string[] = [];
+    const asked: string[] = [];
+    const page = await here(
+      {},
+      around(() => {
+        asked.push('read');
+        return () => order.push('message');
+      }),
+    );
+    await wait(90);
+    expect(asked).toEqual([]);
+    await page.press('[data-take]');
+    expect(asked).toHaveLength(1);
+    expect(order).toEqual(['message']);
+  });
+
+  it('never follow a card that was decided on another device, or a press that only opens a page', async () => {
+    list([kind()]);
+    const order: string[] = [];
+    const page = await here(
+      {},
+      around(() => () => order.push('message')),
+    );
+    await wait(90);
+    await page.press('[data-open]');
+    await page.press('[data-elsewhere]');
+    expect(order).toEqual([]);
+  });
+
+  it('with nothing in the box, or no host box, the press is the answer alone', async () => {
+    list([kind()]);
+    const nothing = await here(
+      {},
+      around(() => undefined),
+    );
+    await wait(90);
+    await nothing.press('[data-take]');
+    expect(nothing.find('button')).toBeNull();
+    await mounted?.unmount();
+    list([kind()]);
+    const none = await here({}, around(null));
+    await wait(90);
+    await none.press('[data-take]');
+    expect(none.find('button')).toBeNull();
   });
 });
 

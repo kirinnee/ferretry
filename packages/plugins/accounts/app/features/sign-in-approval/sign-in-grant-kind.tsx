@@ -63,7 +63,11 @@ function drawGrant(
   card: SignInGrantCard,
   ferretName: string,
   askPasskey: (() => Promise<boolean>) | undefined,
-  hooks: { readonly onDone: () => void; readonly onRefresh: () => void },
+  hooks: {
+    readonly onDone: () => void;
+    readonly onTaken?: (() => void) | undefined;
+    readonly onRefresh: () => void;
+  },
 ) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="sign-in-grant">
@@ -84,6 +88,7 @@ function drawGrant(
           })
         }
         onDone={hooks.onDone}
+        onTaken={hooks.onTaken}
         onRefresh={hooks.onRefresh}
       />
     </div>

@@ -9,7 +9,14 @@
  */
 import type { FerretRequest } from '@ferretry/core-asks/contract/v2';
 import { nameTheFerret, requestEnd } from '@ferretry/core-asks/contract/v2';
-import { expectRequestOnScreen, RequestHere, RequestLine, useRequestFeed } from '@ferretry/app';
+import {
+  expectRequestOnScreen,
+  type RequestAlong,
+  RequestAlongProvider,
+  RequestHere,
+  RequestLine,
+  useRequestFeed,
+} from '@ferretry/app';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -35,6 +42,7 @@ export function ChatRequestsProvider({
   refresh,
   ferretName,
   lift,
+  along,
   children,
 }: {
   readonly daemon: string;
@@ -42,10 +50,16 @@ export function ChatRequestsProvider({
   readonly refresh: () => void;
   readonly ferretName?: string | undefined;
   readonly lift?: HTMLElement | null | undefined;
+  /** What stands in this chat's own box goes with a press on a Request here (his message, once the answer counted). */
+  readonly along: RequestAlong;
   readonly children: ReactNode;
 }) {
   const place = useMemo(() => ({ daemon, plan, refresh, ferretName, lift }), [daemon, plan, refresh, ferretName, lift]);
-  return <ChatRequestsContext.Provider value={place}>{children}</ChatRequestsContext.Provider>;
+  return (
+    <ChatRequestsContext.Provider value={place}>
+      <RequestAlongProvider along={along}>{children}</RequestAlongProvider>
+    </ChatRequestsContext.Provider>
+  );
 }
 
 /** The person's own clock, short. */

@@ -46,11 +46,14 @@ function PairAskCard({
   client,
   ask,
   onDone,
+  onTaken,
 }: {
   readonly daemon: string;
   readonly client: PairingClient;
   readonly ask: PairAskView;
   readonly onDone: () => void;
+  /** The machine took his No: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [says, setSays] = useState<string | undefined>(undefined);
@@ -58,6 +61,7 @@ function PairAskCard({
     setBusy(true);
     try {
       await refusePairAsk(client, ask.id);
+      onTaken?.();
       onDone();
     } catch (cause) {
       setSays(cause instanceof Error ? cause.message : 'The machine did not take the answer.');
@@ -123,7 +127,9 @@ function cardOf(daemon: string, client: PairingClient, ask: PairAskView): Reques
     raisedAt: ask.raisedAt,
     title: PAIR_ASK_TITLE,
     leaveAfterMs: DECIDED_STAYS_MS,
-    render: ({ onDone }) => <PairAskCard daemon={daemon} client={client} ask={ask} onDone={() => onDone()} />,
+    render: ({ onDone, onTaken }) => (
+      <PairAskCard daemon={daemon} client={client} ask={ask} onDone={() => onDone()} onTaken={onTaken} />
+    ),
   };
 }
 
