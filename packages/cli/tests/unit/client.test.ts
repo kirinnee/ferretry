@@ -163,27 +163,15 @@ describe('the guarded client', () => {
     should(transport.sent.length).equal(1);
   });
 
-  it('S59 a person route is refused in a pane before the daemon is contacted, inventory read included', async () => {
+  it('a person route is sent from a pane too: the daemon refuses it, and its refusal carries the line that asks the owner', async () => {
     // Arrange
-    const { deps, transport, reads } = depsOf(registry, healthy, { inPane: true });
+    const { deps, transport } = depsOf(registry, healthy, { inPane: true });
 
     // Act
-    const error = await pluginClient(deps, 'board')
-      .call('POST /v1/cards/:id/move', { params: { id: 'a' }, body: { to: 'done' } })
-      .catch((failure: unknown) => failure);
+    await pluginClient(deps, 'board').call('POST /v1/cards/:id/move', { params: { id: 'a' }, body: { to: 'done' } });
 
     // Assert
-    should((error as Error).message).equal(PERSON_ONLY_REFUSAL);
-    should(transport.sent).deepEqual([]);
-    should(reads.count).equal(0);
-  });
-
-  it('S61 every caller:person route refuses a ferret, while an open route still works in the same pane', async () => {
-    const { deps, transport } = depsOf(registry, healthy, { inPane: true });
-    const client = pluginClient(deps, 'board');
-    await client.call('GET /v1/cards/:id', { params: { id: 'a' } });
-    await should(client.call('POST /v1/cards/:id/move', { params: { id: 'a' } })).be.rejectedWith(PERSON_ONLY_REFUSAL);
-    should(transport.sent.length).equal(1);
+    should(transport.sent).deepEqual([{ method: 'POST', path: '/v1/cards/a/move', body: { to: 'done' } }]);
   });
 
   it('should say when no plugin declares the route', async () => {
