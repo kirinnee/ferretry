@@ -11,6 +11,7 @@ import {
   type StuckMemory,
   type StuckPlanInput,
 } from '../../daemon/lib/stuck-work.ts';
+import { pacificOf } from '../../daemon/lib/time.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { taskView as baseTaskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
@@ -220,12 +221,50 @@ describe('stuck work: the way up for work its ferret did not move', () => {
 
     // Act
     const first = plan({ minutes: 3 * PERIOD, held: [waits], memory: memoryOf({}), fleet: working });
-    const due = plan({ minutes: 12 * PERIOD, tasks: [stale('F2')], memory: first.memory, fleet: working });
+    const due = plan({
+      minutes: 12 * PERIOD,
+      tasks: [stale('F2')],
+      memory: memoryOf(first.memory.things),
+      fleet: working,
+    });
 
     // Assert
     should([...first.tell, ...first.list]).eql([]);
     should(Object.keys(first.memory.things)).eql(['task:F2']);
     should(due.tell.map(each => [each.sessionId, each.keys])).eql([['lead', ['task:F2']]]);
+  });
+
+  it('should count only time in which it looked: a night asleep makes nothing older', () => {
+    // Arrange: F1 has stood for an hour, then nobody looked for ten hours.
+    const night = { ...memoryOf({ 'task:F1': { since: at(100) } }), lastLook: at(160) };
+    const look = (minutes: number, memory: StuckMemory) => plan({ minutes, tasks: [stale()], memory });
+
+    // Act
+    const woke = look(760, night);
+    const early = look(760 + 2 * PERIOD - 65, { ...woke.memory, lastLook: at(760 + 2 * PERIOD - 70) });
+    const due = look(760 + 2 * PERIOD - 60, early.memory);
+
+    // Assert
+    should([...woke.tell, ...early.tell]).eql([]);
+    should(woke.memory.asleep).eql([{ from: at(160), to: at(760) }]);
+    should(due.tell.map(each => each.keys)).eql([['task:F1']]);
+    // The words say the truth, not a time moved by the night, and a gap nothing is older than is forgotten.
+    should(due.tell[0]?.message).containEql(pacificOf(T0));
+    should(look(765, { ...woke.memory, things: {} }).memory.asleep).eql([]);
+  });
+
+  it('should tell of a real quiet day, looked at all along, once', () => {
+    let memory: StuckMemory | undefined;
+    const told: number[] = [];
+    for (let minutes = 0; minutes <= 24 * 60; minutes += 5) {
+      const look = plan({ minutes, tasks: [stale()], memory });
+      memory = look.memory;
+      if (look.tell.length > 0) {
+        told.push(minutes);
+        memory = { ...memory, things: { 'task:F1': { since: at(0), lead: at(minutes), told: 'lead' } } };
+      }
+    }
+    should(told).eql([2 * PERIOD]);
   });
 
   it('should name to the board every task whose lead was told, and no item and no task nobody was told about', () => {
@@ -562,9 +601,9 @@ describe('stuck work: a card whose ferret only woke for a message is not forgott
   it('should tell ONCE for a task stale, woken by a message, stale again, and woken again', () => {
     // Arrange
     const first = plan({ minutes: 0, tasks: [stale()] });
-    const woken = plan({ minutes: PERIOD + 10, held: [quiet()], memory: first.memory });
-    const again = plan({ minutes: 2 * PERIOD + 20, tasks: [stale()], memory: woken.memory });
-    const wokenAgain = plan({ minutes: 3 * PERIOD, held: [quiet()], memory: again.memory });
+    const woken = plan({ minutes: PERIOD + 10, held: [quiet()], memory: memoryOf(first.memory.things) });
+    const again = plan({ minutes: 2 * PERIOD + 20, tasks: [stale()], memory: memoryOf(woken.memory.things) });
+    const wokenAgain = plan({ minutes: 3 * PERIOD, held: [quiet()], memory: memoryOf(again.memory.things) });
 
     // Act
     const toldOnce = [first, woken, again, wokenAgain].flatMap(step => step.tell);
