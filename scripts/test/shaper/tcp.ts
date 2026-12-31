@@ -67,6 +67,11 @@ export interface Shaper {
   blackout(direction?: 'both' | 'down'): void;
   /** Resets every open connection (a carrier reset) and forwards again. */
   endBlackout(): void;
+  /**
+   * Forwards again, but only on NEW connections: every one open now stays open and silent for ever, as a phone finds its sockets
+   * after the network forgot them while it slept. Nobody is told; only asking and getting no answer shows it.
+   */
+  strand(): void;
   counters(): ByteCounters;
   resetCounters(): void;
   /** Connections currently open on the client side. */
@@ -134,6 +139,8 @@ class Pipe {
   private clientSink: Sink | undefined;
   private readonly waiting: Uint8Array[] = [];
   private dead = false;
+  /** Open, and silent for ever ({@link Shaper.strand}). */
+  stranded = false;
 
   constructor(
     private readonly shaper: ShaperState,
@@ -216,7 +223,7 @@ class Pipe {
   }
 
   private deliver(direction: Direction, bytes: Uint8Array): void {
-    if (this.dead || this.shaper.stops(direction)) return;
+    if (this.dead || this.stranded || this.shaper.stops(direction)) return;
     if (direction === 'up') {
       if (this.upstreamSink === undefined) this.waiting.push(bytes);
       else this.upstreamSink.write(bytes);
@@ -228,7 +235,7 @@ class Pipe {
     if (this.dead) return;
     const wait = Math.max(0, this.lastRelease[from] - this.shaper.clock.now());
     this.later(wait + 1, () => {
-      if (this.dead || this.shaper.stops(from)) return;
+      if (this.dead || this.stranded || this.shaper.stops(from)) return;
       this.dead = true;
       this.clear();
       (from === 'up' ? this.upstream : this.client)?.end();
@@ -346,6 +353,10 @@ export const startShaper = (options: ShaperOptions): Shaper => {
     },
     endBlackout: () => {
       for (const pipe of [...state.pipes]) pipe.kill();
+      state.blackedOut = 'none';
+    },
+    strand: () => {
+      for (const pipe of state.pipes) pipe.stranded = true;
       state.blackedOut = 'none';
     },
     counters: () => state.counters(),

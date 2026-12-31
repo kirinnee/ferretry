@@ -58,6 +58,8 @@ export interface World {
   readonly daemonOrigin: string;
   /** The loopback rendezvous the daemon dials and the app is built to discover (only when asked for). */
   readonly relay: LocalRelay | undefined;
+  /** The shaped link between the app and the rendezvous (`shapeRelay`); the daemon's own link to it stays clean. */
+  readonly relayShaper: Shaper | undefined;
   readonly daemonId: string;
   readonly boardItems: number;
   /** The talking ferret (started only when the world was asked for it): its id and the transcript the rig writes its replies to. */
@@ -129,6 +131,8 @@ export const startWorld = async (options: {
   readonly voiceModels?: string;
   /** Starts a rendezvous on loopback: the daemon dials it and the app discovers it, so a session can cross a relay. */
   readonly relay?: boolean;
+  /** With `relay`: the app reaches the rendezvous over a shaped link of its own, so a profile and a cut hold for it too. */
+  readonly shapeRelay?: boolean;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
   readonly daemonBinary?: string;
 }): Promise<World> => {
@@ -139,6 +143,19 @@ export const startWorld = async (options: {
   const harness: FakeHarness | undefined = options.talk === true ? await fakeHarness() : undefined;
   if (harness !== undefined) release.push(() => harness.remove());
   try {
+    const relayShaper =
+      relay === undefined || options.shapeRelay !== true
+        ? undefined
+        : startShaper({
+            label: 'relay',
+            upstream: { hostname: '127.0.0.1', port: Number(new URL(relay.origin).port) },
+            profile: CLEAN,
+            random: seededRandom(options.seed + 2),
+          });
+    if (relayShaper !== undefined) {
+      release.push(() => relayShaper.stop());
+      relay?.advertise(`ws://127.0.0.1:${relayShaper.port}`);
+    }
     const site = serveSite(built.files);
     release.push(() => site.stop());
     const seedHome = async (home: string): Promise<void> => {
@@ -250,16 +267,19 @@ export const startWorld = async (options: {
       siteOrigin,
       daemonOrigin,
       relay,
+      relayShaper,
       daemonId: identity.daemonId,
       boardItems,
       talk,
       setProfile: profile => {
         siteShaper.setProfile(profile);
         daemonShaper.setProfile(profile);
+        relayShaper?.setProfile(profile);
       },
       blackout: () => {
         siteShaper.blackout();
         daemonShaper.blackout();
+        relayShaper?.blackout();
       },
       blackoutReplies: () => daemonShaper.blackout('down'),
       ...('host' in daemon
@@ -286,6 +306,7 @@ export const startWorld = async (options: {
       endBlackout: () => {
         siteShaper.endBlackout();
         daemonShaper.endBlackout();
+        relayShaper?.endBlackout();
       },
       counters: () => {
         const s = siteShaper.counters();
@@ -334,6 +355,7 @@ export const startWorld = async (options: {
         for (const context of contexts) await context.close().catch(() => undefined);
         siteShaper.stop();
         daemonShaper.stop();
+        relayShaper?.stop();
         relay?.stop();
         await site.stop();
         if (harness !== undefined) await endPrivateTmux(harness.tmux, daemon.home);
