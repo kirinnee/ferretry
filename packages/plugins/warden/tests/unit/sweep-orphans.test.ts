@@ -245,7 +245,7 @@ describe('an orphaned card', () => {
     should(journalTypes(subject)).not.containEql('fleet.warden_orphan_failed');
   });
 
-  it('should never type into an interactive owner’s chat: the card is listed', async () => {
+  it('should tell the ferret of the card also when a person chats with it, and list nothing', async () => {
     // Arrange
     const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
     const subject = harness({ config: enabled(), fleet: [worker, chat], board: boardPort(boardOf(orphanView())) });
@@ -254,9 +254,9 @@ describe('an orphaned card', () => {
     await subject.service.run({ force: false });
 
     // Assert
-    should(subject.remedies).be.empty();
-    should(subject.orphanItem.current?.context).containEql('&F1');
-    should(subject.state().orphans?.F1).containEql({ via: 'list' });
+    should(subject.remedies.map(remedy => [remedy.action, remedy.sessionId])).eql([['nudge', 'lead']]);
+    should(subject.orphanItem.current).be.undefined();
+    should(subject.state().orphans?.F1).containEql({ via: 'owner', to: 'lead' });
   });
 
   it('should list a card even when no ferret on this machine can be told', async () => {

@@ -86,8 +86,9 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     expect(firstId).not.toBe('');
     const shown = await fy('sm-lead', ['agenda', 'show', firstId, '--yaml']);
     expect([shown.code, shown.err], 'show the first').toEqual([0, '']);
-    // Copied from the text as it stands, the answer starts with the owner's own question as a quote, and the item takes it.
-    expect(shown.out).toContain('> how does the bus go?');
+    // Copied from the text as it stands, the answer comes first and one line at the end names the question; his words stand in the Context box.
+    expect(shown.out).toContain('You asked: how does the bus go?');
+    expect(shown.out).not.toContain('> how does the bus go?');
     const topic = /^topic: (T[1-9][0-9]*)/mu.exec(shown.out)?.[1] ?? '';
     expect(topic, shown.out).not.toBe('');
 

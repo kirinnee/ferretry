@@ -229,7 +229,7 @@ describe('an unreadable head is never an unchanged one (R1: 3 / O3, GPT 1)', () 
     r.fakes.head = { ok: false, error: 'index.lock exists' };
     await r.ticks(4);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(toLead(r).filter(message => message.includes('cannot be read')).length).toBe(1);
     expect(r.fakes.warnings.some(warning => warning.includes('index.lock exists'))).toBe(true);
     // readable again, unchanged: the round is judged and passes
@@ -268,7 +268,7 @@ describe('an unreadable head is never an unchanged one (R1: 3 / O3, GPT 1)', () 
     };
     await r.ticks(1);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     r.fakes.ci.checksOn = reads;
     await r.ticks(1); // the next tick finds the head moved and re-checkpoints it
     expect((await round(r))?.headSha).toBe(HEAD_B);
@@ -289,7 +289,7 @@ describe('an unreadable head is never an unchanged one (R1: 3 / O3, GPT 1)', () 
     };
     await r.ticks(1);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
   });
 });
 
@@ -336,7 +336,7 @@ describe('a head visited twice is two visits (R1: G2)', () => {
     await review(r, reviewer, 1, HEAD_B, 'ready');
     r.fakes.checks = green(HEAD_B);
     await r.ticks(2);
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_B }]);
   });
 
   test('the reviewer is told again each time the head moves, including back to a head it already saw', async () => {
@@ -397,7 +397,7 @@ describe('a late result never lands over a stop (R1: G3)', () => {
     };
     await r.ticks(1);
     expect((await r.run())?.state).toBe('stopped');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(toLead(r).some(message => message.includes('Rounds passed'))).toBe(false);
   });
 
@@ -449,7 +449,7 @@ describe('the judge counts the current head only (R1: G4)', () => {
     await review(r, reviewer, 1, HEAD_B, 'ready', [], [{ finding: 'fnd-1', outcome: 'resolved' }]);
     await r.ticks(2);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_B }]);
   });
 
   test('a need raised on the head being judged still blocks it', async () => {

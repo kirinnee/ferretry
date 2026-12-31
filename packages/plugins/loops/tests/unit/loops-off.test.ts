@@ -75,15 +75,14 @@ describe('loops off', () => {
     await w.host.stop();
   });
 
-  test('a watch works, and one a ferret starts waits for the owner: nothing is checked before the yes', async () => {
+  test('a watch works, and one a ferret starts on a task that is not its own is refused: nothing is stored, nothing is checked', async () => {
     const w = await world({}, {}, false);
     w.as(w.lead);
-    const asked = await w.call<{ approval: string }>('POST', '/v1/watches/F1', { spec: SPEC });
-    expect([asked.status, asked.json.approval]).toEqual([200, 'pending']);
+    const asked = await w.call<{ error: string }>('POST', '/v1/watches/F1', { spec: SPEC });
+    expect(asked.status).toBe(403);
     for (const job of w.host.jobIds()) await w.host.runJob(job);
     w.as(ownerStanding());
-    const after = await w.call<{ stats: { checks: number } }>('GET', '/v1/watches/F1');
-    expect(after.json.stats.checks).toBe(0);
+    expect((await w.call('GET', '/v1/watches/F1')).status).toBe(404);
     await w.host.stop();
   });
 });

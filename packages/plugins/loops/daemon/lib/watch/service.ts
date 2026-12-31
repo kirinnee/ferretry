@@ -2,10 +2,11 @@
  * What a person or a ferret may do to a watch (E12): start, approve, stop and read. The daemon decides authority from the
  * server-derived caller (never the body):
  *
- *  - START: anyone who may use the fleet. The watch is approved at once ONLY when {@link mayApprove} says the asker could approve
- *    it (a person holding fleet.configure, and terminal.use for a command or file probe); otherwise it is stored `pending` and
- *    never runs until `/approve`;
- *  - APPROVE: the same {@link mayApprove}, naming the digest of the spec they read;
+ *  - START: a watch SIMPLY STARTS, nobody is asked. A person holding fleet.configure (and terminal.use for a command or file probe) starts one on any task (one who
+ *    does not hold them makes a watch that waits and never runs: the old yes, kept for the next piece); a
+ *    ferret starts one that wakes and runs as ITSELF, on a task of its own or of a ferret below it (see {@link WatchService.refusalFor}): it runs with that ferret's
+ *    folder and rights, never another's. Anyone else is refused in one sentence, and nothing is stored waiting;
+ *  - APPROVE: only an older watch that still waits (stored before a watch simply started) is approved here, by the same {@link mayApprove};
  *  - HEARD: the owner, or the lead it wakes: what was told is forgotten, nothing else;
  *  - STOP: the owner, the ferret that started it, or the lead it wakes;
  *  - SHOW: anyone who may use the fleet.
@@ -13,12 +14,9 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { instantFromEpochMs } from '@ferretry/std';
 import {
   emptyStats,
   MAX_WATCHES,
-  SELF_START_DAYS,
-  SELF_START_LIMIT,
   stopWatch,
   type WatchApproveRequest,
   type WatchRow,
@@ -27,18 +25,9 @@ import {
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
 import { BARRED } from '../../../contract/watch-wire.ts';
-import {
-  type Asker,
-  approvalHolds,
-  bindingDigest,
-  endsWithin,
-  GH_HINT,
-  mayApprove,
-  mayStartAlone,
-  namesGh,
-} from './approval.ts';
+import { type Asker, approvalHolds, bindingDigest, GH_HINT, mayApprove, namesGh } from './approval.ts';
 import type { WatchSpec } from '../../../contract/index.ts';
-import { type LeadMode, NewPages, RESTART_HINT, standsAlone } from './look.ts';
+import { isLook, type LeadMode, NewPages, RESTART_HINT } from './look.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
 import { DAY_MS } from './step.ts';
@@ -63,15 +52,20 @@ export interface WatchServiceDeps {
   /** The folder a lead's probes run in, or `undefined` when it cannot be read: part of what an approval is bound to. */
   readonly folderOf: (lead: FerretId) => string | undefined;
   /**
-   * Whether this ferret's own mode runs any command unasked, read NOW: `free` only when its runtime's agent permissions are `skip` (no
-   * question, no sandbox). Auto, every other mode and a mode that cannot be read are `ask`: the watch then asks the owner once.
+   * Whether the person's own setting lets a look at GitHub run: `free` only then (a look through Ferretry's linked account needs no shell, so nothing else of
+   * the ferret's mode is the question), `ask` for a setting that asks or is off, `unknown` for one that cannot be read. Only a github probe is asked.
    */
   readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<LeadMode>;
   /**
-   * Whether this task is the ferret's own (the Board's rule for who may move it: the task's owner or its assignee). A ferret starts a watch alone only on
-   * a task that is its own: another ferret's task, or the owner's, asks. A Board that cannot be read is no.
+   * Whether this task is the ferret's own or a ferret BELOW it has it (the Board's rule for who may move it: the task's owner or its assignee, or one of the
+   * ferrets it started, however far down). A Board that cannot be read is no.
    */
   readonly taskIsOwnedBy: (task: string, ferret: FerretId) => Promise<boolean>;
+  /**
+   * Whether the lead's runtime has WALLS the check runs outside of (Codex on Auto; see `leadWallsOf`). Such a ferret's watch does not simply start yet: it waits, and the
+   * owner is asked as ever, until the check runs inside the same walls or the owner is asked once in true words at the start. Absent: no walls.
+   */
+  readonly walled?: (lead: FerretId) => Promise<'walls' | 'open' | 'unknown'>;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
@@ -91,7 +85,7 @@ export class WatchService {
 
   async start(asker: Asker, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
     const { caller } = asker;
-    const spec = this.withEnd(caller, request.spec);
+    const { spec } = request;
     if (spec.probe.kind === 'github' && this.deps.github === undefined)
       throw new ApiError(
         409,
@@ -123,27 +117,53 @@ export class WatchService {
     const earlier = await this.deps.store.get(task);
     const generation = (earlier?.generation ?? 0) + 1;
     const folder = this.deps.folderOf(lead.id);
-    const approving = folder !== undefined && mayApprove(asker, spec).allowed;
-    // No person said yes, but the ferret may start this one for itself: ONLY under the rules of {@link alone}, and it is the same approval (the same
-    // binding digest), so a spawn still goes through `approvedWatch` and nowhere else.
-    const aloneAllowed =
-      !approving &&
-      earlier?.approvedBy !== BARRED &&
-      folder !== undefined &&
-      caller.kind === 'ferret' &&
-      caller.ferret === lead.id &&
-      (await this.alone(lead.id, task, spec, folder, 'new'));
-    const approved = approving || aloneAllowed;
+    // NOBODY IS ASKED: a start is made or refused in one sentence, never stored waiting. The same binding digest as ever stands for it, so a spawn still goes
+    // through `approvedWatch` and nowhere else.
+    let approvedBy: 'owner' | 'self' | null = null;
+    if (caller.kind === 'owner') {
+      // A person who holds the rights starts it at once. One who does not (a device that may only look, grants that cannot be read) or whose lead's folder
+      // cannot be read makes a watch that is stored WAITING and never runs: this stays until the older yes (the `approve` route) goes out in the next piece.
+      if (folder !== undefined && mayApprove(asker, spec).allowed) approvedBy = 'owner';
+    } else {
+      if (folder === undefined)
+        throw new ApiError(409, "the lead's folder cannot be read now, so no watch can start on it", 'unavailable');
+      // A No or a stop by a person bars, whatever came before it: in doubt it bars (the owner can start it).
+      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, earlier?.approvedBy === BARRED);
+      if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
+      // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls, EXCEPT a look: a file in its own
+      // folder without a secret, or a public page (five new addresses a day), as in the round before. A look at GitHub goes through Ferretry's account: no walls either.
+      const walls =
+        spec.probe.kind === 'github'
+          ? 'open'
+          : ((await this.deps.walled?.(lead.id).catch(() => 'unknown' as const)) ?? 'open');
+      const look =
+        walls !== 'open' &&
+        isLook(spec, folder) &&
+        (spec.probe.kind !== 'http' || this.pages.take(lead.id, spec.probe.target));
+      approvedBy = walls === 'open' || look ? 'self' : null;
+    }
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
       stats: emptyStats(now),
       lead: lead.id,
       creator: callerKey(caller),
-      approvedDigest: approved ? bindingDigest({ spec, lead: lead.id, folder, startedAt, generation }) : null,
-      approvedBy: approving ? 'owner' : aloneAllowed ? 'self' : null,
+      approvedDigest:
+        approvedBy === null
+          ? null
+          : bindingDigest({ spec, lead: lead.id, folder: folder as string, startedAt, generation }),
+      approvedBy,
       startedAt,
+      // A ferret that needs its older waiting watch simply starts it anew: the old row and its question go in the same write.
+      replacesWaiting:
+        approvedBy === 'self' &&
+        earlier?.state === 'active' &&
+        earlier.approvedDigest === null &&
+        earlier.approvedBy === null,
     });
+    // A person stopped it (or turned its question away) between the look and the write: the write itself kept the bar, and the ferret hears the same sentence as before.
+    if (placed === 'exists' && caller.kind === 'ferret' && (await this.deps.store.get(task))?.approvedBy === BARRED)
+      throw new ApiError(403, `the owner stopped the watch of ${task}: only the owner starts it again`, 'forbidden');
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     this.deps.started(task);
     this.deps.changed?.(task);
@@ -151,81 +171,31 @@ export class WatchService {
   }
 
   /**
-   * A FERRET that names no end gets one, {@link SELF_START_DAYS} days from now: a watch with no end always asked the owner, and its ferret believed that
-   * it watched. A person may still start one that runs until it is stopped.
+   * WHY A FERRET MAY NOT START THIS WATCH, in one sentence, or `undefined` when it may. A watch is of the ferret that starts it: it wakes that ferret and
+   * runs with that ferret's folder and rights (a ferret does no more through a watch than it does by itself, and a command it may not run unasked is
+   * asked by ITS runtime when it types `fy watch start`, not by us). So: the one it wakes is the starter; the task is the starter's own or a ferret
+   * below it has it; a person did not stop the watch of this task (only a person starts it again); a look through the person's GitHub account is one the person
+   * allows, on the project's own repository. No count, no length of time, no `gh` in the words: the check runs with a closed GitHub login whatever the words say.
    */
-  private withEnd(caller: LoopCaller, spec: WatchSpec): WatchSpec {
-    if (caller.kind !== 'ferret' || spec.window !== 'forever') return spec;
-    return { ...spec, window: { until: instantFromEpochMs(this.deps.clock.nowMs() + SELF_START_DAYS * DAY_MS) } };
-  }
-
-  /**
-   * THE RULES OF A START WITHOUT A YES (point 176), the part that does not depend on who asks: the lead's own mode runs any command unasked or the check is only a look (`look.ts`), the watch has an end within
-   * {@link SELF_START_DAYS} days, and the lead holds fewer than {@link SELF_START_LIMIT} watches it started alone. The caller checks that the starter IS
-   * the lead. A sixth watch, a longer end, a command in Auto or in a mode that cannot be read: the owner is asked once, as for any watch.
-   */
-  private async alone(
+  private async refusalFor(
+    starter: string,
     lead: FerretId,
     task: string,
     spec: WatchSpec,
-    folder: string,
-    start: 'new' | 'waited',
-  ): Promise<boolean> {
-    if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false))) return false;
-    if (!mayStartAlone(spec)) return false;
-    if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
-    if ((await this.deps.store.countSelf(lead)) >= SELF_START_LIMIT) return false;
-    // A github probe is a read the PERSON's setting allows and that needs no sandbox: the lead's own mode is not the question there, but the repository must be the project's own.
-    if (spec.probe.kind === 'github' && !(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
-      return false;
-    const stands = standsAlone(await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const), spec, folder);
-    if (stands === 'free') return true;
-    // One that waits already was asked about, and what is open with the owner is answered by the owner: only a new start is begun for being a look.
-    if (start === 'waited') return false;
-    // The last question, for it takes a place: a page the ferret may not open by a command of its own is counted by its address.
-    return stands === 'look' && (spec.probe.kind !== 'http' || this.pages.take(lead, spec.probe.target));
-  }
-
-  /**
-   * An older watch that is still waiting for a yes starts by itself when its ferret runs any command unasked, its starter was the lead and nothing was refused; one that is only a look waits on: the
-   * Owner items call this before they raise a question, and an open question closes when the watch runs. `true`: it was approved by this call.
-   */
-  async startAlone(task: string): Promise<boolean> {
-    const row = await this.deps.store.get(task);
-    // `approvedBy` is empty only for a watch nobody has turned away: a yes that was taken back, or a stop or a refused question by a person, bars it for good.
-    if (
-      row === undefined ||
-      row.state !== 'active' ||
-      row.approvedDigest !== null ||
-      row.approvedBy !== null ||
-      row.creator !== row.lead
-    )
-      return false;
-    const folder = this.deps.folderOf(row.lead as FerretId);
-    if (folder === undefined) return false;
-    if (!(await this.alone(row.lead as FerretId, task, row.spec, folder, 'waited'))) return false;
-    const digest = bindingDigest({
-      spec: row.spec,
-      lead: row.lead,
-      folder,
-      startedAt: row.startedAt,
-      generation: row.generation,
-    });
-    if (
-      (await this.deps.store.approve(
-        'self',
-        `self:${task}:${String(row.generation)}`,
-        task,
-        digest,
-        row.generation,
-      )) === 'stale'
-    )
-      return false;
-    // True only when the row, read again, STANDS approved by this call.
-    const now = await this.deps.store.get(task);
-    if (now?.approvedDigest !== digest || now.approvedBy !== 'self') return false;
-    this.deps.changed?.(task);
-    return true;
+    barred: boolean,
+  ): Promise<string | undefined> {
+    if (starter !== lead)
+      return 'a watch runs as the ferret it wakes: start it from that ferret (wake yourself), or ask the owner to start one for another';
+    if (barred) return `the owner stopped the watch of ${task}: only the owner starts it again`;
+    if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false)))
+      return `${task} is not a task of yours or of a ferret below you, so you cannot start a watch on it`;
+    if (spec.probe.kind === 'github') {
+      if (!(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
+        return 'a look at GitHub starts only on a repository of this project: use the repository of this project';
+      if ((await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) !== 'free')
+        return "the owner's setting for reading GitHub does not allow a look now: ask the owner to switch it on";
+    }
+    return undefined;
   }
 
   /** A person turned the question of this waiting watch away: a start without a yes is closed to it until a person says yes. */
@@ -338,18 +308,8 @@ export class WatchService {
       creator: row.creator,
       alone: row.approvedBy === 'self',
       generation: row.generation,
-      command: row.spec.probe.target,
       github: row.spec.probe.kind === 'github',
-      everySec: row.spec.everySec,
-      until: row.spec.window === 'forever' ? undefined : row.spec.window.until,
     };
-  }
-
-  /** Every ACTIVE watch whose lead started it for itself and that stands approved now: the quiet line is raised for each. */
-  async startedAlone() {
-    return (await this.deps.store.active(RECENT_WATCHES))
-      .map(row => this.factsOf(row))
-      .filter(facts => facts.alone && facts.approval === 'approved');
   }
 
   /**

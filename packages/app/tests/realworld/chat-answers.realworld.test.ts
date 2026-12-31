@@ -58,7 +58,6 @@ describe('the answers on the chat’s message box', () => {
           await run.shot(page, `${name}-0-empty`);
           await field(page).click();
           await page.keyboard.type(WORDS);
-          await page.waitForSelector('[data-box-goes="words"]');
           await run.shot(page, `${name}-1-words`);
           const at = await measure(page);
           expect(at.buttons).toHaveLength(2);
@@ -76,7 +75,6 @@ describe('the answers on the chat’s message box', () => {
           expect(at.screen.scrolls, 'nothing runs out to the side').toBeLessThanOrEqual(at.screen.width);
           await page.locator('[data-answer="choice-0"]').click();
           await page.waitForSelector('[data-chat-answers]', { state: 'detached' });
-          await page.waitForFunction(() => document.querySelector('[data-box-goes]') === null);
           expect((await words(page)).trim(), 'the words went with the answer').toBe('');
           expect(await field(page).evaluate(each => each.contains(document.activeElement)), 'and the caret').toBe(true);
           await settled(page, { within: 30_000 });

@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task } from '../../../contract/index.ts';
+import {
+  openNonCardBlocks,
+  type Task,
+  UNREAD_KIND,
+  waitsOnWorld,
+  waitsOnWorldNotOwner,
+} from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { effectiveTopicOf, goesOnOf, workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
 import { MACHINE, NOW, boardTask } from '../../support/board.ts';
@@ -144,6 +150,19 @@ describe('workViewFacts', () => {
     const task = workTask({ stage: 'stalled', deadline: NOW });
     const facts = workViewFacts(task, inputs(task, { blockedBy: [{ id: 'F2' }], openAsks: [TOPIC] }));
     expect(facts.badges).toEqual(['blocked', 'stalled', 'needs-you', 'deadline']);
+  });
+
+  test('a result he has not read waits for him on a finished task too, holds nothing back, and is gone with the task', () => {
+    const unread = { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: NOW, note: 'x' };
+    for (const stage of ['built', 'done'] as const) {
+      const task = workTask({ stage }, { worldBlocks: [unread] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
+      expect([openNonCardBlocks(task), waitsOnWorld(task), waitsOnWorldNotOwner(task)]).toEqual([[], false, false]);
+      const over = { ...task, dropped: { reason: 'x', at: NOW } } as typeof task;
+      expect(workViewFacts(over, inputs(over)).badges).toEqual(['dropped']);
+      const read = { ...task, worldBlocks: [{ ...unread, freedAt: NOW }] } as typeof task;
+      expect(workViewFacts(read, inputs(read)).badges).toEqual([]);
+    }
   });
 
   test('an external wait is a block', () => {

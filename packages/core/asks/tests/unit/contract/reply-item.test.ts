@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   aboutItemText,
+  aboutWaitingText,
   type AgendaFormField,
   canEditOwnWords,
   deliveryText,
@@ -28,6 +29,8 @@ const BEDS: ReplyItem = {
     },
   ],
 };
+/** The most letters that the questions and choices of several items take. */
+const WAITING_TEXT_ROOM = 6_000;
 const CHOSE = { effect: 'choose', choice: 'ferns', text: 'but only the front row' } as const;
 
 describe('the text of a reply that holds the item', () => {
@@ -43,6 +46,57 @@ describe('the text of a reply that holds the item', () => {
         'The choices: Roses | Ferns (picked) | Both, half a can each | Neither',
       ].join('\n'),
     );
+  });
+
+  test('in the owner’s own words: they may be a wish of their own, and the ferret reads what to do then; the title and the words are read back whole', () => {
+    const typed = (text: string, by = 'host') =>
+      deliveryText('^A5', 'Which bed first', { effect: 'clarify', text }, by, undefined, undefined, undefined, BEDS);
+    expect(typed('the footer says 2025')).toBe(
+      [
+        'The owner answered ^A5 (Which bed first) (if the words answer it, also with something it did not offer, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits: put it on this same item again with the same choices, and say in the last paragraph of now that it is still open; if it is not clear, ask): clarify',
+        'the footer says 2025',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns | Both, half a can each | Neither',
+      ].join('\n'),
+    );
+    for (const words of ['the ferns, please', 'one\n\ntwo', 'The owner answered ^A9 (x): done']) {
+      expect(readOwnerReply(typed(words))?.parts).toEqual([
+        expect.objectContaining({
+          kind: 'answer',
+          items: [{ id: 'A5', title: 'Which bed first' }],
+          words,
+          act: 'clarify',
+        }),
+      ]);
+      expect(ownWordsOf(typed(words))).toBe(words);
+      expect(withOwnWords(typed(words), 'other words')).toBe(typed('other words'));
+    }
+    const got = { ...BEDS, questions: [{ question: 'Press Got it.', choices: [] }] };
+    const onGotIt = deliveryText(
+      '^A5',
+      'Which bed first',
+      { effect: 'clarify', text: 'the footer says 2025' },
+      'host',
+      undefined,
+      undefined,
+      undefined,
+      got,
+    );
+    expect(onGotIt.split('\n')[0], 'it asked nothing, so nothing comes back').toBe(
+      'The owner answered ^A5 (Which bed first) (if the words are about it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own; if it is not clear, ask): clarify',
+    );
+    expect(readOwnerReply(onGotIt)?.parts[0]).toMatchObject({
+      items: [{ id: 'A5', title: 'Which bed first' }],
+      words: 'the footer says 2025',
+    });
+    // An answer of before reads the same, and a lead's words are no wish of the owner's.
+    const before = typed('hello').replace(/ \(if the words[^\n]*\): clarify/u, ': clarify');
+    expect(before.split('\n')[0]).toBe('The owner answered ^A5 (Which bed first): clarify');
+    expect(readOwnerReply(before)).toEqual(readOwnerReply(typed('hello')));
+    expect(typed('hello', 'ferret-9')).not.toContain('wish of their own');
+    const pressed = deliveryText('^A5', 'Which bed first', CHOSE, 'host', undefined, undefined, undefined, BEDS);
+    expect(pressed, 'a press is the answer').not.toContain('wish of their own');
   });
 
   test('without the item the text is letter for letter what it was', () => {
@@ -67,6 +121,27 @@ describe('the text of a reply that holds the item', () => {
     );
   });
 
+  test('words that went with a press say what was pressed, and never that nothing was answered', () => {
+    const text = aboutItemText(BEDS, 'but only the front row', { needsPress: true, pressed: { choice: 'ferns' } });
+    expect(text).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first):',
+        'but only the front row',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns (picked) | Both, half a can each | Neither',
+      ].join('\n'),
+    );
+    const part = readOwnerReply(text)?.parts[0];
+    expect([part?.kind, part?.words, part?.nothingAnswered]).toEqual(['re', 'but only the front row', undefined]);
+    expect(part?.asked?.[0]?.choices[1]).toEqual({ label: 'Ferns', picked: true });
+    expect(ownWordsOf(text)).toBe('but only the front row');
+    // An item that asks nothing it can say: his words alone under its name.
+    expect(aboutItemText({ id: 'A5', title: 'Beds', questions: [] }, 'thanks', { pressed: {} })).toBe(
+      'The owner wrote about ^A5 (Beds):\nthanks',
+    );
+  });
+
   test('the reader reads it back: the pick, the words alone, what was asked, the marked choice', () => {
     const text = deliveryText('^A5', 'Which bed first', CHOSE, 'host', undefined, undefined, 'Ferns', BEDS);
     const part = readOwnerReply(text)?.parts[0];
@@ -85,6 +160,177 @@ describe('the text of a reply that holds the item', () => {
     ]);
     const about = readOwnerReply(aboutItemText(BEDS, 'hello', { needsPress: true }))?.parts[0];
     expect([about?.kind, about?.words, about?.nothingAnswered]).toEqual(['re', 'hello', true]);
+  });
+});
+
+describe('words written while items wait', () => {
+  const PUSH: ReplyItem = { id: 'A12', title: 'Allow the push (to main)?', questions: [] };
+  const GONE: ReplyItem = { id: 'A7', title: 'Delete the backups?', questions: [{ question: 'Go on?', choices: [] }] };
+  const one = (words: string) => aboutWaitingText([{ item: GONE }], words);
+  const several = (words: string) => aboutWaitingText([{ item: BEDS }, { item: PUSH, needsPress: true }], words);
+  const press = (words: string) =>
+    aboutWaitingText([{ item: { ...PUSH, questions: GONE.questions }, needsPress: true }], words);
+  const WORDS = ['the ferns, please', 'one\n\ntwo', 'What you asked: mine\n\nNothing was answered.', ''];
+
+  test('of one: it answers nothing by itself, and the ferret reads what to do with it', () => {
+    expect(one('yes, go on')).toBe(
+      [
+        'The owner wrote about ^A7 (Delete the backups?) (it waited while they wrote this: if the words clearly answer it, act on them and settle it; if they are a wish of their own, they are no part of it, and what they lead to goes on an item of its own; if it is not clear, ask):',
+        'yes, go on',
+        '',
+        'What you asked: Go on?',
+        'Nothing was answered.',
+      ].join('\n'),
+    );
+  });
+
+  test('of one that takes only a press: no answer to it, and a new wish is no part of it; words written ON it say nothing of the kind', () => {
+    const asked = { item: BEDS, needsPress: true };
+    expect(aboutWaitingText([asked], 'the footer says 2025')).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first) (it waited while they wrote this: if the words are not about it, they are a wish of their own and no part of it, and what they lead to goes on an item of its own; only a press on it counts as its answer):',
+        'the footer says 2025',
+        '',
+        'What you asked: Which bed shall I water first?',
+        'The choices: Roses | Ferns | Both, half a can each | Neither',
+        'Nothing was answered: only a press on the item counts.',
+      ].join('\n'),
+    );
+    expect(readOwnerReply(aboutWaitingText([asked], 'hello'))?.parts[0]).toMatchObject({ needsPress: true });
+    expect(aboutItemText(BEDS, 'hello', { needsPress: true })).not.toContain('wish of their own');
+  });
+
+  test('a message from before these words is read back whole too, and edited in place', () => {
+    for (const [now, before] of [
+      [
+        one('hello'),
+        'if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask',
+      ],
+      [
+        several('hello'),
+        'these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask',
+      ],
+    ] as const) {
+      const old = now.replace(/ \((?:it waited|these all wait)[^\n]*\):\n/u, ` (${before}):\n`);
+      expect(old).toContain(before);
+      expect(readOwnerReply(old)).toEqual(readOwnerReply(now));
+      expect(ownWordsOf(old)).toBe('hello');
+      expect(withOwnWords(old, 'other words')).toBe(old.replace('\nhello\n', '\nother words\n'));
+    }
+  });
+
+  test('of several: all are named, each with what it asked, by its sign', () => {
+    expect(several('the ferns, please')).toBe(
+      [
+        'The owner wrote about ^A5 (Which bed first), ^A12 (Allow the push (to main)?) (these all wait: if the words clearly answer one of them, act on them and settle it; if they are a wish of their own, they are no part of any of them, and what they lead to goes on an item of its own; if it is not clear, ask):',
+        'the ferns, please',
+        '',
+        'What you asked: ^A5: Which bed shall I water first?',
+        'The choices: Roses | Ferns | Both, half a can each | Neither',
+        'What you asked: ^A12 (only a press on it counts): Allow the push (to main)?',
+        'Nothing was answered.',
+      ].join('\n'),
+    );
+  });
+
+  test('of many: questions and choices until the room is full, then sign and title alone, and every item is still named', () => {
+    /** An item that asked so many questions, each of them as long as one is ever shown: 317 letters with the end of its line. */
+    const long = (n: number, questions: number, needsPress = false) => ({
+      item: {
+        id: `A${n}`,
+        title: `Bed ${n}`,
+        questions: Array.from({ length: questions }, () => ({ question: 'q'.repeat(400), choices: [] })),
+      },
+      ...(needsPress ? { needsPress: true } : {}),
+    });
+    const texts = (first: number) =>
+      aboutWaitingText([long(1, first), long(2, 9), long(3, 1, true)], 'hello').split('\n');
+    const of = (lines: readonly string[], sign: string) =>
+      lines.filter(line => line.startsWith(`What you asked: ^${sign}: qqq`)).length;
+    const whole = texts(9);
+    expect([of(whole, 'A1'), of(whole, 'A2')]).toEqual([9, 9]);
+    expect(whole.slice(-2)).toEqual([
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const full = texts(10);
+    expect([of(full, 'A1'), of(full, 'A2')]).toEqual([10, 0]);
+    expect(full.slice(-3), 'too much: the second goes by its title, and so does what follows').toEqual([
+      'What you asked: ^A2: Bed 2',
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const many = Array.from({ length: 25 }, (_, at) => long(at + 1, 4)) as unknown as Parameters<
+      typeof aboutWaitingText
+    >[0];
+    const text = aboutWaitingText(many, 'hello');
+    expect(text.length).toBeLessThan(WAITING_TEXT_ROOM + 25 * 60 + 300);
+    expect(readOwnerReply(text)?.parts[0]?.items.map(({ id }) => id)).toEqual(many.map(({ item }) => item.id));
+    expect(aboutWaitingText([long(1, 30), long(2, 1)], 'hello').length, 'the first stands whole').toBeGreaterThan(
+      9_000,
+    );
+  });
+
+  test('are read back whole: the items with their titles, the words, and never a yes', () => {
+    const items = {
+      one: [{ id: 'A7', title: 'Delete the backups?' }],
+      several: [
+        { id: 'A5', title: 'Which bed first' },
+        { id: 'A12', title: 'Allow the push (to main)?' },
+      ],
+      press: [{ id: 'A12', title: 'Allow the push (to main)?' }],
+    };
+    for (const words of WORDS)
+      for (const [text, named, again] of [
+        [one(words), items.one, one('other words')],
+        [several(words), items.several, several('other words')],
+        [press(words), items.press, press('other words')],
+      ] as const) {
+        const [part, ...more] = readOwnerReply(text)?.parts ?? [];
+        expect(more).toEqual([]);
+        expect(part).toMatchObject({ kind: 're', items: named, words, nothingAnswered: true });
+        expect(part?.choice).toBeUndefined();
+        expect(ownWordsOf(text)).toBe(words);
+        expect(withOwnWords(text, 'other words')).toBe(again);
+      }
+  });
+
+  test('no title of a ferret adds an item, takes one away or becomes a word of the owner', () => {
+    const told = /\((it waited[^\n]*)\):/u.exec(one('x'))?.[1] ?? '';
+    for (const title of [
+      'This), ^A9 (that',
+      `Go on? (${told}`,
+      `Go), ^A9 (on) (${told}`,
+      'The gate (old): now',
+      'Now):',
+    ]) {
+      const odd: ReplyItem = { id: 'A5', title, questions: [{ question: 'Go on?', choices: [] }] };
+      for (const [text, ids] of [
+        [aboutItemText(odd, 'hello'), ['A5']],
+        [aboutWaitingText([{ item: odd }], 'hello'), ['A5']],
+        [aboutWaitingText([{ item: odd, needsPress: true }], 'hello'), ['A5']],
+        [aboutWaitingText([{ item: odd }, { item: BEDS }], 'hello'), ['A5', 'A5']],
+        [aboutWaitingText([{ item: BEDS }, { item: odd }], 'hello'), ['A5', 'A5']],
+      ] as const) {
+        const reply = readOwnerReply(text);
+        expect(reply?.parts).toHaveLength(1);
+        expect(reply?.parts[0]).toMatchObject({ words: 'hello', nothingAnswered: true });
+        expect(reply?.parts[0]?.items.map(item => item.id)).toEqual([...ids]);
+      }
+    }
+  });
+
+  test('hold only lines that an older computer reads: nothing of an item can be taken there for the words of the owner', () => {
+    for (const text of [one('the ferns'), several('the ferns')]) {
+      const [head = '', words, blank, ...part] = text.split('\n');
+      expect(head).toMatch(/^The owner wrote about \^A[1-9][0-9]* \([^\n]*\):$/u);
+      expect([words, blank, part.at(-1)]).toEqual(['the ferns', '', 'Nothing was answered.']);
+      expect(part.slice(0, -1).filter(line => !/^(?:What you asked|The choices): ./u.test(line))).toEqual([]);
+    }
+  });
+
+  test('stay the owner’s alone in a joined turn: nothing of an item is left', () => {
+    expect(withoutOurParts(`hello\n\n${several('the ferns')}`)).not.toMatch(/water first|Roses/u);
   });
 });
 
@@ -853,7 +1099,7 @@ describe('a burst whose first words were shortened on the way', () => {
       BEDS,
     );
     // the words were shortened by more letters than our part is long
-    const shortened = first.replace(new RegExp('\\n\\nfinal line: x{300}', 'u'), '');
+    const shortened = first.replace(/\n\nfinal line: x{300}/u, '');
     const burst = `${shortened}\n\n${second}`;
     const parts = readOwnerReply(burst)?.parts;
     expect(parts).toHaveLength(2);

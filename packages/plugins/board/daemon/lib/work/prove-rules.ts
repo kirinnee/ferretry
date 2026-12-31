@@ -1,7 +1,6 @@
 /**
  * WHEN A QUIET WINDOW PROVES A TASK (Work wiring E14): the pure decision. It reads two stored tasks and the facts loops sent, and
- * says whether the watch's parent is proven by this window. It moves nothing (the service does, through part A's table in
- * `stagedWork`) and owns no number: "quiet" and "covered" are Part D's `windowState` verdict, carried in `end.canProve`.
+ * says whether the watch's parent is proven by this window. It moves nothing and owns no number: "quiet" and "covered" are Part D's `windowState` verdict, carried in `end.canProve`.
  *
  * A window proves a task only when ALL of these hold; each failure has its own sentence, so the lead is told exactly why:
  *

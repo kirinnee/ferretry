@@ -1,0 +1,24 @@
+
+❯ Water the beds.
+
+  Say it
+  ⎿  $ echo 'bed 1 gets 3 tulips' >> garden-1.txt && echo 'bed 2 gets 6 tulips'
+     >> garden-2.txt && echo 'bed 3 gets 9 tulips' >> garden-3.txt && echo 'bed
+     4 gets 12 tulips' >> garden-4.txt && echo 'bed 5 ge#
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Say it
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ echo 'bed 1 gets 3 tulips' >> garden-1.txt && echo 'bed 2 gets 6 tulips' >>
+ │  garden-2.txt && echo 'bed 3 gets 9 tulips' >> garden-3.txt && echo 'bed 4
+ │  gets 12 tulips' >> garden-4.txt && echo 'bed 5 ge#
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for echo 'bed 1 gets 3 tulips', echo 'bed 2 gets
+      6 tulips', echo 'bed 3 gets 9 tulips', and echo 'bed 4 gets 12 tulips'
+      commands in /tmp/w67/repo
+   3. No
+
+ tab to amend · esc to cancel

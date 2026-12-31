@@ -278,27 +278,20 @@ test('an item that would not fit, or that does not read, stays as it is and hold
   expect((await topics.onePress(long)).hint).toContain('&F2');
 });
 
-test('the item was given back to its ferret with a question: the clock does not answer for it, and the button rests', async () => {
+test('the item was given back to its ferret with a question: the clock does not answer for it, and the button stays', async () => {
   await plan();
   const id = await write();
   // No button of today does this: it is what `needs-info` leaves, set by hand.
-  const question = String((await read(id)).hung?.[0]?.id);
   await rig.db().mutate({
     request: { caller: 'old', requestId: crypto.randomUUID(), digest: 'x', result: '{}' },
-    statements: [
-      { sql: "UPDATE asks SET waiting = 'ferret' WHERE id = ?", params: [Number(id.slice(1))] },
-      {
-        sql: "INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES ('#rests', ?, ?)",
-        params: [question.slice(1), Number(question.slice(1))],
-      },
-    ],
+    statements: [{ sql: "UPDATE asks SET waiting = 'ferret' WHERE id = ?", params: [Number(id.slice(1))] }],
   });
   const { etag, waiting } = await read(id);
   expect(waiting).toBe('ferret');
   await topics.onePressAll();
   await topics.onePressAll();
   const after = await read(id);
-  expect([after.etag, after.action.type, after.hung?.[0]?.state]).toEqual([etag, 'choice', 'resting']);
+  expect([after.etag, after.action.type, after.hung?.[0]?.state]).toEqual([etag, 'choice', 'open']);
 });
 
 test('the plan ends without a word of the owner: the item leaves their list and is its ferret’s again', async () => {

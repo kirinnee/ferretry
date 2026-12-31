@@ -185,6 +185,12 @@ describe('the other card verbs', () => {
     const cases: [string, string[], Record<string, string | boolean>, object][] = [
       ['task focus', ['F7'], {}, { action: 'focus' }],
       ['task block', ['F7', 'waiting', 'on', 'infra'], {}, { action: 'block', reason: 'waiting on infra' }],
+      [
+        'task snooze',
+        ['F7', 'the', 'shop', 'opens'],
+        { until: '2027-01-04T17:00:00.000Z' },
+        { action: 'block', kind: 'snoozed', reason: 'the shop opens', nudgeAt: '2027-01-04T17:00:00.000Z' },
+      ],
       ['task unblock', ['F7'], { reason: 'done' }, { action: 'unblock', reason: 'done' }],
       ['task claim', ['F7'], {}, { action: 'claim' }],
       ['task bring-back', ['F7'], { reason: 'after all' }, { action: 'bring-back', reason: 'after all' }],

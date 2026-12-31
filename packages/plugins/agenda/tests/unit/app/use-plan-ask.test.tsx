@@ -26,17 +26,12 @@ const wait = async (): Promise<void> => {
 };
 
 describe('the waits of a plan’s item', () => {
-  it('a view that never says what it shows gives way to the item’s own copy, and the yes is free', async () => {
+  it('a view that never says what it shows gives way to the item’s own copy; the yes is free from the start', async () => {
     const now = await draw({ raiser: 'board', raiseKey: 'board.spec:F12:v4' });
-    expect(now()?.canApprove).toBe(false);
+    expect(now()?.canApprove).toBe(true);
     await wait();
     expect(now()?.shown).toEqual({ by: 'copy' });
-    // Only once that copy stands on the page whole.
-    expect(now()?.canApprove).toBe(false);
-    await interact(() => now()?.onCopy(true));
     expect(now()?.canApprove).toBe(true);
-    await interact(() => now()?.onCopy(false));
-    expect(now()?.canApprove).toBe(false);
   });
 
   it('a slow view of a design stays: its item has no copy to give way to', async () => {
@@ -44,9 +39,9 @@ describe('the waits of a plan’s item', () => {
     await wait();
     expect(now()?.shown.by).toBe('panel');
     expect(now()?.unseen).toBe(false);
-    expect(now()?.canApprove).toBe(false);
-    await interact(() => now()?.onSeen({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true }));
     expect(now()?.canApprove).toBe(true);
+    await interact(() => now()?.onSeen({ task: 'F12', version: 4, newest: 5, canApprove: true, whole: true }));
+    expect(now()?.canApprove, 'a newer version is known').toBe(false);
   });
 
   it('a newer item that is found nowhere is looked for again, then said to be missing', async () => {

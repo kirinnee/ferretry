@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { useTopicWatches } from '../hooks/use-topic-watches.ts';
 import { topicChecks } from '../lib/topic-watches.ts';
 import { TaskLink } from './task-link.tsx';
-import './topic-watches.css';
+import '../components/watch-facts.css';
 
 export const topicChecksPanel = (client: Pick<PluginClient, 'call'>): AppComponent<PanelProps> =>
   function TopicChecks({ subject }: PanelProps): ReactNode {

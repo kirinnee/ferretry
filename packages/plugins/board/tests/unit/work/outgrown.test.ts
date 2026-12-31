@@ -71,14 +71,12 @@ describe('a tiny task at work that is triaged larger', () => {
     const { work, board, ports, task } = await atWork();
     await work.triage(F1, { triage: LARGER }, LEAD);
 
-    expect((await work.move(F1, { stage: 'work', reason: 'go on' }, LEAD)).next).toContain(
-      'a plan the owner said yes to',
-    );
+    expect((await work.move(F1, { stage: 'work', reason: 'go on' }, LEAD)).next).toContain('a plan with a yes');
     expect(task().work.stage).toBe('work');
     await ports.focus.setFocus('lead', { id: F1 });
     await board.signalDone('lead', 'it is built');
     expect(task().work.stage).toBe('done');
-    expect(JSON.stringify(task().history).split('moved without a plan the owner said yes to')).toHaveLength(2);
+    expect(JSON.stringify(task().history).split('moved without a plan with a yes')).toHaveLength(2);
   });
 
   it('should never be a way to something smaller, or to the same: the task stays at work', async () => {

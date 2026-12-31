@@ -22,21 +22,13 @@ import {
   type RequestKind,
   type RequestSurface,
   useRegisterRequestKind,
-  useStillReading,
   useViewPlace,
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
-import {
-  isMoreTab,
-  NO_LABELS,
-  OfferedNames,
-  READ_FIRST_WORDS,
-  TEXT_UNREAD_WORDS,
-  useAllowedText,
-} from './allowed-text.tsx';
+import { isMoreTab, NO_LABELS, OfferedNames, TEXT_UNREAD_WORDS, useAllowedText } from './allowed-text.tsx';
 import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { SESSION_AGENDA_ACT } from '../../lib/agenda-wire.ts';
@@ -102,16 +94,15 @@ export function RightQuestionCard({
     surface === 'item' ? { onMerged: () => onDone('yes') } : undefined,
   );
   const mergeAct = merge.act;
-  useStillReading(merge.reads);
-  /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words, read to their end. */
+  /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words in hand. */
   const wordsStand = !merge.holdsYes || tabs.some(tab => !isMoreTab(tab));
   const beside = !merge.holdsYes && merge.tells ? mergeWordsBeside(ask.title, ask.why, merge.stand) : undefined;
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** The answer that was taken: once it was, nothing is left to press and the card says what was sent. */
   const [sent, setSent] = useState<string | null>(null);
-  /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const { seen, stays, allowed, words, lead } = useAllowedText(ask, tabs, tabsRead);
+  /** A button that allows waits for the whole text to be in hand and shown whole; the one that gives nothing never waits. */
+  const { allowed, words } = useAllowedText(ask, tabs, tabsRead);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask).filter(answer => !merge.holdsYes || answer.label !== 'Yes');
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
@@ -172,22 +163,6 @@ export function RightQuestionCard({
       {mayAnswer ? null : <OfferedNames names={answers.map(answer => yesSays(ask, answer.label, beside?.yes))} />}
       {sent !== null || !mayAnswer ? null : (
         <RequestButtons
-          // Said beside the buttons it holds, wherever they stand.
-          note={
-            wordsStand && tabsRead && !seen && !stays ? (
-              // A way, never an answer: the card does not count it as a press on it.
-              <button
-                className="fy-inline-action"
-                data-reach="up"
-                data-request-look=""
-                data-right-question-gate=""
-                onClick={lead}
-                type="button"
-              >
-                {READ_FIRST_WORDS}
-              </button>
-            ) : null
-          }
           says={
             notice === null ? null : (
               <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
@@ -196,67 +171,53 @@ export function RightQuestionCard({
             )
           }
         >
-          {look => (
-            <>
-              <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-                {look === undefined ? null : (
-                  <li className="grid min-w-0" key="look">
-                    {look}
-                  </li>
-                )}
-                {mergeAct === undefined || look !== undefined ? null : (
-                  <li className="min-w-0">
-                    <Button
-                      className="min-h-[44px] w-full justify-start text-left"
-                      data-right-question-merge-act=""
-                      disabled={mergeAct.held}
-                      onClick={mergeAct.press}
-                      type="button"
-                      variant="primary"
+          <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
+            {mergeAct === undefined ? null : (
+              <li className="min-w-0">
+                <Button
+                  className="min-h-[44px] w-full justify-start text-left"
+                  data-right-question-merge-act=""
+                  disabled={mergeAct.held}
+                  onClick={mergeAct.press}
+                  type="button"
+                  variant="primary"
+                >
+                  {mergeAct.label}
+                </Button>
+              </li>
+            )}
+            {answers.map(answer => {
+              const gives = NO_LABELS.includes(answer.label);
+              const tone = answerTone(right, answer.label);
+              const says = yesSays(ask, answer.label, beside?.yes);
+              return (
+                <li className="min-w-0" key={answer.key}>
+                  <Button
+                    busy={sending === answer.key}
+                    busyLabel="Sending…"
+                    className="min-h-[44px] w-full justify-start text-left"
+                    data-right-question-answer={answer.label}
+                    data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
+                    data-right-question-tone={tone}
+                    disabled={sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')}
+                    onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
+                    type="button"
+                    variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
+                  >
+                    {says}
+                  </Button>
+                  {details.get(answer.label) === undefined ? null : (
+                    <p
+                      className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
+                      data-right-question-reach=""
                     >
-                      {mergeAct.label}
-                    </Button>
-                  </li>
-                )}
-                {answers
-                  .filter(answer => look === undefined || NO_LABELS.includes(answer.label))
-                  .map(answer => {
-                    const gives = NO_LABELS.includes(answer.label);
-                    const tone = answerTone(right, answer.label);
-                    const says = yesSays(ask, answer.label, beside?.yes);
-                    return (
-                      <li className="min-w-0" key={answer.key}>
-                        <Button
-                          busy={sending === answer.key}
-                          busyLabel="Sending…"
-                          className="min-h-[44px] w-full justify-start text-left"
-                          data-request-at-once={gives ? '' : undefined}
-                          data-right-question-answer={answer.label}
-                          data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
-                          data-right-question-tone={tone}
-                          disabled={
-                            sending !== null || (!gives && !allowed) || (merge.yesWaits && answer.label === 'Yes')
-                          }
-                          onClick={() => void press(answer.key, says, () => give(ask, answer.body('')))}
-                          type="button"
-                          variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
-                        >
-                          {says}
-                        </Button>
-                        {details.get(answer.label) === undefined ? null : (
-                          <p
-                            className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
-                            data-right-question-reach=""
-                          >
-                            {details.get(answer.label)}
-                          </p>
-                        )}
-                      </li>
-                    );
-                  })}
-              </ul>
-            </>
-          )}
+                      {details.get(answer.label)}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </RequestButtons>
       )}
     </div>

@@ -19,7 +19,6 @@ const world = (stage: string, sentences: readonly string[]) => {
     unknown: did('unknown'),
     move: did('move'),
     onMerge: did('onMerge'),
-    hold: did('hold'),
     writeSpec: did('writeSpec'),
     approve: did('approve'),
     supersede: did('supersede'),
@@ -73,8 +72,7 @@ describe('what other plugins add to the answers of the verbs', () => {
     should(await verbs.move('F1', none, FERRET)).equal(answer);
     order.length = 0;
     await verbs.approve('F1', none, FERRET);
-    await verbs.hold('F1', none, FERRET);
-    should(order).eql(['approve', 'hold']);
+    should(order).eql(['approve']);
   });
 
   it('should print each sentence on a line of its own', () => {

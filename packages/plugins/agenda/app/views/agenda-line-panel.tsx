@@ -9,8 +9,8 @@
  * stays until it is answered), and it is not drawn at 0. Where the chat has no such place (an item's own box) there is no number. The
  * panel itself draws only a zero-size anchor, so the slot pays no gap for it (`.fy-panel:has(> [data-dock-anchor]:only-child)`).
  *
- * While EXACTLY ONE item needs the owner and it takes one to three plain answers, they stand right on the message box too, in the chat's place for
- * them (`features/agenda/chat-answers.tsx`).
+ * While items need the owner, what is typed in the message box is the reply to them, by itself; while it is EXACTLY ONE and it takes one to three plain
+ * answers, they stand right on the box too, in the chat's place for them (`features/agenda/chat-answers.tsx`).
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -36,7 +36,7 @@ import { chatLineMode } from '../lib/chat-line-mode.ts';
 import { chipCount, needsBadge, spokenPart } from '../lib/chip-count.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { groupAsks } from '../lib/group-asks.ts';
-import { onlyWaiting } from '../lib/plain-answers.ts';
+import { waitingItems } from '../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, useDeviceBusy, useHarnessPromptCards } from '../shell.ts';
 
 /** A place this chat's foot keeps (`data-dock-place`), if it has it; found again whenever the foot changes. */
@@ -236,8 +236,9 @@ function AgendaLine({
                 onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
                 // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
                 // A list this device only held, or one cut short, does not know that it is the only one.
+                alone={read && !list.held && !cut && waitingItems(list.rows).length === 1}
                 onStand={setStanding}
-                row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
+                rows={waitingItems(list.rows)}
                 runtime={runtime}
               />
             </>,
