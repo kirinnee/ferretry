@@ -60,6 +60,8 @@ const walk = (at: (minutes: number) => World) => {
   let told = new LeadsTold();
   const heard: string[] = [];
   const rows = new Set<string>();
+  /** How often the one item of the owner was news. */
+  let news = 0;
   const fleet = () =>
     Object.entries(at(now).ferrets).map(([id, ferret]) => {
       const base = session({
@@ -118,8 +120,9 @@ const walk = (at: (minutes: number) => World) => {
         const ids = [...message.matchAll(/&(F\d+)/gu)].map(found => found[1]).join(' ');
         heard.push(`${String(now / HOUR)}h ${ferret}: ${ids}`);
       },
-      sync: async item => {
+      sync: async (item, announce) => {
         if (item !== undefined) rows.add(item.subject);
+        if (announce) news += 1;
       },
       now: () => iso(now),
       clientName: 'fy',
@@ -154,6 +157,7 @@ const walk = (at: (minutes: number) => World) => {
   return {
     heard,
     rows,
+    news: () => news,
     /** A look of both readers every five minutes until then. */
     until: async (minutes: number) => {
       for (; now <= minutes; now += 5) {
@@ -476,6 +480,30 @@ describe('is somebody on it, over hours', () => {
     should(names(mine.heard)).eql(['boss: F1']);
     await mine.until(at + DAY + 5);
     should(names(mine.heard)).eql(['boss: F1', 'top: F1']);
+  });
+
+  it('should go on up though a ferret says again and again that it has it, and be news to the owner once', async () => {
+    for (const [who, top] of [
+      ['nova', DAY + HOUR + 10],
+      ['boss', 2 * DAY + HOUR + 5],
+    ] as const) {
+      const steps: [number, string][] = [[HOUR, 'nova']];
+      const world = walk(now => ({
+        ferrets: led({ nova: works('F2'), boss: who === 'boss' ? { status: 'working', lastActivityAt: iso(0) } : {} }),
+        tasks: [saidOf(now, steps)],
+      }));
+      let seen = 0;
+      for (let at = 0; at <= 8 * DAY; at += 5) {
+        await world.until(at);
+        // Five minutes after each letter; the ferret that has it says it once a day in any case.
+        if (world.heard.length > seen || (who === 'nova' && at > 0 && at % DAY === 0)) steps.push([at + 5, who]);
+        seen = world.heard.length;
+        if (at === top - 10) should(names(world.heard)).eql(['boss: F1']);
+        if (at === top + 10) should(names(world.heard)).eql(['boss: F1', 'top: F1']);
+      }
+      should(names(world.heard)).eql(['boss: F1', 'top: F1']);
+      should([world.rows.size, world.news()]).eql([1, 1]);
+    }
   });
 
   it('should not pass over a lead in the middle of a turn, and go on ten minutes after it', async () => {

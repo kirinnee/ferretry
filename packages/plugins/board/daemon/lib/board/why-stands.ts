@@ -11,6 +11,7 @@ import { idInWords } from '@ferretry/core-asks/contract/v2';
 import { displayCallsign, waitsInLine } from '@ferretry/core-ferrets/contract';
 import {
   heldByWorld,
+  isTake,
   isOwnerBlock,
   openNonCardBlocks,
   SNOOZED_KIND,
@@ -163,24 +164,30 @@ const byItsWord = ({ ferret, nowMs, touchedAtMs }: StandsQuestion): StandsFor | 
   return nowMs < Math.min(until, day) ? reason('on-purpose', wordLine(word)) : undefined;
 };
 
-/** Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it, which the teller knows. */
+/**
+ * Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it, which the teller knows. That
+ * another ferret says it has the task takes nothing of that time away.
+ */
 const leadWasTold = ({ task, told, nowMs }: StandsQuestion): StandsFor | undefined => {
   const last = told?.of(task.id);
   if (last?.hasTime !== true) return undefined;
   const at = ms(last.at);
-  if (!(nowMs - at < BUSY_LIMIT_MS) || task.history.some(event => ms(event.at) > at)) return undefined;
+  const byAnother = (event: Task['history'][number]): boolean =>
+    isTake(event) && event.actor.kind === 'ferret' && event.actor.ferret !== last.to;
+  if (!(nowMs - at < BUSY_LIMIT_MS) || task.history.some(event => ms(event.at) > at && !byAnother(event)))
+    return undefined;
   return reason('lead-told', 'Its lead was told');
 };
 
 /** What is asked of the word of a ferret that it has the task. */
 const takeNow = ({ task, takerOf, focused, told, nowMs }: StandsQuestion): TakeNow => {
   const signals = focused.map(each => ms(each.lastActivityAt)).filter(Number.isFinite);
-  const toldAt = told?.of(task.id)?.at;
+  const last = told?.of(task.id);
   return {
     task,
     takerOf,
     workedAtMs: Math.max(Number.NEGATIVE_INFINITY, ...signals),
-    ...(toldAt === undefined ? {} : { toldAt }),
+    ...(last === undefined ? {} : { told: last }),
     asleep: told?.asleep?.() ?? [],
     nowMs,
   };

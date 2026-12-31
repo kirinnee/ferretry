@@ -29,6 +29,8 @@ export interface StandsFor {
 /** One lead was told about one task. */
 export interface LeadTold {
   readonly task: string;
+  /** The ferret that was told. */
+  readonly to: string;
   readonly at: string;
   /** That lead lives and still has its time to answer: so long nobody else is told. */
   readonly hasTime?: true;

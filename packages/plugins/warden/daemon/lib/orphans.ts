@@ -29,6 +29,8 @@
  * Pure: the board, the fleet and the memory arrive through the arguments.
  */
 import {
+  type Asleep,
+  awakeMs,
   type LeadTold,
   type StandsWhy,
   type TaskId,
@@ -149,10 +151,15 @@ export const orphanListed = (assignee: string, at: string): OrphanTold => ({
 /** Every orphaned task the Warden has told somebody about, keyed by task id. */
 export type OrphanMemory = Readonly<Record<string, OrphanTold>>;
 
-/** Whether the lead that was told lives and still has its time, and the end of its first turn since. */
-const timeOf = (told: OrphanTold, lead: WardenSessionView | undefined, nowMs: number) => {
+/** Whether the lead that was told lives and still has its time, and the end of its first turn since. Time asleep does not count. */
+const timeOf = (
+  told: OrphanTold,
+  lead: WardenSessionView | undefined,
+  nowMs: number,
+  asleep: readonly Asleep[] = [],
+) => {
   const word = { at: instantMs(told.at) ?? 0, turned: instantMs(told.turned) };
-  const { turned, has } = leadTime(lead, word, fromMs => nowMs - fromMs);
+  const { turned, has } = leadTime(lead, word, fromMs => awakeMs(fromMs, nowMs, asleep));
   return { turned, has: has && lead !== undefined && !isTerminalStatus(lead.state.status) };
 };
 
@@ -161,11 +168,19 @@ export const leadsToldOf = (
   memory: OrphanMemory,
   fleet: readonly WardenSessionView[],
   nowMs: number,
+  asleep?: readonly Asleep[],
 ): readonly LeadTold[] => {
   const byId = new Map(fleet.map(each => [each.config.id, each]));
   return Object.entries(memory).flatMap(([task, told]) =>
     told.via === 'owner'
-      ? [{ task, at: told.at, ...(timeOf(told, byId.get(told.to), nowMs).has ? { hasTime: true as const } : {}) }]
+      ? [
+          {
+            task,
+            to: told.to,
+            at: told.at,
+            ...(timeOf(told, byId.get(told.to), nowMs, asleep).has ? { hasTime: true as const } : {}),
+          },
+        ]
       : [],
   );
 };
@@ -224,6 +239,8 @@ export interface OrphanPlanInput {
   /** The CLI a ferret or a person actually types. */
   readonly clientName: string;
   readonly nowMs: number;
+  /** When nobody looked. */
+  readonly asleep?: readonly Asleep[];
 }
 
 const flatten = (value: string): string => value.replaceAll(/\s+/gu, ' ').trim();
@@ -340,10 +357,10 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     const ownerAlive = view.owner !== assignee && alive(view.owner);
     // Whoever said last that it has the task, or was told of it last this episode: the next one above that one is next.
     const last = sameEpisode ? told : undefined;
-    const take = takeSince(view, last?.at);
+    const take = takeSince(view, last?.at, last?.to);
     // Told a lead that lives and still has its time: nobody else is told.
     if (take === undefined && last !== undefined) {
-      const { turned, has } = timeOf(last, fleet.get(last.to), input.nowMs);
+      const { turned, has } = timeOf(last, fleet.get(last.to), input.nowMs, input.asleep);
       if (has) {
         memory[view.id] = withTurn(last, turned);
         continue;
@@ -376,7 +393,7 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     // Not orphaned only because its lead was told, or a ferret says that it has it: the same episode, remembered while the board says so.
     const stands = input.board.stands?.get(taskId);
     if (told.via === 'owner' && (stands === 'lead-told' || stands === 'has-it'))
-      memory[taskId] = withTurn(told, timeOf(told, fleet.get(told.to), input.nowMs).turned);
+      memory[taskId] = withTurn(told, timeOf(told, fleet.get(told.to), input.nowMs, input.asleep).turned);
     else closeAsk(taskId, told, 'Closed by the Warden: a ferret is on the task again, or it left its lane.');
   }
 
