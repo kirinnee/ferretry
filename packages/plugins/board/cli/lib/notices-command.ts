@@ -7,6 +7,7 @@ import {
   type NoticeTakeResponse,
   NoticeTakeResponseSchema,
   type NoticeTold,
+  parseTaskRef,
   type PullNotice,
 } from '../../contract/index.ts';
 import { ferretNames } from './board-controller.ts';
@@ -64,8 +65,14 @@ export const noticeLines = ({ notices }: NoticeList, names?: FerretNames): reado
         return `${String(each.n)}  ${shortOf(each)}${task}: ${each.line} [${standing(each, names)}]`;
       });
 
-/** What became of each number that was named. */
-const takenLines = ({ taken, over }: NoticeTakeResponse): readonly string[] => [
+const OF_TASK = {
+  taken: 'you have it, for as long as you work and two hours more',
+  over: 'over already, nothing to do',
+};
+
+/** What became of each number and each task that was named. */
+const takenLines = ({ taken, over, tasks = [] }: NoticeTakeResponse): readonly string[] => [
+  ...tasks.flatMap(({ id, is }) => (is === 'unknown' ? [] : [`${formatTaskRef({ id })}: ${OF_TASK[is]}`])),
   ...taken.map(each => `${String(each.n)}  ${shortOf(each)}: ${standing(each)}`),
   ...over.map(each => `${String(each.n)}  ${shortOf(each)}: over already, nothing to do`),
 ];
@@ -84,7 +91,15 @@ export async function listNotices(
   for (const line of noticeLines(list, ferretNames(ferrets))) output.success(line);
 }
 
-/** `fy notice take`, and with `wait` `fy notice wait`. A number nobody knows, or that is another ferret's, is said and exits 1. */
+/** A task may be named beside the numbers, but not to wait for: `fy signal waiting` says that. */
+const taskOf = (word: string, isWait: boolean): string | undefined => {
+  const task = parseTaskRef(word);
+  if (!task.ok) return undefined;
+  if (isWait) refuse(`${word} is a task; say \`fy signal waiting --until 2h --on "<what>"\` to wait on purpose`);
+  return task.value.id;
+};
+
+/** `fy notice take`, and with `wait` `fy notice wait`. A number or a task nobody knows, or that is another ferret's, is said and exits 1. */
 export async function takeNotices(
   client: Pick<PluginClient, 'call'>,
   output: BoardOutput,
@@ -98,14 +113,19 @@ export async function takeNotices(
   const { wait } = options;
   const why = wait?.why?.trim() ?? '';
   if (wait !== undefined && why === '') refuse('say what you wait for with --why');
+  const isWait = wait !== undefined;
+  const tasks = words.flatMap(word => taskOf(word, isWait) ?? []);
   const body = {
-    notices: words.map(numberOf),
+    notices: words.filter(word => taskOf(word, isWait) === undefined).map(numberOf),
+    ...(tasks.length === 0 ? {} : { tasks }),
     ...(wait === undefined ? {} : { waitMinutes: minutesOf(wait.until), why }),
   };
   const answer = NoticeTakeResponseSchema.parse(await client.call<unknown>('POST /v1/board/notices/take', { body }));
   if (options.json) output.success(JSON.stringify(answer, null, 2));
   else for (const line of takenLines(answer)) output.success(line);
-  if (answer.unknown.length === 0) return 0;
-  output.diagnostic(`no notice of yours: ${answer.unknown.join(', ')}; \`fy notice ls\` shows them`);
-  return 1;
+  const notYours = (answer.tasks ?? []).filter(({ is }) => is === 'unknown').map(({ id }) => formatTaskRef({ id }));
+  if (notYours.length > 0) output.diagnostic(`no task of yours, nor of a ferret below you: ${notYours.join(', ')}`);
+  if (answer.unknown.length > 0)
+    output.diagnostic(`no notice of yours: ${answer.unknown.join(', ')}; \`fy notice ls\` shows them`);
+  return answer.unknown.length + notYours.length === 0 ? 0 : 1;
 }

@@ -2866,7 +2866,8 @@ export class WardenSweepService {
     const port = this.ports.board?.();
     if (port === undefined) return undefined;
     const { orphans } = parseWardenRuntimeState(await this.ports.state.read());
-    const board = await port.read(leadsToldOf(orphans ?? {}, fleet)).catch(() => undefined);
+    const nowMs = Date.parse(this.ports.now());
+    const board = await port.read(leadsToldOf(orphans ?? {}, fleet, nowMs)).catch(() => undefined);
     if (board === undefined)
       this.ports.journal.record('fleet.warden_board_blind', {
         reason: 'the board could not be read, so no task was reported orphaned or cleared this sweep',
@@ -2898,6 +2899,7 @@ export class WardenSweepService {
       memory: input.state.orphans ?? {},
       enabled: input.force || input.config.enabled,
       clientName: this.settings.clientName,
+      nowMs: Date.parse(input.at),
     });
     for (const resolution of plan.resolve) {
       const cleared = await this.ports.orphans.remove(resolution).then(
@@ -2915,7 +2917,7 @@ export class WardenSweepService {
     let state = input.state;
     for (const tell of plan.tell) {
       let refused = false;
-      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message, 'lead').then(
+      const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message, 'lead-only').then(
         () => true,
         (error: unknown) => {
           refused = error instanceof OfflineRefusedError;

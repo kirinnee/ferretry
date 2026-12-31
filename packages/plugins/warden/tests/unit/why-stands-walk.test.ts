@@ -87,7 +87,7 @@ const walk = (at: (minutes: number) => World) => {
   };
   const sweeper = () =>
     new StuckWorkSweep({
-      leadsTold: all => told.tell('stuck-work', all),
+      leadsTold: heard => told.tell('stuck-work', heard.told, { asleep: heard.asleep }),
       staleTasks: async () => judged().views.filter(view => view.activity === 'stale'),
       unmoved: async asked => {
         const { views, stands } = judged();
@@ -123,7 +123,8 @@ const walk = (at: (minutes: number) => World) => {
     });
   let sweep = sweeper();
   const nobodyOnIt = () => {
-    told.tell('orphans', leadsToldOf(orphans, fleet()));
+    const nowMs = T0 + now * 60_000;
+    told.tell('orphans', leadsToldOf(orphans, fleet(), nowMs));
     const { views, stands } = judged();
     const board = { views: views.filter(view => view.activity === 'orphaned'), stands: stands as never };
     const plan = planOrphanEscalations({
@@ -133,6 +134,7 @@ const walk = (at: (minutes: number) => World) => {
       memory: orphans,
       enabled: true,
       clientName: 'fy',
+      nowMs,
     });
     const next: Record<string, OrphanMemory[string]> = { ...plan.memory };
     for (const each of plan.tell) {
