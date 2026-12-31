@@ -35,6 +35,7 @@ import {
   ferretOfStanding,
 } from './config/agent.ts';
 import type { FerretId } from '../contract/ids.ts';
+import type { Bypass } from './bypass/bypass.ts';
 import type { FerretAsks } from './config/ferret-asks.ts';
 import {
   type CONFIG_ASK_TOOL,
@@ -122,6 +123,8 @@ export interface KernelHalfSources {
   };
   /** What ferrets asked the owner for (`./config/ferret-asks.ts`). */
   readonly ferretAsks: FerretAsks;
+  /** The way past a no (`./bypass/bypass.ts`). */
+  readonly bypass: Pick<Bypass, 'ask'>;
   /** What the retention routes act through (`./retention/routes.ts`). */
   readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
@@ -205,6 +208,13 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       await sources.ferretAsks.answer(await parseBody(call.request, FerretAskAnswerBodySchema, { maxBytes: 4096 })),
     'POST /v1/config/asks/undo': async call =>
       await sources.ferretAsks.undo(await parseBody(call.request, FerretUndoBodySchema, { maxBytes: 4096 })),
+    'POST /v1/bypass': async call => {
+      const ferret = ferretOfStanding(call);
+      if (ferret === undefined)
+        throw new ApiError(403, 'only a ferret asks the owner; make the call yourself', 'ferret_only');
+      const body = await parseBody(call.request, BypassAskBodySchema, { maxBytes: 16_384 });
+      return jsonResponse({ told: await sources.bypass.ask(body, ferret, call.request) });
+    },
     ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {
