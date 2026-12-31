@@ -1,4 +1,4 @@
-import { type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
+import { type InflightItem, type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
 import type { MoveCallFailure } from './call-failure.ts';
 import { EXTENDED_CONTEXT_WINDOW } from '../../../contract/context-window.ts';
 import { downgradeOf, downgradeSentence } from '../../lib/context-downgrade.ts';
@@ -7,6 +7,11 @@ export interface MoveTarget {
   readonly agent: string;
   readonly model?: string;
   readonly allowContextDowngrade: boolean;
+  /**
+   * The person pressed "Move now" past a refusal that named what the ferret is running. The same flag as Restart's
+   * "Restart anyway": the daemon journals it and tells the ferret what was cut. Absent is false.
+   */
+  readonly forceInflight?: boolean;
 }
 
 export interface MoveContextInput {
@@ -53,14 +58,105 @@ export interface MoveFailure {
   readonly inflight?: MoveRefusal;
 }
 
-/**
- * Whether the ONLY things in the way are jobs the agent started from its own shell — the one refusal the agent can
- * clear by itself, so the one where the page offers to ask it. Anything else that blocks (an open tool call, a
- * program Ferretry can't place, a blind spot) keeps the offer away: asking the agent would not be the remedy there.
- */
-export const onlyAgentJobsBlock = (refusal: MoveRefusal | undefined): boolean => {
-  const blockers = refusal?.items.filter(item => item.blocks) ?? [];
-  return blockers.length > 0 && blockers.every(item => item.backgroundJob === true);
+/** What becomes of one thing the ferret is running when it moves now: it ends, or (a real `fy job`) it goes on. */
+type CommandFate = 'ends' | 'goes-on';
+
+/** One line of the card: a command in plain short form, its age, and what becomes of it. */
+interface CardCommand {
+  /** "git clone", never the whole path. */
+  readonly label: string;
+  /** "48 s", "3 min", "2 h"; absent when the daemon did not say. */
+  readonly age?: string;
+  readonly fate: CommandFate;
+  /** The command as the daemon read it, for Details. */
+  readonly whole: string;
+}
+
+/** What the card says about a refused move: the commands (at most {@link CARD_LINES} shown), and what was left out. */
+export interface MoveCard {
+  readonly commands: readonly CardCommand[];
+  readonly shown: readonly CardCommand[];
+  readonly hidden: number;
+  /** How many of them end if the ferret moves now. */
+  readonly ending: number;
+  /** The inventory could not be read at all, so nothing can be said of what runs. */
+  readonly unreadable: boolean;
+  /** Part of what runs could not be checked, beside commands that were read: there may be more than the card names. */
+  readonly partlyUnreadable: boolean;
+  /** The daemon knows the agent is in the middle of its turn (it says so even when it could not read the commands). */
+  readonly midTurn: boolean;
+}
+
+const CARD_LINES = 3;
+
+const JOB_ATTACHMENT = /^attachment to job (.+?)(?: \(.*\))?$/u;
+const WORD = /^[a-z][a-z0-9-]{0,15}$/iu;
+
+/** "git clone" from "/usr/bin/git clone https://example.test/x.git": the program and, if the next word is a plain word, it. */
+export const shortCommand = (whole: string): string => {
+  const words = whole.trim().split(/\s+/u);
+  const program = (words[0] ?? '').split('/').pop() ?? '';
+  if (program === '') return whole.trim();
+  const next = words[1];
+  return next !== undefined && WORD.test(next) ? `${program} ${next}` : program;
+};
+
+/** "48s" → "48 s", "3m" → "3 min", "2h" → "2 h"; anything else as the daemon wrote it. */
+export const spokenAge = (age: string | undefined): string | undefined => {
+  const match = age === undefined ? null : /^(\d+)([smh])$/u.exec(age);
+  if (match === null) return age;
+  return `${match[1]} ${match[2] === 'm' ? 'min' : match[2]}`;
+};
+
+/** "Codex has 2 background terminals Ferretry can’t see into — …": the ones nothing else names; "…, all listed above" names none. */
+const UNSEEN_TERMINALS = /^Codex has (\d+)( more)? background terminals? /u;
+
+const cardCommandOf = (item: InflightItem): CardCommand | null => {
+  if (item.kind === 'turn' || item.kind === 'unreadable') return null;
+  if (item.kind === 'terminal') {
+    // The footer's line, "Codex counts 1 background terminal, all listed above", is no command: those are listed already.
+    const unseen = UNSEEN_TERMINALS.exec(item.title);
+    if (unseen === null) return null;
+    const count = Number(unseen[1]);
+    const label = count === 1 ? 'a background terminal' : `${count} background terminals`;
+    return { label, fate: 'ends', whole: label };
+  }
+  const age = spokenAge(item.age);
+  const attached = item.detail?.startsWith('fy job attach ') === true ? JOB_ATTACHMENT.exec(item.title) : null;
+  // A job that has already ended leaves only an attachment that is exiting: nothing of it is left to end or to go on.
+  if (attached !== null && item.title.includes('has already ended')) return null;
+  if (attached !== null)
+    return {
+      label: `job ${attached[1]}`,
+      ...(age === undefined ? {} : { age }),
+      fate: 'goes-on',
+      whole: item.detail ?? '',
+    };
+  // An agent command's title is "<command> — <what it is>": the first half is the command.
+  const whole = item.detail ?? item.title.split(' — ')[0] ?? item.title;
+  return {
+    label: shortCommand(whole),
+    ...(age === undefined ? {} : { age }),
+    fate: 'ends',
+    whole,
+  };
+};
+
+/** The card's content, read off the refusal's inventory. A refusal the client carried no inventory for reads as unreadable. */
+export const moveCardOf = (refusal: MoveRefusal | undefined): MoveCard => {
+  const commands = (refusal?.items ?? []).flatMap(item => {
+    const command = cardCommandOf(item);
+    return command === null ? [] : [command];
+  });
+  return {
+    commands,
+    shown: commands.slice(0, CARD_LINES),
+    hidden: Math.max(0, commands.length - CARD_LINES),
+    ending: commands.filter(command => command.fate === 'ends').length,
+    unreadable: refusal === undefined || commands.length === 0,
+    partlyUnreadable: (refusal?.items ?? []).some(item => item.kind === 'unreadable'),
+    midTurn: (refusal?.items ?? []).some(item => item.kind === 'turn'),
+  };
 };
 
 /**
@@ -134,39 +230,36 @@ export const modelFromDowngradeError = (message: string): string | null => {
   return served === undefined ? null : oneMillionVariant(served);
 };
 
-const UNKNOWN_WINDOW_TITLE = 'The daemon couldn’t read the new context window';
+const UNKNOWN_WINDOW_TITLE = 'Ferretry couldn’t read the new context window';
 
 const FAILURE_COPY: Readonly<Record<MoveFailureKind, readonly [title: string, guidance: string]>> = {
   'context-downgrade': [
-    'The daemon refused a smaller context window',
+    'Ferretry refused a smaller context window',
     'Use a larger model, or explicitly accept that this conversation may outgrow the target window.',
   ],
   'preflight-refused': [
-    'The daemon refused this move',
-    'Nothing changed. Let the work finish or stop the ferret deliberately, then run the safety check again.',
+    'This move was refused',
+    'Nothing changed. Let the work finish, or stop the ferret on purpose, then try again.',
   ],
   'conversation-unresumable': [
     'The conversation can’t go with it',
     'Nothing changed. Choose a login that keeps its conversations where Ferretry can find them, or restart this ferret and choose Start fresh.',
   ],
-  'unknown-agent': ['Unknown target account', 'Check the account name against this daemon’s runtimes.'],
-  unavailable: [
-    'Target account unavailable',
-    'Choose an account with headroom and an executable wrapper on this host.',
-  ],
+  'unknown-agent': ['Unknown login', 'Check the name against the logins on this machine.'],
+  unavailable: ['That login is unavailable', 'Choose a login that has room left and can start on this machine.'],
   'wrong-harness': [
-    'That account runs a different CLI',
-    'A move stays on the same CLI. Pick an account of this ferret’s own CLI, or use Move to the other CLI.',
+    'That login is for a different CLI',
+    'A move stays on the same CLI. Pick a login of this ferret’s own CLI, or use Move to the other CLI.',
   ],
   'unservable-model': [
-    'That account can’t serve this model',
-    'Nothing changed. Pick a model the account offers, or leave the model empty for its default.',
+    'That login can’t serve this model',
+    'Nothing changed. Pick a model the login offers, or take the login’s usual model.',
   ],
-  unusable: ['This ferret cannot be moved safely', 'Repair or recover the ferret’s documents before trying again.'],
-  'not-found': ['Ferret not found', 'Refresh this daemon’s ferrets; the ferret may have been removed.'],
-  invalid: ['Invalid ferret identity', 'Return to this daemon’s ferret list and reopen the ferret.'],
-  failed: ['The move did not complete', 'Inspect the ferret and its move report before retrying.'],
-  other: ['The move failed', 'Review the daemon response, then retry when its cause is resolved.'],
+  unusable: ['This ferret cannot be moved safely', 'Repair or recover the ferret’s files before trying again.'],
+  'not-found': ['Ferret not found', 'Refresh the list of ferrets; this one may have been removed.'],
+  invalid: ['Invalid ferret identity', 'Go back to the list of ferrets and open it again.'],
+  failed: ['The move did not complete', 'Look at the ferret and the report of the move before you try again.'],
+  other: ['The move failed', 'Read the reason, then try again once it is fixed.'],
 };
 
 const kindForCode = (code: string | undefined): MoveFailureKind => {
