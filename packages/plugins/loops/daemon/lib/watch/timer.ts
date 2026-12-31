@@ -225,6 +225,8 @@ export class WatchTimer {
 
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
+    // Read before anything goes out: two findings that waited are told in the same pass, only what comes after them waits again.
+    const hearing = new Set(this.#hearing.keys());
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
     // What is owed, per watch and per finding, oldest first: a lead that was away is told the newest ONCE. Grouped FIRST, so the Board is asked once
     // for a group, directly before its send (not once for every wake, long before the sends).
@@ -260,7 +262,7 @@ export class WatchTimer {
         }
       }
       if (await this.deps.topicClosed(newest.task)) continue;
-      if (this.#hearing.has(newest.task)) continue;
+      if (hearing.has(newest.task)) continue;
       // A watch the lead started alone never wakes a lead that is stopped or ended: the wake stays owed, and a lead that lives again hears it.
       if (row.approvedBy === 'self' && (await this.deps.leadAlive(newest.lead as FerretId)) !== 'alive') continue;
       const earlier = same.length - 1;

@@ -8,16 +8,16 @@ import { quiet, spec, timerRig } from '../support/watch-rig.ts';
 const HALF_MIN = 30_000;
 type Rig = Awaited<ReturnType<typeof timerRig>>;
 
-/** A watch every 30 seconds for what changed, and it changes at every check. */
+/** A watch every 30 seconds whose every check finds something else: another exit code. */
 const everyCheckNew = async (): Promise<Rig> => {
   const r = await timerRig();
-  await r.start('F1', spec({ everySec: 30, rules: [{ kind: 'changed' }] }), true);
+  await r.start('F1', spec({ everySec: 30, rules: [{ kind: 'exit-nonzero' }] }), true);
   let n = 0;
   r.script(() => {
     n += 1;
     return {
       startedAtMs: r.time.clock.nowMs(),
-      observation: quiet(r.time.clock, { exitCode: 1, text: String(n), fingerprint: String(n) }),
+      observation: quiet(r.time.clock, { exitCode: 1 + (n % 250), text: String(n), fingerprint: String(n) }),
     };
   });
   return r;
@@ -32,13 +32,12 @@ const checks = async (r: Rig, count: number, after?: (at: number) => Promise<voi
 const heard = async (r: Rig, id: string) => await r.store.heard('fy-lead', id, (await r.store.get('F1'))!);
 
 describe('no count of messages silences a watch', () => {
-  test('what changed is a message each time to a lead that is done with the last one, however many there were before and however often it says "heard"', async () => {
+  test('what is new is a message each time to a lead that is done with the last one, however many there were before and however often it says "heard"', async () => {
     const r = await everyCheckNew();
-    await checks(r, 41, async i => {
+    await checks(r, 42, async i => {
       if (i % 10 === 0) await heard(r, `heard-${String(i)}`);
     });
-    // The first check has nothing to compare with.
-    expect(r.woke).toHaveLength(40);
+    expect(r.woke).toHaveLength(42);
     // Nothing is kept back in the Log and nothing is owed.
     expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')).toEqual([{ n: 0 }]);
     const lines = await r.store.recent('F1', 20);
@@ -86,6 +85,12 @@ describe('no count of messages silences a watch', () => {
 
   test('a lead that was away gets one message for what was one thing', async () => {
     const r = await everyCheckNew();
+    let line = 0;
+    r.script(() => {
+      line += 1;
+      const observation = quiet(r.time.clock, { exitCode: 1, text: String(line), fingerprint: String(line) });
+      return { startedAtMs: r.time.clock.nowMs(), observation };
+    });
     r.failWake();
     await checks(r, 30);
     r.restoreWake();

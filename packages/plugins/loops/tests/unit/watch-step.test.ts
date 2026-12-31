@@ -79,9 +79,22 @@ describe('settle: one finished check', () => {
     };
     const failed = [{ kind: 'exit-nonzero' }];
     const fine = quiet(clock, { fingerprint: 'fine' });
-    // the same failure twice; another failure; a good run; the first failure again
+    // the same failure twice; the same with other words in its output; a good run; the first failure again
     const story = [alarm('a'), alarm('a'), alarm('b'), fine, alarm('a')].map((each, i) => [each, i] as const);
-    expect(run(failed, story)).toEqual([true, false, true, false, true]);
+    expect(run(failed, story)).toEqual([true, false, false, false, true]);
+    // another exit code is another failure, and a watch for what changed compares the whole answer
+    expect(
+      run(failed, [
+        [alarm('a'), 0],
+        [alarm('a', { exitCode: 2 }), 1],
+      ]),
+    ).toEqual([true, true]);
+    expect(
+      run(
+        [{ kind: 'changed' }],
+        [fine, alarm('a'), alarm('b'), alarm('b')].map((each, i) => [each, i] as const),
+      ),
+    ).toEqual([false, true, true, false]);
     // still going on the next day: told once more, then quiet again
     expect(
       run(failed, [
