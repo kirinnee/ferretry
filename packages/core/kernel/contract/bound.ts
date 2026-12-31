@@ -26,6 +26,8 @@ export type AdmissionInput =
       readonly descriptor: ScopedRoute;
       readonly request: ApiRequest;
       readonly params: RouteParameters;
+      /** Said by the dispatcher alone: a ferret's own credential goes through this door of a person (docs/bypass.md, "Doors that are open"). */
+      readonly open?: true;
     }
   | {
       readonly table: 'member';
