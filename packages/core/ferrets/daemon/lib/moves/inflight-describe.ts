@@ -77,10 +77,9 @@ function commandsOf(processes: readonly ProcessInfo[]): readonly Command[] {
     else group.push(entry);
   }
   return [...groups.entries()].flatMap(([root, group]): readonly Command[] => {
+    // The root is the tool shell; when the shell is not among the plain rows (it is a known process), the topmost row stands for it.
     const head =
-      group.find(entry => entry.pid === root) ??
-      group.find(entry => !group.some(other => other.pid === entry.ppid)) ??
-      group[0];
+      group.find(entry => entry.pid === root) ?? group.find(entry => !group.some(other => other.pid === entry.ppid));
     return head === undefined ? [] : [{ head, members: group }];
   });
 }
