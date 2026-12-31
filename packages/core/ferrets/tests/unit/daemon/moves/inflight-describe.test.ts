@@ -228,6 +228,15 @@ describe('one command is one item', () => {
     should(describeInflight(report({ processes: seen(shell, program, other, below) })).items).have.length(2);
   });
 
+  it('should name a group by its topmost row when the tool shell itself is a known process', () => {
+    const known: ProcessInfo = { ...shell, known: { kind: 'ferretry-tools', label: 'The Ferretry tools server' } };
+    const items = describeInflight(report({ processes: seen(known, program, helperOfProgram) })).items;
+
+    should(items).have.length(1);
+    should(items[0]?.detail).startWith('git clone https://example.test/r.git');
+    should(items[0]?.verdict).equal('destructive_to_interrupt');
+  });
+
   it('should join a Codex command with what it started by the parent chain', () => {
     const top: ProcessInfo = {
       pid: 300,
