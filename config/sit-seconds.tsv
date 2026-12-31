@@ -115,3 +115,5 @@
 39.8	packages/plugins/runtimes/tests/sit/move-at-the-limit.sit.test.ts
 # limit-question: one run on a test server (42.3 s; Dec 30), most of it the start of a real daemon with two logins. The first GitHub round replaces it.
 32.3	packages/plugins/runtimes/tests/sit/limit-question.sit.test.ts
+# moves-by-itself: one run on a test server (303 s; Dec 31), two rows of about 150 s: each starts a real daemon with two logins and waits out the shortest age the Warden accepts for a number. The first GitHub round replaces it.
+303	packages/plugins/runtimes/tests/sit/moves-by-itself.sit.test.ts

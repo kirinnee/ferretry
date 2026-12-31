@@ -1125,12 +1125,15 @@ autoMigrate:
   stepped back) can only **lose** room, never gain it, because a share used only goes up until its window resets: a
   window it had full whose reset is still ahead, or a provider that said "no more work" with no reset since, **stays
   out of quota** ("out of quota until 14:00Z (last read 4 min ago)"), and an old reading whose most-possible room is
-  under `autoMove.minHeadroomPercent` is still refused by that floor. Only an old claim of room is **unknown** —
+  under `autoMove.minHeadroomPercent` is still refused by that floor — but **it is read anew first**: before the Warden
+  looks for a login, every marked login whose number is old is asked for it (the one central reader, never a new asker, at
+  most once a minute), so a login that has room again is moved onto without a question. Only an old claim of room is **unknown** —
   never "100 % left" and never "0 %" — and every Warden text that would show a number says `unknown (last read 4 min
 ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** every login with a fresh reading, also
   on an owner's `targets` list (the owner's order holds within each group), and takes a ferret only when no login with
-  a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
-  approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
+  a fresh reading can. A marked login whose number the ask could not bring back counts as usable until it says it is full, and a ferret goes
+  onto it by itself; **a login that is not marked is still proposed**, and the approval says "no fresh reading: unknown (…)"
+  instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
   it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
   works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
