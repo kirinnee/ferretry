@@ -245,7 +245,8 @@
   border-color: var(--accent);
 }
 .fy-engine-mini[data-state='idle'],
-.fy-engine-mini[data-state='partial'] {
+.fy-engine-mini[data-state='partial'],
+.fy-engine-mini[data-state='finish'] {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-strong, var(--accent));

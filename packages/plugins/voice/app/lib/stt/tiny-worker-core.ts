@@ -115,7 +115,7 @@ export const languageProblem = (model: TinyCatalogModel, language: string | null
   if (entry === null)
     return `${hears} TinyASR has no model for ${name}: choose Parakeet or the browser voice in Settings › Voice.`;
   const bytes = entry.files.reduce((total, file) => total + file.bytes, 0);
-  return `${hears} Install the one for ${name}, ${formatMegabytes(bytes)}.`;
+  return `${hears} Choose the one for ${name} (${formatMegabytes(bytes)}).`;
 };
 
 const messageOf = (error: unknown, fallback: string): string =>

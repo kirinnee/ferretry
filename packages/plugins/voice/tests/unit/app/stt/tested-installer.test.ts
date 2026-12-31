@@ -118,4 +118,99 @@ describe('TestedInstaller', () => {
     await store.remove();
     should(inner.removes).equal(1);
   });
+
+  it('ends a test that never answers at its time limit: the install is taken back and the test is told to stop', async () => {
+    const inner = new Inner();
+    let told = false;
+    const store = new TestedInstaller(
+      inner,
+      'TinyASR',
+      signal => {
+        signal.addEventListener('abort', () => {
+          told = true;
+        });
+        return new Promise<void>(() => undefined);
+      },
+      { limitMs: 20 },
+    );
+    const error = await rejection(store.install());
+    should(error.code).equal('integrity');
+    should(error.message).equal(
+      'TinyASR did not pass its test on this device, so it was removed (it did not answer within 0 s).',
+    );
+    should(told).equal(true);
+    should(inner.removes).equal(1);
+    should((await store.status()).state).equal('absent');
+  });
+
+  it('ends a test that ignores its signal when the person presses Cancel, and takes the install back at once', async () => {
+    const inner = new Inner();
+    const cancel = new AbortController();
+    const store = new TestedInstaller(inner, 'TinyASR', () => new Promise<void>(() => undefined), { limitMs: 60_000 });
+    const running = rejection(store.install({ signal: cancel.signal }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    cancel.abort();
+    const error = await running;
+    should(error.code).equal('cancelled');
+    should(inner.removes).equal(1);
+  });
+
+  it('is already ended when Cancel was pressed before the test began', async () => {
+    const inner = new Inner();
+    const cancel = new AbortController();
+    cancel.abort();
+    const store = new TestedInstaller(inner, 'TinyASR', () => new Promise<void>(() => undefined));
+    const error = await rejection(store.install({ signal: cancel.signal }));
+    should(error.code).equal('cancelled');
+    should(inner.removes).equal(1);
+  });
+
+  describe('with a mark of its own that the test passed', () => {
+    class Mark {
+      set_ = false;
+      has(): Promise<boolean> {
+        return Promise.resolve(this.set_);
+      }
+      set(): Promise<void> {
+        this.set_ = true;
+        return Promise.resolve();
+      }
+      clear(): Promise<void> {
+        this.set_ = false;
+        return Promise.resolve();
+      }
+    }
+
+    it('reads "installed" only after the test passed', async () => {
+      const inner = new Inner();
+      const mark = new Mark();
+      const store = new TestedInstaller(inner, 'TinyASR', () => Promise.resolve(), { mark });
+      await store.install();
+      should((await store.status()).state).equal('installed');
+    });
+
+    it('reads a reload in the middle of the test as not finished, never as installed', async () => {
+      const inner = new Inner();
+      const mark = new Mark();
+      // The files all arrived; the page went away before the test answered, so the mark was never set.
+      inner.state = { state: 'installed', version: 'v1', bytes: 2_048, installedAt: '2026-12-30T00:00:00.000Z' };
+      const store = new TestedInstaller(inner, 'TinyASR', () => Promise.resolve(), { mark });
+      should(await store.status()).eql({ state: 'partial', downloadedBytes: 2_048 });
+      await store.install();
+      should((await store.status()).state).equal('installed');
+    });
+
+    it('clears the mark when a test fails and when Remove runs', async () => {
+      const inner = new Inner();
+      const mark = new Mark();
+      const failing = new TestedInstaller(inner, 'TinyASR', () => Promise.reject(new Error('out of memory')), { mark });
+      await rejection(failing.install());
+      should(mark.set_).equal(false);
+      const passing = new TestedInstaller(inner, 'TinyASR', () => Promise.resolve(), { mark });
+      await passing.install();
+      should(mark.set_).equal(true);
+      await passing.remove();
+      should(mark.set_).equal(false);
+    });
+  });
 });

@@ -9,7 +9,7 @@
 
 import { browserFetch, trustedWorkerUrl } from '../../shell-voice.ts';
 import { BrowserRecognitionError, browserRecognitionErrorFrom } from './browser-recognition.ts';
-import { runtimeAndModelInstaller, TestedInstaller } from './bundle-set.ts';
+import { runtimeAndModelInstaller, TestedInstaller, type TestPassMark } from './bundle-set.ts';
 import { modelBundle, runtimeBundle } from './model-catalog.ts';
 import type { ModelCacheStorage, ModelStorageManager } from './model-store.ts';
 import { browserSessionHost, type OnDeviceHostGlobalLike, readOnDeviceSupport } from './on-device-host.ts';
@@ -42,6 +42,20 @@ export const tinyFailure = (error: unknown): BrowserRecognitionError => {
   return browserRecognitionErrorFrom(error);
 };
 
+/** The mark that this pack's install test passed, kept in a cache of its own beside the model's. */
+function passMark(caches: ModelCacheStorage | null, id: string): TestPassMark | undefined {
+  if (caches === null) return undefined;
+  const name = `fy:voice:${id}:tested`;
+  const key = `/fy-stt/${id}/tested`;
+  return {
+    has: async () => (await (await caches.open(name)).match(key)) !== undefined,
+    set: async () => (await caches.open(name)).put(key, new Response('passed')),
+    clear: async () => {
+      await caches.delete(name);
+    },
+  };
+}
+
 /**
  * The production voice for one TinyASR pack, bound to this page. `language` answers, at each take, the two-letter language
  * it is heard in; `sharedStillNeeded` answers, at Remove, whether another installed pack still needs the shared program.
@@ -72,14 +86,15 @@ export function browserTinyVoice(
       sharedStillNeeded,
     ),
     model.shortName,
-    async () => {
-      // The worker is freed again whatever the test says: the next take starts it when it is wanted.
+    async signal => {
+      // The worker is freed again whatever the test says (and a Cancel, Remove or the time limit ends it): the next take starts it when it is wanted.
       try {
-        await engine.selfTest();
+        await engine.selfTest(signal);
       } finally {
         engine.unload();
       }
     },
+    { mark: passMark(global.caches ?? null, model.id) },
   );
   const host = browserSessionHost(global);
   return new OnDeviceVoice({

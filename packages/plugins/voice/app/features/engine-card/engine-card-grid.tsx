@@ -65,6 +65,7 @@ const detailsOf = (model: OnDeviceModel): readonly string[] => [
         `Measured (${model.measured.where}): ${[model.measured.speed, model.measured.accuracy].filter(part => part !== undefined).join('; ')}`,
       ]),
   `${FAMILY_LABELS[model.family]} · ${model.licence} · ${languagesOf(model)} · ${formatMegabytes(modelDownloadBytes(model))} to download once`,
+  ...(model.notice === undefined ? [] : [model.notice]),
 ];
 
 const percentOf = (snapshot: OnDeviceInstallSnapshot): number =>
@@ -93,6 +94,9 @@ export function installViewOf(
       return { kind: 'installing', percent: percentOf(snapshot), size, onCancel: () => voice.cancel() };
     case 'partial':
       if (tooLittleMemory) return { kind: 'unavailable', reason: TOO_LITTLE_MEMORY };
+      // Every file is here and only the test is left (a reload in the middle of it): nothing to download.
+      if (snapshot.downloadedBytes >= snapshot.totalBytes)
+        return { kind: 'finish', onInstall: () => void voice.install() };
       return {
         kind: 'partial',
         left: formatMegabytes(snapshot.totalBytes - snapshot.downloadedBytes),

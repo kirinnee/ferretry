@@ -95,6 +95,8 @@ export interface OnDeviceModelBase {
   readonly versionLabel: string;
   /** One or two sentences on speed, accuracy and memory, for the engine list. */
   readonly summary: string;
+  /** The credit and licences its makers ask for, with their addresses: shown behind the card's (i). */
+  readonly notice?: string;
   readonly measured?: MeasuredNumbers;
 }
 

@@ -182,6 +182,24 @@ describe('<EngineSection>', () => {
     await view.unmount();
   });
 
+  it('says "not tested yet" and offers Remove, not Discard, for files that are all here but never passed their test', async () => {
+    const store = new Store();
+    store.state = { state: 'partial', downloadedBytes: 50_000_000 };
+    const voice = voiceFor(store);
+    const view = await mount(
+      <EngineSection {...props({ models: [STREAMING], voices: new OnDeviceVoices([voice]) })} />,
+    );
+    await settle();
+    const row = must(
+      view.container.querySelector<HTMLElement>('[data-downloaded="google-audio-transcriber"]'),
+      'the row',
+    );
+    expect(row.textContent).toContain('not tested yet');
+    expect(row.textContent).not.toContain('partly downloaded');
+    expect(button(row, 'Remove')).toBeDefined();
+    await view.unmount();
+  });
+
   it('on a device with too little memory offers no Install and no Try it, and says why on the card and in Try it', async () => {
     const view = await mount(
       <EngineSection
@@ -431,7 +449,7 @@ describe('<EngineSection> the language box', () => {
     expect(sentence(view.container)).toBeNull();
     await view.render(<EngineSection {...props({ value: 'tinyasr-en-ru-uk', language: 'de' })} />);
     expect(sentence(view.container)).toBe(
-      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.',
+      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Choose the one for German (34 MB).',
     );
     await view.render(<EngineSection {...props({ value: 'tinyasr-en-ru-uk', language: 'ja' })} />);
     expect(sentence(view.container)).toContain('TinyASR has no model for Japanese');
@@ -440,6 +458,26 @@ describe('<EngineSection> the language box', () => {
     expect(sentence(view.container)).toBeNull();
     await view.render(<EngineSection {...props({ value: null, language: 'de' })} />);
     expect(sentence(view.container)).toBeNull();
+    await view.unmount();
+  });
+
+  it('shows the TinyASR credit and licences behind the card’s (i), with the addresses as links', async () => {
+    const view = await mount(<EngineSection {...props()} />);
+    const card = must(
+      view.container.querySelector<HTMLElement>('.fy-engine-card[data-engine="tinyasr-en-ru-uk"]'),
+      'card',
+    );
+    await interact(() =>
+      must(card.querySelector<HTMLButtonElement>('button[aria-label="About TinyASR"]'), 'i').click(),
+    );
+    const details = must(card.querySelector<HTMLElement>('.fy-engine-details'), 'details');
+    expect(details.textContent).toContain('Trained primarily on YODAS v3 by ESPnet');
+    expect(details.textContent).toContain('Apache License 2.0');
+    expect(details.textContent).toContain('CC BY 3.0');
+    const links = [...details.querySelectorAll<HTMLAnchorElement>('a')].map(link => link.getAttribute('href'));
+    expect(links).toContain('https://huggingface.co/datasets/espnet/yodas3');
+    expect(links).toContain('https://creativecommons.org/licenses/by/3.0/');
+    expect(links).toContain('https://github.com/snakers4/silero-vad');
     await view.unmount();
   });
 

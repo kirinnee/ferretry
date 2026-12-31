@@ -128,6 +128,36 @@ describe('<EngineCard>', () => {
     await view.unmount();
   });
 
+  it('says "Finish install" when only the test is left, and presses install', async () => {
+    let pressed = 0;
+    const view = await mount(
+      <EngineCard {...cardProps({ install: { kind: 'finish', onInstall: () => (pressed += 1) } })} />,
+    );
+    const finish = must(view.container.querySelector<HTMLButtonElement>('button[data-state="finish"]'), 'the button');
+    expect(finish.textContent).toContain('Finish install');
+    expect(finish.getAttribute('aria-label')).toBe('Finish installing Parakeet 110M');
+    expect(view.container.textContent).not.toContain('Resume');
+    await interact(() => finish.click());
+    expect(pressed).toBe(1);
+    await view.unmount();
+  });
+
+  it('shows the web addresses in the long text as links that open in a new tab', async () => {
+    const view = await mount(
+      <EngineCard {...cardProps({ details: ['Made by them (https://example.org/maker), MIT.'] })} />,
+    );
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('button[aria-label="About Parakeet 110M"]'), 'i').click(),
+    );
+    const link = must(view.container.querySelector<HTMLAnchorElement>('.fy-engine-details a'), 'the link');
+    expect(link.getAttribute('href')).toBe('https://example.org/maker');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(view.container.querySelector('.fy-engine-details')?.textContent).toContain(
+      'Made by them (https://example.org/maker), MIT.',
+    );
+    await view.unmount();
+  });
+
   it('draws the selection and the pop only on the card that was just chosen', async () => {
     const view = await mount(<EngineCard {...cardProps({ selected: true })} />);
     const root = must(view.container.querySelector<HTMLElement>('.fy-engine-card'), 'card');
@@ -356,6 +386,8 @@ describe('the engine card words', () => {
       kind: 'partial',
       left: '66 MB',
     });
+    // Every file is here and only the test is left (a reload in the middle of it): nothing to download, so no "Resume (0 MB)".
+    expect(installViewOf({ ...base, phase: 'partial', downloadedBytes: 86_000_000 }, voice).kind).toBe('finish');
     expect(installViewOf({ ...base, phase: 'installing', downloadedBytes: 43_000_000 }, voice)).toMatchObject({
       kind: 'installing',
       percent: 50,

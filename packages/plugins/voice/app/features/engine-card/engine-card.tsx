@@ -19,6 +19,7 @@
 import { Check, Download, Info, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { OptionBars } from '../../shell-voice.ts';
+import { NoticeText } from '../settings/model-notice.tsx';
 import { barsText, type EngineBar, optionBarsOf } from './engine-numbers.ts';
 import './engine-card.css';
 
@@ -29,6 +30,8 @@ export type InstallView =
   | { readonly kind: 'checking' }
   | { readonly kind: 'idle'; readonly size: string; onInstall(): void }
   | { readonly kind: 'partial'; readonly left: string; onInstall(): void }
+  /** Every file is on the device and only its test is left: nothing to download. */
+  | { readonly kind: 'finish'; onInstall(): void }
   | { readonly kind: 'installing'; readonly percent: number; readonly size: string; onCancel(): void }
   | { readonly kind: 'installed' };
 
@@ -113,6 +116,18 @@ function InstallSlot({ install, name }: { readonly install: InstallView; readonl
       return (
         <button type="button" className="fy-engine-mini" data-state="partial" onClick={install.onInstall}>
           <Download size={12} aria-hidden="true" /> Resume ({install.left})
+        </button>
+      );
+    case 'finish':
+      return (
+        <button
+          type="button"
+          className="fy-engine-mini"
+          data-state="finish"
+          aria-label={`Finish installing ${name}`}
+          onClick={install.onInstall}
+        >
+          <Download size={12} aria-hidden="true" /> Finish install
         </button>
       );
     case 'idle':
@@ -241,7 +256,9 @@ export function EngineCard({
       {open ? (
         <section id={detailsId} className="fy-engine-details" aria-label={`About ${name}`}>
           {(install.kind === 'unavailable' ? [install.reason, ...details] : details).map(paragraph => (
-            <p key={paragraph}>{paragraph}</p>
+            <p key={paragraph}>
+              <NoticeText notice={paragraph} />
+            </p>
           ))}
           <button type="button" className="fy-engine-mini" onClick={() => setOpen(false)}>
             Close

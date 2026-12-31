@@ -154,6 +154,14 @@ describe('TinyEngine', () => {
     should((await rejection(failed)).message).equal('the program trapped');
   });
 
+  it('ends the install’s self-test when its signal fires, though the worker never answers', async () => {
+    const { engine } = setup();
+    const stop = new AbortController();
+    const running = rejection(engine.selfTest(stop.signal));
+    stop.abort();
+    should((await running).code).equal('cancelled');
+  });
+
   it('gives every waiting take a clear answer when the worker script fails to start', async () => {
     const { engine, worker, workers } = setup();
     const answer = engine.transcribe(new Float32Array(1));

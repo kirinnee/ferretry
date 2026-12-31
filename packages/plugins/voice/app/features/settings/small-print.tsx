@@ -41,7 +41,7 @@ export function EngineSmallPrint({ view }: { readonly view: VoiceEngineView }) {
           On its last start it loaded in {(view.selfTest.loadMs / 1000).toFixed(1)} s.
         </p>
       )}
-      {view.speaker === undefined ? null : <ModelNotice speaker={view.speaker} />}
+      {view.speaker === undefined ? null : <ModelNotice notice={view.speaker.notice} whose="speaker" />}
       <TechnicalDetail detail={view.failure?.detail ?? view.runtime?.detail} />
     </div>
   );

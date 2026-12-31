@@ -11,8 +11,8 @@
  * stranger's binary: it is emitted under `/assets/` beside the app and fetched only by an Install, and it is shared by
  * the three packs. Every browser runs the one file.
  *
- * THE PINS stand in {@link TINYASR_PINS}, from the pinned commit and from the build that makes the WebAssembly. A
- * placeholder hash (64 zeros) is reported by `validateModelCatalog`, so a pin left open cannot pass the catalog rows.
+ * THE PINS stand in {@link TINYASR_PINS}, from the pinned commit and from the build that makes the WebAssembly; every one is
+ * filled, and `validateModelCatalog` holds the catalog to its pinning rules.
  */
 
 import type { OnDeviceModelBase, SpeechRuntime } from './model-catalog.ts';
@@ -43,9 +43,22 @@ export const TINYASR_PINS = {
   /** The WebAssembly built from the pinned source. */
   wasmBytes: 860_951,
   wasmSha256: '37566eb970751d96d0706271a816bc799459a8a305d5735da23f58f11573d841',
-  /** The licence the maker publishes the source and the models under; the training-data credit stands in the small print. */
+  /** The licence the maker publishes the source and the models under; the training-data credit is `TINYASR_NOTICE`. */
   licence: 'Apache-2.0',
 };
+
+/**
+ * THE CREDIT AND LICENCES OF TINYASR, behind the card's (i) with its addresses as links. Their README (License section, at the
+ * pinned source) says: the source and the model files are Apache 2.0; the models were trained primarily on YODAS v3 (ESPnet,
+ * CC BY 3.0), Creative Commons-licensed YouTube audio, whose page names the single sources; voice activity detection is Silero VAD
+ * (MIT). "Primarily" is theirs: they do not say what the rest was. They ship no NOTICE file.
+ */
+export const TINYASR_NOTICE =
+  'TinyASR by its authors (https://github.com/dkaraush/tinyasr, models from https://huggingface.co/TelegramMessenger/TinyASR), ' +
+  'Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Trained primarily on YODAS v3 by ESPnet ' +
+  '(https://huggingface.co/datasets/espnet/yodas3), CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), ' +
+  'Creative Commons-licensed YouTube audio; its page names the single sources. Finds speech with Silero VAD ' +
+  '(https://github.com/snakers4/silero-vad), MIT.';
 
 /** Gzipped sizes at the pinned commit, as they lie there. */
 const PACK_BYTES: Readonly<Record<TinyPackId, number>> = {
@@ -107,6 +120,7 @@ const modelOf = (pack: TinyPack): TinyCatalogModel => ({
   cache: `fy:voice:${pack.id}`,
   keyRoot: `/fy-stt/${pack.id}`,
   versionLabel: `TinyASR ${pack.file} · ${TINYASR_RUNTIME_VERSION}`,
+  notice: TINYASR_NOTICE,
   summary: `Small download, faster on a weak phone. Makes more mistakes and often misses short words. Hears one language at a time (${pack.languages.join(', ')}). Words appear after Stop.`,
 });
 

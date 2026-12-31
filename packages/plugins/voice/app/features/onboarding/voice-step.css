@@ -70,7 +70,8 @@
    footer's 136 px (r11-1b G3); the longest label ("Install (683 MB)", 143 px) fits. `:root` outranks the engine card's own
    `min-width: 0`; the icon-only cancel has no data-state. */
 :root .fy-voice-step .fy-engine-mini[data-state='idle'],
-:root .fy-voice-step .fy-engine-mini[data-state='partial'] {
+:root .fy-voice-step .fy-engine-mini[data-state='partial'],
+:root .fy-voice-step .fy-engine-mini[data-state='finish'] {
   inline-size: 9.5rem;
   min-width: 136px;
 }

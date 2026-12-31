@@ -76,8 +76,8 @@ export class TinyEngine {
   }
 
   /** The install's last step: load the model and listen to one second of quiet. Rejects when it cannot. */
-  async selfTest(): Promise<void> {
-    await this.#ask(id => ({ type: 'self-test', id }));
+  async selfTest(signal?: AbortSignal): Promise<void> {
+    await this.#ask(id => ({ type: 'self-test', id }), signal);
   }
 
   /** Stop the worker and free its memory. The next use starts a fresh one. */

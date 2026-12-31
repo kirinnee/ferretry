@@ -1,7 +1,7 @@
 /**
  * Proves the TinyASR catalog entries: one per language pack, each pinned at one commit of the maker's Hugging Face repository
  * with the pack file and the voice-finder file, sizes as published, a cache of its own and the one shared program; that the
- * validator reports a pin read from a branch, and a pin that is still the placeholder; and that EVERY pin is as its maker
+ * validator reports a pin read from a branch; and that EVERY pin is as its maker
  * published it.
  */
 
@@ -20,6 +20,7 @@ import {
 } from '../../../../app/lib/stt/model-catalog.ts';
 import { TINY_PACKS } from '../../../../app/lib/stt/tiny-packs.ts';
 import {
+  TINYASR_NOTICE,
   TINYASR_PINS,
   TINY_MODELS,
   TINYASR_REPOSITORY,
@@ -114,6 +115,29 @@ describe('the pins', () => {
 
   it('pass the whole-catalog check', () => {
     should(validateModelCatalog(ON_DEVICE_MODELS)).eql([]);
+  });
+});
+
+describe('the credit', () => {
+  it('names the makers, both licences, the training data as "primarily", and every address a person can follow', () => {
+    for (const address of [
+      'https://github.com/dkaraush/tinyasr',
+      'https://huggingface.co/TelegramMessenger/TinyASR',
+      'https://www.apache.org/licenses/LICENSE-2.0',
+      'https://huggingface.co/datasets/espnet/yodas3',
+      'https://creativecommons.org/licenses/by/3.0/',
+      'https://github.com/snakers4/silero-vad',
+    ])
+      should(TINYASR_NOTICE).containEql(address);
+    should(TINYASR_NOTICE).containEql('Apache License 2.0');
+    should(TINYASR_NOTICE).containEql('Trained primarily on YODAS v3');
+    should(TINYASR_NOTICE).containEql('CC BY 3.0');
+    should(TINYASR_NOTICE).containEql('Silero VAD');
+    should(TINYASR_NOTICE).not.containEql('Trained on YODAS');
+  });
+
+  it('is carried by every pack, for the card to show', () => {
+    for (const model of TINY_MODELS) should(model.notice).equal(TINYASR_NOTICE);
   });
 });
 

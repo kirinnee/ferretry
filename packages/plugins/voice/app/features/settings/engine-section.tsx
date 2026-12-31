@@ -78,13 +78,19 @@ function DownloadedModel({ voice }: { readonly voice: OnDeviceVoice }) {
   const snapshot = useOnDeviceInstall(voice);
   if (snapshot.phase !== 'installed' && snapshot.phase !== 'partial') return null;
   const partial = snapshot.phase === 'partial';
+  // Every file is here and the test never passed (a reload in the middle of it): nothing is partly downloaded.
+  const untested = partial && snapshot.downloadedBytes >= snapshot.totalBytes;
   const name = voice.model.shortName;
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-downloaded={voice.model.id}>
       <span className="min-w-0 flex-1 basis-40 text-ui text-fg">
         {name}
         <span className="text-meta text-muted">
-          {partial ? ' · partly downloaded' : ` · ${formatMegabytes(snapshot.totalBytes)}`}
+          {untested
+            ? ' · not tested yet'
+            : partial
+              ? ' · partly downloaded'
+              : ` · ${formatMegabytes(snapshot.totalBytes)}`}
         </span>
       </span>
       <Button
@@ -92,10 +98,10 @@ function DownloadedModel({ voice }: { readonly voice: OnDeviceVoice }) {
         variant="ghost"
         size="sm"
         className="min-h-[44px]"
-        aria-label={`${partial ? 'Discard the partial download of' : 'Remove'} ${name} from this device`}
+        aria-label={`${partial && !untested ? 'Discard the partial download of' : 'Remove'} ${name} from this device`}
         onClick={() => void voice.remove()}
       >
-        {partial ? 'Discard' : 'Remove'}
+        {partial && !untested ? 'Discard' : 'Remove'}
       </Button>
     </li>
   );

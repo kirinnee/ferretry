@@ -186,7 +186,7 @@ describe.skipIf(DIST === undefined)('TinyASR as a choice for dictation, in a rea
       console.log('microphone pressed with German →', JSON.stringify(refusedAtOnce));
       expect(refusedAtOnce.microphoneAsks).toBe(0);
       expect(refusedAtOnce.refused).toContain('not German');
-      expect(refusedAtOnce.refused).toContain('Install the one for German');
+      expect(refusedAtOnce.refused).toContain('Choose the one for German');
       await call('choose', 'parakeet-tdt-110m');
       expect((await call<State>('state')).engine).toBe('parakeet-tdt-110m');
       await call('setLanguage', null);

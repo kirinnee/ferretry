@@ -150,39 +150,98 @@ export function runtimeAndModelInstaller(
   });
 }
 
+/** How long the install's test may take before it is called failed: a phone short of memory can end a worker without a word. */
+export const INSTALL_TEST_LIMIT_MS = 180_000;
+
+/** A mark of its own that the test passed, so files that arrived but were never heard do not read as installed after a reload. */
+export interface TestPassMark {
+  has(): Promise<boolean>;
+  set(): Promise<void>;
+  clear(): Promise<void>;
+}
+
+export interface TestedInstallerOptions {
+  /** Longest the test may run; at the limit the install is taken back and says the test did not answer. */
+  readonly limitMs?: number;
+  /** When given, "installed" also needs this mark: set after the test passes, cleared when the install goes. */
+  readonly mark?: TestPassMark;
+}
+
 /**
  * AN INSTALL THAT ENDS WITH A TEST — what "installed" means for a model that has to prove it runs here (TinyASR). The inner
  * install downloads and verifies; then `test` loads the model and listens to a second of quiet. If the test throws, the
  * install is taken back (the inner Remove, which keeps a runtime another model still needs) and the error is an
  * `integrity` failure that says so, so an engine that does not work on this device never counts as installed. A test broken off because the
  * page unloaded the model is "stopped", not a failure of the engine.
- * Status, size and Remove are the inner install's own.
+ * The test has an end: the person's Cancel (or Remove) and a time limit both break it off, take the install back and free the
+ * worker, even when the worker never answers. With a `mark`, a reload in the middle of the test leaves the files "not finished",
+ * not "installed".
+ * Size is the inner install's own; Remove is the inner Remove and clears the mark.
  */
 export class TestedInstaller implements ModelInstaller {
   readonly #inner: ModelInstaller;
   readonly #name: string;
-  readonly #test: () => Promise<void>;
+  readonly #test: (signal: AbortSignal) => Promise<void>;
+  readonly #limitMs: number;
+  readonly #mark: TestPassMark | undefined;
 
-  constructor(inner: ModelInstaller, name: string, test: () => Promise<void>) {
+  constructor(
+    inner: ModelInstaller,
+    name: string,
+    test: (signal: AbortSignal) => Promise<void>,
+    options: TestedInstallerOptions = {},
+  ) {
     this.#inner = inner;
     this.#name = name;
     this.#test = test;
+    this.#limitMs = options.limitMs ?? INSTALL_TEST_LIMIT_MS;
+    this.#mark = options.mark;
   }
 
   get totalBytes(): number {
     return this.#inner.totalBytes;
   }
 
-  status(): Promise<ModelStoreStatus> {
-    return this.#inner.status();
+  async status(): Promise<ModelStoreStatus> {
+    const status = await this.#inner.status();
+    if (status.state !== 'installed' || this.#mark === undefined) return status;
+    // Files that arrived but whose test never passed: Install finishes the job (it only tests).
+    return (await this.#mark.has().catch(() => false))
+      ? status
+      : { state: 'partial', downloadedBytes: this.totalBytes };
   }
 
   async install(options?: ModelInstallOptions): Promise<void> {
     await this.#inner.install(options);
+    await this.#mark?.clear().catch(() => undefined);
+    const stop = new AbortController();
+    const outer = options?.signal;
+    let timedOut = false;
+    const relay = (): void => stop.abort();
+    if (outer?.aborted) stop.abort();
+    outer?.addEventListener('abort', relay, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop.abort();
+    }, this.#limitMs);
     try {
-      await this.#test();
+      const ended = new Promise<never>((_, reject) => {
+        const end = (): void =>
+          reject(
+            timedOut
+              ? new Error(`it did not answer within ${Math.round(this.#limitMs / 1000)} s`)
+              : Object.assign(new Error('The test was stopped.'), { code: 'cancelled' }),
+          );
+        if (stop.signal.aborted) end();
+        else stop.signal.addEventListener('abort', end, { once: true });
+      });
+      await Promise.race([this.#test(stop.signal), ended]);
+      await this.#mark?.set();
     } catch (error) {
+      // Break the test off whichever way it ended, so a worker that never answers is freed too.
+      stop.abort();
       await this.#inner.remove().catch(() => undefined);
+      await this.#mark?.clear().catch(() => undefined);
       if ((error as { code?: unknown } | null)?.code === 'cancelled')
         throw new ModelInstallError(
           'cancelled',
@@ -195,10 +254,14 @@ export class TestedInstaller implements ModelInstaller {
         `${this.#name} did not pass its test on this device, so it was removed${why}.`,
         { cause: error },
       );
+    } finally {
+      clearTimeout(timer);
+      outer?.removeEventListener('abort', relay);
     }
   }
 
-  remove(): Promise<void> {
-    return this.#inner.remove();
+  async remove(): Promise<void> {
+    await this.#inner.remove();
+    await this.#mark?.clear().catch(() => undefined);
   }
 }

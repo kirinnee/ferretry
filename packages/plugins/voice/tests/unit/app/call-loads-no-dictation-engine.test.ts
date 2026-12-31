@@ -1,8 +1,9 @@
 /**
  * Proves that a call never loads a dictation engine: TinyASR chosen for dictation changes nothing about a call, because the
- * call's own code (the voice mode, its stream, the voice chat and the call page) imports nothing that holds, installs or runs an
- * on-device dictation model, nor the dictation settings that name one. A call is heard by the computer; a device's choice
- * of dictation engine has no road into it.
+ * call's own code (the voice mode, its stream, the voice chat and the call page) DIRECTLY imports nothing that holds, installs or
+ * runs an on-device dictation model, nor the dictation settings that name one. This is a scan of direct imports only: the call
+ * page does reach the voice registry through the shared voice store, but that only makes the registry and reads what is
+ * installed; a model's worker starts at a dictation's preload or at an install, never at a call. A call is heard by the computer.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -30,7 +31,7 @@ describe('a call holds no dictation engine', () => {
     for (const folder of CALL_FOLDERS) expect(sourcesOf(folder).length).toBeGreaterThan(0);
   });
 
-  it('imports nothing that holds, installs or names an on-device dictation model, from any call folder', () => {
+  it('directly imports nothing that holds, installs or names an on-device dictation model, from any call folder', () => {
     const found: string[] = [];
     for (const folder of CALL_FOLDERS)
       for (const file of sourcesOf(folder))

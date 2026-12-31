@@ -169,7 +169,7 @@ describe('a take in a language the chosen pack lacks', () => {
       },
     });
     for (const [language, sentence] of [
-      ['de', 'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.'],
+      ['de', 'The chosen TinyASR hears English, Russian and Ukrainian, not German. Choose the one for German (34 MB).'],
       [
         'ja',
         'The chosen TinyASR hears English, Russian and Ukrainian, not Japanese. TinyASR has no model for Japanese',

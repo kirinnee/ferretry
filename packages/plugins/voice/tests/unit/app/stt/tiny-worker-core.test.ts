@@ -230,7 +230,7 @@ describe('languageProblem', () => {
   it('says nothing for a language of the pack and a sentence for anything else', () => {
     should(languageProblem(MODEL, 'uk')).be.null();
     should(languageProblem(MODEL, 'de')).equal(
-      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.',
+      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Choose the one for German (34 MB).',
     );
     should(languageProblem(MODEL, null)).containEql('needs to be told the language');
     should(languageProblem(MODEL, null)).containEql('Language for TinyASR');
