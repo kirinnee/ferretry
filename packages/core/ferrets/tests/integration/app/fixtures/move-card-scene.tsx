@@ -71,7 +71,7 @@ const SUMMARY = {
   role: 'lead',
   harness: 'claude-code',
   runner: 'tmux',
-  runtime: LONG ? 'claude-main-with-a-very-long-login-name-for-checking-wrapping' : 'claude-main',
+  runtime: LONG ? 'claude-main-with-a-long-login-name-1' : 'claude-main',
   model: 'claude-opus-5',
   folder: '/work/example',
   state: 'working',
@@ -118,7 +118,7 @@ const MODELS_OF: Record<string, ChosenFerretAccount['models']> = {
 };
 const MODELS = params.get('models') ?? 'many';
 const OTHER: ChosenFerretAccount = {
-  wrapper: LONG ? 'claude-other-with-a-very-long-login-name-for-checking-wrapping' : 'claude-other',
+  wrapper: LONG ? 'claude-other-with-a-long-login-name-2' : 'claude-other',
   displayName: LONG ? 'Other login with a very long display name for checking wrapping' : 'Other login',
   kind: 'claude-code',
   defaultModel: MODELS === 'none' ? null : 'claude-opus-5',

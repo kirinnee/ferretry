@@ -478,6 +478,11 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
 }
 
 const commandsOf = (count: number): string => (count === 1 ? 'a command' : `${count} commands`);
+const jobsOf = (count: number): string => (count === 1 ? 'a job' : `${count} jobs`);
+
+/** "git clone", "git clone and make", "3 commands": the commands moving now ends, named while there are two or fewer. */
+const namedEnds = (labels: readonly string[]): string =>
+  labels.length <= 2 ? labels.join(' and ') : `${labels.length} commands`;
 
 interface RunningCommandCardProps {
   readonly card: MoveCard;
@@ -511,14 +516,20 @@ function RunningCommandCard({
   write,
 }: RunningCommandCardProps) {
   const headingId = useId().replace(/:/gu, '');
+  // The heading counts what ends; a real `fy job` goes on, so it is named in the sentence and not counted as a command.
+  const ends = card.commands.filter(command => command.fate === 'ends');
+  const goesOn = card.commands.length - ends.length;
   const heading = card.unreadable
     ? `${ferretName} may still be running something`
-    : `${ferretName} is still running ${commandsOf(card.commands.length)}`;
+    : ends.length === 0
+      ? `${ferretName} is still running ${jobsOf(goesOn)}`
+      : `${ferretName} is still running ${commandsOf(ends.length)}`;
+  const goesOnWords = goesOn === 0 ? '' : goesOn === 1 ? ' The job goes on.' : ` The ${goesOn} jobs go on.`;
   const sentence = card.unreadable
     ? `Ferretry could not check what it runs. Moving now ends anything it runs, and ${ferretName} is told that.`
-    : card.ending === 0
-      ? `Nothing it runs would end. ${ferretName} is told about the move.`
-      : `Moving now ends ${card.ending === 1 ? 'it' : 'them'}, and ${ferretName} is told what was cut.`;
+    : ends.length === 0
+      ? `Nothing it runs would end.${goesOnWords} ${ferretName} is told about the move.`
+      : `Moving now ends ${namedEnds(ends.map(command => command.label))}.${goesOnWords} ${ferretName} is told what was cut.`;
   const helpers = refusal?.restartsWithCli ?? 0;
   return (
     <section

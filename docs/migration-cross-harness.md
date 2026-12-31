@@ -49,11 +49,11 @@ The move route looks at what the ferret runs immediately before it writes, and r
 `inflight`) when something is not known safe to lose. The **Move** page answers that refusal with ONE calm card, never a wall of
 program words:
 
-- The heading names the ferret and the count ("Willow is still running a command"); under it, from login to login in one line.
+- The heading names the ferret and counts only what ends ("Willow is still running a command"; a real `fy job` is not counted); under it, from login to login in one line.
 - At most three lines, each one command in plain short form (`git clone`, never the path) with its age and what becomes of it:
   **ends**, or **goes on** for a real `fy job` (its attachment is let go and the job itself is untouched). **"Job" is the word for a
   `fy job` only**; everything else the agent runs is a command.
-- One sentence: "Moving now ends it, and Willow is told what was cut." A refusal that names nothing the page can read says it
+- One sentence that names what ends and what goes on: "Moving now ends git clone. The job goes on. Willow is told what was cut." (three or more ending commands are counted, not named) A refusal that names nothing the page can read says it
   could not check, and the press stays.
 - **Move now** and **Back**. The whole commands (each with a copy button), the numbers and the daemon's own inventory sit folded
   under **Details**.

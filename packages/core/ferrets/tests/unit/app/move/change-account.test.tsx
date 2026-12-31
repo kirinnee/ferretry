@@ -406,7 +406,7 @@ describe('ChangeAccount', () => {
       expect(words).not.toContain('example.test');
       expect(words).toContain('48 s');
       expect(words).toContain('ends');
-      expect(words).toContain('Moving now ends it, and Hadi is told what was cut.');
+      expect(words).toContain('Moving now ends git clone. Hadi is told what was cut.');
       expect(words).not.toMatch(/\bjobs?\b|pid|DESTRUCTIVE|shield|There is no force|Retry safety/iu);
       expect(root.querySelector('[data-move-running] svg[class*="err"]')).toBeNull();
       expect(control(root, 'Move now')).toBeDefined();
@@ -432,7 +432,10 @@ describe('ChangeAccount', () => {
       const lines = [...root.querySelectorAll('[data-move-commands] li')].map(item => item.textContent ?? '');
       expect(lines).toEqual(['git clone30 sends', 'job build3 mingoes on']);
       expect(root.querySelector('[data-move-commands] li[data-fate="goes-on"]')?.textContent).toContain('job build');
-      expect(calm(root)).toContain('Moving now ends it');
+      // The heading counts only what ends; the sentence names what ends and says the job goes on.
+      expect(calm(root)).toContain('Hadi is still running a command');
+      expect(calm(root)).not.toContain('2 commands');
+      expect(calm(root)).toContain('Moving now ends git clone. The job goes on. Hadi is told what was cut.');
     });
 
     it('lists at most three commands and counts the rest', async () => {
@@ -441,7 +444,7 @@ describe('ChangeAccount', () => {
       expect(root.querySelectorAll('[data-move-commands] li')).toHaveLength(3);
       expect(calm(root)).toContain('Hadi is still running 5 commands');
       expect(calm(root)).toContain('and 2 more, under Details');
-      expect(calm(root)).toContain('Moving now ends them');
+      expect(calm(root)).toContain('Moving now ends 5 commands.');
     });
 
     it('reads a refusal that names nothing as "could not check", and still offers the press', async () => {
@@ -538,19 +541,16 @@ describe('ChangeAccount', () => {
     });
     const { root, seen, rerender } = await show({ move: () => pending });
     await pickAccount(root, 'codex-auto-acorn');
-    await review(root);
-    const action = control(root, 'Move');
+    const form = must(root.querySelector('form'), 'the move form');
     await interact(() => {
-      action.click();
-      action.click();
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(seen.moves).toHaveLength(1);
     expect(text(root)).toContain('Keep this page open');
 
     await rerender({ summary: source({ id: 'another-ferret' }) });
-    expect([...root.querySelectorAll<HTMLInputElement>('input')].map(input => input.value)).toEqual([
-      'gpt-5.6-sol[1m]',
-    ]);
+    expect(shownModel(root)).toBe('gpt-5.6-sol with 1M context');
     await interact(async () => {
       resolveFirst?.(source());
       await pending;
