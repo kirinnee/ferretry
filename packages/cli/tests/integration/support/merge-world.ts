@@ -136,6 +136,11 @@ export async function approvedTask(
   return { topic, task };
 }
 
+/** The owner writes "Ask me first" on a topic: from then on the lead's merge of its pull requests is asked of him. */
+export const askFirst = async (daemon: RealDaemon, topic: string): Promise<void> => {
+  await ran(daemon, 'owner', ['topic', 'autonomy', topic, 'ask']);
+};
+
 /** Such a task with the pull request linked and the judge's pass on its head. Answers the topic (`T1`). */
 export async function readyToMerge(daemon: RealDaemon): Promise<string> {
   const lead = LEAD.id;

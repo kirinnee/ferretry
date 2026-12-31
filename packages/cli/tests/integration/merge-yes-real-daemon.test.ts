@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
 import { NUMBER, REPO } from './support/merge-names.ts';
-import { checkoutOf, LEAD, readyToMerge } from './support/merge-world.ts';
+import { askFirst, checkoutOf, LEAD, readyToMerge } from './support/merge-world.ts';
 import { type PairedDevice, pairedDevice } from './support/paired-device.ts';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -22,6 +22,7 @@ const AGENDA = `/v1/ferrets/${LEAD.id}/agenda`;
 
 let daemon: RealDaemon;
 let app: PairedDevice;
+let topic: string;
 beforeAll(async () => {
   app = await pairedDevice();
   daemon = await bootRealDaemon([LEAD, HELPER, OTHER], app.seed, {
@@ -30,7 +31,7 @@ beforeAll(async () => {
   });
   // A device that opens without its passkey: what a passkey guards is Gate's own test.
   expect((await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false })).status).toBe(200);
-  await readyToMerge(daemon);
+  topic = await readyToMerge(daemon);
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -104,7 +105,16 @@ const sent = async (): Promise<string[]> => {
   const { records } = JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as {
     records: { event: string; detail?: Record<string, unknown> }[];
   };
-  return records.filter(each => each.event === 'git-account.merge.intent').map(each => String(each.detail?.consentRef));
+  return records
+    .filter(each => each.event === 'git-account.merge.intent' && each.detail?.consent === 'owner-yes')
+    .map(each => String(each.detail?.consentRef));
+};
+/** How each merge that went out was allowed, as the security log says it. */
+const consents = async (): Promise<string[]> => {
+  const { records } = JSON.parse((await daemon.call('GET', '/v1/audit?limit=200')).text) as {
+    records: { event: string; detail?: Record<string, unknown> }[];
+  };
+  return records.filter(each => each.event === 'git-account.merge.intent').map(each => String(each.detail?.consent));
 };
 
 /** Every way to say yes without the owner's finger in the app: a ferret by its own key, and the machine's own access, which a ferret can have too. */
@@ -135,6 +145,17 @@ const sayYesWithoutTheApp = async (id: string): Promise<void> => {
 };
 
 describe('the owner’s press on a merge question', () => {
+  it('with nothing written the lead decides: it merges with no question and the log names the lead; a push it cannot tell from an overwrite asks', async () => {
+    await merge();
+    expect(await open()).toEqual([]);
+    // A push of commits the checkout does not know cannot be told from an overwrite: it asks, as a forced push does.
+    expect((await push('5'.repeat(40))).refused).toContain('Still waiting');
+    await press(await asked(), 'No');
+    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead']);
+    // The owner writes "Ask me first" on the topic: the rows below are about what is asked of him then.
+    await askFirst(daemon, topic);
+  });
+
   it('a yes of a ferret or of the machine’s own access is none; the owner’s press in the app merges once', async () => {
     const merging = merge();
     const question = await asked();
