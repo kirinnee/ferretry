@@ -237,6 +237,14 @@ describe('the runtime tiles', () => {
     expect(tile(view, 'claude-d').textContent).toContain('20% left');
   });
 
+  it('leave the choice alone for a key that is not an arrow, Home or End', async () => {
+    const { view, seen } = await draw(storeOf(...ROSTER), USED);
+    const before = seen.value;
+    await key(tile(view, before), 'a');
+    await key(tile(view, before), 'Tab');
+    expect(seen.value).toBe(before);
+  });
+
   it('keep one Tab stop, and step over the greyed ones with the arrows, Home and End, wrapping at both ends', async () => {
     const { view, seen } = await draw(storeOf(...ROSTER));
     expect(
