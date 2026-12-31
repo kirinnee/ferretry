@@ -11,8 +11,8 @@
  *
  * A PACKAGE STAYS WHOLE, for the reason `partition-files.ts` gives: coverage-ledger.sh passes a source only when ONE run
  * covers it to 100%, and a package's adapters are covered by that package's own tests. So a chunk may exceed
- * `<max-files>` when one package alone does. `packages/core/ferrets` is split inside (`ferretsUnitOf` says how and why),
- * and `packages/app` is the exception: it has no `adapters/` (the only sources
+ * `<max-files>` when one package alone does. `packages/core/ferrets` and `packages/plugins/board` are split inside
+ * (`ferretsUnitOf` and `boardUnitOf` say how and why), and `packages/app` is the exception: it has no `adapters/` (the only sources
  * the integration ledger judges) and its files already span every group, so each of its files is a unit of its own.
  *
  * Units are taken in path order and packed into the current chunk while it stays within `<max-files>`, so the split is
@@ -57,12 +57,67 @@ const ferretsUnitOf = (path: string): string | undefined => {
   return 'packages/core/ferrets/tests/integration/daemon/adapters';
 };
 
+const boardTests = 'packages/plugins/board/tests/integration/';
+
+/**
+ * The files under `daemon/` that an adapter needs to reach 100%, in one process with `board/`. Picked by measure: each file run
+ * alone with coverage and with its peak memory, the light ones first.
+ */
+const boardNeeds: ReadonlySet<string> = new Set(
+  [
+    'adapter-gaps',
+    'asks-ferrets',
+    'board-find',
+    'board-retention',
+    'board-sqlite-fix1',
+    'board-store-ledger',
+    'board-store-write-creates',
+    'conversation-adapters',
+    'design-past-the-end',
+    'dropped-asks',
+    'home-link',
+    'lead-moves',
+    'no-review',
+    'not-shown',
+    'older-topic',
+    'owner-said',
+    'silent-thread',
+    'store-adapters',
+    'task-join',
+  ].map(name => `${boardTests}daemon/${name}.test.ts`),
+);
+
+/** A `daemon/` file of the board boots a whole daemon and leaves up to 1.5 GB behind (54 files: 25 GB in all), so 8 make a chunk. */
+const boardHeavy = `${boardTests}daemon/`;
+const boardHeavyWeight = 5;
+
+/**
+ * `packages/plugins/board` is split inside too: its 131 files in ONE process climbed evenly to 12.9 GB, and the kernel killed it
+ * on a 16 GB runner (exit 137). A cut by folder does not help: `daemon/` alone still climbed to 12.4 GB. The units:
+ *  - `board/` with the files of `daemon/` named above, which its adapters need;
+ *  - every other file of `daemon/` for itself: it covers no adapter that is not whole without it;
+ *  - cli, projects, notices, app and the files at the root.
+ * When a new test alone covers the last line of an adapter, the ledger is red and names the adapter: add the test's name above.
+ */
+const boardUnitOf = (path: string): string | undefined => {
+  if (!path.startsWith(boardTests)) return undefined;
+  if (path.startsWith(boardHeavy) && !boardNeeds.has(path)) return path;
+  return path.startsWith(`${boardTests}board/`) || boardNeeds.has(path) ? `${boardTests}board` : `${boardTests}rest`;
+};
+
+const weightOf = (unit: string): number => {
+  if (unit.startsWith(ferretsHeavy)) return ferretsHeavyWeight;
+  return unit.startsWith(boardHeavy) ? boardHeavyWeight : 1;
+};
+
 /** The unit a chunk keeps whole: `packages/<core|plugins>/<name>`, `packages/<name>`, or the file itself for the app. */
 const unitOf = (file: string): string => {
   const path = file.replace(/^\.\//u, '');
   if (path.startsWith('packages/app/')) return path;
   const ferrets = ferretsUnitOf(path);
   if (ferrets !== undefined) return ferrets;
+  const board = boardUnitOf(path);
+  if (board !== undefined) return board;
   return /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(path)?.[1] ?? path;
 };
 
@@ -76,7 +131,7 @@ let chunk = 0;
 let size = 0;
 let inFerrets = false;
 for (const [unit, members] of units) {
-  const cost = members.length * (unit.startsWith(ferretsHeavy) ? ferretsHeavyWeight : 1);
+  const cost = members.length * weightOf(unit);
   // A ferrets chunk never shares a process with another package, and no other package's chunk is moved by it: every
   // switch between ferrets and the rest starts a fresh chunk, so the ferrets units pack exactly as if they were alone and
   // the rest pack exactly as they did when ferrets was one unit bigger than any chunk (an app visual process stays its own).

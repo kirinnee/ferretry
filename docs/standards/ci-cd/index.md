@@ -220,7 +220,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   `round-safe-routes` (~700 s), and with it every later file of that shard. So `shard-4` is now only
   `packages/app/tests/integration/round-safe-` and is listed FIRST (the pool starts parts in list order, longest first);
   its other prefixes moved to `shard-3`. And `test.sh` runs an integration group as fresh `bun test` processes in a row of
-  at most `FY_TEST_CHUNK_FILES` files (default 40, a package kept whole: `scripts/test/chunk-files.ts`), so each chunk
+  at most `FY_TEST_CHUNK_FILES` files (default 40, a package kept whole but for ferrets and board: `scripts/test/chunk-files.ts`), so each chunk
   gives back its runner heap and its Chromium, and a kill ends one chunk. Each chunk prints `📝 chunk i of n: exit X`. The
   memory log's `groups=<group>:<tree MB>/<runner MB>` column says whether a runner grows from file to file: raise or lower
   the chunk size from that, not by guessing.
