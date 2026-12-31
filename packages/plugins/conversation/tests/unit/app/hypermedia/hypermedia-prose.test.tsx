@@ -126,7 +126,9 @@ describe('a text of strangers (a pull request, an issue)', () => {
   });
 
   it('is the surface’s own drawing when it cannot be read, never its raw marks', async () => {
-    const { container, unmount } = await read(Array.from({ length: 80 }, () => '[a](https://example.com/a)').join(' '));
+    const { container, unmount } = await read(
+      Array.from({ length: 2_501 }, () => '[a](https://example.com/a)').join(' '),
+    );
     expect(container.querySelector('[data-stand-in]')).not.toBeNull();
     expect(container.textContent).not.toContain('](');
     await unmount();
