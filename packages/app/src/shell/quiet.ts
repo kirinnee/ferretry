@@ -8,8 +8,12 @@
  * words for each cause are `machine-stop.ts`'s. It never reads a plugin's state and never touches the pairing.
  */
 
-/** How long a computer may take to answer before the page stops waiting for it and says so. */
-const QUIET_GRACE_MS = 5_000;
+/**
+ * How long a computer may take to answer before the page stops waiting for it and says so. A computer is taken to be connected until it has
+ * been silent this long (a slow relay or a phone that just woke up answers well inside it): 8 s, the time to find a held road dead (4 s) and
+ * dial a new one (4 s).
+ */
+const QUIET_GRACE_MS = 8_000;
 
 export interface Quiet {
   /** When the silence began (epoch ms): the page was opened on it, or it stopped answering. */
