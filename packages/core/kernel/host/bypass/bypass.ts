@@ -224,13 +224,16 @@ export function bypass(sources: BypassSources): Bypass {
     }
   };
 
-  const same = (one: Kept, call: Call): boolean =>
+  const sameCall = (one: Kept, call: Call): boolean =>
     one.ferret === call.ferret &&
     one.method === call.method &&
     one.path === call.path &&
     one.body === call.body &&
     JSON.stringify([...one.query]) === JSON.stringify([...call.query]) &&
     ACT_HEADERS.every(name => one.headers.get(name) === call.headers.get(name));
+  /** The same call, and a yes to it would still be to the same thing: a merge holds a commit, and the next one is another act. */
+  const same = (one: Kept, call: Call): boolean =>
+    sameCall(one, call) && one.yes?.act === call.yes?.act && one.yes?.words === call.yes?.words;
 
   /** Keeps a refused call, or finds the one that already stands for it. The oldest that nobody asked for makes room. */
   const keep = (call: Call): Kept => {
@@ -342,9 +345,7 @@ export function bypass(sources: BypassSources): Bypass {
     if (response.status < 400) {
       if (row.yes !== undefined && typeof said.refused === 'string') return { kind: 'no', says: said.refused };
       if (row.yes !== undefined && typeof said.told === 'string') return { kind: 'done', says: said.told };
-      const tells = row.method === 'GET' || row.kind === 'work';
-      const answer = tells ? answerTold(response.body) : undefined;
-      return answer === undefined ? { kind: 'done' } : { kind: 'done', answer };
+      return { kind: 'done', ...(row.method === 'GET' || row.kind === 'work' ? answerTold(response.body) : {}) };
     }
     const { error, code, ...rest } = said;
     const says = typeof error === 'string' ? error : `the call was answered with ${String(response.status)}`;
@@ -375,7 +376,7 @@ export function bypass(sources: BypassSources): Bypass {
       const first = `The owner allowed ${act}. ${outcome.says ?? 'It is done.'}${words(answer)}`;
       await tell(
         row.ferret,
-        outcome.answer === undefined ? first : `${first}\n\nThe answer: ${outcome.answer}`,
+        outcome.answer === undefined ? first : `${first}\n\n${outcome.answer}`,
         `${String(row.item)}:done`,
       );
       return;
@@ -485,6 +486,12 @@ export function bypass(sources: BypassSources): Bypass {
         raiseKey: `${BYPASS_KEY_PREFIX}${row.ferret}:${row.code}`,
       }),
     );
+    for (const old of own)
+      if (old !== row && old.item !== undefined && old.running === undefined && sameCall(old, row)) {
+        // The older question is about what the call would have done then: a yes to it could only be refused.
+        over(old);
+        await asks.close?.(old.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-moved:${old.item}` });
+      }
     look();
     return `The owner is asked ${act}. Go on with other work: you are told what came of it.`;
   };

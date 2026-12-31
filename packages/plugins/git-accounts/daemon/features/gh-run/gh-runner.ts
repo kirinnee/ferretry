@@ -55,7 +55,14 @@ import type { Allowed, AskedCommand, GhAsk } from '../gh-ask/ask.ts';
 import { notAskable } from '../gh-ask/plan.ts';
 import { commandTargets, ghWriteRefusal } from '../push-check/gh-write.ts';
 import type { MergeConsent, MergeRefusal, MergeTarget } from '../merge-consent/resolver.ts';
-import { branchPull, type MergeAct, mergeActOf, pullOf, immediateMergeArgs } from '../merge-consent/target.ts';
+import {
+  branchPull,
+  immediateMergeArgs,
+  type MergeAct,
+  mergeActOf,
+  pinnedMergeArgs,
+  pullOf,
+} from '../merge-consent/target.ts';
 import { projectWriteRefusal } from '../push-check/policy.ts';
 import { updateBranch } from './branch-update.ts';
 
@@ -90,7 +97,16 @@ export interface GhCaller {
   /** The calling ferret's id, when it is one. */
   readonly ferret?: string;
   /** Told at a refusal that the person's own run of the same command would not get: the ferret may ask for it. */
-  readonly wouldPass?: (command: string) => void;
+  readonly wouldPass?: (command: string, merge?: PinnedMerge) => void;
+}
+
+/** A merge as the person is asked for it: which pull request, at which commit, and the command that holds it to that commit. */
+export interface PinnedMerge {
+  readonly repo: string;
+  readonly number: number;
+  readonly sha: string;
+  readonly argv: readonly string[];
+  readonly skipsRules: boolean;
 }
 
 export interface GhRunnerDeps {
@@ -218,9 +234,12 @@ export class GhRunner {
     if (verdict.kind === 'refuse') {
       await this.#record(caller, 'refused', { command: verdict.command });
       // Closed to ferrets by a row alone, or no command of this gh for anybody: only the first is worth asking for.
-      if (judgeGh(format.argv, rulesLetThrough(rows)).kind !== 'refuse')
-        await this.#mayAsk(caller, request.argv, verdict.command);
-      return { refused: verdict.sentence };
+      return {
+        refused:
+          judgeGh(format.argv, rulesLetThrough(rows)).kind === 'refuse'
+            ? verdict.sentence
+            : await this.#mayAsk(caller, request, verdict.command, verdict.sentence),
+      };
     }
     const refused = async (
       sentence: string,
@@ -228,8 +247,7 @@ export class GhRunner {
       personMay = false,
     ): Promise<GhRunAnswer> => {
       await this.#record(caller, 'refused', { command: verdict.command, ...detail });
-      if (personMay) await this.#mayAsk(caller, request.argv, verdict.command);
-      return { refused: sentence };
+      return { refused: personMay ? await this.#mayAsk(caller, request, verdict.command, sentence) : sentence };
     };
     if (caller.letThrough === true && (await this.deps.holdsSecret?.(request.argv.join('\n'))) === true)
       return refused(HOLDS_SECRET, {});
@@ -275,6 +293,10 @@ export class GhRunner {
       return refused('This merge command is ambiguous or unsupported. Name one PR and one merge method.', {
         account: account.id,
       });
+    if (act !== undefined && caller.letThrough === true) {
+      const moved = await this.#movedSince(account.id, act, repo);
+      if (moved !== undefined) return refused(moved, { account: account.id });
+    }
     if (act !== undefined && caller.ferret !== undefined) {
       const gate = await this.#mergeGate(caller.ferret, act, {
         project: folderProject,
@@ -318,6 +340,7 @@ export class GhRunner {
           const number =
             merged?.number ??
             (act.kind === 'api' ? act.number : named !== undefined && 'number' in named ? named.number : undefined);
+          const held = caller.letThrough === true ? heldTo(act) : undefined;
           await this.deps.audit({
             event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
             actor: caller.actor,
@@ -328,6 +351,7 @@ export class GhRunner {
               ...(mergeRepo === undefined ? {} : { repo: mergeRepo }),
               ...(number === undefined ? {} : { number }),
               ...(merged === undefined ? {} : { sha: merged.headSha.slice(0, 12), ferret: merged.ferret }),
+              ...(held === undefined ? {} : { sha: held.slice(0, 12) }),
               ...(consent === undefined
                 ? { consent: caller.ferret === undefined ? 'person' : 'cancel-auto' }
                 : consentDetail(consent)),
@@ -413,10 +437,63 @@ export class GhRunner {
     });
   }
 
-  /** Says that a person may let this command through; never one that holds a kept secret: it would stand on the Request and go out. */
-  async #mayAsk(caller: GhCaller, argv: readonly string[], command: string): Promise<void> {
-    if (caller.wouldPass === undefined || (await this.deps.holdsSecret?.(argv.join('\n'))) === true) return;
-    caller.wouldPass(command);
+  /**
+   * Says that a person may let this command through, and gives the refusal back; never one that holds a kept secret: it would stand on the Request
+   * and go out. A merge is asked for at the commit its pull request has now. When that can not be said, the refusal says what to do next.
+   */
+  async #mayAsk(caller: GhCaller, request: GhRunRequest, command: string, sentence: string): Promise<string> {
+    if (caller.wouldPass === undefined || (await this.deps.holdsSecret?.(request.argv.join('\n'))) === true)
+      return sentence;
+    const act = mergeActOf(request.argv);
+    if (act?.kind === 'invalid') return sentence;
+    if (act === undefined || (act.kind === 'pr' && act.cancel)) {
+      caller.wouldPass(command);
+      return sentence;
+    }
+    // GitHub would merge whatever stands there when its checks are done: no yes to one commit holds that.
+    if (act.kind === 'pr' && act.auto)
+      return sentence.includes(WITHOUT_AUTO) ? sentence : `${sentence} ${WITHOUT_AUTO}`.slice(0, MAX_REFUSAL_LENGTH);
+    const found = await this.#pinned(caller, request, act);
+    if ('refused' in found) return `${sentence} ${found.refused}`.slice(0, MAX_REFUSAL_LENGTH);
+    caller.wouldPass(command, found);
+    return sentence;
+  }
+
+  /** The merge as the person's own run would send it, held to the commit the pull request has now. */
+  async #pinned(
+    caller: GhCaller,
+    request: GhRunRequest,
+    act: OneMerge,
+  ): Promise<PinnedMerge | { readonly refused: string }> {
+    const rules = rulesLetThrough(ghRows(request.argv) ?? []);
+    const verdict = judgeGh(request.argv, rules);
+    if (verdict.kind === 'refuse') return { refused: verdict.sentence };
+    try {
+      const settled = await this.#settle({ actor: caller.actor, letThrough: true }, request, verdict, rules);
+      if ('refused' in settled) return { refused: settled.refused };
+      const pull = await this.#pullOf(settled.account.id, act, settled.repo);
+      if ('refused' in pull) return pull;
+      const named = heldTo(act);
+      if (named !== undefined && named.toLowerCase() !== pull.sha)
+        return { refused: 'The PR head changed from the commit you named; check it and try again.' };
+      const { repo, number, sha } = pull;
+      return { repo, number, sha, argv: pinnedMergeArgs(act, pull), skipsRules: act.kind === 'pr' && act.admin };
+    } catch {
+      return { refused: NOT_READ };
+    }
+  }
+
+  /** Right before a merge the person let through is sent: why it is not what they were shown any more, or `undefined`. */
+  async #movedSince(account: GitAccountId, act: OneMerge, repo: string | undefined): Promise<string | undefined> {
+    if (act.kind === 'pr' && act.cancel) return undefined;
+    const shown = heldTo(act);
+    if (shown === undefined)
+      return 'This merge names no commit, so it was not sent. Run the command again and ask anew.';
+    const pull = await this.#pullOf(account, act, repo).catch(() => ({ refused: NOT_READ }));
+    if ('refused' in pull) return pull.refused;
+    return pull.sha === shown.toLowerCase()
+      ? undefined
+      : `The pull request changed since the owner was asked: it was at ${shown.slice(0, 7)} and is at ${pull.sha.slice(0, 7)} now, so nothing was merged. Run the same command again and ask anew.`;
   }
 
   /**
@@ -574,47 +651,14 @@ export class GhRunner {
         undefined,
         true,
       );
-    let repo = act.kind === 'api' ? act.repo : (act.repo ?? context.repo);
-    let number: number | undefined = act.kind === 'api' ? act.number : undefined;
-    if (act.kind === 'pr') {
-      if (act.selector === undefined) return no(BY_NUMBER);
-      const named = pullOf(act.selector);
-      if ('number' in named) {
-        number = named.number;
-        repo = named.repo ?? repo;
-      }
-    }
-    if (repo === undefined) return no(NO_REPOSITORY);
-    repo = repo.toLowerCase();
-    const [owner, name] = repo.split('/') as [string, string];
-    if (!REPO_PART.test(owner) || !REPO_PART.test(name)) return no(NO_REPOSITORY);
-    const read = (path: string) => this.deps.accounts.api(context.account, { method: 'GET', path });
     try {
-      if (number === undefined && act.kind === 'pr') {
-        // A branch: the one open pull request whose head it is.
-        const named = pullOf(act.selector as string);
-        const found =
-          'branch' in named && /^[A-Za-z0-9._/-]{1,200}$/u.test(named.branch)
-            ? await read(`/repos/${repo}/pulls?state=open&head=${owner}:${named.branch}`)
-            : undefined;
-        number = found?.status === 200 ? branchPull(found.body) : undefined;
-        if (number === undefined) return no(BY_NUMBER);
-      }
-      const pull = await read(`/repos/${repo}/pulls/${number as number}`);
-      const body = pull.body as { state?: unknown; title?: unknown; head?: { sha?: unknown } } | null;
-      if (pull.status === 404) return no('GitHub does not have that pull request, or this account cannot see it.');
-      const sha = body?.head?.sha;
-      if (pull.status !== 200 || typeof sha !== 'string' || !/^[0-9a-f]{40,64}$/u.test(sha))
-        return no('GitHub could not say what that pull request is just now, so it was not merged. Try again.');
-      if (body?.state !== 'open') return no(OPEN_ONLY);
+      const pull = await this.#pullOf(context.account, act, context.repo);
+      if ('refused' in pull) return no(pull.refused);
+      const { repo, number, sha, title } = pull;
       const target: MergeTarget = {
         project: context.project,
         account: context.account,
-        repo,
-        number: number as number,
-        title: typeof body.title === 'string' ? body.title : 'a pull request',
-        headSha: sha,
-        ferret,
+        ...{ repo, number, title, headSha: sha, ferret },
       };
       if (act.kind === 'api' && act.sha !== undefined && act.sha !== sha)
         return no('The PR head changed; check it and try again.');
@@ -624,9 +668,7 @@ export class GhRunner {
       // grant is taken back. The merge goes out now or not at all.
       if (act.kind === 'pr' && act.auto)
         return no(
-          '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
-          undefined,
-          true,
+          `--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. ${WITHOUT_AUTO}`,
         );
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
@@ -641,7 +683,7 @@ export class GhRunner {
         return no('The PR head changed from the commit you named with --match-head-commit; check it and try again.');
       return {
         ok: true,
-        argv: immediateMergeArgs(repo, number as number, act.method, sha),
+        argv: immediateMergeArgs(repo, number, act.method, sha),
         source: verdict.source,
         target,
       };
@@ -650,6 +692,44 @@ export class GhRunner {
       if (error instanceof ApiError && error.status === 404) return no('That account cannot reach this repository.');
       return no('Ferretry could not check consent to merge just now, so it was not merged. Try again in a moment.');
     }
+  }
+
+  /** The one open pull request a merge names, as GitHub has it right now. What GitHub throws goes on to the caller. */
+  async #pullOf(
+    account: GitAccountId,
+    act: OneMerge,
+    folder: string | undefined,
+  ): Promise<OpenPull | { readonly refused: string }> {
+    let repo = act.kind === 'api' ? act.repo : (act.repo ?? folder);
+    let number: number | undefined = act.kind === 'api' ? act.number : undefined;
+    let branch: string | undefined;
+    if (act.kind === 'pr') {
+      if (act.selector === undefined) return { refused: BY_NUMBER };
+      const named = pullOf(act.selector);
+      if ('number' in named) {
+        number = named.number;
+        repo = named.repo ?? repo;
+      } else branch = named.branch;
+    }
+    if (repo === undefined) return { refused: NO_REPOSITORY };
+    repo = repo.toLowerCase();
+    const [owner, name] = repo.split('/') as [string, string];
+    if (!REPO_PART.test(owner) || !REPO_PART.test(name)) return { refused: NO_REPOSITORY };
+    const read = (path: string) => this.deps.accounts.api(account, { method: 'GET', path });
+    if (branch !== undefined && /^[A-Za-z0-9._/-]{1,200}$/u.test(branch)) {
+      // A branch: the one open pull request whose head it is.
+      const found = await read(`/repos/${repo}/pulls?state=open&head=${owner}:${branch}`);
+      number = found.status === 200 ? branchPull(found.body) : undefined;
+    }
+    if (number === undefined) return { refused: BY_NUMBER };
+    const pull = await read(`/repos/${repo}/pulls/${number}`);
+    const body = pull.body as { state?: unknown; title?: unknown; head?: { sha?: unknown } } | null;
+    if (pull.status === 404)
+      return { refused: 'GitHub does not have that pull request, or this account cannot see it.' };
+    const sha = body?.head?.sha;
+    if (pull.status !== 200 || typeof sha !== 'string' || !/^[0-9a-f]{40,64}$/u.test(sha)) return { refused: NOT_READ };
+    if (body?.state !== 'open') return { refused: OPEN_ONLY };
+    return { repo, number, sha, title: typeof body.title === 'string' ? body.title : 'a pull request' };
   }
 
   #addressOf(target: MergeTarget): [string, string, number] {
@@ -761,7 +841,22 @@ type Gate =
     }
   | { readonly ok: false; readonly personMay: boolean; readonly sentence: string; readonly reason?: MergeRefusal };
 
+/** A merge that names what it merges. */
+type OneMerge = Exclude<MergeAct, { readonly kind: 'invalid' }>;
+/** A pull request that is open, and the commit it is at. */
+interface OpenPull {
+  readonly repo: string;
+  readonly number: number;
+  readonly sha: string;
+  readonly title: string;
+}
+/** The commit a merge is held to, when its command names one. */
+const heldTo = (act: MergeAct): string | undefined =>
+  act.kind === 'pr' ? act.matchHead : act.kind === 'api' ? act.sha : undefined;
+
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
+const NOT_READ = 'GitHub could not say what that pull request is just now, so it was not merged. Try again.';
+const WITHOUT_AUTO = 'Run it without --auto.';
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
 const BY_NUMBER =
   'Name the pull request by its number or its address so Ferretry knows exactly which one: `gh pr merge 12`.';

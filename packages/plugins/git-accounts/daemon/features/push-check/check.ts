@@ -15,7 +15,7 @@ import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
 import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
 import type { PushedRef, PushPasses } from './passes.ts';
-import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
+import { type GitSshInvocation, gitSshInvocation, notToTheAccount, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
@@ -120,12 +120,12 @@ export class GitSshCheck {
     const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
     if (invocation === undefined) {
+      const { refused, act } = notToTheAccount(request.argv, account.host);
+      if (act === undefined) return { refused };
       // Another host has nothing to do with the project's key: it is the computer's own ssh, with its own settings.
       if (passed) return { program: await this.deps.ssh(), argv: [...request.argv] };
-      mayBeLet('to reach another Git host over ssh');
-      return {
-        refused: `Refused: from this ferret, Git over ssh reaches only ${account.host}, as the connected account. A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`,
-      };
+      mayBeLet(act);
+      return { refused };
     }
     if (invocation.command.write && !passed) {
       const refused = projectWriteRefusal(invocation.command.repository, project, account, accounts);

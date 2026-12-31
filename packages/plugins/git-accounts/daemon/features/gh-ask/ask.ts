@@ -147,7 +147,7 @@ export class GhAsk {
     const raise = await this.#words(command, plan, leave);
     if (raise === undefined)
       return {
-        refused: 'Refused: this command is too long to be shown to the person whole, and it is never shown in part.',
+        refused: 'Refused: this command is too long for the question that is asked about it here.',
         unasked: true,
       };
     const identity = this.#identity(command, plan);

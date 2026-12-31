@@ -6,7 +6,7 @@ import { type GhActsConfig, ghActsRoutes } from '../../lib/gh-acts-page.ts';
 import { ghHelpArgs } from '../../lib/gh-format.ts';
 import { actorOf } from '../../routes.ts';
 import { mergeActOf } from '../merge-consent/target.ts';
-import { type GhRunner, MAX_REFUSAL_LENGTH } from './gh-runner.ts';
+import { type GhRunner, MAX_REFUSAL_LENGTH, type PinnedMerge } from './gh-runner.ts';
 
 /** Why this person may not merge from here yet; `undefined`: they may, and the passkey of their device is claimed for it. */
 function mergeRefusal(call: CallContext): ApiResponse | undefined {
@@ -33,6 +33,17 @@ function mergeRefusal(call: CallContext): ApiResponse | undefined {
   return undefined;
 }
 
+/** What the person is asked: a merge names its pull request in the title and its commit under it. */
+function askWords(command: string, merge: PinnedMerge | undefined): { readonly act: string; readonly words: string } {
+  if (merge === undefined)
+    return { act: `to run “gh ${command}”`, words: 'It runs once, as the GitHub account of this folder.' };
+  const { repo, number, sha, skipsRules } = merge;
+  return {
+    act: `to merge pull request ${String(number)} of ${repo}${skipsRules ? ', past its rules' : ''}`,
+    words: `It merges the pull request at commit ${sha.slice(0, 7)}, once, as the GitHub account of this folder. With another commit by then nothing is merged, and the ferret asks anew.`,
+  };
+}
+
 /** `POST /v1/git-accounts/gh/run`: Ferretry's `gh`. A refusal is a 200 `{refused}`: a sentence for the caller to print. */
 function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
   /** The command as a person's own run. `letThrough`: their yes to one a ferret was refused, with its rows open for this run. */
@@ -55,14 +66,14 @@ function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
         const { no, answer } = await asPerson(call, request);
         return no === undefined ? answer : rawAnswer(no);
       }
-      const wouldPass = (command: string) =>
+      const wouldPass = (command: string, merge?: PinnedMerge) =>
         call.wouldPass?.({
-          act: `to run “gh ${command}”`,
-          words: 'It runs once, as the GitHub account of this folder.',
+          ...askWords(command, merge),
           capability: GIT_ACCOUNT_CAPS.configure,
           longest: MAX_REFUSAL_LENGTH,
           run: async yes => {
-            const { no, answer } = await asPerson(yes, request, true);
+            const held = merge === undefined ? request : { ...request, argv: [...merge.argv] };
+            const { no, answer } = await asPerson(yes, held, true);
             return no ?? jsonResponse(answer);
           },
         });

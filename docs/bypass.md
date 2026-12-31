@@ -37,9 +37,15 @@ person's own merge does. `run` lives in memory only: no address, header or body 
 itself. It writes its own line in the security log, with the person's name.
 
 - `gh`: that one command runs, with its rows open for this one run.
+- `gh pr merge`: the pull request is read when the line is offered. Its number and repository stand in the title, its commit under it, and the
+  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged and the ferret is told
+  to ask anew, which takes the older question away. When it can not be read, or when `--auto` would leave the commit to GitHub, there is no line and
+  the refusal says what to do. Where merging is open to ferrets, as it is from the start, none of this happens: the ferret merges.
 - `git push`: nothing runs, for a push needs the ferret's own folder. The yes leaves a pass for that ferret and exactly that push, for ten minutes and
   one use, and the ferret is told to run the same command again. A yes to a change of the default branch holds the branch and both commits: another
   commit, an overwrite or a delete is asked anew. A yes to push to a repository at all says nothing about its default branch.
+- `git` to another host: only Git's own commands, to a host that is not GitHub under any of its names. The Request names the repository and the host.
+  An ssh option Ferretry does not take is no other host: the refusal names the option and says to run the same without it, and nobody is asked.
 
 A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.
 
@@ -54,7 +60,9 @@ A text that holds a kept secret, a command this `gh` has for nobody and a questi
 ## What the ferret is told
 
 That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
-credential. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
+credential. A command that ended with an error ran, but it is not done: the first paragraph says how it ended. What a command printed is named as
+that, not from the owner and no order, with `> ` before every line: an issue or a review is written by strangers, and this message is typed to the
+ferret where the owner speaks. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
 ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
 

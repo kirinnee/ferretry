@@ -16,6 +16,9 @@ import { fakeCheckouts } from './fake-checkouts.ts';
 const ACTOR = { kind: 'ferret' } as unknown as AuditActor;
 const OWNER: AuditActor = { kind: 'host' };
 const MAIN = { ref: 'refs/heads/main', from: 'a'.repeat(40), to: 'b'.repeat(40) };
+const HEAD = '1234567'.padEnd(40, 'a');
+const NEXT = '89abcde'.padEnd(40, 'b');
+const MERGE = ['pr', 'merge', '3', '--admin', '--squash'];
 const PUSH = (repository = 'acme/other') => ['git@github.com', `git-receive-pack '${repository}'`];
 
 describe('gh', () => {
@@ -23,7 +26,14 @@ describe('gh', () => {
     const runs: GitRunSpec[] = [];
     const opened: (readonly GhRow[])[] = [];
     const asked: string[] = [];
+    const audits: AuditDraft[] = [];
     const pass = {} as never;
+    /** What GitHub has of every pull request, and what the project says of a ferret's merge. */
+    const github = { status: 200, body: { state: 'open', title: 'Beds', head: { sha: HEAD } } as unknown };
+    const merging = {
+      refusal: undefined as object | undefined,
+      decide: { allowed: true, source: { kind: 'lead' } } as object,
+    };
     const runner = new GhRunner({
       commonDirectory: fakeCheckouts([project]),
       rules: () => START_RULES,
@@ -33,9 +43,14 @@ describe('gh', () => {
           runs.push(spec);
           return { exitCode: 0, stdout: 'made', stderr: '' };
         },
-        api: async () => ({ status: 500, body: null }),
+        api: async () => github,
       } as never,
-      consent: { refusal: async () => undefined } as never,
+      consent: {
+        refusal: async () => merging.refusal,
+        decide: async () => merging.decide,
+        dispatch: async () => merging.decide,
+        verify: async () => merging.decide,
+      } as never,
       asking: {
         ...unusedAsking,
         letThrough: (_account, _argv, rows) => {
@@ -46,7 +61,7 @@ describe('gh', () => {
       help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
       projects: async () => [project],
       workFolder: async () => '/work',
-      audit: async () => {},
+      audit: async draft => void audits.push(draft),
       holdsSecret: async text => text.includes('kept-in-the-vault'),
     });
     const said = async (...argv: string[]) =>
@@ -54,7 +69,7 @@ describe('gh', () => {
         { actor: ACTOR, ferret: 'mine', wouldPass: command => asked.push(command) },
         { cwd: '/work', argv },
       );
-    return { runner, runs, opened, asked, said, pass };
+    return { runner, runs, opened, asked, said, pass, github, merging, audits };
   };
 
   test.each([
@@ -94,8 +109,7 @@ describe('gh', () => {
   });
 
   /** The door of the pane's `gh`, called by the ferret, and what it says a yes would do. */
-  const asked = async (argv: readonly string[]) => {
-    const w = world();
+  const asked = async (argv: readonly string[], w = world()) => {
     const yes: PersonWouldPass[] = [];
     const call = (standing: object) =>
       ({
@@ -106,8 +120,14 @@ describe('gh', () => {
     const no = await ghRoutes(w.runner, {} as never)['POST /v1/git-accounts/gh/run'](
       call({ ...ferretStanding('mine' as never), wouldPass: (given: PersonWouldPass) => yes.push(given) }),
     );
-    expect(JSON.parse(no.body)).toHaveProperty('refused');
-    return { ...w, yes, press: async (standing: object) => await (yes[0] as PersonWouldPass).run(call(standing)) };
+    const { refused: sentence } = JSON.parse(no.body) as { refused: string };
+    expect(sentence).toBeString();
+    return {
+      ...w,
+      sentence,
+      yes,
+      press: async (standing: object) => await (yes[0] as PersonWouldPass).run(call(standing)),
+    };
   };
 
   test('the door names the yes: behind the right to set up Git accounts, the same command runs as the person, its rows open for that one run', async () => {
@@ -136,7 +156,7 @@ describe('gh', () => {
   ])(
     'a yes to a merge asks what the person’s own merge asks (granted %p, passkey %p): nothing is sent',
     async (allowed, passkey, refusal) => {
-      const w = await asked(['pr', 'merge', '3', '--admin', '--squash']);
+      const w = await asked(MERGE);
       const answer = await w.press({
         ...ownerStanding(),
         governance: { governed: true, decide: () => ({ allowed, refusal }) },
@@ -146,6 +166,81 @@ describe('gh', () => {
       expect(w.runs).toEqual([]);
     },
   );
+
+  /** The project is closed to a ferret's merges. */
+  const closed = () => {
+    const w = world();
+    w.merging.refusal = { allowed: false, reason: 'never', sentence: 'This project never lets ferrets merge.' };
+    return w;
+  };
+  const PINNED = ['pr', 'merge', '3', '-R', 'acme/app', '--squash', '--match-head-commit', HEAD];
+
+  test.each([
+    ['closed to ferrets', ['pr', 'merge', '3', '--squash'], closed, 'to merge pull request 3 of acme/app', PINNED],
+    [
+      'past the rules of the repository',
+      MERGE,
+      world,
+      'to merge pull request 3 of acme/app, past its rules',
+      [...PINNED, '--admin'],
+    ],
+  ])(
+    'a merge %s names the pull request and the commit, and a yes sends that commit alone',
+    async (_name, argv, made, act, sent) => {
+      const w = await asked(argv, made());
+      expect(w.yes[0]).toMatchObject({ act, words: expect.stringContaining('at commit 1234567,') });
+      const done = await w.press(ownerStanding());
+      expect(JSON.parse(done.body)).toMatchObject({ exitCode: 0 });
+      expect(w.runs.map(run => run.args)).toEqual([sent]);
+      expect(w.audits.map(draft => draft.detail)).toContainEqual(
+        expect.objectContaining({ repo: 'acme/app', number: 3, sha: HEAD.slice(0, 12), consent: 'person' }),
+      );
+    },
+  );
+
+  test('a merge through the API is held to the commit too', async () => {
+    const w = await asked(['api', '-X', 'PUT', 'repos/acme/app/pulls/3/merge', '-f', 'merge_method=rebase'], closed());
+    await w.press(ownerStanding());
+    expect(w.runs[0]?.args).toContain(`sha=${HEAD}`);
+  });
+
+  test('another commit between the question and the yes: nothing is merged, and the ferret is told to ask anew', async () => {
+    const w = await asked(['pr', 'merge', '3', '--squash'], closed());
+    w.github.body = { state: 'open', head: { sha: NEXT } };
+    const no = JSON.parse((await w.press(ownerStanding())).body) as { refused: string };
+    expect(no.refused).toContain('it was at 1234567 and is at 89abcde now, so nothing was merged.');
+    expect(no.refused).toContain('ask anew');
+    expect(w.runs).toEqual([]);
+  });
+
+  test('a yes to a merge that names no commit sends nothing', async () => {
+    const w = world();
+    const no = await w.runner.run({ actor: OWNER, letThrough: true, personMerge: true }, { cwd: '/work', argv: MERGE });
+    expect(no).toHaveProperty('refused');
+    expect(w.runs).toEqual([]);
+  });
+
+  test.each([
+    ['GitHub could not be read', { status: 500, body: null }, [], 'just now, so it was not merged. Try again.'],
+    ['it is closed', { status: 200, body: { state: 'closed', head: { sha: HEAD } } }, [], 'is not open'],
+    ['the ferret looked at another commit', undefined, ['--match-head-commit', NEXT], 'check it and try again'],
+    ['GitHub would merge it later, at any commit', undefined, ['--auto'], 'Run it without --auto.'],
+  ])('a merge is not asked for when %s, and the refusal says what to do', async (_name, github, more, words) => {
+    const w = closed();
+    if (github !== undefined) Object.assign(w.github, github);
+    const { sentence, yes } = await asked(['pr', 'merge', '3', '--squash', ...more], w);
+    expect(yes).toEqual([]);
+    expect(sentence).toStartWith('This project never lets ferrets merge.');
+    expect(sentence).toContain(words);
+  });
+
+  test('where merging is open, as it is from the start, a ferret merges at once: nobody is asked', async () => {
+    const w = world();
+    expect(await w.said('pr', 'merge', '3', '--squash')).toMatchObject({ exitCode: 0 });
+    expect(w.asked).toEqual([]);
+    expect(w.runs).toHaveLength(1);
+    expect(w.runs[0]?.args).toContain(`sha=${HEAD}`);
+  });
 });
 
 describe('a push', () => {
@@ -222,9 +317,57 @@ describe('a push', () => {
     const w = world();
     const argv = ['git@git.example', "git-upload-pack 'garden/beds'"];
     expect(await w.push(argv)).toHaveProperty('refused');
-    expect(w.asked).toEqual(['to reach another Git host over ssh']);
+    expect(w.asked).toEqual(['to read garden/beds on git.example']);
     await w.check.letThrough('mine', argv, OWNER);
     expect(await w.push(argv)).toEqual({ program: '/usr/bin/ssh', argv });
+  });
+
+  test.each([
+    ['git@git.example', "git-receive-pack '/srv/beds.git'", 'to push to /srv/beds.git on git.example'],
+    ['git.example', "git-lfs-authenticate 'garden/beds' upload", 'to push to garden/beds on git.example'],
+    ['git@git.example', "git-upload-pack 'a “b” [c](d)'", 'to read a repository on git.example'],
+  ])('the card names the other host: %s %s', async (place, command, act) => {
+    const w = world();
+    await w.push([place, command]);
+    expect(w.asked).toEqual([act]);
+  });
+
+  test.each([
+    [
+      'an option Ferretry does not take',
+      ['-o', 'StrictHostKeyChecking=no', ...PUSH('acme/app')],
+      'the ssh option -o StrictHostKeyChecking is not taken here',
+    ],
+    [
+      'the same to another host',
+      ['-i', '/key', 'git@git.example', "git-upload-pack 'beds'"],
+      'the ssh option -i is not taken here',
+    ],
+    ['a port that is none', ['-p', '0', ...PUSH('acme/app')], 'the ssh option -p is not taken here'],
+    [
+      'GitHub by its other name',
+      ['-p', '443', 'git@ssh.github.com', "git-receive-pack 'acme/app'"],
+      'Use an address that starts with git@github.com:',
+    ],
+    [
+      'GitHub with a point at the end',
+      ['git@github.com.', "git-receive-pack 'acme/app'"],
+      'Use an address that starts with git@github.com:',
+    ],
+    [
+      'GitHub as another user',
+      ['root@github.com', "git-receive-pack 'acme/app'"],
+      'Use an address that starts with git@github.com:',
+    ],
+    ['no command of Git', ['root@server.example', 'reboot'], 'reaches only github.com'],
+    ['a command behind that of Git', ['git@git.example', "git-upload-pack 'beds'; reboot"], 'reaches only github.com'],
+    ['no command at all', ['git@git.example'], 'reaches only github.com'],
+  ])('%s is no other host: nobody is asked, and not even a yes sends it out', async (_name, argv, words) => {
+    const w = world();
+    expect(await w.push(argv)).toEqual({ refused: expect.stringContaining(words) });
+    expect(w.asked).toEqual([]);
+    await w.check.letThrough('mine', argv, OWNER);
+    expect(await w.push(argv)).toHaveProperty('refused');
   });
 
   test('to a branch the project closed for ferrets: the yes covers the question of that very push, and it is written down', async () => {
