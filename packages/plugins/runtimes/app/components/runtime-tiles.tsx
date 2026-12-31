@@ -13,12 +13,9 @@
 
 import { Ban } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef } from 'react';
-import { AgentRow, Fold, tighterWindow, usageTone, wholeLeft } from '@ferretry/app/ui';
-import { modelWords } from '../../contract/index.ts';
-import { accountHealthView } from '../lib/account-health-view.ts';
+import { Fold, UsageTrack, usageTone } from '@ferretry/app/ui';
 import type { AccountPickerOption } from '../lib/daemon-picker-model.ts';
-import { tightestLeft } from '../lib/login-left.ts';
-import { OLD_READING, foldedWords } from '../lib/runtime-tile-model.ts';
+import { cardWords, foldedWords } from '../lib/runtime-tile-model.ts';
 import { cn } from '../ui.ts';
 import './runtime-words.css';
 
@@ -30,18 +27,13 @@ interface RuntimeTile {
   readonly old: boolean;
 }
 
-/** The account as the tile says it: the login's name without the agent's name in front of it ("Google Antigravity · this computer's sign-in" says the agent again). */
-const accountWords = (option: AccountPickerOption): string | undefined => {
-  const prefix = `${option.toolName} · `;
-  const rest = option.loginName.startsWith(prefix) ? option.loginName.slice(prefix.length) : option.loginName;
-  return rest === option.toolName ? undefined : rest;
-};
-
 /**
- * A tile is the shared row (CLI name and model, agent and account) and, at its right end, what is left as one number. The login's state shows
- * only when it is not simply fine; a reading too old to trust says so in place of its figures.
+ * A card is three lines, the same on every one and at the same places: the runtime's name and, at the right end, what is left on its login as
+ * one number (the window that runs out first); the model and the harness; a thin bar of what is left and when it refills. A login nobody read
+ * says "Not read yet" in grey at the place of the number and has an empty bar with a dashed edge: never 100 and never 0. Long words wrap, a name
+ * never goes under the number, and nothing is cut with dots.
  */
-function TileRow({
+function Card({
   option,
   now,
   old,
@@ -50,30 +42,33 @@ function TileRow({
   readonly now: number;
   readonly old: boolean;
 }): ReactNode {
-  const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
-  const left = old ? undefined : tightestLeft(option.quota, now);
-  const one = left === undefined ? undefined : tighterWindow(left.fiveHour, left.week);
+  const card = cardWords(option, now, old);
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <span className="block min-w-0 flex-1">
-        <AgentRow
-          bare
-          nested={false}
-          cliName={option.wrapper}
-          agent={option.toolName}
-          called={option.called}
-          account={accountWords(option)}
-          model={option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models)}
-          problem={health === null || health.tone === 'ok' ? undefined : health.label.toLowerCase()}
-        />
-      </span>
-      {old ? (
-        <span className="shrink-0 text-meta text-muted">{OLD_READING}</span>
-      ) : one === undefined ? null : (
-        <span className="shrink-0 text-ui font-semibold" data-tone={usageTone(one.left)}>
-          {wholeLeft(one.left)}% left
+    <span className="fy-rt-card">
+      <span className="fy-rt-card__first">
+        <span className="fy-rt-card__name">{card.name}</span>
+        <span
+          className="fy-rt-card__left"
+          data-state={card.left === undefined ? 'unread' : 'read'}
+          {...(card.left === undefined ? {} : { 'data-tone': usageTone(card.left) })}
+        >
+          {card.leftWords}
         </span>
-      )}
+      </span>
+      <span className="fy-rt-card__second">{card.second}</span>
+      <span className="fy-rt-card__third">
+        <span
+          className="fy-usage-bar fy-rt-card__bar"
+          {...(card.left === undefined ? {} : { 'data-tone': usageTone(card.left) })}
+        >
+          <UsageTrack {...(card.left === undefined ? {} : { left: card.left })} />
+        </span>
+        {card.problem !== undefined ? (
+          <span className="fy-rt-card__problem">{card.problem}</span>
+        ) : card.refill === undefined ? null : (
+          <span className="fy-rt-card__refill">{card.refill}</span>
+        )}
+      </span>
     </span>
   );
 }
@@ -166,74 +161,68 @@ export function RuntimeTiles({
 
   return (
     <>
-      <div
-        aria-labelledby={labelId}
-        className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-x-4 lg:grid-cols-3"
-        data-runtime-tiles=""
-        id={id}
-        role="radiogroup"
-      >
-        {tiles.map(({ option, blocked, old }) => {
-          const on = option.wrapper === value;
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: the APG radio pattern on buttons, as SegmentedChoice: a native radio cannot be drawn as a tile and keep this focus ring
-            <button
-              aria-checked={on}
-              className={cn(
-                'flex min-h-[3.5rem] min-w-0 items-start gap-2 rounded-panel border px-control-x py-row-y text-left transition-colors',
-                // The shell fades every raw disabled button; these words are where a person learns why, so they stay readable.
-                'disabled:!opacity-100',
-                'focus-visible:outline-focus focus-visible:outline-offset-focus',
-                blocked !== null
-                  ? 'cursor-not-allowed border-dashed border-border bg-transparent'
-                  : on
-                    ? 'border-accent bg-surface'
-                    : 'border-border bg-surface hover:border-border-strong',
-              )}
-              data-runtime-tile={option.wrapper}
-              disabled={blocked !== null}
-              key={option.wrapper}
-              // Pressed even when already on: a runtime that was filled in becomes the one the person chose.
-              onClick={() => onChange(option.wrapper)}
-              onKeyDown={event => onKeyDown(event, option.wrapper)}
-              ref={node => {
-                if (node === null) buttons.current.delete(option.wrapper);
-                else buttons.current.set(option.wrapper, node);
-              }}
-              role="radio"
-              tabIndex={option.wrapper === tabbable ? 0 : -1}
-              type="button"
-            >
-              {blocked === null ? (
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'mt-[0.2em] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
-                    on ? 'border-accent' : 'border-border-strong',
-                  )}
-                >
-                  {on ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
-                </span>
-              ) : (
-                <Ban aria-hidden="true" className="mt-[0.2em] shrink-0 text-muted" size={16} />
-              )}
-              {blocked === null ? (
-                <span className="fy-runtime-facts block min-w-0 flex-1">
-                  <TileRow option={option} now={now} old={old} />
-                </span>
-              ) : (
-                <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
-                  <span className="block text-ui">
-                    {option.displayName} ({option.toolName})
+      <div className="fy-rt-box">
+        <div aria-labelledby={labelId} className="fy-rt-grid" data-runtime-tiles="" id={id} role="radiogroup">
+          {tiles.map(({ option, blocked, old }) => {
+            const on = option.wrapper === value;
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: the APG radio pattern on buttons, as SegmentedChoice: a native radio cannot be drawn as a tile and keep this focus ring
+              <button
+                aria-checked={on}
+                className={cn(
+                  'flex min-h-[4.5rem] min-w-0 items-start gap-2 rounded-panel border px-control-x py-row-y text-left transition-colors',
+                  // The shell fades every raw disabled button; these words are where a person learns why, so they stay readable.
+                  'disabled:!opacity-100',
+                  'focus-visible:outline-focus focus-visible:outline-offset-focus',
+                  blocked !== null
+                    ? 'cursor-not-allowed border-dashed border-border bg-transparent'
+                    : on
+                      ? 'border-accent bg-surface'
+                      : 'border-border bg-surface hover:border-border-strong',
+                )}
+                data-runtime-tile={option.wrapper}
+                disabled={blocked !== null}
+                key={option.wrapper}
+                // Pressed even when already on: a runtime that was filled in becomes the one the person chose.
+                onClick={() => onChange(option.wrapper)}
+                onKeyDown={event => onKeyDown(event, option.wrapper)}
+                ref={node => {
+                  if (node === null) buttons.current.delete(option.wrapper);
+                  else buttons.current.set(option.wrapper, node);
+                }}
+                role="radio"
+                tabIndex={option.wrapper === tabbable ? 0 : -1}
+                type="button"
+              >
+                {blocked === null ? (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'mt-[2px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                      on ? 'border-accent' : 'border-border-strong',
+                    )}
+                  >
+                    {on ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
                   </span>
-                  <span className="block text-meta leading-base" data-runtime-blocked={option.wrapper}>
-                    {blocked}
+                ) : (
+                  <Ban aria-hidden="true" className="mt-[2px] shrink-0 text-muted" size={16} />
+                )}
+                {blocked === null ? (
+                  <Card option={option} now={now} old={old} />
+                ) : (
+                  <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">
+                    <span className="block text-ui">
+                      {option.displayName} ({option.toolName})
+                    </span>
+                    <span className="block text-meta leading-base" data-runtime-blocked={option.wrapper}>
+                      {blocked}
+                    </span>
                   </span>
-                </span>
-              )}
-            </button>
-          );
-        })}
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <FoldedTiles tiles={folded} href={href} onFollow={onFollow} />
     </>

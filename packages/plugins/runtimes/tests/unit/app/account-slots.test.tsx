@@ -154,15 +154,15 @@ describe('the new-ferret account slot, Usage on', () => {
     );
     expect(claude.textContent).toContain('Claude Code');
     expect(claude.textContent).toContain('58% left');
-    // More than a quarter is left, so it does not say when it is full again.
-    expect(claude.textContent).not.toContain('refills in');
+    // The card always says when it is full again.
+    expect(claude.textContent).toContain('refills in 2 h');
     const codex = must(
       tiles.find(tile => tile.dataset.runtimeTile === 'codex-b'),
       'codex',
     );
     expect(codex.textContent).toContain('Codex');
-    expect(codex.textContent).toContain('needs sign-in');
-    expect(codex.textContent).not.toContain('5 h');
+    expect(codex.textContent).toContain('Needs sign-in');
+    expect(codex.textContent).toContain('Not read yet');
     expect(codex.textContent, 'nothing measured says nothing').not.toContain('No usage data');
     expect(calls.map(call => call.route)).toContain('GET /v1/usage');
     expect(page.value).toBe('claude-a');
@@ -309,7 +309,7 @@ describe('the new-ferret account slot, Usage off', () => {
     expect(tilesOf(view.container)).toHaveLength(2);
     expect(view.container.textContent).not.toContain('%');
     expect(view.container.querySelector('[data-picker-advisory]')).toBeNull();
-    expect(tilesOf(view.container).some(tile => tile.textContent?.includes('needs sign-in'))).toBe(true);
+    expect(tilesOf(view.container).some(tile => tile.textContent?.includes('Needs sign-in'))).toBe(true);
     expect(page.value).toBe('claude-a');
   });
 
