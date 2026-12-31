@@ -25,7 +25,7 @@ export default {
     /** Why each of them that stands for a reason stands, by id. */
     let stands: ReadonlyMap<string, StandsWhy> = new Map();
     const sweep = new StuckWorkSweep({
-      leadsTold: told => host.board()?.leadsTold?.('stuck-work', told),
+      leadsTold: ({ told, asleep }) => host.board()?.leadsTold?.('stuck-work', told, { asleep }),
       // ONE read of every open card per look: the stale ones are the first list, and the remembered ones are asked of the
       // same snapshot (`unmoved`), so no card is read one by one.
       staleTasks: async () => {

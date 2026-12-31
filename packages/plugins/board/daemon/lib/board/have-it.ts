@@ -1,0 +1,97 @@
+/**
+ * WHETHER A FERRET STILL HAS THE TASK IT SAID IT HAS (docs/board.md "A ferret has it"). The word is its own and always has an end: the
+ * ferret ends, rests for two hours, or a day is over in which nothing happened on the task. Time in which the computer slept does not
+ * count. Pure.
+ */
+import {
+  awakeMs,
+  type Asleep,
+  isTake,
+  standingTake,
+  type Take,
+  takesOf,
+  type Task,
+  type TaskActor,
+  workLaneCategory,
+  workLaneOfTask,
+} from '../../../contract/index.ts';
+
+const HOUR_MS = 60 * 60_000;
+/** How long the word holds after the last sign of work of the ferret that said it. */
+const TAKE_HOLDS_MS = 2 * HOUR_MS;
+/** How long ferrets may have a task, however many of them say it in turn, while nothing happens on it. */
+const TAKE_DAY_MS = 24 * HOUR_MS;
+/** A ferret that ended may be on its way back (a restart, a move to another login). */
+const BACK_WITHIN_MS = 60_000;
+
+/** Said again this soon it is the same word. */
+const SAME_WORD_MS = 10 * 60_000;
+
+/** Whether the word of a ferret that it has the task adds nothing to the story: it said so just now, or the task is over. */
+export const addsNothing = (task: Task, actor: TaskActor, nowMs: number): boolean => {
+  if (actor.kind !== 'ferret') return false;
+  if (task.dropped !== null || workLaneCategory(workLaneOfTask(task)) === 'closed') return true;
+  const last = standingTake(task.history);
+  return last?.by === actor.ferret && nowMs - Date.parse(last.at) < SAME_WORD_MS;
+};
+
+/** The ferret that said it, as it is now. */
+export interface Taker {
+  /** `unknown`: it could not be read, which is never taken for its end. */
+  readonly presence: 'alive' | 'dead' | 'unknown';
+  readonly works: boolean;
+  /** Its last sign of work; of one that ended, when it did. */
+  readonly signalAt?: string;
+  /** It waits, or works for long, by its own word: until then, or with no end. */
+  readonly word?: { readonly until?: string };
+  /** When its own lead was told that it rests or hangs. */
+  readonly leadToldAt?: string;
+}
+
+export interface TakeNow {
+  readonly task: Pick<Task, 'history'>;
+  readonly takerOf: (ferret: string) => Taker;
+  /** When something last happened on the task itself, of what is not in its story: its ferret was at work on it. */
+  readonly workedAtMs: number;
+  /** When the lead of the task was told last. */
+  readonly toldAt?: string;
+  readonly asleep: readonly Asleep[];
+  readonly nowMs: number;
+}
+
+const ms = (at: string | undefined): number => (at === undefined ? Number.NEGATIVE_INFINITY : Date.parse(at));
+
+/**
+ * From when the day of the task counts: the first take after something last happened on it. A take and a hand-over are nothing that
+ * happened, or five ferrets in turn would have it for five days. Once the day is over and a lead was told, a take after that is a new one.
+ */
+const dayFromMs = ({ task, workedAtMs, toldAt, asleep }: TakeNow): number => {
+  const happened = Math.max(
+    workedAtMs,
+    ...task.history.filter(event => !isTake(event) && event.type !== 'assigned').map(event => ms(event.at)),
+  );
+  const takes = takesOf(task.history).map(take => ms(take.at));
+  const first = Math.min(...takes.filter(at => at > happened));
+  const told = ms(toldAt);
+  const anew = takes.filter(at => at > told);
+  return anew.length > 0 && Number.isFinite(told) && awakeMs(first, told, asleep) >= TAKE_DAY_MS
+    ? Math.min(...anew)
+    : first;
+};
+
+/** Ferrets had it for a day in all, and nothing happened on it: then none of them keeps it silent any longer, whatever it works on. */
+export const dayIsOver = (now: TakeNow): boolean => awakeMs(dayFromMs(now), now.nowMs, now.asleep) >= TAKE_DAY_MS;
+
+/** The take that holds now; `undefined`: nobody has it, or whoever said so has it no more. */
+export const takeThatHolds = (now: TakeNow): Take | undefined => {
+  const { task, asleep, nowMs } = now;
+  const take = standingTake(task.history);
+  if (take === undefined) return undefined;
+  const { presence, works, signalAt, word, leadToldAt } = now.takerOf(take.by);
+  if (presence === 'dead' && !(nowMs - ms(signalAt) < BACK_WITHIN_MS)) return undefined;
+  if (ms(leadToldAt) > ms(take.at)) return undefined;
+  const waits = word !== undefined && (word.until === undefined || nowMs < ms(word.until));
+  const restsFrom = Math.max(ms(take.at), ms(signalAt));
+  if (presence === 'alive' && !works && !waits && awakeMs(restsFrom, nowMs, asleep) >= TAKE_HOLDS_MS) return undefined;
+  return dayIsOver(now) ? undefined : take;
+};

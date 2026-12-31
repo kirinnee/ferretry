@@ -12,6 +12,7 @@ import {
   factsOf,
   NO_FACTS,
   type Task,
+  isTake,
   type TaskEvent,
   topicKey,
   TOPIC_NAMED_STATE,
@@ -166,10 +167,11 @@ const textOf = (event: TaskEvent): string => {
 /**
  * Event kinds that can pile up by the thousand on one card: free text (`note`, `clarified`) and the one `field-edited`
  * event `fy task patch` writes per changed field. A list or snapshot read takes a card's other events and only its
- * newest few of these (`card_events.bulk`). No decision reads any of them: see `contract/facts.ts`.
+ * newest few of these (`card_events.bulk`). No decision reads any of them (see `contract/facts.ts`) but the note by which a ferret
+ * says that it has the task: that one is kept with the others, so every read finds it.
  */
 const BULK_KINDS: ReadonlySet<string> = new Set(['note', 'clarified', 'field-edited']);
-const isBulk = (event: TaskEvent): boolean => BULK_KINDS.has(event.type);
+const isBulk = (event: TaskEvent): boolean => BULK_KINDS.has(event.type) && !isTake(event);
 
 /** One `card_events` row's parameters: `(card_id, seq, at, who, kind, bulk, text, data)`. */
 export const eventParams = (id: string, event: TaskEvent): readonly unknown[] => [

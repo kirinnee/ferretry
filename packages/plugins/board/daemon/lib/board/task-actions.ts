@@ -34,6 +34,7 @@ import {
   applyEvent,
   factsFromHistory,
   factsOf,
+  HAVE_IT,
   type PrLink,
   prUrlParts,
   type TaskRef,
@@ -58,6 +59,7 @@ import {
 import { queueHolds, settleClashes } from './clash-queue.ts';
 import { writesDependencyGraph } from './working-index.ts';
 import { BoardError } from './errors.ts';
+import { addsNothing } from './have-it.ts';
 import { type BoardIndex, blockedBy, parentLoop } from './graph.ts';
 import {
   blockCycle,
@@ -835,6 +837,7 @@ const applyOne = (
     }
     case 'note':
       requireStanding('note', context.standing, task);
+      if (action.text === HAVE_IT && addsNothing(task, context.actor, Date.parse(context.now))) return { task: null };
       return { task: withEvent(task, { type: 'note', text: action.text }, context) };
     case 'edit':
       return edit(task, action, context);
