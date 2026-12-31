@@ -48,6 +48,15 @@ test('a turn that goes on keeps the entries of the rows it had, words and tool c
   expect(after[1]).not.toBe(next[1]!);
   expect(after[0]).toBe(next[0]!);
 });
+test('a tool call nested thousands deep is read like any other, and drawn anew', () => {
+  const project = new ConversationProjection();
+  const deep = `${'['.repeat(4_000)}${']'.repeat(4_000)}`;
+  const rows = [row('u', 'user', 'Invented question'), row('c', 'tool-call', deep, { id: 'call', name: 'Read' })];
+  const before = project.project(rows);
+  const next = project.project([...rows, row('a', 'assistant-text', 'Invented words')]);
+  expect(next).toHaveLength(3);
+  expect(next[0]).toBe(before[0]!);
+});
 test('late results amend settled calls and deleting them removes the result again', () => {
   const project = new ConversationProjection();
   const rows = [

@@ -34,6 +34,10 @@ export function rowsTogether(
     drawn = object;
     drawnAt = performance.now();
     draw(object);
+    // The chat draws at the end of this turn. Counted from there, a phone whose draw takes longer than the wait still draws them together.
+    queueMicrotask(() => {
+      if (drawn === object) drawnAt = performance.now();
+    });
   };
   return {
     heard: () => {
