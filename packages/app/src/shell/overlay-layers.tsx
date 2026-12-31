@@ -10,7 +10,7 @@
  *
  * The shell names no plugin: a plugin marks its own screens, and with that plugin off the address is the plain sentence it always was.
  */
-import { X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import {
   createContext,
   type CSSProperties,
@@ -30,6 +30,7 @@ import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
+import { drawerState } from './drawer-state.ts';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
@@ -444,11 +445,26 @@ export function OverlayFrame({
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
   // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
-  const { runtime } = useShell();
+  const { runtime, viewport } = useShell();
   useRuntimeVersion(runtime);
   const stop = stopOf(runtime, over.daemon);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
+  // A PHONE'S SHEET COVERS THE PAGE AND ITS TITLE BAR, and the bar's Menu button with them: the sheet draws its own, so the drawer (the places
+  // and the ferret list) is one press away from every page, an Inbox that brings its own head included.
+  const menu =
+    viewport === 'phone' && chatRect === null ? (
+      <button
+        aria-haspopup="dialog"
+        aria-label="Menu"
+        className="fy-overlay__menu"
+        data-overlay-menu=""
+        onClick={() => drawerState.setOpen(true)}
+        type="button"
+      >
+        <Menu aria-hidden="true" size={18} />
+      </button>
+    ) : null;
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
@@ -498,8 +514,13 @@ export function OverlayFrame({
               role="dialog"
               tabIndex={-1}
             >
-              {ownHead ? null : (
+              {ownHead ? (
+                menu === null ? null : (
+                  <div className="fy-overlay__menu-row">{menu}</div>
+                )
+              ) : (
                 <div className="fy-overlay__head">
+                  {menu}
                   <h2 className="fy-overlay__title">{title}</h2>
                   <button
                     aria-label="Close"
