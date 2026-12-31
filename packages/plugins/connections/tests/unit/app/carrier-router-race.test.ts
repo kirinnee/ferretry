@@ -381,7 +381,7 @@ describe('(g) choices that have nothing to race', () => {
       true,
     );
     const pending = ask();
-    await pause();
+    await until(armed(r.timers, TUNNEL_DEADLINE_MS), "the tunnel's deadline to be armed");
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
     r.timers.fire(TUNNEL_DEADLINE_MS);
