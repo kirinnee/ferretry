@@ -850,7 +850,7 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     const slot = reader.slot();
     reader.want(slot, 'first', false);
     const worker = await up();
-    reader.want(slot, '['.repeat(60), false);
+    reader.want(slot, '['.repeat(5_001), false);
     expect(slot.drawn).toBeUndefined();
     worker.answer(1);
     expect(slot.drawn).toBeUndefined();

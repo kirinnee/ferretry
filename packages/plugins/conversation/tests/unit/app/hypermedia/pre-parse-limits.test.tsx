@@ -218,7 +218,7 @@ describe('what the reader gets', () => {
   it('draws a long design page: its headings, its tree, its table and its links, with no note', async () => {
     const { container, unmount } = await draw(DESIGN);
     expect(container.querySelector('pre.fy-hm-plain')).toBeNull();
-    expect([...container.querySelectorAll('h1, h2')].map(each => each.textContent)).toEqual([
+    expect([...container.querySelectorAll('h1, h2')].map(each => each.textContent?.replace(/^#/u, ''))).toEqual([
       'The garden plan',
       'Tables',
       'Flow',

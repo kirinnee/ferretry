@@ -7401,7 +7401,7 @@ int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
-int	3.0	packages/plugins/conversation/tests/integration/app/durian-worker-hostile.test.ts
+int	2.0	packages/plugins/conversation/tests/integration/app/durian-worker-hostile.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
