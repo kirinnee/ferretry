@@ -2,6 +2,7 @@
  * The way past a no (docs/bypass.md) against the REAL Asks daemon (a real asks.sqlite) and the kernel's real dispatcher: a ferret is refused, asks,
  * the owner's Allow on their device runs that very call once, and it is one Request like every other.
  */
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
@@ -19,12 +20,13 @@ import { runInCall, scopedLog } from '@ferretry/kernel/host';
 import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
-import { BYPASS_KEY_PREFIX } from '../../../../kernel/contract/bypass.ts';
+import { BYPASS_KEY_PREFIX, carriesPrinted } from '../../../../kernel/contract/bypass.ts';
 import { bypass, type Bypass } from '../../../../kernel/host/bypass/bypass.ts';
 import { type AskFull, AsksPortV2 } from '../../../contract/v2/index.ts';
 import { checkNoticeWords } from '../../../contract/testing/v2.ts';
 import { ANSWER_IN_APP, BYPASS_QUESTION_KEY } from '../../../contract/v2/right-questions.ts';
 import asks from '../../../daemon/index.ts';
+import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const kernel: Needer = { id: 'kernel', permissions: {}, ownedSecretReferences: () => new Set() };
 const FERRET = 'f-1' as FerretId;
@@ -63,13 +65,17 @@ let way: Bypass;
 let table: Dispatcher;
 const ran: string[] = [];
 const told: string[] = [];
+const toldAs: string[] = [];
 /** The port is the real one; only what a ferret is told is kept here. */
-const tell = async (_ferret: string, text: string) => {
+const tell = async (_ferret: string, text: string, sendId: string) => {
   told.push(text);
+  toldAs.push(sendId);
   return 'queued';
 };
 /** Whether the device's passkey stood a moment ago. */
 let proved = true;
+/** Whether the door answers with the end of a program, as the one of `gh` does. */
+let prints = false;
 beforeAll(async () => {
   host = await testHost({ plugins: [asks], gate: admission, fakes: { gate: new FakeGate() }, everyDirectory: true });
   const view = host.provided(AsksPortV2, kernel);
@@ -131,7 +137,7 @@ beforeAll(async () => {
               );
             }
             ran.push(`${request.path} ${await request.text()} ${String(request.headers.get('x-who'))}`);
-            return jsonResponse({ ok: true });
+            return jsonResponse(prints ? { exitCode: 0, stdout: 'FIXTURE print', stderr: '' } : { ok: true });
           },
         },
       ],
@@ -211,6 +217,34 @@ test('a door that asks the passkey: the first press gets its question and nothin
   expect((await answer(id, 'Allow')).status).toBe(200);
   expect(ran).toHaveLength(1);
   expect(await open()).toEqual([]);
+});
+
+test('what a command printed is known by the id Mailbox really gets: the one the kernel gives, as the real Asks writes it out', async () => {
+  // The kernel's own ids: one letter with a print in it, one with a plain answer.
+  toldAs.length = 0;
+  prints = true;
+  expect((await answer(await card('printed'), 'Allow')).status).toBe(200);
+  prints = false;
+  expect((await answer(await card('plain'), 'Allow')).status).toBe(200);
+  expect(toldAs).toHaveLength(2);
+  const half = await asksHalf();
+  try {
+    for (const id of toldAs) await half.asksV2For('kernel').tell?.(FERRET, 'FIXTURE words', id);
+    await half.stop();
+    const db = new Database(half.databasePath(), { readonly: true });
+    try {
+      const sent = db.query('SELECT effect_id FROM outbox ORDER BY rowid').all() as { effect_id: string }[];
+      // A second try of a letter that failed goes under `~2`: it is the same letter.
+      expect(sent.map(row => [carriesPrinted(row.effect_id), carriesPrinted(`${row.effect_id}~2`)])).toEqual([
+        [true, true],
+        [false, false],
+      ]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await half.close();
+  }
 });
 
 test('No runs nothing', async () => {
