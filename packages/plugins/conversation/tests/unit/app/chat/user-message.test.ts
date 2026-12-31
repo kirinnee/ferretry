@@ -190,6 +190,14 @@ describe('readUserMessage', () => {
       pointer: { kind: 'queued', sendId: 'send-1' },
     });
     expect(readUserMessage(`is this legit? ${pointer}`)).toMatchObject({ kind: 'human' });
+    // The two that call a letter an answer: the person sees the letter behind them too.
+    expect(readUserMessage(turnFileInstruction('/fy/state/sessions/s1/turns/turn-009.md', true))).toMatchObject({
+      kind: 'handoff',
+      pointer: { kind: 'turn', turn: 9 },
+    });
+    expect(
+      readUserMessage(queuedMessageInstruction('/fy/state/sessions/s1/channel/queued-send-2.md', true)),
+    ).toMatchObject({ kind: 'handoff', pointer: { kind: 'queued', sendId: 'send-2' } });
   });
 
   test("reads anything else as the person's own words, with a paste unwrapped", () => {
