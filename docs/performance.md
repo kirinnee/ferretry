@@ -224,6 +224,17 @@ waits twice. So the component that holds the loader asks for an ordinary draw in
 (`useDrawWhenLoaded` in `packages/app/src/shell/draw-when-loaded.ts`): every lazy view says through `loading()` in its `app/lazy.ts`
 what it still waits for. Code that comes late still stands under its loader. The guard is `packages/app/tests/unit/shell/draw-when-loaded.test.tsx`.
 
+## A new message draws itself alone
+
+Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
+and its rows are read anew as it grows, so an entry that says what it said before stays the same object
+(`packages/plugins/conversation/app/chat/conversation-projection.ts`), and the list of gaps, which every row reads, stays the same list.
+Without that each new message drew every other one on the screen again: a chat opened again with twenty new messages in it computed for three
+seconds on a slow phone, message by message, before the last one stood.
+
+Messages that come close together are drawn together (`packages/plugins/conversation/app/chat/rows-together.ts`): the first at once, those of
+the next tenth of a second in one more draw. What is no plain addition to the log (gone, a lost link, another log) is drawn at once.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item
