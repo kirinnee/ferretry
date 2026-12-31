@@ -15,7 +15,7 @@ import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { RENDER_GUIDE_SECTION } from '../../../../cli/reading/guide-text.ts';
-import { nearScreen } from './near-screen.ts';
+import { drawAtOnce } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 /** One fenced block of the guide: its info string, its body, and the whole fence as an agent would copy it. */
@@ -24,6 +24,8 @@ interface Example {
   readonly body: string;
   readonly text: string;
 }
+
+drawAtOnce();
 
 const OPENER = /^(?<run>`{3,}|~{3,})(?<info>.*)$/u;
 
@@ -169,16 +171,13 @@ describe('every example of the guide passes `fy render check` and draws', () => 
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
       const word = firstWord(example.info);
-      const { container, unmount } = await nearScreen(async () => {
-        const shown = await draw(messageOf(example));
-        if (word === 'animation')
-          await settleUntil(
-            () => shown.container.querySelector('[data-fy-animation] .eng-stage') !== null,
-            'the animation',
-            interact,
-          );
-        return shown;
-      });
+      const { container, unmount } = await draw(messageOf(example));
+      if (word === 'animation')
+        await settleUntil(
+          () => container.querySelector('[data-fy-animation] .eng-stage') !== null,
+          'the animation',
+          interact,
+        );
       expect(container.querySelector('.dh-doc')).not.toBeNull();
       expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();
       if (word === 'mermaid') expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();

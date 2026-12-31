@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { holdFences } from '../../../app/hypermedia/held-fence-parse.ts';
 import { MESSAGE_LIMITS } from '../../../app/hypermedia/limits.ts';
 import { checkMessage, findingLine } from '../../../cli/reading/check.ts';
+import { PART_LIMITS } from '../../../contract/durian-fences.ts';
 import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
@@ -293,6 +294,30 @@ describe('fy render check: a .dh.md file', () => {
     expect(await checked('numbers.dh.md', `# Numbers\n\n${good}`)).toEqual({ code: 0, lines: ['no problems found'] });
     expect(checkMessage(good)).toEqual([]);
     expect((await checked('numbers.dh.md', `# Numbers\n\n${chart('kind: bar')}`)).code).toBe(1);
+  });
+
+  test('a chart and an animation are held to what the app draws', async () => {
+    const block = (word: string, body: readonly string[]): string =>
+      `${[`${FENCE}${word}`, ...body, FENCE].join('\n')}\n`;
+    const steps = (count: number): string =>
+      block('animation', [
+        'box a "a"',
+        '@start Still.',
+        ...Array.from({ length: count }, (_, at) => `@step ${String(at)}.\nhighlight a`),
+      ]);
+    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps))).toEqual([]);
+    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 60');
+    const values = (count: number): string =>
+      block('chart', [
+        'kind: line',
+        'let:',
+        `  a: range(1,${String(count)})`,
+        'x: a',
+        'series:',
+        '  - { name: s, data: a }',
+      ]);
+    expect(checkMessage(values(100))).toEqual([]);
+    expect(checkMessage(values(PART_LIMITS.maxChartPoints + 1))[0]?.message).toContain('1,000');
   });
 
   test('past the cap it says it was not checked, not that the file is shown as text', async () => {

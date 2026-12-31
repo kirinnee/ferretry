@@ -1,6 +1,12 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
-import { asCodeFences, DRAWN_PART_WORDS, holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
-import { ANIMATION_LIMITS, CHART_LIMITS, undrawnCharts } from './chart-limits.ts';
+import {
+  asCodeFences,
+  DRAWN_PART_WORDS,
+  holdsRenamed,
+  PART_LIMITS,
+  writtenBack,
+} from '../../contract/durian-fences.ts';
+import { undrawnCharts } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -148,7 +154,7 @@ function readDocument(
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
     // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
-    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...CHART_LIMITS, ...ANIMATION_LIMITS, ...WORD_LIMITS },
+    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...PART_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,

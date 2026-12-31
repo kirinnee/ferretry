@@ -21,7 +21,7 @@
 import { readConfigText } from '@ferretry/std/yaml';
 import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
-import { plainFences, writtenText } from '../../contract/durian-fences.ts';
+import { PART_LIMITS, plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
 import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
 
@@ -260,7 +260,7 @@ function durianFindings(text: string, as: Checked): Finding[] {
     // Durian's own rule for the ending: a `.dh.md` holds a part. A fixed name, never the path that was typed.
     ...(as === 'file' ? { path: 'page.dh.md' } : {}),
     frontMatter: false,
-    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
+    limits: { ...UNTRUSTED_LIMITS, ...PART_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: 'mermaid' }],
   };
   return check(read.text, options)

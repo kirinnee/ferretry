@@ -116,3 +116,14 @@ export function writtenBack<Read>(read: Read): Read {
   if (read === null || typeof read !== 'object') return read;
   return Object.fromEntries(Object.entries(read).map(([key, value]) => [key, writtenBack(value)])) as Read;
 }
+
+/**
+ * WHAT ONE CHART AND ONE ANIMATION MAY HOLD, told by `fy render check` as the app draws it: far more than a reader follows, and few enough for the
+ * page to lay out (`app/hypermedia/chart-limits.ts`, `app/hypermedia/drawing-room.ts`).
+ */
+export const PART_LIMITS = {
+  maxChartPoints: 1_000,
+  maxChartSteps: 12,
+  maxAnimEntities: 120,
+  maxAnimSteps: 60,
+} as const;

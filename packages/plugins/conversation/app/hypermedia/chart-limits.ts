@@ -1,15 +1,10 @@
 import type { Block, ChartBlock } from 'durian-markdown';
 
 /**
- * WHAT A CHART MAY COST. Its formulas are evaluated in the Durian worker, which is ended after its time, and Durian counts every step of them. What is
- * drawn is drawn on the page's own thread, and a round chart takes about a third of a millisecond for each of its values: so a text's charts are
- * held to a number of values, each one and all together. A chart past it is the code it is, that one alone.
+ * WHAT A CHART MAY COST. Its formulas are evaluated in the Durian worker, which is ended after its time, and Durian counts every step of them. The
+ * page evaluates them once more for what it draws, on its own thread, and a round chart takes about a third of a millisecond for each of its values: so a
+ * text's charts are held to a number of values, each one and all together, and are drawn in their turn (`drawn-in-turn.tsx`). A chart past it is the code it is, that one alone.
  */
-export const CHART_LIMITS = { maxChartPoints: 1_000, maxChartSteps: 12 } as const;
-
-/** What one animation may hold: far more than a reader follows, and few enough to be laid out in about a second (`animation-room.ts` holds them together). */
-export const ANIMATION_LIMITS = { maxAnimEntities: 120, maxAnimSteps: 60 } as const;
-
 /** The values the charts of one text may draw together. */
 const MAX_TEXT_POINTS = 3_000;
 

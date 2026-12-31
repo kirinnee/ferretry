@@ -6,11 +6,14 @@ import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { CHART_LIMITS } from '../../../../app/hypermedia/chart-limits.ts';
+import { PART_LIMITS } from '../../../../contract/durian-fences.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { mustRead } from './must-read.ts';
+import { drawAtOnce, NEAR_SCREEN } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
+
+drawAtOnce();
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
@@ -45,16 +48,18 @@ const SLIDER = fence(
   '    data: "[300 / use, 600 / use]"',
 );
 
+const { surface } = fixture();
+const shown = (text: string) =>
+  inShell(
+    <ReferenceSurfaceProvider surface={surface}>
+      <HypermediaProse text={text} />
+    </ReferenceSurfaceProvider>,
+  ) as ReactNode as never;
+
 const draw = async (text: string) => {
-  const mounted = await mount(
-    inShell(
-      <ReferenceSurfaceProvider surface={fixture().surface}>
-        <HypermediaProse text={text} />
-      </ReferenceSurfaceProvider>,
-    ) as ReactNode as never,
-  );
+  const mounted = await mount(shown(text));
   await interact(() => Promise.resolve());
-  const chart = () => mounted.container.querySelector('.dh-doc [data-dh-part="chart"]');
+  const chart = () => mounted.container.querySelector('.dh-doc .chart[data-dh-part="chart"]');
   return { ...mounted, chart, drawn: () => settleUntil(() => chart() !== null, 'the chart', interact) };
 };
 
@@ -106,9 +111,37 @@ describe('a chart', () => {
     ];
     const { container, drawn, unmount } = await draw(text.join('\n'));
     await drawn();
-    expect(container.querySelectorAll('.chart[data-dh-part="chart"]')).toHaveLength(2);
+    const both = () => container.querySelectorAll('.chart[data-dh-part="chart"]').length === 2;
+    await settleUntil(both, 'the second chart', interact);
     expect(container.querySelector('details[data-fy-llm-only] pre')?.textContent).toBe('Roses drink most.');
     await unmount();
+  });
+});
+
+describe('a chart before it is drawn', () => {
+  it('holds its place until it is near the screen, and a new reading that says the same is not drawn again', async () => {
+    let tell: IntersectionObserverCallback = () => undefined;
+    globalThis.IntersectionObserver = class {
+      constructor(callback: IntersectionObserverCallback) {
+        tell = callback;
+      }
+      observe(): void {}
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const { container, chart, drawn, render, unmount } = await draw(BARS);
+      await settleUntil(() => container.querySelector('.fy-hm-drawing-far') !== null, 'its place', interact);
+      expect(chart()).toBeNull();
+      await interact(() => tell([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      await drawn();
+      const first = chart();
+      await render(shown(`${BARS}\n\nMore words.`));
+      await settleUntil(() => container.textContent?.includes('More words.') === true, 'the new words', interact);
+      expect(chart()).toBe(first);
+      await unmount();
+    } finally {
+      globalThis.IntersectionObserver = NEAR_SCREEN;
+    }
   });
 });
 
@@ -118,7 +151,7 @@ describe('a chart that is not drawn is the code it is, and the text around it st
     '  h0(x): x+x',
     ...Array.from({ length: 14 }, (_, at) => `  h${at + 1}(x): h${at}(x)+h${at}(x)`),
   ];
-  const many = `${CHART_LIMITS.maxChartPoints}`;
+  const many = `${PART_LIMITS.maxChartPoints}`;
   const CODE: Readonly<Record<string, readonly string[]>> = {
     'an old word that meant code': ['a -> b -> c'],
     'not YAML': ['kind: [bar'],

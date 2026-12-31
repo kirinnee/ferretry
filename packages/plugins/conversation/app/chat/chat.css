@@ -2126,7 +2126,8 @@ button.fy-receipt {
   color: var(--warn, var(--fy-fg));
   font-weight: 600;
 }
-/* TWO LINES of the words at rest, by the stylesheet alone: no row is measured. A press opens the rest. */
+/* TWO LINES of the words at rest, by the stylesheet alone: no row is measured. A press opens the rest. The clamp counts lines of words only, and a
+   part with a box of its own (a chart, a terminal, a table) is none: the height holds those. */
 .fy-peer-text {
   cursor: pointer;
   margin-top: 2px;
@@ -2137,6 +2138,7 @@ button.fy-receipt {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   display: -webkit-box;
+  max-height: 2lh;
   overflow: hidden;
 }
 .fy-peer-text > .fy-peer-body > :first-child {
@@ -2227,6 +2229,7 @@ button.fy-receipt {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   display: -webkit-box;
+  max-height: 2lh;
   overflow: hidden;
 }
 .fy-sent-text[data-open] {

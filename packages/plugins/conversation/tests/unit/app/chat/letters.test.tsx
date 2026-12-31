@@ -3,7 +3,7 @@
  * file are Durian Markdown: their parts are drawn, never shown as the code they are written with. The shell's plain Markdown drew them before.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import type { ReactNode } from 'react';
 import { type HandoffSource, HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
@@ -64,6 +64,7 @@ describe('a letter in the chat', () => {
   ] as const)
     it(`${name} is drawn with its parts`, async () => {
       const { box, end } = await drawn(<TranscriptRow entry={entry} />);
+      await settleUntil(() => box.querySelector('.dh-doc .term') !== null, 'the terminal', interact);
       const letter = must(box.querySelector<HTMLElement>(words), 'the words');
       expect(letter.querySelectorAll('.dh-doc .term')).toHaveLength(1);
       expect(letter.querySelectorAll('.dh-doc .ft, .dh-doc .filetree, .dh-doc [role="tree"]').length).toBeGreaterThan(
@@ -71,6 +72,30 @@ describe('a letter in the chat', () => {
       );
       expect(letter.querySelector('strong')?.textContent).toBe('wet');
       expect(letter.textContent).not.toContain(FENCE);
+      await end();
+    });
+
+  for (const [name, entry, words] of [
+    ['received', RECEIVED, '.fy-peer-text'],
+    ['sent', SENT, '.fy-sent-text'],
+  ] as const)
+    it(`${name}: a press on something in it that answers for itself leaves the open letter open`, async () => {
+      const text = ['**One.**', '', ':::accordion', '#### Why', 'Because.', ':::'].join('\n');
+      const row = entry.sent === undefined ? { ...entry, text } : { ...entry, sent: { ...entry.sent, body: text } };
+      const { box, end } = await drawn(<TranscriptRow entry={row as TranscriptEntry} />);
+      await settleUntil(() => box.querySelector('.dh-doc summary') !== null, 'the row', interact);
+      const letter = must(box.querySelector<HTMLElement>(words), 'the letter');
+      const open = (): boolean => letter.hasAttribute('data-open');
+      const press = (on: Element | null) => interact(() => must(on as HTMLElement, 'what is pressed').click());
+      await press(letter.querySelector('strong'));
+      expect(open()).toBe(true);
+      await press(letter.querySelector('summary'));
+      expect(open()).toBe(true);
+      expect(letter.querySelector('details')?.open).toBe(true);
+      await press(letter.querySelector('details p'));
+      expect(open()).toBe(true);
+      await press(letter.querySelector('strong'));
+      expect(open()).toBe(false);
       await end();
     });
 

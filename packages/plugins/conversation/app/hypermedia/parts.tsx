@@ -30,11 +30,11 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   tabs, accordion                                   Durian's own containers over the SAME renderer (`Blocks`), not
  *                                                     the legacy `Tabs` of `ui/parts`, which writes author HTML.
  *   human                                             ours (`llm-text.tsx`): the body is drawn whatever `llm=` says.
- *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): its formulas are read in the
- *                                                     worker, and a chart past `chart-limits.ts`, or one that does not read as a
+ *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): drawn near the screen and
+ *                                                     while the page has time for it (`drawing-room.ts`); a chart past `chart-limits.ts`, or one that does not read as a
  *                                                     chart, is the code it is.
  *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`), drawn near the screen and
- *                                                     while the page has time for it (`animation-room.ts`); one its engine refuses is
+ *                                                     while the page has time for it (`drawing-room.ts`); one its engine refuses is
  *                                                     the code it is.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).

@@ -15,15 +15,16 @@ prompt and this guide must not present a part whose renderer is not drawing, bec
 part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw.
 An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
-own thread, so it is drawn only near the screen and only while the page has time for it (`animation-room.ts`): 1.5 seconds at once, filled again at a
-tenth of the time that passes. One that finds none left is a button, "Draw the animation". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+own thread, so it is drawn only near the screen, one at a time, and only while the page has time for it (`drawing-room.ts`, which a `chart` stands in too): 1.5 seconds at once,
+filled again at a tenth of the time that passes. One that finds none left is a button, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
 `sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that
 means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one alone. Their drawings and their stylesheet
 come in one chunk with the first text that holds one (`late-part.tsx`). **A `chart` fence is drawn by Durian
-too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, never on the page, and
-`chart-limits.ts` bounds what is drawn: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. One that does not read as a chart, or
+too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
+the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
+chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
 is past that, is the code it is, that one alone. **Every other fence word Durian made a
 part of since 0.6.2** (`log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
 messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
