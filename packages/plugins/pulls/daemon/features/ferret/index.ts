@@ -15,6 +15,7 @@ import {
   FerretPullEndpoints,
   isUsableBranch,
   MERGE_CARD_INSTRUCTION,
+  MERGE_DECIDE_INSTRUCTION,
   PR_FLOW_INSTRUCTION,
   PR_FLOW_PART_ID,
 } from '../../../contract/index.ts';
@@ -164,7 +165,9 @@ export const prFlowLaunchParts = (deps: {
       project === undefined
         ? 'never'
         : await deps.projects.mergeConsent(project as ProjectId).catch(() => 'never' as const);
-    const text = merging === 'never' ? PR_FLOW_INSTRUCTION : `${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`;
+    const merge =
+      merging === 'never' ? undefined : merging === 'ask' ? MERGE_CARD_INSTRUCTION : MERGE_DECIDE_INSTRUCTION;
+    const text = merge === undefined ? PR_FLOW_INSTRUCTION : `${PR_FLOW_INSTRUCTION}\n${merge}`;
     return [{ kind: 'instruction', id: PR_FLOW_PART_ID, text }];
   },
 });

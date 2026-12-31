@@ -106,11 +106,14 @@ export const PR_FLOW_INSTRUCTION = [
   'To ship work: `git push -u origin HEAD`, then `gh pr create --head <branch> --title "…" --body "…"`, then `fy pr status` (or `gh pr checks --watch`).',
   '`fy project status` shows every repository of the project: CI of its main branch and its open PRs.',
   'If a check is red: `fy pr logs` shows the failed job (or `gh run view --job <id> --log-failed`); fix, commit, push, and look again.',
-  'When the work is ready you decide when to merge it: `gh pr merge <number> --match-head-commit <the commit you looked at>`. Only where the owner wrote "Ask me first" on the project or the topic does Ferretry ask them for you and tell you.',
   'A push or `gh` refusal that names the repository or account means this folder is the wrong repository or account: stop and say so.',
 ].join('\n');
 
-/** One line more where the project lets a ferret ask for a merge (Ask me, or On): the card the person merges on. On Never it is not said. */
+/** One line more where nothing says "Ask me first": a lead decides when to merge, a helper hands it to its lead. Where the project says ask it is the card line instead; on Never neither. */
+export const MERGE_DECIDE_INSTRUCTION =
+  'A lead decides when to merge a ready pull request: `gh pr merge <number> --match-head-commit <the commit you looked at>`; a helper hands it to its lead. Only where the owner wrote "Ask me first" on a topic does Ferretry ask them for you and tell you.';
+
+/** One line more where the project says "Ask me first": the card the person merges on. */
 export const MERGE_CARD_INSTRUCTION =
   'A pull request that is ready: put `%merge:<owner>/<repo>#<number>` alone in a paragraph of your message or your agenda item. The person merges it right there and you are told; ask nothing beside it.';
 
