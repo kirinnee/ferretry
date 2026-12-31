@@ -40,23 +40,18 @@ const boxMayCome = new Promise<void>(resolve => {
 /** Conversation's half with its message box still on its way, as on a slow link. */
 const withLateBox = (entry: (typeof generated.surfaces)[number]): (typeof generated.surfaces)[number] => {
   const half = entry.app;
-  const build = half?.build;
-  if (entry.id !== 'conversation' || build === undefined) return entry;
-  return {
-    ...entry,
-    app: {
-      ...half,
-      build: context => {
-        const built = build(context);
-        const Box = (built.panels as Record<string, ComponentType<object>>)['message-box'] as ComponentType<object>;
-        const Late = lazy(async () => {
-          await boxMayCome;
-          return { default: Box };
-        });
-        return { ...built, panels: { ...built.panels, 'message-box': (props: object) => <Late {...props} /> } };
-      },
-    },
+  if (entry.id !== 'conversation' || half?.build === undefined) return entry;
+  const { build } = half;
+  const late: typeof build = context => {
+    const built = build(context);
+    const Box = (built.panels as Record<string, ComponentType<object>>)['message-box'] as ComponentType<object>;
+    const Late = lazy(async () => {
+      await boxMayCome;
+      return { default: Box };
+    });
+    return { ...built, panels: { ...built.panels, 'message-box': (props: object) => <Late {...props} /> } };
   };
+  return { ...entry, app: { ...half, build: late } };
 };
 const surfaces = params.has('late-box') ? generated.surfaces.map(withLateBox) : generated.surfaces;
 
