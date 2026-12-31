@@ -5,7 +5,7 @@
  */
 import type { WatchRule, WatchRow } from '../../contract/index.ts';
 import { WATCH_ITEM_HEAD } from '../../contract/ask-keys.ts';
-import { hasUnseenCharacters, MAX_WATCH_MESSAGES } from '../../contract/watch-wire.ts';
+import { hasUnseenCharacters } from '../../contract/watch-wire.ts';
 
 /** A stretch of text, and whether it is a visible escape written for a character the owner could not otherwise see. */
 export interface TextPart {
@@ -102,14 +102,6 @@ export const LOOK_FIRST = {
 /** The watch by its task's title, out of the title of its item; plain words where the item has none. */
 export const watchNameOf = (subject: string | undefined): string =>
   subject?.startsWith(WATCH_ITEM_HEAD) === true ? `the watch “${subject.slice(WATCH_ITEM_HEAD.length)}”` : 'this watch';
-
-/** How many messages it may send, and when they are used up that silence does not mean all is quiet. Nothing where the daemon has no limit. */
-export const messageWords = (row: Pick<WatchRow, 'messagesToday'>): string | undefined =>
-  row.messagesToday === undefined
-    ? undefined
-    : row.messagesToday >= MAX_WATCH_MESSAGES
-      ? `${row.messagesToday} of ${MAX_WATCH_MESSAGES} messages today: what it finds next waits in the Log.`
-      : `At most ${MAX_WATCH_MESSAGES} a day.`;
 
 /** The folder a watch runs in. The daemon adds it to the row; a row without it says so rather than leaving a gap. */
 export const folderOf = (row: WatchRow): string | undefined => {

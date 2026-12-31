@@ -18,7 +18,6 @@ import {
   holdsHiddenCharacters,
   limitWords,
   LOOK_FIRST,
-  messageWords,
   refusalWords,
   TARGET_LABEL,
   wakeLines,
@@ -102,7 +101,6 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
   const { spec } = row;
   const until = spec.window === 'forever' ? undefined : spec.window.until;
   const wakes = wakeLines(spec);
-  const messages = messageWords(row);
   return (
     <>
       <dl className="fy-ask-card__facts">
@@ -115,7 +113,6 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
           </ul>
         </Fact>
         <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : viewerMoment(until)}</Fact>
-        {messages === undefined ? null : <Fact label="Messages">{messages}</Fact>}
       </dl>
       <details className="fy-ask-card__more" data-watch-more="">
         <summary>More about this watch</summary>

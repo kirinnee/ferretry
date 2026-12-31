@@ -2,10 +2,10 @@
 import { viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { MAX_WATCH_MESSAGES, type WatchRow } from '../../contract/watch-wire.ts';
+import type { WatchRow } from '../../contract/watch-wire.ts';
 import { VisibleText } from '../features/ask-cards/visible-text.tsx';
 import { useMayStop, useStopWatch } from '../hooks/use-stop-watch.ts';
-import { everyWords, messageWords } from '../lib/ask-words.ts';
+import { everyWords } from '../lib/ask-words.ts';
 import { quietLine } from '../lib/topic-watches.ts';
 import './watch-facts.css';
 
@@ -53,11 +53,6 @@ export function WatchFacts({
           ? 'No check on record.'
           : `Last check ${viewerMoment(last.at)}: ${last.outcome === 'wake' ? 'found something' : 'quiet'}.`}
       </p>
-      {watch.state === 'active' && (watch.messagesToday ?? 0) >= MAX_WATCH_MESSAGES ? (
-        <p className="fy-watch__line" data-messages-full="">
-          {messageWords(watch)}
-        </p>
-      ) : null}
       {/* One that waits for the yes is answered on its item, where Not needed ends it. */}
       {watch.state === 'active' && !waits && mayStop ? (
         <Button
