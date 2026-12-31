@@ -43,7 +43,7 @@ const moveBody = (target: MoveTarget): unknown =>
     agent: target.agent,
     ...(target.model === undefined ? {} : { model: target.model }),
     allowContextDowngrade: target.allowContextDowngrade,
-    forceInflight: false,
+    forceInflight: target.forceInflight === true,
   });
 
 /** Moves the ferret onto `target` on its own CLI. Nothing changes when it throws. */

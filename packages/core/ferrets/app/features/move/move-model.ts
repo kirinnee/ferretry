@@ -1,4 +1,4 @@
-import { type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
+import { type InflightItem, type MoveRefusal, MoveRefusedBodySchema } from '../../../contract/index.ts';
 import type { MoveCallFailure } from './call-failure.ts';
 import { EXTENDED_CONTEXT_WINDOW } from '../../../contract/context-window.ts';
 import { downgradeOf, downgradeSentence } from '../../lib/context-downgrade.ts';
@@ -7,6 +7,11 @@ export interface MoveTarget {
   readonly agent: string;
   readonly model?: string;
   readonly allowContextDowngrade: boolean;
+  /**
+   * The person pressed "Move now" past a refusal that named what the ferret is running. The same flag as Restart's
+   * "Restart anyway": the daemon journals it and tells the ferret what was cut. Absent is false.
+   */
+  readonly forceInflight?: boolean;
 }
 
 export interface MoveContextInput {
@@ -53,14 +58,88 @@ export interface MoveFailure {
   readonly inflight?: MoveRefusal;
 }
 
-/**
- * Whether the ONLY things in the way are jobs the agent started from its own shell — the one refusal the agent can
- * clear by itself, so the one where the page offers to ask it. Anything else that blocks (an open tool call, a
- * program Ferretry can't place, a blind spot) keeps the offer away: asking the agent would not be the remedy there.
- */
-export const onlyAgentJobsBlock = (refusal: MoveRefusal | undefined): boolean => {
-  const blockers = refusal?.items.filter(item => item.blocks) ?? [];
-  return blockers.length > 0 && blockers.every(item => item.backgroundJob === true);
+/** What becomes of one thing the ferret is running when it moves now: it ends, or (a real `fy job`) it goes on. */
+type CommandFate = 'ends' | 'goes-on';
+
+/** One line of the card: a command in plain short form, its age, and what becomes of it. */
+interface CardCommand {
+  /** "git clone", never the whole path. */
+  readonly label: string;
+  /** "48 s", "3 min", "2 h"; absent when the daemon did not say. */
+  readonly age?: string;
+  readonly fate: CommandFate;
+  /** The command as the daemon read it, for Details. */
+  readonly whole: string;
+}
+
+/** What the card says about a refused move: the commands (at most {@link CARD_LINES} shown), and what was left out. */
+export interface MoveCard {
+  readonly commands: readonly CardCommand[];
+  readonly shown: readonly CardCommand[];
+  readonly hidden: number;
+  /** How many of them end if the ferret moves now. */
+  readonly ending: number;
+  /** The inventory could not be read at all, so nothing can be said of what runs. */
+  readonly unreadable: boolean;
+}
+
+const CARD_LINES = 3;
+
+const JOB_ATTACHMENT = /^attachment to job (.+?)(?: \(.*\))?$/u;
+const WORD = /^[a-z][a-z0-9-]{0,15}$/iu;
+
+/** "git clone" from "/usr/bin/git clone https://example.test/x.git": the program and, if the next word is a plain word, it. */
+export const shortCommand = (whole: string): string => {
+  const words = whole.trim().split(/\s+/u);
+  const program = (words[0] ?? '').split('/').pop() ?? '';
+  if (program === '') return whole.trim();
+  const next = words[1];
+  return next !== undefined && WORD.test(next) ? `${program} ${next}` : program;
+};
+
+/** "48s" → "48 s", "3m" → "3 min", "2h" → "2 h"; anything else as the daemon wrote it. */
+export const spokenAge = (age: string | undefined): string | undefined => {
+  const match = age === undefined ? null : /^(\d+)([smh])$/u.exec(age);
+  if (match === null) return age;
+  return `${match[1]} ${match[2] === 'm' ? 'min' : match[2]}`;
+};
+
+const cardCommandOf = (item: InflightItem): CardCommand | null => {
+  if (item.kind === 'turn' || item.kind === 'unreadable') return null;
+  const age = spokenAge(item.age);
+  const attached = item.detail?.startsWith('fy job attach ') === true ? JOB_ATTACHMENT.exec(item.title) : null;
+  // A job that has already ended leaves only an attachment that is exiting: nothing of it is left to end or to go on.
+  if (attached !== null && item.title.includes('has already ended')) return null;
+  if (attached !== null)
+    return {
+      label: `job ${attached[1]}`,
+      ...(age === undefined ? {} : { age }),
+      fate: 'goes-on',
+      whole: item.detail ?? '',
+    };
+  // An agent command's title is "<command> — <what it is>": the first half is the command.
+  const whole = item.detail ?? item.title.split(' — ')[0] ?? item.title;
+  return {
+    label: item.kind === 'terminal' ? whole : shortCommand(whole),
+    ...(age === undefined ? {} : { age }),
+    fate: 'ends',
+    whole,
+  };
+};
+
+/** The card's content, read off the refusal's inventory. A refusal the client carried no inventory for reads as unreadable. */
+export const moveCardOf = (refusal: MoveRefusal | undefined): MoveCard => {
+  const commands = (refusal?.items ?? []).flatMap(item => {
+    const command = cardCommandOf(item);
+    return command === null ? [] : [command];
+  });
+  return {
+    commands,
+    shown: commands.slice(0, CARD_LINES),
+    hidden: Math.max(0, commands.length - CARD_LINES),
+    ending: commands.filter(command => command.fate === 'ends').length,
+    unreadable: refusal === undefined || commands.length === 0,
+  };
 };
 
 /**

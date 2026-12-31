@@ -1,15 +1,16 @@
 /**
  * Change model or account: the move of a ferret onto another account or model of ITS OWN CLI, guarded by the
- * daemon's in-operation preflight. There is deliberately no browser-side classifier or force path here: the move
- * route inspects immediately before it writes and refuses every destructive or unknown in-flight item without
- * changing the ferret.
+ * daemon's in-operation preflight. There is deliberately no browser-side classifier here: the move route inspects
+ * immediately before it writes and refuses what the ferret is running without changing it. The page then says, in one
+ * calm card, what runs and what moving now would end, and "Move now" is the person's deliberate press past it: the
+ * same `forceInflight` as Restart's "Restart anyway", which the daemon journals and tells the ferret about.
  *
  * The runtime field is the slot `ferrets.move-account`; this form owns the typed wrapper, the model box and the
  * request identity of the move.
  */
 
-import { Spinner } from '@ferretry/app/ui';
-import { AlertOctagon, AlertTriangle, ArrowRight, RefreshCw, ShieldAlert } from 'lucide-react';
+import { browserClipboardWriter, type ClipboardWriter, CopyButton, Spinner } from '@ferretry/app/ui';
+import { AlertOctagon, AlertTriangle, ArrowRight, ChevronRight, RefreshCw, ShieldAlert } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ChosenFerretAccount,
@@ -17,7 +18,7 @@ import {
   isConvertibleHarness,
   type FerretSummary,
   harnessProductName,
-  type InflightItem,
+  type MoveRefusal,
 } from '../../../contract/index.ts';
 import { ActionButton, Button } from '../../ui.ts';
 import { AccountSlot, type RenderAccountSlot } from './account-slot.tsx';
@@ -31,7 +32,8 @@ import {
   moveModelSuggestions,
   moveTarget,
   oneMillionVariant,
-  onlyAgentJobsBlock,
+  type MoveCard,
+  moveCardOf,
 } from './move-model.ts';
 
 /** Performs the move. The page hands the real one (by route key); a test hands a scripted one. */
@@ -45,7 +47,7 @@ export type MoveFerret = (target: MoveTarget, requestId: string) => Promise<Ferr
  * the previous id would have the daemon answer with the move the reader just changed their mind about.
  */
 export const moveRequestKey = (ferret: string, input: MoveTarget): string =>
-  JSON.stringify([ferret, input.agent, input.model ?? null, input.allowContextDowngrade]);
+  JSON.stringify([ferret, input.agent, input.model ?? null, input.allowContextDowngrade, input.forceInflight === true]);
 
 type MovePhase = 'form' | 'confirm' | 'submitting' | 'downgrade' | 'refused';
 
@@ -75,9 +77,11 @@ export interface ChangeAccountProps {
   readonly move: MoveFerret;
   readonly onCancel: () => void;
   readonly onMoved: (summary: FerretSummary) => void;
+  /** Where "copy" puts a command; a test hands its own. */
+  readonly write?: ClipboardWriter;
 }
 
-export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: ChangeAccountProps) {
+export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }: ChangeAccountProps) {
   const headingId = useId().replace(/:/gu, '');
   const agentHelpId = useId().replace(/:/gu, '');
   const agentFieldId = `${headingId}-agent`;
@@ -91,6 +95,9 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
   const [phase, setPhase] = useState<MovePhase>('form');
   const [failure, setFailure] = useState<MoveFailure | null>(null);
   const [downgradeAcknowledged, setDowngradeAcknowledged] = useState(false);
+  // The person's "Move now" for THIS target: it rides every later attempt at it (a smaller window can be asked after
+  // it), and a different target is a new decision that asks again.
+  const [forced, setForced] = useState(false);
   const submitLock = useRef(false);
   const liveIdentity = useRef(summary.id);
   liveIdentity.current = summary.id;
@@ -106,6 +113,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     setPhase('form');
     setFailure(null);
     setDowngradeAcknowledged(false);
+    setForced(false);
     setChosenAccount(null);
     submitLock.current = false;
     requestIdentity.current = null;
@@ -132,6 +140,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     // the text disagrees, and clearing it would additionally lose the choice when a reader types the same wrapper back.
     setFailure(null);
     setDowngradeAcknowledged(false);
+    setForced(false);
     setPhase('form');
   };
 
@@ -139,6 +148,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     setModel(next);
     setFailure(null);
     setDowngradeAcknowledged(false);
+    setForced(false);
     setPhase('form');
   };
 
@@ -149,7 +159,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     setPhase('confirm');
   };
 
-  const performMove = async (allowContextDowngrade: boolean): Promise<void> => {
+  const performMove = async (allowContextDowngrade: boolean, forceInflight = forced): Promise<void> => {
     if (
       submitLock.current ||
       target === null ||
@@ -160,7 +170,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
       return;
 
     const submitted = summary.id;
-    const input: MoveTarget = { ...target, allowContextDowngrade };
+    const input: MoveTarget = { ...target, allowContextDowngrade, ...(forceInflight ? { forceInflight: true } : {}) };
     // One id per logical target. A repeated confirmation of the SAME target reuses it, so the daemon recognises the
     // second ask as the first one rather than relaunching twice; changing the target mints a new one.
     const key = moveRequestKey(summary.id, input);
@@ -168,6 +178,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     requestIdentity.current = identity;
     submitLock.current = true;
     setFailure(null);
+    setForced(forceInflight);
     setPhase('submitting');
     try {
       const moved = await move(input, identity.id);
@@ -323,8 +334,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
             {/* `list-disc` is explicit: the preflight resets `list-style` on every `ul`, and these three statements
                 are the page's whole account of the safety model — unmarked they read as one run-on paragraph. */}
             <ul className="mt-2 grid list-disc gap-2 pl-5 text-ui leading-base text-muted">
-              <li>Destructive or unknown in-flight work refuses the move without changing the ferret.</li>
-              <li>This route has no force switch, and this page does not invent one.</li>
+              <li>If the ferret is running a command, nothing changes until you press Move now.</li>
               <li>On success, the daemon writes the forensic report and hands it to the replacement agent.</li>
             </ul>
           </section>
@@ -349,39 +359,37 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
     );
   }
 
+  if (phase === 'refused' && failure) {
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
+        <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
+          <RunningCommandCard
+            card={moveCardOf(failure.inflight)}
+            details={failure.message}
+            from={currentAgent}
+            ferretName={summary.name}
+            onBack={() => {
+              setFailure(null);
+              setForced(false);
+              setPhase('form');
+            }}
+            onMoveNow={() => performMove(false, true)}
+            refusal={failure.inflight}
+            to={target?.agent ?? agent.trim()}
+            toModel={target?.model}
+            write={write ?? browserClipboardWriter()}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
       {/* `minmax(0, 1fr)`, not the grid's `auto` track: an auto track grows to its longest unbroken line — a daemon
           command, a job's argv — and on a phone that pushed the cards past the gutter. */}
       <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
-        {phase === 'refused' && failure ? (
-          <section
-            aria-labelledby={`${headingId}-refused-heading`}
-            className="rounded-panel border border-err bg-surface-2 p-4"
-          >
-            <div className="flex items-start gap-sm text-err">
-              <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
-              <div>
-                <h2 id={`${headingId}-refused-heading`} className="m-0 text-title font-semibold text-fg">
-                  {failure.title}
-                </h2>
-                <p className="mt-1 text-ui leading-base text-muted">{failure.guidance}</p>
-              </div>
-            </div>
-            <pre
-              className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border bg-code-bg p-panel text-code leading-base text-code-fg"
-              role="alert"
-            >
-              {failure.message}
-            </pre>
-            {onlyAgentJobsBlock(failure.inflight) ? (
-              <AgentJobs jobs={failure.inflight?.items.filter(item => item.blocks) ?? []} />
-            ) : null}
-            <p className="mt-3 text-ui font-semibold text-err">
-              There is no force control. A refused preflight cannot start a move.
-            </p>
-          </section>
-        ) : phase === 'downgrade' && failure ? (
+        {phase === 'downgrade' && failure ? (
           <section
             aria-labelledby={`${headingId}-downgrade-heading`}
             className="rounded-panel border border-warn-border bg-surface-2 p-4"
@@ -488,11 +496,9 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
           >
             {phase === 'downgrade'
               ? 'Move with smaller window'
-              : phase === 'refused'
-                ? 'Retry safety check'
-                : terminal
-                  ? 'Relaunch on selected runtime'
-                  : 'Move and relaunch'}
+              : terminal
+                ? 'Relaunch on selected runtime'
+                : 'Move and relaunch'}
           </ActionButton>
         </div>
       </div>
@@ -500,18 +506,119 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved }: Change
   );
 }
 
-function AgentJobs({ jobs }: { readonly jobs: readonly InflightItem[] }) {
+const commandsOf = (count: number): string => (count === 1 ? 'a command' : `${count} commands`);
+
+interface RunningCommandCardProps {
+  readonly card: MoveCard;
+  /** The daemon's own account of the refusal, kept under Details. */
+  readonly details: string;
+  readonly refusal: MoveRefusal | undefined;
+  readonly ferretName: string;
+  readonly from: string;
+  readonly to: string;
+  readonly toModel: string | undefined;
+  readonly onMoveNow: () => Promise<void>;
+  readonly onBack: () => void;
+  readonly write: ClipboardWriter;
+}
+
+/**
+ * What a refused move says: ONE calm card (no red, no shield). Which ferret, from login to login in one line, at most
+ * three commands each with what becomes of it, one sentence, and the two presses. Whole commands, numbers and the
+ * daemon's own inventory sit folded under Details, where they can be copied.
+ */
+function RunningCommandCard({
+  card,
+  details,
+  refusal,
+  ferretName,
+  from,
+  to,
+  toModel,
+  onMoveNow,
+  onBack,
+  write,
+}: RunningCommandCardProps) {
+  const headingId = useId().replace(/:/gu, '');
+  const heading = card.unreadable
+    ? `${ferretName} may still be running something`
+    : `${ferretName} is still running ${commandsOf(card.commands.length)}`;
+  const sentence = card.unreadable
+    ? `Ferretry could not check what it runs. Moving now ends anything it runs, and ${ferretName} is told that.`
+    : card.ending === 0
+      ? `Nothing it runs would end. ${ferretName} is told about the move.`
+      : `Moving now ends ${card.ending === 1 ? 'it' : 'them'}, and ${ferretName} is told what was cut.`;
+  const helpers = refusal?.restartsWithCli ?? 0;
   return (
-    <div className="mt-3 rounded-panel border border-border bg-surface-2 p-3" data-agent-jobs="">
-      <p className="m-0 text-ui font-semibold text-fg">These are jobs the agent started itself.</p>
-      <ul className="mt-2 space-y-1">
-        {jobs.map(job => (
-          <li className="flex min-w-0 gap-sm text-ui" key={`${job.pid ?? ''}:${job.detail ?? job.title}`}>
-            {job.pid === undefined ? null : <span className="mono shrink-0 text-muted">{`pid ${job.pid}`}</span>}
-            <span className="mono min-w-0 truncate text-fg">{job.detail ?? job.title}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <section
+      aria-labelledby={headingId}
+      className="min-w-0 rounded-panel border border-border bg-surface-2 p-4"
+      data-move-running=""
+    >
+      <h2 id={headingId} className="m-0 break-words text-title font-semibold text-fg">
+        {heading}
+      </h2>
+      <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-sm text-ui text-muted" data-move-route="">
+        <span className="mono break-all">{from === '' ? 'unknown login' : from}</span>
+        <ArrowRight aria-hidden="true" className="shrink-0 text-accent" size={15} />
+        <span className="mono break-all font-semibold text-fg">{to}</span>
+        {toModel === undefined ? null : <span className="mono break-all">{toModel}</span>}
+      </p>
+      {card.shown.length === 0 ? null : (
+        <ul className="m-0 mt-3 grid list-none gap-1.5 p-0" data-move-commands="">
+          {card.shown.map((command, index) => (
+            // The daemon lists items in a fixed order and nothing reorders them, so position is identity.
+            // biome-ignore lint/suspicious/noArrayIndexKey: stable, append-free list
+            <li className="flex min-w-0 items-baseline gap-sm text-ui" data-fate={command.fate} key={index}>
+              <span className="mono min-w-0 break-words text-fg">{command.label}</span>
+              {command.age === undefined ? null : <span className="shrink-0 text-muted">{command.age}</span>}
+              <span className={`ml-auto shrink-0 ${command.fate === 'goes-on' ? 'text-ok' : 'text-muted'}`}>
+                {command.fate === 'goes-on' ? 'goes on' : 'ends'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {card.hidden === 0 ? null : (
+        <p className="m-0 mt-1.5 text-meta text-muted">and {card.hidden} more, under Details</p>
+      )}
+      <p className="m-0 mt-3 text-ui leading-base text-fg" data-move-sentence="">
+        {sentence}
+      </p>
+      <details className="group mt-3" data-move-details="">
+        <summary className="flex min-h-[44px] w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-medium text-fg-soft hover:text-fg [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="shrink-0 text-muted group-open:rotate-90" size={16} />
+          Details
+        </summary>
+        <div className="grid gap-2 pb-1">
+          {card.commands.map((command, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: stable, append-free list
+            <div className="flex min-w-0 items-center gap-1" key={index}>
+              <code className="mono min-w-0 flex-1 break-all text-meta text-fg">{command.whole}</code>
+              <CopyButton label={`Copy ${command.label}`} text={command.whole} write={write} />
+            </div>
+          ))}
+          {refusal === undefined ? null : (
+            <p className="m-0 text-meta text-muted">
+              {refusal.status}, turn {refusal.turn}
+              {helpers === 0
+                ? ''
+                : `; ${helpers} helper process${helpers === 1 ? '' : 'es'} of its own restart with it`}
+            </p>
+          )}
+          <pre className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-border bg-code-bg p-panel text-code leading-base text-code-fg">
+            {details}
+          </pre>
+        </div>
+      </details>
+      <div className="mt-3 flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
+        <Button className="min-h-[44px]" onClick={onBack} type="button">
+          Back
+        </Button>
+        <ActionButton className="min-h-[44px]" onAction={onMoveNow} variant="primary">
+          Move now
+        </ActionButton>
+      </div>
+    </section>
   );
 }

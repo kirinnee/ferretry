@@ -43,6 +43,28 @@ conversation](launch-settings.md#the-conversation)). Gaps: `/resume` onto an old
 because nothing proves it was this ferret's, and an older Claude's `/clear` (no lineage line) is not followed either. A background `/fork` is
 never followed and never reports (`CLAUDE_JOB_DIR`).
 
+## A move that finds the ferret running a command
+
+The move route looks at what the ferret runs immediately before it writes, and refuses (`409 move_refused`, the inventory as
+`inflight`) when something is not known safe to lose. The **Move** page answers that refusal with ONE calm card, never a wall of
+program words:
+
+- The heading names the ferret and the count ("Willow is still running a command"); under it, from login to login in one line.
+- At most three lines, each one command in plain short form (`git clone`, never the path) with its age and what becomes of it:
+  **ends**, or **goes on** for a real `fy job` (its attachment is let go and the job itself is untouched). **"Job" is the word for a
+  `fy job` only**; everything else the agent runs is a command.
+- One sentence: "Moving now ends it, and Willow is told what was cut." A refusal that names nothing the page can read says it
+  could not check, and the press stays.
+- **Move now** and **Back**. The whole commands (each with a copy button), the numbers and the daemon's own inventory sit folded
+  under **Details**.
+
+**Move now** is the same flag as Restart's "Restart anyway": it asks again with `forceInflight: true` under a new request id, so
+the daemon journals it (`session.move_forced`) and the replacement agent is told which commands were cut, once, in the restart
+notice (`restart-notice.ts`: look at what it did, run it again if you still need it). Two presses are one move (the page locks and
+the id is the same). The press belongs to the target: it rides a smaller-window question that follows, and is forgotten when the
+account or model changes. A helper process of the agent's own and a kept `fy job` never refuse a move. There is no browser-side
+decision about what is safe: the daemon's refusal is what puts the card on screen.
+
 ## Who moved it, and a relaunch that fails
 
 - **Who.** `session.migrating` and `session.migrated` (and `session.migrate_failed`) carry `by`: `owner` (the CLI
