@@ -377,6 +377,17 @@ describe('a Ferretry message from any part of Ferretry', () => {
     expect(drawn(said).root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
   });
 
+  test('the Warden’s line about an allowed command stays one quiet line: the command and what is said to the ferret stand behind Show', () => {
+    const command = Array.from({ length: 40 }, (_, at) => `echo bed ${String(at)} \\`).join('\n');
+    const text = `The owner allowed this command once: ${command}\nRun exactly this again before 14:05.`;
+    const view = render(<TranscriptRow entry={entryFor('Warden', text)} />);
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
+    expect(textOf(view)).not.toContain('echo bed 1 ');
+    expect(textOf(view)).not.toContain('Run exactly this again');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    expect(textOf(view)).toContain('Run exactly this again');
+  });
+
   test('a note that is only its headline has no Show and nothing hidden', () => {
     const view = render(<TranscriptRow entry={entryFor('Agenda', 'Still with us?')} />);
     expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);

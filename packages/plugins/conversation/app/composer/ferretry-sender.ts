@@ -12,8 +12,11 @@ export const ferretryFeatureOf = (record: LedgerSendRecord | undefined): string 
   return record !== undefined && isToldLine(record) && decidedLine(record) === undefined ? 'Agenda' : undefined;
 };
 
-/** What the owner said to something a ferret asked for: it is about what THEY did, so it is never cut. */
-const OWNER_SAID = /^The owner (?:allowed|said no to|(?:answered|closed) your request) /u;
+/**
+ * What the owner said to a call a ferret asked for (the kernel's `bypass.ts` words it, with the act in quotes): it is about what THEY did, so it is
+ * never cut. Other lines that begin alike hold more than that, such as the Warden's with a whole command: they stay one quiet line.
+ */
+const OWNER_SAID = /^The owner (?:allowed|said no to|(?:answered|closed) your request for) “/u;
 
 export interface FerretryLine {
   readonly line: string;
