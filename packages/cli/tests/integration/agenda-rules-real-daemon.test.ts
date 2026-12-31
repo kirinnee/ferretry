@@ -56,6 +56,7 @@ const PROGRAM_RAISES: Readonly<Record<string, readonly [times: number, why: stri
   'plugins/mcp/daemon/adapters/sign-in-asks.ts': [1, `${OWN_ACT}: a sign-in`],
   'plugins/tools/daemon/adapters/asks-needs.ts': [1, `${OWN_ACT}: a tool`],
   'plugins/tools/daemon/lib/need-service.ts': [1, `${OWN_ACT}: a tool`],
+  'core/kernel/host/bypass/bypass.ts': [1, `${OWN_ACT}: a call it was refused`],
   'core/kernel/host/config/ferret-asks.ts': [1, `${OWN_ACT}: a setting`],
   'core/kernel/host/config/held-requests.ts': [2, `${OWN_ACT}: a setting that waits`],
   'core/vault/daemon/adapters/inputs/asks.ts': [1, `${OWN_ACT}: a password or a code`],
