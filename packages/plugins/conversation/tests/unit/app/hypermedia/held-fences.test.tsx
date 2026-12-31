@@ -95,10 +95,7 @@ describe('a chart is held as code, never evaluated (S1)', () => {
     const { doc } = mustRead(text, 'p-');
     expect(JSON.stringify(doc.blocks)).not.toContain('"type":"chart"');
     expect(JSON.stringify(doc.blocks)).not.toContain('"initial"');
-    // A chart in a held container is inside the container's own text, not a second block: three charts, two held containers.
-    expect(JSON.stringify(doc.blocks).match(/"name":"fy-chart-held"/gu)?.length).toBe(3);
-    expect(JSON.stringify(doc.blocks).match(/"name":"fy-tabs-held"/gu)?.length).toBe(1);
-    expect(JSON.stringify(doc.blocks).match(/"name":"fy-accordion-held"/gu)?.length).toBe(1);
+    expect(JSON.stringify(doc.blocks).match(/"name":"fy-chart-held"/gu)?.length).toBe(5);
   });
 
   it('renames only a fence Durian reads as a chart: not a longer word, not a fence inside another fence, not fy-render', () => {
@@ -177,91 +174,116 @@ const TABS = [
   ':::',
 ].join('\n');
 
-describe('a :::tabs container is held as code (r12 H11a)', () => {
-  it('is read as ONE host block, never a tabs part, with line numbers unmoved', () => {
-    const text = ['Intro.', '', TABS, '', 'After.'].join('\n');
-    const held = holdFences(text);
-    expect(held.split('\n')).toHaveLength(text.split('\n').length);
-    expect(held).toContain(`${FENCE}fy-tabs-held`);
-    const { doc } = mustRead(text, 'p-');
-    expect(doc.blocks.map(block => block.type)).toEqual(['markdown', 'host', 'markdown']);
-    expect(doc.blocks[1]).toMatchObject({ type: 'host', name: 'fy-tabs-held' });
-    expect(doc.problems).toEqual([]);
+const ACCORDION = [':::accordion', '#### One', 'first', '#### Two', 'second', ':::'].join('\n');
+/** Tabs Durian refuses the whole text for: words before the first heading. */
+const WORDS_FIRST = [':::tabs id=pick', 'Pick one.', '#### npm', 'x', ':::'].join('\n');
+const typesOf = (text: string): readonly string[] => mustRead(text, 'p-').doc.blocks.map(block => block.type);
+
+describe('a :::tabs and a :::accordion are drawn', () => {
+  it('reads each as Durian’s own part, in the text around it, whatever stands between the colons and the name', () => {
+    const text = ['Intro.', TABS, 'Between.', ACCORDION, 'After.'].join('\n\n');
+    expect(holdFences(text)).toBe(text);
+    expect(typesOf(text)).toEqual(['markdown', 'tabs', 'markdown', 'accordion', 'markdown']);
+    for (const name of ['tabs', 'accordion'])
+      for (const gap of [' ', '   ', '\t'])
+        expect(typesOf([`:::${gap}${name}`, '#### One', 'x', ':::'].join('\n'))).toEqual([name]);
   });
 
-  it('is drawn as readable code (its own :::tabs lines included), with no tab and no error', async () => {
+  it('draws a strip of tabs: the first open, a press opens another', async () => {
     const { container, unmount } = await draw(TABS);
-    const [block, ...rest] = [...container.querySelectorAll('.dh-doc .code-block')];
-    expect(rest).toEqual([]);
-    expect(block?.querySelector('.code-lang')?.textContent).toBe('md');
-    expect(block?.querySelector('pre')?.textContent).toBe(TABS);
-    expect(container.querySelector('.dh-doc .tabs, .dh-doc [role="tab"]')).toBeNull();
-    expect(container.querySelector('.dh-error')).toBeNull();
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('.dh-doc [role="tab"]')];
+    const panels = [...container.querySelectorAll<HTMLElement>('.dh-doc [role="tabpanel"]')];
+    expect(tabs.map(tab => tab.textContent)).toEqual(['npm', 'pip']);
+    expect(panels.map(panel => [panel.hidden, panel.querySelector('code')?.textContent])).toEqual([
+      [false, 'npm install'],
+      [true, 'pip install'],
+    ]);
+    await interact(() => tabs[1]?.click());
+    expect(panels.map(panel => panel.hidden)).toEqual([true, false]);
+    expect(container.querySelector('.dh-doc .code-block, .dh-error, [data-dh-missing]')).toBeNull();
     await unmount();
   });
 
-  it('keeps what follows the name, and what is inside it as written (a longer fence, a chart, a ```` run)', async () => {
-    const inner = ['#### A', fence('chart', 'kind: line'), '````', 'x', '````', '#### B', 'b'];
-    const text = [':::tabs id=pick', ...inner, ':::'].join('\n');
-    const { container, unmount } = await draw(text);
-    expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toBe(text);
-    expect(container.querySelectorAll('.dh-doc .code-block')).toHaveLength(1);
-    expect(mustRead(text, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
+  it('draws a row for each heading of an accordion', async () => {
+    const { container, unmount } = await draw(ACCORDION);
+    const rows = [...container.querySelectorAll('.dh-doc .accordion details')];
+    expect(rows.map(row => row.querySelector('summary')?.textContent)).toEqual(['One', 'Two']);
+    expect(rows.map(row => row.querySelector('.acc-body')?.textContent)).toEqual(['first', 'second']);
+    expect(container.querySelector('.dh-doc .code-block, .dh-error')).toBeNull();
     await unmount();
   });
 
-  it('keeps an author’s :::llm text after it as the disclosure beside the code', async () => {
+  it('draws the parts and the code inside a tab, and holds there what it holds anywhere', async () => {
+    const inside = [
+      '#### A',
+      fence('terminal', '$ ls'),
+      fence('ts', ':::', 'x'),
+      '#### B',
+      fence('chart', 'kind: line'),
+    ];
+    const { container, unmount } = await draw([':::tabs', ...inside, ':::'].join('\n'));
+    expect(container.querySelector('[role="tabpanel"] [data-dh-part="terminal"]')).not.toBeNull();
+    const code = [...container.querySelectorAll('[role="tabpanel"] .code-block pre')].map(each => each.textContent);
+    expect(code).toEqual([':::\nx', 'kind: line']);
+    await unmount();
+  });
+
+  it('keeps an author’s :::llm text after it as the disclosure beside the tabs', async () => {
     const { container, unmount } = await draw([TABS, '', llm('Two install commands.')].join('\n'));
     const [only, ...rest] = disclosures(container);
     expect(rest).toEqual([]);
     expect(only?.querySelector('pre')?.textContent).toBe('Two install commands.');
-    expect(container.querySelector('.dh-error')).toBeNull();
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull();
     await unmount();
   });
+});
 
-  it('holds every container in a message, tabs and accordion: not a :::human segment or a longer name', () => {
-    const accordion = [':::accordion', '#### One', 'x', ':::'].join('\n');
-    const human = [':::human', 'for people', ':::'].join('\n');
-    const longer = [':::tabs-x', '#### One', 'x', ':::'].join('\n');
-    const text = [TABS, accordion, human, longer, TABS].join('\n\n');
-    const held = holdFences(text);
-    expect(held.match(/fy-tabs-held/gu)).toHaveLength(2);
-    expect(held.match(/fy-accordion-held/gu)).toHaveLength(1);
-    // A longer name is a container Durian does not know: it is held by nobody, and its lines are escaped so its words stay text.
-    expect(holdFences([human, longer].join('\n\n'))).toBe(
-      [human, ['\\:::tabs-x', '#### One', 'x', '\\:::'].join('\n')].join('\n\n'),
-    );
-  });
-
-  it('holds an accordion as the code it is: one host block, its own lines shown, no row drawn', async () => {
-    const accordion = [':::accordion', '#### One', 'first', '#### Two', 'second', ':::'].join('\n');
-    expect(mustRead(accordion, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
-    const { container, unmount } = await draw(accordion);
-    expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toBe(accordion);
-    expect(container.querySelector('.dh-doc .accordion, .dh-error')).toBeNull();
-    await unmount();
-  });
-
-  it('holds a container whose name follows spaces after the colons, tabs and accordion alike', async () => {
-    for (const name of ['tabs', 'accordion']) {
-      for (const gap of [' ', '   ', '\t']) {
-        const text = [`:::${gap}${name}`, '#### One', 'x', ':::'].join('\n');
-        expect(holdFences(text)).toContain(`${FENCE}fy-${name}-held`);
-        expect(mustRead(text, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
-      }
+describe('one container Durian cannot read never costs the text around it', () => {
+  it('shows tabs with words before the first heading, or with no heading at all, as the text they are', async () => {
+    const unnamed = [':::accordion', '# too high', '````', '#### in code', '````', ':::'].join('\n');
+    const deeper = [':::tabs', '#### deep', 'x', '### higher', 'y', ':::'].join('\n');
+    for (const bad of [WORDS_FIRST, unnamed, deeper]) {
+      const text = ['Before.', bad, TABS, 'After.'].join('\n\n');
+      expect(holdFences(text).split('\n')).toHaveLength(text.split('\n').length);
+      expect(typesOf(text)).toEqual(['markdown', 'host', 'tabs', 'markdown']);
+      const { container, unmount } = await draw(text);
+      const [block, ...rest] = [...container.querySelectorAll('.dh-doc .code-block pre')];
+      expect(rest).toEqual([]);
+      expect(block?.textContent).toBe(bad);
+      expect(container.querySelector('.dh-error')).toBeNull();
+      await unmount();
     }
-    const { container, unmount } = await draw(['::: accordion', '#### One', 'x', ':::'].join('\n'));
-    expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toBe(':::accordion\n#### One\nx\n:::');
-    expect(container.querySelector('.dh-doc .accordion, .dh-doc .tabs')).toBeNull();
+  });
+
+  it('shows an unknown container inside such tabs as it was written', async () => {
+    const bad = [':::tabs', 'Words.', ':::note', 'x', ':::', '#### A', ':::'].join('\n');
+    const { container, unmount } = await draw(bad);
+    expect(container.querySelector('.code-block pre')?.textContent).toBe(bad);
     await unmount();
   });
 
-  it('reads containers the way Durian does: a fence holds a :::tabs line as text, a container with a fence in it still closes', () => {
+  it('reads the rest of a text whose tabs are never closed, or hold another container, or whose ::: closes nothing', async () => {
+    const texts = {
+      'never closed': ['**Before.**', '', ':::tabs', '#### A', 'x'],
+      'another inside': ['**Before.**', '', ':::tabs', '#### A', '', ':::human', 'x', ':::', ':::'],
+      'nothing to close': ['**Before.**', '', 'x', '', ':::'],
+      'a human segment never closed': ['**Before.**', '', ':::human', 'x'],
+      'text for another agent after no part': ['**Before.**', '', llm('x'), '', llm('again')],
+      'text for another agent inside tabs': ['**Before.**', '', ':::tabs', '#### A', '', llm('x'), ':::'],
+    };
+    for (const [name, lines] of Object.entries(texts)) {
+      const { container, unmount } = await draw(lines.join('\n'));
+      expect({ name, bold: container.querySelector('.dh-doc strong')?.textContent }).toEqual({ name, bold: 'Before.' });
+      expect({ name, error: container.querySelector('.dh-error')?.textContent }).toEqual({ name, error: undefined });
+      expect(container.textContent).toContain(':::');
+      expect(container.textContent).not.toContain('\\:::');
+      await unmount();
+    }
+  });
+
+  it('reads a ::: line inside a fence as text, and leaves a fence never closed to Durian', () => {
     const quoted = fence('md', ':::tabs', '#### A', ':::');
     expect(holdFences(quoted)).toBe(quoted);
-    const withFence = [':::tabs', '#### A', fence('ts', ':::', 'x'), '#### B', 'b', ':::'].join('\n');
-    expect(holdFences(withFence).match(/fy-tabs-held/gu)).toHaveLength(1);
-    expect(mustRead(withFence, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
   });
 
   it('keeps the words of a :::note or :::warning block as ordinary text, and leaves the containers Durian knows alone', async () => {
@@ -285,20 +307,6 @@ describe('a :::tabs container is held as code (r12 H11a)', () => {
     expect(holdFences(between)).toBe(
       [':::human', 'a', ':::', '\\:::note', 'b', '\\:::', ':::llm', 'c', ':::'].join('\n'),
     );
-  });
-
-  it('leaves a container Durian refuses to Durian: never closed, nested in another, or after a fence never closed', () => {
-    const unclosed = [':::tabs', '#### A', 'x'].join('\n');
-    expect(holdFences(unclosed)).toBe(unclosed);
-    const nested = [':::tabs', '#### A', ':::human', 'x', ':::', ':::'].join('\n');
-    expect(holdFences(nested)).toBe(nested);
-    const openFence = [`${FENCE}ts`, 'x', ':::tabs', '#### A', ':::'].join('\n');
-    expect(holdFences(openFence)).toBe(openFence);
-    const stray = [':::human', 'x', ':::', '', ':::tabs', '#### A', ':::', `${FENCE}ts`, 'open'].join('\n');
-    expect(holdFences(stray).match(/fy-tabs-held/gu)).toHaveLength(1);
-    // A fence inside a container that never closes does not close it either.
-    const inside = [':::tabs', `${FENCE}ts`, 'x'].join('\n');
-    expect(holdFences(inside)).toBe(inside);
   });
 });
 

@@ -44,7 +44,7 @@ const draw = async (text: string, surface = fixture().surface) => {
 };
 
 describe('the parts a message draws', () => {
-  it('draws a file tree, an editor, a tier list, an alignment grid as Durian parts (tabs and accordion are held: held-fences.test.tsx)', async () => {
+  it('draws a file tree, an editor, a tier list, an alignment grid as Durian parts (tabs and rows: held-fences.test.tsx)', async () => {
     const text = [
       fence('filetree', 'app/', '  main.ts  (new)'),
       fence('editor', 'file: a.ts', '---', 'const a = 1;'),

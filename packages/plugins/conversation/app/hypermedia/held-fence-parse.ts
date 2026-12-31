@@ -22,73 +22,13 @@ const HELD: Readonly<Record<string, string>> = {
 };
 
 /**
- * A `:::tabs` OR `:::accordion` CONTAINER IS HELD AS CODE TOO (r12 H11a), and is not a fence word: Durian reads it from its
- * own line scan (`:::` then the name, spaces allowed between, at column 0 to the next `:::`, a fence inside it skipped), so
- * {@link holdFences} finds it the same way and turns it into ONE fence of the host block for its name, which stays a part
- * to Durian (an author's `:::llm` after it still attaches). Its source, the opening and `:::` lines included, is what the
- * reader sees.
+ * A `:::tabs` OR `:::accordion` IS DRAWN, and one Durian cannot read is held as code: only that one, never the message around it. Durian refuses
+ * the WHOLE text for a container with words before its first heading, and draws an empty box for one with no heading at all.
+ * {@link settleContainers} finds such a container the way Durian does (its own line scan: `:::` then the name, spaces allowed between, at
+ * column 0 to the next `:::`, a fence inside it skipped) and turns it into ONE fence of the host block for its name, which stays a part
+ * to Durian (an author's `:::llm` after it still attaches). Its source, the opening and `:::` lines included, is what the reader sees.
  */
 const CONTAINERS_HELD: Readonly<Record<string, string>> = { tabs: 'fy-tabs-held', accordion: 'fy-accordion-held' };
-
-const CONTAINER_OPEN = /^:::\s*([a-z][a-z0-9-]*)(.*)$/u;
-const CONTAINER_CLOSE = /^:::\s*$/u;
-
-/** The line that closes the container opened at `open`, read as Durian does (a fence inside is skipped); -1 when Durian refuses it. */
-function containerClose(lines: readonly string[], open: number): number {
-  for (let at = open + 1; at < lines.length; at++) {
-    const line = lines[at] ?? '';
-    const fence = DURIAN_FENCE.exec(line)?.[2];
-    if (fence !== undefined) {
-      const close = durianCloser(lines, at, fence);
-      if (close > 0) {
-        at = close;
-        continue;
-      }
-    }
-    if (CONTAINER_CLOSE.test(line)) return at;
-    if (CONTAINER_OPEN.test(line)) return -1;
-  }
-  return -1;
-}
-
-/** The held containers (`:::tabs`, `:::accordion`) of a message as Durian's own line scan finds them: top level only (containers do not nest). */
-function heldContainers(
-  lines: readonly string[],
-): readonly { readonly open: number; readonly close: number; readonly name: string }[] {
-  const found: { open: number; close: number; name: string }[] = [];
-  for (let at = 0; at < lines.length; at++) {
-    const line = lines[at] ?? '';
-    const fence = DURIAN_FENCE.exec(line)?.[2];
-    if (fence !== undefined) {
-      const close = durianCloser(lines, at, fence);
-      if (close < 0) break;
-      at = close;
-      continue;
-    }
-    const open = CONTAINER_OPEN.exec(line);
-    if (open === null) continue;
-    const close = containerClose(lines, at);
-    if (close < 0) break;
-    const name = open[1] ?? '';
-    if (Object.hasOwn(CONTAINERS_HELD, name)) found.push({ open: at, close, name });
-    at = close;
-  }
-  return found;
-}
-
-/** Every held container of `lines` as one fence of its host block in {@link CONTAINERS_HELD}, longer than any run of backticks inside it. Line numbers do not move. */
-function holdContainers(lines: string[]): boolean {
-  const containers = heldContainers(lines);
-  for (const { open, close, name } of containers) {
-    let longest = 2;
-    for (let at = open + 1; at < close; at++)
-      for (const run of (lines[at] ?? '').matchAll(/`+/gu)) longest = Math.max(longest, run[0].length);
-    const ticks = '`'.repeat(longest + 1);
-    lines[open] = `${ticks}${CONTAINERS_HELD[name]}${CONTAINER_OPEN.exec(lines[open] ?? '')?.[2] ?? ''}`;
-    lines[close] = ticks;
-  }
-  return containers.length > 0;
-}
 
 /** Every held fence word and the host block it is renamed to, for the renderer half to draw as code (a container is shown as Markdown source). */
 export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
@@ -99,33 +39,123 @@ export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
 /** The containers Durian knows. Any other `:::name` (`:::note`, a documentation site's own) is refused by Durian with an error block that hides its words. */
 const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion']);
 
+const CONTAINER_OPEN = /^:::\s*([a-z][a-z0-9-]*)(.*)$/u;
+const CONTAINER_CLOSE = /^:::\s*$/u;
+/** A heading as Durian reads one in a container: level two to six. */
+const HEADING = /^(#{2,6})\s/u;
+
+/** The last line of the fence that opens at `at`, or `at` when no fence opens there or it never closes. */
+function pastFence(lines: readonly string[], at: number): number {
+  const fence = DURIAN_FENCE.exec(lines[at] ?? '')?.[2];
+  return fence === undefined ? at : Math.max(at, durianCloser(lines, at, fence));
+}
+
+/** The line that closes the container opened at `open`, read as Durian does (a fence inside is skipped); -1 when Durian refuses it. */
+function containerClose(lines: readonly string[], open: number): number {
+  for (let at = open + 1; at < lines.length; at++) {
+    const past = pastFence(lines, at);
+    if (past > at) at = past;
+    else if (CONTAINER_CLOSE.test(lines[at] ?? '')) return at;
+    else if (CONTAINER_OPEN.test(lines[at] ?? '')) return -1;
+  }
+  return -1;
+}
+
 /**
- * A `:::name` DURIAN DOES NOT KNOW IS ORDINARY TEXT (review of PR 4301, everywhere Durian draws, the chat too): its opening and closing
- * lines get a backslash, so Durian does not see a container and the block's words stay Markdown. Read the way Durian reads (a fence
- * holds a `:::` line as text); the known containers are not touched. Line numbers do not move.
+ * Whether Durian can make tabs (or rows) of what stands between `open` and `close`: every heading at the HIGHEST level used in it starts one, so
+ * there is such a heading, and nothing but empty lines before the first.
  */
-function plainContainers(lines: string[]): boolean {
-  let any = false;
-  let inside = false;
+function hasItems(lines: readonly string[], open: number, close: number): boolean {
+  let level = 7;
+  let first = close;
+  for (let at = open + 1; at < close; at++) {
+    const past = pastFence(lines, at);
+    const depth = past > at ? undefined : HEADING.exec(lines[at] ?? '')?.[1]?.length;
+    if (depth !== undefined && depth < level) {
+      level = depth;
+      first = at;
+    }
+    at = past;
+  }
+  return first < close && lines.slice(open + 1, first).every(line => line.trim() === '');
+}
+
+/** The container as one fence of its host block in {@link CONTAINERS_HELD}, longer than any run of backticks inside it, every line as `written`. */
+function holdContainer(lines: string[], written: readonly string[], open: number, close: number): void {
+  const [, name = '', rest = ''] = CONTAINER_OPEN.exec(lines[open] ?? '') ?? [];
+  let longest = 2;
+  for (let at = open + 1; at < close; at++) {
+    lines[at] = written[at] ?? '';
+    for (const run of (lines[at] ?? '').matchAll(/`+/gu)) longest = Math.max(longest, run[0].length);
+  }
+  const ticks = '`'.repeat(longest + 1);
+  lines[open] = `${ticks}${CONTAINERS_HELD[name]}${rest}`;
+  lines[close] = ticks;
+}
+
+/** A `:::` line with a backslash before it: Durian sees no container there, and the reader sees the line as it was written. */
+const asWords = (line: string): string => `\\${line}`;
+
+/**
+ * A `:::name` Durian does not know is ordinary text (review of PR 4301, everywhere Durian draws, the chat too): its opening and closing lines
+ * become words, so the block's own words stay Markdown. Line numbers do not move.
+ */
+function wordUnknownContainers(lines: string[]): void {
+  let unknown = false;
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at] ?? '';
-    const fence = DURIAN_FENCE.exec(line)?.[2];
-    if (fence !== undefined) {
-      const close = durianCloser(lines, at, fence);
-      if (close > 0) at = close;
+    const past = pastFence(lines, at);
+    const name = past > at ? undefined : CONTAINER_OPEN.exec(line)?.[1];
+    if (name !== undefined && KNOWN_CONTAINERS.has(name)) unknown = false;
+    else if (name !== undefined || (unknown && past === at && CONTAINER_CLOSE.test(line))) {
+      unknown = name !== undefined;
+      lines[at] = asWords(line);
+    }
+    at = past;
+  }
+}
+
+/**
+ * ONE CONTAINER NEVER COSTS THE TEXT AROUND IT. Durian refuses the WHOLE text for a container that is not closed (one still arriving in a
+ * chat, too), for one inside another, and for a `:::` with nothing to close: such a line becomes the words it is, and what it stood around is
+ * read as the Markdown it is. Tabs or rows Durian cannot read ({@link hasItems}) are held as code. Everything else is Durian's. It answers
+ * whether a line changed; line numbers do not move.
+ */
+function settleContainers(lines: string[]): boolean {
+  if (!lines.some(line => line.startsWith(':::'))) return false;
+  const written = [...lines];
+  wordUnknownContainers(lines);
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? '';
+    const past = pastFence(lines, at);
+    const name = past > at ? undefined : CONTAINER_OPEN.exec(line)?.[1];
+    if (name === undefined) {
+      if (past === at && CONTAINER_CLOSE.test(line)) lines[at] = asWords(line);
+      at = past;
       continue;
     }
-    const open = CONTAINER_OPEN.exec(line);
-    if (open !== null) {
-      inside = !KNOWN_CONTAINERS.has(open[1] ?? '');
-      if (inside) lines[at] = `\\${line}`;
-    } else if (inside && CONTAINER_CLOSE.test(line)) {
-      lines[at] = `\\${line}`;
-      inside = false;
-    } else continue;
-    any = any || (lines[at] ?? '') !== line;
+    const close = containerClose(lines, at);
+    if (close < 0) {
+      lines[at] = asWords(line);
+      continue;
+    }
+    if (Object.hasOwn(CONTAINERS_HELD, name) && !hasItems(lines, at, close)) holdContainer(lines, written, at, close);
+    at = close;
   }
-  return any;
+  return lines.some((line, at) => line !== written[at]);
+}
+
+/**
+ * `text` with the container that opens on `line` (counted from 1) as the words it is, or `null` when none opens there. For the one refusal
+ * {@link settleContainers} cannot foresee: a `:::llm` that follows no part (what is a part is Durian's own knowledge).
+ */
+export function wordContainer(text: string, line: number): string | null {
+  const lines = [...linesOf(text)];
+  const open = line - 1;
+  if (!CONTAINER_OPEN.test(lines[open] ?? '')) return null;
+  const close = containerClose(lines, open);
+  for (const at of close < 0 ? [open] : [open, close]) lines[at] = asWords(lines[at] ?? '');
+  return lines.join('\n');
 }
 
 /**
@@ -140,10 +170,9 @@ export function holdFences(text: string, references = true): string {
   // `:::` alone is the container test: Durian allows spaces between it and the name, so the name is not part of the test.
   if (!text.includes('```') && !text.includes('~~~') && !text.includes(':::')) return text;
   const lines = [...linesOf(text)];
-  // Containers first: what one holds is then inside one longer fence, which the scan below reads past, so a chart inside
+  // Containers first: what a held one holds is then inside one longer fence, which the scan below reads past, so a chart inside
   // it is shown exactly as written and is no second block.
-  let held = holdContainers(lines);
-  if (plainContainers(lines)) held = true;
+  let held = settleContainers(lines);
   const cited = references ? citedReferencesFence(lines) : undefined;
   if (plainFences(lines, (open, word) => word === 'references' && open !== cited)) held = true;
   for (const { open } of durianFences(lines)) {

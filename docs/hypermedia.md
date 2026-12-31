@@ -16,8 +16,9 @@ parts are deliberately NOT taught: a Durian `chart` fence and the `codewalk` are
 chart's formulas have no bound on their work, and the code walk's notes are set as HTML), so a chart is the `fy-render`
 chart. `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
-An `animation` fence and the `:::tabs` and
-`:::accordion` containers are shown as code too, their source as written, and the guide says so. **Every other fence word Durian made a
+An `animation` fence is shown as code too, its source as written, and the guide says so. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
+text is drawn (`held-fence-parse.ts`). **Every other fence word Durian made a
 part of since 0.6.2** (`diff`, `log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
 messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
 (`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
@@ -114,7 +115,7 @@ Two shapes are deliberately absent from this section. An example fence of the `f
 
 ### overview
 
-A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `diff`, `sh`) is plain code — and so is a `chart` or `codewalk` fence, which the app does not draw: a chart is an `fy-render` block (below). For now an `animation` fence and a `:::tabs` or `:::accordion` container are shown as code too, their source as written: use them only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
+A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `diff`, `sh`) is plain code — and so is a `chart` or `codewalk` fence, which the app does not draw: a chart is an `fy-render` block (below). For now an `animation` fence is shown as code too, its source as written: use it only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
 
 Charts, pictures, media, maps, live tasks and static or interactive pages are a different fence: its info string is exactly `fy-render`, line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. Types: `chart`, `svg`, `html`, `map`, `image`, `video`, `audio`, `pdf`, `lottie`, `task`, `board`. A broken block renders as an ordinary code fence with no warning, so run `fy render check` on the message first.
 
@@ -239,7 +240,7 @@ Speed up the build @ 0.66, 0.2
 
 ### tabs
 
-For now the app shows a `:::tabs` or `:::accordion` container as code (its source, as written), not as tabs or rows. `:::tabs` holds prose in tabs and `:::accordion` in rows: every heading at the highest level used inside starts one tab or row, and the container is closed by a line `:::`. Containers do not nest and hold no other container; they may hold fenced parts. Keep them for parallel choices (two languages, two options), not for a story that reads top to bottom.
+`:::tabs` holds prose in tabs and `:::accordion` in rows: every heading at the highest level used inside starts one tab or row, the first line inside is such a heading, and the container is closed by a line `:::`. Containers do not nest and hold no other container; they may hold fenced parts. Keep them for parallel choices (two languages, two options), not for a story that reads top to bottom.
 
 ```md
 :::tabs
@@ -486,7 +487,7 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   not know the word refuses as before and the page says "This file is gitignored, so its content is not served".
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
-  the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` are untouched.
+  the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` stay containers.
 - **The chat's door is never lent; a page may ask for a narrower one.** A fence that needs a door (`fy-render`, a diagram)
   stays code unless the page asked (`WorkProse illustrations`): then Conversation's view lends the PAGE door
   (`render/page-fences.ts`), which draws `mermaid`, `chart`, `svg`, `lottie`, an inline `image` and a static `html` fragment through the

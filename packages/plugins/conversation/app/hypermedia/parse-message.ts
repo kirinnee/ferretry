@@ -4,7 +4,7 @@ import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
 import { drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
-import { heldFenceParseBlocks, holdFences } from './held-fence-parse.ts';
+import { heldFenceParseBlocks, holdFences, wordContainer } from './held-fence-parse.ts';
 import { LITERAL_CODE_PARSE_INLINES, mayHoldLiteralCode } from './literal-code-match.ts';
 import {
   exceedsDocumentBudget,
@@ -87,9 +87,18 @@ export function readMessage(
   return null;
 }
 
+/** How often one text is read again because Durian refused it for one container; past it the refusal stands. */
+const REFUSED_CONTAINERS = 16;
+
+/** `text` with the one container Durian refused the whole text for as the words it is; `null` when it refused nothing, or something else. */
+function withoutRefused(text: string, doc: Document): string | null {
+  const [first] = doc.blocks;
+  return first?.type === 'error' && first.part === null ? wordContainer(text, first.line) : null;
+}
+
 /**
- * The text `holdFences` made, read by Durian: a chart (unbounded formulas), a code walk, an animation and a `:::tabs` or `:::accordion`
- * container are held in it as the code they are (`held-fence-parse.ts`). `null` when it is over the parser's budget or one of Durian's caps.
+ * The text `holdFences` made, read by Durian: a chart (unbounded formulas), a code walk, an animation and a container Durian cannot read
+ * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words ({@link withoutRefused}). `null` when it is over the parser's budget or one of Durian's caps.
  */
 function readDocument(
   text: string,
@@ -98,6 +107,7 @@ function readDocument(
   idPrefix: string,
   parser: typeof parse,
   file: boolean,
+  again = REFUSED_CONTAINERS,
 ): Document | null {
   if (exceedsParserBudget(text)) return null;
   const doc = parser(text, {
@@ -114,6 +124,8 @@ function readDocument(
   });
   // OVER ONE OF DURIAN'S SIX SIZE CAPS (`over-caps.ts`): its error block is not drawn, the message is shown as the text it is.
   if (hasCapErrorBlock(doc.blocks)) return null;
+  const less = again > 0 ? withoutRefused(text, doc) : null;
+  if (less !== null) return readDocument(less, words, settled, idPrefix, parser, file, again - 1);
   return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);
 }
 
