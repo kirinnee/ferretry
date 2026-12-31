@@ -496,6 +496,8 @@ A ferret in line:
   app's ferret list and `fy daemon status` (`start line  3 waiting …`);
 - while disk or memory is what is full, the owner's one notice about it says how many ferrets wait, and for memory which ferret
   uses the most. The notice changes in place and goes away by itself;
+- when there is room and still none of the line starts for 10 minutes, the line itself is broken: the Warden puts one notice on the
+  owner's list, which goes away by itself once one starts. Time in which the computer was full or slept does not count;
 - it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
   from those files and a restart releases nothing by itself);
 - the Warden does not treat it as a stalled start, and it counts as a helper of its lead against the lead's limit.
