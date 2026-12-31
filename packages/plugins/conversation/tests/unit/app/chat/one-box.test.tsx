@@ -1,9 +1,10 @@
 /**
  * ONE MESSAGE BOX for a ferret's page (Kirin, 2026-12-28: "the ferret and the agenda should SHARE composer"): the box of an item that stands over its own
  * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, and nothing typed for one can go to the other.
- * ONE ARROW (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda"): no switch; closing the item is the way back.
+ * ONE ARROW, no switch: closing the item is the way back, and the words begun under it go on in the chat's box.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { useLayoutEffect } from 'react';
 import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, type Mounted, must } from '@ferretry/app/testing';
 import { CloseOverlayProvider, OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
@@ -11,6 +12,8 @@ import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
+import { documentDraftStore } from '../../../../app/composer/drafts.ts';
+import { keepWords } from '../../../../app/composer/keep-words.ts';
 import { AgendaConversationPanel } from '../../../../app/slots/agenda-conversation-panel.tsx';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
@@ -54,13 +57,21 @@ const type = async (item: string | undefined, words: string) => {
   await interact(() => must(box(item), 'the box').replaceDraft(words, { focus: false }));
 };
 
+/** The item's own page, as it goes: it lets the words of its box go on in the chat. */
+function ClosesOntoChat({ ask }: { readonly ask: string }) {
+  useLayoutEffect(() => () => box(ask)?.goOnIn?.(daemonFerretScope({ daemonId: 'alpha' }, 'f1')), [ask]);
+  return null;
+}
+
 interface Given {
   /** The item that stands over the chat; none: the chat alone. */
   readonly item?: object | undefined;
   readonly over?: string | null;
+  /** It is closed onto the chat when it goes. */
+  readonly closes?: boolean;
 }
 /** The chat of f1, and an item over it, as the shell's frame draws them. */
-const page = ({ item, over = 'alpha/f1' }: Given) => (
+const page = ({ item, over = 'alpha/f1', closes = false }: Given) => (
   <ConversationClientProvider client={shared}>
     <PageCoveredProvider value={item !== undefined}>
       <ChatScreen params={{ ferret: 'f1' }} />
@@ -72,6 +83,7 @@ const page = ({ item, over = 'alpha/f1' }: Given) => (
             <AgendaConversationPanel
               {...({ ferret: 'f1', ask: 'A5', topic: 'Slow shop page', ...item } as unknown as PanelProps)}
             />
+            {closes ? <ClosesOntoChat ask={item.ask ?? 'A5'} /> : null}
           </div>
         </OverlayOwnChatProvider>
       </CloseOverlayProvider>
@@ -133,6 +145,42 @@ describe('one message box', () => {
     expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1' });
     expect(here().hasAttribute('data-session-input')).toBe(true);
     expect(box()?.draft()).toBe('for the chat');
+  });
+
+  test('closed with words begun: they go on in the chat’s box, behind what waits there, and the item’s box is empty when it opens again', async () => {
+    await open({});
+    await type(undefined, 'for the chat');
+    await draw({ item: {}, closes: true });
+    await type('A5', 'half a thought');
+    await draw({});
+    expect(box()?.draft()).toBe('for the chat\n\nhalf a thought');
+    expect(box()?.begunAt?.(), 'begun under the item: never taken for the answer of another').toBeUndefined();
+    const chat = daemonFerretScope({ daemonId: 'alpha' }, 'f1');
+    const item = daemonFerretScope({ daemonId: 'alpha' }, 'f1', 'A5');
+    expect([documentDraftStore.load(chat), documentDraftStore.load(item)]).toEqual([
+      'for the chat\n\nhalf a thought',
+      '',
+    ]);
+    // What was still being said into it follows the words.
+    await interact(() => void keepWords(documentDraftStore, item, 'and the rest'));
+    expect(box()?.draft()).toBe('for the chat\n\nhalf a thought and the rest');
+    await draw({ item: {}, closes: true });
+    expect(box('A5')?.draft()).toBe('');
+    // It is open again: what is said into it is its own.
+    await interact(() => void keepWords(documentDraftStore, item, 'yes'));
+    expect([box('A5')?.draft(), box()?.draft()]).toEqual(['yes', 'for the chat\n\nhalf a thought and the rest']);
+  });
+
+  test('closed while its words go with an answer that is not counted yet: they stay with the item, and no second copy stands in the chat', async () => {
+    await open({ item: {}, closes: true });
+    await type('A5', 'only on Monday');
+    let counted: (() => void) | undefined;
+    await interact(() => {
+      counted = box('A5')?.messageWith?.({ choice: 'yes' });
+    });
+    expect(counted).toBeDefined();
+    await draw({});
+    expect(box()?.draft()).toBe('');
   });
 
   test('the next item has a box of its own, never the last one emptied: words typed a moment ago are kept with the item they were for', async () => {

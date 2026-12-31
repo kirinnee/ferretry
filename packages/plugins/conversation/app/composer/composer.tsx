@@ -100,7 +100,7 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
-import { keepWords, useLateWords } from './keep-words.ts';
+import { goOnIn, isBack, keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
@@ -653,6 +653,10 @@ export function Composer({
   const byHand = useRef(new Map<string, number>());
   /** See `ComposerQuoteTarget.messageWith`. */
   const withPress = useRef((_pressed: PressedWith): (() => void) | undefined => undefined);
+  /** The words that go as a message once the answer they were pressed with has counted. */
+  const promised = useRef<string | null>(null);
+  /** The words went on in another box as this one leaves (see `ComposerQuoteTarget.goOnIn`). */
+  const wentOn = useRef(false);
   const [error, setError] = useState<SendFailure | null>(null);
   /** The person's own unsent text the agent's box held when this send was refused, and the last tap's fate. */
   const [occupied, setOccupied] = useState<{
@@ -802,6 +806,7 @@ export function Composer({
       };
     },
   });
+  const { leaveEmpty } = shared;
   useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
@@ -897,6 +902,15 @@ export function Composer({
             begunAt: () => (begun.current?.key === scopeKeyNow.current ? begun.current.at : undefined),
             ...extras.target,
             messageWith: pressed => withPress.current(pressed),
+            goOnIn: to => {
+              const words = draftRef.current;
+              if (extras.target.holdsMore() || (words !== '' && words === promised.current)) return;
+              goOnIn(scope, to);
+              if (words.trim() === '') return;
+              wentOn.current = true;
+              leaveEmpty();
+              keepWords(draftStore, to, words, true);
+            },
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
@@ -921,7 +935,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around, extras.target],
+    [scope, setDraft, isDetached, appNote.around, extras.target, draftStore, leaveEmpty],
   );
 
   useEffect(() => {
@@ -1019,6 +1033,14 @@ export function Composer({
   }, [restore, draftStore, scope, setDraft, onRestored]);
 
   const unkept = useSavedDraft(draftStore, scope, draft);
+  // Behind the line above, which writes what stands in the box as it leaves: words that go on in another box are no draft of this one.
+  useEffect(() => {
+    isBack(scope);
+    return () => {
+      if (wentOn.current) draftStore.clear(scope);
+      wentOn.current = false;
+    };
+  }, [draftStore, scope]);
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
@@ -1203,6 +1225,7 @@ export function Composer({
     if (!canSubmit || sentFrom.current === draft) return undefined;
     const message = messageNow(formLeaves?.(draft) ?? api, false, pressed);
     const sends = byHand.current.get(scopeKey);
+    promised.current = draft;
     return () => {
       // It goes only while the box still holds it: sent, changed or emptied by himself meanwhile, nothing goes a second time.
       const onScreen = here.current && daemonFerretKey(message.scope) === scopeKeyNow.current;
