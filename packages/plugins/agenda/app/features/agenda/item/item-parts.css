@@ -6,6 +6,68 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* FULL SCREEN for a document: the head, the cards and the tabs give way; one slim bar, the text, the answers and the message box stay. */
+.fy-item__full-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-sm);
+  min-height: 2rem;
+}
+.fy-item__full-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-strong);
+}
+.fy-item__full-place {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-item__full-button {
+  flex: none;
+  gap: var(--gap-xs);
+  /* A finger's height and width to press, light or dark. */
+  min-height: var(--target-floor, 44px);
+  min-width: var(--target-floor, 44px);
+}
+.fy-item[data-reading-full] > :not(.fy-item__panel) {
+  display: none;
+}
+.fy-item[data-reading-full] .fy-item__full-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  /* ONE slim line at the very top: a finger's height, and the phone's own safe area is the sheet's (nothing of ours above it). */
+  min-height: 2.75rem;
+  padding: 0 var(--gap-sm);
+  /* Back is a finger's width too. */
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+/* Nothing above the bar (the first card's own room is for a card), and the list of ferrets and the side column go too: only the document and the message box. */
+.fy-ask-sheet:has([data-reading-full]) > .fy-ask-parts {
+  padding-top: 0;
+}
+.fy-frame:has([data-reading-full]) .fy-drawer:not(.fy-drawer--overlay),
+.fy-frame:has([data-reading-full]) .fy-side {
+  display: none;
+}
+/* The text stays no wider than is good to read, in the middle, with the answers and the message box under it. */
+.fy-item[data-reading-full] .fy-item__panel,
+.fy-ask-page:has([data-reading-full]) :is(.fy-ask-reply, .fy-ask-foot) {
+  width: 100%;
+  max-width: min(var(--ask-measure), 46rem);
+  margin-inline: auto;
+}
+.fy-ask-sheet:has([data-reading-full]) > :is(.fy-ask-head, .fy-ask-state),
+.fy-ask-sheet:has([data-reading-full]) .fy-item[data-item-type],
+.fy-ask-sheet:has([data-reading-full]) [data-item-overview] {
+  display: none;
+}
 .fy-item__line {
   margin: 0;
   color: var(--muted);
