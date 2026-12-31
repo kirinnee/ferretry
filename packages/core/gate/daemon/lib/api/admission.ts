@@ -231,7 +231,7 @@ export class GateAdmission implements Admission {
   }
 
   admit(input: AdmissionInput & { readonly table: 'route' | 'socket' | 'tool' }): AdmissionDecision {
-    const decision = this.#authorize(input.descriptor, input.request, input.params, input.table);
+    const decision = this.#authorize(input.descriptor, input.request, input.params, input.table, input.open === true);
     if (decision.outcome === 'refused') return decision;
     const reference = input.params.get('ferretId');
     if (
@@ -563,6 +563,7 @@ export class GateAdmission implements Admission {
     request: ApiRequest,
     params: RouteParameters,
     table?: 'route' | 'socket' | 'tool',
+    open = false,
   ): AdmissionDecision {
     // Public listeners carry no Gate credential or session principal, whatever Authorization says.
     if (request.arrival.kind === 'door')
@@ -630,7 +631,13 @@ export class GateAdmission implements Admission {
     });
 
     // A PERSON-ONLY ROUTE REFUSES AN AGENT HERE, before the minimum, any handler or any read of the body (G11).
-    if (descriptor.caller !== 'any' && callerIsAgent(authentication, actor))
+    // Only the kernel opens one, from its own table of doors, and only for a ferret's own token: never the warden, never the admin token with a
+    // ferret's name beside it.
+    if (
+      descriptor.caller !== 'any' &&
+      callerIsAgent(authentication, actor) &&
+      !(open && authentication.tokenClass === 'ferret')
+    )
       return refused(
         errorResponse(
           403,

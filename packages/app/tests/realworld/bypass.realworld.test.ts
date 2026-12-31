@@ -74,11 +74,9 @@ const until = async (what: string, holds: () => Promise<boolean>): Promise<void>
   throw new Error(`never came: ${what}`);
 };
 
-const archived = async (name: string): Promise<boolean> => {
-  const projects = (await admin('GET', '/v1/projects')) as readonly { name: string; archivedAt?: string }[];
-  const found = projects.find(each => each.name === name);
-  if (found === undefined) throw new Error(`there is no project ${name}: ${JSON.stringify(projects).slice(0, 300)}`);
-  return found.archivedAt !== undefined;
+const listed = async (name: string): Promise<boolean> => {
+  const projects = (await admin('GET', '/v1/projects')) as readonly { name: string }[];
+  return projects.some(each => each.name === name);
 };
 
 /** What was typed into the ferret's pane so far. */
@@ -106,7 +104,7 @@ const shows = async (what: Locator): Promise<void> => {
 
 /** The ferret is refused and asks: what it read on its screen at both steps. */
 async function asks(project: string, why: string) {
-  const refused = await fy(['project', 'archive', project]);
+  const refused = await fy(['project', 'remove', project]);
   expect(refused.exit).toBe(1);
   const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(refused.err)?.[1];
   expect(code, refused.err).toBeDefined();
@@ -152,7 +150,7 @@ afterAll(async () => {
 
 test('Allow: the refused command is asked for with one line, the phone shows it whole, and one press runs it', async () => {
   const { refused, asked } = await asks('garden', 'The garden page is finished, nobody works on it any more.');
-  expect(await archived('garden')).toBe(false);
+  expect(await listed('garden')).toBe(true);
   process.stderr.write(`[bypass] refused: ${refused.err}[bypass] asked: ${asked.out}`);
 
   const card = page.locator('[data-requests-modal] [data-right-question]');
@@ -163,8 +161,8 @@ test('Allow: the refused command is asked for with one line, the phone shows it 
   await shot('1-card');
   const text = await card.innerText();
   expect(text).toContain('The garden page is finished');
-  expect(await page.getByRole('dialog').innerText()).toContain('Tal asks to archive the project garden');
-  expect(text).toMatch(/POST \/v1\/projects\/[^\s/]+\/archive/u);
+  expect(await page.getByRole('dialog').innerText()).toContain('Tal asks to delete the project garden');
+  expect(text).toMatch(/DELETE \/v1\/projects\/[^\s/]+/u);
   // Nothing of the reason or of the call runs out of sight inside the card either.
   const cut = await card
     .locator('pre')
@@ -179,7 +177,7 @@ test('Allow: the refused command is asked for with one line, the phone shows it 
   }
   await sleep(700);
   await allow.click();
-  await until('the project is archived', async () => await archived('garden'));
+  await until('the project is off the list', async () => !(await listed('garden')));
   await shot('2-allowed');
   await until('the ferret is told', async () => (await heard()).includes('The owner allowed'));
   await card.waitFor({ state: 'detached', timeout: 60_000 });
@@ -194,5 +192,5 @@ test('No: nothing happens, and the ferret is told', async () => {
   await shot('3-dark');
   await no.click();
   await until('the ferret is told', async () => (await heard()).includes('The owner said no'));
-  expect(await archived('orchard')).toBe(false);
+  expect(await listed('orchard')).toBe(true);
 });
