@@ -194,3 +194,23 @@ test('No: nothing happens, and the ferret is told', async () => {
   await until('the ferret is told', async () => (await heard()).includes('The owner said no'));
   expect(await listed('orchard')).toBe(true);
 });
+test('the chat after Allow: the row says it is done, the answer stands behind Show', async () => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  const row = page.locator('.fy-message-system').filter({ hasText: 'The owner allowed' });
+  await shows(row);
+  await row.scrollIntoViewIfNeeded();
+  await sleep(1_000);
+  await shot('4-chat');
+  process.stderr.write(`[row] ${JSON.stringify(await row.innerText())}\n`);
+  await row.getByRole('button', { name: 'Show' }).click();
+  await sleep(500);
+  await row.scrollIntoViewIfNeeded();
+  await shot('5-chat-open');
+  process.stderr.write(`[open] ${JSON.stringify(await row.innerText())}\n`);
+  const box = await row.evaluate(each => [each.scrollWidth, each.clientWidth, document.documentElement.scrollWidth]);
+  process.stderr.write(`[wide] ${JSON.stringify(box)}\n`);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await sleep(500);
+  await shot('6-chat-dark');
+});
