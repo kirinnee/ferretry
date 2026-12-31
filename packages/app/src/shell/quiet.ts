@@ -4,6 +4,10 @@
  * now, and it remembers the instant the silence began. A computer that answers again forgets its silence; one that was never
  * asked is not quiet.
  *
+ * TIME THE PAGE WAS AWAY IS NO SILENCE. A page that was hidden, frozen or asleep (a phone in a pocket) has not been listening, so
+ * it cannot call the computer quiet for that time: when it is in sight again it assumes the computer answers, shows what it holds, and the
+ * grace begins only then (`resume`). A connection that is back inside the grace is never seen to have gone.
+ *
  * "Quiet" is a fact about THIS page's dealings with one computer. It says nothing about why (stopped, no network, hung): the
  * words for each cause are `machine-stop.ts`'s. It never reads a plugin's state and never touches the pairing.
  */
@@ -24,6 +28,8 @@ export interface Quiet {
 
 export class QuietBook {
   readonly #since = new Map<string, number>();
+  /** From when the grace counts, for each silence: when it began, or when the page last came back into sight (the later). */
+  readonly #from = new Map<string, number>();
   readonly #now: () => number;
   readonly #graceMs: number;
 
@@ -39,28 +45,42 @@ export class QuietBook {
   note(daemon: string, answers: boolean): boolean {
     if (answers) {
       this.#since.delete(daemon);
+      this.#from.delete(daemon);
       return false;
     }
     if (this.#since.has(daemon)) return false;
-    this.#since.set(daemon, this.#now());
+    const at = this.#now();
+    this.#since.set(daemon, at);
+    this.#from.set(daemon, at);
     return true;
   }
 
   /** The silence of one computer, or `undefined` when it answers (or was never read). */
   of(daemon: string): Quiet | undefined {
     const since = this.#since.get(daemon);
-    return since === undefined ? undefined : { since, long: this.#now() - since >= this.#graceMs };
+    return since === undefined ? undefined : { since, long: this.#now() - (this.#from.get(daemon) ?? since) >= this.#graceMs };
+  }
+
+  /**
+   * The page is in sight again after being away: every silence in progress starts its grace over from now (the page assumes the computer
+   * answers until it has itself waited the whole grace). Returns the computers whose grace was restarted, so the caller can arm their timers.
+   */
+  resume(): readonly string[] {
+    const at = this.#now();
+    for (const daemon of this.#since.keys()) this.#from.set(daemon, at);
+    return [...this.#since.keys()];
   }
 
   /** The milliseconds left of the grace for a silence that has begun (0 once long); `undefined` for none. */
   graceLeft(daemon: string): number | undefined {
     const since = this.#since.get(daemon);
-    return since === undefined ? undefined : Math.max(0, this.#graceMs - (this.#now() - since));
+    return since === undefined ? undefined : Math.max(0, this.#graceMs - (this.#now() - (this.#from.get(daemon) ?? since)));
   }
 
   /** A computer unpaired or replaced: its silence goes with it. */
   forget(daemon: string): void {
     this.#since.delete(daemon);
+    this.#from.delete(daemon);
   }
 }
 
