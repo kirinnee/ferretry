@@ -3,10 +3,10 @@
  * must, then the search icon, "…" and the X of the sheet it stands in. The page draws no title of its own and the sheet no bar over it.
  */
 
-import { Search, X, Zap } from 'lucide-react';
+import { Menu, Search, X, Zap } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { countLabel, INBOX_FILTER_LABELS, INBOX_FILTERS, type InboxFilter } from '../../lib/places.ts';
-import { Button, useCloseOverlay, useOwnOverlayHead } from '../../shell.ts';
+import { Button, useCloseOverlay, useOwnOverlayHead, useSheetMenu } from '../../shell.ts';
 
 export function InboxHead({
   filter,
@@ -29,6 +29,8 @@ export function InboxHead({
 }) {
   useOwnOverlayHead();
   const close = useCloseOverlay();
+  // A phone's sheet covers the page's title bar and its Menu button: the line draws one, left of the filters.
+  const openMenu = useSheetMenu();
   /** Whether filters wait beyond an edge of the line: only then that edge fades. */
   const strip = useRef<HTMLFieldSetElement>(null);
   const [more, setMore] = useState<'none' | 'start' | 'end' | 'both'>('none');
@@ -50,6 +52,19 @@ export function InboxHead({
   return (
     <header className="fy-inbox-head">
       <h1 className="fy-asks__title sr-only">Inbox</h1>
+      {openMenu === undefined ? null : (
+        <Button
+          aria-haspopup="dialog"
+          aria-label="Menu"
+          className="fy-inbox-head__tool"
+          data-overlay-menu=""
+          onClick={openMenu}
+          type="button"
+          variant="quiet"
+        >
+          <Menu aria-hidden="true" size={20} />
+        </Button>
+      )}
       <fieldset className="fy-places__filters fy-inbox-head__filters" data-more={more} onScroll={measure} ref={strip}>
         <legend className="fy-places__legend">Inbox filters</legend>
         {INBOX_FILTERS.map(each => (
