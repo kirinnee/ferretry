@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { DEFAULT_AGENT_CONTROL } from '@ferretry/core-ferrets/contract';
+import { agentControlOf } from '../../../contract/agent-control-file.ts';
 import { readAgentControl, saveAgentControl } from '../../../app/lib/agent-control-file.ts';
 import { savePermissionMode } from '../../../app/lib/harness-permission-files.ts';
 import { scripted } from './support/client.ts';
@@ -22,6 +24,17 @@ const once = (...answers: (unknown | Error)[]) => {
     return next;
   };
 };
+
+describe('the runtimes reading of the file stands on the one table of Ferrets', () => {
+  test("a file that states nothing, or only files, reads as Ferrets' own defaults", () => {
+    expect(agentControlOf('')).toEqual(DEFAULT_AGENT_CONTROL);
+    expect(agentControlOf('agentControl:\n  files: true\n')).toEqual(DEFAULT_AGENT_CONTROL);
+    expect(agentControlOf('agentControl:\n  pageScripts: false\n')).toEqual({
+      ...DEFAULT_AGENT_CONTROL,
+      pageScripts: false,
+    });
+  });
+});
 
 describe('"What agents may control" is saved one switch at a time, from what is in effect', () => {
   test('only the switches that differ from what is IN EFFECT are sent, the one turned OFF first, never a text', async () => {
@@ -110,13 +123,23 @@ describe('"What agents may control" is saved one switch at a time, from what is 
     const waiting = await readAgentControl(
       scripted({ 'GET /v1/config/file': file('agentControl:\n  terminals: false\n', 'pending') }),
     );
-    expect(waiting).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: true, invalid: false, etag: 'e1' });
+    expect(waiting).toEqual({
+      onDisk: { ...DEFAULT_AGENT_CONTROL, terminals: false },
+      waiting: true,
+      invalid: false,
+      etag: 'e1',
+    });
     const broken = await readAgentControl(scripted({ 'GET /v1/config/file': file('agentControl: nope\n', 'ok') }));
     expect(broken).toEqual({ onDisk: null, waiting: false, invalid: false, etag: 'e1' });
     const invalid = await readAgentControl(
       scripted({ 'GET /v1/config/file': file('agentControl:\n  terminals: false\nnope: 1\n', 'invalid') }),
     );
-    expect(invalid).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: false, invalid: true, etag: 'e1' });
+    expect(invalid).toEqual({
+      onDisk: { ...DEFAULT_AGENT_CONTROL, terminals: false },
+      waiting: false,
+      invalid: true,
+      etag: 'e1',
+    });
   });
 
   test('Agent permissions: a mode that waits or sits in a file with a problem is never "applied" (the text-based saver)', async () => {

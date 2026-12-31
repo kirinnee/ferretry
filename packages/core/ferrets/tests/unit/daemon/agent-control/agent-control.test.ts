@@ -111,14 +111,14 @@ describe('AgentControlPort: ONE reader of "What agents may control", for every k
     expect(await reader.allows(wren, 'settings')).toBe(true);
   });
 
-  test('R-0244 today’s defaults: terminals, browsers and files on; Ferretry settings and page scripts off; an unknown ferret controls nothing', async () => {
+  test('R-0244 today’s defaults: every switch on; an unknown ferret controls nothing', async () => {
     const defaults = agentControlReader(async () => DEFAULT_AGENT_CONTROL);
     const answers: Record<AgentControlKind, boolean> = {
       terminal: true,
       browser: true,
       files: true,
-      settings: false,
-      scripts: false,
+      settings: true,
+      scripts: true,
     };
     for (const kind of AGENT_CONTROL_KINDS) expect(await defaults.allows(wren, kind)).toBe(answers[kind]);
     const unknown = agentControlReader(async () => NO_AGENT_CONTROL);
