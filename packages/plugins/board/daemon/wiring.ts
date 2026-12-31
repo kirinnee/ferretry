@@ -633,6 +633,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ kernel, ferrets, parents, store, serial, diagnostics },
     file: defs.leadNews,
     noteOnce: async (id, text, requestId) => await noteOnce(id, text, requestId),
+    ...{ helpers, story: storyLines },
+    send: async (...message) => await messages.send(...message),
+    asksOwner: async task => (await askLinks.asksFor([task])).get(task.id)?.ownerWaits === true,
   });
   const notices = noticesWiring({
     ...{ kernel, ferrets, parents, store, serial, diagnostics, helpers, messages },
@@ -1246,6 +1249,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await droppedAsks.look();
       await notShown.look();
       await builtFirst.tidy();
+      await leadNews.tidy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
