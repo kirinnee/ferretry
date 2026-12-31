@@ -7,6 +7,7 @@ import { askedInTheHour, proposalWords } from '../../daemon/lib/move-proposal.ts
 import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import { moveAnswer } from '../support/asks.ts';
 
 /**
  * A LOGIN NOBODY ANSWERED FOR, over the real store of Asks: in the hour after the notice the Warden asks, and the question says itself that it goes on
@@ -93,7 +94,7 @@ const world = async (over: { from?: number; off?: boolean } = {}) => {
     journal: { record: () => {} },
   });
   const questions = async (state: 'open' | 'dismissed' | 'answered' = 'open') => {
-    const rows = (await api.find({ type: ['permission'], state: [state] })).rows;
+    const rows = (await api.find({ type: ['permission', 'choice'], state: [state] })).rows;
     return await Promise.all(rows.map(async row => await api.show(row.id)));
   };
   return {
@@ -104,7 +105,10 @@ const world = async (over: { from?: number; off?: boolean } = {}) => {
       await rig
         .service()
         .view('agenda')
-        .answer(question.id, { effect }, { requestId: `said-${effect}`, by: 'host' });
+        .answer(question.id, await moveAnswer(api, question.id, effect === 'approve'), {
+          requestId: `said-${effect}`,
+          by: 'host',
+        });
     },
     later: (minutes: number) => {
       now += minutes * MINUTE;
