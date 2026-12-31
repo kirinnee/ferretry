@@ -249,7 +249,7 @@ const flag = async (name: string, on: boolean) =>
   on ? await writeFile(join(root, name), '') : await rm(join(root, name), { force: true });
 
 describe('update and undo on a real host', () => {
-  test('a ferret asks with both programs whole, the owner allows, only that project moves, and undo needs no build and no network', async () => {
+  test('a ferret asks with both programs whole, the owner allows, only that project moves, and undo needs no build and no network; a ferret nobody started updates by itself', async () => {
     const store = new StubAsksV2Store();
     const { host, home } = await boot(store);
     await install(host);
@@ -310,15 +310,17 @@ describe('update and undo on a real host', () => {
     expect(await collect(home)).toEqual(['1.0.0-aws']);
     await flag('offline', false);
 
-    // A ferret asks; it does not do.
+    // A ferret that nobody started does it itself, and takes it back.
     const approve = await offer(host);
     expect(approve).toMatchObject({
       from: { ref: 'nixpkgs#aws', lock: LOCK, version: '1.0.0' },
       to: { ref: `github:NixOS/nixpkgs/${PIN}#aws`, lock: NEW_LOCK, version: '2.0.0' },
     });
     const body = { tool: 'aws', project: 'ferretry', approve };
-    expect((await call(host, 'POST', '/v1/tools/update', 'ferret', body)).status).toBe(403);
-    expect((await call(host, 'POST', '/v1/tools/undo', 'ferret', { tool: 'aws' })).status).toBe(403);
+    const own = await call(host, 'POST', '/v1/tools/update', 'ferret', body);
+    expect(own.json, JSON.stringify(own.json)).toMatchObject({ version: '2.0.0', from: '1.0.0' });
+    const back = await call(host, 'POST', '/v1/tools/undo', 'ferret', { tool: 'aws', project: 'ferretry' });
+    expect(back.json, JSON.stringify(back.json)).toMatchObject({ version: '1.0.0', from: '2.0.0' });
     const stale = await call(host, 'POST', '/v1/tools/update', 'owner', {
       ...body,
       approve: { ...approve, install: 'another' },

@@ -62,6 +62,8 @@ export interface ModelSelectProps {
   readonly defaultLabel?: string;
   /** Whether the provider takes ids beyond the list. */
   readonly customIds: boolean;
+  /** The last option's words (it opens the text box for an id beyond the list); "Custom id…" when a form does not say. */
+  readonly customLabel?: string;
   readonly disabled?: boolean;
   readonly 'aria-describedby'?: string;
   /** What the daemon last read from a local server (Ollama), for a login whose catalog detects one. */
@@ -107,6 +109,7 @@ function optionsFor(
   defaultModel: string | null,
   defaultLabel: string,
   customIds: boolean,
+  customLabel: string,
   live: { readonly picker: LiveModelPicker; readonly providerLabel: string } | undefined,
 ): readonly SelectOption[] {
   const defaultName = nameOf(models, defaultModel);
@@ -137,12 +140,13 @@ function optionsFor(
             group: `New from ${live.providerLabel}`,
           }),
         )),
-    ...(customIds ? [{ value: CUSTOM, label: 'Custom id…' }] : []),
+    ...(customIds ? [{ value: CUSTOM, label: customLabel }] : []),
   ];
 }
 
 export function ModelSelect({
   customIds,
+  customLabel = 'Custom id…',
   defaultLabel = 'Login default',
   defaultModel,
   disabled = false,
@@ -180,9 +184,10 @@ export function ModelSelect({
         defaultModel,
         defaultLabel,
         customIds,
+        customLabel,
         picker === undefined || providerLabel === undefined ? undefined : { picker, providerLabel },
       ),
-    [models, defaultModel, defaultLabel, customIds, picker, providerLabel],
+    [models, defaultModel, defaultLabel, customIds, customLabel, picker, providerLabel],
   );
   return (
     <>

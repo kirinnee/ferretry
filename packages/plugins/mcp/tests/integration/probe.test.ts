@@ -162,6 +162,35 @@ describe('the MCP check transports', () => {
     should(failure.message).match(/stopped \(exit code 3\) before it answered\. It said: “API_KEY is not set”/u);
   });
 
+  it('should say the same when the command is gone before the first line is written to it', async () => {
+    // Arrange: the pipe is broken from the start, as it is when a command ends within a few milliseconds.
+    const file = await script(`console.error('API_KEY is not set'); process.exit(3);`);
+    const gone = new TransportMcpProbe({
+      ...realPorts,
+      spawn: {
+        ...realPorts.spawn,
+        start: (...started: Parameters<ProbePorts['spawn']['start']>) => ({
+          ...realPorts.spawn.start(...started),
+          write: () => {
+            throw new Error('EPIPE: broken pipe, write');
+          },
+        }),
+      },
+    });
+
+    // Act
+    const failure = await failureOf(
+      gone.probe(
+        { transport: 'stdio', command: process.execPath, args: [file], env: { PATH: process.env.PATH ?? '' } },
+        deadline(),
+      ),
+    );
+
+    // Assert
+    should(failure.kind).equal('unreachable');
+    should(failure.message).match(/stopped \(exit code 3\) before it answered\. It said: “API_KEY is not set”/u);
+  });
+
   it('should time out a command that never answers, and stop it', async () => {
     // Arrange
     const file = await script(`setInterval(() => {}, 1000);`);

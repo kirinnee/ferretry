@@ -85,7 +85,7 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'limits.yaml',
-    base: 'ionice: true\n',
+    base: 'ionice: true\nagentControl:\n  ferretrySettings: false\n',
     loosening: {
       text: 'ionice: true\nagentControl:\n  ferretrySettings: true\n',
       sentence: 'agents may now control',

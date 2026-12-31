@@ -1,0 +1,44 @@
+/*
+ * What the rendered diff needs from us, and it is no look: Durian's own sheet dresses its own viewer (`durian-markdown/diff-styles.css`).
+ * It is loaded BEFORE that sheet, so every rule of the package stands over these.
+ */
+
+/* The app's reset takes the browser's own look from every element. The package dresses h2, h3, lists and paragraphs, and leaves the rest to the
+   browser: without this, the first heading of a file is as small as its text, and the name of a code block lies on its first line. */
+:where(.fy-dh12 .dh-doc) :is(h1, h4, h5, h6) {
+  font-size: revert;
+  font-weight: revert;
+  margin: revert;
+}
+
+:where(.fy-dh12 .dh-doc) :is(dl, dd, figure, hr, pre) {
+  margin: revert;
+}
+
+/* Markers and indent of a list the same way: they are given back, as in the chat
+   (`hypermedia.css`, which says why the lists that carry a class are left alone). */
+.fy-dh12
+  .dh-doc
+  ul:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  list-style: disc;
+  padding-inline-start: 1.5em;
+}
+
+.fy-dh12
+  .dh-doc
+  ol:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  list-style: decimal;
+  padding-inline-start: 1.5em;
+}
+
+.fy-dh12 .dh-doc li.task {
+  list-style: none;
+}
+
+/* THE ADDRESS OF A LINK STANDS BESIDE ITS WORDS. A link in prose is ours and says it (`md-diff-link.tsx`); one that a part draws itself (a reference,
+   the card of a word, a file to download) has the words its author chose, so its address follows them. The map's two links are the
+   package's own, to OpenStreetMap. */
+.fy-dh12 .dh-doc a[href^='http' i]:not([data-gh-link], .map-attr *, .map-place-acts *)::after {
+  content: ' (' attr(href) ')';
+  overflow-wrap: anywhere;
+}

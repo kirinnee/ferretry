@@ -5,6 +5,7 @@
  */
 import { writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { durianBun } from '../../../../app/vite-durian.ts';
 
 const entryAt = Bun.argv.indexOf('--entry');
 const entry = entryAt === -1 ? 'mcp-app-host-scene' : (Bun.argv[entryAt + 1] ?? '');
@@ -13,9 +14,22 @@ const at = Bun.argv.indexOf('--out');
 const out = at === -1 ? undefined : Bun.argv[at + 1];
 if (out === undefined || !isAbsolute(out)) throw new Error('❌ --out <absolute-directory> is required');
 
+/** The chat's rows reach the reader of a message, and with it Vite's asset queries: a scene of apps reads no message, so each is an empty URL. */
+const viteAssetUrls: Bun.BunPlugin = {
+  name: 'vite-asset-urls',
+  setup(build) {
+    build.onResolve({ filter: /\?(worker&)?url$/u }, args => ({ path: args.path, namespace: 'vite-asset-url' }));
+    build.onLoad({ filter: /.*/u, namespace: 'vite-asset-url' }, () => ({
+      contents: "export default '';",
+      loader: 'js',
+    }));
+  },
+};
+
 const result = await Bun.build({
   entrypoints: [resolve(import.meta.dir, `../fixtures/${entry}.tsx`)],
   minify: false,
+  plugins: [viteAssetUrls, durianBun.source],
   target: 'browser',
   throw: false,
 });

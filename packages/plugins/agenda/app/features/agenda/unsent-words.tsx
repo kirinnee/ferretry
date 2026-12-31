@@ -9,6 +9,7 @@
  * Never for an input item (passwords, codes) nor for a plugin's own card: nothing typed there is kept, so nothing is shown.
  */
 
+import { plainWords } from '@ferretry/std';
 import { Button } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { forgetKept, peekKept, putKept } from '../../hooks/use-kept.ts';
@@ -225,7 +226,7 @@ export function UnsentWords({
       <p className="fy-ask-unsent__title">You had started an answer here. It was not sent:</p>
       {lines.map(line => (
         <div className="fy-ask-unsent__line" data-ask-unsent-line="" key={`${line.title}\u0000${line.text}`}>
-          <p className="fy-ask-unsent__ask">{line.title}</p>
+          <p className="fy-ask-unsent__ask">{plainWords(line.title)}</p>
           <p className="fy-ask-unsent__text">{line.text}</p>
         </div>
       ))}

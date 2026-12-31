@@ -1,6 +1,6 @@
 /**
- * DID THE JUDGE PASS WHAT IS BEING MERGED (D18: "the judge's pass on the current head still gates every merge"). This is
- * PROOF, not consent: it is asked of every ferret merge, whoever says yes, and no yes replaces it. It holds only when:
+ * DID THE JUDGE PASS WHAT IS BEING MERGED. A fact for the merge card to show the person: it gates no merge (the lead decides
+ * when a pull request is merged and whether anybody reviews it). It holds only when:
  * - every task on this machine can be read, and at least one open task links the pull request (under the spec that stands);
  * - the judge passed EVERY one of those tasks on exactly the head being merged.
  */
@@ -25,7 +25,7 @@ type Linked =
   | { readonly tasks: readonly GrantTask[]; readonly why?: undefined }
   | { readonly why: string; readonly nobody?: true; readonly tasks?: undefined };
 
-export const UNREAD = 'the board, the topic or the judge could not be read';
+export const UNREAD = 'the board or the topic could not be read';
 
 export const prUrlOf = (repo: string, number: number): string => `https://github.com/${repo}/pull/${String(number)}`;
 
@@ -52,28 +52,18 @@ export async function linkedTasks(facts: MergeGrantFacts, request: GrantRequest)
 }
 
 async function prove(facts: MergeGrantFacts, request: GrantRequest): Promise<ReviewProof> {
-  const off = facts.loopsOff?.() === true ? { loopsOff: true as const } : {};
   const linked = await linkedTasks(facts, request);
   if (linked.tasks === undefined)
-    return { passed: false, why: linked.why, ...(linked.nobody === true ? { nobody: true as const } : {}), ...off };
+    return { passed: false, why: linked.why, ...(linked.nobody === true ? { nobody: true as const } : {}) };
   for (const task of linked.tasks)
     if (!(await facts.judgePassed(task.id, request.headSha)))
-      return {
-        passed: false,
-        why:
-          off.loopsOff === true
-            ? 'only the owner merges on this machine'
-            : `the rounds have not passed ${task.id} on this commit`,
-        ...off,
-      };
+      return { passed: false, why: `the rounds have not passed ${task.id} on this commit` };
   return { passed: true };
 }
 
 /** Whether the judge's pass covers this merge now. Never rejects: a read that fails is no proof. */
 export const reviewProof = async (facts: MergeGrantFacts, request: GrantRequest): Promise<ReviewProof> =>
-  await prove(facts, request).catch(
-    (): ReviewProof =>
-      facts.loopsOff?.() === true
-        ? { passed: false, why: 'the board or the topic could not be read', loopsOff: true }
-        : { passed: false, why: UNREAD },
-  );
+  // Where no rounds run on this machine nothing can pass a head: the board is not read, and the card says nothing of the review.
+  facts.loopsOff?.() === true
+    ? { passed: false, why: 'the rounds are off on this machine', loopsOff: true }
+    : await prove(facts, request).catch((): ReviewProof => ({ passed: false, why: UNREAD }));

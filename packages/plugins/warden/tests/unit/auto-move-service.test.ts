@@ -1589,6 +1589,26 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
     should(listed.recorded.proposed.map(proposal => proposal.to)).deepEqual(['personal-a-wrapper']);
   });
 
+  it('should move onto the login the person said Yes to although it has less room than the floor', async () => {
+    // Arrange: asked at a floor of 3 about a login with 5% left; by the time of the Yes the floor is 20.
+    const near = subject({ facts: async () => withWork(95) });
+    await near.sweep(NOW, config({ targets: ['personal-a'], minHeadroomPercent: 3 }));
+    const proposal = near.recorded.proposed.at(-1) as MoveProposal;
+    should(proposal.to).equal('personal-a-wrapper');
+
+    // Act: the person's Yes is not held to the room the Warden asks of a login it chooses itself
+    const outcome = await near.service.approve(
+      proposal,
+      config({ targets: ['personal-a'], minHeadroomPercent: 20 }),
+      NOW + MINUTE,
+      'A1',
+    );
+
+    // Assert
+    should(outcome).equal('moved');
+    should(near.recorded.moves.map(move => move.agent)).deepEqual(['personal-a-wrapper']);
+  });
+
   it('should NOT propose the other login when the listed one has no headroom: it stays, and the owner is told once', async () => {
     // Arrange: personal-a is 95% used, under the 20% floor; claude-office is nearly empty.
     const { recorded, sweep } = subject({ facts: async () => withWork(95) });
@@ -4711,7 +4731,7 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.journal.filter(kind => kind === 'fleet.warden_move_number_read')).have.length(asked.length);
   });
 
-  it('should go on after the bound when a login reads too slowly: no number, nobody kept waiting', async () => {
+  it('should go on after the bound when a login reads too slowly: no number, nobody kept waiting, and the move goes by itself', async () => {
     const rig = subject({
       facts: async () => world(new Date(NOW - 5 * MINUTE)),
       refresh: async () => await new Promise<void>(() => undefined),
@@ -4719,7 +4739,8 @@ describe('the fresh number a move to a marked login is judged on', () => {
     });
     rig.recorded.agents.set('f1', 'claude-a-wrapper');
     await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
-    should(rig.recorded.moves).have.length(0);
+    should(rig.recorded.proposed).have.length(0);
+    should(rig.recorded.moves).have.length(1);
   });
 
   /** Two marked free logins whose numbers are read at `readAt`, judged at `now`; `used` and `resetsAt` are what they say. */
@@ -4802,11 +4823,10 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.proposed).have.length(0);
   });
 
-  it('should say "no login could take it" once, and ask nobody, while the ask for numbers is paused for the hour and the numbers are still old', async () => {
+  it('should move by itself, and ask nobody, when the ask for numbers brings none, also while the ask is paused for the hour', async () => {
     const t = NOW;
-    // The ask answers nothing: the numbers stay old (and roomy). The first ferret is asked about as before; once "none has room" holds
-    // for the hour, the next ferret is a wait with one line to its lead, never a second question.
-    // The owner's question is no longer open (answered or gone), so the second ferret is judged on the numbers alone.
+    // The ask answers nothing: the numbers stay old. A marked login whose number could not be had counts as usable until it says it is full,
+    // so the first ferret goes with no question, and the next one, in the hour the ask is paused, goes too.
     const rig = subject({
       facts: async () => aging(t, NOW - 5 * MINUTE, 10),
       refresh: () => undefined,
@@ -4814,12 +4834,11 @@ describe('the fresh number a move to a marked login is judged on', () => {
     });
     for (const id of ['f1', 'f2']) rig.recorded.agents.set(id, 'claude-a-wrapper');
     await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
-    const asked = rig.recorded.proposed.length;
-    should(asked).be.above(0);
-    const second = await rig.sweep(NOW + 70_000, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper')]);
-    should(rig.recorded.proposed).have.length(asked);
-    should(rig.recorded.moves).have.length(0);
-    should(JSON.stringify(second.actions)).containEql('no login could take it');
+    should(rig.recorded.proposed).have.length(0);
+    should(rig.recorded.moves).have.length(1);
+    await rig.sweep(NOW + 70_000, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.proposed).have.length(0);
+    should(rig.recorded.moves).have.length(2);
   });
 
   it('should move three ferrets onto the marked login that has a fresh number while the other marked login never answers, with no question', async () => {
@@ -5221,6 +5240,56 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(r.recorded.moves).deepEqual([]);
     should(new Set(r.recorded.leads.map(lead => lead.causeKey)).size).equal(1);
     should(JSON.stringify(r.recorded.leads[0]?.cause)).containEql('no_login');
+  });
+
+  it('should go to a marked login by itself the moment it has room, though the terminal’s own sign-in is also there', async () => {
+    // Arrange: the terminal's own sign-in and a marked login with a fresh number; the ferret's own login is marked too
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-a'), runtime('claude-h'), runtime('claude-b')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-h-login', {
+          store: 'host',
+          allowAutoMove: true,
+          usage: { fiveHour: { usedPercent: 5 }, weekly: {} },
+        }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => both });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+
+    // Assert: never the terminal's, however much room it shows
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper']);
+  });
+
+  it('should go by itself to an allowed login nobody has read yet, and ask nothing about a login the owner took out, whatever its number', async () => {
+    // Arrange: the ferret's login is marked; one login is taken out (no mark) with a good number; the other is marked and was never read
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-a'), runtime('claude-out'), runtime('claude-b')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-out-login', { usage: { fiveHour: { usedPercent: 5 }, weekly: {} } }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: {}, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => both, refresh: () => undefined });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+
+    // Assert: it goes to the allowed login by itself and nobody is asked
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper']);
   });
 });
 
@@ -5800,7 +5869,7 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
               : { ended: { signIn: 1, reason: 'time_limit', since: new Date(NOW - HOUR).toISOString() } as never },
           ),
           credential('claude-b-login', {
-            usage: { fiveHour: { usedPercent: parts.bFull === true ? 99 : 10 }, weekly: {} },
+            usage: { fiveHour: { usedPercent: parts.bFull === true ? 100 : 10 }, weekly: {} },
           }),
           credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
         ],
@@ -6646,3 +6715,129 @@ describe('WardenAutoMoveService: a browser page does not hold the owner’s Appr
 });
 
 const HOUR_FOR_ROWS = 60 * MINUTE;
+
+describe('a login whose number is old is read anew before the Warden asks anybody', () => {
+  const login = (name: string, used: number | undefined, ageMinutes: number, extra: Record<string, unknown> = {}) =>
+    credential(`${name}-login`, {
+      allowAutoMove: true,
+      usage: {
+        ...(used === undefined ? {} : { at: new Date(NOW - ageMinutes * MINUTE).toISOString() }),
+        fiveHour: used === undefined ? {} : { usedPercent: used },
+        weekly: {},
+      },
+      ...extra,
+    });
+  const world = (target: ReturnType<typeof login>) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials: [login('claude-a', 99, 0), target],
+      tools: [tool('claude', true)],
+      now: new Date(NOW).toISOString(),
+    });
+  /** A rig whose maker answers with `answer` percent used (or with nothing) when Logins is asked, and the ids it was asked about. */
+  const rigOf = (old: ReturnType<typeof login>, answer: number | undefined, extra: Record<string, unknown> = {}) => {
+    const asked: (readonly string[])[] = [];
+    let fresh = false;
+    const rig = subject({
+      facts: async () => world(fresh && answer !== undefined ? login('claude-b', answer, 0, extra) : old),
+      refresh: ids => {
+        asked.push(ids);
+        fresh = true;
+      },
+    });
+    for (const id of ['s1', 's2']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    return { rig, asked };
+  };
+  const stuck = (id = 's1') => limited(id, 'rate_limited', 'claude-a-wrapper');
+  const movedTo = (rig: ReturnType<typeof subject>) => rig.recorded.moves.map(move => move.agent);
+
+  it('should ask for the number of a login whose old reading shows a few percent left, and move on the fresh one with no question', async () => {
+    // Arrange: read 29 minutes ago at 96% used, the floor at its old 20%; the maker says 10% used now
+    const { rig, asked } = rigOf(login('claude-b', 96, 29), 10);
+
+    // Act
+    await rig.sweep(NOW, config({ minHeadroomPercent: 20 }), [stuck()]);
+
+    // Assert
+    should(asked).deepEqual([['claude-b-login']]);
+    should(movedTo(rig)).deepEqual(['claude-b-wrapper']);
+    should(rig.recorded.proposed).deepEqual([]);
+  });
+
+  it('should ask first even when the old reading is under the floor by a wide margin, and hold the floor against the fresh number', async () => {
+    // Arrange: old 98% used under the default floor of 3%; the maker now says 99% used
+    const full = rigOf(login('claude-b', 98, 29), 99);
+    const roomy = rigOf(login('claude-b', 98, 29), 40);
+
+    // Act
+    const none = await full.rig.sweep(NOW, config(), [stuck()]);
+    await roomy.rig.sweep(NOW, config(), [stuck()]);
+
+    // Assert: asked in both; the full login is no target, the roomy one is
+    should(full.asked).have.length(1);
+    should(movedTo(full.rig)).deepEqual([]);
+    should(full.rig.recorded.proposed).deepEqual([]);
+    should(none.actions[0]?.detail).containEql('no login could take it');
+    should(movedTo(roomy.rig)).deepEqual(['claude-b-wrapper']);
+  });
+
+  it('should not ask about a login whose old reading shows it full until a reset that is still ahead', async () => {
+    // Arrange: 100% used 29 minutes ago, its window resets in an hour: it is still full, and a read cannot change that
+    const old = credential('claude-b-login', {
+      allowAutoMove: true,
+      usage: {
+        at: new Date(NOW - 29 * MINUTE).toISOString(),
+        fiveHour: { usedPercent: 100, resetsAt: new Date(NOW + HOUR).toISOString() },
+        weekly: {},
+      },
+    });
+    const { rig, asked } = rigOf(old, 10);
+
+    // Act
+    await rig.sweep(NOW, config(), [stuck()]);
+
+    // Assert
+    should(asked).deepEqual([]);
+    should(movedTo(rig)).deepEqual([]);
+  });
+
+  it('should move by itself, with no question, onto a marked login whose number could not be had at all: it counts as usable until it says full', async () => {
+    for (const old of [login('claude-b', 50, 29), login('claude-b', undefined, 0)]) {
+      // Arrange: Logins is asked and brings nothing
+      const { rig, asked } = rigOf(old, undefined);
+
+      // Act
+      await rig.sweep(NOW, config(), [stuck()]);
+
+      // Assert
+      should(asked).deepEqual([['claude-b-login']]);
+      should(movedTo(rig)).deepEqual(['claude-b-wrapper']);
+      should(rig.recorded.proposed).deepEqual([]);
+    }
+  });
+
+  it('should still ask the person for a login that is not marked, however its number comes out', async () => {
+    // Arrange
+    const { rig } = rigOf(login('claude-b', 50, 29, { allowAutoMove: false }), 10, { allowAutoMove: false });
+
+    // Act
+    await rig.sweep(NOW, config(), [stuck()]);
+
+    // Assert
+    should(movedTo(rig)).deepEqual([]);
+    should(rig.recorded.proposed).have.length(1);
+  });
+
+  it('should ask Logins once for two ferrets that stand at the limit together, and move both', async () => {
+    // Arrange
+    const { rig, asked } = rigOf(login('claude-b', 96, 29), 10);
+
+    // Act
+    await rig.sweep(NOW, config(), [stuck('s1'), stuck('s2')]);
+
+    // Assert
+    should(asked).have.length(1);
+    should(movedTo(rig)).deepEqual(['claude-b-wrapper', 'claude-b-wrapper']);
+    should(rig.recorded.proposed).deepEqual([]);
+  });
+});

@@ -607,7 +607,7 @@ export function StatusMakers({
   const speaking = kinds.filter(kind => !silent(kind));
   const quiet = rows.filter(row => kinds.some(kind => silent(kind) && kind.id === row.kindId));
   return (
-    <div className="fy-status" data-status="">
+    <div className="fy-status-view" data-status="">
       {readAgo === undefined && action === undefined ? null : (
         <div className="fy-status__foot" data-status-foot="">
           {readAgo === undefined ? (

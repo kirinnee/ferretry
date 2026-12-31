@@ -1,24 +1,21 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
-import type { DiffOptions } from 'durian-markdown/diff';
+import type { DiffModel, DiffOptions } from 'durian-markdown/diff';
 import type { DiffViewOptions } from 'durian-markdown/diff/view';
+import { DiffCode } from './md-diff-code.tsx';
 import { DiffLink } from './md-diff-link.tsx';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 
 /**
- * THE ONE PLACE THAT SAYS WHAT A RENDERED DIFF MAY DO. Durian's diff view draws every block with its own renderer, and its
- * defaults are for a page the host trusts: every `https` picture loads (and tells whoever wrote it who looked), every part is
- * LIVE with buttons. A text of a pull request is a stranger's, and a ferret's change may hold what a ferret read in a
- * stranger's page, so BOTH are drawn with the same closed set, built here and nowhere else (a test holds that no option set
- * comes without `components`):
+ * WHAT WE ASK OF DURIAN'S DIFF VIEWER, IN ONE PLACE: nothing about its look. It draws every part it has, with its own marks and its own
+ * controls (Rendered or Raw, Unified or Split, White space, a part's steps). What stands here is only what keeps a text of strangers safe, and it
+ * is the same for the text of a pull request and for a ferret's change (which may hold what a ferret read in a stranger's page):
  *
- *  - `components` is empty: a part is drawn as its plain words, so nothing in it runs, asks or presses (the view falls back to
- *    its own, every part, only when `components` is absent: view.tsx);
- *  - `loadMedia` refuses every address, so a video, a picture, a map, a PDF or a gallery asks nothing of the network;
- *  - `urlPolicy` is the chat's door (`url-policy.ts`): no picture at all, only an `http(s)`, `mailto:` or in-page link, and never a
- *    reference envelope or an app route; the same function is given to the PARSE (`diffOptions`) and to the DRAW (`viewOptions`);
- *  - `slots.Link` is our link (`md-diff-link.tsx`), the one that shows where it goes;
- *  - `partStatic` "1": a part that is ever drawn is a still picture of its first step, without controls;
- *  - the limits are the package's UNTRUSTED ones, for both: a file over them is not compared, and the caller shows its own view.
+ *  - NO ADDRESS IS FETCHED. `urlPolicy` is the chat's door (`url-policy.ts`): no address of a picture, a video, a sound, a PDF or a Lottie file
+ *    passes it, at the parse or at the draw, and `loadMedia` refuses whatever would still ask. Such a part says that its file is not shown;
+ *  - NO CODE OF AN AUTHOR RUNS. The package runs none for an `interactive` part unless it is asked to (`interactive`), and nobody asks;
+ *  - A LINK SAYS WHERE IT GOES: `slots.Link` is our link (`md-diff-link.tsx`); a link that a part draws itself has its address beside it (`md-diff.css`);
+ *  - THE WORK IS BOUNDED: the package's UNTRUSTED limits, for both sides. It counts the work of a formula, a layout and a YAML text and stops at
+ *    the cap, so one part says that it is too much and the page goes on. Over its limit of blocks it shows its own line diff.
  */
 
 const REFUSED = 'a rendered diff loads nothing: open the file to see it';
@@ -35,25 +32,46 @@ export const diffOptions = (names: string): DiffOptions => ({
   parse: { urlPolicy: hypermediaUrlPolicy, idPrefix: `dh-${names}-` },
 });
 
-/** What `renderDiff` is given. `trust` is read only to say who it is for; the set is the same, never wider for `own`. */
-export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>, names: string): DiffViewOptions => ({
-  mode: props.mode,
-  view: 'rendered',
-  // Our own bar over the file (Code / Rendered, Split / Unified) drives the view: the package's Split / Unified buttons are not drawn.
-  modeToggle: false,
-  components: {},
+/** What `renderDiff` is given. No `mode`: the package's own choice, two columns where there is room for them. */
+export const viewOptions = (
+  { mode, theme }: Pick<MarkdownDiffProps, 'mode'> & { readonly theme: 'light' | 'dark' },
+  names: string,
+): DiffViewOptions => ({
+  ...(mode === undefined ? {} : { mode }),
+  theme,
   loadMedia: async () => ({ refused: REFUSED }),
   urlPolicy: hypermediaUrlPolicy,
-  slots: { Link: DiffLink },
-  partStatic: '1',
+  slots: { Link: DiffLink, Code: DiffCode },
   history: false,
   idPrefix: `fy-md-diff-${names}-`,
 });
 
 /**
+ * A CHANGED ```mermaid DIAGRAM IS DRAWN IN BOTH VERSIONS. Durian has had no mermaid part since 0.7.0, so to it the fence is code and a change of
+ * it is a line diff. Its rows are plain data, and it has one for a part that changed: the old one and the new one, each drawn. A changed diagram is
+ * given that row; `DiffCode` draws the two. (Raw still shows the lines.)
+ */
+export function withDiagramsDrawn(model: DiffModel): DiffModel {
+  const diagrams = (side: 'old' | 'new') =>
+    new Set(model.blocks[side].filter(block => block.kind === 'code' && block.name === 'mermaid').map(({ id }) => id));
+  const [before, after] = [diagrams('old'), diagrams('new')];
+  const drawn = new Set<string>();
+  const rows = model.rows.map((row): DiffModel['rows'][number] => {
+    if (row.op !== 'changed' || row.ws === true || !before.has(row.old) || !after.has(row.new)) return row;
+    drawn.add(row.old).add(row.new);
+    return { id: row.id, op: 'stacked', old: row.old, new: row.new, sourceLines: row.sourceLines };
+  });
+  if (drawn.size === 0) return model;
+  const asPart = (blocks: DiffModel['blocks']['old']) =>
+    blocks.map(block => (drawn.has(block.id) ? { ...block, kind: 'part' as const } : block));
+  return { ...model, rows, blocks: { old: asPart(model.blocks.old), new: asPart(model.blocks.new) } };
+}
+
+/**
  * HOW MUCH TEXT THE VIEWER MAY BE HANDED. The package caps blocks and lines, not characters, and a file of one long line (or of
  * links in one line) held the whole page still for seconds while it was drawn (measured: 1 MB in one line 9 s, 1 MB of links 19 s).
  * Over this many characters, the two sides together, the caller's own view stands and the package is not called at all.
+ * Just under it a file of text and tables is there within a second or two, and the worst found, 150 changed diagrams, in about 15 s.
  */
 export const MAX_DIFF_CHARACTERS = 300_000;
 

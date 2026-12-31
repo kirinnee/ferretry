@@ -18,6 +18,7 @@
  * they do (`useFootFull`), and the question's line leads to them.
  */
 
+import { plainWords } from '@ferretry/std';
 import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { answeredInChat, saysHeavy, titleSaysHeavy, type WaitingItem } from '@ferretry/core-asks/contract/v2';
@@ -334,7 +335,7 @@ function Answers({
           }}
           type="button"
         >
-          <span className="fy-chat-answers__title">{title}</span>
+          <span className="fy-chat-answers__title">{plainWords(title)}</span>
           {/* What an answer means is written in the item only: whoever presses here knows that there is more to read. */}
           {full || choices.some(choice => (choice.detail ?? '').trim() !== '') ? (
             <>

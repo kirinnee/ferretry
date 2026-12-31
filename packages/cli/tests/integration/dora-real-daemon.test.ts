@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * DORA against a REAL daemon: a task made with the real `fy`, its wish read by the owner and refused to a ferret.
+ * DORA against a REAL daemon: a task made with the real `fy`, its wish read by the owner and by a ferret.
  * It proves that the plugin is there from the first start and finds its Board, Asks and Usage; what the figures
  * mean is held by the plugin's own units.
  */
@@ -16,7 +16,7 @@ beforeAll(async () => {
 afterAll(async () => await daemon?.dispose());
 
 describe('the wish of a real task', () => {
-  it('is on by itself, answers the owner with a clock that adds up, and refuses a ferret', async () => {
+  it('is on by itself, and answers the owner and a ferret with the same clock that adds up', async () => {
     const made = await daemon.fy('owner', [
       'task',
       'new',
@@ -47,7 +47,8 @@ describe('the wish of a real task', () => {
     const ferret = await daemon.call('GET', `/v1/dora/tasks/${id}`, undefined, {
       authorization: `Bearer ${daemon.tokenOf('f1')}`,
     });
-    expect(ferret.status, ferret.text).toBe(403);
+    expect(ferret.status, ferret.text).toBe(200);
+    expect(JSON.parse(ferret.text)).toMatchObject({ task: id, end: { kind: 'open' }, cameBack: 0 });
     expect((await daemon.call('GET', '/v1/dora/tasks/F999')).status).toBe(404);
   });
 });
