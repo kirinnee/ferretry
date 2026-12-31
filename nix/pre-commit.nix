@@ -346,8 +346,8 @@ pre-commit-lib.run {
       language = "system";
     };
 
-    # A selected or current item never carries an accent bar down its side (the owner: "VERY LLM"); it reads by fill and
-    # weight. Scans every stylesheet; the ledger lists the style files whose bar an open r11 unit still owns. See
+    # A selected or current item never carries an accent bar down its side, which looks like machine-made ornament; it reads by
+    # fill and weight. Scans every stylesheet; the ledger lists the style files whose bar an open r11 unit still owns. See
     # scripts/validate/no-accent-side-bar.sh.
     a-no-accent-side-bar = {
       enable = true;
@@ -441,6 +441,18 @@ pre-commit-lib.run {
       name = "Dead-code keep markers name an open fact";
       entry = validator "scripts/validate/pending-tags.sh";
       files = "^((.*/)?package\\.json|packages/.*\\.(ts|tsx|mts)|(.*/)?knip(\\.production)?\\.(json|ts)|(.*/)?ports-pending/.*|docs/rebuild/guarantees\\.tsv|scripts/validate/(pending-tags(\\.test)?\\.(sh|ts)|ports-pending\\.ts|guarantees\\.ts)|scripts/gen/lib/(workspace|imports|pending-files|knip-config)\\.ts)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # A comment, a doc paragraph or a test title gives the reason, not who said it and when. Runs on EVERY file and
+    # reads the whole tree; the files still to rewrite are named in scripts/validate/no-owner-dates-allowlist.txt, a list
+    # that only shrinks. See scripts/validate/no-owner-dates.sh.
+    a-no-owner-dates = {
+      enable = true;
+      name = "Comments give the reason, not who said it and when";
+      entry = validator "scripts/validate/no-owner-dates.sh";
+      files = ".*";
       pass_filenames = false;
       language = "system";
     };
