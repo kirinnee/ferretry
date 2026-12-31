@@ -153,18 +153,12 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
   runtime.credential.store === 'host' ||
   facts.credentials.find(row => row.id === runtime.credential.id)?.store === 'host';
 
-/** Near its limit a target needs a number that is sure, and the terminal's own sign-in's number is never read: there it stays out. */
+/**
+ * The terminal's own sign-in is no target, by itself or in a question: its number is never read, and a start there that opens on a sign-in screen is
+ * not brought back by itself. ONE place: take this filter out to offer it again. Left empty, the ferret is "no login could take it" with one line to its lead.
+ */
 const withoutTerminal = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
   runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
-
-/**
- * The terminal's own sign-in is the last place to look: only when no other login can take the ferret is it the target, and then it is proposed (a
- * start there that opens on a sign-in screen is not brought back by itself), never moved to by itself.
- */
-const terminalLast = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] => {
-  const others = runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
-  return others.length > 0 ? others : runtimes;
-};
 
 /** The targets a ferret of `source` may be moved to by itself: a marked pair, never the terminal's own sign-in. Nothing here asks for a number. */
 const markedPairs = (
@@ -1271,16 +1265,8 @@ export class WardenAutoMoveService {
     let facts: PackFleetFacts;
     if (endedKey !== undefined && wave !== undefined) {
       // A resting login's number is nearly always older than the rule: ask Logins for a fresh one of the marked targets first, as at a
-      // limit, or a marked pair would always become a question. In the minute's pause nothing is said and nothing changes: the next look
-      // asks. In the hour's pause the ask was made in vain: the ferret goes on, as at a limit, and the owner is not asked.
-      const rankedEnded = rankMoveTargets({
-        source: subject,
-        facts: wave.facts,
-        targets: settings.targets,
-        minHeadroomPercent: settings.minHeadroomPercent,
-        trigger: 'login_ended',
-      });
-      const readyEnded = rankedEnded.ready;
+      // limit, or a marked pair would always become a question. When the ask is paused (a minute, or an hour after one that found nothing) the
+      // ferret goes on, as at a limit, and the owner is not asked.
       // The ask goes to every login that could take the ferret but for an OLD number: its ceiling under the floor must not keep it from being read anew.
       const askedEnded = await this.freshNumbers(
         subject,
@@ -1300,20 +1286,10 @@ export class WardenAutoMoveService {
         this.lookFacts = askedEnded.facts;
         askedAnew = true;
       }
-      // Only for a marked PAIR (this login too) whose target's number is old and no marked target has a number now: the minute is silent (the
-      // next look asks). The hour means the ask was made in vain: the number could not be had, so the login counts as usable until it says it
-      // is full, the ferret goes by itself and nobody waits behind the first. An unmarked pair is the question as ever.
-      if (
-        askedEnded.paused === 'minute' &&
-        usableNow(readyEnded, wave.facts, subject.agent).length === 0 &&
-        readyEnded.some(
-          runtime =>
-            allowedMove(wave.facts, subject.agent, runtime) !== undefined &&
-            noFreshReading(runtime, wave.facts) !== undefined,
-        )
-      )
-        return { memory, moved: false };
-      if (askedEnded.paused === 'hour') askedAnew = true;
+      // The ask is paused (the reader answers a login once a minute, and an ask that found nothing is not repeated for an hour): the number could not
+      // be had now, so a marked login counts as usable until it says it is full, the ferret goes by itself and nobody waits behind the first. An
+      // unmarked pair is the question as ever.
+      if (askedEnded.paused !== undefined) askedAnew = true;
       facts = wave.facts;
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
       if ('target' in picked) {
@@ -1344,7 +1320,7 @@ export class WardenAutoMoveService {
       }
       const ready =
         subject.near === undefined
-          ? ranked.ready
+          ? withoutTerminal(ranked.ready, facts)
           : nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, this.nearPlaced);
       const failed = failedTargets(memory, subject);
       const untried = ready.filter(runtime => !hasFailed(failed, runtime));
@@ -1384,7 +1360,7 @@ export class WardenAutoMoveService {
             ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
             : pickMostRoomNear(usable, facts)
           : untried.length > 0
-            ? pickSpread(terminalLast(untried, facts), facts, wave?.placed ?? this.lookPlaced)
+            ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
             : untriedFirst(ready, failed)[0];
       if (first === undefined) {
         // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
@@ -3119,7 +3095,8 @@ export class WardenAutoMoveService {
     const redo =
       recorded?.phase === 'intent' ? choice.ready.find(runtime => runtime.wrapper === recorded.to) : undefined;
     const failed = failedTargets(memory, subject);
-    const untried = choice.ready.filter(runtime => !hasFailed(failed, runtime));
+    const available = withoutTerminal(choice.ready, wave.facts);
+    const untried = available.filter(runtime => !hasFailed(failed, runtime));
     // As at a limit: a marked target with a fresh number first, so a login whose read fails never takes the ferret's place in the spread.
     const usable = usableNow(untried, wave.facts, subject.agent);
     const yesTo = memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to;
@@ -3130,8 +3107,8 @@ export class WardenAutoMoveService {
       (usable.length > 0
         ? pickSpread(usable, wave.facts, wave.placed)
         : untried.length > 0
-          ? pickSpread(terminalLast(untried, wave.facts), wave.facts, wave.placed)
-          : untriedFirst(choice.ready, failed)[0]);
+          ? pickSpread(untried, wave.facts, wave.placed)
+          : untriedFirst(available, failed)[0]);
     if (target !== undefined) return { target };
     // Nowhere to go: left where it is, and found again when its login is signed in again (`restoreParked`).
     // Parked once: its first instant stands, so a standing wait never rewrites the ledger every sweep.
@@ -3156,23 +3133,20 @@ export class WardenAutoMoveService {
     const reason = ownOnly ? 'not_moved' : 'no_target';
     // A move that failed onto a login that has since gone is the same episode: its ONE report, not another under its own key.
     // No login has room: the ferret is one open stop of the ladder (its parent asked, every lead above told once, then the owner's own
-    // item of Logins), in the place of the one line to its lead. Not for the hour's pause (`hold`), which is not a login's fault.
-    const stopped =
-      subject.loginId === undefined
-        ? 'none'
-        : await reportEndedStop(
-            this.ports.stops,
-            {
-              ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
-              login: subject.agent,
-              loginId: subject.loginId,
-              signIn: subject.signIn ?? 0,
-              tried: choice.tried,
-              nowMs,
-            },
-            key,
-            this.ports.mask,
-          );
+    // item of Logins), in the place of the one line to its lead. (An ended login always has its id: the ferret is found by it.)
+    const stopped = await reportEndedStop(
+      this.ports.stops,
+      {
+        ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
+        login: subject.agent,
+        loginId: subject.loginId ?? subject.agent,
+        signIn: subject.signIn ?? 0,
+        tried: choice.tried,
+        nowMs,
+      },
+      key,
+      this.ports.mask,
+    );
     if (failed.length === 0) {
       if (stopped === 'reported') return this.hold(subject, parked, nowMs, reason, detail);
       return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);

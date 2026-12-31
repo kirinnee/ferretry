@@ -5218,7 +5218,7 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(unread.recorded.moves).deepEqual([]);
   });
 
-  it('should ask the one question for the terminal’s own sign-in like for any other login that is not marked', async () => {
+  it('should leave the terminal’s own sign-in out of the question: no question, ONE line to the lead that no login could take it', async () => {
     // Arrange: the only other login is the terminal's own
     const hostOnly = facts({
       runtimes: [runtime('claude-a'), runtime('claude-h')],
@@ -5236,40 +5236,38 @@ describe('the No to a question at a full login is kept for the login and its lim
     await r.sweep(NOW + MINUTE, config(), fleetOf('f1'));
 
     // Assert
-    should(r.recorded.proposed.map(entry => entry.to)).deepEqual(['claude-h-wrapper']);
+    should(r.recorded.proposed).deepEqual([]);
     should(r.recorded.moves).deepEqual([]);
+    should(new Set(r.recorded.leads.map(lead => lead.causeKey)).size).equal(1);
+    should(JSON.stringify(r.recorded.leads[0]?.cause)).containEql('no_login');
   });
 
-  for (const [what, usage] of [
-    ['29 minutes old', { at: new Date(NOW - 29 * MINUTE).toISOString(), fiveHour: { usedPercent: 10 }, weekly: {} }],
-    ['never read', undefined],
-  ] as const) {
-    it(`should ask the one question for the terminal’s own sign-in, and move nothing, also when both logins are marked and its number is ${what}`, async () => {
-      // Arrange: both marked; the terminal's own sign-in is the only other login, and its number is never asked for
-      const bothMarked = facts({
-        now: new Date(NOW).toISOString(),
-        runtimes: [runtime('claude-a'), runtime('claude-h')],
-        credentials: [
-          credential('claude-a-login', { allowAutoMove: true }),
-          credential('claude-h-login', {
-            store: 'host',
-            allowAutoMove: true,
-            ...(usage === undefined ? {} : { usage }),
-          }),
-        ],
-        tools: [tool('claude', true)],
-      });
-      const r = subject({ facts: async () => bothMarked });
-      r.recorded.agents.set('f1', 'claude-a-wrapper');
-
-      // Act
-      await r.sweep(NOW, config(), fleetOf('f1'));
-
-      // Assert
-      should(r.recorded.proposed.map(entry => entry.to)).deepEqual(['claude-h-wrapper']);
-      should(r.recorded.moves).deepEqual([]);
+  it('should go to a marked login by itself the moment it has room, though the terminal’s own sign-in is also there', async () => {
+    // Arrange: the terminal's own sign-in and a marked login with a fresh number; the ferret's own login is marked too
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-a'), runtime('claude-h'), runtime('claude-b')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-h-login', {
+          store: 'host',
+          allowAutoMove: true,
+          usage: { fiveHour: { usedPercent: 5 }, weekly: {} },
+        }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
     });
-  }
+    const r = subject({ facts: async () => both });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+
+    // Assert: never the terminal's, however much room it shows
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper']);
+  });
 });
 
 describe('WardenAutoMoveService: the move is counted BEFORE it is made', () => {

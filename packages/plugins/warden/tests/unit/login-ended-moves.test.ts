@@ -1948,7 +1948,7 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should((older.ledger as AutoMoveMemory).loginNo).be.undefined();
   });
 
-  it('should ask the one question for the terminal’s own sign-in like for any other login that is not marked', async () => {
+  it('should leave the terminal’s own sign-in out of the question: no question and ONE line to the lead that no login could take it', async () => {
     // Arrange: the only other login is the terminal's own
     const base = world();
     const hostOnly = {
@@ -1969,42 +1969,37 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW + 60_000 });
 
     // Assert
-    should(r.proposed.map(entry => entry.proposal.to)).deepEqual(['claude-host-wrapper']);
+    should(r.proposed).deepEqual([]);
     should(r.moves).deepEqual([]);
+    // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
   });
 
-  for (const [what, usage] of [
-    ['29 minutes old', { ...measured(20).usage, at: new Date(NOW - 29 * 60_000).toISOString() }],
-    ['never read', undefined],
-  ] as const) {
-    it(`should ask the one question for the terminal’s own sign-in, and move nothing, also when both logins are marked and its number is ${what}`, async () => {
-      // Arrange: the only other login is the terminal's own, and both logins are marked
-      const base = world();
-      const hostOnly = {
-        ...base,
-        runtimes: [
-          ...base.runtimes.filter(each => each.credential.id === 'claude-4-login'),
-          runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
-        ],
-        credentials: [
-          login('claude-4-login', { ended: ENDED, allowAutoMove: true as const }),
-          login('claude-host-login', {
-            store: 'host',
-            allowAutoMove: true as const,
-            ...(usage === undefined ? {} : { usage: usage as FleetCredentialView['usage'] }),
-          }),
-        ],
-      } as ReturnType<typeof world>;
-      const r = rig(hostOnly, onDead(['f0']));
-
-      // Act
-      await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
-
-      // Assert
-      should(r.proposed.map(entry => entry.proposal.to)).deepEqual(['claude-host-wrapper']);
-      should(r.moves).deepEqual([]);
+  it('should move a ferret of an ended login to a marked login by itself, though the terminal’s own sign-in is also there', async () => {
+    // Arrange: the ended login, a marked login with a number, and the terminal's own sign-in
+    const withHost = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [
+        runtime('claude-4'),
+        runtime('claude-2'),
+        runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED, allowAutoMove: true as const }),
+        login('claude-2-login', { allowAutoMove: true as const, ...measured(60) }),
+        login('claude-host-login', { store: 'host', allowAutoMove: true as const, ...measured(5) }),
+      ],
+      tools: [tool('claude', true)],
     });
-  }
+    const r = rig(withHost, onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert: never the terminal's, however much room it shows
+    should(r.proposed).deepEqual([]);
+    should(r.moves.map(move => move.agent)).deepEqual(['claude-2-wrapper']);
+  });
 });
 
 describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's No (by the end, never by the clock)", () => {
