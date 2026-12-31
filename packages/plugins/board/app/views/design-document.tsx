@@ -293,12 +293,14 @@ function DesignReading({
   );
   const whole = known && stands && still && missing.length === 0 && coming === 0;
   const asks = now.agenda;
+  // Every text of this version was read, on this screen or another one: an item then asks nobody to read it again.
+  const read = unread.length === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
     // After a read that failed the host is told anew once one works: `known` moves with it, though the version is the same.
-    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole, asks } : null);
-  }, [task.id, version, now.version, canApprove, whole, known, asks]);
+    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole, read, asks } : null);
+  }, [task.id, version, now.version, canApprove, whole, read, known, asks]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);

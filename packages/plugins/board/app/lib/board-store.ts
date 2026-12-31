@@ -307,8 +307,10 @@ interface AgendaWatch {
   refs: number;
   snapshot: AskListSnapshot | null;
   stamp: number;
-  /** The latest read started: an older one that lands after it is dropped. */
+  /** How many reads were asked for. */
   reads: number;
+  /** The one whose answer stands in `snapshot`: an older one that lands after it is dropped. */
+  shown: number;
 }
 
 const agendaKey = (daemonId: DaemonId, ferret: string): string => `${daemonId}\u0000${ferret}`;
@@ -331,6 +333,7 @@ export const boardViewKey = (query: BoardServerQuery, machines: readonly DaemonC
 const connectionKey = (machine: DaemonConnection): string => machine.daemonId;
 
 const taskKey = (daemonId: DaemonId, id: TaskId): string => JSON.stringify([daemonId, id]);
+const NO_TEXTS: ReadonlySet<string> = new Set();
 
 export class DaemonBoardStore {
   readonly #port: BoardPort;
@@ -338,6 +341,8 @@ export class DaemonBoardStore {
   readonly #views = new Map<string, View>();
   readonly #agendas = new Map<string, AgendaWatch>();
   readonly #tasks = new Map<string, TaskWatch>();
+  /** The texts of a task's design whose end was on this screen, whichever view drew them. */
+  readonly #designTexts = new Map<string, ReadonlySet<string>>();
   readonly #projects = new Map<DaemonId, BoardProjectsState>();
   readonly #projectRefs = new Map<DaemonId, number>();
   readonly #ids = new Map<DaemonId, BoardIdsState>();
@@ -464,7 +469,7 @@ export class DaemonBoardStore {
     const key = agendaKey(machine.daemonId, ferret);
     let watch = this.#agendas.get(key);
     if (watch === undefined) {
-      watch = { daemonId: machine.daemonId, ferret, refs: 0, snapshot: null, stamp: 0, reads: 0 };
+      watch = { daemonId: machine.daemonId, ferret, refs: 0, snapshot: null, stamp: 0, reads: 0, shown: 0 };
       this.#agendas.set(key, watch);
     }
     watch.refs += 1;
@@ -489,9 +494,16 @@ export class DaemonBoardStore {
     return ferrets.map(ferret => this.#agendas.get(agendaKey(daemonId, ferret))?.stamp ?? 0).join(',');
   }
 
-  /** `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. */
-  noteAsksChanged(daemonId: DaemonId): void {
+  /**
+   * `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. A task on screen that has `ask` among
+   * its open questions is read again too: whether it still waits is the task's own word, and an answer writes nothing to the task.
+   */
+  noteAsksChanged(daemonId: DaemonId, ask?: string): void {
     for (const watch of this.#agendas.values()) if (watch.daemonId === daemonId) void this.#readAgenda(watch);
+    if (ask === undefined) return;
+    for (const watch of this.#tasks.values())
+      if (watch.daemonId === daemonId && watch.state.task?.openAsks.some(open => open.id === ask) === true)
+        void this.#readTask(watch);
   }
 
   async #readAgenda(watch: AgendaWatch): Promise<void> {
@@ -500,10 +512,12 @@ export class DaemonBoardStore {
     const generation = this.#generation(watch.daemonId);
     const read = ++watch.reads;
     const answer = await this.#port.agenda(machine, watch.ferret).catch(() => null);
-    // A later read, a forgotten machine or a released watch publishes nothing; a failed read keeps the last good agenda.
-    if (read !== watch.reads || this.#generation(watch.daemonId) !== generation) return;
+    // Behind a later answer, on a forgotten machine or a released watch it publishes nothing; a failed read keeps the last good agenda. An answer another
+    // read was asked for behind still counts: where the asks change all the time, waiting for the last one would show none.
+    if (read <= watch.shown || this.#generation(watch.daemonId) !== generation) return;
     if (this.#agendas.get(agendaKey(watch.daemonId, watch.ferret)) !== watch) return;
     if (answer === null && watch.snapshot !== null) return;
+    watch.shown = read;
     watch.snapshot = answer;
     watch.stamp += 1;
     this.#publish();
@@ -1238,9 +1252,17 @@ export class DaemonBoardStore {
     return this.#port.commentDesign(machine, id, act);
   }
 
-  /** The reader had the end of this text of this page on the screen. */
-  readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
-    return this.#port.readDesignPage(machine, id, page, sha);
+  /** The reader had the end of this text of this page on the screen: once the machine has it, every view of that design knows. */
+  async readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
+    await this.#port.readDesignPage(machine, id, page, sha);
+    const key = taskKey(machine.daemonId, id);
+    this.#designTexts.set(key, new Set([...(this.#designTexts.get(key) ?? []), sha]));
+    this.#publish();
+  }
+
+  /** What {@link readDesignPage} was told here, by checksum. */
+  designTextsRead(daemonId: DaemonId, id: TaskId): ReadonlySet<string> {
+    return this.#designTexts.get(taskKey(daemonId, id)) ?? NO_TEXTS;
   }
 
   /** The owner's yes to a version of a task's design; the task itself moves when the feed says so. */
