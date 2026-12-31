@@ -37,7 +37,7 @@ afterEach(async () => {
 });
 
 /** Four items that need an answer: the second one is of another ferret. */
-const open = async (path: string, next: string | null = null): Promise<HTMLElement> => {
+const open = async (path: string, next: string | null = null, closed: number | null = null): Promise<HTMLElement> => {
   const from = (n: number) => (n === 2 ? 'ferret-2' : 'ferret-1');
   const numbers = [1, 2, 3, 4];
   const world = askWorld({ '': page(numbers.map(n => row(n, { type: 'reply', from: from(n) }))) });
@@ -46,7 +46,12 @@ const open = async (path: string, next: string | null = null): Promise<HTMLEleme
       numbers.map(n => row(n, { type: 'reply', from: from(n) })),
       next,
     );
-  for (const n of numbers) world.daemon.asks[`A${n}`] = full(n, { type: 'reply', from: from(n) });
+  for (const n of numbers)
+    world.daemon.asks[`A${n}`] = full(n, {
+      type: 'reply',
+      from: from(n),
+      ...(n === closed ? { state: 'answered' as const } : {}),
+    });
   const table = tableOf(world, DAEMON);
   const AskScreen = createAgendaAskScreen(table.runtime);
   const ListScreen = createAgendaScreen(table.runtime);
@@ -230,7 +235,18 @@ describe('on a phone the head is ONE line and the steps stand in its "…" menu'
     expect(entries()[0]).toBe('Item 2 of 4');
   });
 
-  it('the arrow keys and the swipe still step', async () => {
+  it('a CLOSED item keeps the "…" too: Menu, its place, Previous and Next, and Copy link', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`, null, 1);
+    expect(root.querySelector('.fy-ask-head [data-ask-more]'), 'the dots on an answered item').not.toBeNull();
+    await click(root, '[data-ask-more]');
+    expect(entries()).toContain('Next item');
+    expect(entries()).toContain('Previous item');
+    expect(entries()).toContain('Copy link');
+    await choose('Next item');
+    expect(shown(root)).toBe('A2');
+  });
+
+  it('the arrow keys step', async () => {
     const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
     await press('ArrowRight');
     expect(shown(root)).toBe('A2');

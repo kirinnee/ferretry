@@ -192,10 +192,19 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const total = now?.rules.length ?? 0;
   // The way into the lists, for the menus that offer "Rules (N)".
   // biome-ignore lint/correctness/useExhaustiveDependencies: `total` is the whole of what the entry says
+  useEffect(
+    () => (total === 0 ? undefined : publishRulesEntry(ferret, { count: total, open: () => setOpen(true) })),
+    [ferret, total],
+  );
+  // No rules, no sheet: the last rule gone shuts it, so the next rule (hours later) does not open it over the page unasked.
   useEffect(() => {
-    publishRulesEntry(ferret, total === 0 ? undefined : { count: total, open: () => setOpen(true) });
-    return () => publishRulesEntry(ferret, undefined);
-  }, [ferret, total]);
+    if (total === 0) {
+      setOpen(false);
+      setRow(undefined);
+      setRefusal(undefined);
+      setMenu(undefined);
+    }
+  }, [total]);
   if (now === undefined) return null;
   if (now.rules.length === 0 && now.damaged === undefined) return null;
   const owners = now.rules.filter(isOwners);
@@ -411,6 +420,8 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
               closeLabel="Close the rules"
               id={listId}
               onClose={() => {
+                // A rule being changed or removed holds the sheet: a tap beside it does not lose the words (its own Cancel and Save end it).
+                if (row !== undefined) return;
                 setOpen(false);
                 setRow(undefined);
                 setRefusal(undefined);
@@ -448,22 +459,28 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
             </BottomSheet>,
             document.body,
           )}
-      <ContextMenu
-        anchor={menu === undefined ? { x: 0, y: 0 } : { x: menu.x, y: menu.y, end: menu.end }}
-        ariaLabel="What to do with this rule"
-        items={
-          menuRule === undefined
-            ? []
-            : [
-                { key: 'change', label: `Change ${menuRule.id}`, onSelect: () => change(menuRule) },
-                { key: 'remove', label: `Remove ${menuRule.id}`, onSelect: () => remove(menuRule) },
-              ]
-        }
-        onClose={() => setMenu(undefined)}
-        open={menu !== undefined && menuRule !== undefined}
-        touch
-        triggerRef={trigger}
-      />
+      {/* At the body too: this panel stands in the chat's foot, which is inert while an item's own box is there. */}
+      {typeof document === 'undefined'
+        ? null
+        : createPortal(
+            <ContextMenu
+              anchor={menu === undefined ? { x: 0, y: 0 } : { x: menu.x, y: menu.y, end: menu.end }}
+              ariaLabel="What to do with this rule"
+              items={
+                menuRule === undefined
+                  ? []
+                  : [
+                      { key: 'change', label: `Change ${menuRule.id}`, onSelect: () => change(menuRule) },
+                      { key: 'remove', label: `Remove ${menuRule.id}`, onSelect: () => remove(menuRule) },
+                    ]
+              }
+              onClose={() => setMenu(undefined)}
+              open={menu !== undefined && menuRule !== undefined}
+              touch
+              triggerRef={trigger}
+            />,
+            document.body,
+          )}
     </div>
   );
 }
