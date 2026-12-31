@@ -172,6 +172,16 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys and the swipe still step. A wide head keeps
   the arrows and the clock beside the title. Rules (N) is also in the ferret's Options menu; it opens the list in a sheet over everything
   (`publishRulesEntry` / `useRulesEntry`). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
+- **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button. In it the item's head,
+  its cards and its row of tabs give way: one slim bar (the page's name and "Back"), the text, the answers in one row and the message box stay. Back is the bar's button,
+  Escape (unless a menu or window is open) and the phone's back (going in adds one history entry; the address does not change); nothing is unmounted, so what was typed and
+  the place read stay, and Approve stays pressable where it stood. A tab that is no document has no button.
+- **Tab names** are one or two words ("Costs", "Risk plan"): the guide a ferret reads (`core/asks/cli/lib/guide.ts`) says so with two examples. A row that holds more tabs than room scrolls
+  sideways (`PageTabs` with `sideways`): by the wheel, by a drag of the mouse and by an arrow at an end that is drawn only while more tabs wait beyond it; the tab on show is
+  always scrolled into sight and no name is cut with dots.
+- **Connected until proved otherwise.** The connection lines (the dead-computer bar, the offline line) hang over the top of the page (`.fy-status-float`, z 61: over an open item's sheet,
+  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing. A computer is said not to answer after **8 s** of silence
+  (`quiet.ts`), and "As of 3:42 PM" over a held body waits the same 8 s (`staleMarkGrace`) and no longer says "connecting": a held chat, list or item is drawn as it is.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
