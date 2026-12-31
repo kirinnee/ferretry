@@ -75,9 +75,9 @@ export interface UnreadMarks {
   readonly tasks: () => Promise<readonly TaskId[]>;
   readonly put: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
   readonly end: (task: TaskId, why: string) => Promise<void>;
-  /** Ends each that says one of these lines and nothing else, and whose task is no longer among those it is true of. */
+  /** Ends each that says one of these lines and nothing else, and whose task is no longer among those it is true of. One that cannot be ended holds back no other; it rejects then. */
   readonly over: (
-    mine: (line: string) => boolean,
+    mine: (line: string, task: TaskId) => boolean,
     still: Pick<ReadonlySet<string>, 'has'>,
     why: string,
   ) => Promise<void>;

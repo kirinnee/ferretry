@@ -37,7 +37,7 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
   /** The words the road was looked at with, and the ferrets told directly with no task. */
   const looked: RoadWord[] = [];
   const told: { readonly ferret: string; readonly text: string; readonly key: string }[] = [];
-  const over: { readonly still: string[]; readonly marks: string[] }[] = [];
+  const over: string[][] = [];
   /** What stands on the tasks: every line once, as the one road leaves it. */
   const left: { readonly task: string; readonly line: string; readonly toRead: string; readonly key: string }[] = [];
   /** The tasks each item of the lead links. */
@@ -98,10 +98,7 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
         for (const word of words) if (!left.some(each => each.key === word.key)) await word.leave();
       return new Map(words.map(word => [word.key, road.end]));
     },
-    over: async (mine, still) => {
-      const marks = left.map(each => each.line).filter(mine);
-      over.push({ still: [...still], marks });
-    },
+    over: async mine => void over.push(left.filter(each => mine(each.line, each.task)).map(each => each.line)),
     leave: async (task, line, toRead, key) => void left.push({ task, line, toRead, key }),
     takeWithin: () => 10,
     diagnostics,
@@ -258,10 +255,10 @@ describe('a pull request nobody takes, with no Warden there', () => {
     const w = world();
     await w.notices.reconcile([merge(1)]);
     await w.pass(1);
-    expect(w.over.at(-1)).toEqual({ still: ['F1'], marks: ['PR 1 of app waits for your merge'] });
+    expect(w.over.at(-1)).toEqual([]);
     await w.notices.reconcile([look({ task: 'F1' }, [], 1)]);
     await w.pass(1);
-    expect(w.over.at(-1)).toEqual({ still: [], marks: ['PR 1 of app waits for your merge'] });
+    expect(w.over.at(-1)).toEqual(['PR 1 of app waits for your merge']);
   });
 
   it('should keep what no ferret took early after a start, when nobody can tell yet who keeps that list', async () => {
@@ -275,7 +272,7 @@ describe('a pull request nobody takes, with no Warden there', () => {
     again.left.push(...first.left);
     await again.pass(1);
     // Early: nothing says whether it is still true; it is not taken off.
-    expect(again.over.at(-1)?.marks).toEqual([]);
+    expect(again.over.at(-1)).toEqual([]);
   });
 
   it('should tell the ferret of a pull request that names no task, once, and start nobody for it', async () => {
