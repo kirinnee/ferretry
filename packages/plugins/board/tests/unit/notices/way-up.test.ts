@@ -123,7 +123,7 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss']);
     await notices.take({ notices: [1] }, ferret('boss'));
     await pass(60);
-    expect(world.said).toHaveLength(3);
+    expect(world.said.map(each => `${each.to}: ${each.text.slice(0, 90)}`)).toHaveLength(3);
     expect(world.items).toEqual([]);
   });
 
