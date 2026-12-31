@@ -237,6 +237,33 @@ describe('a helper moves nothing', () => {
   });
 });
 
+describe('a line no message came for', () => {
+  test('goes to its lead by itself after ten minutes, once for a task, and starts nobody', async () => {
+    const w = await world();
+    const id = await planned(w, { triage: triage({ size: 'tiny', quick: true } as never) }, { assignee: 'h1' });
+    await focus(w, id, 'h1');
+    await w.done('h1', 'the pipe is laid');
+    const looks = async (minutes: number): Promise<void> => {
+      await w.host.clock.advance(minutes * 60_000);
+      await w.jobs.get('board-sweep')?.run(new AbortController().signal);
+      await w.host.settle();
+    };
+    await looks(1);
+    await looks(9);
+    expect(await w.heard('f1')).toBe('');
+    await looks(1);
+    expect(await w.heard('f1')).toMatch(new RegExp(`^Since your last turn: \\S+ says &${id} is done`, 'u'));
+    expect(await story(w, id)).toContain('no message went to its lead for ten minutes');
+    expect(await news(w)).toBe('');
+    await w.done('h1', 'the pipe is laid again');
+    await looks(1);
+    await looks(30);
+    expect((await w.heard('f1')).split('Since your last turn')).toHaveLength(2);
+    expect((await w.flow(id)).stage).toBe('work');
+    await w.host.stop();
+  });
+});
+
 describe('no event moves a task', () => {
   test('a merge moves nothing and is no quiet line; what others said stands in one', async () => {
     const { w, pr, looks, stop } = await withGitHub();
@@ -349,7 +376,7 @@ describe('no event moves a task', () => {
     await looks(id, seen => seen.includes('#41 merged'));
     okay(await w.stage(id, 'built'));
     await news(w);
-    await w.host.runJob('board-sweep');
+    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
     await w.host.settle();
     expect((await w.flow(id)).stage).toBe('built');
     expect(await news(w)).toContain(`(next: fy task stage ${id} done)`);

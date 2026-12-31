@@ -26,6 +26,9 @@ const rig = (tasks: readonly Task[], above: Readonly<Record<string, string>> = {
   const world = {
     ...{ tasks: [...tasks], lines: [] as readonly NewsLine[], writes: 0, asked: [] as string[] },
     ...{ over: new Set<string>(), unread: false, ms: 0, slow: 0 },
+    /** What went by itself; who is in a turn; the tasks an item waits for the owner on; those told of that way before. */
+    ...{ sent: [] as string[], keys: [] as string[], busy: new Set<string>(), asking: new Set<string>() },
+    ...{ alone: new Set<string>(), fails: undefined as 'stopped' | Error | undefined, warned: [] as string[] },
   };
   const news = new LeadNews({
     serial: { run: async (_key, work) => await work() },
@@ -49,8 +52,25 @@ const rig = (tasks: readonly Task[], above: Readonly<Record<string, string>> = {
       return world.over.has(ferret);
     },
     nowMs: () => world.ms,
+    asksOwner: async each => world.asking.has(each.id),
+    isQuiet: async ferret => !world.busy.has(ferret),
+    wentAlone: async id => world.alone.has(id),
+    markAlone: async id => void world.alone.add(id),
+    send: async (ferret, text, key) => {
+      if (world.fails instanceof Error) throw world.fails;
+      if (world.fails !== undefined) return world.fails;
+      world.sent.push(`${ferret}: ${text}`);
+      world.keys.push(key);
+      return undefined;
+    },
+    warn: message => void world.warned.push(message),
   });
-  return { world, news };
+  /** The Board's clock looks, `minutes` later. */
+  const later = async (minutes: number): Promise<void> => {
+    world.ms += minutes * 60_000;
+    await news.tidy();
+  };
+  return { world, news, later };
 };
 
 describe('what the lead reads when the Board moves nothing for it', () => {
@@ -159,6 +179,116 @@ describe('the lines that wait', () => {
     for (const each of tasks) await news.add(each, 'merged', `${each.id}.`);
     expect(await news.take('lead')).toBe('Since your last turn: F1. F2. F3. F4. F5. F6. F7. F8.');
     expect(await news.take('lead')).toBe('Since your last turn: F9. F10.');
+  });
+});
+
+describe('the lines no message came for', () => {
+  const F = 'Since your last turn: ';
+
+  it('should go by themselves after ten minutes, all of one lead in one message, and once', async () => {
+    const { world, news, later } = rig([task('F1'), task('F2'), task('F3', { owner: 'kit' })]);
+    await news.add(task('F1'), 'told', 'F1.');
+    await news.add(task('F2'), 'told', 'F2.');
+    await news.add(task('F3', { owner: 'kit' }), 'told', 'F3.');
+    await later(0);
+    await later(9);
+    expect(world.sent).toEqual([]);
+    await later(1);
+    expect(world.sent).toEqual([`lead: ${F}F1. F2.`, `kit: ${F}F3.`]);
+    expect(world.keys[0]).toBe('lead-news.F1-told-work+F2-told-work');
+    expect(world.lines).toEqual([]);
+    await later(30);
+    expect(world.sent).toHaveLength(2);
+  });
+
+  it('should never be a second message for the same task, whatever becomes of it: a later line waits for the next one', async () => {
+    const { world, news, later } = rig([task('F1')]);
+    await news.add(task('F1'), 'told', 'F1.');
+    await later(0);
+    await later(10);
+    const built = task('F1', { work: { kind: 'make', stage: 'built' } });
+    world.tasks = [built];
+    await news.add(built, 'ended', 'F1 again.');
+    await later(0);
+    await later(60);
+    expect(world.sent).toHaveLength(1);
+    expect(await news.take('lead')).toBe(`${F}F1 again.`);
+  });
+
+  it('should wait while its lead is in a turn, is not there, or an item about the task waits for the owner', async () => {
+    const { world, news, later } = rig([task('F1')]);
+    await news.add(task('F1'), 'told', 'F1.');
+    await later(0);
+    world.busy.add('lead');
+    await later(20);
+    world.busy.clear();
+    world.asking.add('F1');
+    await later(20);
+    world.asking.clear();
+    world.over.add('lead');
+    await later(20);
+    world.over.clear();
+    world.unread = true;
+    await later(20);
+    expect(world.sent).toEqual([]);
+    expect(world.lines).toHaveLength(1);
+    world.unread = false;
+    await later(1);
+    expect(world.sent).toEqual([`lead: ${F}F1.`]);
+  });
+
+  it('should go to the nearest one above a lead that ended for good', async () => {
+    const { world, news, later } = rig([task('F1', { owner: 'kit' })], { kit: 'lead' });
+    world.over.add('kit');
+    await news.add(task('F1', { owner: 'kit' }), 'told', 'F1.');
+    await later(0);
+    await later(10);
+    expect(world.sent).toEqual([`lead: ${F}F1.`]);
+  });
+
+  it('should say nothing of a task that moved, and nothing twice of a line that went beside a message', async () => {
+    const { world, news, later } = rig([task('F1'), task('F2')]);
+    await news.add(task('F1'), 'told', 'F1.');
+    await news.add(task('F2'), 'told', 'F2.');
+    await later(0);
+    world.tasks = [task('F1', { work: { kind: 'make', stage: 'done' } }), task('F2')];
+    await later(5);
+    expect(await news.take('lead')).toBe(`${F}F2.`);
+    await later(10);
+    expect(world.sent).toEqual([]);
+  });
+
+  it('should be kept when it did not arrive, and be tried again', async () => {
+    const { world, news, later } = rig([task('F1')]);
+    await news.add(task('F1'), 'told', 'F1.');
+    await later(0);
+    world.fails = 'stopped';
+    await later(10);
+    world.fails = new Error('the board takes no writes');
+    await later(1);
+    expect([world.sent, world.lines.length, world.alone.size]).toEqual([[], 1, 0]);
+    expect(world.warned).toEqual(['the lines for lead wait for its next message: Error: the board takes no writes']);
+    world.fails = undefined;
+    await later(1);
+    expect(world.sent).toEqual([`lead: ${F}F1.`]);
+  });
+
+  it('should carry eight at most, and a look that fails should be said and break nothing', async () => {
+    const tasks = Array.from({ length: 10 }, (_, at) => task(`F${String(at + 1)}`));
+    const { world, news, later } = rig(tasks);
+    for (const each of tasks) await news.add(each, 'told', `${each.id}.`);
+    await later(0);
+    await later(10);
+    expect(world.sent).toEqual([`lead: ${F}F1. F2. F3. F4. F5. F6. F7. F8.`]);
+    await later(1);
+    expect(world.sent[1]).toBe(`lead: ${F}F9. F10.`);
+    Object.defineProperty(world, 'lines', {
+      get: () => {
+        throw new Error('no file');
+      },
+    });
+    await later(1);
+    expect(world.warned).toEqual(['the lines that wait for a lead were not looked at: Error: no file']);
   });
 });
 

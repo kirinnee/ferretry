@@ -1,6 +1,7 @@
 /**
  * AN EVENT TELLS, IT MOVES NOTHING (docs/board.md "Only a lead moves a task"). What happened to a task waits here as one line until its lead gets a message
- * anyway, and is laid beside that one, several in one. It sends nothing, so it wakes nobody.
+ * anyway, and is laid beside that one, several in one. Where none comes for ten minutes the lines go by themselves, all for one lead in one message: only to a lead
+ * that runs and does nothing, so nobody is started for it; not while an item about the task waits for the owner, whose answer is that message; and once for a task.
  *
  * WHO HEARS IT is asked when a message goes in: the ferret that owns the task; where that one has ended for good, ITS lead, and so on up. Every message of
  * every ferret asks, so who started whom comes first, and how a ferret ended is looked up only for the ones between the owner and the ferret that asks. A lead that
@@ -18,6 +19,8 @@ const AT_ONCE = 8;
 const QUEUE = 'lead-news';
 /** A word that comes later than this may be thrown away by the one that asked (`WORK_RULE_WAIT_MS` of Ferrets), so the lines are left for the next message. */
 const IN_TIME_MS = 1_000;
+/** How long a line waits for a message to go beside, counted while the daemon runs. */
+const NEWS_WAIT_MS = 10 * 60_000;
 
 export interface LeadNewsPorts {
   readonly serial: SerialRun;
@@ -29,7 +32,19 @@ export interface LeadNewsPorts {
   /** Whether it has ended for good. Throws while nobody can tell. */
   readonly isOver: (ferret: string) => Promise<boolean>;
   readonly nowMs: () => number;
+  /** Whether an item about the task waits for the owner. */
+  readonly asksOwner: (task: Task) => Promise<boolean>;
+  /** Whether it runs and is in no turn, and is one the Board writes to: a helper is not. */
+  readonly isQuiet: (ferret: string) => Promise<boolean>;
+  /** Whether a line about this task went out by itself before. */
+  readonly wentAlone: (task: TaskId) => Promise<boolean>;
+  readonly markAlone: (task: TaskId, ferret: string) => Promise<void>;
+  /** `stopped`: it did not get it. The same `key` is one message. */
+  readonly send: (ferret: string, text: string, key: string, task: TaskId) => Promise<'stopped' | undefined>;
+  readonly warn: (message: string) => void;
 }
+
+const idOf = (line: NewsLine): string => `${line.task} ${line.key} ${line.line}`;
 
 /** Whether the line still says something its lead does not know. A task the scheduler lets wait for a slot has not been moved by its lead. */
 const isNews = (line: NewsLine, task: Task | undefined): task is Task =>
@@ -39,6 +54,9 @@ const isNews = (line: NewsLine, task: Task | undefined): task is Task =>
   (line.unheld !== true || task.assignee === null);
 
 export class LeadNews {
+  /** Since when each kept line waits, as this run of the daemon saw it. */
+  private readonly since = new Map<string, number>();
+
   constructor(private readonly ports: LeadNewsPorts) {}
 
   /** Keeps `line` for the lead of `task`, in the place of an older one about the same thing. */
@@ -75,6 +93,78 @@ export class LeadNews {
       if (left.length !== lines.length) await this.ports.keep(left);
       return given.length === 0 ? undefined : newsWords(given);
     });
+  }
+
+  /** On the Board's clock. Never rejects: what fails waits for the next look, or for a message of the lead. */
+  async tidy(): Promise<void> {
+    try {
+      for (const [ferret, lines] of await this.due()) await this.sendAlone(ferret, lines);
+    } catch (error) {
+      this.ports.warn(`the lines that wait for a lead were not looked at: ${String(error)}`);
+    }
+  }
+
+  /** The lines that waited long enough, by the lead that hears them now. */
+  private async due(): Promise<ReadonlyMap<string, readonly NewsLine[]>> {
+    const lines = await this.ports.lines();
+    const now = this.ports.nowMs();
+    const kept = new Set(lines.map(idOf));
+    for (const id of this.since.keys()) if (!kept.has(id)) this.since.delete(id);
+    for (const id of kept) if (!this.since.has(id)) this.since.set(id, now);
+    const waited = lines.filter(line => now - (this.since.get(idOf(line)) ?? now) >= NEWS_WAIT_MS);
+    const found = new Map<string, NewsLine[]>();
+    if (waited.length === 0) return found;
+    const tasks = new Map((await this.ports.tasks([...new Set(waited.map(each => each.task))])).map(t => [t.id, t]));
+    for (const line of waited) {
+      const task = tasks.get(line.task);
+      if (!isNews(line, task) || (await this.ports.wentAlone(task.id)) || (await this.ports.asksOwner(task))) continue;
+      const lead = await this.leadNow(task.owner);
+      if (lead === undefined || !(await this.ports.isQuiet(lead))) continue;
+      const its = found.get(lead) ?? [];
+      if (its.length < AT_ONCE) found.set(lead, [...its, line]);
+    }
+    return found;
+  }
+
+  /** Taken off the list first: the message that goes in now would lay them beside itself. */
+  private async sendAlone(ferret: string, due: readonly NewsLine[]): Promise<void> {
+    const ids = new Set(due.map(idOf));
+    const mine = await this.ports.serial.run(QUEUE, async () => {
+      const lines = await this.ports.lines();
+      // One that went beside a message meanwhile is not there any more.
+      const taken = lines.filter(line => ids.has(idOf(line)));
+      if (taken.length > 0) await this.ports.keep(lines.filter(line => !ids.has(idOf(line))));
+      return taken;
+    });
+    const [first] = mine;
+    if (first === undefined) return;
+    const text = newsWords(mine.map(each => each.line));
+    const got = await this.ports
+      .send(
+        ferret,
+        text,
+        `lead-news.${mine.map(each => `${each.task}-${each.key}-${each.stage}`).join('+')}`,
+        first.task,
+      )
+      .catch((error: unknown) => {
+        this.ports.warn(`the lines for ${ferret} wait for its next message: ${String(error)}`);
+        return 'stopped' as const;
+      });
+    if (got === 'stopped') {
+      await this.ports.serial.run(QUEUE, async () => await this.ports.keep([...mine, ...(await this.ports.lines())]));
+      return;
+    }
+    for (const task of new Set(mine.map(each => each.task))) await this.ports.markAlone(task, ferret);
+  }
+
+  /** The nearest one that is there for what `owner` leads; `undefined`: none, or nobody can tell now. */
+  private async leadNow(owner: string): Promise<string | undefined> {
+    try {
+      for (const each of await this.ports.lineage(owner)) if (!(await this.ports.isOver(each))) return each;
+    } catch {
+      return undefined;
+    }
+    return undefined;
   }
 
   /** Whether `ferret`, which gets a message now, is the nearest one there for what `owner` leads. `false` also while nobody can tell: the line waits. */
