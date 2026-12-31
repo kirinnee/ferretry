@@ -11,6 +11,10 @@ import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
+
+/** One reader for the file: a row that is drawn again keeps what it read. */
+const READER = inProcessReader();
 
 const daemon = daemonConnection('handoff-daemon');
 
@@ -70,13 +74,15 @@ beforeEach(() => {
 });
 afterEach(() => restoreObserver());
 
-const inSession = (handoffs: HandoffSource, row: TranscriptEntry = entry()) => (
-  <AttachmentGalleryProvider load={async () => new Blob()}>
-    <HandoffSourceProvider source={handoffs}>
-      <TranscriptRow answered entry={row} key={row.id} />
-    </HandoffSourceProvider>
-  </AttachmentGalleryProvider>
-);
+const inSession = (handoffs: HandoffSource, row: TranscriptEntry = entry()) =>
+  withDurianReader(
+    <AttachmentGalleryProvider load={async () => new Blob()}>
+      <HandoffSourceProvider source={handoffs}>
+        <TranscriptRow answered entry={row} key={row.id} />
+      </HandoffSourceProvider>
+    </AttachmentGalleryProvider>,
+    READER,
+  );
 
 const handoffOf = (view: Mounted): HTMLElement =>
   must(view.container.querySelector<HTMLElement>('.fy-handoff'), 'the hand-off');
