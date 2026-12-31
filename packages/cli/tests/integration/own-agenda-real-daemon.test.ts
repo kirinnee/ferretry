@@ -135,13 +135,15 @@ describe('two ferrets of one project', () => {
 });
 
 describe('a ferret and its own agenda', () => {
-  it('is stopped for a double of its own, with the command that writes into the one it has', async () => {
+  it('is told of its own open question under a like one, with the command that joins the two', async () => {
     const van = await file('van.yaml', asks('Pay of the driver', 'What does a driver earn?'));
     const first = itemIn(await ran('fx-heron', 'agenda', 'add', '--file', van));
     const again = await file('again.yaml', asks('The driver and the pay', 'What do we pay the driver?', 'Wages'));
-    const said = await refused('fx-heron', 'agenda', 'add', '--file', again);
-    expect(said).toContain(`^${first} «Pay of the driver»`);
-    expect(said).toContain(`fy agenda put ${first} --file f`);
+    const said = await ran('fx-heron', 'agenda', 'add', '--file', again);
+    const second = itemIn(said);
+    expect(second).not.toBe(first);
+    expect(said).toContain(`${first} «Pay of the driver»`);
+    expect(said).toContain(`fy agenda merge ${second} --into <its number> --same --why "<reason>"`);
   });
 });
 
@@ -164,8 +166,9 @@ describe('a question the owner answered or put away', () => {
     await ran('owner', 'agenda', 'dismiss', second, '--session', 'fx-cedar');
     const stopped = await add('oven-third', 'Buy the second oven?', 'Heat');
     expect(stopped.code).not.toBe(0);
-    expect(stopped.err + stopped.out).toContain('which the owner put away as not needed');
-    expect(stopped.err + stopped.out).toContain(`What they said: fy agenda show ${second}. Do not ask it again.`);
+    expect(stopped.err + stopped.out).toContain(
+      `The owner put ^${second} «Buy the second oven?» away as not needed: fy agenda show ${second}. If yours is another question: add it with --new.`,
+    );
 
     const next = await add('oven-next', 'Buy the second oven used, for half the price?', 'Used things');
     expect([next.code, next.err]).toEqual([0, '']);
