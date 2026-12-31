@@ -2,6 +2,9 @@ import {
   CodeCopy,
   type CodeNode,
   decoratedCodeNodes,
+  LOCATION_FENCE_LANGUAGE,
+  LocationChip,
+  parseLocationBlock,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   referenceIdentity,
   referenceTitle,
@@ -201,6 +204,11 @@ function decorated(proof: ReferenceProof | null, code: string, html: string | nu
 }
 
 export function HypermediaCode({ lang, text }: CodeSlotProps) {
+  const place = lang === LOCATION_FENCE_LANGUAGE ? parseLocationBlock(text) : null;
+  return place === null ? <CodeText lang={lang} text={text} /> : <LocationChip fix={place} />;
+}
+
+function CodeText({ lang, text }: Pick<CodeSlotProps, 'lang' | 'text'>) {
   const proof = useReferenceProof();
   const language = lang.toLowerCase();
   const html = useHighlight(language)(text, language);

@@ -87,6 +87,8 @@ export interface HypermediaProseProps {
   readonly fileKey?: string;
   /** The text is of strangers (see `ProseProps`): what stands for it until it is read, and when it cannot be. */
   readonly strangers?: ProseProps['strangers'];
+  /** What a person typed, where `text` is made of it for the reader (`as-typed.ts`): shown wherever the text itself is, and searched for references. */
+  readonly typed?: string;
   /** A ferret's own words: `%merge:owner/repo#7` alone in a paragraph is a card (`with-merge-cards.ts`). Not while the text is still arriving. */
   readonly mergeCards?: boolean;
 }
@@ -100,6 +102,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   plugins,
   fileKey,
   strangers,
+  typed,
   mergeCards = false,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
@@ -140,7 +143,11 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   const onPartLink = usePartLinks();
   const loadMedia = useMedia(strangers !== undefined);
   return (
-    <ReferenceProofProvider text={text} fileBase={fileLinks?.fileKeyPath(fileKey) ?? null} fileLinks={fileLinks}>
+    <ReferenceProofProvider
+      text={typed ?? text}
+      fileBase={fileLinks?.fileKeyPath(fileKey) ?? null}
+      fileLinks={fileLinks}
+    >
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it only hears the clicks of real links inside it */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: a link's Enter is a click */}
       <div
@@ -178,7 +185,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
             noted={reading.kind === 'plain' && (reading.reason !== 'capped' || fileKey !== undefined)}
             words={reading.kind === 'plain' && reading.reason === 'capped' ? TOO_LARGE_NOTE : PLAIN_TEXT_NOTE}
             reason={reading.kind === 'plain' ? reading.reason : ''}
-            text={text}
+            text={typed ?? text}
           />
         )}
         {line}

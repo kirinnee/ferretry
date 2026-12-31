@@ -106,8 +106,7 @@ message before sending it; nothing runs it for the agent. Its second line is the
 points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
-[fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message and that ferret's Queue panel
-(closed, top-level fences). Every other place shows such a block as code, and draws every part of Durian Markdown.
+[fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a ferret's own chat message. Every other place shows such a block as code, and draws every part of Durian Markdown.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
@@ -409,8 +408,8 @@ painted from the same theme tokens; the reader's theme decides what each looks l
 repaints them. A `chart` that names a colour is refused, and a Mermaid `%%{init}%%` that sets `theme`,
 `themeVariables` or `themeCSS` is ignored ([fy-render.md § Charts](fy-render.md#charts)).
 
-**An interactive `html` page looks like the app.** It draws in a chat message and in that ferret's Queue
-panel (every other place shows an `fy-render` block as code). It is transparent — it sits on the
+**An interactive `html` page looks like the app.** It draws in a ferret's own chat message
+(every other place shows an `fy-render` block as code). It is transparent — it sits on the
 chat column's own surface — and gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark,
 following a theme switch live) and a small component kit (`.fy-btn`, `.fy-range`, `.fy-toggle`,
 `.fy-bars`, `.fy-table`, …) inside its sandbox. It grows to its own height and never scrolls inside
@@ -475,7 +474,7 @@ An agenda item's body and tabs, a topic page's tabs and a task's brief, spec, cl
 Durian hypermedia, like the chat: one renderer, `WorkProse` (the shell's `ProseView`, `packages/app/src/prose/work-prose.tsx`),
 so one grammar, one proof before a link and one click behaviour. A surface that shows Work text imports it and no other;
 the board has no renderer of its own. The engine arrives the way it does for the chat (Conversation's lazy view; the
-shell's Markdown is drawn until it loads). **Every place draws every part of Durian Markdown**: the agenda, a topic, a task, a design, a spec, plans, a file, a pull request, a
+shell's Markdown is drawn until it loads). **Every place draws every part of Durian Markdown**: a letter between ferrets, a person's own message, one that waits in a queue, a line of the program's, the agenda, a topic, a task, a design, a spec, plans, a file, a pull request, a
 Pack's call, a skill. No page asks for it and none is without it; a new place, or a word about what a place may draw, is red in
 `packages/app/tests/unit/prose/every-place-draws.test.ts`. Four rules keep a Work surface from being a second chat:
 
@@ -502,6 +501,10 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
   the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` stay containers.
+- **A person's own words lose no letter by it** (`app/hypermedia/as-typed.ts`). A person types a message, not a document, so there the rule stands the other way round: only what
+  clearly reads as a mark is one (a heading, a bullet, a quote, a table that holds every cell, a closed fence or box, code, a link with an address of the web, and pairs
+  of `**`, `__`, `~~`, `*`, `_` around words), and everything else is the letter it is: `2*3*4`, `src/**/*.ts`, `List<Rose>`, `3. no`, `C:\*`, a line of `---`. Words with no mark
+  are not read at all and stand as they were typed; Copy, Edit and what a ferret gets are always what was typed. A test draws texts put together at random.
 - **The chat's door is never lent.** A `mermaid` or `fy-render` fence is a block of ours and no part of Durian Markdown: outside the chat it is the code it is.
   `WorkProse` sets its OWN reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer
   too, where a React portal carries the chat's context into the Board.

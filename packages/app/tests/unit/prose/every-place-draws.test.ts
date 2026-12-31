@@ -59,13 +59,7 @@ describe('every place that draws a text', () => {
       'packages/app/src/prose/prose-view.tsx',
       // One reference, no text.
       'packages/plugins/agenda/app/components/agenda-message.tsx',
-      // To be drawn by the one reader next: a person's own words, and the words of a Request beside them.
-      'packages/plugins/agenda/app/features/requests/allowed-text.tsx',
       'packages/plugins/conversation/app/composer/chip-reference.tsx',
-      'packages/plugins/conversation/app/queue/queue-prose.tsx',
-      'packages/plugins/conversation/app/queue/queue-prose.tsx',
-      'packages/plugins/conversation/app/transcript/agent-message-rows.tsx',
-      'packages/plugins/conversation/app/transcript/agent-message-rows.tsx',
       'packages/plugins/conversation/app/transcript/agent-message-rows.tsx',
       'packages/plugins/packs/app/components/card-parts.tsx',
       'packages/plugins/plugin-host/app/views/added-by-you.tsx',
