@@ -4,7 +4,7 @@ import { jobsCanBeStopped } from '../lib/auto-move-ports.ts';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
-import { proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
+import { LEAVE_HERE, proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
 import { StateMachineMembers, StateAutoMoveLedger, StateApprovedWaits } from '../adapters/index.ts';
 import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
@@ -278,12 +278,21 @@ function register({
     withdraw: async (sessionId, from, askId) => {
       await agenda.withdrawMove(sessionId, from, askId);
     },
-    propose: async (proposal, because, reading, standing, ranOut, why) => {
+    propose: async (proposal, because, reading, standing, ranOut, why, logins) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
         await agenda.proposeMove(
           proposal,
-          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing, ranOut, why),
+          proposalWords(
+            proposal,
+            ferret?.name ?? proposal.sessionId,
+            because,
+            reading,
+            standing,
+            ranOut,
+            why,
+            logins,
+          ),
         );
         return 'raised';
       } catch (error) {
@@ -308,9 +317,12 @@ function register({
       if (proposal === undefined) return 'applied';
       if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
       // No commits immediately. Its report is recovered from the durable answer feed by the separate drain.
-      if (answer.answer.effect !== 'approve') return 'applied';
+      // A card with logins in it is a choice: the login picked is the one it goes to ("Leave it here" is a No, applied as nothing).
+      const picked = answer.answer.effect === 'choose' ? answer.answer.choice : undefined;
+      if (answer.answer.effect === 'choose' ? picked === undefined || picked === LEAVE_HERE : answer.answer.effect !== 'approve')
+        return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
-      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
+      const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask, picked);
       return moved === 'moved' || moved === 'waiting' ? 'applied' : moved;
     },
   });
