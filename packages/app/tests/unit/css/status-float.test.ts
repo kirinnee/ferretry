@@ -35,6 +35,16 @@ describe('the connection lines', () => {
     const drawer = plain(readFileSync(resolve(repoRoot, 'packages/app/src/styles/drawer.css'), 'utf8'));
     expect(drawer).toMatch(/\.fy-drawer--overlay \{[^}]*z-index: 62;/u);
   });
+  it('stand in a strip whose class no other sheet of the app draws (a grid of that name put 14 px over every page)', async () => {
+    const others: string[] = [];
+    for await (const file of new Bun.Glob('packages/{app/src,plugins/*/app,core/*/app}/**/*.css').scan({
+      cwd: repoRoot,
+    })) {
+      if (file === 'packages/app/src/styles/shell.css') continue;
+      if (/\.fy-status(?![\w-])/u.test(plain(readFileSync(resolve(repoRoot, file), 'utf8')))) others.push(file);
+    }
+    expect(others).toEqual([]);
+  });
   it('draw nothing for a line that says nothing', () => {
     expect(shell).toMatch(/\.fy-status > \.fy-shell-line:empty,\s*\.fy-status-float > :empty \{\s*display: none;/u);
   });

@@ -60,10 +60,21 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           await run.shot(page, `status-float-head-${cell.name}`);
           const bar = await page.evaluate(() => {
             const box = document.querySelector('[data-test-bar]')?.getBoundingClientRect();
-            return { height: Math.round(box?.height ?? -1), top: Math.round(box?.top ?? -1) };
+            const size = (of: string) => Math.round(document.querySelector(of)?.getBoundingClientRect().width ?? -1);
+            return {
+              height: Math.round(box?.height ?? -1),
+              top: Math.round(box?.top ?? -1),
+              x: size('[data-test-bar] [data-dead-dismiss]'),
+              more: size('[data-test-bar] [data-dead-more]'),
+            };
           });
           if (cell.oneLine) expect(bar.height, 'one line').toBeLessThanOrEqual(48);
           expect(bar.height).toBeGreaterThan(20);
+          expect(bar.x, 'the X is there with a mouse too').toBeGreaterThanOrEqual(28);
+          if (cell.width >= 768) {
+            expect(bar.more, '"More" is only for a phone').toBe(0);
+            expect(bar.height, 'one row where there is room').toBeLessThanOrEqual(60);
+          }
           const reached = await page.evaluate(
             (names: readonly string[]) =>
               Object.fromEntries(

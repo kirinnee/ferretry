@@ -63,7 +63,7 @@ const page = async (says: boolean | undefined): Promise<HTMLElement> => {
 describe('a sign-in the machine itself holds, under Status', () => {
   it('has a block of its own, and Status does not say beside it that there is no login', async () => {
     const root = await page(true);
-    expect(root.querySelector('[data-status-machine]')?.className).toBe('fy-status');
+    expect(root.querySelector('[data-status-machine]')?.className).toBe('fy-status-view');
     expect(root.textContent).toBe('Garden tool as status, 60% left');
   });
 

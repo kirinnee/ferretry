@@ -21,8 +21,10 @@
 .fy-dead__bar {
   flex: none;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  /* One row where there is room for the words and the ways on beside each other; the ways go under the words where there is not. */
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 16px;
   padding: 8px 12px;
   border-bottom: var(--border-width) solid var(--border);
   background: var(--surface-2);
@@ -119,15 +121,17 @@
   inset-inline-end: 0;
   display: grid;
   place-items: center;
-  width: var(--target-floor, 44px);
-  height: var(--target-floor, 44px);
+  /* A floor of its own: with a mouse `--target-floor` is 0, and the X was not there at all. */
+  width: max(var(--target-floor, 44px), 32px);
+  height: max(var(--target-floor, 44px), 32px);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--fg-soft);
   cursor: pointer;
 }
-.fy-dead__more {
+/* With the bar's own class before it: the button's rule (`.kt-btn`) has the same weight alone and may come later. */
+.fy-dead__bar .fy-dead__more {
   display: none;
 }
 .fy-dead__short {
@@ -151,10 +155,18 @@
     overflow: hidden;
     white-space: nowrap;
   }
-  /* The short words on the one line (nothing cut off with dots: a name too long for the line is clipped, never ended with "…"), the whole sentence
-     under "More". */
+  /* The short words on the one line, the whole sentence under "More". The NAME gives way when it is too long for the line, never the words that
+     count ("is offline"), and nothing ends with dots. */
   .fy-dead__bar:not([data-more]) .fy-dead__short {
-    display: inline;
+    display: flex;
+  }
+  .fy-dead__who {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .fy-dead__what {
+    flex: none;
+    white-space: pre;
   }
   .fy-dead__bar:not([data-more]) .fy-dead__full {
     display: none;
@@ -182,7 +194,7 @@
     flex: none;
     min-height: var(--target-floor, 44px);
   }
-  .fy-dead__more {
+  .fy-dead__bar .fy-dead__more {
     display: inline-flex;
     flex: none;
     align-items: center;

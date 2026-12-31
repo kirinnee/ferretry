@@ -34,7 +34,10 @@ describe('the lines at the top', () => {
         document.querySelector('[data-slot="status-float"]')?.append(line);
         const empty = document.createElement('p');
         empty.className = 'fy-shell-line';
-        document.querySelector('[data-slot="status"]')?.append(empty);
+        // Two more empty things, as the views of a real computer leave there: nothing stands between them either.
+        document
+          .querySelector('[data-slot="status"]')
+          ?.append(empty, document.createElement('div'), document.createElement('div'));
       });
       await run.shot(page, 'status-float-390-line');
       const after = await read();

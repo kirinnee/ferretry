@@ -214,7 +214,10 @@ export function DeadComputerBar({ daemon }: { readonly daemon: string }) {
     <div className="fy-dead__bar" role="status" data-dead-bar="" data-more={more ? '' : undefined}>
       <p className="fy-dead__line">
         {/* On a phone the one line says it short, whole words ("Maple is offline"); the whole sentence stands under "More". */}
-        <span className="fy-dead__short" data-dead-short="">{`${machine} is offline`}</span>
+        <span className="fy-dead__short" data-dead-short="">
+          <span className="fy-dead__who">{machine}</span>
+          <span className="fy-dead__what">{' is offline'}</span>
+        </span>
         <span className="fy-dead__full">{silentLine(machine, state.since, Date.now())}</span>
       </p>
       <DeadWays daemon={daemon} machine={machine} again={() => runtime.tryAgain(daemon)} />

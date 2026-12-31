@@ -488,23 +488,6 @@
   background: rgb(255 255 255 / 0.28);
   color: inherit;
 }
-/* A phone: the Menu button stands on this line too (four tools with the search and the X would be 36 px each), and the four tabs with two-digit numbers must still
-   stand whole: tighter tools, a closer number and a size down in the words buy the 32 px it takes. */
-@container inbox-head (max-width: 419.98px) {
-  .fy-inbox-head__filters .kt-tab,
-  .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
-    gap: 3px;
-    padding-inline: 2px;
-    font-size: 13px;
-  }
-  .fy-inbox-head__n {
-    padding: 0 2px;
-  }
-  .fy-inbox-head__tool,
-  .kt-btn.fy-inbox-head__tool {
-    width: 2rem;
-  }
-}
 @container inbox-head (min-width: 480px) {
   .fy-inbox-head__filters .kt-tab,
   .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
@@ -565,6 +548,23 @@
 @media (pointer: coarse) {
   :root .fy-inbox-head__tool {
     min-width: 2.25rem;
+  }
+}
+/* A phone: the Menu button stands on this line too (four tools with the search and the X would be 36 px each), and the four tabs with two-digit numbers must still
+   stand whole: tighter tools (said with `:root` and after the tools' own rules, which would win otherwise), a closer number and a size down in the words buy the 32 px it takes. */
+@container inbox-head (max-width: 419.98px) {
+  .fy-inbox-head__filters .kt-tab,
+  .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {
+    gap: 3px;
+    padding-inline: 2px;
+    font-size: 13px;
+  }
+  .fy-inbox-head__n {
+    padding: 0 2px;
+  }
+  :root .fy-inbox-head__tool {
+    width: 2rem;
+    min-width: 2rem;
   }
 }
 .fy-inbox-head__tool:not(.kt-btn) {
