@@ -82,12 +82,11 @@ export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
     tasks: z.array(z.string().min(1).max(40)).min(1).max(1_000),
     topics: z.array(z.string().min(1).max(40)).min(1).max(1_000),
   }),
-  /** Nothing the owner wrote asks for his yes (the project and the topic say "Ask me first" nowhere): the lead decided. */
-  z.strictObject({ kind: z.literal('lead') }),
   /** The owner said yes to this one merge (the ask that carried it). */
   z.strictObject({ kind: z.literal('owner-yes'), ask: z.string().min(1).max(40) }),
 ]);
-export type MergeConsentSource = z.infer<typeof MergeConsentSourceSchema>;
+/** `lead`: nothing written asks for a yes, so the lead decided. In the daemon alone: no route carries it, so the shape above stays as it is. */
+export type MergeConsentSource = z.infer<typeof MergeConsentSourceSchema> | { readonly kind: 'lead' };
 
 /** The ferret ids a grant may name: exactly what Ferrets accepts as an id (one rule, owned by Ferrets; it is also the record's file name). */
 export const MergeGrantFerretSchema = z
