@@ -475,7 +475,7 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
     should(sent).have.length(1);
     should(sent[0]).containEql({ to: 'nova' });
     should(sent[0]?.text).equal(
-      '&F1 is finished, and no item of yours tells the owner. Put the result on an item that names &F1 (its links, or its words) as you would for anything the owner should read. If none does in 10 minutes, the ferret above you is asked to.',
+      '&F1 is finished, and no item of yours tells the owner. Put the result on an item that names &F1 (its links, or its words) as you would for anything the owner should read. If none does in 10 minutes, it goes to the ferret above you, and with none left it stands on the task.',
     );
     should(world.left).eql([]);
   });

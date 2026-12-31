@@ -20,7 +20,7 @@ const world = () => {
   const looked: RoadWord[] = [];
   const left: string[][] = [];
   const told: string[][] = [];
-  const over: { marks: string[]; still: string[] }[] = [];
+  const over: string[][] = [];
   const warned: string[] = [];
   const act = async (name: string, does: () => void): Promise<void> => {
     if (state.fails.has(name)) throw new Error(`${name} is busy`);
@@ -33,17 +33,12 @@ const world = () => {
       await act('look', () => void looked.push(...words));
       return new Map(words.map(word => [word.key, state.end]));
     },
-    over: async (mine, still) =>
-      await act(
-        'over',
-        () =>
-          void over.push({
-            marks: ['green #1 waits for your merge', 'green #1 waits: no ferret took it', 'something else'].filter(
-              mine,
-            ),
-            still: [...still],
-          }),
-      ),
+    /** What stands on the tasks: a merge and one nobody took on each of two, and something else. */
+    over: async mine =>
+      await act('over', () => {
+        const lines = ['green #1 waits for your merge', 'green #1 waits: no ferret took it', 'something else'];
+        over.push(['F1', 'F2'].flatMap(task => lines.filter(each => mine(each, task)).map(each => `${task} ${each}`)));
+      }),
     tell: async (...words) => await act('tell', () => void told.push(words)),
     warn: message => void warned.push(message),
   };
@@ -107,9 +102,12 @@ describe('what is left about a pull request', () => {
     await w.run(items);
     await w.run(items, true);
     should(w.over).eql([
-      { marks: ['green #1 waits for your merge', 'green #1 waits: no ferret took it'], still: ['F1'] },
-      { marks: ['green #1 waits for your merge'], still: ['F1'] },
+      ['F1 green #1 waits for your merge', 'F2 green #1 waits for your merge', 'F2 green #1 waits: no ferret took it'],
+      ['F1 green #1 waits for your merge', 'F2 green #1 waits for your merge'],
     ]);
+    // Of two pull requests of one task, the merged one goes while the other still waits.
+    await w.run([{ about: 'merge', lead: 'nova', lines: [line(2, 'F1')] }]);
+    should(w.over.at(-1)).containEql('F1 green #1 waits for your merge');
   });
 
   it('should come again when anything of it did not go through, and hold back nothing else', async () => {
