@@ -980,9 +980,9 @@ const MORE_ALL = [
   'Not needed',
 ];
 const EXPECTED = {
-  Menu: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
-  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
-  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
+  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 0, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
+  Swipe: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
 } as const;
 
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
@@ -1011,7 +1011,9 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
     const menu = (await page.locator('[role=menu] [role=menuitem]').allInnerTexts()).map(text => text.trim());
-    expect(menu).toEqual([...want.menu]);
+    // On a phone the clock is not in the head: Later is the first entry under the Menu / steps entries, the rest is as it was.
+    expect(menu).toContain('Later');
+    expect(menu.filter(label => label !== 'Menu' && label !== 'Later')).toEqual([...want.menu]);
     if (shots !== undefined)
       await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-menu-390.jpg`, type: 'jpeg', quality: 80 });
     await page.keyboard.press('Escape');
@@ -1019,13 +1021,9 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
 
     // One Later, with Change and Undo, checked on the machine for THIS item.
     expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
-    if (mode === 'Menu') {
-      await page.locator('[data-deck] [data-ask-more]').first().click();
-      await sleep(500);
-      await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
-    } else {
-      await page.locator('[data-deck] [data-ask-later]').click();
-    }
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(500);
+    await page.getByRole('menuitem', { name: mode === 'Menu' ? /^Later: 1 hour$/u : /^Later$/u }).click();
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
     expect(await laterBar().innerText()).toMatch(/back at/iu);
@@ -1097,7 +1095,9 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   const first = await title();
   const key = KEY_OF[first];
   expect(key, 'the first card is a known item: ' + first).toBeDefined();
-  await page.locator('[data-deck] [data-ask-later]').click();
+  await page.locator('[data-deck] [data-ask-more]').first().click();
+  await sleep(500);
+  await page.getByRole('menuitem', { name: /^Later$/u }).click();
   await laterBar().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect((await stateOf(key as string)).snoozed).toBe(true);

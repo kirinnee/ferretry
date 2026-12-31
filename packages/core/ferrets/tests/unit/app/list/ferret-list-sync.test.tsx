@@ -2,7 +2,7 @@
  * THE LIST ON SCREEN, FROM DEVICE SYNC: the quiet "as of" line over a copy, the lines for a lost or locked link, the offer of
  * the older stopped ferrets, the outdated marks read when the menu opens, and the order that holds still under a hand.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import {
   installManualClock,
   type ManualClock,
@@ -19,6 +19,14 @@ import { listedOf } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type FakeSync, fakeSync } from './fake-sync.ts';
 import { type ListDaemon, listDaemon, summary } from './support.ts';
+import { staleMarkGrace } from '@ferretry/app/ui';
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
 
 const SCREENS: readonly ScreenRef[] = [
   { plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' },

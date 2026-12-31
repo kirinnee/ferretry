@@ -694,9 +694,9 @@ describe('the side column', () => {
   // U-L: v4 keeps its fleet column on the LEFT of every page. The built-in default says so (`side.at: left`); a layout that
   // names no edge (every layout saved before the field) keeps the column on the right (`layout.test.ts` holds that).
   const orderOf = (container: HTMLElement): string[] =>
-    // The zero-width grab handle (ui/resize-handle, r10 S3) is a sibling of the side column but is not a column.
+    // The zero-width grab handle (ui/resize-handle, r10 S3) and the hanging connection lines are siblings of the side column but are not columns.
     [...(container.querySelector('.fy-columns')?.children ?? [])]
-      .filter(node => !node.classList.contains('fy-resize'))
+      .filter(node => !node.classList.contains('fy-resize') && node.getAttribute('data-slot') !== 'status-float')
       .map(node => node.getAttribute('data-slot') ?? '');
 
   test('U-L: the default layout draws the side column first, before the page, on the left', async () => {
@@ -881,16 +881,16 @@ describe('a screen the side column holds', () => {
     );
   });
 
-  test('a right-hand column that holds another screen keeps its edge: it stays beside the page and the drawer holds no list', async () => {
+  test('a right-hand column that holds another screen keeps its edge: it stays beside the page, and the drawer holds the ferret list as well', async () => {
     const app = await bootApp({
       surfaces: [inbox, ferretList],
       machines: ['d1'],
       path: '/d/d1/lanes',
-      storage: holdingInboxOnTheRight(),
+      storage: holdingInboxOnTheRight('list'),
     });
     view = app.view;
     expect(app.view.container.querySelector('.fy-side--right')?.textContent).toContain('inbox page');
-    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+    expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('ferret rows');
   });
 
   test('a right-hand column that holds another screen: visiting that screen shows its page, never the side-bar message', async () => {

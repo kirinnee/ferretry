@@ -1,6 +1,6 @@
 // The last round of the list review (N1–N4): what the list does while a full read is pending, when an answer to "Show all"
 // is too late, whose rows the polled and the kept list are, and the picture of a locked list with nothing saved.
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { createElement as h } from 'react';
 import { deviceControls } from '@ferretry/app';
 import {
@@ -15,6 +15,14 @@ import { usePolledList } from '../../../../app/features/list/use-polled-list.ts'
 import { type FakeSync, fakeSync } from './fake-sync.ts';
 import { type ListDaemon, listDaemon, summary } from './support.ts';
 import { interact, mount } from '../support/dom.ts';
+import { staleMarkGrace } from '@ferretry/app/ui';
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
 const running = summary('running', { state: 'working' });
 const stopped = (id: string) => summary(id, { state: 'stopped' });
 const screen = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];

@@ -104,6 +104,17 @@
   font-size: 1rem;
   font-weight: 600;
 }
+.fy-overlay__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
 .fy-overlay__close {
   display: inline-flex;
   align-items: center;

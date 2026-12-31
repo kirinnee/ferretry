@@ -1,5 +1,6 @@
 import { pageClock } from '../../../support/app/page-clock.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { staleMarkGrace } from '@ferretry/app/ui';
 import { DaemonCallError, type DeviceSync, type ObjectView } from '@ferretry/app';
 import { JsonValueSchema } from '@ferretry/std';
 import { ensureDom, mount, type Mounted, WithAppHooks } from '@ferretry/app/testing';
@@ -124,6 +125,14 @@ const waitFor = async (
 };
 
 const views: Mounted[] = [];
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
+
 afterEach(async () => {
   for (const view of views.splice(0)) await view.unmount();
   await forgetOutbox('alpha');
@@ -163,7 +172,7 @@ describe('the chat opens from what the device held', () => {
       () => text(view),
     );
     expect(view.container.querySelector('[data-stale-mark]')?.textContent ?? '').toMatch(
-      /^As of \d{1,2}:\d{2} (AM|PM).*\. Newer messages are not here yet; connecting\.$/u,
+      /^As of \d{1,2}:\d{2} (AM|PM).*\. Newer messages are not here yet\.$/u,
     );
 
     // The machine answers again: the live transcript replaces the held one and the mark goes.

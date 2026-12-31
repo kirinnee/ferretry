@@ -170,6 +170,24 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`The owner wrote about ^A3 (title):`); the ask stays open. It carries the whole item: its title, its question
   and every choice. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **An open item is the item and the message box, nothing else, and its head is ONE line.** The sheet starts at the top of the ferret's column
+  (its head and tabs are covered, on a phone and in a wide pane; the side list stays), and no "N rules you gave" line stands over the message box.
+  The head is the title (one line; one that is too wide slides to its end and back, paused while held, hovered or focused; where motion is
+  reduced it is whole and scrolls by hand, never cut with dots; a press shows it whole), the item's number, "…" and the X. On a phone the
+  "…" menu holds, in this order, Menu (opens the drawer: the covered title bar's button), "Item 3 of 8", Previous item, Next item, Later,
+  then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys step (the swipe only in Answer quickly). A closed item (Inbox, Done)
+  keeps the "…" on a phone too, with Menu, its place, Previous, Next, Rules and Copy link. A wide head keeps
+  the arrows and the clock beside the title. Rules (N) is also in the ferret's Options menu; it opens the list in a sheet over everything
+  (`publishRulesEntry` / `useRulesEntry`: every panel of a ferret puts in an entry of its own, the newest is asked, and a panel that goes takes away only its own; no rules, no sheet; the menu of one rule is drawn beside the sheet, at the body). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
+- **Connected until proved otherwise.** The connection lines (the dead-computer bar, the offline line) hang over the top of the page (`.fy-status-float`, z 61: over an open item's sheet,
+  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing. A computer is said not to answer after **8 s** of silence
+  (`quiet.ts`), and "As of 3:42 PM" over a held body waits the same 8 s (`staleMarkGrace`) and no longer says "connecting": a held chat, list or item is drawn as it is.
+  The bar has an X that puts it away until the next silence; on a phone it is ONE line of 44 px (the sentence, Try again, "More" for the other ways, the X) and, like
+  the "As of" line (which hangs in the same place, so a chat's message box never moves for it), it hangs BELOW the head of what is open (the chat's row, an item's title row),
+  never on its Menu, X, dots or tabs. Time a page was away (hidden, frozen, asleep) is no silence: when the page is in sight again both clocks (`quiet.ts` `resume`, the mark's
+  grace) begin anew and a connection that is back within the grace is never seen to have gone. **Still open:** the lines of plugins in the status strip (a relay line, parts closed,
+  a passkey wanted) still push the page; "is offline" on Settings pages and an empty list still comes after 3 s; the bar for ANOTHER computer inside an open item is still in the flow;
+  the bad-network walk (`warm-return.ts`) reads the mark at the first draw and will say "not shown to be held".
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
