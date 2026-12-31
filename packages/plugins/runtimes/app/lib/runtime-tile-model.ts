@@ -9,8 +9,11 @@
  * page, is the one that refuses a start.
  */
 
+import { tighterWindow, wholeLeft } from '@ferretry/app/ui';
+import { modelWords } from '../../contract/index.ts';
+import { accountHealthView } from './account-health-view.ts';
 import type { AccountPickerOption } from './daemon-picker-model.ts';
-import { leftRank } from './login-left.ts';
+import { leftRank, loginLeft } from './login-left.ts';
 
 /** When the login's limit lifts, in epoch milliseconds; `null` when the reading names no time. */
 export const limitLiftsAt = (quota: NonNullable<AccountPickerOption['quota']>): number | null => {
@@ -152,4 +155,58 @@ export const tileOrder = (
       .map(option => option.wrapper),
     ...fresh.filter(option => !usable(option)).map(option => option.wrapper),
   ];
+};
+
+/** What a card says in place of its percent when nobody has read what is left on its login. Never 100 and never 0. */
+export const NOT_READ_YET = 'Not read yet';
+
+/** What one card says, line by line: the same three on every card (the name and what is left; the model and the harness; the bar and when it refills). */
+export interface CardWords {
+  /** Line one, left: the runtime's name, whole. */
+  readonly name: string;
+  /** Line one, right: "87% left", "Not read yet", or the words of a reading too old to trust. */
+  readonly leftWords: string;
+  /** The percent that fills the bar; absent when none stands, and then the bar is empty with a dashed edge. */
+  readonly left?: number;
+  /** Line two: "Opus 5.6 · Claude Code", and the login only when its name is not in the runtime's name already. */
+  readonly second: string;
+  /** Line three, beside the bar: "refills Sat"; a loud word instead when the login needs a person. */
+  readonly refill?: string;
+  /** The login needs a person ("Needs sign-in"): said loud in place of the refill. "Refresh due" renews itself and is never said. */
+  readonly problem?: string;
+}
+
+/**
+ * The login of a runtime as a card says it: the last part of its name ("Claude · Work" is "Work"), and nothing when that part is only the harness
+ * again ("Claude" under "Claude Code"): a card that says one thing three times says nothing.
+ */
+const loginOf = (option: AccountPickerOption): string | undefined => {
+  const name = option.loginName.split(' · ').at(-1)?.trim() ?? '';
+  const harness = option.toolName.toLowerCase();
+  return name === '' || harness.startsWith(name.toLowerCase()) ? undefined : name;
+};
+
+/** The words of one card. `old`: its reading is too old to trust, so it says that in place of its figures. */
+export const cardWords = (option: AccountPickerOption, now: number, old: boolean): CardWords => {
+  // The one window that runs out first, with when it refills; a login that counts in money says the money, and has no bar to fill.
+  const read = old ? undefined : loginLeft(option.quota, now);
+  const window = tighterWindow(read?.fiveHour, read?.week);
+  const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
+  const needsPerson = health !== null && health.tone !== 'ok' && option.health?.word !== 'refresh_due';
+  const model = option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models);
+  const login = loginOf(option);
+  const named = login !== undefined && !option.displayName.toLowerCase().includes(login.toLowerCase());
+  return {
+    name: option.displayName,
+    leftWords: old
+      ? OLD_READING
+      : window !== undefined
+        ? `${String(wholeLeft(window.left))}% left`
+        : (read?.money ?? NOT_READ_YET),
+    ...(window === undefined ? {} : { left: window.left }),
+    second: [model, option.toolName, named ? login : undefined]
+      .filter((part): part is string => part !== undefined && part !== '')
+      .join(' · '),
+    ...(needsPerson ? { problem: health.label } : window?.resets === undefined ? {} : { refill: window.resets }),
+  };
 };

@@ -410,46 +410,100 @@ describe('the runtime tiles', () => {
     expect(tiles(drafted.view).map(candidate => candidate.dataset.runtimeTile)).toContain('claude-made');
   });
 
-  it('say the CLI name and model first, then the agent and the account', async () => {
+  it('draw three lines on every card: the name and what is left, the model and the harness, the bar and when it refills', async () => {
     const { view } = await draw(
       storeOf(
         {
           wrapper: 'claude-a',
           displayName: 'Claude A',
-          loginName: 'Claude',
+          loginName: 'Claude · Studio',
           toolName: 'Claude Code',
           defaultModel: 'opus[1m]',
         },
         { wrapper: 'codex-c', displayName: 'ChatGPT', loginName: 'ChatGPT', toolName: 'Codex' },
       ),
+      [{ agent: 'login-claude-a', fiveHourPercent: 13, fiveHourResetAt: NOW + 3 * 24 * HOUR }],
     );
     const claude = tile(view, 'claude-a');
-    // Line one: what one types (the wrapper) then the model; line two: the agent and the account. No harness badge, no "tool picks" sentence.
-    expect(claude.querySelector('.fy-agent-row__cli')?.textContent).toBe('claude-a');
-    expect(claude.querySelector('.fy-agent-row__model')?.textContent).toBe('Opus (1M context)');
-    expect(claude.querySelector('.fy-agent-row__second')?.textContent).toBe('Claude Code · Claude');
-    expect(claude.querySelector('[data-runtime-harness]')).toBeNull();
-    expect(claude.textContent).toStartWith('claude-a');
+    const words = (card: HTMLElement, part: string) => card.querySelector(`.fy-rt-card__${part}`)?.textContent;
+    expect(words(claude, 'name')).toBe('Claude A');
+    expect(words(claude, 'left')).toBe('87% left');
+    // The model, the harness, and the login: its name is not in the runtime's name, so it is said once.
+    expect(words(claude, 'second')).toBe('Opus (1M context) · Claude Code · Studio');
+    expect(words(claude, 'refill')).toMatch(/^refills /u);
+    expect(claude.querySelector('.fy-usage-bar__fill')).not.toBeNull();
     const codex = tile(view, 'codex-c');
-    expect(codex.querySelector('.fy-agent-row__cli')?.textContent).toBe('codex-c');
-    // No model set: no model word at all.
-    expect(codex.querySelector('.fy-agent-row__model')).toBeNull();
-    expect(codex.querySelector('.fy-agent-row__second')?.textContent).toBe('Codex · ChatGPT');
+    // No model set: no model word. The login is the runtime's own name: never said twice.
+    expect(words(codex, 'second')).toBe('Codex');
     expect(codex.textContent).not.toContain('@');
+    expect(claude.querySelector('[data-runtime-harness]')).toBeNull();
   });
 
-  it('say the name a person gave first on line two, and none when there is no name or it is the CLI name', async () => {
+  it('say the login only when its name is not in the runtime’s name already', async () => {
     const { view } = await draw(
       storeOf(
-        { wrapper: 'claude-a', displayName: 'Studio', called: 'Studio' },
-        { wrapper: 'claude-d', displayName: 'Claude D' },
+        { wrapper: 'claude-a', displayName: 'Claude Work', loginName: 'Claude · Work' },
+        { wrapper: 'claude-d', displayName: 'Claude D', loginName: 'Claude · Work' },
       ),
     );
-    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__called')?.textContent).toBe('Studio');
-    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__second')?.firstElementChild?.className).toContain(
-      'fy-agent-row__called',
-    );
-    expect(tile(view, 'claude-d').querySelector('.fy-agent-row__called')).toBeNull();
+    expect(tile(view, 'claude-a').querySelector('.fy-rt-card__second')?.textContent).toBe('Claude Code');
+    expect(tile(view, 'claude-d').querySelector('.fy-rt-card__second')?.textContent).toBe('Claude Code · Work');
+  });
+
+  it('say "Not read yet" in grey with an empty dashed bar where nothing was read, never 100 and never 0', async () => {
+    const { view } = await draw(storeOf(...ROSTER), [{ agent: 'login-claude-a', fiveHourPercent: 40 }]);
+    const unread = tile(view, 'codex-c');
+    expect(unread.querySelector('.fy-rt-card__left')?.textContent).toBe('Not read yet');
+    expect(unread.querySelector('.fy-rt-card__left')?.getAttribute('data-state')).toBe('unread');
+    expect(unread.querySelector('.fy-usage-bar__track')?.hasAttribute('data-unknown')).toBe(true);
+    expect(unread.querySelector('.fy-usage-bar__fill')).toBeNull();
+    expect(unread.textContent).not.toContain('100%');
+    expect(unread.textContent).not.toContain('0%');
+    expect(tile(view, 'claude-a').querySelector('.fy-usage-bar__track')?.hasAttribute('data-unknown')).toBe(false);
+  });
+
+  it('put the ones that were read first, most left on top, and those not read after them', async () => {
+    const { view } = await draw(storeOf(...ROSTER), [
+      { agent: 'login-claude-a', fiveHourPercent: 90 },
+      { agent: 'login-claude-d', fiveHourPercent: 20 },
+    ]);
+    // claude-d (80 left) before claude-a (10 left), then codex-c nobody read; claude-b cannot start and is folded.
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['claude-d', 'claude-a', 'codex-c']);
+  });
+
+  it('say loud that a login needs signing in, and nothing at all of one that renews itself', async () => {
+    const store = new AccountPickerStore({
+      catalog: async () => ({
+        accounts: ROSTER.slice(0, 1)
+          .concat(ROSTER[3])
+          .map(account => pickerAccount(account)),
+      }),
+      health: async () => ({
+        health: healthMap(
+          pickerHealth('login-claude-a', 'refresh_due'),
+          pickerHealth('login-claude-d', 'needs_sign_in'),
+        ),
+        error: null,
+      }),
+      checkHealth: async () => ({ health: new Map(), error: null }),
+    });
+    const { view } = await draw(store, [
+      { agent: 'login-claude-a', fiveHourPercent: 10 },
+      { agent: 'login-claude-d', fiveHourPercent: 10 },
+    ]);
+    expect(tile(view, 'claude-a').textContent).not.toContain('Refresh due');
+    expect(tile(view, 'claude-a').textContent).not.toContain('refresh');
+    expect(tile(view, 'claude-d').querySelector('.fy-rt-card__problem')?.textContent).toBe('Needs sign-in');
+  });
+
+  it('have no ellipsis anywhere in a card: words wrap', () => {
+    // The cards' sheet cuts nothing with dots (a name is whole; two of one login differ at the END of their names).
+    const css = require('node:fs').readFileSync(
+      require('node:path').join(import.meta.dir, '../../../app/components/runtime-words.css'),
+      'utf8',
+    ) as string;
+    expect(css).not.toContain('text-overflow');
+    expect(css).toContain('overflow-wrap: anywhere');
   });
 
   it('say above the tiles, once, that none can start and when the first is back, and prefill nothing', async () => {
