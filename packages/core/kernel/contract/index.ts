@@ -24,7 +24,6 @@ export * from './kernel.ts';
 export * from './notification-filter.ts';
 export * from './once.ts';
 export * from './pacer.ts';
-export * from './bypass.ts';
 export * from './config-waiting.ts';
 export * from './newer-file.ts';
 export * from './terminal-line.ts';

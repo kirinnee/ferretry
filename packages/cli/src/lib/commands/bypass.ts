@@ -2,7 +2,7 @@
  * `fy bypass [code] --why "<one sentence>"`: a ferret asks the owner for the very call that was just refused it (docs/bypass.md). The refusal
  * carries this line ready. The daemon holds the call: nothing but the code and the reason is sent, so what runs is what was refused.
  */
-import { BypassAskAnswerSchema } from '@ferretry/kernel/contract';
+import { BypassAskAnswerSchema } from '@ferretry/kernel/contract/bypass';
 import { optionText } from '../argv.ts';
 import { EXIT, ShellError } from '../errors.ts';
 import type { ShellVerb } from '../shell-context.ts';
