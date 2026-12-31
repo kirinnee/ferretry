@@ -163,7 +163,7 @@ describe('the card', () => {
     [
       'POST /v1/pulls/:project/:number/merge',
       '/v1/pulls/alpha/12/merge',
-      'Wren asks to merge the pull request 12 of the…',
+      'Wren asks to merge the pull request 12 of the project garden',
       'project garden.',
     ],
     [
@@ -177,8 +177,8 @@ describe('the card', () => {
     const { raised, says } = await asked({}, call(key.slice(0, key.indexOf(' ')), path, {}), key);
     expect(raised[0]?.title).toBe(title);
     expect(says).toContain(words);
-    // The sentence stands on the card only when its title does not say all of it.
-    expect(raised[0]?.why.includes(' asks ')).toBe(title.endsWith('…'));
+    // The title says all of it, so the card does not say it again.
+    expect(raised[0]?.why).not.toContain(' asks ');
   });
 
   test('asked twice it is one card; with no code it is the last call that was refused', async () => {
@@ -332,6 +332,16 @@ describe('Allow', () => {
     expect(asks.told[0]?.text).not.toContain('P7');
   });
 
+  test('the answer stands after a blank line, so the first paragraph the chat shows holds none of it', async () => {
+    const w = await asked({ answer: () => jsonResponse({ id: 'P7' }) }, call('GET', '/v1/hosts'), 'GET /v1/hosts');
+    await w.press('A1', { ...ALLOW, text: 'thanks' });
+    const text = w.told[0]?.text ?? '';
+    const [shown, ...behind] = text.split('\n\n');
+    expect(shown).toMatch(/^\[ferretry\] The owner allowed “[^”]+”\. It is done\. Their words: “thanks”$/u);
+    expect(shown).not.toContain('P7');
+    expect(behind.join('\n\n')).toBe('The answer: {"id":"P7"}');
+  });
+
   test('a long answer is cut and says so', async () => {
     const w = await asked(
       { answer: () => jsonResponse({ rows: 'word '.repeat(TOLD_MAX) }) },
@@ -345,7 +355,7 @@ describe('Allow', () => {
   test('their words go along', async () => {
     const w = await asked();
     await w.press('A1', { ...ALLOW, text: 'but tell me\nafterwards' });
-    expect(w.told[0]?.text).toEndWith('Their words: “but tell me afterwards”');
+    expect(w.told[0]?.text.split('\n\n')[0]).toEndWith('Their words: “but tell me afterwards”');
   });
 
   test('a ferret that ended meanwhile: the call runs, and nothing starts it again', async () => {
