@@ -10,7 +10,7 @@
  * - WHAT A FERRET IS TOLD of the answer: that it is done, and the answer itself only for a read or a piece of ordinary work, never when it
  *   holds something like a credential.
  */
-import { BYPASS_KEY_PREFIX } from '../../contract/bypass.ts';
+import { BYPASS_KEY_PREFIX, PRINTED_LETTER } from '../../contract/bypass.ts';
 import type { AgentControlReader } from '../../contract/bound.ts';
 import { ApiError, type ApiRequest, type ApiResponse, finalised, type PlainApiResponse } from '../../contract/http.ts';
 import type { FerretId } from '../../contract/ids.ts';
@@ -128,7 +128,7 @@ interface Kept {
 type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
 
 type Outcome =
-  | { readonly kind: 'done'; readonly says?: string; readonly answer?: string }
+  | { readonly kind: 'done'; readonly says?: string; readonly answer?: string; readonly printed?: true }
   | { readonly kind: 'passkey'; readonly error: ApiError }
   | { readonly kind: 'no'; readonly says: string };
 
@@ -380,7 +380,7 @@ export function bypass(sources: BypassSources): Bypass {
       await tell(
         row.ferret,
         outcome.answer === undefined ? first : `${first}\n\n${outcome.answer}`,
-        `${String(row.item)}:done`,
+        `${String(row.item)}:done${outcome.printed === true ? PRINTED_LETTER : ''}`,
       );
       return;
     }

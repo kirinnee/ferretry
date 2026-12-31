@@ -102,6 +102,8 @@ test.each([
   await w.way.ask({ code, why: 'x' }, FERRET, OWN);
   // It ran, so the yes is used up, whatever came of it.
   expect(await w.press('A1', ALLOW)).toBe('applied');
+  // The id says that a stranger's words are in the letter: only when a command's print is.
+  expect(w.told[0]?.id.endsWith(':printed')).toBe(behind.startsWith('> '));
   const [first, ...rest] = (w.told[0]?.text ?? '').split('\n\n');
   expect(first).toBe(`[ferretry] The owner allowed “run gh gist create”. ${ended}`);
   expect(rest.join('\n\n')).toEndWith(behind);
