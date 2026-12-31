@@ -44,7 +44,6 @@
  *
  * The one Dialog call is below; the full-screen variant is a one-line change there.
  */
-import { plainWords } from '@ferretry/std';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../../../contract/v2/index.ts';
 import {
   type BackgroundViewProps,
@@ -80,9 +79,7 @@ const JUST_PRESSED_MS = 3_000;
 
 /** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
 const barWords = (title: string | undefined): string =>
-  title === undefined
-    ? 'A ferret waits'
-    : plainWords(title).replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
+  title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
 /**
  * A card a page took from the open window and lost again this soon rests (`POPUP.backAgainMs`), and then the window comes again: words that came in may have
@@ -902,7 +899,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         modal={card?.own === true}
         onClose={later}
         open={open}
-        title={card === undefined ? 'This machine is locked' : plainWords(card.title)}
+        title={card === undefined ? 'This machine is locked' : card.title}
         width="34rem"
       >
         {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: it only says that a press on a button that takes none yet sent nothing; no key gets to such a button */}

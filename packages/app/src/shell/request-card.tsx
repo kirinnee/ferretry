@@ -16,7 +16,6 @@
  * - IN FRONT OF THE PERSON = NO WINDOW OVER IT (`useRequestOnScreen`), only while the card is really in sight: another tab, another page or an app
  *   in the background, and the window comes as ever.
  */
-import { plainWords } from '@ferretry/std';
 import {
   createContext,
   type MouseEvent,
@@ -512,7 +511,7 @@ export function RequestHere({
     return (
       <section className="flex min-w-0 flex-col items-start gap-2" data-request-here="way" data-request-ask={ask}>
         {card === undefined || surface === 'list' ? null : (
-          <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{plainWords(card.title)}</h3>
+          <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
         )}
         <Button data-request-open="" onClick={go} type="button" variant="primary">
           Open the request
@@ -522,7 +521,7 @@ export function RequestHere({
   }
   return (
     <section
-      aria-label={plainWords(card.title)}
+      aria-label={card.title}
       className="kt-panel flex min-w-0 flex-col gap-3 p-3"
       data-request-ask={ask}
       data-request-here="card"
@@ -530,7 +529,7 @@ export function RequestHere({
       ref={box}
     >
       {surface === 'list' ? null : (
-        <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{plainWords(card.title)}</h3>
+        <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
       )}
       {locked ? (
         <p className="m-0 text-ui leading-base text-warn" data-request-locked="" role="status">

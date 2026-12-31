@@ -12,7 +12,6 @@
  * group, and is not in its count.
  */
 
-import { plainWords } from '@ferretry/std';
 import { viewerClock } from '@ferretry/app';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { MouseEvent } from 'react';
@@ -100,7 +99,7 @@ export function RequestsPlace({
           {...menuGesture(door)}
         >
           <span className="fy-ask-row__head">
-            <span className="fy-ask-row__title">{plainWords(nameTheFerret(row.title, knownNameOf(names, row)))}</span>
+            <span className="fy-ask-row__title">{nameTheFerret(row.title, knownNameOf(names, row))}</span>
             <ItemNumber facts={requestNumberFacts(row)} kind="ask" text={askReference(row.id)} within />
           </span>
           <span className="fy-ask-row__meta">

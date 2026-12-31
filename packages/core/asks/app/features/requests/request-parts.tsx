@@ -2,7 +2,6 @@
  * WHAT A REQUEST SAYS AND TAKES in the Inbox without an Agenda, beside its row (`requests-rows.tsx`): why it stands there with its Later (and Put away
  * where the machine allows it), and, under the list, the folds of what was put off and what ended lately. Neither fold is in the count.
  */
-import { plainWords } from '@ferretry/std';
 import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { AskRow } from '../../../contract/v2/index.ts';
@@ -76,7 +75,7 @@ function Parked({ row, view }: { readonly row: AskRow; readonly view: RequestRow
   const { busy, failed, act } = useAct();
   return (
     <li className={FOLDED} data-request={row.id} data-request-state="later">
-      <span className="min-w-0 break-words text-cell font-medium text-fg">{plainWords(row.title)}</span>
+      <span className="min-w-0 break-words text-cell font-medium text-fg">{row.title}</span>
       <p className={QUIET}>
         {[
           whoAsks(row, view.names),
@@ -122,7 +121,7 @@ export function RequestFolds({ view }: { readonly view: RequestRowsView }) {
           <ul className="m-0 flex min-w-0 list-none flex-col p-0">
             {read.ended.map(row => (
               <li className={FOLDED} data-request={row.id} data-request-state="ended" key={row.id}>
-                <span className="min-w-0 break-words text-cell font-medium text-fg">{plainWords(row.title)}</span>
+                <span className="min-w-0 break-words text-cell font-medium text-fg">{row.title}</span>
                 <p className={QUIET}>
                   {[
                     whoAsks(row, view.names),

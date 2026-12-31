@@ -62,6 +62,8 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   };
 
   const reply = replyResponse(text);
+  /** What somebody says yes to stands letter by letter: it may hold a branch, a path or a command. */
+  const asWritten = control.kind === 'permission';
   const pressOf = `${ask.ferret.id}/${item.id}`;
   const version = item.askVersion ?? 1;
   return (
@@ -86,12 +88,18 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         </span>
       </header>
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
-        {plainWords(title)}
+        {asWritten ? title : plainWords(title)}
       </h3>
-      {item.subject.trim() === title ? null : (
+      {item.subject.trim() === title ? null : asWritten ? (
+        <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-fg-soft">
+          {item.subject}
+        </p>
+      ) : (
         <WorkProse className="text-cell text-fg-soft" illustrations text={item.subject} />
       )}
-      {sameWords(item.why, [title, item.subject]) ? null : (
+      {sameWords(item.why, [title, item.subject]) ? null : asWritten ? (
+        <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-muted">{item.why}</p>
+      ) : (
         <WorkProse className="text-cell text-muted" illustrations text={item.why} />
       )}
       {control.kind === 'choice' ? (

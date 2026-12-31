@@ -13,6 +13,7 @@ import { AskSteps } from './ask-steps.tsx';
 
 export function AskHead({
   title: written,
+  asWritten = false,
   number,
   closeLabel,
   onClose,
@@ -31,10 +32,12 @@ export function AskHead({
   readonly onClose: () => void;
   /** The clock and "…", before the X. */
   readonly tools?: ReactNode;
+  /** The title of what somebody says yes to stands letter by letter: it may hold a branch, a path or a command. */
+  readonly asWritten?: boolean;
   /** Shown whole from the start: a part of the page was left out because the title says it. */
   readonly whole?: boolean;
 }) {
-  const title = plainWords(written);
+  const title = asWritten ? written : plainWords(written);
   const deck = useContext(DeckHeadContext);
   const [pressed, setPressed] = useState<boolean | null>(null);
   const whole = pressed ?? shownWhole;

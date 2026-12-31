@@ -149,7 +149,13 @@ export function HomeNeeds({ daemon, askPasskey }: HomeNeedsProps) {
         </NeedLine>
       )}
       {lines.map(line => (
-        <NeedLine icon={<NavIcon name="key-round" />} key={line.key} title={line.title} tone={line.tone} why={line.why}>
+        <NeedLine
+          icon={<NavIcon name="key-round" />}
+          key={line.key}
+          title={<>{line.title}</>}
+          tone={line.tone}
+          why={line.why}
+        >
           <Button onClick={() => openRequest({ daemon, ask: line.ask })}>{line.act}</Button>
         </NeedLine>
       ))}
