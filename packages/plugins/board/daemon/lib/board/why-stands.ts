@@ -18,7 +18,7 @@ import {
   type Task,
 } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
-import { waitsForSlot } from '../work/slot-wait.ts';
+import { waitsForRoom, waitsForSlot } from '../work/slot-wait.ts';
 import type { FerretLiveness } from './activity.ts';
 import { blockedBy, danglingBy } from './graph.ts';
 import type { ActivityInputs, LeadToldReader } from './ports.ts';
@@ -26,8 +26,8 @@ import type { ActivityInputs, LeadToldReader } from './ports.ts';
 /** How long a ferret that works on something else keeps its other tasks silent: a forgotten one is not silent for ever. */
 const BUSY_LIMIT_MS = 24 * 60 * 60_000;
 
-/** A pull request's checks last seen longer ago than this say nothing about now: nobody looks at them any more. */
-const CHECKS_SEEN_MS = 60 * 60_000;
+/** What was last looked at longer ago than this says nothing about now: nobody looks at it any more. */
+const LOOKED_AT_MS = 60 * 60_000;
 
 /** What the question is asked with. */
 export interface StandsQuestion {
@@ -56,13 +56,16 @@ const ms = (at: string | undefined): number => (at === undefined ? Number.NaN : 
 const waitsForProject = ({ task }: StandsQuestion): StandsFor | undefined =>
   waitsForSlot(task) ? reason('project-full', 'Waits for a free place in its project') : undefined;
 
-/** The computer has no room: its ferret stands in the line of starts, and starts by itself. */
-const waitsForComputer = ({ ferret, focused }: StandsQuestion): StandsFor | undefined => {
+/** The computer has no room: its ferret stands in the line of starts, or the Board tries again every minute to start one. */
+const waitsForComputer = ({ task, ferret, focused, nowMs }: StandsQuestion): StandsFor | undefined => {
   for (const each of ferret === undefined ? focused : [ferret, ...focused]) {
     const place = each.status === 'starting' ? waitsInLine(each.waitsFor) : undefined;
     if (place !== undefined) return reason('computer-full', `Waits for the computer, ${place}`);
   }
-  return undefined;
+  const { intent } = task.work;
+  return waitsForRoom(intent) && nowMs - ms(intent?.nextAt) <= LOOKED_AT_MS
+    ? reason('computer-full', 'Waits for the computer, and starts by itself')
+    : undefined;
 };
 
 /** Another task has to be finished first. One that can never be finished is no such wait. */
@@ -79,7 +82,7 @@ const waitsForTask = ({ task, inputs }: StandsQuestion): StandsFor | undefined =
 /** The checks of its pull request run at GitHub, and somebody still looks at them. */
 const waitsForTest = ({ task, nowMs }: StandsQuestion): StandsFor | undefined =>
   livePrs(task).some(
-    pr => pr.state === 'open' && pr.checks === 'pending' && nowMs - ms(pr.polledAt ?? undefined) <= CHECKS_SEEN_MS,
+    pr => pr.state === 'open' && pr.checks === 'pending' && nowMs - ms(pr.polledAt ?? undefined) <= LOOKED_AT_MS,
   )
     ? reason('test', 'Waits for the tests at GitHub')
     : undefined;

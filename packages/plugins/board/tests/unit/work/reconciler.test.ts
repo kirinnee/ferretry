@@ -264,6 +264,47 @@ describe('r1 GPT 4, r2 GPT 5, r1 Opus 1: a refusal is written once and costs not
     expect(world.store.writes.filter(task => task.id === 'F2').length).toBe(written);
   });
 
+  test('a computer that is full for twenty minutes uses up no try: it starts when there is room, and its lead hears both once', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.startRefuses = 'The machine is overloaded; try again in a few minutes.';
+    await ticks(world, 40, 0.5);
+    expect(callsOf(world, 'start').length).toBeGreaterThan(10);
+    expect(callsOf(world, 'start').length).toBeLessThanOrEqual(21);
+    expect(intentOf(world, 'F2')).toMatchObject({ kind: 'start', attempt: 0 });
+    expect(intentOf(world, 'F2')?.outcome).toBeUndefined();
+    const waits = 'this computer is too busy. It starts by itself, and you are told.';
+    expect(world.heard).toEqual([`F2 waits: ${waits}`]);
+    const notes = (world.store.cards.get('F2')?.history ?? []).filter(each => each.event.type === 'note');
+    expect(notes.map(each => (each.event as { text: string }).text)).toEqual(['it waits: this computer is too busy']);
+    expect(world.warnings).toEqual([]);
+    world.knobs.startRefuses = undefined;
+    await ticks(world, 4, 1);
+    expect(world.store.cards.get('F2')?.assignee).toBe('h-1');
+    expect(world.heard).toEqual([`F2 waits: ${waits}`, 'h-1 is on F2']);
+  });
+
+  test('a restart while it waits tells nobody twice, and any other refusal still ends after five tries', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.startRefuses = 'Memory is low; try again in a few minutes.';
+    await ticks(world, 3, 1);
+    world.revive();
+    await ticks(world, 3, 1);
+    expect(world.heard).toHaveLength(1);
+    world.knobs.startRefuses = 'the runtime does not offer that model';
+    const before = callsOf(world, 'start').length;
+    await ticks(world, 8, 15);
+    expect(callsOf(world, 'start').length - before).toBe(5);
+    expect(intentOf(world, 'F2')?.outcome).toMatchObject({ kind: 'refused', code: 'start-refused' });
+  });
+
   test('a person moving the task clears its refusal: the next tick plans it again', async () => {
     const world = buildWorld({
       tasks: [top(), child('F2')],
