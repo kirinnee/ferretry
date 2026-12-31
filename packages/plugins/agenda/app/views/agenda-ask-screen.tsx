@@ -17,6 +17,7 @@ import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { chatOpenedFrom, searchForNext, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import { closedItems } from '../lib/closed-items.ts';
 import { ferretPass } from '../lib/ferret-pass.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from '../lib/ask-answer.ts';
@@ -82,6 +83,8 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     const skip = (): void => {
       if (pass === undefined || id === undefined) return;
       ferretPass.skip(pass, id);
+      // Skipped is not closed: it comes again when he opens the ferret anew.
+      closedItems.forget(daemon, id);
       onAnswering()();
     };
     useEffect(() => {

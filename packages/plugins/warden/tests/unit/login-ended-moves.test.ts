@@ -43,7 +43,7 @@ const config = (when: WardenConfig['autoMove']['when'] = ['login_ended'], target
   ...DEFAULT_WARDEN_CONFIG,
   enabled: true,
   mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: true },
-  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, targets },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, targets, minHeadroomPercent: 20 },
 });
 
 const ferret = (

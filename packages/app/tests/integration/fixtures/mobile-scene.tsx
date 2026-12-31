@@ -16,6 +16,8 @@
  *   ?zoe=pinned|helpers     zoe's row is pinned / zoe has two helpers (the sub-ferrets' chevron)
  *   ?asks=<n>               only n open items, all needing the owner (the agenda number under the box)
  *   ?agenda=off             the machine's Agenda plugin is off (the Inbox page without an Agenda); `window.__switchAgenda(on)` throws the switch while the page is open
+ *   ?layout=<name>          a layout this device saved before (right-board: the column holds another screen on the right; held-nothing; phone-right: a phone
+ *                           override that moves the column right; never: the menu's "Never"); absent = nothing saved
  *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -28,10 +30,12 @@ import { type DaemonlessPorts, registeredDaemonless, registeredPasskey } from '.
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
-import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
+import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
+import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
@@ -173,6 +177,16 @@ if (params.get('style') !== null)
     mode: params.get('mode') ?? 'light',
     textScale: 'default',
   });
+
+// `?layout=<name>`: a layout this device saved earlier, as the stored record a past session would have left.
+const SAVED_LAYOUTS: Readonly<Record<string, LayoutOverrides>> = {
+  'right-board': { side: { show: 'wide-only', holds: 'board.board', at: 'right' } },
+  'held-nothing': { side: { show: 'always', holds: 'none' } },
+  'phone-right': { phone: { side: { holds: 'board.board', at: 'right' } } },
+  never: { side: { show: 'never', holds: 'ferrets.ferrets' } },
+};
+const saved = SAVED_LAYOUTS[params.get('layout') ?? ''];
+if (saved !== undefined) writeRecord(storage, APP_STORAGE.layout, storedOverrides(saved));
 
 const themes = new ThemePreferenceStore(storage);
 // A sweep changes the look on the LIVE page through this store, as the picker does (no reload per look).

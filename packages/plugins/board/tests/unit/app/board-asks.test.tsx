@@ -8,7 +8,7 @@ import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardRuntimeOf } from '../../../app/views/runtime.ts';
 import { AsksList } from '../../../app/views/detail/board-detail-sections.tsx';
-import { boardTask, CHILD, fakeEnvironment, fakePort, flush, laptop, workstation } from './board-support.ts';
+import { boardTask, CHILD, fakeEnvironment, fakePort, flush, laptop, PROJECT, workstation } from './board-support.ts';
 import { openTab } from './work-detail-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
@@ -198,6 +198,95 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     view = await mount(<BoardDetail {...props} taskId="F4" />);
     await flush();
     expect(view.container.querySelector('[data-section="asks"]')).toBeNull();
+  });
+
+  it('a question of the task that changed is asked of the task again at once: one that waits no more is gone from its page', async () => {
+    let open = [{ ferret: LEAD, id: 'A1' }];
+    const cards: string[] = [];
+    const store = new DaemonBoardStore(
+      fakePort({
+        card: async (_daemon, id) => {
+          cards.push(id);
+          return { card: boardTask('F3', { openAsks: open, owner: LEAD, assignee: null }) };
+        },
+        agenda: async () => snapshot({}),
+      }),
+      fakeEnvironment(),
+    );
+    view = await mount(
+      <BoardDetail
+        machine={{ connection: laptop, name: 'Laptop' }}
+        names={names}
+        now={Date.parse('2026-08-01T12:00:00.000Z')}
+        onClose={() => undefined}
+        onNavigate={() => undefined}
+        projectName={id => id}
+        store={store}
+        taskId="F3"
+      />,
+    );
+    await flush();
+    const waits = () => view?.container.querySelector('[data-section="asks"]') ?? null;
+    expect(waits()).not.toBeNull();
+    open = [];
+    // Another question, the same number on another machine, and a change that names none: the task is not read.
+    await interact(async () => {
+      store.noteAsksChanged(laptop.daemonId, 'A2');
+      store.noteAsksChanged(workstation.daemonId, 'A1');
+      store.noteAsksChanged(laptop.daemonId);
+      await flush();
+    });
+    expect(cards).toEqual(['F3']);
+    await interact(async () => {
+      store.noteAsksChanged(laptop.daemonId, 'A1');
+      await flush();
+    });
+    expect(cards).toEqual(['F3', 'F3']);
+    expect(waits()).toBeNull();
+  });
+
+  it('a yes written while the task is being read is on its page as soon as the machine says so, not at the next beat', async () => {
+    const waiting: ((title: string) => void)[] = [];
+    const openAsks = [{ ferret: LEAD, id: 'A1' }];
+    const store = new DaemonBoardStore(
+      fakePort({
+        card: (_daemon, id) =>
+          new Promise(resolve => waiting.push(title => resolve({ card: boardTask(id, { title, openAsks }) }))),
+      }),
+      fakeEnvironment(),
+    );
+    const release = store.watchTask(laptop, 'F3');
+    const title = () => store.taskState(laptop.daemonId, 'F3').task?.title;
+    waiting[0]?.('as it was');
+    await flush();
+    store.noteAsksChanged(laptop.daemonId, 'A1');
+    store.noteEvent(laptop.daemonId, { projectId: PROJECT, taskIds: ['F3'] });
+    store.noteAsksChanged(laptop.daemonId, 'A1');
+    await flush();
+    expect(waiting).toHaveLength(2);
+    waiting[1]?.('before the yes');
+    await flush();
+    expect([waiting.length, title()]).toEqual([3, 'before the yes']);
+    waiting[2]?.('approved');
+    await flush();
+    expect([waiting.length, title()]).toEqual([3, 'approved']);
+    release();
+  });
+
+  it('a machine whose asks change all the time still shows each agenda it read', async () => {
+    const waiting: ((snapshot: AskListSnapshot) => void)[] = [];
+    const store = new DaemonBoardStore(
+      fakePort({ agenda: () => new Promise(resolve => waiting.push(resolve)) }),
+      fakeEnvironment(),
+    );
+    const release = store.watchAgenda(laptop, LEAD);
+    for (const title of ['one', 'two', 'three']) {
+      store.noteAsksChanged(laptop.daemonId);
+      waiting.at(-1)?.(snapshot({ items: [open('A1', { title })] }));
+      await flush();
+      expect(store.agendaSnapshot(laptop.daemonId, LEAD)?.items[0]?.title).toBe(title);
+    }
+    release();
   });
 
   it('the runtime hears asks.v2.changed (machine-wide) and re-reads the agendas a card is watching', async () => {

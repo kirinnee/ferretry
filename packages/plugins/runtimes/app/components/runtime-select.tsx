@@ -228,8 +228,9 @@ const firstDrawn = (
   offered: readonly AccountPickerOption[],
   held: readonly string[],
   now: number,
+  unread: (option: AccountPickerOption) => boolean,
 ): AccountPickerOption | null => {
-  const drawn = tileOrder(offered, option => option.available, held, now);
+  const drawn = tileOrder(offered, option => option.available, held, now, unread);
   return firstUsableAccountOption(drawn.flatMap(wrapper => offered.filter(candidate => candidate.wrapper === wrapper)));
 };
 
@@ -316,7 +317,9 @@ export function RuntimeSelect({
   const suggested =
     hintedAccountOption(offered, preferred) ??
     offered?.find(option => option.available && option.isDefault === true) ??
-    (tiles && offered !== null ? firstDrawn(offered, order.current, now) : firstUsableAccountOption(offered));
+    (tiles && offered !== null
+      ? firstDrawn(offered, order.current, now, option => old.has(option.wrapper))
+      : firstUsableAccountOption(offered));
   const selected = useMemo(
     () => offered?.find(option => option.available && option.wrapper === value) ?? null,
     [offered, value],
@@ -389,7 +392,14 @@ export function RuntimeSelect({
   }
   if (offered.length === 0) return noAccounts;
   if (!ready) return <Loading kind="bar" label="Reading this machine’s runtimes…" />;
-  if (tiles) order.current = tileOrder(offered, option => option.available, order.current, now);
+  if (tiles)
+    order.current = tileOrder(
+      offered,
+      option => option.available,
+      order.current,
+      now,
+      option => old.has(option.wrapper),
+    );
   // Once it could be chosen on this page it keeps its tile: a login that runs out while somebody looks greys in place.
   for (const option of offered) if (option.available) shown.current.add(option.wrapper);
   const drawn = order.current.flatMap(wrapper => {

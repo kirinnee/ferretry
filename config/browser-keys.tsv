@@ -30,6 +30,7 @@ fy.start.v1
 fy.start.walked.v1
 fy.topic.pages-read
 fy:access:paired-toast
+fy:agenda:closed-items
 fy:agenda:kept
 fy:app:ask-before-closing
 fy:app:banners-dismissed
