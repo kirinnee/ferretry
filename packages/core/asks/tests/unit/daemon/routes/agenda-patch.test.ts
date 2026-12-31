@@ -3,7 +3,6 @@ import { MAX_AGENDA_TABS_LENGTH } from '../../../../contract/index.ts';
 import { type AskDocument, AskDocumentSchema } from '../../../../contract/v2/index.ts';
 import { digestOf, RaiseInputSchema } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, device, human, jsonBody, routeDispatcher } from './support.ts';
@@ -67,20 +66,14 @@ async function raise(ferret: string, overrides: Record<string, unknown> = {}): P
 const readDoc = async (ferret: string, id: string, who: Parameters<typeof call>[0] = {}) =>
   await call({ method: 'GET', path: `${base(ferret)}/${id}/document`, headers: who.headers ?? agentIn(ferret) });
 
-/** Puts a document as the caller. A ferret's put must name the fields it leaves as they were: unless `raw`, this names them all, so a test about something else is not about that. */
+/** Puts a document as the caller. */
 const putDoc = async (
   ferret: string,
   id: string,
   body: unknown,
-  extra: { requestId?: string; headers?: unknown; raw?: boolean } = {},
-) => {
-  if (extra.raw !== true && typeof body === 'object' && body !== null && !('stillTrue' in body)) {
-    const stored = (jsonBody(await readDoc(ferret, id)) as { document?: AskDocument }).document;
-    const written = body as AskDocument;
-    if (stored !== undefined && written.tabs !== undefined && written.why !== undefined)
-      body = { ...written, stillTrue: unchangedFields(comparedOfDocument(stored), comparedOfDocument(written)) };
-  }
-  return await call({
+  extra: { requestId?: string; headers?: unknown } = {},
+) =>
+  await call({
     method: 'PUT',
     path: `${base(ferret)}/${id}`,
     headers: (extra.requestId === undefined
@@ -88,7 +81,6 @@ const putDoc = async (
       : { ...(extra.headers ?? agentIn(ferret)), 'x-fy-request-id': extra.requestId }) as never,
     body: JSON.stringify(body),
   });
-};
 
 const docOf = async (ferret: string, id: string): Promise<AskDocument> =>
   AskDocumentSchema.parse((jsonBody(await readDoc(ferret, id)) as { document: unknown }).document);
@@ -213,19 +205,19 @@ describe('patch replaces the item with the edited document', () => {
   test('the same request id again is the same patch, applied once; with another body it is a conflict', async () => {
     const id = await raise(FERRET, { subject: 'Once' });
     const old = await docOf(FERRET, id);
-    const named = (words: AskDocument) => ({
-      ...words,
-      stillTrue: unchangedFields(comparedOfDocument(old), comparedOfDocument(words)),
-    });
-    const edit = named({ ...old, why: 'Sent twice.' });
-    const first = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1', raw: true });
-    const again = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1', raw: true });
+    const edit = { ...old, why: 'Sent twice.' };
+    const first = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1' });
+    const again = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1' });
     expect([first.status, again.status]).toEqual([200, 200]);
     expect(await versionsOf(FERRET, id)).toBe(2);
-    const clash = await putDoc(FERRET, id, named({ ...old, why: 'Something else.' }), {
-      requestId: 'patch-once-1',
-      raw: true,
-    });
+    const clash = await putDoc(
+      FERRET,
+      id,
+      { ...old, why: 'Something else.' },
+      {
+        requestId: 'patch-once-1',
+      },
+    );
     expect(clash.status).toBe(409);
     expect(await versionsOf(FERRET, id)).toBe(2);
   });
@@ -378,40 +370,23 @@ describe('merge is done --reason plus a patch: the reason shows in history', () 
 });
 
 describe('a ferret’s put names what it left as it was, and answers in the same write', () => {
-  test('a change that leaves fields as they were is refused naming them; naming them passes', async () => {
+  test('a change that leaves fields as they were is written, whatever is named as still true', async () => {
     const id = await raise(FERRET, { subject: 'Whole one', context: 'Some facts.' });
     const before = await docOf(FERRET, id);
-    const edited = { ...before, why: 'The release is ready, and the tests are green.' };
-    const refused = await putDoc(FERRET, id, edited, { raw: true });
-    expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain('--still-true');
-    expect(await versionsOf(FERRET, id)).toBe(1);
-    const kept = unchangedFields(comparedOfDocument(before), comparedOfDocument(edited));
-    expect(kept.length).toBeGreaterThan(0);
-    const ok = await putDoc(FERRET, id, { ...edited, stillTrue: kept }, { raw: true });
-    expect(jsonBody(ok)).toMatchObject({ changed: true });
+    const first = { ...before, why: 'The release is ready, and the tests are green.' };
+    expect(jsonBody(await putDoc(FERRET, id, first))).toMatchObject({ changed: true });
+    for (const stillTrue of [['context'], ['premise'], ['all'], ['colour']]) {
+      const edited = { ...(await docOf(FERRET, id)), why: `A new premise beside ${stillTrue.join()}.`, stillTrue };
+      expect(jsonBody(await putDoc(FERRET, id, edited))).toMatchObject({ changed: true });
+    }
+    expect(await versionsOf(FERRET, id)).toBe(6);
   });
 
-  test('a changed field cannot be called still true, and "all" is never a list', async () => {
-    const id = await raise(FERRET, { subject: 'Whole two' });
-    const before = await docOf(FERRET, id);
-    const edited = { ...before, why: 'A new premise.' };
-    expect((await putDoc(FERRET, id, { ...edited, stillTrue: ['premise'] }, { raw: true })).status).toBe(400);
-    expect((await putDoc(FERRET, id, { ...edited, stillTrue: ['all'] }, { raw: true })).status).toBe(400);
-  });
-
-  test('an answer is stored as the ferret’s message, in the same write as the rewrite; alone it is refused', async () => {
+  test('an answer is stored as the ferret’s message, in the same write as the rewrite or alone', async () => {
     const id = await raise(FERRET, { subject: 'Whole three' });
     const before = await docOf(FERRET, id);
-    // Nothing rewritten and the fields not named: refused. Every field named: the answer alone is written, no new version.
-    expect((await putDoc(FERRET, id, { ...before, answer: 'It is eu-west.' }, { raw: true })).status).toBe(400);
-    const all = unchangedFields(comparedOfDocument(before), comparedOfDocument(before));
-    const alone = await putDoc(
-      FERRET,
-      id,
-      { ...before, answer: 'Small question, small answer.', stillTrue: all },
-      { raw: true },
-    );
+    // Nothing rewritten: the answer alone is written, no new version.
+    const alone = await putDoc(FERRET, id, { ...before, answer: 'Small question, small answer.' });
     expect(alone.status).toBe(200);
     expect(await versionsOf(FERRET, id)).toBe(1);
     const edited = { ...(await docOf(FERRET, id)), why: 'Rewritten premise.', answer: 'It is eu-west.' };
@@ -425,12 +400,7 @@ describe('a ferret’s put names what it left as it was, and answers in the same
   test('the owner’s put is not checked', async () => {
     const id = await raise(FERRET, { subject: 'Whole four' });
     const before = await docOf(FERRET, id);
-    const ok = await putDoc(
-      FERRET,
-      id,
-      { ...before, why: 'Owner rewrote the premise only.' },
-      { headers: human, raw: true },
-    );
+    const ok = await putDoc(FERRET, id, { ...before, why: 'Owner rewrote the premise only.' }, { headers: human });
     expect(jsonBody(ok)).toMatchObject({ changed: true });
   });
 });
@@ -753,16 +723,10 @@ describe('a put with an answer: etag first, and the turn goes back to the owner'
     };
     expect((await ask('which region?')).status).toBe(200);
     expect((await ask('and which size?')).status).toBe(200);
-    const all = unchangedFields(comparedOfDocument(doc), comparedOfDocument(doc));
-    const stale = await putDoc(H, id, { ...doc, answer: 'eu-west', stillTrue: all }, { raw: true });
+    const stale = await putDoc(H, id, { ...doc, answer: 'eu-west' });
     expect(stale.status).toBe(409);
     const fresh = await docOf(H, id);
-    const ok = await putDoc(
-      H,
-      id,
-      { ...fresh, answer: 'eu-west', stillTrue: unchangedFields(comparedOfDocument(fresh), comparedOfDocument(fresh)) },
-      { raw: true },
-    );
+    const ok = await putDoc(H, id, { ...fresh, answer: 'eu-west' });
     expect(ok.status).toBe(200);
     const waiting = (
       await rig

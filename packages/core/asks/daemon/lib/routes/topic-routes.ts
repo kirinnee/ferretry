@@ -42,9 +42,9 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
-import { contextTooPoor, neverHeld, SentBack } from '../topics/context-cold.ts';
+import { contextTooPoor, SaidOnce } from '../topics/context-cold.ts';
 import { loneSentence, namesTask } from '../topics/lone-yes.ts';
-import { firstTabProblem } from '../topics/first-tab-words.ts';
+import { firstTabProblem, shapeAdvice } from '../topics/first-tab-words.ts';
 import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -109,32 +109,28 @@ export function topicRoutes(
   /** Whether the call comes from an app over the MCP server: by what it IS (its credential), never by its name. */
   const inChat = (call: Call): boolean => call.credential?.tokenClass === 'connector';
 
-  /**
-   * The limit of a header, held for a FERRET's own write only (`checks` on, never the owner; a daemon part raising through the service never
-   * comes here). One sentence names every part that is too long, refused 400 `invalid` before anything is stored.
-   */
-  const headersHeld = (by: string, headers: Parameters<typeof headerProblem>[0]): void => {
-    if (!checks || isOwner(by)) return;
-    const problem = headerProblem(headers);
-    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
-  };
-
-  const sentBack = new SentBack();
-  const hinted = new SentBack();
-  /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
-  const contextHeld = async (by: string, item: ItemCreate['item'], isNew = false): Promise<void> => {
-    if (!checks || isOwner(by)) return;
-    const long = firstTabProblem(item);
-    if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
-    // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
-    // So does a new one that names no task while a plan of this ferret waits on no item: beside it the owner would be asked the same thing twice.
-    const alone = isNew && !neverHeld(item) && !namesTask(item) ? await service.loneYes(by) : undefined;
-    const why = [contextTooPoor(item), alone === undefined ? undefined : loneSentence(alone)].filter(
-      each => each !== undefined,
+  const advised = (by: string): boolean => checks && !isOwner(by);
+  /** What would read better in a FERRET's own write, said after it is stored (never the owner's, nor a daemon part's): the first that is true. */
+  const topicAdvice = (
+    by: string,
+    topic: { readonly premise: string; readonly context: string },
+  ): string | undefined =>
+    advised(by) ? headerProblem({ premise: topic.premise, context: topic.context }) : undefined;
+  const itemAdvice = async (by: string, item: ItemCreate['item'], isNew = false): Promise<string | undefined> => {
+    if (!advised(by)) return undefined;
+    const alone = isNew && !namesTask(item) ? await service.loneYes(by).catch(() => undefined) : undefined;
+    return (
+      shapeAdvice(item) ??
+      firstTabProblem(item) ??
+      contextTooPoor(item) ??
+      (alone === undefined ? undefined : loneSentence(alone))
     );
-    if (why.length > 0 && sentBack.first(`${by}|${item.title}`))
-      throw new NoEffectError(400, why.join('. '), 'invalid');
   };
+  const withHint = <Answer extends object>(answer: Answer, ...lines: readonly (string | undefined)[]): Answer => {
+    const said = lines.filter(line => line !== undefined && line !== '');
+    return said.length === 0 ? answer : { ...answer, hint: said.join('\n') };
+  };
+  const hinted = new SaidOnce();
 
   /** The item is written: a look at its own question beside a plan that fails takes nothing back, and the clock looks again and logs it. */
   const pressed = async (by: string, id: AskId): Promise<{ readonly etag?: string; readonly hint?: string }> =>
@@ -145,13 +141,16 @@ export function topicRoutes(
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
    * equal adds at once make one; a repeat of a request finds what it made and is never refused.
    */
-  const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
+  const itemCreated = async (
+    body: ItemCreate,
+    by: string,
+    requestId: string,
+    said: readonly string[] = [],
+  ): Promise<object> => {
     if (!isOwner(by)) {
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    // One that stands with another ferret's is not put beside anything.
-    await contextHeld(by, body.item, body.sameAs === undefined);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     const made = await service.createItem(
@@ -161,20 +160,18 @@ export function topicRoutes(
       { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
     );
     const press = await pressed(by, made.id);
-    const hint = [press.hint, made.hint].filter(each => each !== undefined).join('\n');
-    return { ...made, ...press, ...(hint === '' ? {} : { hint }) };
+    return withHint({ ...made, ...press }, ...said, press.hint, made.hint, await itemAdvice(by, body.item, true));
   };
 
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
       if (!isOwner(actorId(call))) await refuseTopicWhileOff(topicsOn, actorId(call));
-      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
-      return jsonResponse(
-        await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
-          near: checks,
-        }),
-      );
+      const by = actorId(call);
+      const made = await service.createTopic('asks', body, { requestId: requestIdOf(call), by }, undefined, {
+        near: checks,
+      });
+      return jsonResponse(withHint(made, made.hint, topicAdvice(by, body.topic)));
     }),
     'GET /v1/topics': guarded(async call => {
       const state = queryValue(call.request, 'state');
@@ -242,7 +239,6 @@ export function topicRoutes(
     }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
-      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
       const by = actorId(call);
@@ -263,12 +259,13 @@ export function topicRoutes(
         before !== undefined &&
         onlyAppended(before.topic.tabs, body.topic.tabs) &&
         hinted.first(`${by}|${pathId(call)}`);
-      return jsonResponse(appended ? { ...written, hint: APPEND_HINT } : written);
+      return jsonResponse(withHint(written, appended ? APPEND_HINT : undefined, topicAdvice(by, body.topic)));
     }),
     'POST /v1/agendas': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
-      if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      if (either.door === 'item')
+        return jsonResponse(await itemCreated(either.body, by, requestIdOf(call), either.said));
       if (!isOwner(by) && either.body.request === undefined) {
         await refuseRaise(by, () => wordsOfAgenda(either.body));
         await refuseWhileOff(agendaOn, by);
@@ -352,11 +349,19 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
-        await contextHeld(meta.by, either.body.item);
         const written = await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
           ferret: checks && !isOwner(meta.by),
         });
-        return jsonResponse({ ...written, ...(await pressed(meta.by, pathId(call) as never)) });
+        const press = await pressed(meta.by, pathId(call) as never);
+        return jsonResponse(
+          withHint(
+            { ...written, ...press },
+            ...either.said,
+            press.hint,
+            written.hint,
+            await itemAdvice(meta.by, either.body.item),
+          ),
+        );
       }
       const body = either.body;
       return jsonResponse(

@@ -11,9 +11,9 @@ export interface AgendaCommandOptions {
 /** Flags of `add`: the item is the file. */
 export interface AgendaAddOptions {
   readonly file?: string;
-  /** `--new`: this is a different question from a near open item; needs `--reason`. */
+  /** `--new`: this is another question than those the ferret has. */
   readonly newItem?: boolean;
-  /** `--reason`: why it is different (with `--new`). */
+  /** `--reason`: why it is another one (with `--new`, optional). */
   readonly reason?: string;
 }
 
