@@ -2338,12 +2338,13 @@ export class WardenAutoMoveService {
     }
     const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
     const launch = await this.ports.launchOf(proposal.sessionId);
-    // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
+    // The owner named this login by approving it: the same readiness rules hold (a full, signed-out or gone login refuses),
+    // the owner's target list and the room the Warden asks of a login it chooses itself do not.
     const ranked = rankMoveTargets({
       source: { agent: proposal.from, harness: own.harness, ...launch },
       facts,
       targets: [proposal.to],
-      minHeadroomPercent: config.autoMove.minHeadroomPercent,
+      minHeadroomPercent: 0,
       ...(trigger === undefined ? {} : { trigger }),
     });
     const target = ranked.ready.find(runtime => runtime.wrapper === proposal.to);
@@ -2537,7 +2538,8 @@ export class WardenAutoMoveService {
       source: { ...subject, ...keep },
       facts,
       targets: [to],
-      minHeadroomPercent: config.autoMove.minHeadroomPercent,
+      // A person's Yes to this very login is not held to the room the Warden asks of a login it chooses itself.
+      minHeadroomPercent: askId !== undefined || closedYes ? 0 : config.autoMove.minHeadroomPercent,
       trigger: subject.trigger,
     });
     const target = ranked.ready.find(candidate => candidate.wrapper === to);

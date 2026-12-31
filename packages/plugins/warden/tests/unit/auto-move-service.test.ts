@@ -1589,6 +1589,26 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
     should(listed.recorded.proposed.map(proposal => proposal.to)).deepEqual(['personal-a-wrapper']);
   });
 
+  it('should move onto the login the person said Yes to although it has less room than the floor', async () => {
+    // Arrange: asked at a floor of 3 about a login with 5% left; by the time of the Yes the floor is 20.
+    const near = subject({ facts: async () => withWork(95) });
+    await near.sweep(NOW, config({ targets: ['personal-a'], minHeadroomPercent: 3 }));
+    const proposal = near.recorded.proposed.at(-1) as MoveProposal;
+    should(proposal.to).equal('personal-a-wrapper');
+
+    // Act: the person's Yes is not held to the room the Warden asks of a login it chooses itself
+    const outcome = await near.service.approve(
+      proposal,
+      config({ targets: ['personal-a'], minHeadroomPercent: 20 }),
+      NOW + MINUTE,
+      'A1',
+    );
+
+    // Assert
+    should(outcome).equal('moved');
+    should(near.recorded.moves.map(move => move.agent)).deepEqual(['personal-a-wrapper']);
+  });
+
   it('should NOT propose the other login when the listed one has no headroom: it stays, and the owner is told once', async () => {
     // Arrange: personal-a is 95% used, under the 20% floor; claude-office is nearly empty.
     const { recorded, sweep } = subject({ facts: async () => withWork(95) });
@@ -5799,7 +5819,7 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
               : { ended: { signIn: 1, reason: 'time_limit', since: new Date(NOW - HOUR).toISOString() } as never },
           ),
           credential('claude-b-login', {
-            usage: { fiveHour: { usedPercent: parts.bFull === true ? 99 : 10 }, weekly: {} },
+            usage: { fiveHour: { usedPercent: parts.bFull === true ? 100 : 10 }, weekly: {} },
           }),
           credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
         ],
