@@ -67,6 +67,7 @@ export * from './maker-address.ts';
 export * from './maker-hosts.ts';
 export * from './login-place.ts';
 export * from './resting-halves.ts';
+export { OWN_KEY_VARIABLES } from './own-key-tools.ts';
 export * from './half-setup.ts';
 export * from './read-ago.ts';
 export * from './sign-ins-address.ts';

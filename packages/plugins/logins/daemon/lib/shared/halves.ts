@@ -14,6 +14,7 @@
  *
  * Pure.
  */
+import { OWN_KEY_VARIABLES } from '../../../contract/own-key-tools.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from './harness.ts';
 import type { CodexProvider } from './environment.ts';
 import { keyToolsOf } from './key-tools.ts';
@@ -88,8 +89,8 @@ const EXCLUSIVE: readonly {
   /** What a person reads for the tool: a login made for it is named for it, never for the CLI its file is written under. */
   readonly label: string;
 }[] = [
-  { tool: 'copilot', preset: 'github-copilot-api-key', variable: 'COPILOT_GITHUB_TOKEN', label: 'GitHub Copilot' },
-  { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY', label: 'Kiro' },
+  { tool: 'copilot', preset: 'github-copilot-api-key', variable: OWN_KEY_VARIABLES.copilot, label: 'GitHub Copilot' },
+  { tool: 'kiro', preset: 'kiro-api-key', variable: OWN_KEY_VARIABLES.kiro, label: 'Kiro' },
 ];
 
 /** What a person reads for an exclusive tool; the tool's own key when it is none. */

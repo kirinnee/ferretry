@@ -725,22 +725,61 @@ describe('paysWithKey', () => {
     );
   });
 
-  it('counts only what this tool is given', () => {
-    const halves = keyed([
-      secret('A_KEY', { harness: 'claude-code' }),
-      secret('B_KEY', { harness: 'codex' }),
-      secret('C_KEY', { tool: 'opencode' }),
-    ]);
+  const plain = (name: string, more: object = {}) => ({ name, kind: 'plain', value: 'x', ...more });
+  const claude = { harness: 'claude-code' };
+  const codex = { harness: 'codex' };
+  const opencode = { tool: 'opencode' };
+
+  it('a tool with a part of its own: that part, or for Claude Code and Codex the shared ones too', () => {
+    const halves = keyed([secret('A_KEY', claude), secret('B_KEY', codex), secret('C_KEY', opencode)]);
     expect(paysWithKey(halves, 'codex')).toBe('This runtime pays with the key B_KEY.');
     expect(paysWithKey(halves, 'opencode')).toBe('This runtime pays with the key C_KEY.');
-    // Kiro has no part of its own: its key stands under the tool its file is written for.
-    expect(paysWithKey(keyed([secret('KIRO_API_KEY', { harness: 'codex' })]), 'kiro')).toBe(
-      'This runtime pays with the key KIRO_API_KEY.',
+    const shared = keyed([secret('TOP_KEY'), secret('B_KEY', codex)]);
+    expect(paysWithKey(shared, 'claude-code')).toBe('This runtime pays with the key TOP_KEY.');
+    expect(paysWithKey(shared, 'codex')).toBe('This runtime pays with a key of this login: TOP_KEY, B_KEY.');
+  });
+
+  it('never names the key of the other CLI, when this one is on a plan’s token or on a server without a key', () => {
+    const token = keyed([secret('CLAUDE_CODE_OAUTH_TOKEN', claude), secret('OPENAI_API_KEY', codex)]);
+    expect(paysWithKey(token, 'claude-code')).toBeUndefined();
+    const claudeOnServer = keyed([plain('ANTHROPIC_BASE_URL', claude), secret('OPENAI_API_KEY', codex)]);
+    expect(paysWithKey(claudeOnServer, 'claude-code')).toBeUndefined();
+    const codexOnServer = keyed([secret('GLM_KEY', claude), plain('OPENAI_BASE_URL', codex)]);
+    expect(paysWithKey(codexOnServer, 'codex')).toBeUndefined();
+  });
+
+  it('never names a key for a tool whose own part has none', () => {
+    const noKey = keyed([secret('GLM_KEY', claude), plain('OPENCODE_THING', opencode)]);
+    expect(paysWithKey(noKey, 'opencode')).toBeUndefined();
+  });
+
+  it('a tool without a part is given both CLI parts, and no other tool’s', () => {
+    expect(paysWithKey(keyed([secret('GLM_KEY', claude), secret('GLM_KEY', codex)]), 'opencode')).toBe(
+      'This runtime pays with the key GLM_KEY.',
     );
+    expect(paysWithKey(keyed([secret('C_KEY', opencode)]), 'dsh')).toBeUndefined();
+  });
+
+  it('Kiro pays with its own key alone, wherever that stands, and no other tool pays with it', () => {
+    const beside = keyed([secret('OTHER_KEY'), secret('KIRO_API_KEY', codex)]);
+    expect(paysWithKey(beside, 'kiro')).toBe('This runtime pays with the key KIRO_API_KEY.');
+    expect(paysWithKey(beside, 'codex')).toBe('This runtime pays with the key OTHER_KEY.');
+    expect(paysWithKey(keyed([secret('OTHER_KEY')]), 'kiro')).toBeUndefined();
+  });
+
+  it('a part’s own variable stands in the place of the shared one of its name, also when it holds no key', () => {
+    const over = (own: object) => keyed([secret('AUTH'), { ...own, name: 'AUTH', ...codex }]);
+    expect(paysWithKey(over(secret('MINE')), 'codex')).toBe('This runtime pays with the key MINE.');
+    expect(paysWithKey(over(plain('AUTH')), 'codex')).toBeUndefined();
+    expect(paysWithKey(over(plain('AUTH')), 'claude-code')).toBe('This runtime pays with the key AUTH.');
+  });
+
+  it('says nothing for a part that rests', () => {
     const resting = (half: string) => keyed([secret('A_KEY')], { restingParts: [{ half }] });
     expect(paysWithKey(resting('codex'), 'codex')).toBeUndefined();
     expect(paysWithKey(resting('claude'), 'claude-code')).toBeUndefined();
     expect(paysWithKey(resting('claude'), 'codex')).toBe('This runtime pays with the key A_KEY.');
+    expect(paysWithKey(resting('claude'), 'opencode')).toBeUndefined();
   });
 
   it('says nothing of a sign-in, of a plan’s token, of a server without a key, or of a login that is not there', () => {

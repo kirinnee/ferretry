@@ -24,7 +24,13 @@ import {
   profileDisplayName,
   runtimeWords,
 } from '../../../../contract/index.ts';
-import type { LoginStatusWord, LoginView, ToolLoginView } from '@ferretry/plugin-logins/contract';
+import {
+  type LoginEnvironmentVariable,
+  type LoginStatusWord,
+  type LoginView,
+  OWN_KEY_VARIABLES,
+  type ToolLoginView,
+} from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
 import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
 import {
@@ -109,21 +115,47 @@ export const sharedAccountWords = (names: readonly string[]): string => {
 
 /** A one-year Claude token is kept like a key, but the person's plan pays, not a key. */
 const PLAN_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN';
+const CLIS: readonly string[] = ['claude-code', 'codex'];
+
+/**
+ * The variables of a login that a launch gives `harness`, by the rule Logins launches with: Claude Code and Codex get the shared ones and
+ * their own part; a tool with a part of its own gets that part alone; every other tool gets the shared ones and both CLI parts. A part's
+ * variable wins over a shared one of its name, and a tool's own key goes to that tool only.
+ */
+const givenTo = (
+  variables: readonly LoginEnvironmentVariable[],
+  harness: string,
+): readonly LoginEnvironmentVariable[] => {
+  const ownPart = variables.filter(variable => variable.tool === harness);
+  if (ownPart.length > 0) return ownPart;
+  const ownKey = new Map<string, string>(Object.entries(OWN_KEY_VARIABLES)).get(harness);
+  const others: readonly string[] = Object.values(OWN_KEY_VARIABLES);
+  const given = variables.filter(
+    ({ name, tool, harness: part }) =>
+      tool === undefined &&
+      (part === undefined || part === harness || !CLIS.includes(harness)) &&
+      (ownKey === undefined ? !others.includes(name) : name === ownKey),
+  );
+  // The shared ones stand first in a login's list, so the later one of a name is the part's.
+  return [...new Map(given.map(variable => [variable.name, variable])).values()];
+};
 
 /**
  * WHO PAYS, on a runtime's own page: the key it names, by the name it is kept under (never its value). Nothing for a login that is a
- * sign-in, that holds no key (a server of one's own), or that gives this tool none.
+ * sign-in, that holds no key for this tool (a server of one's own), or that is a plan's token. A wrong word is worse than none.
  */
 export const paysWithKey = (login: LoginView | undefined, harness: string): string | undefined => {
   const held = login?.store === 'environment' ? login.environment : undefined;
-  if (held?.restingParts?.some(part => (part.half === 'claude' ? 'claude-code' : part.half) === harness) === true)
-    return undefined;
-  const keys = (held?.variables ?? []).flatMap(variable =>
-    variable.kind === 'secret' && variable.name !== PLAN_TOKEN ? [variable] : [],
+  const variables = held?.variables ?? [];
+  const rests: readonly string[] = (held?.restingParts ?? []).map(({ half }) =>
+    half === 'claude' ? 'claude-code' : half,
   );
-  const own = keys.filter(key => (key.harness ?? key.tool ?? harness) === harness);
-  // A tool without a part of its own is given another one's: Kiro's key may stand under `codex:`, and OpenCode borrows a part.
-  const [first, ...more] = new Set((own.length > 0 ? own : keys).flatMap(key => key.secrets));
+  // A tool that borrows the CLI parts may or may not be given the one that rests: not known, so not said.
+  const borrows = !CLIS.includes(harness) && !variables.some(variable => variable.tool === harness);
+  if (rests.includes(harness) || (borrows && rests.length > 0)) return undefined;
+  const given = givenTo(variables, harness);
+  if (given.some(variable => variable.name === PLAN_TOKEN)) return undefined;
+  const [first, ...more] = new Set(given.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
   if (first === undefined) return undefined;
   return more.length === 0
     ? `This runtime pays with the key ${first}.`
