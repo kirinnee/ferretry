@@ -138,7 +138,7 @@ describe('the card', () => {
       about: { kind: 'ferret', ref: FERRET },
     });
     expect(w.shelf.rows[0]?.raiseKey).toBe(`bypass:${FERRET}:${w.code}`);
-    expect(w.says).toContain('Go on with other work');
+    expect(w.says).toContain('make no item of yours for it, and go on with other work.');
   });
 
   test.each([
