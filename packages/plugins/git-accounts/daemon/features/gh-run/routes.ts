@@ -48,11 +48,33 @@ function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
       return await runner.run(
         {
           actor: actorOf(call),
-          ...(ferret === undefined ? (merging ? { personMerge: true as const } : {}) : { ferret }),
+          ...(ferret === undefined
+            ? merging
+              ? { personMerge: true as const }
+              : {}
+            : {
+                ferret,
+                wouldPass: (command: string) =>
+                  call.wouldPass?.({
+                    act: `to run “gh ${command}”`,
+                    words: 'It runs once, as the GitHub account of this folder.',
+                    instead: { method: 'POST', path: '/v1/git-accounts/gh/let', body: request },
+                  }),
+              }),
         },
         request,
       );
     },
+    // A yes on the card a ferret asked for: the one refused command, run as the owner's own, with its rows open for this run.
+    let: async ({ call, body: request }) =>
+      await runner.run(
+        {
+          actor: actorOf(call),
+          letThrough: true,
+          ...(mergeActOf(request.argv) === undefined ? {} : { personMerge: true as const }),
+        },
+        request,
+      ),
   });
 }
 

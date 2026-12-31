@@ -19,6 +19,8 @@ import {
   GitSshAskAnswerSchema,
   GitSshAskRequestSchema,
   GitSshPushedAnswerSchema,
+  GitSshLetAnswerSchema,
+  GitSshLetRequestSchema,
   GitSshRequestSchema,
 } from './ssh.ts';
 import { GitTokenConnectedSchema, GitTokenRequestSchema } from './token.ts';
@@ -123,6 +125,11 @@ export const GitGhEndpoints = endpoints({
     maxBytes: MAX_GH_REQUEST_BYTES,
     response: GhRunAnswerSchema,
   }),
+  let: endpoint('POST /v1/git-accounts/gh/let', {
+    request: GhRunRequestSchema,
+    maxBytes: MAX_GH_REQUEST_BYTES,
+    response: GhRunAnswerSchema,
+  }),
 });
 
 /** The `gh` Ferretry runs on this computer, and the person's "Try again" when Ferretry could not fetch its own. */
@@ -131,7 +138,7 @@ export const GhProgramEndpoints = endpoints({
   again: endpoint('POST /v1/git-accounts/gh-program', { response: GhProgramSchema }),
 });
 
-/** The SSH helper's three questions. An argv is at most 32 words of 4096 characters. */
+/** The SSH helper's three questions, and the person's yes to one push. An argv is at most 32 words of 4096 characters. */
 export const GitSshEndpoints = endpoints({
   pushed: endpoint('POST /v1/git-accounts/ssh/pushed', {
     request: GitSshRequestSchema,
@@ -147,5 +154,10 @@ export const GitSshEndpoints = endpoints({
     request: GitSshAskRequestSchema,
     maxBytes: 140_000,
     response: GitSshAskAnswerSchema,
+  }),
+  let: endpoint('POST /v1/git-accounts/ssh/let', {
+    request: GitSshLetRequestSchema,
+    maxBytes: 140_000,
+    response: GitSshLetAnswerSchema,
   }),
 });
