@@ -14,8 +14,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
-import { MAX_WATCH_MESSAGES, stopWatch, type WatchSpec } from '../../../contract/index.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { stopWatch, type WatchSpec } from '../../../contract/index.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import { type ApprovedWatch, approvedWatch } from './approval.ts';
 import { isLook, type LeadMode } from './look.ts';
@@ -23,7 +22,7 @@ import type { ProbeRunner } from './probes.ts';
 import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
-import { countsForTick, DAY_MS, once, plan, settle } from './step.ts';
+import { countsForTick, once, plan, settle } from './step.ts';
 import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, restartLine, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
@@ -95,12 +94,6 @@ const findingOf = ({ task, message }: Pick<UnsentWake, 'task' | 'message'>): str
 /** True in every case: also for a wake kept because the plan rested (the lead was never away). */
 const earlierSentence = (earlier: number): string =>
   `${earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
-
-const waitingSentence = (task: string, count: number, more: boolean): string =>
-  `${String(count)}${more ? ' or more' : ''} ${count === 1 && !more ? 'finding' : 'findings'} since the last message ${count === 1 && !more ? 'is' : 'are'} in the Log: \`${SHOWN_COMMANDS.watchShow(task)}\`.`;
-
-/** Not "fy watch heard": the lead types that itself, and would lift its own limit. A new task: the Board finishes the one of a watch that was stopped. */
-const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.`;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
@@ -253,28 +246,11 @@ export class WatchTimer {
       // A watch the lead started alone never wakes a lead that is stopped or ended: the wake stays owed, and a lead that lives again hears it.
       if (row.approvedBy === 'self' && (await this.deps.leadAlive(newest.lead as FerretId)) !== 'alive') continue;
       const earlier = same.length - 1;
-      const text = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
-      const ticks = same.map(wake => wake.tickAt);
-      const message = await this.counted(newest.task, text, this.deps.clock.nowMs(), ticks);
+      const message = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
       // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
       if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
       for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt, wake !== newest);
     }
-  }
-
-  /**
-   * The message as it goes out now: what waited in the Log since the last one, and at the last one of the day that nothing more comes. Said at the send
-   * and never kept with a wake that is owed, for the count is another one when that goes out.
-   */
-  private async counted(task: string, message: string, nowMs: number, but: readonly number[] = []): Promise<string> {
-    const { told, waiting, more } = await this.deps.store.messages(task, nowMs - DAY_MS, but);
-    const last = told + 1 >= MAX_WATCH_MESSAGES;
-    return [
-      // On the last one "you hear at once" would not be true.
-      last ? message.replace(` ${once(task)}`, '') : message,
-      ...(waiting === 0 ? [] : [waitingSentence(task, waiting, more)]),
-      ...(last ? [LAST_TODAY] : []),
-    ].join(' ');
   }
 
   /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
@@ -526,13 +502,6 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
-      told:
-        row.approvedBy === 'self'
-          ? Math.max(
-              (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
-              await this.deps.store.toldBySelf(row.lead, epochMs(tick) - DAY_MS),
-            )
-          : (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
       owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
       last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
@@ -555,11 +524,7 @@ export class WatchTimer {
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
       // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
       // the yes and the window cannot count it as quiet.
-      if (
-        taskAtSend === 'rest' ||
-        !(await this.send(approved.lead, sendId, await this.counted(row.task, message, epochMs(tick))))
-      )
-        unsent = { sendId, message };
+      if (taskAtSend === 'rest' || !(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
     }
     if (control.signal.aborted) return undefined;
     const answer = await this.deps.store.record(row.task, row, {
