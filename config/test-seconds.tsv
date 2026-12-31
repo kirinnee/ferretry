@@ -3536,8 +3536,6 @@ unit	0.0	packages/plugins/conversation/tests/unit/app/render/fy-render-task-embe
 unit	0.0	packages/plugins/conversation/tests/unit/app/render/fy-render-theme.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/app/render/fy-render-viewport.test.ts
 unit	0.1	packages/plugins/conversation/tests/unit/app/render/fy-render-viewport.view.test.tsx
-unit	0.3	packages/plugins/conversation/tests/unit/app/render/fy-render-workspace-media-ranges.test.ts
-unit	0.0	packages/plugins/conversation/tests/unit/app/render/fy-render-workspace-media.test.ts
 unit	0.2	packages/plugins/conversation/tests/unit/app/render/fy-render.test.ts
 unit	0.1	packages/plugins/conversation/tests/unit/app/render/mcp-app-bridge.test.ts
 unit	0.0	packages/plugins/conversation/tests/unit/app/render/mcp-app-consent.test.tsx

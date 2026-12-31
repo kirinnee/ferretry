@@ -27,7 +27,8 @@ alone. Their drawings and their stylesheet come in one chunk with the first text
 a chunk of its own (`late-diagram.tsx`), near the screen and in its turn like an animation; only its engine finds some mistakes, and then it is the code it is.
 A `map` is drawn from shapes the app has: it asks no server for tiles.
 **A picture, film, sound, PDF or Lottie file of a part** is named by `media:<file>` or `@<path>` (`contract/media-addresses.ts`) and read through the ferret whose
-text it is (`ReferenceSurface.media`, `use-media.ts`). A surface that lends no reader, and a text by a stranger, says that the file is not shown and asks for nothing; an
+text it is (`ReferenceSurface.media`, `use-media.ts`), in the chat and on every page that belongs to a ferret alike: a topic, a task, a design, an item of the agenda (one reader for all,
+`packages/core/ferrets/contract/ferret-files.ts`). A surface that lends no reader, and a text by a stranger, says that the file is not shown and asks for nothing; an
 address of the web is never fetched. A picture that is an SVG file is refused by Durian. **A `chart` fence is drawn by Durian
 too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
 the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a

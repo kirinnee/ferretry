@@ -674,7 +674,7 @@ URL.
 
 - **`@path` is read as the reader.** The block receives exactly one capability from the session's
   reference surface: `readWorkspaceMedia(path) → bytes | refusal`. It never holds a connection, a
-  token, a daemon URL or a session id. The far side (`fy-render-workspace-media.ts`) makes the path
+  token, a daemon URL or a session id. The far side (`readFerretFile`, `packages/core/ferrets/contract/ferret-files.ts`) makes the path
   session-relative exactly as an `@file` reference does and reads it through the session filesystem
   route's bounded preview, over the carrier router — so the daemon's grant check decides it
   ([grants.md](grants.md), `filesystem` _use_), the same as opening the file from the Files tab. The

@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { type ReferenceMedia, type ReferenceMediaFile, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
-import { ferretMedia } from '../../../../app/chat/ferret-media.ts';
+import { ferretMedia } from '@ferretry/core-ferrets/contract';
 import { HypermediaDocument, type HypermediaProseProps } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import type { FyRenderWorkspaceRead } from '../../../../app/render/fy-render.ts';
 import { mediaAddress } from '../../../../contract/media-addresses.ts';
