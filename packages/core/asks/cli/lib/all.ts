@@ -3,7 +3,7 @@ import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { topicReference } from '../../contract/snapshot/ask-reference.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
-import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
+import { type Rule, RULE_MAX_CHARACTERS, RulesReadSchema } from '../../contract/rules.ts';
 import { pacific } from './rules.ts';
 
 /**
@@ -31,7 +31,7 @@ import { pacific } from './rules.ts';
 /** A topic in a command to run: without the sign, which a shell would drop. */
 const typed = (id: string): string => topicReference(id).slice(1);
 
-/** The most the page may weigh (bytes of UTF-8). */
+/** The most the page may weigh (bytes of UTF-8), not counting the rules, which are printed whole. */
 const ALL_MAX_BYTES = 8 * 1024;
 /** The reads of one page, all of them: after this the page prints what it has. */
 export const ALL_BUDGET_MS = 2_500;
@@ -309,7 +309,7 @@ const NO_RULES_ROUTE = /\b404\b|not[ _]found|no such route/iu;
  */
 function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; readonly unreadable: boolean }): string[] {
   const ruleLine = (rule: Rule): string =>
-    `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, 260).replaceAll('"', "'")}"`;
+    `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, RULE_MAX_CHARACTERS).replaceAll('"', "'")}"`;
   const ownersRules = rules.filter(rule => rule.writtenBy === 'owner' || rule.source === 'owner-message');
   const ownNotes = rules.filter(rule => rule.writtenBy !== 'owner' && rule.source !== 'owner-message');
   return [
@@ -685,7 +685,9 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     ...ruleLines,
     ...(signal.aborted ? [TIME_SENTENCE] : []),
   ];
-  let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
+  // The rules never count into the page's bytes: they are the owner's standing words and are printed whole, so what the person answered is never pushed out by them.
+  const ruleBytes = ruleLines.length === 0 ? 0 : Buffer.byteLength(`\n${ruleLines.join('\n')}`);
+  let used = Buffer.byteLength(lines.join('\n')) - ruleBytes + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);
     if (used + size > ALL_MAX_BYTES) return false;

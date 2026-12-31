@@ -1003,6 +1003,9 @@ describe('what the daemon really gives, and what is left out', () => {
       route === 'GET /v1/ferrets/:ferretId/agenda-rules' ? { inForce } : await client.call(route, request),
   });
   const AT = '2026-12-24T20:00:00.000Z';
+  const topicsWith = (items: Item[]): Fake['topics'] => [
+    { id: 'A700', title: 'Night work', at: '2026-12-23T21:00:00.000Z', items },
+  ];
 
   test('rules the ferret only noted stand under their own heading, which says they are not the owner’s', async () => {
     const { client } = world(SIX);
@@ -1034,6 +1037,37 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(at('  R4  ')).toBeLessThan(at('  R3  '));
     expect(page).toContain('(set by the owner)  "no plastic cups"');
     expect(page).not.toContain('(set by the owner)  "answer in plain words"');
+  });
+
+  test('a rule of 2,000 characters stands whole on the page, not cut at the old width', async () => {
+    const { client } = world(SIX);
+    const words = `${'a'.repeat(1_999)}z`;
+    const page = await agendaAll(
+      withRules(client, [{ id: 'R1', words, at: AT, source: 'owner-message', writtenBy: 'owner' }]),
+      options(),
+    );
+    expect(page).toContain(`"${words}"`);
+  });
+
+  test('twenty rules of 2,000 characters do not use up the page: the answered item and every rule stand there', async () => {
+    const answered = topicsWith([
+      { id: 'A701', title: 'Rename it?', waiting: 'ferret', answer: { effect: 'choose', choice: 'keep' } },
+    ]);
+    const { client } = world(answered);
+    const rules = Array.from({ length: 20 }, (_each, at) => ({
+      id: `R${at + 1}`,
+      words: `${String(at).padStart(2, '0')}${'w'.repeat(1_998)}`,
+      at: AT,
+      source: 'owner-message',
+      writtenBy: 'owner',
+    }));
+    const page = await agendaAll(withRules(client, rules), options());
+    expect(page).toContain('A701');
+    expect(page).toContain('his answer: choose "keep"');
+    expect(page).not.toContain('answered item');
+    for (const rule of rules) expect(page).toContain(`"${rule.words}"`);
+    // The rules are not counted into the page's bytes: the page is far over the 8 KB the rest of it keeps to.
+    expect(Buffer.byteLength(page)).toBeGreaterThan(ALL_MAX_BYTES);
   });
 
   /** The same world, with the answer to the topic read changed by `change`. */
