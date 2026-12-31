@@ -192,8 +192,8 @@ interface Stuck {
   readonly held: boolean;
   /** When the newest event of the card's own history happened (an item has none). */
   readonly lastEventMs: number;
-  /** The ferret that said last that it has the task, after `since` and after all that happened on it. */
-  readonly takeAfter: (since: string | undefined) => Take | undefined;
+  /** The ferret, or `by` alone, that said last that it has the task, after `since` and after all that happened on it. */
+  readonly takeAfter: (since: string | undefined, by?: string) => Take | undefined;
 }
 
 /** The time the lead that was told of a task has, in time that was looked at; one that has ended has the ten minutes to come back in. */
@@ -226,7 +226,7 @@ export const leadsHeard = (
   const told = Object.entries(memory?.things ?? {}).flatMap(([key, { lead, told: to, turned }]) => {
     if (!key.startsWith(TASK_KEY) || lead === undefined || to === undefined) return [];
     const { lives, has } = timeOf({ lead, turned }, byId.get(to), fromMs => awakeMs(fromMs, nowMs, asleep));
-    return [{ task: key.slice(TASK_KEY.length), at: lead, ...(lives && has ? { hasTime: true as const } : {}) }];
+    return [{ task: key.slice(TASK_KEY.length), to, at: lead, ...(lives && has ? { hasTime: true as const } : {}) }];
   });
   return { told, asleep };
 };
@@ -248,7 +248,7 @@ const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[]
         held,
         nobodyAsked: openNonCardBlocks(view).some(isOwnerBlock),
         lastEventMs: latestEventMs(view),
-        takeAfter: (since: string | undefined) => takeSince(view, since),
+        takeAfter: (since: string | undefined, by?: string) => takeSince(view, since, by),
         kind: 'task' as const,
         ferret: taskFerret(view),
         owner: view.owner,
@@ -512,8 +512,8 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
         ? undefined
         : remembered;
     const known: StuckSeen = kept ?? { since: input.now };
-    // What a ferret says it has is no row any more, and once that is over the way up goes on above that ferret.
-    const rowTake = known.listed === undefined ? undefined : thing.takeAfter(known.listed);
+    // What a ferret has is no row any more, for as long as the board says so; a word that holds nothing leaves the row as it is.
+    const rowTake = known.listed === undefined || !thing.held ? undefined : thing.takeAfter(known.listed);
     const time =
       known.lead === undefined || known.told === undefined
         ? undefined
@@ -534,7 +534,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     }
     // Remembered and not stale for a while, its card unmoved: nothing NEW is said, nothing is counted from this look.
     if (thing.held) continue;
-    const take = thing.takeAfter(seen.lead);
+    const take = thing.takeAfter(seen.lead, seen.told);
     if (take !== undefined && input.mayNudge) {
       goTo(take.by === thing.ferret ? firstLead(thing) : leadFor(take.by), { thing, seen, ended });
       continue;

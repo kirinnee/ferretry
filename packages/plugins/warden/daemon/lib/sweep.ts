@@ -174,7 +174,7 @@ import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monito
 import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
-import type { LeadTold } from '@ferretry/plugin-board/contract';
+import type { Asleep, LeadTold } from '@ferretry/plugin-board/contract';
 import {
   detectOrphanedTasks,
   leadsToldOf,
@@ -639,6 +639,8 @@ export interface WardenSweepPorts {
    * Present: every orphaned task (all pages), its lane by name, and a resumed ferret's focus task.
    */
   readonly board?: () => WardenBoardPort | undefined;
+  /** The times in which nobody looked, up to now (`stuck-awake.ts`). Absent, or not to be read: none is known. */
+  readonly asleep?: () => Promise<readonly Asleep[]>;
   /** The send ledgers. Absent: no sub-ferret is reported overdue. */
   readonly exchanges?: WardenExchangeReader;
   /** Ferrets stuck on an unsent message of ours. Absent: none is looked for. */
@@ -2861,12 +2863,16 @@ export class WardenSweepService {
     return await port?.focusCard(sessionId).catch(() => undefined);
   }
 
+  private async asleep(): Promise<readonly Asleep[]> {
+    return (await this.ports.asleep?.().catch(() => undefined)) ?? [];
+  }
+
   /** The board, once per sweep; `undefined` without one, or when it cannot be read — which is said out loud. */
   private async readBoard(fleet: readonly WardenFleetSession[]): Promise<WardenBoardRead | undefined> {
     const port = this.ports.board?.();
     if (port === undefined) return undefined;
     const { orphans } = parseWardenRuntimeState(await this.ports.state.read());
-    const told = leadsToldOf(orphans ?? {}, fleet, this.ports.nowMs());
+    const told = leadsToldOf(orphans ?? {}, fleet, this.ports.nowMs(), await this.asleep());
     const board = await port.read(told).catch(() => undefined);
     if (board === undefined)
       this.ports.journal.record('fleet.warden_board_blind', {
@@ -2900,6 +2906,7 @@ export class WardenSweepService {
       enabled: input.force || input.config.enabled,
       clientName: this.settings.clientName,
       nowMs: Date.parse(input.at),
+      asleep: await this.asleep(),
     });
     for (const resolution of plan.resolve) {
       const cleared = await this.ports.orphans.remove(resolution).then(

@@ -294,12 +294,12 @@ describe('the activity state', () => {
     // Arrange
     const ask = { ferret: 'lead', id: 'A9' };
     const tasks = [
-      aged(23 * HOUR, { id: 'F1', blocked: { on: 'external', reason: 'vendor', since: ago(23 * HOUR) } }),
+      aged(23 * HOUR, { id: 'F1', laneId: 'doing', assignee: 'lead', blocked: { on: 'external', reason: 'vendor', since: ago(23 * HOUR) } }),
       aged(5 * DAY, { id: 'F2', dependsOn: [{ task: { id: 'F5' }, until: 'shipped' }] }),
       aged(5 * DAY, { id: 'F3' }),
       aged(5 * DAY, { id: 'F4' }),
       aged(HOUR, { id: 'F5' }),
-      aged(25 * HOUR, { id: 'F6', blocked: { on: 'external', reason: 'vendor', since: ago(25 * HOUR) } }),
+      aged(25 * HOUR, { id: 'F6', laneId: 'doing', assignee: 'lead', blocked: { on: 'external', reason: 'vendor', since: ago(25 * HOUR) } }),
     ];
     const asks = new Map([
       ['F3', { open: [ask], asking: [ask] }],
