@@ -176,13 +176,21 @@ interface Stuck {
   readonly lastEventMs: number;
 }
 
-/** The tasks whose lead was told, as the board is told of them: that stands as a reason until the lead's time is over. */
-export const leadsHeard = (memory: StuckMemory | undefined): readonly LeadTold[] =>
-  Object.entries(memory?.things ?? {}).flatMap(([key, seen]) =>
-    key.startsWith(TASK_KEY) && seen.lead !== undefined && seen.told !== undefined
+/**
+ * The tasks whose lead was told and still lives, as the board is told of them: that stands as a reason until the lead's time is over. One
+ * that has ended does nothing about it any more.
+ */
+export const leadsHeard = (
+  memory: StuckMemory | undefined,
+  fleet: readonly WardenSessionView[],
+): readonly LeadTold[] => {
+  const live = new Set(fleet.filter(each => !isTerminalStatus(each.state.status)).map(each => each.config.id));
+  return Object.entries(memory?.things ?? {}).flatMap(([key, seen]) =>
+    key.startsWith(TASK_KEY) && seen.lead !== undefined && seen.told !== undefined && live.has(seen.told)
       ? [{ task: key.slice(TASK_KEY.length), at: seen.lead }]
       : [],
   );
+};
 
 /** What is remembered of a thing, less the step that put it on the item: the Warden is off, so the item is closed. */
 const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => kept;

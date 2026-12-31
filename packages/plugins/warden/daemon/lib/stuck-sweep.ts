@@ -12,7 +12,7 @@ import type { LeadTold, TaskView } from '@ferretry/plugin-board/contract';
 import type { WardenSessionView } from './types.ts';
 
 export interface StuckSweepPorts {
-  /** Names to the board every lead that was told, before a look at it and after it told more. */
+  /** Names to the board every living lead that was told, before a look at it and after it told more. */
   readonly leadsTold: (told: readonly LeadTold[]) => void;
   /** Every open task the board calls stale. Throws when the board cannot be read. */
   readonly staleTasks: () => Promise<readonly TaskView[]>;
@@ -67,11 +67,11 @@ export class StuckWorkSweep {
     if (await ports.offline()) return;
     // Anything that cannot be read proves nothing: the look is skipped whole, so nothing is forgotten or told on a guess.
     const memory = await ports.read();
-    ports.leadsTold(leadsHeard(memory));
-    const [stale, items, fleet, enabled, mayNudge, extra] = await Promise.all([
+    const fleet = await ports.fleet();
+    ports.leadsTold(leadsHeard(memory, fleet));
+    const [stale, items, enabled, mayNudge, extra] = await Promise.all([
       ports.staleTasks(),
       ports.resting(),
-      ports.fleet(),
       ports.enabled(),
       ports.mayNudge(),
       ports.extra?.() ?? [],
@@ -132,7 +132,7 @@ export class StuckWorkSweep {
       unsent = true;
     }
     if (unsent) await ports.write({ ...plan.memory, things });
-    ports.leadsTold(leadsHeard({ ...plan.memory, things }));
+    ports.leadsTold(leadsHeard({ ...plan.memory, things }, fleet));
     // Rows that were not on the item at the last look are news: an item the owner closed is raised again for them alone.
     const joined = rows.filter(row => before[row.key]?.listed === undefined);
     const reason = await ports.sync(stuckItem(rows), joined.length > 0).then(

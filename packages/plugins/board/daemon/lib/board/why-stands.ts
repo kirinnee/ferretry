@@ -19,6 +19,7 @@ import {
   type Task,
 } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
+import { personMovedSince } from '../work/intent.ts';
 import { waitsForRoom, waitsForSlot } from '../work/slot-wait.ts';
 import type { FerretLiveness, FerretWord } from './activity.ts';
 import { blockedBy, danglingBy } from './graph.ts';
@@ -53,9 +54,17 @@ const reason = (why: StandsWhy, line: string): StandsFor => ({ why, line });
 
 const ms = (at: string | undefined): number => (at === undefined ? Number.NaN : Date.parse(at));
 
+/** Its start was refused and nobody has moved it since: no place that comes free starts it, somebody has to do something. */
+const startIsRefused = (task: Task): boolean => {
+  const outcome = task.work.intent?.outcome;
+  return outcome?.kind === 'refused' && !personMovedSince(task, outcome.after);
+};
+
 /** The project has no free place: the task goes on by itself when there is one. */
 const waitsForProject = ({ task }: StandsQuestion): StandsFor | undefined =>
-  waitsForSlot(task) ? reason('project-full', 'Waits for a free place in its project') : undefined;
+  waitsForSlot(task) && !startIsRefused(task)
+    ? reason('project-full', 'Waits for a free place in its project')
+    : undefined;
 
 /** The computer has no room: its ferret stands in the line of starts, or the Board tries again every minute to start one. */
 const waitsForComputer = ({ task, ferret, focused, nowMs }: StandsQuestion): StandsFor | undefined => {
@@ -128,12 +137,16 @@ const wordLine = ({ does, until, forWhom, forWhat }: FerretWord): string => {
   return `Its ferret ${does} for: ${what.length > WORDS_LIMIT ? `${what.slice(0, WORDS_LIMIT - 1)}…` : what}`;
 };
 
-/** Its ferret said that it waits, or that it works for long: until the hour it named, and a day at most. */
-const byItsWord = ({ ferret, nowMs }: StandsQuestion): StandsFor | undefined => {
+/**
+ * Its ferret said that it waits, or that it works for long: until the hour it named, and a day at most. The day counts from the last touch
+ * of the task too, for a word said again and again is a new word each time.
+ */
+const byItsWord = ({ ferret, nowMs, touchedAtMs }: StandsQuestion): StandsFor | undefined => {
   const word = ferret?.word;
   if (word === undefined) return undefined;
   const until = word.until === undefined ? Number.POSITIVE_INFINITY : ms(word.until);
-  return nowMs < Math.min(until, ms(word.since) + BUSY_LIMIT_MS) ? reason('on-purpose', wordLine(word)) : undefined;
+  const day = Math.min(ms(word.since), touchedAtMs) + BUSY_LIMIT_MS;
+  return nowMs < Math.min(until, day) ? reason('on-purpose', wordLine(word)) : undefined;
 };
 
 /** Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it. */
