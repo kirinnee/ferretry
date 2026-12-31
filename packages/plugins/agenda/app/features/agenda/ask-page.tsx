@@ -37,7 +37,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreenTitle } from '@ferretry/app';
-import { useNow } from '@ferretry/app/ui';
+import { useLayoutMode, useNow } from '@ferretry/app/ui';
 import {
   AGENDA_CONVERSATION_SLOT,
   AGENDA_ITEM_NOTES_SLOT,
@@ -389,6 +389,8 @@ export function AskPage({
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
   const now = useNow();
+  /** A phone's head is one line with a "…" menu: a closed item keeps it too. */
+  const phone = useLayoutMode() === 'drawer';
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
@@ -1330,13 +1332,15 @@ export function AskPage({
             : ((request === undefined ? onSkip : undefined) ?? onBack)
         }
       />
-    ) : hasChanges ? (
-      // A closed item is only read: what changed before it closed, and its link.
+    ) : hasChanges || phone ? (
+      // A closed item is only read: what changed before it closed, and its link. On a phone the "…" is always there, so a closed item
+      // (Inbox, Done) keeps its Menu, its place and the way to the next and the previous one, and the ferret's rules.
       <AskTools
         disabled
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
-        onChanges={() => setChangesOpen(true)}
+        onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onOwnTime={() => undefined}
       />
