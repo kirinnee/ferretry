@@ -40,6 +40,19 @@ export type QuestionDocument = Pick<
  * a person instead of guessing.
  */
 
+/**
+ * Words that go to the ferret as an ordinary message once THIS answer is confirmed (the owner's words beside a pick on the Agenda). They
+ * ride on the answer's own receipt, written with it before any key is sent, so a restart between the pick and the send loses nothing:
+ * released only by a receipt that reads `confirmed`, ended by the same receipt written without them. Never part of the fingerprint.
+ */
+export interface OwedWords {
+  /** Who wrote them: the owner's device or a lead; the words go under that name. */
+  readonly by: string;
+  readonly text: string;
+  /** The fixed id of the send, so a replay of it is never a second message. */
+  readonly sendId: string;
+}
+
 /** The answer payload as the caller spelled it, before the domain normalises anything. */
 export interface AnswerRequestPayload {
   readonly toolUseId: string;
@@ -47,6 +60,8 @@ export interface AnswerRequestPayload {
   readonly other?: string | undefined;
   readonly responses?: readonly string[] | undefined;
   readonly answers?: readonly StructuredQuestionAnswer[] | undefined;
+  /** See {@link OwedWords}: carried on the receipt, never typed and never part of what the answer is. */
+  readonly words?: OwedWords | undefined;
 }
 
 /**
@@ -92,6 +107,8 @@ export interface AnswerOperationRecord {
   readonly outcome: AnswerOutcome;
   /** Why a `withdrawn` record is safe to retry, or why an `accepted` one needs a person. */
   readonly reason?: string | undefined;
+  /** Words owed to the ferret once this operation is `confirmed`; absent once they went, or when there were none. */
+  readonly words?: OwedWords | undefined;
 }
 
 /**

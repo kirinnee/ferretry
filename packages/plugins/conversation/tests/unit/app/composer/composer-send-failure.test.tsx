@@ -4,6 +4,7 @@ import { LiveMarkdownEditor } from '@ferretry/app';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import type { CarrierDelivery } from '../../../../app/composer/seam.ts';
+import { authorizeSend } from '@ferretry/core-mailbox/contract';
 import { ensureDom } from '@ferretry/app/testing';
 ensureDom();
 import { render, run, runAsync } from '@ferretry/app/testing';
@@ -94,5 +95,28 @@ describe('Composer send failures', () => {
     // Not an outage, so recovery does not make it untrue.
     expect(refused.afterRecovery).toBe('session is stopped');
     expect((await failSend('opaque')).error).toBe('Message could not be sent');
+  });
+
+  test('a ferret holding a question refuses a command: the person is told to answer first, in plain words, and keeps the draft', async () => {
+    const shown = await failSend(
+      new Error(
+        'session s is holding an unanswered structured question (call_4); answer or abandon it before sending prose',
+      ),
+    );
+    expect(shown.error).toBe('This can’t go while a question waits. Answer it first; your words stay in the box.');
+    expect(shown.error).not.toContain('call_4');
+    expect(shown.draft).toBe('hello');
+  });
+
+  test('the sentence the machine itself refuses with while a question waits is the one the line knows', async () => {
+    let refusal: unknown;
+    try {
+      authorizeSend({ id: 's', status: 'awaiting_question', pendingQuestion: { toolUseId: 'call_4' } } as never, []);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(Error);
+    const shown = await failSend(refusal);
+    expect(shown.error).toBe('This can’t go while a question waits. Answer it first; your words stay in the box.');
   });
 });

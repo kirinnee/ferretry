@@ -1,4 +1,4 @@
-import { type ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
@@ -40,7 +40,7 @@ import { built, type ConversationFeature } from './types.ts';
 export default {
   id: 'questions',
   register: f => {
-    const { kernel, ferrets, asks, clock } = f;
+    const { kernel, ferrets, asks, clock, mailbox } = f;
     /** The one lane of each ferret's `question.json`: its writer, the exact-id clear and the withdrawal (r4 #2). */
     const questionSerial = new KeyedSerialExecutor();
     /** The Agenda's card for each stored question (Asks' source `question`), for either harness: one path. */
@@ -116,6 +116,130 @@ export default {
       await questionAsks.reconcile(stored);
     };
     /**
+     * Words an Agenda answer carried beside its pick. THE RECEIPT OF THE PICK holds them (`answers.jsonl`, written before any key is
+     * sent), so a restart between the pick and the send loses nothing; this map is only who to look at. Released when that receipt reads
+     * `confirmed`, closed by the same receipt written without them (taken, said to the owner, or never to be sent).
+     */
+    interface Owing {
+      readonly ferret: string;
+      readonly requestId: string;
+      tries: number;
+    }
+    const owing = new Map<string, Owing>();
+    /** Notes every receipt of this ferret that still holds words. */
+    const noteOwing = async (ferret: string): Promise<void> => {
+      for (const { requestId } of await answering.owedWords(ferret)) {
+        const key = `${ferret}\u0000${requestId}`;
+        if (!owing.has(key)) owing.set(key, { ferret, requestId, tries: 0 });
+      }
+    };
+    /**
+     * What an earlier daemon left owing is read ONCE per ferret after boot (a look comes every two seconds, and a machine may hold
+     * some hundred ferrets): a ferret whose read failed is read again at the next look, one that was read never is; after that only
+     * the open entries are looked at, and one is added when a pick with words is applied.
+     */
+    const owingRead = new Set<string>();
+    let owingLoaded = false;
+    const loadOwing = async (): Promise<void> => {
+      // Asked BEFORE the list: a list never waits, so while the registry is still loading it answers what it has, also nothing.
+      // A Ferrets that cannot say is taken as whole (it has no such signal).
+      const whole = (await ferrets.rosterComplete?.()) !== false;
+      let failed = false;
+      for (const { id } of await ferrets.list()) {
+        if (owingRead.has(id)) continue;
+        try {
+          await noteOwing(id);
+          owingRead.add(id);
+        } catch {
+          failed = true;
+        }
+      }
+      owingLoaded = !failed && whole;
+    };
+    /** How many looks (two seconds each) a refused send is tried again, about ten minutes, before it is said on the Agenda. */
+    const WORDS_TRIES = 300;
+    let flushingWords = false;
+    /**
+     * Sends each owed words once their pick is confirmed: under the answerer's own name (the owner's, or a lead's own), with the id
+     * made from the answer, so a repeat (a replay, a restart before the end mark) is never a second message: the mailbox answers a
+     * replayed id from its first record. A refused send is tried again at the next look; a ferret that is gone, or a send that never
+     * takes, is said to the owner for the owner's own words, and for a lead's in the log only.
+     */
+    const flushOwedWords = async (): Promise<void> => {
+      if (flushingWords || owing.size === 0) return;
+      flushingWords = true;
+      try {
+        for (const [key, entry] of [...owing.entries()]) {
+          const owed = (await answering.owedWords(entry.ferret)).find(each => each.requestId === entry.requestId);
+          if (owed === undefined) {
+            owing.delete(key);
+            continue;
+          }
+          const { words, outcome: receipt } = owed;
+          // The pick is not settled yet: nothing is sent, and nothing is lost.
+          if (receipt === 'accepted') continue;
+          const seen = { outcome: receipt, sendId: words.sendId };
+          const lostFor = async (unknown: boolean): Promise<void> => {
+            // The owner's own words are said to the owner; a lead's words are not his, so the log line is all there is. They are
+            // closed only once the notice stands (its raise key makes a second try harmless); else the next look tries again.
+            if (isOwner(words.by)) {
+              const said = await questionAsks.wordsLost(entry.ferret, words.text, words.sendId, unknown).then(
+                () => true,
+                error => {
+                  askFailure('say')(error);
+                  return false;
+                },
+              );
+              if (!said) return;
+            }
+            kernel.log.warn(
+              `conversation could not send the words that went with an answer to the question of ${entry.ferret}`,
+            );
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
+          };
+          // The pick was refused (withdrawn, failed): nothing was answered, so nothing is sent, and the owner sees there that it did not go.
+          if (receipt === 'withdrawn' || receipt === 'failed') {
+            // A newer receipt of the same id (the pick given again) stays on the list: the next look reads it.
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
+            continue;
+          }
+          // Nobody knows whether the pick landed: the words are not sent, and the owner is told. A person clearing the warning
+          // (`acknowledged`) is no evidence it landed, and no notice may have been made before it: the same, once (one raise key).
+          if (receipt === 'quarantined' || receipt === 'acknowledged') {
+            await lostFor(true);
+            continue;
+          }
+          const target = tryParseSessionId(entry.ferret);
+          const lead = isOwner(words.by) ? undefined : tryParseSessionId(words.by);
+          // A lead answering is no owner: its words go under its own name, and an answerer that is no ferret sends nothing.
+          const caller =
+            lead !== undefined
+              ? ({ kind: 'ferret', ferret: lead } as const)
+              : ({ kind: 'owner', feature: 'questions' } as const);
+          const sendable = target !== undefined && (isOwner(words.by) || lead !== undefined);
+          const sent =
+            !sendable || target === undefined
+              ? ('gone' as const)
+              : await mailbox
+                  .send(target, caller, { message: words.text, sendId: words.sendId })
+                  .then(async result =>
+                    result.ok
+                      ? ('taken' as const)
+                      : (await ferrets.get(target)) === undefined
+                        ? ('gone' as const)
+                        : ('later' as const),
+                  )
+                  .catch(() => 'later' as const);
+          entry.tries += 1;
+          if (sent === 'taken') {
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
+          } else if (sent === 'gone' || entry.tries >= WORDS_TRIES) await lostFor(false);
+        }
+      } finally {
+        flushingWords = false;
+      }
+    };
+    /**
      * The owner's answer on the Agenda is typed into the ferret's own question form BEFORE the card counts as answered
      * (the store runs this first). The card's raise key names the ferret and the tool-use id together: the question it
      * was raised for, if it still waits. One answer is applied once, by its `answerId`.
@@ -161,16 +285,27 @@ export default {
       applying.add(key);
       try {
         // One id per Agenda answer: a repeat of the same answer finds the drive already done, never a second one.
+        // Words beside a pick ride on this answer's own receipt, written before any key is sent.
+        const sendId = `agenda-words:${answer.answerId}`;
         await answering.answer(found.ferret, {
           toolUseId,
           labels: [],
           answers: mapped.answers,
           requestId,
+          ...(mapped.followedBy === undefined ? {} : { words: { by: answer.by, text: mapped.followedBy, sendId } }),
         });
         // The Agenda records this answer and resolves the card: nothing is owed.
         deferred.delete(key);
+        // Words beside a pick follow the form as an ordinary message. They are sent AFTER this apply, never inside it (the board
+        // is mid-mutation here), once, under an id made from this answer; a send that is refused is tried again at the watch's looks.
+        if (mapped.followedBy !== undefined) {
+          await noteOwing(found.ferret);
+          kernel.clock.after(milliseconds(0), () => void flushOwedWords());
+        }
         return 'applied';
       } catch (error) {
+        // A pick that was refused leaves its receipt with the words on it: the next look closes them, sending nothing.
+        if (mapped.followedBy !== undefined) await noteOwing(found.ferret).catch(() => undefined);
         const why = error instanceof Error ? error.message : String(error);
         closeIfReplaced(found.ferret, toolUseId);
         return { refused: `The answer did not reach the ferret, so the question stays open: ${why}` };
@@ -309,6 +444,13 @@ export default {
         void (async () => {
           // The Agenda first (once after boot, then only what failed before is retried), so a card never waits on a look.
           if (answersDue) await drainAnswers();
+          // What an earlier daemon left owing is looked at once after boot (and again until the ferrets can be listed).
+          if (!owingLoaded)
+            await loadOwing().catch(error =>
+              kernel.log.warn(`conversation could not read the words it owes: ${String(error)}`),
+            );
+          // Not awaited: one slow send must not hold the look at the questions of every other ferret (one flush runs at a time).
+          void flushOwedWords();
           if (!questionAsksReconciled) {
             if (reconcileWait > 0) reconcileWait -= 1;
             else

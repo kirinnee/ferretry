@@ -11,17 +11,24 @@ import type { StructuredQuestionAnswer } from '../../seams/protocol.ts';
 import {
   AnswerAcknowledged,
   AnswerAlreadyAnswered,
+  type AnswerOutcome,
   AnswerReleased,
   AnswerRequestConflict,
   AnswerTerminalFailure,
   AnswerToolAlreadyHandled,
   AnswerUnconfirmed,
+  type OwedWords,
   type QuestionDocument,
 } from '../lib/answer-ledger.ts';
 import {
   ANSWER_MAY_HAVE_LANDED,
   ANSWER_NOT_DELIVERED,
   FORM_UNREADABLE,
+  BOXES_BESIDE_WORDS,
+  NOTHING_TYPED_SEND_AGAIN,
+  OTHER_WORDS_STAND,
+  wordsTooLong,
+  wordsLeftOnForm,
   isQuestionScopedRequestId,
   RELOAD_THE_APP,
   answerPaused,
@@ -34,6 +41,8 @@ import {
   StructuredQuestionAttemptFailed,
   StructuredQuestionAttemptPaused,
   StructuredQuestionAttemptUnreadable,
+  StructuredQuestionAttemptWordsStand,
+  StructuredQuestionAttemptWordsTyped,
   type StructuredQuestionFailureContext,
   StructuredQuestionRefused,
   StructuredQuestionService,
@@ -85,6 +94,8 @@ export interface QuestionAnswerRequest {
   readonly answers?: readonly StructuredQuestionAnswer[] | undefined;
   readonly requestId: string;
   readonly caller?: string | undefined;
+  /** Owed beside this answer: written on its receipt before any key is sent (see `OwedWords`). */
+  readonly words?: OwedWords | undefined;
 }
 
 /**
@@ -181,11 +192,17 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
           if (expect.kind === 'question') lastTyped.set(pending, expect);
           return;
         }
-        // Only a cursor that is still where the last arrow was heading may heal; a replaced or unreadable form never does.
-        if (refusal.refusal !== 'cursor-moved' || poll >= polls)
+        // Only a cursor that is still where the last arrow was heading, or words the form has not drawn yet, may heal; a
+        // replaced or unreadable form never does. Nothing is pressed meanwhile, and after the limit nothing is pressed at all.
+        if ((refusal.refusal !== 'cursor-moved' && refusal.refusal !== 'text-not-drawn') || poll >= polls)
           throw new StructuredQuestionDriveError(refusal.message, 'none', {
             phase: 'input-binding',
-            reason: refusal.refusal === 'cursor-missing' ? 'cursor-missing' : 'input-unbound',
+            reason:
+              refusal.refusal === 'cursor-missing'
+                ? 'cursor-missing'
+                : refusal.refusal === 'text-not-drawn' || refusal.refusal === 'text-differs'
+                  ? refusal.refusal
+                  : 'input-unbound',
           });
         await deps.sleep(pollMs);
       }
@@ -397,6 +414,42 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
       const id = tryParseSessionId(reference);
       return id !== undefined && (await ledger.read(id, requestId))?.outcome === 'confirmed';
     },
+    /**
+     * The words every receipt of this ferret still owes, with how far its answer got: the daemon sends them (once the answer reads
+     * `confirmed`) and then closes them with {@link closeWords}. Receipts of another ferret's are never read here.
+     */
+    async owedWords(
+      reference: string,
+    ): Promise<readonly { readonly requestId: string; readonly outcome: AnswerOutcome; readonly words: OwedWords }[]> {
+      const id = tryParseSessionId(reference);
+      if (id === undefined) return [];
+      return [...(await ledger.all(id)).values()].flatMap(record =>
+        record.words === undefined
+          ? []
+          : [{ requestId: record.requestId, outcome: record.outcome, words: record.words }],
+      );
+    },
+    /** The end mark: the same receipt again WITHOUT the words (taken by the mailbox, said to the owner, or never to be sent). */
+    async closeWords(
+      reference: string,
+      requestId: string,
+      seen: { readonly outcome: AnswerOutcome; readonly sendId: string },
+    ): Promise<boolean> {
+      const id = tryParseSessionId(reference);
+      if (id === undefined) return true;
+      // In the ferret's own queue, like every other write of its receipts, and read AGAIN there: a pick given again under the
+      // same id in the meantime has its own newer receipt, which an older outcome written last would take back.
+      // Whether nothing is owed any more: false only when a NEWER receipt stands there (the same id given again), which the caller must
+      // keep looking at.
+      return await deps.serial.run(id, async () => {
+        const record = await ledger.read(id, requestId);
+        if (record === undefined || record.words === undefined) return true;
+        if (record.outcome !== seen.outcome || record.words.sendId !== seen.sendId) return false;
+        const { words: _owed, ...rest } = record;
+        await ledger.append(id, rest);
+        return true;
+      });
+    },
     async answer(reference: string, request: QuestionAnswerRequest): Promise<SessionView> {
       const id = await open(reference, request.caller);
       return await coordinator
@@ -409,6 +462,7 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
             ...(request.other === undefined ? {} : { other: request.other }),
             ...(request.responses === undefined ? {} : { responses: request.responses }),
             ...(request.answers === undefined ? {} : { answers: request.answers }),
+            ...(request.words === undefined ? {} : { words: request.words }),
           },
         })
         .catch((error: unknown) => {
@@ -444,6 +498,28 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
               undefined,
               error.message,
               error.failure.progress,
+            );
+          if (error instanceof StructuredQuestionAttemptWordsTyped)
+            throw new SessionAnswerError(
+              'unreadable',
+              wordsLeftOnForm(error.how),
+              undefined,
+              error.message,
+              error.progress,
+            );
+          if (error instanceof StructuredQuestionAttemptWordsStand)
+            throw new SessionAnswerError(
+              'unreadable',
+              error.why === 'boxes'
+                ? BOXES_BESIDE_WORDS
+                : error.why === 'long'
+                  ? wordsTooLong(error.maxLetters ?? 0)
+                  : error.why === 'busy'
+                    ? NOTHING_TYPED_SEND_AGAIN
+                    : OTHER_WORDS_STAND,
+              undefined,
+              error.message,
+              error.progress,
             );
           if (error instanceof StructuredQuestionAttemptUnreadable)
             throw new SessionAnswerError('unreadable', FORM_UNREADABLE, undefined, error.message, error.progress);

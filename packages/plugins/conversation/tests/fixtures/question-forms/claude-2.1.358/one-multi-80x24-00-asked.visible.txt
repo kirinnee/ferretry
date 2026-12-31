@@ -1,0 +1,24 @@
+● Answered Claude's questions:
+  ⎿  · Which colour shall the garden gate have after the winter? → Blue
+
+● Done.
+
+✻ Crunched for 0s · done 3:30 PM
+
+❯ Ask me number 2 now
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Part 1
+
+  Which tools shall go into the shed?
+  ❯ 1. [ ] Rake
+           The rake way
+    2. [ ] Spade
+           The spade way
+    3. [ ] Watering can
+           The watering can way
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+

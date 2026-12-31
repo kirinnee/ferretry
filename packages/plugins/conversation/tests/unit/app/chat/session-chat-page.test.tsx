@@ -12,7 +12,7 @@ import {
   LiveMarkdownEditor,
   writeMdComposePref,
 } from '@ferretry/app';
-import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, render, run, runAsync, runUntil, WithAppHooks } from '@ferretry/app/testing';
 import { FERRETS_FILE_OPEN_HOOK, FerretsChanged, type FerretLiveActivity } from '@ferretry/core-ferrets/contract';
 import type { ComponentProps, ReactElement } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
@@ -145,6 +145,20 @@ describe('the account the composer’s tools are given', () => {
   test('is nothing for a ferret with neither: no login to look up and no usage to show', () => {
     expect(accountOf({})).toBeUndefined();
   });
+});
+
+/** The page's clock, moved by hand: what is drawn has stood still for half a second once this has been advanced by 600. */
+let skew = 0;
+const stillClock = Object.getOwnPropertyDescriptor(performance, 'now');
+const clockNow = performance.now.bind(performance);
+beforeEach(() => {
+  skew = 0;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => clockNow() + skew });
+});
+afterEach(() => {
+  skew = 0;
+  if (stillClock === undefined) Reflect.deleteProperty(performance, 'now');
+  else Object.defineProperty(performance, 'now', stillClock);
 });
 
 describe('SessionChatPage', () => {
@@ -298,7 +312,7 @@ describe('SessionChatPage', () => {
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
-    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, QuestionDrawer]);
+    expect(drawn.map(child => child.type).slice(0, 3)).toEqual([LazyNoticeHost, PanelSlot, QuestionDrawer]);
   });
 
   test('hands the composer this device’s Enter-key choices, Vim mode and suggestion families', () => {
@@ -563,6 +577,36 @@ describe('SessionChatPage', () => {
     expect(inItem.itemAtBox).toBeUndefined();
   });
 
+  test('an item and a question may both tell the box what it answers: the open form counts first, and opening and folding it never takes the item off the box', () => {
+    const client = fakeClient({});
+    const props: PageProps = { client, daemonId: 'alpha', entries: [], session: ferretView('shared') };
+    const asking = ferretView('shared', { state: { status: 'awaiting_question' } });
+    const page = draw({ question: QUESTION, session: asking }, client);
+    const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
+    const send = () => undefined;
+    const about = [{ item: { id: 'a-1', title: 'Roses or ferns?' } }] as never;
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?', answer: { send, takes: () => false }, about }));
+    const box0 = () => page.root.findAllByType(Composer)[0]?.props;
+    expect(box0(), 'folded: the box is shut as before').toBeUndefined();
+    openDrawer(page);
+    const box = () => page.root.findByType(Composer).props;
+    expect(box().answering, 'the open question is what the ferret waits on').toBe('Ship it?');
+    expect(box().onFormSend).not.toBe(send);
+    // Words beside an answer to the program's question are a plain message: they carry no item that happens to wait.
+    expect(box().formLeaves?.('words beside an answer')).toBeUndefined();
+    // And no item is lent the box while the form has it: the panel is told nothing to lend, so what is begun here is not sure for an item.
+    expect(slot().itemAtBox).toBeUndefined();
+    run(() => drawerLine(page).props.onClick());
+    expect(typeof slot().itemAtBox, 'folded: the item may be lent the box again').toBe('function');
+    expect(page.root.findAllByType(Composer), 'folded: the box is shut as before').toHaveLength(0);
+    // The question is answered: what stands above the box is still the item, so the box answers it.
+    run(() => page.update(<SessionChatPage {...props} />));
+    expect(box().onFormSend).toBe(send);
+    expect(box().answering).toBe('Roses or ferns?');
+    // Under the item alone, words that are no answer go with the item.
+    expect(box().formLeaves?.('words that are no answer')).toBeDefined();
+  });
+
   test('while items wait, a command goes to the chat plain, and what is no answer goes with the items', () => {
     const page = draw();
     const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
@@ -644,7 +688,7 @@ const drawerLine = (page: ReturnType<typeof draw>) => page.root.findByProps({ cl
 const openDrawer = (page: ReturnType<typeof draw>) => run(() => drawerLine(page).props.onClick());
 
 describe('the question the ferret is asking', () => {
-  test('is ONE collapsed line by default: no options, no Submit, and the composer still gives way', () => {
+  test('is ONE collapsed line by default: no options, no Submit, and no message box (nothing lends it what it would answer)', () => {
     const page = draw({
       question: QUESTION,
       session: ferretView('shared', { state: { status: 'awaiting_question' } }),
@@ -656,8 +700,19 @@ describe('the question the ferret is asking', () => {
     expect(page.root.findAllByProps({ id: line.props['aria-controls'] }).length).toBeGreaterThan(0);
     expect(textOf(line)).toContain('asked: Ship it?');
     expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
-    expect(page.root.findAllByType('input')).toHaveLength(0);
+    expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
     expect(JSON.stringify(page.toJSON())).not.toContain('Submit answer');
+    expect(page.root.findAllByType(Composer)).toHaveLength(0);
+  });
+
+  test('the message box opens with the form and goes with it: folded again, it is shut as before', () => {
+    const page = draw({
+      question: QUESTION,
+      session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+    });
+    openDrawer(page);
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
+    run(() => drawerLine(page).props.onClick());
     expect(page.root.findAllByType(Composer)).toHaveLength(0);
   });
 
@@ -688,7 +743,7 @@ describe('the question the ferret is asking', () => {
     expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
   });
 
-  test('Submit still answers once the form is open, and the pick survives a fold', async () => {
+  test('a press on the only option of one question answers at once: no Submit, the box stays under the form', async () => {
     const answered: unknown[] = [];
     const client = fakeClient({
       [ANSWER]: call => {
@@ -701,21 +756,69 @@ describe('the question the ferret is asking', () => {
       client,
     );
     openDrawer(page);
-    run(() => page.root.findAllByType('input')[0]?.props.onChange());
-    // Fold and reopen: the unsent pick is kept by the form's own draft store.
-    run(() => drawerLine(page).props.onClick());
-    openDrawer(page);
-    expect(page.root.findAllByType('input')[0]?.props.checked).toBe(true);
-    await runAsync(async () => {
-      const submit = page.root.findAllByType('button').find(item => item.children.join('') === 'Submit answer');
-      await submit?.props.onClick();
-    });
+    // The form has stood still for half a second: an option under the finger a moment ago would only pick.
+    skew += 600;
+    expect(JSON.stringify(page.toJSON())).not.toContain('Submit answer');
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
+    await runUntil(
+      () => page.root.findAllByType('input')[0]?.props.onClick(),
+      () => answered.length === 1,
+      'the answer to reach the daemon',
+    );
     expect(answered).toEqual([
       { toolUseId: 'ask-1', labels: ['Yes'], answers: [{ kind: 'selection', labels: ['Yes'] }] },
     ]);
   });
 
-  test('mounts the structured form in place of the composer and answers through the daemon, then refreshes', async () => {
+  test('the box under a form of three questions wakes its arrow with nothing typed once every question is answered, and not before', () => {
+    const three = {
+      toolUseId: 'ask-3',
+      questions: [1, 2, 3].map(n => ({
+        question: `Question ${String(n)}?`,
+        options: [{ label: 'Yes' }, { label: 'No' }],
+        multiSelect: false,
+      })),
+    };
+    const page = draw({
+      question: three,
+      session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+    });
+    openDrawer(page);
+    const press = (label: string) =>
+      run(() =>
+        page.root
+          .findAllByType('button')
+          .find(item => textOf(item) === label)
+          ?.props.onClick(),
+      );
+    const fields = () => page.root.findByType(Composer).props.formFields;
+    expect(fields()).toBe('empty');
+    for (const next of ['Next', 'Next']) {
+      run(() => page.root.findAllByType('input')[0]?.props.onChange());
+      press(next);
+    }
+    // Two of three picked: still grey.
+    expect(fields()).toBe('empty');
+    run(() => page.root.findAllByType('input')[1]?.props.onChange());
+    expect(fields()).toBe('filled');
+    expect(typeof page.root.findByType(Composer).props.onFormSend).toBe('function');
+    expect(JSON.stringify(page.toJSON())).not.toContain('Submit answers');
+  });
+
+  test('one question with one marked pick and an empty box: the real box wakes its arrow, and not before the pick is marked', () => {
+    const page = draw({
+      question: QUESTION,
+      session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+    });
+    openDrawer(page);
+    const fields = () => page.root.findByType(Composer).props.formFields;
+    expect(fields()).toBe('empty');
+    run(() => page.root.findAllByType('input')[0]?.props.onChange());
+    expect(fields()).toBe('filled');
+    expect(typeof page.root.findByType(Composer).props.onFormSend).toBe('function');
+  });
+
+  test('mounts the structured form above the message box and answers through the daemon, then refreshes', async () => {
     const answered: unknown[] = [];
     const client = fakeClient({
       [ANSWER]: call => {
@@ -735,7 +838,7 @@ describe('the question the ferret is asking', () => {
 
     openDrawer(page);
     expect(page.root.findAllByType(QuestionForm)).toHaveLength(1);
-    expect(page.root.findAllByType(Composer)).toHaveLength(0);
+    expect(page.root.findAllByType(Composer)).toHaveLength(1);
     expect(page.root.findAllByProps({ 'data-question-unavailable': '' })).toHaveLength(0);
     const form = page.root.findByType(QuestionForm);
     expect(form.props.daemon).toBe('alpha');
@@ -760,16 +863,18 @@ describe('the question the ferret is asking', () => {
     expect(refreshed).toBe(1);
   });
 
-  test('under an agenda item the reply box stays with the question’s form: the item is answered through the Agenda, not the chat', () => {
-    const page = draw({
-      ask: { id: 'A6' },
-      embedded: true,
-      question: QUESTION,
-      session: ferretView('shared', { state: { status: 'awaiting_question' } }),
-    });
-
-    expect(page.root.findAllByType(QuestionForm)).toHaveLength(1);
-    expect(page.root.findAllByType(Composer)).toHaveLength(1);
+  test('under an agenda item no question form is drawn: the item has the question as its own card and its box answers the item, one box and no second Submit', () => {
+    for (const embedded of [true, false]) {
+      const page = draw({
+        ask: { id: 'A6' },
+        embedded,
+        question: QUESTION,
+        session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+      });
+      expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
+      expect(JSON.stringify(page.toJSON())).not.toContain('Submit answer');
+      expect(page.root.findAllByType(Composer)).toHaveLength(1);
+    }
   });
 
   test('a form card’s Send, pressed for real, answers the form and sends no chat message, even while the ferret waits on its question', async () => {
@@ -907,20 +1012,34 @@ describe('a choice pressed in the chat’s question card', () => {
       },
     });
 
-  test('opens Answer with the choice PICKED and sends nothing: Submit stays the form’s own', () => {
+  test('opens Answer and answers at once where the box answers: one question, one choice', async () => {
     const sent: unknown[] = [];
     const page = draw({ ...waiting, entries: [asked('ask-1')] }, answers(sent));
     expect(page.root.findAllByType(QuestionForm)).toHaveLength(0);
     expect(choices(page).map(choice => textOf(choice))).toEqual(['Yes', 'No']);
     expect(choices(page)[1]?.props['aria-label']).toContain('Pick No');
-
+    // The words say what the press does: here it answers.
+    expect(choices(page)[1]?.props['aria-label']).toContain('Sends your answer now.');
+    expect(choices(page)[1]?.props['aria-label']).not.toContain('nothing is sent yet');
+    // A card that came in under the finger takes no answering press: it only picks.
+    run(() => choices(page)[1]?.props.onClick());
+    await runUntil(
+      () => undefined,
+      () => true,
+      'a moment',
+    );
+    expect(sent, 'a press on a card that has not stood still for half a second sends nothing').toHaveLength(0);
+    // The card has stood still now: the same press answers.
+    skew += 600;
     run(() => choices(page)[1]?.props.onClick());
     expect(drawerLine(page).props['aria-expanded']).toBe(true);
-    expect(page.root.findAllByType('input').map(input => input.props.checked)).toEqual([false, true, false]);
-    // Pressed again with the form already open: the same pick, still nothing sent.
-    run(() => choices(page)[0]?.props.onClick());
-    expect(page.root.findAllByType('input').map(input => input.props.checked)).toEqual([true, false, false]);
-    expect(sent).toEqual([]);
+    // The press is the answer: no Submit, no Other of its own, and what was pressed went, once.
+    await runUntil(
+      () => undefined,
+      () => sent.length === 1,
+      'the answer to reach the daemon',
+    );
+    expect(sent).toEqual([{ toolUseId: 'ask-1', labels: ['No'], answers: [{ kind: 'selection', labels: ['No'] }] }]);
   });
 
   test('is a plain list when this card is not the pending question, the device cannot control it, or the words differ', () => {
