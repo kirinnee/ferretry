@@ -86,8 +86,8 @@ const asyncMask =
   async (text: string): Promise<string> =>
     scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
-/** What a mode asks of a person when nothing says otherwise: strict asks, free (which has no permission layer upstream) allows once. */
-const defaultPermissions = (mode: AgentMode): 'ask' | 'allow-once' => (mode === 'strict' ? 'ask' : 'allow-once');
+/** What either mode asks of a person when nothing says otherwise: nothing. Both allow once; a person who wants every command asked writes `permissions: ask`. */
+const DEFAULT_PERMISSIONS = 'allow-once';
 
 export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
   const { kernel, mode, acp } = deps;
@@ -139,7 +139,7 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
         mcpServers: mcpServers(spec.parts),
         // The agent rebuilds a session from its own journal; it has no `session/load`.
         resume: 'session/resume',
-        permissions: deps.permissions() ?? defaultPermissions(mode),
+        permissions: deps.permissions() ?? DEFAULT_PERMISSIONS,
         // Tried with the real agent (Runtimes' goes-on.sit.test.ts): it goes on while Ferretry restarts.
         runsOn: true,
         ...(model === undefined && spec.effort === undefined
