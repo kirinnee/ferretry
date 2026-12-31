@@ -3,7 +3,7 @@
  * the tasks it names, so only the real one can say whether the Board finds the item the owner reads the result on.
  *
  * An item TELLS the result when its links name the task, it is of the ferret of the task or of one above it, it was written late
- * enough (one of its own ferret: since the work began; one above: since its first pull request, else since the finish), and he can read it
+ * enough (one of its own ferret: since the work began; one above: since its first pull request, else since the last done of the ferret that did it, else since the finish), and he can read it
  * there: it is open, or it was a Got it. A task that is only mentioned in the words, or an item of any other ferret, tells nothing.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -175,6 +175,15 @@ const looked = async (task: Task, above: readonly string[]) => {
 
 const NOTHING = { told: [], left: [], over: [] };
 
+/** The same task, finished at minute 20, with more in its story: a done of a ferret, or a move. */
+const story = (task: Task, ...events: readonly never[]): Task =>
+  ({ ...task, history: [TRIAGED, staged('work', 5), ...events, staged('built', 20)] }) as unknown as Task;
+const saidDone = (ferret: string, minute: number) =>
+  ({
+    ...{ type: 'note', text: 'done: the word is right', at: T(minute), seq: minute },
+    actor: { kind: 'ferret', name: ferret, ferret },
+  }) as never;
+
 describe('a helper is done and the item is one above it’s', () => {
   test('its lead’s item that names the task tells it: nobody is told, and nothing stands on the task', async () => {
     await raised('lead-a', 12, ['F11']);
@@ -233,6 +242,29 @@ describe('a helper is done and the item is one above it’s', () => {
     await raised('lead-c', 12, ['F19'], { premise: 'It is built, as &F13 will be.' });
     await rewritten('lead-c', 4, await raised('lead-c', 3, ['F13']), ['F13', 'F19']);
     expect(await looked(built('F13', 'helper-c', 'lead-c'), ['lead-c'])).toEqual({ ...NOTHING, told: ['helper-c'] });
+  });
+});
+
+describe('a helper is done with no pull request, and its lead shows it before it moves the task', () => {
+  const [HELPER, LEAD] = ['helper-n', 'lead-n'];
+  let made = 40;
+  /** One Got it of the lead at this minute, about a task of its own; then one look at that task and at the same one with the result on it. */
+  const orders: readonly (readonly [string, number, readonly never[], boolean])[] = [
+    ['at the beginning of the work: its lead is told', 6, [saidDone(HELPER, 12)], false],
+    ['after the done and before the move: nobody is told', 13, [saidDone(HELPER, 12)], true],
+    ['after the finish: nobody is told', 21, [saidDone(HELPER, 12)], true],
+    ['about the half, then the helper is sent back and says done again: its lead is told', 13, [saidDone(HELPER, 12), saidDone(HELPER, 17)], false],
+    ['the same, sent back by a move of the task: its lead is told', 13, [saidDone(HELPER, 12), staged('built', 14), staged('work', 15), saidDone(HELPER, 17)], false],
+    ['after the done of a helper of another part: its lead is told', 13, [saidDone('helper-of-a-part', 12)], false],
+  ];
+  test.each(orders)('written %s', async (_name, minute, events, tells) => {
+    made += 1;
+    const id = `F${String(made)}`;
+    await raised(LEAD, minute, [id]);
+    const plain = story(built(id, HELPER, LEAD), ...events);
+    expect(await looked(plain, [LEAD])).toEqual(tells ? NOTHING : { ...NOTHING, told: [HELPER] });
+    const waits = story(built(id, HELPER, LEAD, 25), ...events);
+    expect((await looked(waits, [LEAD])).over).toEqual(tells ? ['an item tells the owner'] : []);
   });
 });
 

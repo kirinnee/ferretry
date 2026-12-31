@@ -6,6 +6,7 @@
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { DONE_PREFIX, formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import { effectiveAssignee, isDoneNote } from '../board/index.ts';
 import { NOT_COMMITTED } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';
@@ -185,15 +186,26 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
 };
 
 /**
- * From when an item of a ferret ABOVE the one that did it can be its result: the first pull request of this work, else the finish. What it wrote before is that the work
- * began, or a question about it. A pull request can be merged, and the task finished, hours after the lead has shown the owner what is ready. The story a task is read
- * with has its newest events only: with the link no longer among them it is the finish, so the lead is asked once more.
+ * From when an item of a ferret ABOVE the one that did it can be its result: the first pull request of this work, else the last done of the ferret that did
+ * it, else the finish. What it wrote before is that the work began, a question about it, or a half that went back. A lead shows the owner what is ready and moves the
+ * task after that, a moment later or with a merge hours later. The story a task is read with has its newest events only: with none of these among them it is the
+ * finish, so the lead is asked once more.
  */
-export const shownFrom = (task: Pick<Task, 'history'>, finish: Finish): string => {
+export const shownFrom = (task: Pick<Task, 'history' | 'owner' | 'assignee'>, finish: Finish): string => {
   const pull = task.history.find(
     event => event.type === 'linked' && event.field === 'pr' && Date.parse(event.at) >= Date.parse(finish.begunAt),
   );
-  return pull !== undefined && Date.parse(pull.at) < Date.parse(finish.at) ? pull.at : finish.at;
+  if (pull !== undefined && Date.parse(pull.at) < Date.parse(finish.at)) return pull.at;
+  const ferret = effectiveAssignee(task);
+  const done = task.history.findLast(
+    event =>
+      isDoneNote(event) &&
+      event.actor.kind === 'ferret' &&
+      event.actor.ferret === ferret &&
+      Date.parse(event.at) >= Date.parse(finish.begunAt) &&
+      Date.parse(event.at) < Date.parse(finish.at),
+  );
+  return done?.at ?? finish.at;
 };
 
 /** Where a result of this finish can begin: the finish before it, else when the task was made. */
