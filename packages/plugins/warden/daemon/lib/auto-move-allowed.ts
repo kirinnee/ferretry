@@ -44,7 +44,7 @@ export function allowedMove(
   if (own === undefined) return undefined;
   const from = rowOf(facts, own.credential.id);
   const to = rowOf(facts, target.credential.id);
-  // The terminal's own sign-in is never a place a ferret goes to by itself: it is proposed.
+  // The terminal's own sign-in is never a place a ferret goes to: not by itself, and not in a question.
   return from?.allowAutoMove === true && to?.allowAutoMove === true && to.store !== 'host' && samePlace(from, to)
     ? { from: from.id, to: to.id }
     : undefined;

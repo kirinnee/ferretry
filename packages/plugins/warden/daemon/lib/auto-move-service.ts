@@ -1360,7 +1360,15 @@ export class WardenAutoMoveService {
             ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
             : pickMostRoomNear(usable, facts)
           : untried.length > 0
-            ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
+            ? // No marked login has a number to use: a marked one still comes before a login the owner took out (a question), the ask for its
+              // number having been made.
+              pickSpread(
+                markedPairs(untried, facts, subject.agent).length > 0
+                  ? markedPairs(untried, facts, subject.agent)
+                  : untried,
+                facts,
+                wave?.placed ?? this.lookPlaced,
+              )
             : untriedFirst(ready, failed)[0];
       if (first === undefined) {
         // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
