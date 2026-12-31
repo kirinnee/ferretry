@@ -102,18 +102,23 @@ function Scene() {
   const [Panel] = useState(() => createMoveAccountPanel(runtimes));
   const Slot = Panel as unknown as (props: PanelProps & Record<string, unknown>) => React.ReactNode;
   const slot = useCallback(
+    // The shell's own slot element and panel box: the page reads them to know the slot holds a working picker.
     (field: AccountSlotField) => (
-      <Slot
-        fallbackId={field.fallbackId}
-        fallbackPlaceholder={field.fallbackPlaceholder}
-        harness={field.harness}
-        labelId={field.labelId}
-        noAccounts={field.noAccounts}
-        onChosen={field.onChosen as (chosen: ChosenFerretAccount | null) => void}
-        onValueChange={field.onValueChange}
-        subject="willow-1"
-        value={field.value}
-      />
+      <div className="fy-slot" data-slot="ferrets.move-account">
+        <div className="fy-panel">
+          <Slot
+            fallbackId={field.fallbackId}
+            fallbackPlaceholder={field.fallbackPlaceholder}
+            harness={field.harness}
+            labelId={field.labelId}
+            noAccounts={field.noAccounts}
+            onChosen={field.onChosen as (chosen: ChosenFerretAccount | null) => void}
+            onValueChange={field.onValueChange}
+            subject="willow-1"
+            value={field.value}
+          />
+        </div>
+      </div>
     ),
     [Slot],
   );

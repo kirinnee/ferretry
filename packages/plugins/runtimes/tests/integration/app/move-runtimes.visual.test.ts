@@ -31,10 +31,12 @@ describe('the Move page over the real list of logins', () => {
           scroll: document.documentElement.scrollWidth,
           client: document.documentElement.clientWidth,
           cards: document.querySelectorAll('[data-move-card]').length,
+          typedBoxes: document.querySelectorAll('[data-move-card] input[placeholder="claude-default"]').length,
           text: document.querySelector('[data-move-card]')?.textContent ?? '',
         }));
         expect(closed.scroll, 'nothing scrolls sideways').toBeLessThanOrEqual(closed.client);
         expect(closed.cards, 'one card').toBe(1);
+        expect(closed.typedBoxes, 'the real list holds the slot: no typed login box beside it').toBe(0);
         expect(closed.text).not.toMatch(/refresh_due|daemon|wrapper/iu);
 
         await page.locator('[data-move-page] [data-runtime-select] button').first().click();
