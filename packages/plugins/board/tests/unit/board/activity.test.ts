@@ -290,15 +290,16 @@ describe('the activity state', () => {
     should(activity.get('F2')?.activity).equal('idle');
   });
 
-  it('should never wait (docs/board.md § Cards show progress): a block, an unfinished blocker or an open card ask leave it idle, never stale', () => {
+  it('should be idle while it waits: for another task or on an open question for as long as that takes, on a block for a day', () => {
     // Arrange
     const ask = { ferret: 'lead', id: 'A9' };
     const tasks = [
-      aged(5 * DAY, { id: 'F1', blocked: { on: 'external', reason: 'vendor', since: ago(DAY) } }),
+      aged(23 * HOUR, { id: 'F1', blocked: { on: 'external', reason: 'vendor', since: ago(23 * HOUR) } }),
       aged(5 * DAY, { id: 'F2', dependsOn: [{ task: { id: 'F5' }, until: 'shipped' }] }),
       aged(5 * DAY, { id: 'F3' }),
       aged(5 * DAY, { id: 'F4' }),
       aged(HOUR, { id: 'F5' }),
+      aged(25 * HOUR, { id: 'F6', blocked: { on: 'external', reason: 'vendor', since: ago(25 * HOUR) } }),
     ];
     const asks = new Map([
       ['F3', { open: [ask], asking: [ask] }],
@@ -310,6 +311,7 @@ describe('the activity state', () => {
 
     // Assert
     should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'idle']);
+    should(activity.get('F6')?.activity).equal('stale');
   });
 
   it('should never call a task stale while a question about it is open: waiting for the owner, put off by them, or resting with a lead; once answered it can go stale again', () => {
@@ -372,7 +374,8 @@ describe('the activity state', () => {
     );
 
     // Assert
-    should(['F1', 'F2', 'F3'].map(id => activity.get(id as never)?.activity)).eql(['idle', 'stale', 'idle']);
+    // The key alone holds it for a day after its last touch, and that is long over.
+    should(['F1', 'F2', 'F3'].map(id => activity.get(id as never)?.activity)).eql(['idle', 'stale', 'stale']);
   });
 
   it('should read active before waiting', () => {

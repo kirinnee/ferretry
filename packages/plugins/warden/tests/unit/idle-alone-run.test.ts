@@ -320,6 +320,7 @@ describe('the way up', () => {
       key: `idle-alone:child|${iso(NOW - 40 * MINUTE)}`,
     });
     expect(done.state.idleAlone?.child?.wayUpAt).toBe(AT);
+    expect(done.state.idleAlone?.child?.wayUpTo).toBe('lead');
     await r.run({ state: done.state });
     expect(calls).toHaveLength(1);
   });

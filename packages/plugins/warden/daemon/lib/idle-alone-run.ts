@@ -254,7 +254,7 @@ async function carryOut(
     } else {
       await input.nudge(act.lead, `${act.sentence} ${act.canDo.join('; ')}.`);
     }
-    kept[act.ferret] = { ...before, episode: act.episode, wayUpAt: input.at };
+    kept[act.ferret] = { ...before, episode: act.episode, wayUpAt: input.at, wayUpTo: act.lead };
     input.journal('fleet.warden_idle_alone_told', { sessionId: act.ferret, via: 'way-up', to: act.lead });
   } catch (error) {
     if (error instanceof OfflineRefusedError) return forget();
