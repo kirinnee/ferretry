@@ -184,13 +184,12 @@ export function surfacesOf(registry: CommandRegistry): Surfaces {
 }
 
 /**
- * What a route call must pass before anything is opened (S59, S61): the route is declared, and a person-only route is
- * not called from a ferret's pane. Asked before the connection exists, so a refusal never contacts or starts a daemon.
+ * What a route call must pass before anything is opened: the route is declared. A person-only route is called from a ferret's pane too:
+ * the daemon refuses it, and its refusal carries the line that asks the owner (docs/bypass.md).
  */
-export function routeFactsBeforeContact(surfaces: Surfaces, inPane: boolean, route: string): RouteFacts {
+export function routeFactsBeforeContact(surfaces: Surfaces, route: string): RouteFacts {
   const facts = surfaces.routes.get(route);
   if (facts === undefined) throw new ShellError(`no plugin declares the route ${route}`, EXIT.failure);
-  if (inPane && facts.caller === 'person') throw new ShellError(PERSON_ONLY_REFUSAL, EXIT.failure);
   return facts;
 }
 
@@ -468,7 +467,7 @@ export function pluginClient(deps: ClientDeps, caller: Manifest['id']): Followin
   };
   return {
     async call<Answer = unknown>(route: string, init?: CallInit): Promise<Answer> {
-      const facts = routeFactsBeforeContact(deps.surfaces, deps.inPane, route);
+      const facts = routeFactsBeforeContact(deps.surfaces, route);
       const request = buildRequest(route, init);
       const ids = [caller, facts.owner];
       await ensureAllAllowed(deps, ids);
