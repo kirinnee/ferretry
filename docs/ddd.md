@@ -4,8 +4,8 @@ A **context** is a part of a project with a meaning and a border of its own: Ord
 (`packages/plugins/ddd`) keeps which one a task, a topic or an item stands in, puts the border into the plan, and tells it to the ferret that
 does the work. It is told, it is **not a lock** on files.
 
-**It starts off** (`startsOff`, [plugin-system.md](design/plugin-system.md) §4.4): `fy plugin on ddd`, or its switch in Settings › Plugins. Off, no file
-is read, no tag is drawn and no ferret is told a word.
+**It is on** until the owner switches it off (`fy plugin off ddd`, or its switch in Settings › Plugins; a switch written by hand stays off, over an update too). Off, no file
+is read, no tag is drawn and no ferret is told a word. Where a project has no `CONTEXTS.yaml` a plan, a page and a ferret's start look as they did before, and the ferret hears one line about it, once.
 
 ## The contexts file
 
