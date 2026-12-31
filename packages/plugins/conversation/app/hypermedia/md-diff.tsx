@@ -32,8 +32,12 @@ function readYaml(text: string): unknown {
 
 /** The door a diagram is drawn through, the one every text of strangers is lent; nothing else is. Module-level: it must be stable. */
 const SURFACE = { fences: DIAGRAM_FENCES };
-/** Every link the package draws by itself: a reference's, a heading's, the way to where a block was moved. */
-const OWN_LINKS = 'a[href]:not([data-gh-link], [download])';
+/**
+ * Every link the package draws by itself: a reference's, a heading's, the way to where a block was moved, and the Download of a file at an
+ * address: a browser does not save another host's file, it opens it where the link stands, which would be in place of the app. Only a file the
+ * page made itself (a `blob:`) is left to the browser, to be saved.
+ */
+const OWN_LINKS = 'a[href]:not([data-gh-link], [download][href^="blob:"], [download][href^="data:"])';
 
 export default function MarkdownDiff({ oldText, newText, trust, mode, fallback }: MarkdownDiffProps) {
   // Each view has its own names: two changed files on one page must share no id.

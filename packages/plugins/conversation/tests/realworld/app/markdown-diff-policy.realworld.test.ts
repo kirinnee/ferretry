@@ -5,7 +5,7 @@
  * `packages/app/public/_headers`, Trusted Types included. In each one every button of every part is pressed once, and then:
  *   - no violation of the policy, no uncaught error, and NOTHING asked of another host;
  *   - nothing the author wrote is a live element: no script, no frame but our own, no `on*` attribute, no form that sends, no `javascript:` link;
- *   - a link names its address and is ours to open, and no other page was opened.
+ *   - no other page was opened. Then the links of every part are pressed too, and the page of the app is still there: none opens over it.
  * One phone, light. Chromium evidence is not Safari evidence. Here and not among the integration tests: it is about
  * 25 seconds of real Chrome, and that set has a cap.
  */
@@ -76,6 +76,21 @@ const press = `(() => {
   return all.length;
 })()`;
 
+/** Presses every link there is and closes what opened beside; the address of the page is what may not have moved. */
+const pressLinks = async (page: Page, opened: string[]): Promise<number> => {
+  const links = page.locator('[data-md-diff] a[href]');
+  const pressed = (await page.evaluate(
+    "(() => { const all = [...document.querySelectorAll('[data-md-diff] a[href]')].slice(0, 12); for (const each of all) each.click(); return all.length; })()",
+  )) as number;
+  if (pressed === 0) return 0;
+  await page.waitForTimeout(150);
+  // A page that was replaced has no viewer left to count.
+  expect(await links.count()).toBeGreaterThan(0);
+  for (const other of page.context().pages()) if (other !== page) await other.close().catch(() => undefined);
+  opened.length = 0;
+  return pressed;
+};
+
 const openViewer = async (page: Page, home: string, foreign: string[]) => {
   await page.addInitScript(COLLECT);
   await page.route('**/*', async route => {
@@ -135,10 +150,27 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
       expect((await page.evaluate(LIVE)) as string[]).toEqual(['OBJECT', 'A[href=javascript:void 0]']);
     }));
 
+  it('the Download of a stranger’s file opens beside the app, never in its place', () =>
+    scene.open({ width: 390, scheme: 'light' }, async page => {
+      await openViewer(page, scene.origin(), []);
+      const file = 'https://example.com/seeds.csv';
+      await page.evaluate(
+        text => (window as unknown as { fyDiff: (one: string, two: string) => number }).fyDiff('', text),
+        `\`\`\`downloads\n${file} "The seeds" 2 KB\n\`\`\`\n`,
+      );
+      const beside = page.context().waitForEvent('page', { timeout: 10_000 });
+      await page.locator('a[download]').click();
+      await beside;
+      await page.waitForTimeout(500);
+      expect(new URL(page.url()).origin).toBe(scene.origin());
+      expect(await page.locator('a[download]').count()).toBe(1);
+    }));
+
   it('draws every fixture and presses every button of it: nothing asked, nothing run, no violation', async () => {
     const faults: string[] = [];
     const slow: { name: string; ms: number }[] = [];
     let pressed = 0;
+    let links = 0;
     await Promise.all(
       Array.from({ length: PAGES }, (_, part) =>
         scene.open({ width: 390, scheme: 'light' }, async page => {
@@ -165,6 +197,14 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
               if (list.length > 0) faults.push(`${name}: ${kind}: ${[...new Set(list)].slice(0, 4).join(' | ')}`);
             foreign.length = 0;
             opened.length = 0;
+            const at = page.url();
+            links += await pressLinks(page, opened).catch(() => 0);
+            if (page.url() !== at || (await page.evaluate('window.fyDiffReady')) !== true) {
+              faults.push(`${name}: a link opened over the app: ${page.url()}`);
+              await openViewer(page, scene.origin(), foreign);
+            }
+            foreign.length = 0;
+            await page.evaluate(TAKE_SEEN);
           }
         }),
       ),
@@ -174,5 +214,6 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
     expect(faults).toEqual([]);
     expect(slow).toHaveLength(FIXTURES.length);
     expect(pressed).toBeGreaterThan(300);
+    expect(links).toBeGreaterThan(50);
   }, 240_000);
 });

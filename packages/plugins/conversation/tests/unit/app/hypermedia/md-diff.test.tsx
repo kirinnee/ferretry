@@ -1,6 +1,6 @@
 /** D — the rendered diff IS Durian's viewer: its frame, its controls, its parts drawn in both versions; nothing a stranger's text names is asked for. */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import MarkdownDiff from '../../../../app/hypermedia/md-diff.tsx';
 import { MAX_DIFF_CHARACTERS } from '../../../../app/hypermedia/md-diff-options.ts';
 
@@ -100,6 +100,55 @@ describe('what a text of strangers may not do', () => {
     const { container, unmount } = await draw(undefined, 'Read [the book](https://example.com/book).\n');
     const link = must(container.querySelector('a[href="https://example.com/book"]'), 'the link');
     expect(link.hasAttribute('data-gh-link')).toBe(true);
+    await unmount();
+  });
+});
+
+describe('a link that a part draws itself', () => {
+  const FILE = 'https://example.com/seeds.csv';
+  const downloads = (name: string): string => fence('downloads', `${FILE} "${name}" 2 KB`);
+
+  it('the Download of a file at an address goes the app’s own way of opening links, and not over the app', async () => {
+    const opened: (string | undefined)[] = [];
+    const provision = {
+      activate: (click: Event, target: { readonly href: string | undefined }) => {
+        opened.push(target.href);
+        click.preventDefault();
+        return true;
+      },
+      open: () => {},
+      sheet: null,
+      destination: () => 'in-app',
+    };
+    const shell = { runtime: { subscribe: () => () => {}, linkProvision: () => provision } };
+    const { container, unmount } = await mount(
+      <ShellContext value={shell as never}>
+        <WithViewPlace place={{ daemon: 'd1', machine: 'garden' } as never}>
+          <MarkdownDiff fallback={OURS} newText={downloads('The seeds')} oldText="" trust="stranger" />
+        </WithViewPlace>
+      </ShellContext>,
+    );
+    const link = must(container.querySelector<HTMLAnchorElement>('a[download]'), 'the Download');
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    await interact(() => link.dispatchEvent(press));
+    expect(opened).toEqual([FILE]);
+    expect(press.defaultPrevented).toBe(true);
+    await unmount();
+  });
+
+  it('where nothing takes the press it opens beside the app; a file the page made itself is saved', async () => {
+    const { container, unmount } = await draw('', downloads('The seeds'));
+    const link = must(container.querySelector<HTMLAnchorElement>('a[download]'), 'the Download');
+    // The test page follows no link: only what the browser would be told is read.
+    container.addEventListener('click', event => event.preventDefault());
+    await interact(() => link.click());
+    expect([link.target, link.rel]).toEqual(['_blank', 'noopener noreferrer']);
+    const made = document.createElement('a');
+    made.href = 'blob:https://example.com/1';
+    made.download = 'copy.pdf';
+    must(container.querySelector('.dh-cell'), 'a cell').append(made);
+    await interact(() => made.click());
+    expect(made.target).toBe('');
     await unmount();
   });
 });

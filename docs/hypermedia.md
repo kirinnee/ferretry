@@ -505,7 +505,7 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   renderer draws it in both versions (`md-diff-code.tsx`), four of them by themselves on a page and each further one by a press.
   What stays shut, for a stranger's text and a ferret's alike (`md-diff-options.ts`): **no address is fetched**, so a picture, a video, a sound, a PDF and a
   Lottie file say that they are not shown, and a map has no tiles; **no code of an author runs** (an `interactive` part is its still); **a link has its
-  address beside its words**. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides
+  address beside its words**, and every one that leads out, a file's Download too, opens the app's own way and never in place of the app. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides
   together) the viewer is not called: the two versions stand beside each other with the reason. `fy-render` blocks are code there.
 - **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
   text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
