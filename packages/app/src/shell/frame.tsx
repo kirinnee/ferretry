@@ -212,18 +212,12 @@ export function Frame() {
       width from the page (the agenda's item column fell from v4's ~680px to 350px at 1280). An overlay a view draws is
       fixed or portalled and does not care where it is mounted; an empty strip takes no room. */}
               <div className="fy-status" data-slot="status">
-                {/* THE DEAD-COMPUTER BAR: the computer of this route has not answered past the grace, and the page keeps what it had (a full
-      stop page carries the same three ways itself). On the first-run setup rail too: nothing there may sit silent behind a dead computer. */}
-                {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                 {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
                 <DeviceViews />
                 {/* "Your answer did not count": said here, wherever the person is, until they close it (fixed, so nothing moves). */}
                 <NotCountedNotices />
                 {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
                 <BackgroundViews />
-                {daemon === undefined ? null : (
-                  <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
-                )}
                 {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable),
       on its Home only: not mounted elsewhere, the offer is not used up unseen and holds no other banner back. Not under an
       overlay either: it takes the cursor, which on a phone opens the keyboard over the item. */}
@@ -237,6 +231,16 @@ export function Frame() {
                 ) : null}
               </div>
               <div className="fy-columns">
+                {/* THE CONNECTION LINES hang over the top of the page and take NO room of their own (`.fy-status-float`): a line that comes or goes
+      moves nothing under it. THE DEAD-COMPUTER BAR: the computer of this route has not answered past the grace, and the page keeps what it had (a full
+      stop page carries the same three ways itself). On the first-run setup rail too: nothing there may sit silent behind a dead computer. The
+      offline line says the page shows what this device kept. Both are drawn above an open item's sheet, so they are seen with an item open. */}
+                <div className="fy-status-float" data-slot="status-float">
+                  {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
+                  {daemon === undefined ? null : (
+                    <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
+                  )}
+                </div>
                 <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
                   {chat ? <ChatMenu covered={over !== undefined} /> : null}
                   <PageScrollRegion entryKey={entryKey} memory={scroll}>

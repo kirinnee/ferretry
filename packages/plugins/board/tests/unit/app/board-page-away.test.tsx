@@ -2,7 +2,8 @@
  * The board page of a machine that is away: the REAL `BoardPage` draws the tasks the device kept, says how
  * old they are and that the machine did not answer, and nothing on it writes.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { staleMarkGrace } from '@ferretry/app/ui';
 import { interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
@@ -10,6 +11,14 @@ import { BoardPage } from '../../../app/views/board-page.tsx';
 import { boardTask, COUNTS, deferred, fakeEnvironment, fakePort, kanbanMemory, PROJECT } from './board-support.ts';
 
 let view: Mounted | null = null;
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
+
 afterEach(async () => {
   await view?.unmount();
   view = null;
