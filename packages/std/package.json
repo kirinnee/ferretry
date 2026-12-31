@@ -2,7 +2,7 @@
   "name": "@ferretry/std",
   "version": "5.0.0",
   "private": true,
-  "description": "Generic helpers with no Ferretry noun (results, brands, instants, durations, JSON, the bounded YAML text reader), plus the one Ferretry-shaped fact two contracts must agree on: the `${secret:NAME}` pointer grammar and the pure credential-word rules built on it (the word cutter and the write rule), Claude's compaction status line grammar and the proof of its message box that every pane reader shares, and the pairing-screen marker's names that the app and the agent browser share",
+  "description": "Generic helpers with no Ferretry noun (results, brands, instants, durations, JSON, the bounded YAML text reader), plus the one Ferretry-shaped fact two contracts must agree on: the `${secret:NAME}` pointer grammar and the pure credential-word rules built on it (the word cutter and the write rule), Claude's compaction status line grammar and the proof of its message box that every pane reader shares, the pairing-screen marker's names that the app and the agent browser share, and the words that open a drawn part",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -15,6 +15,7 @@
     "./pairing-screen": "./src/pairing-screen.ts",
     "./live-window": "./src/live-window.ts",
     "./words-from-input": "./src/words-from-input.ts",
+    "./drawn-parts": "./src/drawn-parts.ts",
     "./qr": "./src/qr.ts",
     "./sealing": "./src/sealing/index.ts",
     "./testing/gaps": "./testing/gaps.ts",

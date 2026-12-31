@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { PART_NAMES } from 'durian-markdown';
-import { closesBox, opensDrawnBox, opensDrawnFence } from '../../../../contract/drawn-parts.ts';
+import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
 import { DIAGRAM_WORDS, DRAWN_PART_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';

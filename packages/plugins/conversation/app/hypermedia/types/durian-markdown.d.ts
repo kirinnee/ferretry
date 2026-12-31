@@ -309,7 +309,7 @@ export interface ReferencesBlock extends PartBase {
 interface PartData {
   readonly errors: readonly { readonly line: number; readonly msg: string }[];
 }
-/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`), by fence word. */
+/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `@ferretry/std/drawn-parts`), by fence word. */
 export type DrawnPart =
   | (PartBase & { type: 'compare'; data: PartData })
   | (PartBase & { type: 'diff'; data: PartData & { readonly plain: boolean } })

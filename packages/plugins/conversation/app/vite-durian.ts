@@ -42,7 +42,7 @@ import type { BunPlugin } from 'bun';
  *      on every developer machine and CI runner;
  *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved;
  *   5. a NEW PART is a new fence word, and old messages use such words for code: `tests/unit/app/hypermedia/plain-fences.test.ts` fails
- *      until the word is in `contract/durian-fences.ts` and the part in the lists below.
+ *      until the word is in `@ferretry/std/drawn-parts` and the part in the lists below.
  */
 
 /** The reviewed release: tag `v0.13.5` (signed), the tag object and the commit it points at. MIT. */
@@ -156,7 +156,7 @@ export function redirectedImport(source: string, importer: string | undefined, r
 }
 
 /**
- * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN THAT ARE DRAWN, by their fence word (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`). The
+ * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN THAT ARE DRAWN, by their fence word (`DRAWN_PART_WORDS` in `@ferretry/std/drawn-parts`). The
  * parser holds the reading of every one of them; the page holds none until a text has one.
  */
 export const LATE_PARTS: readonly string[] = [

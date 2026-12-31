@@ -41,31 +41,8 @@ export function durianFences(
   return found;
 }
 
-/**
- * The parts Durian keeps in folders of their own (`app/hypermedia/late-parts.tsx`). An old message may mean code by the same word, and a part
- * may be written wrong: one with a mistake in it is the code block it is, that one alone (`app/hypermedia/parse-message.ts`).
- * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the lists to the installed release's own part names, so a release that adds a part
- * fails there until it is drawn.
- */
-export const DRAWN_PART_WORDS: ReadonlySet<string> = new Set([
-  ...[
-    'audio',
-    'calendar',
-    'chart-kinds',
-    'compare',
-    'compare-image',
-    'diff',
-    'downloads',
-    'explore',
-    'fishbone',
-    'flame',
-  ],
-  ...['gallery', 'gantt', 'glossary', 'graph', 'http', 'log', 'lottie', 'map', 'math', 'pdf', 'sankey', 'sequence'],
-  ...['stacktrace', 'stats', 'timeline', 'trace', 'venn', 'video', 'wardley', 'weather'],
-]);
-
-/** The diagrams with a small language of their own, drawn by one engine (`app/hypermedia/late-diagram.tsx`). The same rule holds for them. */
-export const DIAGRAM_WORDS: ReadonlySet<string> = new Set(['state', 'class', 'er']);
+/** Which parts are drawn: the one list, shared with the Board. */
+export { DIAGRAM_WORDS, DRAWN_PART_WORDS } from '@ferretry/std/drawn-parts';
 
 /** The words Durian refuses as a fence, in any case, with an error box above the code. */
 const REFUSED_FENCE_WORDS: ReadonlySet<string> = new Set(['svg', 'interactive']);

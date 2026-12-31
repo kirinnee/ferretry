@@ -8,7 +8,7 @@
  * Pure; `marks` says whether anything is left to draw at all.
  */
 import { findReferences } from '@ferretry/app/references/grammar';
-import { closesBox, opensDrawnBox } from '../../contract/drawn-parts.ts';
+import { closesBox, opensDrawnBox } from '@ferretry/std/drawn-parts';
 
 interface Typed {
   /** What the reader is given. */

@@ -10,7 +10,7 @@
  *
  * The page is drawn by it, and `fy` and the daemon ask it which pictures the page would show (`design-pictures.ts`): one rule, never two.
  */
-import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/plugin-conversation/contract';
+import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
 import { everySignSeen } from '@ferretry/std';
 import type { DesignPicture } from './design.ts';
 import { type letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
