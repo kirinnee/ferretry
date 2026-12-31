@@ -6,7 +6,7 @@ import { LedgerMessage } from '../../../../app/chat/ledger-message.tsx';
 import { chipFromSender, ferretryChip, stripFraming } from '../../../../app/chat/message-framing.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import { render } from '@ferretry/app/testing';
+import { render, run } from '@ferretry/app/testing';
 
 const textOf = (node: ReactTestInstance): string =>
   node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
@@ -66,6 +66,17 @@ describe('no bubble shows framing', () => {
     const r = render(<SystemNoticeRow entry={entry} rhythm={{} as never} />);
     expect(textOf(r.root)).toContain('Ferretry · Board');
     expect(textOf(r.root)).not.toContain('[');
+  });
+
+  test('a notice with an answer after a blank line shows the first paragraph; the rest stays behind Show', () => {
+    const text = '[ferretry] The owner allowed “read the hosts”. It is done.\n\nThe answer: {"id":"P7"}';
+    const entry = { kind: 'user', text, at: '2026-07-31T10:00:00.000Z' } as unknown as TranscriptEntry;
+    const r = render(<SystemNoticeRow entry={entry} rhythm={{} as never} />);
+    expect(textOf(r.root)).toContain('It is done.');
+    expect(textOf(r.root)).not.toContain('P7');
+    const show = r.root.findByProps({ className: 'fy-system-details' });
+    run(() => show.props.onClick());
+    expect(textOf(r.root)).toContain('The answer: {"id":"P7"}');
   });
 
   test('the owner’s own words get no chip', () => {

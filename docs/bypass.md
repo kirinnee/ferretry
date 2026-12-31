@@ -36,7 +36,8 @@ after it. The security log names the person. The ferret gets no right that lasts
 ## What the ferret is told
 
 That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
-credential. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
+credential. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
+ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
 
 ## The doors that can not be asked for
