@@ -36,6 +36,7 @@ import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
+import { closedItems } from './closed-items.ts';
 import type { DaemonId } from './machine.ts';
 import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -227,6 +228,8 @@ export class AgendaAnswers {
       return;
     }
     if (entry.itemId !== undefined) {
+      // Its answer did not count, so it was not closed either: its question stands again, whatever this device noted meanwhile.
+      closedItems.forget(daemon, entry.itemId);
       const key = `${daemon}/${entry.itemId}`;
       const row = this.#rows.get(key);
       this.#rows.delete(key);
