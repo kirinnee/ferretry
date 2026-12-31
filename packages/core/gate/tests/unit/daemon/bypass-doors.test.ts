@@ -6,15 +6,19 @@
 import { expect, test } from 'bun:test';
 import {
   type ApiRequest,
+  type CallContext,
   headersFrom,
   jsonResponse,
   type PluginId,
   type RouteDescriptor,
 } from '@ferretry/kernel/contract';
 import { bypass, runInCall, scopedLog } from '@ferretry/kernel/host';
+import { OWN_PROMPT } from '../../../../kernel/host/bypass/bypass.ts';
 import { DOOR_ROWS, doorOf } from '../../../../kernel/host/bypass/doors.ts';
+import { turnedBack } from '../../../../kernel/host/bypass/open.ts';
 import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
-import { carried, declaredRoutes, FERRET_TOKEN, local, request, world } from './support.ts';
+import { SESSION_ID_HEADER } from '../../../daemon/lib/api/admission.ts';
+import { ADMIN, carried, declaredRoutes, FERRET_TOKEN, local, request, WARDEN, world } from './support.ts';
 
 const declared = await declaredRoutes();
 const personOnly = [...declared.values()]
@@ -31,10 +35,23 @@ test('every person-only door stands in the table exactly once, and the table nam
 /** One path a template takes. */
 const pathOf = (template: string): string => template.replace(/\*\w+/u, 'rest').replaceAll(/:\w+/gu, 'one');
 
-function machine() {
+/** The same path, about the calling ferret where it names one. */
+const ownPath = (template: string): string => pathOf(template.replace(':ferretId', 'F12'));
+
+const GH = 'POST /v1/git-accounts/gh/run';
+const LET = '/v1/git-accounts/gh/let';
+
+/** Who started whom, and whether they are still there: F12 is the ferret that calls. */
+interface Family {
+  readonly leads?: Readonly<Record<string, string>>;
+  readonly ended?: readonly string[];
+}
+
+function machine(family: Family = {}) {
   const w = world();
   w.enrol('phone');
   const ran: string[] = [];
+  const asWho: unknown[] = [];
   let apply: Parameters<
     NonNullable<NonNullable<ReturnType<Parameters<typeof bypass>[0]['asks']>>['registerSource']>
   >[0]['apply'];
@@ -67,21 +84,50 @@ function machine() {
       outputGuard: () => ({ stamp: () => 1, stillShowable: () => true }) as never,
       version: '5.0.0',
       bypass: way,
+      turnedBack: turnedBack(
+        () => ({
+          leadOf: ferret => family.leads?.[ferret] as never,
+          callsignOf: ferret => (ferret === 'F1' ? 'otis' : undefined),
+          standingOf: ferret => (family.ended?.includes(ferret) === true ? 'ended' : 'here'),
+        }),
+        'fy',
+      ),
     },
     {
       sockets: [],
       memberRoutes: [],
-      routes: [...declared.values()]
-        .filter(route => route.caller === 'person')
-        .map(route => ({
-          ...(route as RouteDescriptor),
+      routes: [
+        {
+          ...(declared.get(GH) as RouteDescriptor),
           idempotent: undefined as never,
-          owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
-          handle: async ({ request: call }) => {
-            ran.push(`${call.method} ${call.path} ${await call.text()}`);
-            return jsonResponse({ ok: true });
+          owner: {
+            plugin: 'git-accounts' as PluginId,
+            title: 'Git accounts',
+            serving: () => ({ kind: 'serving' as const }),
           },
-        })),
+          // The gh of a pane reads a sentence, never a 403: the door itself says that a person would get past it.
+          handle: async (context: CallContext) => {
+            context.wouldPass?.({
+              act: 'to run “gh project item-add”',
+              instead: { method: 'POST', path: LET, body: { a: 1 } },
+            });
+            return jsonResponse({ refused: 'That row is off.' });
+          },
+        },
+        ...[...declared.values()]
+          .filter(route => route.caller === 'person')
+          .map(route => ({
+            ...(route as RouteDescriptor),
+            idempotent: undefined as never,
+            owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
+            handle: async (context: CallContext) => {
+              const call = context.request;
+              asWho.push((context as { credential?: { tokenClass?: string } }).credential?.tokenClass);
+              ran.push(`${call.method} ${call.path} ${await call.text()}`);
+              return jsonResponse({ ok: true });
+            },
+          })),
+      ],
     },
   );
   way.start();
@@ -99,7 +145,7 @@ function machine() {
       apply({ ask, raiseKey: raised.at(-1)?.raiseKey, answer: { effect: 'choose', choice: 'Allow' } }),
     );
   };
-  return { w, way, ran, told, raised, asFerret, press, dispatcher };
+  return { w, way, ran, asWho, told, raised, asFerret, press, dispatcher };
 }
 
 test('a ferret at every person-only door hears what it can do about the no, and nothing ran', async () => {
@@ -109,10 +155,15 @@ test('a ferret at every person-only door hears what it can do about the no, and 
     const [method = '', template = ''] = key.split(' ');
     const door = doorOf(key);
     // A stranger's plugin answers at the catch-all, whatever its path.
-    const answer = await m.asFerret(method, pathOf(template));
+    const answer = await m.asFerret(method, ownPath(template));
+    // Part of the work, and its handler was read for it: the ferret goes through as itself.
+    if (door?.open !== undefined && !OWN_PROMPT.has(key)) {
+      expect([key, answer.status, m.asWho.splice(0), m.ran.splice(0).length]).toEqual([key, 200, ['ferret'], 1]);
+      continue;
+    }
     const said = JSON.parse(answer.body) as { error: string; code: string; bypass?: string };
     expect([key, answer.status, said.code]).toEqual([key, 403, 'owner_only']);
-    const canAsk = door?.kind === 'work' || door?.kind === 'asked';
+    const canAsk = (door?.kind === 'work' || door?.kind === 'asked') && !OWN_PROMPT.has(key);
     expect([key, said.bypass !== undefined]).toEqual([key, canAsk]);
     if (canAsk) expect(said.error).toContain(`fy bypass ${String(said.bypass)} --why`);
     else without.push(said.error);
@@ -124,8 +175,8 @@ test('a ferret at every person-only door hears what it can do about the no, and 
 
 test('Allow at every door that can be asked for runs the very call once, as the device that pressed', async () => {
   for (const key of personOnly) {
-    const kind = doorOf(key)?.kind;
-    if (kind !== 'work' && kind !== 'asked') continue;
+    const { kind, open } = doorOf(key) ?? {};
+    if ((kind !== 'work' && kind !== 'asked') || open !== undefined) continue;
     const m = machine();
     const [method = '', template = ''] = key.split(' ');
     const path = pathOf(template);
@@ -152,6 +203,109 @@ test('Allow at every door that can be asked for runs the very call once, as the 
     await m.press('A1').catch(() => undefined);
     expect([key, m.ran.length]).toEqual([key, 1]);
   }
+});
+
+test('a no that is a plain answer carries the line too, and Allow goes to the door of the person', async () => {
+  const m = machine();
+  const answer = await m.asFerret('POST', '/v1/git-accounts/gh/run');
+  expect(answer.status).toBe(200);
+  const { refused } = JSON.parse(answer.body) as { refused: string };
+  expect(refused).toStartWith('That row is off. ');
+  const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(refused)?.[1];
+  const own = request({ method: 'POST', path: '/v1/bypass', bearer: FERRET_TOKEN });
+  await m.way.ask({ code, why: 'It is needed.' }, 'F12' as never, own);
+  const outcome = await m.press('A1').catch((error: unknown) => (error as { code?: string }).code);
+  // This phone is unlocked, so its press is the yes: the call the door named goes, once, and not the refused one.
+  expect([outcome, m.ran]).toEqual(['applied', [`POST ${LET} {"a":1}`]]);
+});
+
+test('only a door that is part of the work is open, and a helper is sent to its lead where other ferrets or a whole project are meant', async () => {
+  const opened = DOOR_ROWS.filter(([, door]) => door.open !== undefined);
+  expect(opened.length).toBeGreaterThan(100);
+  expect(opened.filter(([, door]) => door.kind !== 'work')).toEqual([]);
+  const m = machine({ leads: { F12: 'F1' } });
+  const through: string[] = [];
+  for (const [key, door] of opened) {
+    if (OWN_PROMPT.has(key)) continue;
+    const [method = '', template = ''] = key.split(' ');
+    const answer = await m.asFerret(method, ownPath(template));
+    // What names a ferret is about the caller itself here: that is its own to do.
+    if (door.open === 'ferret' || (template.includes(':ferretId') && !template.endsWith('/pack'))) {
+      expect([key, answer.status]).toEqual([key, 200]);
+      through.push(key);
+      continue;
+    }
+    expect([key, answer.status, JSON.parse(answer.body)]).toEqual([
+      key,
+      403,
+      { error: expect.stringContaining('fy send otis "'), code: 'ask_lead' },
+    ]);
+  }
+  expect(m.ran).toHaveLength(through.length);
+});
+
+test('a helper whose lead has ended asks the owner, like everybody', async () => {
+  const m = machine({ leads: { F12: 'F1' }, ended: ['F1'] });
+  const answer = await m.asFerret('POST', '/v1/projects/one/repos/scan');
+  expect([answer.status, m.ran]).toEqual([403, []]);
+  expect(JSON.parse(answer.body)).toMatchObject({
+    error: expect.stringMatching(/yours has ended\..*fy bypass/u),
+    code: 'owner_only',
+  });
+});
+
+test('what names a ferret is for that ferret, its lead and the leads above; any other asks the owner', async () => {
+  for (const [target, leads, status] of [
+    ['F12', {}, 200],
+    ['F20', { F20: 'F12' }, 200],
+    ['F30', { F30: 'F20', F20: 'F12' }, 200],
+    ['F40', { F40: 'F1' }, 403],
+    ['F1', { F12: 'F1' }, 403],
+  ] as const) {
+    const m = machine({ leads });
+    const answer = await m.asFerret('POST', `/v1/ferrets/${target}/pin`);
+    expect([target, answer.status, m.ran.length]).toEqual([target, status, status === 200 ? 1 : 0]);
+    if (status === 403) expect(answer.body).toContain('fy bypass');
+  }
+});
+
+test('a ferret does not answer the question it asked itself; its lead does', async () => {
+  const own = machine();
+  const answer = await own.asFerret('POST', '/v1/ferrets/F12/answer');
+  expect([answer.status, own.ran]).toEqual([403, []]);
+  expect(answer.body).not.toContain('fy bypass');
+  const lead = machine({ leads: { F20: 'F12' } });
+  expect((await lead.asFerret('POST', '/v1/ferrets/F20/answer')).status).toBe(200);
+});
+
+test('what decides where a whole project may push is a lead’s', () => {
+  for (const key of [
+    'GET /v1/projects/:id/repos',
+    'POST /v1/projects/:id/repos/scan',
+    'POST /v1/projects/:id/repos/extra',
+    'POST /v1/projects/:id/move',
+  ])
+    expect([key, doorOf(key)?.open]).toEqual([key, 'lead']);
+  expect(doorOf('POST /v1/browser/identities/:identity/stop')?.open).toBeUndefined();
+});
+
+test('the warden, and the machine’s own token with a ferret’s name beside it, stay outside', async () => {
+  const m = machine();
+  const key = DOOR_ROWS.find(([, door]) => door.open === 'ferret')?.[0] ?? '';
+  const [method = '', template = ''] = key.split(' ');
+  for (const bearer of [WARDEN, ADMIN]) {
+    const answer = await m.dispatcher.dispatch(
+      request({
+        method,
+        path: pathOf(template),
+        bearer,
+        arrival: local(true),
+        headers: bearer === ADMIN ? { [SESSION_ID_HEADER]: 'F12' } : {},
+      }),
+    );
+    expect([bearer === ADMIN, answer.status]).toEqual([bearer === ADMIN, 403]);
+  }
+  expect(m.ran).toEqual([]);
 });
 
 test('a person who is refused gets the bare no: the line is for ferrets', async () => {
