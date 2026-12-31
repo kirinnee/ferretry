@@ -282,7 +282,8 @@ export class MergeConsent {
     // Nothing written asks for the owner's yes: the lead decides, as for a merge. Deleting the branch is deleting for good, so it asks
     // always, and so does a push that overwrites what the branch holds (its old commit is no ancestor of the new one, or that is not known).
     const deleting = /^0+$/u.test(push.newSha);
-    if (!deleting && (await this.deps.setting(push.project)) !== 'ask' && !(await this.#overwrites(push)))
+    const overwriting = !deleting && (await this.#overwrites(push));
+    if (!deleting && !overwriting && (await this.deps.setting(push.project)) !== 'ask')
       return { allowed: true, source: { kind: 'lead' } };
     const branch = push.ref.replace(/^refs\/heads\//u, '');
     const where = `a direct push to ${branch} of ${push.repo}`;
@@ -291,7 +292,7 @@ export class MergeConsent {
       identity,
       project: push.project,
       where,
-      raise: askOfPush(push, branch, await this.#who(push.ferret)),
+      raise: askOfPush(push, branch, await this.#who(push.ferret), overwriting),
       waitMs: 0,
     });
     if (!answer.allowed || answer.source.kind !== 'owner-yes') return answer;
@@ -601,19 +602,21 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
 
 /** The words of a direct push's question. They keep "wants to merge", which is how a restart finds the open ones again. */
 /** The first line of a direct push's question: the branch and the whole repository. */
-function pushWhy(repo: string, branch: string, gone: boolean): string {
-  const line = `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. A yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
+function pushWhy(repo: string, branch: string, gone: boolean, overwriting: boolean): string {
+  const line = overwriting
+    ? `No pull request: this replaces what ${branch} of ${repo} holds now, and commits on it may be lost. A yes lets only this one push through.`
+    : `No pull request: ${gone ? 'deletes' : 'pushes to'} ${branch} of ${repo}. A yes lets only this one ${gone ? 'deletion' : 'push'} through.`;
   return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
 }
 
-function askOfPush(push: PushTarget, branch: string, who: string): RaiseInput {
+function askOfPush(push: PushTarget, branch: string, who: string, overwriting: boolean): RaiseInput {
   const gone = /^0+$/u.test(push.newSha);
   return {
     kind: 'yesno',
-    title: inTitle(who, `by ${gone ? 'deleting' : 'pushing to'} ${branch}`),
+    title: inTitle(who, `by ${gone ? 'deleting' : overwriting ? 'overwriting' : 'pushing to'} ${branch}`),
     // The ask page draws `why` only: the short first line, then the details as points under it.
     why: [
-      pushWhy(push.repo, branch, gone),
+      pushWhy(push.repo, branch, gone, overwriting),
       `- A direct push, with no pull request, in ${push.repo}`,
       `- Ferret: \`${push.ferret}\``,
       `- ${gone ? 'Deletes' : 'Pushes to'} \`${push.ref}\``,

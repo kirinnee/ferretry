@@ -1651,6 +1651,14 @@ describe('a direct push to the default branch asks the owner about that push (D1
       });
       expect(over.store.asks.size).toBe(1);
     }
+    // The question of a push that overwrites says so, in its title and its first line; a plain push asked for does not.
+    const said = world();
+    said.setting = 'always';
+    said.overwrites = true;
+    await said.consent.decidePush(push());
+    const [card] = [...said.store.asks.values()];
+    expect(card?.full.title).toBe('Willow wants to merge by overwriting main');
+    expect(card?.full.why.split('\n')[0]).toContain('this replaces what main of acme/app holds now');
     // Deleting the default branch is deleting for good: it asks whatever the project says.
     expect(await w.consent.decidePush(push({ newSha: '0'.repeat(40) }))).toMatchObject({
       allowed: false,

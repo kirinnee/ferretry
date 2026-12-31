@@ -44,11 +44,11 @@ const asLead = async (path: string, body: object): Promise<{ refused?: string; a
 };
 const merge = async () => await asLead('/v1/git-accounts/gh/run', { argv: MERGE });
 /** The managed Git helper's question about one push to the default branch: it is answered at once, never waited on. */
-const push = async (to: string) => {
+const push = async (to: string, from = '1'.repeat(40)) => {
   const body = {
     argv: ['git@github.com', `git-receive-pack '${REPO}.git'`],
     ref: 'refs/heads/main',
-    from: '1'.repeat(40),
+    from,
     to,
   };
   const answer = await daemon.call('POST', '/v1/git-accounts/ssh/ask', body, bearer(daemon.tokenOf(LEAD.id)));
@@ -145,13 +145,43 @@ const sayYesWithoutTheApp = async (id: string): Promise<void> => {
 };
 
 describe('the owner’s press on a merge question', () => {
-  it('with nothing written the lead decides: it merges with no question and the log names the lead; a push it cannot tell from an overwrite asks', async () => {
+  it('with nothing written the lead decides: it merges and adds commits with no question and the log names the lead; a push that overwrites, or cannot be told, asks', async () => {
     await merge();
     expect(await open()).toEqual([]);
-    // A push of commits the checkout does not know cannot be told from an overwrite: it asks, as a forced push does.
+    // The real git, in a real small repository: a commit on top of the old one only adds and goes; one beside it replaces and asks.
+    const git = (...args: string[]): string => {
+      const done = Bun.spawnSync({
+        cmd: [
+          'git',
+          '-c',
+          'user.name=Orchard',
+          '-c',
+          'user.email=orchard@example.test',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ],
+        cwd: checkoutOf(daemon),
+      });
+      expect(done.exitCode, done.stderr.toString()).toBe(0);
+      return done.stdout.toString().trim();
+    };
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    const one = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    const two = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'beside', one);
+    git('commit', '-q', '--allow-empty', '-m', 'beside');
+    const beside = git('rev-parse', 'HEAD');
+    git('checkout', '-q', 'main');
+    expect(await push(two, one)).toEqual({ allowed: true });
+    expect(await open()).toEqual([]);
+    expect((await push(beside, two)).refused).toContain('Still waiting');
+    await press(await asked(), 'No');
+    // Commits the checkout does not know cannot be told from an overwrite either: they ask.
     expect((await push('5'.repeat(40))).refused).toContain('Still waiting');
     await press(await asked(), 'No');
-    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead']);
+    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead', 'lead']);
     // The owner writes "Ask me first" on the topic: the rows below are about what is asked of him then.
     await askFirst(daemon, topic);
   });

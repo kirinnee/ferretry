@@ -5,7 +5,7 @@ const OLD = 'a'.repeat(40);
 const NEW = 'b'.repeat(40);
 const GIT = async () => ({ program: '/usr/bin/git', path: '/usr/bin' }) as never;
 
-const made = (exitCode: number | 'throws', folder: string | undefined = '/work') => {
+const made = (exitCode: number | 'throws', folder: string | null = '/work') => {
   const calls: string[][] = [];
   const spawn = {
     run: async (_program: string, args: readonly string[]) => {
@@ -14,7 +14,7 @@ const made = (exitCode: number | 'throws', folder: string | undefined = '/work')
       return { exitCode, stdout: '', stderr: '' };
     },
   };
-  return { calls, overwrites: pushOverwrites(spawn as never, GIT, async () => folder) };
+  return { calls, overwrites: pushOverwrites(spawn as never, GIT, async () => folder ?? undefined) };
 };
 
 describe('a push overwrites when the old commit is no ancestor of the new one, and when that is not known', () => {
@@ -32,7 +32,7 @@ describe('a push overwrites when the old commit is no ancestor of the new one, a
   });
 
   test('a ferret with no folder, or a word that is no commit, is an overwrite and git is not asked', async () => {
-    const none = made(0, undefined);
+    const none = made(0, null);
     expect(await none.overwrites({ ferret: 'f', oldSha: OLD, newSha: NEW })).toBe(true);
     const odd = made(0);
     expect(await odd.overwrites({ ferret: 'f', oldSha: '--upload-pack=x', newSha: NEW })).toBe(true);
