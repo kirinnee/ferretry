@@ -67,7 +67,7 @@ describe('a message from another ferret', () => {
     expect(plain.root.findAllByProps({ className: 'fy-peer-label' })).toHaveLength(0);
   });
 
-  test('reads as FROM that ferret: a proved :reference, a Markdown body, and no delivery boilerplate', () => {
+  test('reads as FROM that ferret: a proved :reference, its words, and no delivery boilerplate', () => {
     const navigated: string[] = [];
     const view = render(
       <ReferenceSurfaceProvider surface={proved(navigated)}>
@@ -85,7 +85,8 @@ describe('a message from another ferret', () => {
     expect(link?.props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
     run(() => link?.props.onClick({ preventDefault: () => undefined, button: 0 }));
     expect(navigated).toEqual(['/d1/conversation/chat?ferret=mvb0sw7d-27f71326']);
-    expect(view.root.findAllByType('strong').map(node => node.children)).toEqual([['day']]);
+    // How its words are drawn is `chat/letters.test.tsx`: here nothing has read them yet, and they stand as they are written.
+    expect(text).toContain('**day**');
     // Nothing addressed to the receiving agent reaches the reader.
     expect(text).not.toContain('fy send');
     expect(text).not.toContain('mvb0sw7d');

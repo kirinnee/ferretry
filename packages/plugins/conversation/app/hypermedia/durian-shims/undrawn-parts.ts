@@ -12,3 +12,7 @@ export const AnimationPart = Undrawn;
 export const DiagramPart = Undrawn;
 export const SvgPart = Undrawn;
 export const InteractiveStill = Undrawn;
+
+// The two engines an animation was drawn by before its present one (`react/animation.tsx`): never chosen here, and as large as it.
+export const Animation = Undrawn;
+export const Stage = Undrawn;
