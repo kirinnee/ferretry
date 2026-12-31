@@ -568,8 +568,8 @@ export function defineCspSuite(slice: CspSlice): void {
       it('are all drawn without a press on a phone four times slower than this computer, scrolled through at once', async () => {
         const visit = await open('text=');
         try {
-          const throttle = await visit.page.context().newCDPSession(visit.page);
-          await throttle.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+          const phone = await visit.page.context().newCDPSession(visit.page);
+          await phone.send('Emulation.setCPUThrottlingRate', { rate: 4 });
           await visit.page.evaluate(
             said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
             text,
@@ -581,12 +581,9 @@ export function defineCspSuite(slice: CspSlice): void {
               30_000,
             ),
           ).toBe(true);
-          await visit.page.evaluate(async () => {
-            for (const place of document.querySelectorAll('[data-dh-part="chart"]')) {
-              place.scrollIntoView();
-              await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-            }
-          });
+          // The answer stands at its end; a finger takes it to its start in about a second.
+          const far = await visit.page.evaluate(() => document.querySelector('.fy-transcript')?.scrollHeight ?? 0);
+          await phone.send('Input.synthesizeScrollGesture', { x: 195, y: 700, yDistance: far, speed: 4_000 });
           const drawn = await until(visit.page, "document.querySelectorAll('.dh-doc .chart svg').length >= 8", 20_000);
           const left = await visit.page.evaluate(
             () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-drawing-waits]').length,

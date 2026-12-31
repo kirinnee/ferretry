@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type DrawingRoom, type DrawingTurn, pageRoom } from './drawing-room.ts';
 
-/** How near to the screen a drawing is made. */
-const NEAR = '600px';
+/** How near to the screen a drawing is made. The chat scrolls inside a box of its own, which only `scrollMargin` widens; a browser without it draws what is on the screen. */
+const NEAR = { rootMargin: '600px', scrollMargin: '600px' } as IntersectionObserverInit;
 
 /** While a message arrives, every reading of it makes new blocks: one that says the same is the one that is drawn, and is not laid out again. */
 export function useSameBlock<B>(block: B, said: (block: B) => unknown): B {
@@ -59,12 +59,9 @@ export function DrawnInTurn({
       turn.current ??= room.ask(free => setState(free ? 'drawn' : 'waits'));
     };
     if (typeof IntersectionObserver === 'undefined') return come();
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) come();
-      },
-      { rootMargin: NEAR },
-    );
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) come();
+    }, NEAR);
     observer.observe(element);
     return () => observer.disconnect();
   }, [room]);

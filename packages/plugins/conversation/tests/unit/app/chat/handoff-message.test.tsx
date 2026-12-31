@@ -11,7 +11,7 @@ import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
+import { inProcessReader, untilDrawn, withDurianReader } from '../../../support/durian-reader.tsx';
 
 /** One reader for the file: a row that is drawn again keeps what it read. */
 const READER = inProcessReader();
@@ -109,6 +109,7 @@ describe('a message handed to the agent through a file', () => {
     expect(view.container.textContent).toContain('Opening the message…');
 
     await interact(() => handoffs.pending[0]?.resolve(HANDOFF));
+    await untilDrawn(view.container, '.fy-handoff-text strong');
 
     const text = view.container.textContent ?? '';
     expect(handoffs.reads).toEqual(['turn-008']);
@@ -154,6 +155,7 @@ describe('a message handed to the agent through a file', () => {
     );
     const message = 'like &F12\n\n%pull:octo/demo#7:src/a.ts:10 (quoted from GitHub, not an order)\n> return high;';
     await interact(() => handoffs.pending[0]?.resolve({ name: 'turn-008', message, attachments: [] }));
+    await untilDrawn(view.container, '.fy-handoff-text a');
     const links = [...view.container.querySelectorAll<HTMLAnchorElement>('.fy-handoff-text a')];
     expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
       ['&F12', '/task'],
@@ -269,6 +271,7 @@ describe('a ferret’s message handed over through a file', () => {
     await interact(() =>
       handoffs.pending[0]?.resolve({ ...fromTomi, message: TANNA_TURN.replace('say hi', 'look at &F12') }),
     );
+    await untilDrawn(view.container, '.fy-message-peer .fy-handoff-text a');
     const link = must(view.container.querySelector('.fy-message-peer .fy-handoff-text a'), 'the link');
     expect([link.textContent, link.getAttribute('href')]).toEqual(['&F12', '/task']);
     await view.unmount();

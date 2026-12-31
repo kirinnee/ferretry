@@ -9,7 +9,7 @@ import { pageClock } from '../../../support/app/page-clock.ts';
 import { readSentMessage, type SentMessage } from '../../../../app/chat/peer-delivery.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, mount, must } from '@ferretry/app/testing';
-import { withDurianReader } from '../../../support/durian-reader.tsx';
+import { untilDrawn, withDurianReader } from '../../../support/durian-reader.tsx';
 import { useState } from 'react';
 
 const sentRow = (
@@ -51,7 +51,7 @@ describe('a message this ferret sent', () => {
         </ScreenHrefProvider>,
       ),
     );
-    for (let turn = 0; turn < 6; turn += 1) await interact(() => Promise.resolve());
+    await untilDrawn(view.container, '.fy-sent-body strong');
     const task = must(view.container.querySelector<HTMLElement>('.fy-message-sent'), 'the card');
     expect(task.dataset['sentState']).toBe('delivered');
     expect(task.dataset['transcriptDensity']).toBe('message');
