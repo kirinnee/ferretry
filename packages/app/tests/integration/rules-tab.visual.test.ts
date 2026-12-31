@@ -13,12 +13,15 @@ const scene = visualScene({
   shots: 'MENU_LIST',
 });
 
+const SIZES = [
+  { width: 390, height: 844, mode: 'light', theme: 'studio-light' },
+  { width: 1280, height: 800, mode: 'dark', theme: 'studio-dark' },
+] as const;
+
 describe('the Rules tab', () => {
   it('opens at "+", holds twenty rules at 390 and 1280, and is marked when the file is damaged', async () => {
-    for (const cell of [
-      { width: 390, height: 844, mode: 'light', theme: 'studio-light' },
-      { width: 1280, height: 800, mode: 'dark', theme: 'studio-dark' },
-    ] as const) {
+    // Three pages of their own, side by side: none needs what another did, and the file takes the time of the slowest.
+    const twenty = async (cell: (typeof SIZES)[number]): Promise<void> => {
       const where = String(cell.width);
       await scene.open({ width: cell.width, height: cell.height, mode: cell.mode }, async (page, run) => {
         await run.goto(`/d/ws/ferrets/zoe/chat?rules=20&theme=${cell.theme}`);
@@ -56,14 +59,26 @@ describe('the Rules tab', () => {
         const last = page.locator('[data-rule="R20"]');
         await last.getByRole('button', { name: 'Change' }).click();
         await last.locator('textarea').waitFor({ state: 'visible' });
+        // The last rule stands at the foot of the tab: its Save and Cancel must be whole on the screen, not under its edge.
+        const under = await last.locator('form button').evaluateAll(buttons =>
+          buttons.map(button => {
+            const box = button.getBoundingClientRect();
+            const top = document.elementFromPoint(box.left + box.width / 2, box.bottom - 2);
+            return box.bottom <= window.innerHeight && top !== null && button.contains(top);
+          }),
+        );
+        expect(under, `${where}: Save and Cancel are whole on the screen`).toEqual([true, true]);
         await run.shot(page, `rules-tab-${where}-change`);
       });
-    }
-    await scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
+    };
+    const damaged = scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
       await run.goto('/d/ws/ferrets/zoe/chat?rules=damaged&theme=studio-light');
       await page.waitForSelector('[data-tab-status="error"]');
       const tab = page.getByRole('tab', { name: 'Rules' });
       expect(await tab.count(), 'the tab stands there by itself').toBe(1);
+      expect(await page.getByRole('button', { name: 'Close Rules' }).count(), 'and can be closed like the others').toBe(
+        1,
+      );
       await run.shot(page, 'rules-tab-390-damaged-shut');
       await tab.click();
       await page.waitForSelector('[data-rules-damaged]');
@@ -72,5 +87,6 @@ describe('the Rules tab', () => {
       );
       await run.shot(page, 'rules-tab-390-damaged');
     });
+    await Promise.all([...SIZES.map(twenty), damaged]);
   });
 });

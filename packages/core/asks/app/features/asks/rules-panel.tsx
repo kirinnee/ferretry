@@ -1,7 +1,7 @@
 /**
  * RULES, a tab of a ferret's side panel (`ferret.side`) like Terminal and Browser: the standing words the ferret kept from the owner
- * (`fy agenda rule add`), one card each. The sentence is large; its number, its time in Pacific and who wrote it stand small under it; a Change
- * (one text field, 240 characters) and a Remove that asks once stand on their own row at every width.
+ * (`fy agenda rule add`), one card each. The sentence is large; under it ONE line: its number, who wrote it and its time in Pacific, small, and at that line's
+ * end a Change (one text field, 240 characters) and a Remove that asks once, both quieter than the sentence.
  * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
  * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
@@ -12,7 +12,7 @@
  *
  * A rule's words are DATA: they are drawn as plain text in a card of their own, never as markup, never as a heading or a second rule.
  */
-import { Button, Loading, Textarea } from '@ferretry/app/ui';
+import { Button, Loading, revealInScroller, Textarea } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
 import { changeRule, RULE_WORDS_MAX, type RuleChange, type RuleRow, type RulesClient } from './rules-api.ts';
@@ -50,7 +50,7 @@ export function isOwners(rule: RuleRow): boolean {
 export function whoWrote(rule: RuleRow): string {
   if (rule.writtenBy === 'owner') return 'Set by you';
   if (rule.source === OWNER_SOURCE) return 'In your words';
-  return 'Written by the ferret';
+  return 'By the ferret';
 }
 
 /** Zero-width and direction-control characters: invisible, and a right-to-left override turns the rest of the card backwards. */
@@ -70,16 +70,22 @@ export function refusalText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What the owner reads when the rules file cannot be read: the file, and the two things that work (tried on a real state port: a change is refused, the file is left as it is). */
-function damagedText(ferret: string): string {
-  return `This ferret’s rules cannot be read, so none of them counts now. The file is state/asks/rules/${ferret}.json in the Ferretry home. Mend it, or move it away to start with no rules.`;
-}
+/** What the owner reads when the rules file cannot be read: what is wrong, then the file and the two things that work (tried on a real state port: a change is refused, the file is left as it is). */
+const DAMAGED = 'This ferret’s rules cannot be read, so none of them counts now.';
+const damagedHelp = (ferret: string): string =>
+  `The file is state/asks/rules/${ferret}.json in the Ferretry home. Fix it, or move it away to start with no rules.`;
 
 type Row = { readonly id: string } & ({ readonly mode: 'edit'; readonly text: string } | { readonly mode: 'confirm' });
+
+/** Save and Cancel, or the two answers to Remove, come into view whole with what was opened: at the foot of a phone they stood under the edge. */
+const showWhole = (part: HTMLElement | null): void => {
+  if (part !== null) revealInScroller(part);
+};
 
 /** Keep is the button that has the focus when a Remove asks, so a stray Enter keeps the rule. */
 const focusKeep = (box: HTMLElement | null): void => {
   box?.querySelector<HTMLElement>('[data-keep]')?.focus();
+  showWhole(box);
 };
 
 /** The box that Change opens takes the focus, so a keyboard or a screen reader starts typing at once. */
@@ -179,37 +185,43 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
               {shownWords(rule.words)}
             </p>
           )}
-          <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
-            {rule.id} · {pacificTime(rule.at)} · {whoWrote(rule)}
-          </p>
-        </div>
-        {editing || asking ? null : (
-          <div className="flex min-w-0 flex-wrap gap-2" data-rule-acts="">
-            <Button
-              aria-describedby={words}
-              className="min-h-[44px]"
-              disabled={busy}
-              onClick={() => turnTo({ id: rule.id, mode: 'edit', text: rule.words })}
-              type="button"
-              variant="outline"
-            >
-              Change
-            </Button>
-            <Button
-              aria-describedby={words}
-              className="min-h-[44px]"
-              disabled={busy}
-              onClick={() => turnTo({ id: rule.id, mode: 'confirm' })}
-              type="button"
-              variant="ghost"
-            >
-              Remove
-            </Button>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <p className="m-0 flex min-w-0 flex-wrap gap-x-2 text-cell leading-base text-muted" data-rule-about="">
+              <span>
+                {rule.id} · {whoWrote(rule)}
+              </span>
+              <span>{pacificTime(rule.at)}</span>
+            </p>
+            {editing || asking ? null : (
+              <div className="flex shrink-0" data-rule-acts="">
+                <Button
+                  aria-describedby={words}
+                  className="min-h-[44px]"
+                  disabled={busy}
+                  onClick={() => turnTo({ id: rule.id, mode: 'edit', text: rule.words })}
+                  type="button"
+                  variant="ghost"
+                >
+                  Change
+                </Button>
+                <Button
+                  aria-describedby={words}
+                  className="min-h-[44px]"
+                  disabled={busy}
+                  onClick={() => turnTo({ id: rule.id, mode: 'confirm' })}
+                  type="button"
+                  variant="ghost"
+                >
+                  Remove
+                </Button>
+              </div>
+            )}
           </div>
-        )}
+        </div>
         {editing && row.mode === 'edit' ? (
           <form
             className="flex min-w-0 flex-col gap-2"
+            ref={showWhole}
             onSubmit={event => {
               event.preventDefault();
               const next = row.text.trim();
@@ -218,7 +230,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
           >
             <Textarea
               aria-label={`New words for rule ${rule.id}`}
-              className="min-h-[88px] w-full"
+              className="min-h-[88px] w-full text-base"
               disabled={busy}
               maxLength={RULE_WORDS_MAX}
               onChange={event => setRow({ id: rule.id, mode: 'edit', text: event.target.value })}
@@ -293,9 +305,10 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   return (
     <div className="flex min-w-0 flex-col gap-6 p-4 outline-none" data-ferret-rules={ferret} ref={box} tabIndex={-1}>
       {read.damaged === undefined ? null : (
-        <p className="m-0 min-w-0 break-words text-cell leading-base text-err" data-rules-damaged="" role="alert">
-          {damagedText(ferret)}
-        </p>
+        <div className="flex min-w-0 flex-col gap-1" data-rules-damaged="" role="alert">
+          <p className="m-0 min-w-0 text-base font-semibold leading-base text-err">{DAMAGED}</p>
+          <p className="m-0 min-w-0 break-words text-cell leading-base text-fg">{damagedHelp(ferret)}</p>
+        </div>
       )}
       {read.unreadable === 0 ? null : (
         <p className="m-0 min-w-0 text-cell leading-base text-err" data-rules-unreadable="">

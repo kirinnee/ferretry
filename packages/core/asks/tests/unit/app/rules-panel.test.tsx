@@ -201,18 +201,18 @@ describe('Rules you gave', () => {
     expect(owners.textContent).not.toContain('Not confirmed');
     const rows = [...root.querySelectorAll('[data-rule]')].map(row => row.textContent);
     expect(rows[0]).toStartWith('Stop asking me before small fixes.');
-    expect(rows[0], 'the number stands small under the words, never before them').toContain('R1 · Dec 24');
+    expect(rows[0], 'the number stands small under the words, never before them').toContain('R1 · In your words');
     expect(rows[0]).toContain('Dec 24, 2:30 PM PST');
     expect(rows[0]).toContain('In your words');
     expect(rows[1]).toContain('Set by you');
-    expect(rows[2]).toContain('Written by the ferret');
+    expect(rows[2]).toContain('By the ferret');
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId/agenda-rules', params: { ferretId: 'f1' } });
     expect(pacificTime('not a date')).toBe('not a date');
     expect(isOwners(RULE_1 as never)).toBe(true);
     expect(isOwners(RULE_2 as never)).toBe(true);
     expect(isOwners(RULE_3 as never)).toBe(false);
     expect(isOwners({ ...RULE_3, source: 'something-new' } as never)).toBe(false);
-    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('Written by the ferret');
+    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('By the ferret');
   });
 
   it('a rule the owner changed moves to the owner’s list, and with only notes no owner’s list is drawn', async () => {
@@ -357,10 +357,10 @@ describe('Rules you gave', () => {
     const { client } = scripted(() => ({ inForce: [], damaged }));
     const root = await show(client);
     expect(root.querySelector('[data-rules-damaged]')?.textContent).toBe(
-      'This ferret’s rules cannot be read, so none of them counts now. The file is state/asks/rules/f1.json in the Ferretry home. Mend it, or move it away to start with no rules.',
+      'This ferret’s rules cannot be read, so none of them counts now.The file is state/asks/rules/f1.json in the Ferretry home. Fix it, or move it away to start with no rules.',
     );
     expect(root.querySelector('[data-rules-damaged]')?.textContent).not.toContain(damaged);
-    expect(root.querySelector('[data-rules-damaged]')?.className).toContain('text-err');
+    expect(root.querySelector('[data-rules-damaged] p')?.className).toContain('text-err');
     expect(root.querySelector('[data-rules-none]')).toBeNull();
     await mounted?.unmount();
     const some = await show(scripted(() => ({ inForce: [RULE_2, { nonsense: true }] })).client);

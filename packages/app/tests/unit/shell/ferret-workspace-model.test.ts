@@ -70,6 +70,7 @@ describe('the phone ferret page’s chips', () => {
     expect(tabs.slice(6).map(tab => tab.label)).toEqual([
       'Topics',
       'Agenda',
+      'Rules',
       'Queue',
       'Tasks',
       'Project',
