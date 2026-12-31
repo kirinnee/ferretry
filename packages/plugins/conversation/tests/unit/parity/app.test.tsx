@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { createRef } from 'react';
 import { type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
+import { withDurianReader } from '../../support/durian-reader.tsx';
 import manifest from '../../../manifest.ts';
 import { HandoffSourceProvider, TURN_FILE_EXPLANATION } from '../../../app/chat/handoff-message.tsx';
 import { LedgerMessage } from '../../../app/chat/ledger-message.tsx';
@@ -84,19 +85,18 @@ describe('the app surfaces Conversation owns', () => {
       attachments: [{ filename: 'elsewhere.pdf', mime: 'application/pdf' }],
     };
     const view = await mount(
-      <AttachmentGalleryProvider load={async () => new Blob()}>
-        <HandoffSourceProvider
-          source={{ daemon: daemonConnection('handoff-daemon'), sessionId: 's1', read: async () => sent }}
-        >
-          <TranscriptRow answered entry={row} />
-        </HandoffSourceProvider>
-      </AttachmentGalleryProvider>,
+      withDurianReader(
+        <AttachmentGalleryProvider load={async () => new Blob()}>
+          <HandoffSourceProvider
+            source={{ daemon: daemonConnection('handoff-daemon'), sessionId: 's1', read: async () => sent }}
+          >
+            <TranscriptRow answered entry={row} />
+          </HandoffSourceProvider>
+        </AttachmentGalleryProvider>,
+      ),
     );
     try {
-      await interact(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      for (let turn = 0; turn < 6; turn += 1) await interact(() => Promise.resolve());
       const handoff = must(view.container.querySelector<HTMLElement>('.fy-handoff'), 'the hand-off');
       expect(handoff.dataset['handoffState']).toBe('read');
       const text = view.container.textContent ?? '';
