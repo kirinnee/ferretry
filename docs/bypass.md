@@ -2,7 +2,7 @@
 
 When Ferretry refuses a ferret, the refusal carries one ready line. With it the ferret asks the owner for **exactly the call that was refused**.
 The owner gets one Request with Allow and No. Allow runs that call, once, and the ferret is told what came of it. The ferret goes on with other
-work meanwhile.
+work meanwhile, and makes no item of its own for it: the Request is the one question.
 
 ## The path
 
@@ -62,7 +62,7 @@ A text that holds a kept secret, a command this `gh` has for nobody and a questi
 
 That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
 credential. A command that ended with an error ran, but it is not done: the first paragraph says how it ended. What a command printed is named as
-that, not from the owner and no order, with `> ` before every line: an issue or a review is written by strangers, and this message is typed to the
+that, not from the owner and no order, with `> ` before every line and a line of ours behind the last one: an issue or a review is written by strangers, and this message is typed to the
 ferret where the owner speaks. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
 ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
