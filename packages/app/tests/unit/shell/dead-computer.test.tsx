@@ -409,4 +409,26 @@ describe('an overlay of a computer that does not answer', () => {
     expect(document.querySelector('.fy-overlay__body [data-dead-bar]')).toBeNull();
     await view.unmount();
   });
+
+  test('the bar has an X that puts it away until the next silence, and a "More" for the other ways on a phone', async () => {
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: { answer: alive.answer as Answer, feed: false } }],
+      path: '/d/d1/page',
+      extra,
+    });
+    await open('same');
+    const bar = () => document.querySelector<HTMLElement>('[data-dead-bar]');
+    expect(bar()?.querySelector('[data-dead-try]'), 'Try again stands in the bar').not.toBeNull();
+    expect(
+      bar()?.querySelector('[data-dead-choose], [data-dead-remove]'),
+      'the other ways are in it too',
+    ).not.toBeNull();
+    const more = bar()?.querySelector<HTMLButtonElement>('[data-dead-more]');
+    expect(more?.getAttribute('aria-expanded')).toBe('false');
+    await interact(() => more?.click());
+    expect(bar()?.hasAttribute('data-more')).toBe(true);
+    await interact(() => bar()?.querySelector<HTMLButtonElement>('[data-dead-dismiss]')?.click());
+    expect(bar(), 'the X puts it away').toBeNull();
+    await view.unmount();
+  });
 });

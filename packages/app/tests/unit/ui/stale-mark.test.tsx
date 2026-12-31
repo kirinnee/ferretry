@@ -60,6 +60,37 @@ describe('StaleMark', () => {
     }
   });
 
+  test('time the page was away is no silence: the grace begins anew when the page is seen again', async () => {
+    const was = staleMarkGrace.ms;
+    staleMarkGrace.ms = 40;
+    const state = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    const see = async (value: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+      await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    };
+    try {
+      const props = { savedAt: SAVED, now: SAVED + 3_600_000, clock };
+      const view = await mount(<StaleMark {...props} refreshed={false} />);
+      await later(25);
+      await see('hidden');
+      await later(40);
+      expect(
+        view.container.querySelector('[data-stale-mark]'),
+        'a timer that runs out while hidden says nothing',
+      ).toBeNull();
+      await see('visible');
+      await later(25);
+      expect(view.container.querySelector('[data-stale-mark]'), 'back in sight: the grace begins again').toBeNull();
+      await later(40);
+      expect(view.container.querySelector('[data-stale-mark]')?.textContent).toBe('As of 3:42 PM PST');
+      view.unmount();
+    } finally {
+      staleMarkGrace.ms = was;
+      if (state === undefined) Reflect.deleteProperty(document, 'visibilityState');
+      else Object.defineProperty(document, 'visibilityState', state);
+    }
+  });
+
   test('draws nothing at 9 s and the mark at 11 s, and never a spinner', async () => {
     const was = staleMarkGrace.ms;
     staleMarkGrace.ms = 0;
