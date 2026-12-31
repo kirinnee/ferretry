@@ -20,6 +20,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       ? 'ended'
       : 'down';
   };
+  /** The nearest one above a lead that is up: each step is the record's own lead; a loop ends the walk. */
+  const leadAbove = (lead: FerretId): FerretId | undefined => {
+    const seen = new Set<FerretId>([lead]);
+    let next = registry.get(lead)?.parent;
+    while (next !== undefined && !seen.has(next)) {
+      if (leadState(next) === 'alive') return next;
+      seen.add(next);
+      next = registry.get(next)?.parent;
+    }
+    return undefined;
+  };
   const tellLead = async (lead: FerretId, ferret: FerretId, text: string): Promise<void> => {
     const mailbox = f.hooks.provider(FerretWake, FERRET_WAKE_KEY);
     if (mailbox === 'unavailable') return;
@@ -57,6 +68,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         .map(summary => summary.id),
     hold: () => kernel.loop?.machineHold?.(),
     leadState,
+    leadAbove,
+    leadBy: async (ferret, lead) => await service.leadQueuedBy(ferret, lead),
     release: async ferret => await service.releaseQueued(ferret),
     stop: async (ferret, reason) => await service.stop(ferret, 'now', reason),
     tell: tellLead,
