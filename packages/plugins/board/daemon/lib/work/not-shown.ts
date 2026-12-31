@@ -12,11 +12,12 @@
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
  * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
- * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
+ * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. When
+ * one of them can hear again it is told, once, and the line goes off the task (`saidLater` in `one-road.ts`). One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
  *
  * Nothing here says yes, moves a task or raises a question itself.
  */
-import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId, unreadOf } from '../../../contract/index.ts';
 import { ROAD_OLD_MS, type Road, type RoadWord } from './one-road.ts';
 import { putItUp, yoursToSay } from './seen-words.ts';
 
@@ -142,6 +143,12 @@ export interface NotShownPorts {
   readonly warn: (message: string) => void;
 }
 
+/** A word for the road, and what is done as soon as somebody has it. */
+interface Said {
+  readonly word: RoadWord;
+  readonly heard?: () => Promise<void>;
+}
+
 export class NotShown {
   /** When each open question was last seen on an item, or went to another lead: what came before that is over. Kept while the daemon runs; after a start the time it was asked counts. */
   private readonly lastSeen = new Map<string, number>();
@@ -183,19 +190,23 @@ export class NotShown {
       // What the owner reads on a task is true only while nobody shows the question: a yes, or an item that shows it after all, takes the mark off.
       const still = new Set<string>(open.filter(question => question.stands !== 'seen').map(question => question.task));
       await this.ports.over(isMark, still, 'it is shown now').catch((error: unknown) => this.failed('any task', error));
-      const words: RoadWord[] = [];
+      const said: Said[] = [];
       for (const question of open) {
-        const word = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
-        if (word !== undefined) words.push(word);
+        const one = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
+        if (one !== undefined) said.push(one);
       }
-      if (words.length > 0) await this.ports.road(words);
+      if (said.length === 0) return;
+      const ends = await this.ports.road(said.map(({ word }) => word));
+      for (const { word, heard } of said)
+        if (ends.get(word.key) === 'settled')
+          await heard?.().catch((error: unknown) => this.failed(`&${word.task}`, error));
     } catch (error) {
       this.failed('any task', error);
     }
   }
 
   /** What the road has to say about one question, when it is due. */
-  private async one(question: YesQuestion): Promise<RoadWord | undefined> {
+  private async one(question: YesQuestion): Promise<Said | undefined> {
     const task = await this.ports.get(question.task);
     // One whose task is dropped or gone is taken back elsewhere (`dropped-asks.ts`).
     if (task === undefined || task.dropped !== null) return undefined;
@@ -216,10 +227,14 @@ export class NotShown {
       return undefined;
     // Out of sight for long: whoever runs hears it, and nobody is started for it.
     const stale = this.ports.nowMs() - hiddenSince > ROAD_OLD_MS;
-    if (yes === 'lead') return this.leads(question, task, news || stale);
+    if (yes === 'lead')
+      return {
+        word: this.leads(question, task, news || stale),
+        heard: async () => await this.lineGoes(question, task),
+      };
     // Every time it goes out of sight is an occasion of its own.
     const key = `not-shown:${question.id}:${String(hiddenSince)}`;
-    return {
+    const word: RoadWord = {
       task: task.id,
       key,
       since: new Date(hiddenSince).toISOString(),
@@ -232,6 +247,15 @@ export class NotShown {
       settled: async () => false,
       leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
     };
+    return { word };
+  }
+
+  /** Somebody has the word about a yes that is the lead's: that no ferret runs is true no more. */
+  private async lineGoes(question: YesQuestion, task: Task): Promise<void> {
+    const line = leadLeftLine(question);
+    // It stood there when this look began, and stands there still: another line is not this rule's to end.
+    if (unreadOf(task)?.note === line && (await this.ports.line(task.id)) === line)
+      await this.ports.end(task.id, 'a ferret has heard that it decides who says yes');
   }
 
   /** The word about a yes that is its lead's to give: said once, whatever becomes of its item, and nothing is waited for. `old`: nobody is started for it. */
@@ -247,6 +271,7 @@ export class NotShown {
       leadLine: async name =>
         `${name} wrote it, and you lead ${name}. ${noYesYet(task, question)}. ${yoursToSay(question.of, task.id, this.ports.itemsOn() ? 'nowhere' : undefined)}`,
       onlyToRead: true,
+      saidLater: true,
       ...(old ? { startsNobody: true } : {}),
       settled: async () => !(await this.ports.questions.open()).some(each => each.id === question.id),
       leave: async () => {
