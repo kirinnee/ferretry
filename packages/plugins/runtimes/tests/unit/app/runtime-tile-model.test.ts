@@ -3,11 +3,13 @@ import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { type AccountPickerOption, accountPickerOptions } from '../../../app/lib/daemon-picker-model.ts';
 import {
   blockedReason as reasonAt,
+  cardWords,
   limitLiftsAt,
   needsSetup,
   noneCanStartButton,
   noneCanStartLine,
   noneCanStartWords,
+  NOT_READ_YET,
   OLD_READING,
   foldedWords,
   readingIsOld,
@@ -276,15 +278,15 @@ describe('tileOrder', () => {
     expect(tileOrder(options, usable([]), [], NOW)).toEqual(['a', 'b', 'c', 'd']);
   });
 
-  it('puts the one with the most left first, the tighter window deciding, and an unmeasured one between a fresh and a half-used one', () => {
+  it('puts the one with the most left first, the tighter window deciding, and one nobody read after every one that was read', () => {
     const spread = [
       optionOf({ fiveHourPercent: 90 }, { wrapper: 'a' }),
       optionOf(null, { wrapper: 'b' }),
       optionOf({ fiveHourPercent: 10, weeklyPercent: 70 }, { wrapper: 'c' }),
       optionOf({ fiveHourPercent: 0, weeklyPercent: 0 }, { wrapper: 'd' }),
     ];
-    // d: 100 left, c: 30 left (the week), b: nothing measured (49), a: 10 left.
-    expect(tileOrder(spread, () => true, [], NOW)).toEqual(['d', 'b', 'c', 'a']);
+    // d: 100 left, c: 30 left (the week), a: 10 left, then b: nothing was read.
+    expect(tileOrder(spread, () => true, [], NOW)).toEqual(['d', 'c', 'a', 'b']);
   });
 
   it('judges a window that rolled over since the reading as full again', () => {
@@ -310,5 +312,53 @@ describe('tileOrder', () => {
   it('puts a runtime that is new since last time last of the usable ones, and drops one that is gone', () => {
     expect(tileOrder(options, usable([]), ['c', 'x', 'a'], NOW)).toEqual(['c', 'a', 'b', 'd']);
     expect(tileOrder(options, usable(['b']), ['c', 'a'], NOW)).toEqual(['c', 'a', 'd', 'b']);
+  });
+});
+
+describe('cardWords: the three lines of a card', () => {
+  const claude = {
+    wrapper: 'claude-a',
+    displayName: 'Claude A',
+    loginName: 'Claude · Studio',
+    defaultModel: 'opus[1m]',
+  };
+
+  it('says the name, the window that runs out first as one number, the model and the harness, and when it refills', () => {
+    const card = cardWords(
+      optionOf({ fiveHourPercent: 5, weeklyPercent: 13, weeklyResetAt: NOW + 3 * 24 * HOUR }, claude),
+      NOW,
+      false,
+    );
+    expect(card.name).toBe('Claude A');
+    expect(card.leftWords).toBe('87% left');
+    expect(card.left).toBe(87);
+    expect(card.second).toBe('Opus (1M context) · Claude Code · Studio');
+    expect(card.refill).toMatch(/^refills /u);
+    expect(card.problem).toBeUndefined();
+  });
+
+  it('says "Not read yet" with no number, never 100 and never 0, and says the money where a login counts in money', () => {
+    const none = cardWords(optionOf(null, claude), NOW, false);
+    expect(none.leftWords).toBe(NOT_READ_YET);
+    expect(none.left).toBeUndefined();
+    expect(none.refill).toBeUndefined();
+    const money = cardWords(optionOf({ balance: { amount: 12.4, currency: 'USD' } }, claude), NOW, false);
+    expect(money.leftWords).toBe('$12.40 left');
+    expect(money.left).toBeUndefined();
+  });
+
+  it('says that a reading is old in the place of its figures', () => {
+    const old = cardWords(optionOf({ fiveHourPercent: 40 }, claude), NOW, true);
+    expect(old.leftWords).toBe(OLD_READING);
+    expect(old.left).toBeUndefined();
+  });
+
+  it('leaves the login out where the runtime’s name already has it, and where it is only the harness again', () => {
+    expect(cardWords(optionOf(null, { ...claude, displayName: 'Claude Studio' }), NOW, false).second).toBe(
+      'Opus (1M context) · Claude Code',
+    );
+    expect(cardWords(optionOf(null, { ...claude, loginName: 'Claude Code' }), NOW, false).second).toBe(
+      'Opus (1M context) · Claude Code',
+    );
   });
 });
