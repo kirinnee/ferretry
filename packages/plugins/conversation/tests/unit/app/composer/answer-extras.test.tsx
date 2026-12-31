@@ -420,9 +420,7 @@ describe('a press on a Request, over the real box', () => {
     publishRequestFeed(REQUEST_DAEMON, { cards: [card(ending)], reading: 0, failed: 0, read: () => undefined });
     mounted = await mount(
       withClient(
-        <RequestAlongProvider
-          along={choice => composerQuoteTarget(daemonFerretScope(daemon, 'zoe'))?.messageWith?.({ choice })}
-        >
+        <RequestAlongProvider along={() => composerQuoteTarget(daemonFerretScope(daemon, 'zoe'))?.messageWith?.({})}>
           <RequestHere ask="A9" daemon={REQUEST_DAEMON} surface="chat" />
           <Composer
             api={{

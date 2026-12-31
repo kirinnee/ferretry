@@ -2064,7 +2064,7 @@ export function AskPage({
           />
         ) : null}
         <AskReferences
-          along={choice => composer()?.messageWith?.({ choice })}
+          along={() => composer()?.messageWith?.({})}
           ferret={subject.from}
           runtime={runtime}
           shown={shownText}

@@ -55,11 +55,8 @@ export function sshGrantKind(client: KindClient): RequestKind {
                 card={card}
                 ferretName={ferretName}
                 onAnswer={yes => answerSshGrant(client, { ask: card.ask, revision: card.revision, yes })}
-                onDone={() => {
-                  // His own press was taken: the words he left in the host's message box follow it.
-                  hooks.onTaken?.();
-                  hooks.onDone();
-                }}
+                onDone={hooks.onDone}
+                onTaken={hooks.onTaken}
                 onRefresh={hooks.onRefresh}
               />
             </div>
@@ -76,10 +73,12 @@ interface CardProps {
   readonly ferretName: string;
   readonly onAnswer: (yes: boolean) => Promise<Parameters<typeof sshAnswerOutcome>[0]>;
   readonly onDone: () => void;
+  /** The machine took his press (not an ask that had already ended): the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
 }
 
-export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: CardProps) {
+export function SshGrantCard({ card, ferretName, onAnswer, onDone, onTaken, onRefresh }: CardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** What came of the answer that was taken: from then on the card has nothing to press. */
@@ -89,9 +88,11 @@ export function SshGrantCard({ card, ferretName, onAnswer, onDone, onRefresh }: 
     setSending(yes ? 'yes' : 'no');
     setNotice(null);
     try {
-      const outcome = sshAnswerOutcome(await onAnswer(yes));
+      const answered = await onAnswer(yes);
+      const outcome = sshAnswerOutcome(answered);
       if (outcome.done) {
         setTaken(outcome.words);
+        if (answered.kind !== 'no-card') onTaken?.();
         onDone();
       } else {
         setNotice(outcome.words);

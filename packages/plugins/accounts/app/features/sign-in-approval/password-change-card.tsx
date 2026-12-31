@@ -19,12 +19,21 @@ export interface PasswordChangeCardProps {
   /** Sends the owner's choice for THIS card. Rejects with why. */
   readonly onAnswer: (choice: 'yes' | 'no') => Promise<PasswordChangeAnswer>;
   /** The card is finished with (answered, or gone). */
+  /** The machine took his press (not an ask that had already ended): the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onDone: () => void;
 }
 
 const PASSKEY_DECLINED = 'The passkey was not confirmed, so nothing was changed.';
 
-export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, onDone }: PasswordChangeCardProps) {
+export function PasswordChangeCardView({
+  card,
+  askerName,
+  askPasskey,
+  onAnswer,
+  onDone,
+  onTaken,
+}: PasswordChangeCardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** What came of the answer that was taken: from then on the card has nothing to press. */
@@ -40,7 +49,9 @@ export function PasswordChangeCardView({ card, askerName, askPasskey, onAnswer, 
         setNotice(PASSKEY_DECLINED);
         return;
       }
-      setTaken(changeOutcome(await onAnswer(choice), choice === 'yes').words);
+      const answered = await onAnswer(choice);
+      setTaken(changeOutcome(answered, choice === 'yes').words);
+      if (answered.kind !== 'no-request') onTaken?.();
       onDone();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));

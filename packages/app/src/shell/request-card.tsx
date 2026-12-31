@@ -266,7 +266,7 @@ export function RequestBody({
       if (isMine(button) && stood.may(button) && !isDead) {
         setSoon(0);
         stood.pressed();
-        held.current = reach.current?.('');
+        held.current = reach.current?.();
         counts.current?.(button);
         return;
       }

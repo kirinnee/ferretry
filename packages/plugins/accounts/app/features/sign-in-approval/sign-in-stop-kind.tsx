@@ -59,11 +59,8 @@ function drawStop(
         card={card}
         ferretName={ferretName}
         onAnswer={choice => answerSignInStop(client, card.id, choice)}
-        onDone={() => {
-          // His own press was taken: the words he left in the host's message box follow it.
-          hooks.onTaken?.();
-          hooks.onDone();
-        }}
+        onDone={hooks.onDone}
+        onTaken={hooks.onTaken}
       />
     </div>
   );

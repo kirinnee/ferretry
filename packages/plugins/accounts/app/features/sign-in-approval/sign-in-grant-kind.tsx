@@ -87,11 +87,8 @@ function drawGrant(
             yes,
           })
         }
-        onDone={() => {
-          // His own press was taken: the words he left in the host's message box follow it.
-          hooks.onTaken?.();
-          hooks.onDone();
-        }}
+        onDone={hooks.onDone}
+        onTaken={hooks.onTaken}
         onRefresh={hooks.onRefresh}
       />
     </div>

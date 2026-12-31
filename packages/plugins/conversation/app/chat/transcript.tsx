@@ -236,7 +236,7 @@ export function Transcript({
       plan={requestPlan}
       refresh={requests?.refresh ?? NO_REFRESH}
       lift={lift}
-      along={choice => composerQuoteTarget(daemonFerretScope({ daemonId }, sessionId))?.messageWith?.({ choice })}
+      along={() => composerQuoteTarget(daemonFerretScope({ daemonId }, sessionId))?.messageWith?.({})}
     >
       <section
         aria-label={label}

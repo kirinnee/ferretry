@@ -662,7 +662,7 @@ describe('a Request that is over', () => {
 });
 
 describe('the words in the host message box', () => {
-  const around = (along: ((choice: string) => (() => void) | undefined) | null) => (card: ReactNode) => (
+  const around = (along: (() => (() => void) | undefined) | null) => (card: ReactNode) => (
     <RequestAlongProvider along={along}>{card}</RequestAlongProvider>
   );
   /** A card with a press the machine takes, one it answers by itself (another device decided), and one that only opens a page. */
@@ -689,8 +689,8 @@ describe('the words in the host message box', () => {
     const asked: string[] = [];
     const page = await here(
       {},
-      around(choice => {
-        asked.push(choice);
+      around(() => {
+        asked.push('read');
         return () => order.push('message');
       }),
     );

@@ -7,10 +7,10 @@
 import { createContext, type ReactNode, useContext } from 'react';
 
 /**
- * Called when an answer is pressed (`choice`: the one pressed). Gives the act that sends what stands in the box, for the moment the machine took the answer; a refused answer
+ * Called when a press counts. Gives the act that sends what stands in the box, for the moment the machine took the answer; a refused answer
  * never calls it, so everything stays in the box. `undefined`: nothing in the box can go.
  */
-export type RequestAlong = (choice: string) => (() => void) | undefined;
+export type RequestAlong = () => (() => void) | undefined;
 
 const AlongContext = createContext<RequestAlong | null>(null);
 
