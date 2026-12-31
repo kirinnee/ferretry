@@ -8,10 +8,6 @@ import { settled, visualScene } from './index.ts';
 
 setDefaultTimeout(120_000);
 
-const scene = visualScene({
-  entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
-  shots: 'MENU_LIST',
-});
 
 export interface FullScreenCell {
   readonly width: number;
@@ -22,6 +18,11 @@ export interface FullScreenCell {
 
 /** The rows of full screen for a design, over the cells a file is given (two files, so each stays under the 30 s a file may take). */
 export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
+  // Started here, not beside the imports: two files share these rows in one process, and a scene stops with the file that started it.
+  const scene = visualScene({
+    entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
+    shots: 'MENU_LIST',
+  });
   describe('full screen for a design', () => {
     for (const cell of cells)
       it(`${String(cell.width)} ${cell.mode}: shows only the bar, the text, the answers and the message box; Back returns to the item with the typed words`, async () => {
@@ -120,7 +121,25 @@ export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
             ).toBeLessThanOrEqual(2);
             expect(fullScreen.text.footWidth, 'the message box has the same width').toBeLessThanOrEqual(760);
           }
-          await run.shot(page, `full-screen-${String(cell.width)}-${cell.mode}`);
+          // What stands BESIDE the item in its page gives way too (a topic line over it, the folds under the text): a copy of both is put in, in the page's own classes.
+      const beside = await page.evaluate(() => {
+        const item = document.querySelector('.fy-item');
+        const parts = item?.parentElement;
+        if (item === null || parts === null || parts === undefined) return null;
+        const line = document.createElement('p');
+        line.className = 'fy-item__line fy-item__topic';
+        line.setAttribute('data-item-topic', 'open');
+        line.textContent = 'On the topic The plan of the week #T28.';
+        const below = document.createElement('div');
+        below.className = 'fy-item-below';
+        below.textContent = 'Tasks';
+        parts.insertBefore(line, item);
+        item.after(below);
+        const high = (element: Element) => Math.round(element.getBoundingClientRect().height);
+        return { line: high(line), below: high(below) };
+      });
+      expect(beside, 'the topic line and the folds are 0 high in full screen').toEqual({ line: 0, below: 0 });
+      await run.shot(page, `full-screen-${String(cell.width)}-${cell.mode}`);
           // A connection line hangs below the slim bar, never on Back (the bar is the real one's classes, hung by script in the real strip).
           await page.evaluate(() => {
             const bar = document.createElement('div');
