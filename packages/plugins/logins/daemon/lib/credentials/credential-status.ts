@@ -1117,12 +1117,7 @@ export class CredentialStatusService {
     if (renewing !== undefined) {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
-        const resolution = stored(subject.resolution);
-        const local =
-          resolution === undefined
-            ? undefined
-            : await this.#activeRead(subject, resolution, this.#lastBroughtNothing(subject.id));
-        return await this.#view(subject, false, local);
+        return await this.#view(subject, false, await this.#readStored(subject));
       });
     }
     return await this.#flight.run(subject.id, async () => {
@@ -1132,11 +1127,7 @@ export class CredentialStatusService {
         resolution !== undefined && isHarness(resolution, 'codex')
           ? (await this.#codexRefresh(subject.id, resolution)).observation.kind === 'advanced'
           : false;
-      const local =
-        resolution === undefined
-          ? undefined
-          : await this.#activeRead(subject, resolution, renewed || this.#lastBroughtNothing(subject.id));
-      return await this.#view(subject, false, local);
+      return await this.#view(subject, false, await this.#readStored(subject, renewed));
     });
   }
 
@@ -1198,6 +1189,16 @@ export class CredentialStatusService {
   /** Whether the last read of each login brought a number: a read that brought none does not hold back a person's Check now. */
   readonly #broughtNumber = new Map<string, boolean>();
 
+  /**
+   * The free read of a login's own sign-in: forced when `again`, or when the last read of it brought no number. Nothing for a login that
+   * has no store of its own (an environment variable, or one that could not be found).
+   */
+  async #readStored(subject: CredentialSubject, again = false): Promise<LocalCredentialFacts | undefined> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined) return undefined;
+    return await this.#activeRead(subject, resolution, again || this.#lastBroughtNothing(subject.id));
+  }
+
   /** Whether a Check now is let through the hold: the last read of this login brought no number. */
   #lastBroughtNothing(id: string): boolean {
     return this.#broughtNumber.get(id) === false;
@@ -1212,14 +1213,9 @@ export class CredentialStatusService {
   async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
     return await this.#flight.run(subject.id, async () => {
-      const resolution = stored(subject.resolution);
       // A move is let through as a Check now is: when the last read of this login brought no number, the hold would be taken by the
       // Warden for a real try that nobody made.
-      const local =
-        resolution === undefined
-          ? undefined
-          : await this.#activeRead(subject, resolution, this.#lastBroughtNothing(subject.id));
-      return await this.#view(subject, false, local);
+      return await this.#view(subject, false, await this.#readStored(subject));
     });
   }
 
