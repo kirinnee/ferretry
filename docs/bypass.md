@@ -2,7 +2,7 @@
 
 When Ferretry refuses a ferret, the refusal carries one ready line. With it the ferret asks the owner for **exactly the call that was refused**.
 The owner gets one Request with Allow and No. Allow runs that call, once, and the ferret is told what came of it. The ferret goes on with other
-work meanwhile.
+work meanwhile, and makes no item of its own for it: the Request is the one question.
 
 ## The path
 

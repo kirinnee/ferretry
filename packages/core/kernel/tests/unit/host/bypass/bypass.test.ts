@@ -157,7 +157,7 @@ describe('the card', () => {
       'POST /v1/daemon/restart',
       '/v1/daemon/restart',
       'Wren asks for “daemon restart”',
-      'The owner is asked for “daemon restart”.',
+      'The owner is asked for “daemon restart”. Make no item of yours for it',
     ],
     ['PUT /v1/ferrets/:ferretId/tags', '/v1/ferrets/f-2/tags', 'Wren asks for “set tags” on otis', 'on :otis.'],
     [

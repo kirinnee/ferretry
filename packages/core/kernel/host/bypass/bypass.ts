@@ -44,6 +44,8 @@ const CALL_TAB = 'What Allow runs';
 const PROJECTS = '/v1/projects';
 
 /** Cut at a word where there is one near the end. */
+/** One question of the owner for one call: a ferret that made an item beside its Request asked them twice. */
+const ASKED_ONCE = 'Make no item of yours for it, and go on with other work: you are told what came of it.';
 const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).replace(/(?<=.{12})\s\S*$/u, '')}…`;
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -452,8 +454,7 @@ export function bypass(sources: BypassSources): Bypass {
         'There is no refused call under that code any more. Run the command again: its refusal carries a new one.',
         'not_found',
       );
-    if (row.item !== undefined)
-      return 'The owner is asked already. Go on with other work: you are told what came of it.';
+    if (row.item !== undefined) return `The owner is asked already. ${ASKED_ONCE}`;
     const asks = sources.asks();
     if (asks?.raise === undefined)
       throw new ApiError(503, 'The owner cannot be asked right now. Try again in a moment.', 'unavailable');
@@ -466,7 +467,7 @@ export function bypass(sources: BypassSources): Bypass {
       }),
     );
     look();
-    return `The owner is asked ${act}. Go on with other work: you are told what came of it.`;
+    return `The owner is asked ${act}. ${ASKED_ONCE}`;
   };
 
   /** The cards this daemon did not raise itself: it started again, so what they would run is gone. */
