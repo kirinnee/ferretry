@@ -10,7 +10,7 @@ import { type GhRunner, MAX_REFUSAL_LENGTH, type PinnedMerge } from './gh-runner
 
 /** Why this person may not merge from here yet; `undefined`: they may, and the passkey of their device is claimed for it. */
 function mergeRefusal(call: CallContext): ApiResponse | undefined {
-  const demand = GIT_ACCOUNT_CAPS.configure;
+  const demand = GIT_ACCOUNT_CAPS.letThrough;
   const decision = call.governance?.decide(demand) ?? { allowed: false, refusal: 'undetermined' as const };
   if (!decision.allowed)
     return jsonResponse(
@@ -69,7 +69,7 @@ function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
       const wouldPass = (command: string, merge?: PinnedMerge) =>
         call.wouldPass?.({
           ...askWords(command, merge),
-          capability: GIT_ACCOUNT_CAPS.configure,
+          capability: GIT_ACCOUNT_CAPS.letThrough,
           longest: MAX_REFUSAL_LENGTH,
           run: async yes => {
             const held = merge === undefined ? request : { ...request, argv: [...merge.argv] };

@@ -62,6 +62,8 @@ const FILE_CODES: ReadonlySet<string> = new Set([
 ]);
 /** A helper at a door that is open to leads alone: its lead does it, the owner is not asked. */
 export const ASK_LEAD_CODE = 'ask_lead';
+/** The codes of a press that was refused for what the presser may do (`grantRefusalCode` of the gate). */
+const RIGHT_MISSING = /^grants?_/u;
 /** A no that a person would hear too, or that asks for the ferret's own credential: a card would change nothing. */
 const SAME_FOR_ALL: ReadonlySet<string> = new Set([
   ASK_LEAD_CODE,
@@ -130,7 +132,12 @@ type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
 type Outcome =
   | { readonly kind: 'done'; readonly says?: string; readonly answer?: string }
   | { readonly kind: 'passkey'; readonly error: ApiError }
-  | { readonly kind: 'no'; readonly says: string };
+  | {
+      readonly kind: 'no';
+      readonly says: string;
+      /** The one who pressed may not do this: nobody allowed anything, and the question stands as before. */
+      readonly notTheirs?: true;
+    };
 
 export interface BypassSources {
   asks(): HeldRequestAsks | undefined;
@@ -355,7 +362,7 @@ export function bypass(sources: BypassSources): Bypass {
     // What the app itself answers with a passkey: it asks, and sends the same press again.
     if (code === 'grant_step_up_required' || code === 'unlock_required')
       return { kind: 'passkey', error: new ApiError(response.status, says, code, undefined, rest) };
-    return { kind: 'no', says };
+    return { kind: 'no', says, ...(typeof code === 'string' && RIGHT_MISSING.test(code) ? { notTheirs: true } : {}) };
   };
 
   const over = (row: Kept): void => void kept.delete(row.code);
@@ -370,6 +377,8 @@ export function bypass(sources: BypassSources): Bypass {
   const settle = async (row: Kept, outcome: Outcome, answer: ApplyingBypass['answer']): Promise<void> => {
     // The press that still waits gets the passkey's question itself. One that did not wait is over: its ferret hears why nothing was done.
     if (outcome.kind === 'passkey' && row.left !== true) return;
+    // A press without the right is no answer: the one who pressed reads why, and the ferret waits on.
+    if (outcome.kind === 'no' && outcome.notTheirs === true) return;
     const says =
       outcome.kind === 'no' ? outcome.says : 'it needed the passkey of the owner. Run the command again and ask anew';
     const act = `“${actWordsOf(row)}”`;

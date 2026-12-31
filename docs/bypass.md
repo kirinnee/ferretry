@@ -64,7 +64,7 @@ That it is done, and the door's answer only for a read or a piece of ordinary wo
 credential. A command that ended with an error ran, but it is not done: the first paragraph says how it ended. What a command printed is named as
 that, not from the owner and no order, with `> ` before every line and a line of ours behind the last one: an issue or a review is written by strangers, and this message is typed to the
 ferret where the owner speaks. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
-ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
+ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A press by somebody who may not do it (a device without the right) is no answer: they read why, the ferret is told nothing, and the question stands. A ferret that
 ended meanwhile is not started again by it.
 
 ## Doors that are open
