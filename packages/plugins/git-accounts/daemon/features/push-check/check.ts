@@ -60,6 +60,10 @@ const unreadDefaultSentence = (repository: string, why: 'later' | 'signed-out' |
   return `Refused: Ferretry could not read which branch is ${repository}’s default, so a push may only create new branches, not change one. Try again in a moment.`;
 };
 
+/** Said on the Request alone: the ssh settings are not read for it, for reading them can run a command out of them before anybody said yes. */
+const OWN_SSH =
+  "It goes out with this computer's own ssh: its settings can lead the name somewhere else, to GitHub too, and then nobody asks about the branch.";
+
 /** The daemon chooses the project from the caller's credential, never a path/account claimed by the client. */
 export class GitSshCheck {
   constructor(private readonly deps: GitSshCheckDeps) {}
@@ -108,11 +112,11 @@ export class GitSshCheck {
     this.deps.passes?.give(ferret, argv, change);
   }
 
-  /** `mayBeLet` is told what the act is when the refusal is one the owner may lift. */
+  /** `mayBeLet` is told what the act is when the refusal is one the owner may lift, and what they have to know before they do. */
   async check(
     ferret: string | undefined,
     request: GitSshRequest,
-    mayBeLet: (act: string) => void = () => undefined,
+    mayBeLet: (act: string, know?: string) => void = () => undefined,
   ): Promise<GitSshAnswer> {
     const passed = ferret !== undefined && this.deps.passes?.take(ferret, request.argv) === true;
     const resolved = await this.resolve(ferret);
@@ -124,7 +128,7 @@ export class GitSshCheck {
       if (act === undefined) return { refused };
       // Another host has nothing to do with the project's key: it is the computer's own ssh, with its own settings.
       if (passed) return { program: await this.deps.ssh(), argv: [...request.argv] };
-      mayBeLet(act);
+      mayBeLet(act, OWN_SSH);
       return { refused };
     }
     if (invocation.command.write && !passed) {

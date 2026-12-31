@@ -13,12 +13,12 @@ export function gitSshRoutes(check: GitSshCheck) {
   /** Told of a refusal the owner may lift: their yes leaves a pass, for only the ferret can push from its own folder. */
   const mayBeLet =
     (call: CallContext, longest: number, argv: readonly string[], change?: PushedRef) =>
-    (act: string): void => {
+    (act: string, know?: string): void => {
       const ferret = ferretOf(call);
       if (ferret === undefined) return;
       call.wouldPass?.({
         act,
-        words: 'The ferret runs the same command again, and it goes through once.',
+        words: ['The ferret runs the same command again, and it goes through once.', know].filter(Boolean).join(' '),
         capability: GIT_ACCOUNT_CAPS.configure,
         longest,
         run: async yes => {

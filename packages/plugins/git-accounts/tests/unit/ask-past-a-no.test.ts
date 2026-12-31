@@ -397,9 +397,12 @@ describe('a push', () => {
   );
 
   /** The two questions of the ssh helper, called by the ferret, and what they say a yes would do. */
-  const door = async (which: 'check' | 'ask', verdict?: object) => {
+  const door = async (
+    which: 'check' | 'ask',
+    verdict?: object,
+    argv = which === 'check' ? PUSH() : PUSH('acme/app'),
+  ) => {
     const w = world(verdict);
-    const argv = which === 'check' ? PUSH() : PUSH('acme/app');
     const yes: PersonWouldPass[] = [];
     const routes = gitSshRoutes(w.check);
     const call = {
@@ -428,6 +431,16 @@ describe('a push', () => {
     ]);
     expect(await w.push()).toMatchObject({ pushed: true });
     expect(await w.push()).toHaveProperty('refused');
+  });
+
+  test('the Request about another host says that the name can lead to GitHub, where nobody asks about the branch; no other one says it', async () => {
+    const argv = ['git@github-work', "git-receive-pack 'acme/app'"];
+    const { yes } = await door('check', undefined, argv);
+    expect(yes.act).toBe('to push to acme/app on github-work');
+    expect(yes.words).toEndWith(
+      "this computer's own ssh: its settings can lead the name somewhere else, to GitHub too, and then nobody asks about the branch.",
+    );
+    expect((await door('check')).yes.words).not.toContain('nobody asks');
   });
 
   test('a yes to a change of the default branch holds that very change', async () => {
