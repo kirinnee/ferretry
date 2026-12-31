@@ -962,7 +962,7 @@ async function bootLocked(
   const wayPast = bypass({
     asks: () => boundValue(HeldRequestAsksPort),
     ferrets: () => boundValue(AgentControlPort),
-    dispatch: async request => await dispatcher.dispatch(request),
+    dispatch: async (request, yes) => await dispatcher.dispatch(request, undefined, yes),
     binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
     random: adapters.random,
     after: (ms, fn) => clock.after(milliseconds(ms), fn),

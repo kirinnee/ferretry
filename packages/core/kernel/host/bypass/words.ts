@@ -168,13 +168,25 @@ export function actOf(key: string, path: string, nameOf: NameOf = () => undefine
 /** The longest answer a ferret is told; what is left out is said. */
 export const TOLD_MAX = 6000;
 
+/** What a program printed, as the ferret would have read it itself. */
+function saidPlainly(answer: unknown): string | undefined {
+  if (typeof answer !== 'object' || answer === null) return undefined;
+  const { stdout, stderr, exitCode } = answer as Readonly<Record<string, unknown>>;
+  if (typeof stdout !== 'string' || typeof stderr !== 'string') return undefined;
+  const printed = [stdout.trim(), stderr.trim()].filter(part => part !== '').join('\n');
+  const end = exitCode === 0 ? '' : `It ended with an error (exit ${String(exitCode)}). `;
+  return `${end}${printed === '' ? 'It printed nothing.' : printed}`;
+}
+
 /** What of a door's answer a ferret may be told, or `undefined`: an answer that holds something like a credential is not repeated. */
 export function answerTold(body: string): string | undefined {
-  const text = body.trim();
-  if (text === '' || rawTextHoldsSecret(text)) return undefined;
+  const whole = body.trim();
+  if (whole === '' || rawTextHoldsSecret(whole)) return undefined;
+  let text = whole;
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = JSON.parse(whole);
     if (JSON.stringify(shown('', parsed)) !== JSON.stringify(parsed)) return undefined;
+    text = saidPlainly(parsed) ?? whole;
   } catch {
     return undefined;
   }

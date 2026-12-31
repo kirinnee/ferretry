@@ -1,57 +1,72 @@
 import { describeGrantRefusal, ferretOf, grantRefusalCode, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import { jsonResponse } from '@ferretry/kernel/contract';
+import { type ApiResponse, type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
-import { GIT_ACCOUNT_CAPS, GitGhEndpoints } from '../../../contract/index.ts';
+import { type GhRunRequest, GIT_ACCOUNT_CAPS, GitGhEndpoints } from '../../../contract/index.ts';
 import { type GhActsConfig, ghActsRoutes } from '../../lib/gh-acts-page.ts';
 import { ghHelpArgs } from '../../lib/gh-format.ts';
 import { actorOf } from '../../routes.ts';
 import { mergeActOf } from '../merge-consent/target.ts';
-import type { GhRunner } from './gh-runner.ts';
+import { type GhRunner, MAX_REFUSAL_LENGTH } from './gh-runner.ts';
+
+/** Why this person may not merge from here yet; `undefined`: they may, and the passkey of their device is claimed for it. */
+function mergeRefusal(call: CallContext): ApiResponse | undefined {
+  const demand = GIT_ACCOUNT_CAPS.configure;
+  const decision = call.governance?.decide(demand) ?? { allowed: false, refusal: 'undetermined' as const };
+  if (!decision.allowed)
+    return jsonResponse(
+      {
+        error: describeGrantRefusal(demand, decision.refusal, 'fy'),
+        code: grantRefusalCode(decision.refusal),
+        ...(decision.refusal === 'step-up-required' ? { demand: { capability: 'secrets', axis: 'configure' } } : {}),
+      },
+      403,
+    );
+  if (call.governance?.governed === true && call.claimStepUp?.() !== true)
+    return jsonResponse(
+      {
+        error: 'Merging from this device needs a passkey confirmation.',
+        code: STEP_UP_REQUIRED_CODE,
+        demand: { capability: 'secrets', axis: 'configure' },
+      },
+      403,
+    );
+  return undefined;
+}
 
 /** `POST /v1/git-accounts/gh/run`: Ferretry's `gh`. A refusal is a 200 `{refused}`: a sentence for the caller to print. */
 function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
+  /** The command as a person's own run. `letThrough`: their yes to one a ferret was refused, with its rows open for this run. */
+  const asPerson = async (call: CallContext, request: GhRunRequest, letThrough?: true) => {
+    // Help text merges nothing: the runner reads it as help, so no merge authority or passkey is asked for it.
+    const merging = ghHelpArgs(request.argv) === undefined && mergeActOf(request.argv) !== undefined;
+    const no = merging ? mergeRefusal(call) : undefined;
+    if (no !== undefined) return { no };
+    const caller = {
+      actor: actorOf(call),
+      ...(merging ? { personMerge: true as const } : {}),
+      ...(letThrough === undefined ? {} : { letThrough }),
+    };
+    return { answer: await runner.run(caller, request) };
+  };
   return serveEndpoints(GitGhEndpoints, {
     run: async ({ call, body: request }) => {
       const ferret = ferretOf(call);
-      // Help text merges nothing: the runner reads it as help, so no merge authority or passkey is asked for it.
-      const merging = ghHelpArgs(request.argv) === undefined && mergeActOf(request.argv) !== undefined;
-      if (ferret === undefined && merging) {
-        const demand = GIT_ACCOUNT_CAPS.configure;
-        const decision = call.governance?.decide(demand) ?? { allowed: false, refusal: 'undetermined' as const };
-        if (!decision.allowed) {
-          const error = describeGrantRefusal(demand, decision.refusal, 'fy');
-          return rawAnswer(
-            jsonResponse(
-              {
-                error,
-                code: grantRefusalCode(decision.refusal),
-                ...(decision.refusal === 'step-up-required'
-                  ? { demand: { capability: 'secrets', axis: 'configure' } }
-                  : {}),
-              },
-              403,
-            ),
-          );
-        }
-        if (call.governance?.governed === true && call.claimStepUp?.() !== true)
-          return rawAnswer(
-            jsonResponse(
-              {
-                error: 'Merging from this device needs a passkey confirmation.',
-                code: STEP_UP_REQUIRED_CODE,
-                demand: { capability: 'secrets', axis: 'configure' },
-              },
-              403,
-            ),
-          );
+      if (ferret === undefined) {
+        const { no, answer } = await asPerson(call, request);
+        return no === undefined ? answer : rawAnswer(no);
       }
-      return await runner.run(
-        {
-          actor: actorOf(call),
-          ...(ferret === undefined ? (merging ? { personMerge: true as const } : {}) : { ferret }),
-        },
-        request,
-      );
+      const wouldPass = (command: string) =>
+        call.wouldPass?.({
+          act: `to run “gh ${command}”`,
+          words: 'It runs once, as the GitHub account of this folder.',
+          capability: GIT_ACCOUNT_CAPS.configure,
+          longest: MAX_REFUSAL_LENGTH,
+          run: async yes => {
+            const { no, answer } = await asPerson(yes, request, true);
+            return no ?? jsonResponse(answer);
+          },
+        });
+      return await runner.run({ actor: actorOf(call), ferret, wouldPass }, request);
     },
   });
 }
