@@ -308,7 +308,8 @@ test('one spec: the bottom button is the yes from the start and stays after he w
   await shot(desk, '7-task-beside');
   // Nothing beside the task offers a Got it: that would put the item away with its yes unanswered.
   expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
-  expect([(await own.innerText()).trim(), await own.isDisabled()]).toEqual(['Approve version 1', false]);
+  // It takes a press once its text has stood still for a moment.
+  await own.and(desk.locator(':enabled')).filter({ hasText: 'Approve version 1' }).waitFor({ timeout: 5_000 });
   await desk.goto(itemUrl(item));
   // Words to the item press nothing, and take nothing away: the yes stays where it is.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
@@ -433,6 +434,8 @@ test('the task stands beside its item: one tab, the words typed stay, and one ye
     await until('the item has its yes', async () => (await actsOn(item))[0]?.ended?.said === 'yes');
     // Whichever was pressed, the item says that it is approved.
     await desk.locator('[data-act-ended="yes"]').waitFor({ timeout: 30_000 });
+    // And the task says no more that it waits for an answer: only the item's Got it is left. (Its page reads itself anew every 30 s anyway.)
+    await desk.locator('[data-ferret-side] [data-section="asks"]').waitFor({ state: 'detached', timeout: 10_000 });
     await sleep(1_500);
     expect(await desk.locator(`${other}:enabled`).count()).toBe(0);
     await shot(desk, `13-given-on-${pressedOn.replace('the ', '')}`);
@@ -551,7 +554,8 @@ test('the item goes, the question stays: in no list, open for its task, and on t
   await until('it is let go', async () => (await actsOn(item)).length === 0);
   const about = async () => (await waits()).filter(title => title.includes('Count the visits'));
   expect(await about()).toEqual([]);
-  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-owner', canApprove: true });
+  // No item asks the person any more: the plan waits for the lead of its task, and the person may still say yes.
+  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-lead', canApprove: true });
   const next = await show('How many people came', [id]);
   await until('the next item has it', async () => (await actsOn(next)).some(act => act.state !== 'ended'));
   expect(await about()).toEqual([]);
