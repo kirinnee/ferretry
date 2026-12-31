@@ -4,14 +4,158 @@
  *
  * `work` and `asked` can be asked for: the refusal carries the line. `asked` also says in one sentence what it is, for the card. The others can
  * not, because a yes on a card would give nothing: the refusal then says what to do instead.
+ *
+ * OPEN: the doors of `work` a ferret goes through by itself, with no question. Each of their handlers was read for who it thinks is asking: it
+ * runs as the ferret and names the ferret. `LEADS` act on other ferrets or on a whole project: a lead goes through, a helper asks its lead.
+ * The rest of `work` still asks, because its handler would take the ferret for the owner or turn it away itself.
  */
 export type DoorKind = 'work' | 'asked' | 'shown' | 'answer' | 'value' | 'form' | 'screen';
 
-interface Door {
+export interface Door {
   readonly kind: DoorKind;
   /** What it is, in one sentence for the person who decides. */
   readonly words?: string;
+  /** Who goes through without a question: every ferret, or only one that no other ferret started. */
+  readonly open?: 'ferret' | 'lead';
 }
+
+const OPEN = `
+GET /v1/accounts/:id/ssh-servers/:server/host-key
+GET /v1/agenda/asks
+GET /v1/agenda/asks/:ask
+GET /v1/agenda/asks/:ask/:child
+GET /v1/agenda/open
+GET /v1/antigravity/usage
+GET /v1/audit
+GET /v1/browser/identities
+GET /v1/browser/login
+GET /v1/chatgpt-signin/logins/:login
+GET /v1/config/asks
+GET /v1/connector
+GET /v1/daemon/update/copies
+GET /v1/devices
+GET /v1/dora/tasks/:taskId
+GET /v1/dora/tasks/:taskId/weeks
+GET /v1/ferrets/:ferretId/apps/:sha256
+GET /v1/git-accounts/:id/backup
+GET /v1/git-accounts/:id/backup/restore
+GET /v1/git-accounts/:id/repositories
+GET /v1/git-accounts/:id/repositories/copy-state/:project
+GET /v1/git-accounts/gh-acts
+GET /v1/git-accounts/gh-program
+GET /v1/git-accounts/merge-consent/:project
+GET /v1/grants/audit
+GET /v1/hosts
+GET /v1/mcp/screens/status
+GET /v1/mcp/servers/adopt
+GET /v1/mcp/stored
+GET /v1/pair/devices
+GET /v1/plugins/added/:id/logs
+GET /v1/plugins/added/:id/review
+GET /v1/projects/:id/files
+GET /v1/projects/:id/files/status
+GET /v1/projects/:id/folder
+GET /v1/projects/:id/removal
+GET /v1/projects/:id/settings-proposal
+GET /v1/projects/folders
+GET /v1/projects/suggestions
+GET /v1/proxies
+GET /v1/pulls/:project/:repo/:number
+GET /v1/pulls/:project/:repo/:number/content
+GET /v1/pulls/:project/:repo/:number/ferrets
+GET /v1/pulls/:project/:repo/:number/files
+GET /v1/pulls/:project/:repo/:number/merge-box
+GET /v1/pulls/:project/:repo/:number/merge-state
+GET /v1/pulls/:project/:repo/:number/poster
+GET /v1/pulls/:project/:repo/issues/:number
+GET /v1/pulls/:project/:repo/jobs/:jobId/log
+GET /v1/pulls/:project/:repo/runs
+GET /v1/pulls/:project/:repo/runs/:runId
+GET /v1/pulls/:project/issues
+GET /v1/pulls/names/:project
+GET /v1/pulls/webhook
+GET /v1/registry/links/ready
+GET /v1/relocate/:ferretId/held
+GET /v1/relocate/moved
+GET /v1/relocate/offers/:offerId/outcome
+GET /v1/remotes
+GET /v1/retention/due
+GET /v1/tools/needs
+GET /v1/tools/update-offer
+GET /v1/update-door
+GET /v1/voice/reply-voice/elevenlabs/voices
+GET /v1/warden/dialog/rules
+GET /v1/worktrees/trash
+PATCH /v1/layouts/current
+PATCH /v1/lessons/config
+PATCH /v1/pulls/watch/:project
+POST /v1/devices/:worker/:phone/close
+POST /v1/devices/:worker/:phone/open
+POST /v1/git-accounts/:id/repositories/placement
+POST /v1/git-accounts/:id/repositories/refresh
+POST /v1/git-accounts/:id/repositories/search
+POST /v1/git-accounts/gh-program
+POST /v1/layouts
+POST /v1/layouts/reset
+POST /v1/mcp/auth/:component/refresh
+POST /v1/mcp/servers/preview
+POST /v1/mcp/trust/narrow
+POST /v1/mcp/trust/revoke
+POST /v1/plugins/added/:id/reject
+POST /v1/projects/:id/files/rescan
+POST /v1/projects/folders
+POST /v1/projects/suggestions/dismiss
+POST /v1/projects/suggestions/scan
+POST /v1/registry-installs/machine/link-preview
+POST /v1/registry-installs/project/link-preview
+POST /v1/registry-installs/runtime/link-preview
+POST /v1/registry-mcp/offers
+POST /v1/shells
+POST /v1/shells/:name/build
+POST /v1/shells/:name/relock
+POST /v1/shells/preview
+POST /v1/usage/time-zone
+POST /v1/voice/engine/cancel
+POST /v1/voice/engine/install
+POST /v1/voice/engine/stop-words
+POST /v1/voice/reply-voice/cancel
+POST /v1/voice/reply-voice/install
+POST /v1/worktrees/restore
+PUT /v1/layouts/current
+PUT /v1/layouts/theme
+PUT /v1/projects/:id/settings-proposal
+PUT /v1/registry-mcp/added
+`;
+
+const LEADS = `
+DELETE /v1/ferrets/:ferretId/first-message
+DELETE /v1/projects/:id/repos/extra
+DELETE /v1/proxies/workers/:worker
+DELETE /v1/voice/engine
+DELETE /v1/voice/reply-voice
+GET /v1/projects/:id/repos
+PATCH /v1/ferrets/:ferretId/pack
+PATCH /v1/projects/:id
+POST /v1/archived-ferrets/keep
+POST /v1/ferrets/:ferretId/answer
+POST /v1/ferrets/:ferretId/pin
+POST /v1/ferrets/:ferretId/sends/:sendId/retry
+POST /v1/ferrets/:ferretId/unpin
+POST /v1/links/conversations/keep
+POST /v1/mcp/screens/read
+POST /v1/projects/:id/archive
+POST /v1/projects/:id/move
+POST /v1/projects/:id/repos
+POST /v1/projects/:id/repos/extra
+POST /v1/projects/:id/repos/scan
+POST /v1/projects/:id/unarchive
+POST /v1/tools/installs
+POST /v1/tools/undo
+POST /v1/tools/update
+POST /v1/tools/use
+PUT /v1/projects/:id/repo-order
+PUT /v1/writing
+`;
 
 /** Part of the work. */
 const WORK = `
@@ -764,9 +908,16 @@ PUT /v1/relocate/offers/:offerId/chunks/:index
 
 const keysOf = (list: string): readonly string[] => list.trim().split('\n');
 
+const OPENED: ReadonlyMap<string, 'ferret' | 'lead'> = new Map([
+  ...keysOf(OPEN).map(key => [key, 'ferret'] as const),
+  ...keysOf(LEADS).map(key => [key, 'lead'] as const),
+]);
+
 /** Every door with its kind, in the order of the lists (a test looks for one that stands twice). */
 export const DOOR_ROWS: readonly (readonly [key: string, door: Door])[] = [
-  ...keysOf(WORK).map(key => [key, { kind: 'work' }] as const),
+  ...keysOf(WORK).map(
+    key => [key, { kind: 'work', ...(OPENED.has(key) ? { open: OPENED.get(key) as 'ferret' | 'lead' } : {}) }] as const,
+  ),
   ...ASKED.flatMap(([words, list]) => keysOf(list).map(key => [key, { kind: 'asked', words }] as const)),
   ...keysOf(SHOWN).map(key => [key, { kind: 'shown' }] as const),
   ...keysOf(ANSWER).map(key => [key, { kind: 'answer' }] as const),

@@ -1,4 +1,4 @@
-import type { AuditActor, AuditDraft } from '@ferretry/core-gate/contract';
+import { type AuditActor, type AuditDraft, ferretOf } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type CallContext,
@@ -37,6 +37,8 @@ export function actorOf(call: CallContext): AuditActor {
 
 /** Which screen is acting: a device is its own id, the host and a call with no credential are one viewer each. */
 export function viewerOf(call: CallContext): string {
+  const ferret = ferretOf(call);
+  if (ferret !== undefined) return `ferret:${ferret}`;
   const actor = actorOf(call);
   return actor.kind === 'device' ? `device:${actor.deviceId}` : actor.kind;
 }
@@ -57,8 +59,17 @@ export function deviceRoutes(service: PhoneService, redaction: Redaction, audit:
     event: AuditDraft['event'],
     subject: string,
     detail?: AuditDraft['detail'],
-  ) =>
-    audit({ event, actor: actorOf(call), subject, outcome: 'succeeded', ...(detail === undefined ? {} : { detail }) });
+  ) => {
+    const ferret = ferretOf(call);
+    const said = { ...detail, ...(ferret === undefined ? {} : { by: 'agent', ferret }) };
+    await audit({
+      event,
+      actor: actorOf(call),
+      subject,
+      outcome: 'succeeded',
+      ...(Object.keys(said).length === 0 ? {} : { detail: said }),
+    });
+  };
   return {
     'GET /v1/devices': async (call: CallContext) =>
       jsonResponse(PhonesAnswerSchema.parse({ phones: service.list(viewerOf(call)) })),

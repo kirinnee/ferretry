@@ -39,6 +39,22 @@ That it is done, and the door's answer only for a read or a piece of ordinary wo
 credential. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
 
+## Doors that are open
+
+Many of the doors that are part of the work ask nothing at all: a ferret goes through them as itself, and the security log names the ferret, never
+the person. The same table says which (`open`), and the dispatcher tells Gate (`AdmissionInput.open`); only a ferret's own credential goes through,
+never the Warden's or the machine's token.
+
+- `ferret`: every ferret goes through.
+- `lead`: the door acts on other ferrets or on a whole project (which repositories its ferrets may push to is one). A ferret nobody started goes
+  through; a helper hears `fy send <its lead>`, and asks the owner when its lead has ended.
+
+A door that names a ferret is for that ferret, its lead and the leads above it, from Ferrets' own lineage; for any other ferret it asks. Nobody
+answers its own question, and whether a helper may start helpers of its own is its lead's to say.
+
+A door is opened only after its handler was read for who it thinks is asking: it must not take the ferret for the owner, hand out a value or give
+the ferret a right. A door of the work that is not open yet asks the owner, as above.
+
 ## The doors that can not be asked for
 
 `packages/core/kernel/host/bypass/doors.ts` names every person-only door of the program in one list; a test over all manifests fails when one is
