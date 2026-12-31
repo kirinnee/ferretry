@@ -1,6 +1,6 @@
 /**
  * "RULES YOU GAVE", on a ferret's page beside its asks: the standing words the ferret kept from the owner (`fy agenda rule add`),
- * each with its time in Pacific, who wrote it down, a Change (one text field, 240 characters) and a Remove that asks once.
+ * each with its time in Pacific, who wrote it down, a Change (one text field, 2,000 characters) and a Remove that asks once.
  * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
  * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
@@ -82,7 +82,7 @@ export function quoted(words: string): string {
 export function refusalText(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   if (code === RULE_TOO_LONG_CODE)
-    return `Not saved. Write one sentence of at most ${String(RULE_WORDS_MAX)} characters.`;
+    return `Not saved. Write one plain line of at most ${String(RULE_WORDS_MAX)} characters.`;
   return error instanceof Error ? error.message : String(error);
 }
 

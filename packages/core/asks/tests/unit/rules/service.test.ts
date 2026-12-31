@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { AsksRulesFile, RULES_ENDED_KEPT, RULES_IN_FORCE_MAX } from '../../../contract/rules.ts';
+import { AsksRulesFile, RULE_MAX_CHARACTERS, RULES_ENDED_KEPT, RULES_IN_FORCE_MAX } from '../../../contract/rules.ts';
 import type { RuleNotices } from '../../../daemon/lib/rules/notices.ts';
 import { RuleRefusal, RulesService } from '../../../daemon/lib/rules/service.ts';
 
@@ -54,7 +55,9 @@ describe('a ferret’s own rules', () => {
     const done = await service.act(FERRET, 'ferret', add('say "hello"   twice'));
     expect(done.rule?.words).toBe("say 'hello' twice");
     expect((await refused(service.act(FERRET, 'ferret', add('   ')))).status).toBe(400);
-    expect((await refused(service.act(FERRET, 'ferret', add('x'.repeat(2_000))))).message).toContain('one sentence');
+    expect((await refused(service.act(FERRET, 'ferret', add('x'.repeat(RULE_MAX_CHARACTERS + 1))))).message).toContain(
+      'one plain line',
+    );
     for (const words of ['two\nlines', 'zero\u200Bwidth', 'braille\u2800blank', 'no\u00A0break'])
       expect((await refused(service.act(FERRET, 'ferret', add(words)))).status).toBe(400);
     const secret = await refused(service.act(FERRET, 'ferret', add('use sk-made-up-1 always')));
@@ -88,7 +91,7 @@ describe('a ferret’s own rules', () => {
     ]);
   });
 
-  test('an id that is not in force is a 404; the 21st rule is a 409', async () => {
+  test('an id that is not in force is a 404; the 201st rule is a 409', async () => {
     const { service } = world();
     expect((await refused(service.act(FERRET, 'ferret', { action: 'drop', id: 'R9' }))).status).toBe(404);
     for (let at = 1; at <= RULES_IN_FORCE_MAX; at++)
@@ -98,18 +101,25 @@ describe('a ferret’s own rules', () => {
     expect(full.message).toContain(`${String(RULES_IN_FORCE_MAX)} rules are in force`);
   });
 
-  test('a ferret in a loop is stopped at 20 changes in an hour (429), and may change again an hour later', async () => {
-    const { service, clock } = world();
-    for (let at = 1; at <= 20; at++) {
+  test('no count of changes in an hour stops a ferret: sixty changes in the same minute all stand', async () => {
+    const { service } = world();
+    for (let at = 1; at <= 30; at++) {
       await service.act(FERRET, 'ferret', add(`note number ${String(at)}`));
-      await service.act(FERRET, 'ferret', { action: 'drop', id: `R${String(at)}` }).catch(() => undefined);
-      if (at === 10) break;
+      await service.act(FERRET, 'ferret', { action: 'drop', id: `R${String(at)}` });
     }
-    const limited = await refused(service.act(FERRET, 'ferret', add('one more note')));
-    expect(limited.status).toBe(429);
-    expect(limited.message).toContain('20 times an hour');
-    clock.now = '2026-12-24T21:30:00.000Z';
     expect((await service.act(FERRET, 'ferret', add('one more note'))).rule?.words).toBe('one more note');
+    const all = await service.read(FERRET, true);
+    expect(all.inForce.map(rule => rule.words)).toEqual(['one more note']);
+    expect(all.ended).toHaveLength(30);
+  });
+
+  test('a rule of 2,000 characters is kept whole, one of 2,001 is refused with the sentence that names the number', async () => {
+    const { service } = world();
+    const whole = await service.act(FERRET, 'ferret', add('x'.repeat(RULE_MAX_CHARACTERS)));
+    expect(whole.rule?.words).toHaveLength(2000);
+    const long = await refused(service.act(FERRET, 'ferret', add('x'.repeat(RULE_MAX_CHARACTERS + 1))));
+    expect(long.status).toBe(400);
+    expect(long.message).toContain('2000 characters at most');
   });
 
   test('only the newest ended rules are kept, every one in force stays', async () => {
@@ -286,8 +296,8 @@ describe('a damaged or newer rules file, on the real kernel state port', () => {
     return new RulesService({ state: port, now: () => '2026-12-24T20:00:00.000Z' });
   };
 
-  test('a cut file and a file of format 2 are said as damaged, never taken for no rules', async () => {
-    for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":2,"last":0,"rules":[]}\n'])
+  test('a cut file and a file of format 3 are said as damaged, never taken for no rules', async () => {
+    for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n'])
       expect((await real(text).read(FERRET, false)).damaged).toContain('could not be read');
   });
 
@@ -295,7 +305,16 @@ describe('a damaged or newer rules file, on the real kernel state port', () => {
     expect(await real().read(FERRET, false)).toEqual({ inForce: [] });
     const good =
       '{"format":1,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
+    // A file a format 1 release wrote is stepped to format 2 on its first read, and one of format 2 is read as it is.
     expect((await real(good).read(FERRET, false)).inForce).toHaveLength(1);
+    expect((await real(good.replace('"format":1', '"format":2')).read(FERRET, false)).inForce).toHaveLength(1);
+  });
+
+  test('the REAL bytes a format 1 release wrote (tests/fixtures/upgrade/rules.v1.json) open through the step with the rule in force and the one it replaced', async () => {
+    const bytes = readFileSync(new URL('../../fixtures/upgrade/rules.v1.json', import.meta.url), 'utf8');
+    const read = await real(bytes).read(FERRET, true);
+    expect(read.inForce.map(rule => rule.id)).toEqual(['R2']);
+    expect(read.ended?.map(rule => rule.id)).toEqual(['R1']);
   });
 
   test('a change on a state port that refuses is a 503 with its sentence', async () => {
