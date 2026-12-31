@@ -7,20 +7,13 @@
  * - In doubt the task stays as it is: whoever moved it since meant it, the daemon's own hand too.
  * - It STARTS NOBODY. It ends the task of a lead, or leaves the word for one.
  */
-import {
-  DONE_PREFIX,
-  type Task,
-  type TaskEvent,
-  type TaskEventType,
-  type TaskId,
-  type TaskRef,
-} from '../../../contract/index.ts';
+import { type Task, type TaskEvent, type TaskEventType, type TaskId, type TaskRef } from '../../../contract/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
 import { endsByWord } from '../work/quick-path.ts';
 import { SLOT_WAIT_PREFIX, waitsForSlot } from '../work/slot-wait.ts';
 import { effectiveAssignee } from './authority.ts';
 import { isHeldReady } from './held-ready.ts';
-import { DONE_WITHOUT_MESSAGE } from './signal-done.ts';
+import { isDoneNote } from './signal-done.ts';
 
 /** How far back a start looks, counted from the moment the daemon last ran. */
 const MISSED_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -57,9 +50,6 @@ export const windowFrom = (lastRan: string | null, nowMs: number): number => {
   const ran = lastRan === null ? Number.NaN : Date.parse(lastRan);
   return (Number.isNaN(ran) || ran > nowMs ? nowMs : ran) - MISSED_WINDOW_MS;
 };
-
-const isDoneNote = (event: TaskEvent): boolean =>
-  event.type === 'note' && (event.text.startsWith(DONE_PREFIX) || event.text === DONE_WITHOUT_MESSAGE);
 
 const isOwn = (event: TaskEvent, ferret: string): boolean =>
   event.actor.kind === 'ferret' && event.actor.ferret === ferret;

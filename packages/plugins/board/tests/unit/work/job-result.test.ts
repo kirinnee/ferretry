@@ -61,6 +61,25 @@ describe('from when an item of a ferret above can be the result', () => {
       should(shownFrom(task, finishOf(task) as never)).equal(from);
     }
   });
+  it('should be the last done of the ferret that did it, in this work, where no pull request was linked', () => {
+    const done = (minute: number, ferret = 'nova', text = 'done: the word is right') =>
+      ({ type: 'note', text, at: T(minute), actor: { ...FERRET, ferret }, seq: minute }) as never;
+    const pull = { type: 'linked', field: 'pr', value: 'x', at: T(4), actor: FERRET, seq: 4 } as never;
+    for (const [history, from] of [
+      [[done(5), staged('built', 9)], T(5)],
+      [[done(5, 'nova', 'signalled done'), staged('built', 9)], T(5)],
+      [[done(3), done(7), staged('built', 9)], T(7)],
+      [[pull, done(7), staged('built', 9)], T(4)],
+      // Another ferret's, a plain note, one from before it went back to work, and one after the finish.
+      [[done(5, 'lumen'), staged('built', 9)], T(9)],
+      [[note('half of it is there', 5), staged('built', 9)], T(9)],
+      [[done(3), staged('built', 5), staged('work', 6), staged('built', 9)], T(9)],
+      [[staged('built', 9), done(11)], T(9)],
+    ] as const) {
+      const task = { ...job('built', history), owner: 'lumen', assignee: 'nova' } as Task;
+      should(shownFrom(task, finishOf(task) as never)).equal(from);
+    }
+  });
 });
 
 describe('when a job is finished', () => {
