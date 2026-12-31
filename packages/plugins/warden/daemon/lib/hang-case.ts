@@ -37,7 +37,7 @@ export const hangRef = (id: string, ofStop: boolean): string => `${ofStop ? OF_A
 export const refTellsOfStop = (sourceRef: string): boolean => sourceRef.includes(OF_A_STOP);
 
 /**
- * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case, or the last sweep saw it frozen; one that does
+ * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case (a nudge alone is none), or the last sweep saw it frozen; one that does
  * not run hangs no more. The Warden's own stop of it (`ofStop`) is news until it runs again.
  */
 export const stillHangs = (
@@ -48,6 +48,6 @@ export const stillHangs = (
 ): boolean =>
   runs
     ? state.recoveryEpisodes?.[ferret] !== undefined ||
-      state.recoveryNotes?.[ferret] !== undefined ||
+      state.recoveryNotes?.[ferret]?.told === true ||
       (state.lastAnomalies ?? []).some(flag => flag.kind === 'agent_frozen' && flag.sessionId === ferret)
     : ofStop;

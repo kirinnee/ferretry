@@ -49,7 +49,8 @@ describe('who has the case of a ferret that hangs', () => {
     const frozen = { ...flag('agent_frozen'), status: 'running', detail: '' } as WardenAnomaly;
     should(stillHangs({}, 'child', true, false)).be.false();
     should(stillHangs(episode({ told: true }), 'child', true, false)).be.true();
-    should(stillHangs({ recoveryNotes: { child: {} as never } }, 'child', true, false)).be.true();
+    should(stillHangs({ recoveryNotes: { child: { told: true } as never } }, 'child', true, false)).be.true();
+    should(stillHangs({ recoveryNotes: { child: {} as never } }, 'child', true, false)).be.false();
     should(stillHangs({ lastAnomalies: [frozen] }, 'child', true, false)).be.true();
     should(stillHangs({ lastAnomalies: [frozen] }, 'other', true, false)).be.false();
     // Stopped: over, but for the Warden's own stop, which is news.

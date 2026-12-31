@@ -162,11 +162,14 @@ function world(
         ? { ok: false, error: { kind: 'unavailable' } }
         : await send(ferret, caller, request as never)) as never;
   }
-  // The lead is busy running a command the whole time; only f1 is silent.
+  // The lead is busy running a command the whole time (or at rest); only f1 is silent.
   const panes = {
     samples: {
       f1: { paneHash: 'frozen', subprocessAlive: false },
-      boss: { paneHash: 'busy', subprocessAlive: true, subprocessKey: 'pid:1' },
+      boss:
+        options.rests === true
+          ? { paneHash: 'rest', subprocessAlive: false }
+          : { paneHash: 'busy', subprocessAlive: true, subprocessKey: 'pid:1' },
     } as Record<string, LivenessSample>,
   };
   const view = {
