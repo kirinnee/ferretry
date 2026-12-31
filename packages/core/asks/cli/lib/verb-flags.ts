@@ -101,7 +101,7 @@ const GRAMMARS = {
     flags: ['file', 'new', 'reason'],
     min: 0,
     max: 0,
-    usage: 'add --file <path|-> [--new --reason <why>]',
+    usage: 'add --file <path|-> [--new [--reason <why>]]',
   },
   show: { flags: ['tab', 'yaml'], min: 1, max: 1, usage: 'show <id> [--tab <name> | --yaml]' },
   put: {

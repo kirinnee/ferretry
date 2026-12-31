@@ -1685,8 +1685,8 @@ const AddAgendaRequestSchema = z.strictObject({
    * without `DAEMON_FEATURES.agendaOfferClose` refuses the whole add, so a client sends it only to one that has it.
    */
   offerClose: z.literal(true).optional(),
-  /** `--new --reason "<why>"`: this is a different question from the near open item the daemon would refuse it for. */
-  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  /** `--new`, with or without `--reason "<why>"`: another one than those this ferret has, so nothing is compared. */
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240).optional() }).optional(),
   /** What the item needs from the owner (`--stage`); read from its kind when absent. Only for `agenda.channel.1`. */
   stage: AgendaStageSchema.optional(),
   ...AgendaBriefShape,

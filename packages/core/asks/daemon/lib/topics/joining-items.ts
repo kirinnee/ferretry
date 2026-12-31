@@ -49,7 +49,7 @@ import { receiptKey, replyPayload } from '../agenda-answers.ts';
 import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
-import { OWNER_SPOKE, planOwnerSpoke } from '../store/queries.ts';
+import { planOwnerSpoke } from '../store/queries.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
@@ -239,10 +239,9 @@ async function requireOneProject(ctx: TopicsContext, by: string, from: AskDb, in
     );
 }
 
-/** What the owner wrote or answered on an item was said to its ferret: no lead takes that item from it. */
-export async function refuseOwnersWords(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
-  if (isOwner(by) || leadOf(row) === by || (await ctx.deps.store.one(planOwnerSpoke(row.id))) === undefined) return;
-  throw new AskForbiddenError(`${refOf(row.id)} ${OWNER_SPOKE}`);
+/** Whether the owner wrote or answered on an item: what a lead that closes it tells its ferret to read. */
+export async function hasOwnersWords(ctx: TopicsContext, row: AskDb): Promise<boolean> {
+  return (await ctx.deps.store.one(planOwnerSpoke(row.id))) !== undefined;
 }
 
 /** What the owner put away themselves, only the owner touches. */
@@ -693,7 +692,6 @@ async function allowed(
   await requireOneProject(ctx, by, from, into);
   await refuseOwnersClose(ctx, by, from);
   await refuseOwnersClose(ctx, by, into);
-  await refuseOwnersWords(ctx, by, from);
   // A yes is given to its words as they stand: nothing is added to a question of the program, nor to what a lead made a Request.
   if (into.raised_by === 'daemon' || isRequest(target))
     throw new AskRefusedError(
