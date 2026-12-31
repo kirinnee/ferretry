@@ -20,7 +20,7 @@ export interface GitSshOptions {
 const refusalOf = (ref: string | undefined): string =>
   ref === undefined
     ? 'Refused: Ferretry could not read which branches this push changes, so nothing was sent. Push a branch and open a pull request.\n'
-    : `Refused: ${ref.replace(/^refs\/heads\//u, '')} is the default branch, and a ferret never pushes to it by itself. Push a branch and open a pull request.\n`;
+    : `Refused: ${ref.replace(/^refs\/heads\//u, '')} is the default branch, and only a lead pushes to it, where the project does not say "Ask me first". Push a branch and open a pull request.\n`;
 
 /**
  * Runs the pinned ssh. A plain call (a fetch, or a push the ferret may make) lets the streams go directly between git and

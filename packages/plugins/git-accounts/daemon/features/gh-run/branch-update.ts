@@ -19,7 +19,7 @@ const UNREAD = 'GitHub could not say what that pull request is just now, so its 
 const NO_REBASE =
   'Refused: Ferretry updates a branch by merging the base into it. For a rebase use git: rebase your branch and push it.';
 const isDefault = (branch: string): string =>
-  `Refused: ${branch} is the default branch of its repository, so updating it is a push to it. Merge the other branch into it with git and push: the person is then asked.`;
+  `Refused: ${branch} is the default branch of its repository, so updating it is a push to it. Merge the other branch into it with git and push: it is the lead's own decision where nothing says "Ask me first".`;
 
 const API = /^repos\/([^/]+\/[^/]+)\/pulls\/([0-9]+)\/update-branch$/iu;
 

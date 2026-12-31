@@ -66,7 +66,7 @@ export default definePlugin({
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
   // Asks: the owner's yes to one ferret merge, and his word on a topic. Board and Loops: the task a pull request belongs to
-  // and the judge's pass. Without any of them there is no topic grant; without Asks no ferret merges.
+  // and (for the merge card) the judge's pass. Without Board or Asks there is no topic grant; without Asks no ferret merges.
   // SshAgentsPort: Accounts' one ssh-agent supervisor, lent to this plugin's project keys (W3-3b); without it a key's agent cannot start.
   uses: {
     projects: ProjectsPort,

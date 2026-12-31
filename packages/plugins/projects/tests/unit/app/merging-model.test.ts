@@ -14,21 +14,23 @@ const SHA = 'f'.repeat(40);
 describe('merging model (owner, Q4)', () => {
   it('offers ask, ferrets may merge and never, in that order, with plain words', () => {
     expect(MERGE_CHOICES.map(choice => [choice.value, choice.label])).toEqual([
-      ['ask', 'Ask me'],
+      ['ask', 'Ask me first'],
       ['always', 'Ferrets may merge'],
       ['never', 'Never'],
     ]);
     expect(mergeSummary(undefined)).toBe('Who may merge');
     expect(mergeSummary('always')).toBe('Ferrets may merge');
     expect(heldWords('always')).toBe(
-      `${HELD_SAVE_WORDS} It lets no ferret merge by itself: a lead still needs your yes, or a topic that runs on its own.`,
+      `${HELD_SAVE_WORDS} A lead may then merge without asking you; a topic set to Ask me first still asks.`,
     );
     expect(heldWords('never')).toBe(HELD_SAVE_WORDS);
     expect(heldWords('ask')).toBe(HELD_SAVE_WORDS);
   });
 
   it('words the consent in force with where it was written', () => {
-    expect(consentWords({ repo: 'a/b', standing: null })).toBe('Ferrets ask you before each merge.');
+    expect(consentWords({ repo: 'a/b', standing: null })).toBe(
+      'Ferrets ask you before each merge, because the project says Ask me first.',
+    );
     expect(consentWords({ repo: 'a/b', standing: null, note: 'GitHub could not be asked.' })).toBe(
       'GitHub could not be asked.',
     );
@@ -41,7 +43,7 @@ describe('merging model (owner, Q4)', () => {
       standing: { kind: 'claude-md', path: 'CLAUDE.md', line: 12, text: 'Ferrets may merge pull requests.', sha: SHA },
     });
     expect(line).toContain('CLAUDE.md line 12');
-    expect(line).toContain('still needs your yes');
+    expect(line).toContain('shown and not read as a rule');
     expect(line).toContain('“Ferrets may merge pull requests.”');
     expect(line).toContain('ffffffff'.slice(0, 7));
     expect(line).toContain('default branch');

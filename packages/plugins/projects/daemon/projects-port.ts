@@ -31,7 +31,12 @@ export const projectsPort = (
   },
   register: request => registry.register(request),
   remove: id => registry.remove(id),
-  mergeConsent: async id => mergeConsentOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
+  mergeConsent: async id => {
+    const settings = config.collection(PROJECT_SETTINGS_CONFIG).get(id);
+    // A file that never was good has nothing in effect: it may say never or "Ask me first" beside a mistake, so it asks, never "nothing written".
+    if (settings === undefined && config.fileState(PROJECT_SETTINGS_CONFIG, id).state === 'invalid') return 'ask';
+    return mergeConsentOf(settings);
+  },
   settings: async id => config.collection(PROJECT_SETTINGS_CONFIG).get(id),
   homeProfileOf: async id => homeProfileOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
   setAccounts: (id, accounts) => registry.setAccounts(id, accounts),

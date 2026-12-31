@@ -84,11 +84,12 @@ describe('the merge grant’s facts', () => {
       mergeGrantFacts({ ...off, asks: () => ({ topicFields: async () => undefined, topicsOnFor }) as never });
     expect(await withAsks().topicsOn('lead')).toBe(true);
     expect(await withAsks(async () => false).topicsOn('lead')).toBe(false);
-    expect(
-      await withAsks(async () => {
+    // A switch that cannot be read rejects: no grant, and not "nothing written" either.
+    await expect(
+      withAsks(async () => {
         throw new Error('down');
       }).topicsOn('lead'),
-    ).toBe(false);
+    ).rejects.toThrow('down');
   });
 
   test('with the plugins off there is nothing to grant from', async () => {

@@ -1,5 +1,5 @@
 /**
- * WHAT THE TOPIC GRANT AND THE REVIEW PROOF READ (D18, `topic-grant.ts`, `review-proof.ts`), each from the plugin that owns it. Nothing here is stored by Git accounts:
+ * WHAT THE TOPIC GRANT AND THE MERGE CARD'S REVIEW LINE READ (D18, `topic-grant.ts`, `review-proof.ts`), each from the plugin that owns it. Nothing here is stored by Git accounts:
  * every fact is read at the moment it is used. A read that cannot be made rejects or answers `undefined`, and both are "no grant".
  */
 
@@ -31,8 +31,8 @@ export interface MergeGrantFacts {
   autonomy(topic: string): Promise<'own' | 'ask' | undefined>;
   /** Whether Topics is on for the ferret that wants to merge. Off, or a switch that cannot be read: no topic grant (the stored word is not touched). */
   topicsOn(ferret: string): Promise<boolean>;
-  /** Whether the judge passed the task on exactly this commit (Loops). */
+  /** Whether the judge passed the task on exactly this commit (Loops): the merge card shows it, no merge needs it. */
   judgePassed(task: string, head: string): Promise<boolean>;
-  /** Loops is off, so nothing here passes a commit: the refusal stands and says no word of rounds. Absent: it is on. */
+  /** Loops is off, so nothing here passes a commit: the card then says nothing of a review. Absent: it is on. */
   loopsOff?(): boolean;
 }

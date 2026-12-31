@@ -7,6 +7,7 @@ import {
   FERRET_PULL_WORDS,
   FerretPullSchema,
   MERGE_CARD_INSTRUCTION,
+  MERGE_DECIDE_INSTRUCTION,
   PR_FLOW_INSTRUCTION,
   PR_FLOW_PART_ID,
 } from '../../contract/index.ts';
@@ -281,11 +282,14 @@ describe('the push → PR → CI launch part', () => {
       )
         .map(part => ('text' in part ? part.text : ''))
         .join('');
-    for (const setting of ['ask', 'always'] as const) {
-      const text = await said(async () => setting);
-      expect(text).toBe(`${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`);
-      expect(MERGE_CARD_INSTRUCTION).not.toContain('\n');
-    }
+    // Nothing written: the lead decides, and no card line sends it to the person. "Ask me first": the card line. Never: no merge line at all.
+    expect(await said(async () => 'always')).toBe(`${PR_FLOW_INSTRUCTION}\n${MERGE_DECIDE_INSTRUCTION}`);
+    expect(await said(async () => 'ask')).toBe(`${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`);
+    expect(MERGE_CARD_INSTRUCTION).not.toContain('\n');
+    expect(MERGE_DECIDE_INSTRUCTION).not.toContain('\n');
+    expect(MERGE_DECIDE_INSTRUCTION).toContain('a helper hands it to its lead');
+    expect(MERGE_DECIDE_INSTRUCTION).not.toContain('%merge');
+    expect(PR_FLOW_INSTRUCTION).not.toMatch(/merge|unasked/iu);
     expect(await said(async () => 'never')).toBe(PR_FLOW_INSTRUCTION);
     expect(await said(async () => Promise.reject(new Error('unread')))).toBe(PR_FLOW_INSTRUCTION);
   });
@@ -300,7 +304,7 @@ describe('the push → PR → CI launch part', () => {
   });
 
   test('the instruction teaches the loop and carries no token word', () => {
-    for (const word of ['git push -u origin HEAD', 'gh pr create --head', 'fy pr status', 'fy pr logs', 'consent'])
+    for (const word of ['git push -u origin HEAD', 'gh pr create --head', 'fy pr status', 'fy pr logs'])
       expect(PR_FLOW_INSTRUCTION).toContain(word);
     expect(PR_FLOW_INSTRUCTION).not.toMatch(/token|secret|password/iu);
   });
