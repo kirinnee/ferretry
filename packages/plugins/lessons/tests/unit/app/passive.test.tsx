@@ -10,7 +10,7 @@ describe('passive lessons per ferret', () => {
     daemon.state.ferrets = [{ ferretId: 'a', passive: true, since: AT, setBy: 'default' }];
     let state: PassiveLessonsState | undefined;
     function Probe() {
-      state = usePassiveLessons(daemon.connection, 5);
+      state = usePassiveLessons(daemon.connection, { pollMs: 5 });
       return null;
     }
     const view = await mount(<Probe />);
