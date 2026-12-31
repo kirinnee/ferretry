@@ -23,7 +23,7 @@ import type { AccessDevicesApi } from '../../../contract/others.ts';
 import { ghRulesFrom } from '../../lib/gh-rules.ts';
 import { mergeGrantFacts } from '../../lib/merge-grant/facts.ts';
 import { reviewProof } from '../../lib/merge-grant/review-proof.ts';
-import { topicGrant } from '../../lib/merge-grant/topic-grant.ts';
+import { topicAsks, topicGrant } from '../../lib/merge-grant/topic-grant.ts';
 import { MergeClaims } from './claims.ts';
 import { mergeGrantRoutes } from './grant-routes.ts';
 import { EndedGrants, type Lineage } from './grants.ts';
@@ -133,6 +133,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
     questions,
     reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
+    topicAsks: async request => await topicAsks(facts, request),
     topicsLive,
     claim: async (identity, ask) => await claims.claim(identity, ask),
     claimed: async (identity, ask) => await claims.claimed(identity, ask),

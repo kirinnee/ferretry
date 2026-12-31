@@ -74,7 +74,7 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
     };
     expect(await reviewProof(broken, REQUEST)).toEqual({
       passed: false,
-      why: 'the board, the topic or the judge could not be read',
+      why: 'the board or the topic could not be read',
     });
   });
 });
