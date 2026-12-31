@@ -471,6 +471,7 @@ describe('an overlay of a computer that does not answer', () => {
     });
     await open('same');
     const bar = () => document.querySelector<HTMLElement>('[data-dead-bar]');
+    expect(bar()?.querySelector('[data-dead-short]')?.textContent, 'the short words for the one line of a phone').toBe('Maple is offline');
     expect(bar()?.querySelector('[data-dead-try]'), 'Try again stands in the bar').not.toBeNull();
     expect(
       bar()?.querySelector('[data-dead-choose], [data-dead-remove]'),

@@ -212,7 +212,11 @@ export function DeadComputerBar({ daemon }: { readonly daemon: string }) {
   const machine = distinctDaemonName(paired, runtime.daemons.snapshot().daemons);
   return (
     <div className="fy-dead__bar" role="status" data-dead-bar="" data-more={more ? '' : undefined}>
-      <p className="fy-dead__line">{silentLine(machine, state.since, Date.now())}</p>
+      <p className="fy-dead__line">
+        {/* On a phone the one line says it short, whole words ("Maple is offline"); the whole sentence stands under "More". */}
+        <span className="fy-dead__short" data-dead-short="">{`${machine} is offline`}</span>
+        <span className="fy-dead__full">{silentLine(machine, state.since, Date.now())}</span>
+      </p>
       <DeadWays daemon={daemon} machine={machine} again={() => runtime.tryAgain(daemon)} />
       {/* On a phone the bar is ONE line: the sentence, Try again, this button for the other ways, and the X. */}
       <button
