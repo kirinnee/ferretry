@@ -1,4 +1,5 @@
 import type { PlacePlanLine } from '@ferretry/core-asks/contract';
+import { sectionHeadings } from './spec.ts';
 
 /**
  * WHAT OTHER PLUGINS ADD TO A PLAN (`planLines` of the general places), as a section of the plan's own TEXT, written in the moment the version
@@ -19,22 +20,25 @@ const NEW = ' (new)';
 const OWN_LINE = /^(?:- .*)?$/u;
 
 /**
- * Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. The heading is the plugins' only
- * when the first line under it that is not blank is a row: "## Where it stands" is also a heading a ferret may write itself, and its prose stays
- * as it was written, with its heading.
+ * Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. It must be a heading of the plan by
+ * the reader of sections that Board uses (never a line of code or of a remark), and the first line under it that is not blank must be a row:
+ * "## Where it stands" is also a heading a ferret may write itself, and its prose stays as it was written, with its heading.
  */
-const headingAt = (lines: readonly string[]): number =>
-  lines.findIndex(
-    (line, at) =>
-      [ADDED_SECTION, OLD_ADDED_SECTION].some(name => line.trimEnd() === `## ${name}`) &&
-      (lines.slice(at + 1).find(next => next.trim() !== '') ?? '').startsWith('- '),
+const headingAt = (markdown: string): number => {
+  const lines = markdown.split('\n');
+  const at = sectionHeadings(markdown).find(
+    heading =>
+      [ADDED_SECTION, OLD_ADDED_SECTION].some(name => lines[heading.index]?.trimEnd() === `## ${name}`) &&
+      (lines.slice(heading.index + 1).find(next => next.trim() !== '') ?? '').startsWith('- '),
   );
+  return at?.index ?? -1;
+};
 const isOwnLine = (line: string | undefined): boolean => OWN_LINE.test((line ?? '').trimEnd());
 
 /** The text without the section: its heading and the rows right under it. Every other line stays as it was written. */
 const withoutAdded = (markdown: string): string => {
   const lines = markdown.split('\n');
-  const from = headingAt(lines);
+  const from = headingAt(markdown);
   if (from < 0) return markdown;
   let to = from + 1;
   while (to < lines.length && isOwnLine(lines[to])) to += 1;
@@ -56,16 +60,24 @@ export function withAdded(markdown: string, lines: readonly PlacePlanLine[]): st
     '',
   ];
   const all = bare.split('\n');
-  const goal = all.findIndex(line => line.trimEnd() === `## ${GOAL_SECTION}`);
-  const next = goal < 0 ? -1 : all.findIndex((line, at) => at > goal && /^## /u.test(line));
-  if (next < 0) return [bare.trimEnd(), '', ...section].join('\n');
-  return [all.slice(0, next).join('\n').trimEnd(), '', ...section, all.slice(next).join('\n')].join('\n');
+  // The goal, and the heading after it, are the plan's own headings by Board's reader of sections: a line of code is none.
+  const headings = sectionHeadings(bare);
+  const goal = headings.find(heading => all[heading.index]?.trimEnd() === `## ${GOAL_SECTION}`);
+  const next = goal === undefined ? undefined : headings.find(heading => heading.index > goal.index);
+  const before = (index: number): string =>
+    [all.slice(0, index).join('\n').trimEnd(), '', ...section, all.slice(index).join('\n')].join('\n');
+  if (next !== undefined) return before(next.index);
+  const atEnd = [bare.trimEnd(), '', ...section].join('\n');
+  // A plan with no goal, or a goal written last, takes the section at its end, unless a block or a remark left open in its last part swallows it:
+  // then it stands in front of the first heading, which no block can hold.
+  const first = headings[0];
+  return first === undefined || headingAt(atEnd) >= 0 ? atEnd : before(first.index);
 }
 
 /** The section's rows, in their words, each with whether it is a decision the owner has not made. */
 export const addedIn = (markdown: string): readonly PlacePlanLine[] => {
   const lines = markdown.split('\n');
-  const from = headingAt(lines);
+  const from = headingAt(markdown);
   if (from < 0) return [];
   const rows: PlacePlanLine[] = [];
   for (const line of lines.slice(from + 1)) {
