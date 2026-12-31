@@ -25,7 +25,11 @@ export const isDiagram = (): boolean => false;
 export const compileStage = held;
 export const stageOf = held;
 export const stageTexts = held;
-export const stagePartJson = held;
+/** Read for every animation, for the roles a page's front matter names: a message has none. */
+export const stagePartJson = (): { readonly src: null; readonly roles: Readonly<Record<string, number>> } => ({
+  src: null,
+  roles: {},
+});
 export const stagePartLlm = held;
 export const stagePartTexts = held;
 export const stagePartCheck = held;
@@ -37,9 +41,14 @@ export const parseInteractive = held;
 export const checkInteractive = held;
 export const ixHeight = held;
 // engine/page, engine/bridge
-export const engineView = held;
-export const engineLlm = held;
-export const engineTexts = held;
+/**
+ * AN ANIMATION IS READ HERE AND LAID OUT ON THE PAGE (`late-animation.tsx`): the parser asks the engine only for the words it would say of it,
+ * which nobody reads in a message, so the answer is none. What the engine refuses is found where it draws.
+ */
+const VIEW = { c: null, err: null } as const;
+export const engineView = (): typeof VIEW => VIEW;
+export const engineLlm = (): string => '';
+export const engineTexts = (): readonly string[] => [];
 export const engineCheck = held;
 export const tryEngine = held;
 /** Every parse runs inside this: it chooses the engine for the parts within, so it only runs them. */

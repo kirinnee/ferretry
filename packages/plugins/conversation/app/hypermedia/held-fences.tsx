@@ -5,7 +5,7 @@ import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HypermediaCode } from './slots.tsx';
 
 /**
- * WHAT IS HELD AS THE CODE IT IS, BEFORE DURIAN READS IT: a code walk and an animation (r12 H4 review R1). This file is the
+ * WHAT IS HELD AS THE CODE IT IS, BEFORE DURIAN READS IT: a code walk (r12 H4 review R1). This file is the
  * renderer half; the parser half, which renames the fences and carries their source as data, is `held-fence-parse.ts`
  * (it runs inside the Durian worker, so it has no React in it).
  *
@@ -13,7 +13,7 @@ import { HypermediaCode } from './slots.tsx';
  * Durian block keeps no source: with an author's `:::llm` after it, the fence's own text was nowhere on the page. Held,
  * its source and notes are drawn as code, and the `:::llm` text is the disclosure beside them.
  *
- * `HYPERMEDIA_PARTS` still names a component for both (its type requires one per part); none is reachable.
+ * `HYPERMEDIA_PARTS` still names a component for it (its type requires one per part), which is not reachable.
  */
 
 /** The fence as the code it is, then the author's `:::llm` text as the usual disclosure. */

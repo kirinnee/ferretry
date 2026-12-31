@@ -13,8 +13,10 @@ live tasks are the `fy-render` fence, whose grammar, caps, sinks and declared
 gaps are owned by [docs/fy-render.md](fy-render.md). **The teaching names only what the app draws today**: the
 prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. One Durian
 part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
-every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
-An `animation` fence is shown as code too, its source as written, and the guide says so. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+every example of the guide must pass `fy render check` and draw.
+An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
+own thread, so it is drawn only near the screen and only while the page has time for it (`animation-room.ts`): 1.5 seconds at once, filled again at a
+tenth of the time that passes. One that finds none left is a button, "Draw the animation". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
 `sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that
@@ -119,7 +121,7 @@ Two shapes are deliberately absent from this section. An example fence of the `f
 
 ### overview
 
-A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `chart` or `codewalk` fence, which the app does not draw: a chart is an `fy-render` block (below). For now an `animation` fence is shown as code too, its source as written: use it only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
+A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `codewalk` fence, which the app does not draw. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
 
 Charts, pictures, media, maps, live tasks and static or interactive pages are a different fence: its info string is exactly `fy-render`, line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. Types: `chart`, `svg`, `html`, `map`, `image`, `video`, `audio`, `pdf`, `lottie`, `task`, `board`. A broken block renders as an ordinary code fence with no warning, so run `fy render check` on the message first.
 
@@ -188,11 +190,11 @@ flowchart TB
 
 ### animation
 
-For now the app shows an `animation` fence as code (its source, as written), not as the animation. One engine: a stage of entities, connectors and steps. The lines before the first `@step` set the stage, and a line `@start <what the reader sees before anything moves>` just before it gives the starting frame its words; each `@step <caption>` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add `3d` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
+A stage that moves, step by step. One engine: a stage of entities, connectors and steps. The lines before the first `@step` set the stage, and a line `@start <what the reader sees before anything moves>` just before it gives the starting frame its words; each `@step <caption>` is a sentence the reader sees, followed by the changes that happen in it, one per line; step k shows the setup plus steps 1 to k. At least two steps. Add `3d` after the fence name to open the scene in 3D; the reader can switch either way, and a browser with no 3D (or that loses it) shows the flat view.
 
 Things: `box`, `circle`, `pill`, `cylinder`, `cloud`, `person`, `diamond`, `text`, `dot`; frames `group "label" layout=row|column|grid|tree|graph`; data `array a: 5 2 8`, `list`, `stack`, `queue`; `token t "req" at api`. Write `<kind> <id> "label" [in <container>]`; ids are letters, digits, `-` `_` `.`, labels are in double quotes. Connectors: `a -> b`, `a --> b` (dashed), `a -- b`, `a <-> b`, with a label last: `app -> db "writes"`.
 
-In a step: `add <thing>`, `remove <id>`, `move <id> to <container>`, `swap a b`, `set <id> tone=warn`, `highlight <id>`, `say <id>: text`, `send "GET /" a -> b` (one hop per step), `zoom into <id>`, `camera <id>`. No colours, pixels or times: layouts place things, `tone=` is a role (plain, acc, good, warn, hot, muted), and the engine times the motion. Caps: 300 things, 200 steps. An animation with one step, an unknown word or a stage past the caps is shown as source with the problem named.
+In a step: `add <thing>`, `remove <id>`, `move <id> to <container>`, `swap a b`, `set <id> tone=warn`, `highlight <id>`, `say <id>: text`, `send "GET /" a -> b` (one hop per step), `zoom into <id>`, `camera <id>`. No colours, pixels or times: layouts place things, `tone=` is a role (plain, acc, good, warn, hot, muted), and the engine times the motion. Caps: 120 things, 60 steps. An animation with one step, an unknown word or a stage past the caps is shown as its source.
 
 ```animation
 pill router "router"

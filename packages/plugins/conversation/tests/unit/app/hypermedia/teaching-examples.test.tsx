@@ -5,16 +5,17 @@
  * (the `codewalk`) is never taught.
  *
  * The guide is read the way the binary ships it (`RENDER_GUIDE_SECTION`); `guide-drift.test.ts` pins that to the doc.
- * Drawn for real in happy-dom over the fake reference surface. Held animation examples retain their source fallback.
+ * Drawn for real in happy-dom over the fake reference surface.
  */
 import { describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { RENDER_GUIDE_SECTION } from '../../../../cli/reading/guide-text.ts';
+import { nearScreen } from './near-screen.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 /** One fenced block of the guide: its info string, its body, and the whole fence as an agent would copy it. */
@@ -54,13 +55,11 @@ const DRAWN_FENCES: Readonly<Record<string, string>> = {
   tierlist: 'tierlist',
   alignment: 'alignment',
   mermaid: 'mermaid',
+  animation: 'animation',
 };
 
 /** The words of a fence Durian reads as a part but the app holds as code: never taught. */
 const HELD_FENCES = ['chart', 'codewalk'] as const;
-
-/** The part the guide teaches but the app SHOWS AS CODE for now: an animation fence. */
-const TAUGHT_AS_HELD = 'animation';
 
 /** The containers the guide teaches, by their opening line, and the block type each becomes. */
 const CONTAINERS: Readonly<Record<string, string>> = { ':::tabs': 'tabs', ':::accordion': 'accordion' };
@@ -68,11 +67,7 @@ const CONTAINERS: Readonly<Record<string, string>> = { ':::tabs': 'tabs', ':::ac
 const FENCES = fencesOf(RENDER_GUIDE_SECTION);
 const firstWord = (info: string): string => info.split(/\s+/u)[0] ?? '';
 /** Examples of a Durian part are the fences named for it; an `md` fence is a whole message (the containers). */
-const EXAMPLES = FENCES.filter(
-  each => firstWord(each.info) in DRAWN_FENCES || firstWord(each.info) === 'md' || firstWord(each.info) === 'animation',
-);
-/** An example the app shows as code. */
-const isHeld = (example: Example): boolean => firstWord(example.info) === TAUGHT_AS_HELD;
+const EXAMPLES = FENCES.filter(each => firstWord(each.info) in DRAWN_FENCES || firstWord(each.info) === 'md');
 /** The containers a whole text (`md`) holds. */
 const containersOf = (example: Example): readonly string[] =>
   firstWord(example.info) === 'md' ? example.body.split('\n').flatMap(line => CONTAINERS[line] ?? []) : [];
@@ -107,7 +102,7 @@ const draw = async (text: string) => {
 describe('the guide teaches the parts the app draws', () => {
   it('has an example for every part and container it teaches, the 3D animation and the steps among them', () => {
     const words = new Set(EXAMPLES.map(each => firstWord(each.info)));
-    for (const part of [...Object.keys(DRAWN_FENCES), TAUGHT_AS_HELD]) expect(words).toContain(part);
+    for (const part of Object.keys(DRAWN_FENCES)) expect(words).toContain(part);
     expect(words).toContain('md');
     const bodies = EXAMPLES.map(each => each.text).join('\n');
     expect(bodies).toContain(':::tabs');
@@ -126,10 +121,9 @@ describe('the guide teaches the parts the app draws', () => {
     expect(RENDER_GUIDE_SECTION).toContain('An `fy-render` block of `type: chart`');
   });
 
-  it('says, for the part it teaches that the app shows as code, that it does, and says no such thing of tabs and rows', () => {
-    expect(RENDER_GUIDE_SECTION).toContain('For now an `animation` fence is shown as code too');
-    expect(RENDER_GUIDE_SECTION).toContain('For now the app shows an `animation` fence as code');
-    expect(RENDER_GUIDE_SECTION).not.toMatch(/(?:tabs|accordion)`?[^.]*(?:shown as|as) code/u);
+  it('says of no part it teaches that the app shows it as code', () => {
+    expect(RENDER_GUIDE_SECTION).not.toContain('For now');
+    expect(RENDER_GUIDE_SECTION).not.toMatch(/(?:tabs|accordion|animation)`?[^.]*(?:shown as|as) code/u);
     expect(RENDER_GUIDE_SECTION).not.toContain('prefer `:::accordion`');
   });
 });
@@ -164,9 +158,7 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       expect(doc.problems).toEqual([]);
       const types = doc.blocks.map(block => block.type);
       expect(types).not.toContain('error');
-      // A held example is a host block that keeps its source: no animation part.
-      if (isHeld(example)) expect(types).toEqual(['host']);
-      else {
+      {
         // Mermaid is a host block of ours, not a part of Durian's; a whole message that cites sources also holds the references list.
         const expected = drawnParts(example).map(part => (part === 'mermaid' ? 'host' : part));
         if (firstWord(example.info) === 'md' && example.body.includes('references')) expected.push('references');
@@ -176,16 +168,20 @@ describe('every example of the guide passes `fy render check` and draws', () => 
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
-      const { container, unmount } = await draw(messageOf(example));
+      const word = firstWord(example.info);
+      const { container, unmount } = await nearScreen(async () => {
+        const shown = await draw(messageOf(example));
+        if (word === 'animation')
+          await settleUntil(
+            () => shown.container.querySelector('[data-fy-animation] .eng-stage') !== null,
+            'the animation',
+            interact,
+          );
+        return shown;
+      });
       expect(container.querySelector('.dh-doc')).not.toBeNull();
       expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();
-      const word = firstWord(example.info);
-      if (isHeld(example)) {
-        // Shown as the code it is: the source is on the page, and no stage is drawn.
-        expect(container.querySelector('.dh-doc .code-block pre')?.textContent).not.toBe('');
-        expect(container.querySelector('[data-fy-animation], .scn')).toBeNull();
-      } else if (word === 'mermaid')
-        expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
+      if (word === 'mermaid') expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
       else {
         for (const part of drawnParts(example).filter(each => each !== 'mermaid'))
           expect(container.querySelector(`.dh-doc [data-dh-part="${part}"]`)).not.toBeNull();

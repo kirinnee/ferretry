@@ -321,6 +321,8 @@ export interface AnimationBlock extends PartBase {
   anim: {
     head: string;
     steps: { title: string; raw: string; line: number }[];
+    /** the author's `@start <words>` line: what the first frame says before anything moves */
+    start?: { words: string; line: number };
     base: number;
     info: Record<string, string>;
   };

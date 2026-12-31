@@ -118,7 +118,7 @@ const durianDiffSource: Bun.BunPlugin = {
           }
         : undefined,
     );
-    build.onResolve({ filter: /^durian-markdown\/(?:diff|late|chart)-styles\.css$/u }, () => ({
+    build.onResolve({ filter: /^durian-markdown\/(?:diff|late|chart|animation)-styles\.css$/u }, () => ({
       path: 'durian-diff-styles',
       namespace: 'durian-diff-empty',
     }));

@@ -17,7 +17,6 @@ import { durianAsIs } from './fy-render-parse.ts';
 /** The fence words held, and the host block each is renamed to. */
 const HELD: Readonly<Record<string, string>> = {
   codewalk: 'fy-codewalk-held',
-  animation: 'fy-animation-awaiting',
 };
 
 /**

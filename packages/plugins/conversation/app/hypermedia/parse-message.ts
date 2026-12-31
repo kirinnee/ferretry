@@ -1,6 +1,6 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { asCodeFences, DRAWN_PART_WORDS, holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
-import { CHART_LIMITS, undrawnCharts } from './chart-limits.ts';
+import { ANIMATION_LIMITS, CHART_LIMITS, undrawnCharts } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -100,8 +100,8 @@ interface Read {
   readonly data?: { readonly errors?: readonly unknown[]; readonly plain?: boolean };
 }
 
-/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS} and the chart. */
-const mayBeMisread = (word: string): boolean => word === 'chart' || DRAWN_PART_WORDS.has(word);
+/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the chart and the animation. */
+const mayBeMisread = (word: string): boolean => word === 'chart' || word === 'animation' || DRAWN_PART_WORDS.has(word);
 
 /** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
 function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
@@ -129,7 +129,7 @@ function withoutMisread(text: string, doc: Document): string | null {
 }
 
 /**
- * The text `holdFences` made, read by Durian: a code walk, an animation and a container Durian cannot read
+ * The text `holdFences` made, read by Durian: a code walk and a container Durian cannot read
  * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget.
  */
 function readDocument(
@@ -148,7 +148,7 @@ function readDocument(
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
     // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
-    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...CHART_LIMITS, ...WORD_LIMITS },
+    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...CHART_LIMITS, ...ANIMATION_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,

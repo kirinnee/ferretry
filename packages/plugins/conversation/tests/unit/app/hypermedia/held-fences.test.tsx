@@ -204,15 +204,3 @@ describe('one container Durian cannot read never costs the text around it', () =
     );
   });
 });
-
-describe('an animation is held as code', () => {
-  const animation = fence('animation', 'array a: 5 2 8 1', '@step 5 and 2 swap.', 'swap a.0 a.1');
-
-  it('is a host block that shows the source', async () => {
-    expect(mustRead(animation, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
-    const { container, unmount } = await draw(animation);
-    expect(container.querySelector('.dh-doc .code-block .code-lang')?.textContent).toBe('animation');
-    expect(container.querySelector('[data-fy-animation], .scn')).toBeNull();
-    await unmount();
-  });
-});

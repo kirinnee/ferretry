@@ -7,6 +7,9 @@ import type { Block, ChartBlock } from 'durian-markdown';
  */
 export const CHART_LIMITS = { maxChartPoints: 1_000, maxChartSteps: 12 } as const;
 
+/** What one animation may hold: far more than a reader follows, and few enough to be laid out in about a second (`animation-room.ts` holds them together). */
+export const ANIMATION_LIMITS = { maxAnimEntities: 120, maxAnimSteps: 60 } as const;
+
 /** The values the charts of one text may draw together. */
 const MAX_TEXT_POINTS = 3_000;
 

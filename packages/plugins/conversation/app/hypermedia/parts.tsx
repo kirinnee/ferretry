@@ -16,7 +16,7 @@ import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
-import { LateChart, LatePart } from './late-part.tsx';
+import { LateAnimation, LateChart, LatePart } from './late-part.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
@@ -33,7 +33,9 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): its formulas are read in the
  *                                                     worker, and a chart past `chart-limits.ts`, or one that does not read as a
  *                                                     chart, is the code it is.
- *   animation                                         Held as code before parsing, like codewalk.
+ *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`), drawn near the screen and
+ *                                                     while the page has time for it (`animation-room.ts`); one its engine refuses is
+ *                                                     the code it is.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
  *   compare, diff, sequence, stats, timeline          Durian's own, each with a chunk they share (`late-part.tsx`), where the fence reads as
@@ -67,7 +69,7 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   accordion: withLlmText(AccordionPart),
   human: HumanSegment,
   chart: withLlmText(LateChart),
-  animation: UndrawnPart,
+  animation: withLlmText(LateAnimation),
   references: withLlmText(ReferencesPart),
   compare: lateDrawing,
   diff: lateDrawing,

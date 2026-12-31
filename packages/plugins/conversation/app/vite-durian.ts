@@ -62,6 +62,9 @@ const LATE_STYLES_ID = `\0${LATE_STYLES}`;
 /** And of the chart's (`app/hypermedia/late-chart.tsx`). */
 const CHART_STYLES = `${PACKAGE}/chart-styles.css`;
 const CHART_STYLES_ID = `\0${CHART_STYLES}`;
+/** And of the animation's (`app/hypermedia/late-animation.tsx`), which takes the chart's beside it. */
+const ANIMATION_STYLES = `${PACKAGE}/animation-styles.css`;
+const ANIMATION_STYLES_ID = `\0${ANIMATION_STYLES}`;
 /** What Durian's own files are resolved from: a file of THIS package. */
 const OWNER = fileURLToPath(new URL('../package.json', import.meta.url));
 
@@ -130,6 +133,8 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
     ['react/codewalk', 'react/chart', 'react/animation', 'react/diagram', 'react/reference'],
     UNDRAWN_PARTS,
   ],
+  // The animation is drawn by the one engine; the two before it are named beside it and never chosen.
+  [['react/animation.tsx'], ['ui/anim', 'ui/stage'], UNDRAWN_PARTS],
 ];
 
 /**
@@ -237,11 +242,14 @@ const CHART_SHEETS: ReadonlyMap<string, boolean> = new Map(
     ...['styles/data-type.css (the data type layer, scoped)'],
   ].map((name): [string, boolean] => [name, true]),
 );
+const ANIMATION_SHEETS: ReadonlyMap<string, boolean> = new Map([
+  ['stage.css (scoped)', true],
+  ['inline-marks.css (scoped)', true],
+]);
 /** Which of the sheets each stylesheet of ours holds. */
-const STYLESHEETS = { first: SHEETS, late: LATE_SHEETS, chart: CHART_SHEETS } as const;
+const STYLESHEETS = { first: SHEETS, late: LATE_SHEETS, chart: CHART_SHEETS, animation: ANIMATION_SHEETS } as const;
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
-const LEFT_OUT =
-  /^(?:(?:codewalk|diagrams|inline-marks|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
+const LEFT_OUT = /^(?:(?:codewalk|diagrams|refs)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
 export const DRAWN_SHEETS: readonly string[] = [
@@ -322,6 +330,7 @@ const plugin = {
     if (source === STYLES) return STYLES_ID;
     if (source === LATE_STYLES) return LATE_STYLES_ID;
     if (source === CHART_STYLES) return CHART_STYLES_ID;
+    if (source === ANIMATION_STYLES) return ANIMATION_STYLES_ID;
     if (STYLES_MODULE.test(source)) {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
@@ -331,6 +340,7 @@ const plugin = {
   load(id: string): string | null {
     if (id === STYLES_ID) return drawnStyles(buildStyles(installedPackage().root));
     if (id === CHART_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'chart');
+    if (id === ANIMATION_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'animation');
     return id === LATE_STYLES_ID ? drawnStyles(buildStyles(installedPackage().root), 'late') : partList(id);
   },
 };
@@ -397,7 +407,9 @@ export const durianBun = {
     name: 'fy-durian-source',
     setup(build) {
       build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
-        const file = [STYLES, LATE_STYLES, CHART_STYLES].includes(path) ? null : durianModule(path, importer);
+        const file = [STYLES, LATE_STYLES, CHART_STYLES, ANIMATION_STYLES].includes(path)
+          ? null
+          : durianModule(path, importer);
         return file === null ? undefined : { path: file };
       });
       bunPartLists.setup(build);

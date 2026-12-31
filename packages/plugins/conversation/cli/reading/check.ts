@@ -255,7 +255,6 @@ function asRead(text: string): { readonly text: string; readonly cited: boolean 
  */
 function durianFindings(text: string, as: Checked): Finding[] {
   configureYaml();
-  // `engine: 'old'`: an animation is checked by the rules it always was; the app draws none until it takes the new engine.
   const read = asRead(text);
   const options: ParseOptions = {
     // Durian's own rule for the ending: a `.dh.md` holds a part. A fixed name, never the path that was typed.
@@ -263,7 +262,6 @@ function durianFindings(text: string, as: Checked): Finding[] {
     frontMatter: false,
     limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: 'mermaid' }],
-    engine: 'old',
   };
   return check(read.text, options)
     .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))

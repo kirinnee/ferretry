@@ -169,6 +169,9 @@ describe('only the strict entry of Durian reaches the app', () => {
     'durian-markdown/late-styles.css',
     'durian-markdown/react/chart',
     'durian-markdown/chart-styles.css',
+    // The animation's lazy chunk (`app/hypermedia/late-animation.tsx`), with the sheets of its stage.
+    'durian-markdown/react/animation',
+    'durian-markdown/animation-styles.css',
     // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
     'durian-markdown/diff',
     'durian-markdown/diff/view',
@@ -218,11 +221,11 @@ describe('a surface with no door draws no diagram, chart, picture or HTML', () =
     await unmount();
   });
 
-  it('shows an fy-render chart, a chart fence that is no chart and an animation fence as code', async () => {
+  it('shows an fy-render chart, a chart fence that is no chart and an animation with one step as code', async () => {
     const text = [
       fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
       fence('chart', 'kind: bar'),
-      fence('animation', 'box a "a"', '@step One', '@step Two'),
+      fence('animation', 'box a "a"', '@step One'),
     ].join('\n\n');
     const { container, unmount } = await draw(text, noDoor());
     expect(container.querySelector('[data-fy-render-type]')).toBeNull();

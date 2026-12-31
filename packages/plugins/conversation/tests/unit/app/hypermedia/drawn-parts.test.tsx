@@ -91,7 +91,8 @@ describe('a part of a folder of its own', () => {
       expect(checkMessage(text)).toEqual([]);
       const { container, unmount } = await draw(text);
       const part = () => container.querySelector(`.dh-doc [data-dh-part="${name}"]`);
-      await settleUntil(() => part() !== null, `the drawing of ${name}`, interact);
+      // Its frame stands before its drawing is here.
+      await settleUntil(() => (part()?.textContent ?? '') !== '', `the drawing of ${name}`, interact);
       for (const words of shows) expect(part()?.textContent).toContain(words);
       expect(container.querySelector('.code-block, .dh-error, [data-dh-missing], [data-lazy-piece-failed]')).toBeNull();
       await unmount();

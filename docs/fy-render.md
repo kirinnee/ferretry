@@ -199,8 +199,9 @@ reads (`cardEmbed`). A surface that lends no door leaves every block an ordinary
 
 A Durian ` ```chart ` fence is drawn by Durian in every text (`packages/plugins/conversation/app/hypermedia/late-chart.tsx`), through no door: its
 formulas are read in the Durian worker, which is ended after its time, and what a text may draw is bounded (`chart-limits.ts`). It is a different
-language from the `chart` **type** of a `fy-render` block below, which is our own reader. A `codewalk` and an `animation` are **held as code** on
-every surface, before Durian reads them (`held-fences.tsx`). A ` ```mermaid ` fence is ours, not Durian's (`mermaid-slot.tsx`), and goes through the
+language from the `chart` **type** of a `fy-render` block below, which is our own reader. An ` ```animation ` fence is
+drawn the same way (`late-animation.tsx`), near the screen and while the page has time for it. A `codewalk` is **held as code** on
+every surface, before Durian reads it (`held-fences.tsx`). A ` ```mermaid ` fence is ours, not Durian's (`mermaid-slot.tsx`), and goes through the
 same door as a `fy-render` block of that type.
 
 **The count is the whole answer to "how does it stay conversation-only".** It is not a rule somebody has to remember:

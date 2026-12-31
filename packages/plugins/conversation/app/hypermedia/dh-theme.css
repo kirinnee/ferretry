@@ -209,6 +209,7 @@
   --scn-hot-edge: var(--err);
   --scn-warn-edge: var(--fyhm-warn);
   --scn-muted-edge: var(--border-strong, var(--border));
+  --stg-halo: color-mix(in srgb, var(--fg) 28%, transparent);
   --series-1: var(--viz-1);
   --series-2: var(--viz-2);
   --series-3: var(--viz-3);

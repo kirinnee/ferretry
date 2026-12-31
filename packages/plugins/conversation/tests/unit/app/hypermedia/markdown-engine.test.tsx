@@ -65,7 +65,7 @@ const markdownCode = (nodes: readonly MdBlock[]): number =>
     return sum;
   }, 0);
 
-describe('no spelling of an animation or code-walk fence is a part', () => {
+describe('no spelling of a code-walk fence is a part', () => {
   const body = ['kind: line', 'series:', '  - name: s', '    data: [1, 2]'];
   const SPELLINGS = [
     ['top level', '', ''],
@@ -74,15 +74,13 @@ describe('no spelling of an animation or code-walk fence is a part', () => {
     ['in a quote', '> ', '> '],
     ['after a paragraph line', 'text\n\n', ''],
   ] as const;
-  for (const word of ['animation', 'codewalk'])
-    for (const [place, lead, rest] of SPELLINGS)
-      it(`${word}, ${place}`, () => {
-        const text = [`${lead}${FENCE}${word}`, ...body.map(line => `${rest}${line}`), `${rest}${FENCE}`].join('\n');
-        const parts: string[] = [];
-        walk(mustRead(text, 'p-').doc.blocks, block => parts.push(block.type));
-        expect(parts).not.toContain('animation');
-        expect(parts).not.toContain('codewalk');
-      });
+  for (const [place, lead, rest] of SPELLINGS)
+    it(`codewalk, ${place}`, () => {
+      const text = [`${lead}${FENCE}codewalk`, ...body.map(line => `${rest}${line}`), `${rest}${FENCE}`].join('\n');
+      const parts: string[] = [];
+      walk(mustRead(text, 'p-').doc.blocks, block => parts.push(block.type));
+      expect(parts).not.toContain('codewalk');
+    });
 
   it('Durian reads a fence at any indent as a part, so an indented code walk is the HELD host block, and one behind a list marker is Markdown code', () => {
     const held = mustRead([`  ${FENCE}codewalk`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
