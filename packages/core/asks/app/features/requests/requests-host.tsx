@@ -520,8 +520,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
     publish();
     const cancels = kinds.map(kind => kind.subscribe?.(() => read(kind)));
-    // Opening: another reader (the first page's Needs you) may already have the answer.
-    for (const kind of kinds) read(kind, false);
+    // Opening: another reader (the first page's Needs you) may already have the answer. A kind that was here before one came or left has
+    // been read and is heard, so it is not asked again.
+    for (const kind of kinds) if (!now.states.has(kind)) read(kind, false);
     return () => {
       for (const cancel of cancels) cancel?.();
     };

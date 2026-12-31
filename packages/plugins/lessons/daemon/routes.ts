@@ -438,7 +438,11 @@ export function lessonsRoutes(subsystem: LessonsSubsystem) {
       applyPreview: async ({ params }) => await lessons.applyPreview(params.id),
       apply: async ({ call, params, body }) => await apply(subsystem, call, params.id, body.etag),
       directory: async () => [...(await lessons.directory())],
-      ferrets: async () => [...(await lessons.ferretLessons())],
+      ferrets: async ({ call }) => {
+        const only = queryValue(call.request, 'ferret');
+        const all = await lessons.ferretLessons();
+        return all.filter(entry => only === undefined || entry.ferretId === only);
+      },
       setPassive: async ({ params, body }) =>
         await serial.run(async () => await lessons.setPassive(params.ferretId, body.passive)),
       estimate: async ({ body }) => await lessons.estimate(body),
