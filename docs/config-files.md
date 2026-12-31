@@ -1105,7 +1105,7 @@ autoMigrate:
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
 - **One question for a login that ended.** When the source or a target has "Allow automatic moves" off, the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
-- **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is never offered in a question** (a move to it is always refused, because its account is not read): if it is the only login left, the ferret is "no login could take it" with one line to its lead.
+- **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is a target like any other, last in the order**: its number is never read, so it takes a ferret only when no login with a known number and room can, and never ahead of a limit.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
@@ -1125,12 +1125,15 @@ autoMigrate:
   stepped back) can only **lose** room, never gain it, because a share used only goes up until its window resets: a
   window it had full whose reset is still ahead, or a provider that said "no more work" with no reset since, **stays
   out of quota** ("out of quota until 14:00Z (last read 4 min ago)"), and an old reading whose most-possible room is
-  under `autoMove.minHeadroomPercent` is still refused by that floor. Only an old claim of room is **unknown** —
+  under `autoMove.minHeadroomPercent` is still refused by that floor — but **it is read anew first**: before the Warden
+  looks for a login, every marked login whose number is old is asked for it (the one central reader, never a new asker, at
+  most once a minute), so a login that has room again is moved onto without a question. Only an old claim of room is **unknown** —
   never "100 % left" and never "0 %" — and every Warden text that would show a number says `unknown (last read 4 min
 ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** every login with a fresh reading, also
   on an owner's `targets` list (the owner's order holds within each group), and takes a ferret only when no login with
-  a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
-  approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
+  a fresh reading can. A marked login whose number the ask could not bring back counts as usable until it says it is full, and a ferret goes
+  onto it by itself; **a login that is not marked is still proposed**, and the approval says "no fresh reading: unknown (…)"
+  instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
   it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
   works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
