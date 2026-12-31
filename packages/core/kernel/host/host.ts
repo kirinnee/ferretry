@@ -1757,7 +1757,20 @@ async function bootLocked(
   void receipts.warm();
   /** The receipt store's standing doctor lines: a store that cannot be used or a file grown too big. */
   const receiptLines = (): Promise<readonly DoctorLine[]> => receiptDoctorLines(storeWatch.lines(), receipts);
-  const dispatcher = new Dispatcher({ ...bindings, receipts, bypass: wayPast }, { routes, sockets, memberRoutes });
+  const dispatcher = new Dispatcher(
+    {
+      ...bindings,
+      receipts,
+      bypass: wayPast,
+      binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+      leadOf: ferret => {
+        const reader = boundValue(AgentControlPort);
+        const lead = reader?.leadOf?.(ferret);
+        return lead === undefined ? undefined : (reader?.callsignOf?.(lead) ?? lead);
+      },
+    },
+    { routes, sockets, memberRoutes },
+  );
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);
