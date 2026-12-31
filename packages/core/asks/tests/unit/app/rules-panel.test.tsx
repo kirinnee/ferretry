@@ -4,6 +4,7 @@
  * the route. The client is scripted (the routes are `rule-routes.ts`); the shapes are `contract/rules.ts`.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useRulesEntry } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
 import {
@@ -76,16 +77,32 @@ function scripted(read: () => unknown, post: (body: unknown) => unknown = () => 
   return { client, calls, listeners };
 }
 
-/** The panel is SHUT as one line; most cases below are about the lists, so they open it with the one tap first (`shut` leaves it as it comes). */
+/** What a menu draws: "Rules (N)", from the entry the panel publishes (the item's "…" and the ferret's Options draw the same). */
+function EntryButton() {
+  const entry = useRulesEntry('f1');
+  return entry === undefined ? null : (
+    <button data-rules-entry="" onClick={entry.open} type="button">
+      {`Rules (${String(entry.count)})`}
+    </button>
+  );
+}
+
+/** The panel is SHUT and takes no line; most cases below are about the lists, so they open it by the menu's entry first (`shut` leaves it as it comes). */
 const show = async (client: RulesClient, shut = false): Promise<Element> => {
-  mounted = await mount(<RulesPanel client={client} ferret="f1" />);
+  mounted = await mount(
+    <>
+      <RulesPanel client={client} ferret="f1" />
+      <EntryButton />
+    </>,
+  );
   await settle();
-  const toggle = mounted.container.querySelector<HTMLButtonElement>('[data-rules-toggle]');
-  if (!shut && toggle !== null) {
-    await interact(() => toggle.click());
+  const entry = mounted.container.querySelector<HTMLButtonElement>('[data-rules-entry]');
+  if (!shut && entry !== null) {
+    await interact(() => entry.click());
     await settle();
   }
-  return mounted.container;
+  // The lists are drawn at the body (a portal), the panel's own box and the entry in the container: the body holds both.
+  return document.body;
 };
 
 /** One of a rule's two acts, by its word (a rule's first button is the "…" of a phone). */
@@ -121,28 +138,31 @@ describe('Rules you gave', () => {
     expect(old.calls.every(call => call.quiet === true)).toBe(true);
   });
 
-  it('is SHUT by default as ONE line with the count (the ferret’s own notes counted apart), a tap opens the lists, and what must not be missed stays in sight shut', async () => {
+  it('is SHUT by default and takes NO line over the message box: the way in is "Rules (N)" in a menu (the ferret’s own notes counted in it), which opens the lists; what must not be missed stays in sight shut', async () => {
     const { client } = scripted(() => ({ inForce: [RULE_1, RULE_2, RULE_3] }));
     const root = await show(client, true);
-    const line = '2 rules you gave · 1 note from the ferret';
-    const toggle = must(root.querySelector<HTMLButtonElement>('[data-rules-toggle]'), 'the one line');
-    expect(toggle.textContent).toBe(line);
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelector('[data-rule]'), 'no rule is drawn before the tap').toBeNull();
-    expect(root.querySelector('h2')).toBeNull();
-    await press(root, line);
+    expect(root.querySelector('[data-rules-toggle]'), 'no strip any more').toBeNull();
+    expect(root.querySelector('[data-ferret-rules]')?.className, 'the shut panel takes no room').toBe('contents');
+    expect(root.querySelector('[data-rule]'), 'no rule is drawn before the entry is pressed').toBeNull();
+    const entry = must(root.querySelector<HTMLButtonElement>('[data-rules-entry]'), 'the menu entry');
+    expect(entry.textContent).toBe('Rules (3)');
+    await interact(() => entry.click());
+    await settle();
     expect(root.querySelectorAll('[data-rule]')).toHaveLength(3);
-    expect(must(root.querySelector('[data-rules-toggle]'), 'the line').getAttribute('aria-expanded')).toBe('true');
-    await press(root, line);
-    expect(root.querySelector('[data-rule]'), 'a second tap shuts it').toBeNull();
+    expect(root.querySelector('[data-bottom-sheet]')?.getAttribute('aria-hidden')).toBeNull();
     await mounted?.unmount();
-    // A damaged file and rules this app cannot read are said without a tap; one rule is said in the singular.
+    // A damaged file and rules this app cannot read are said without a tap; one rule is one in the entry.
     const damaged = scripted(() => ({ inForce: [RULE_2, { nonsense: true }], damaged: 'the file could not be read' }));
     const warned = await show(damaged.client, true);
     expect(warned.querySelector('[data-rules-damaged]')).not.toBeNull();
     expect(warned.textContent).toContain('1 rules this app cannot read');
-    expect(must(warned.querySelector('[data-rules-toggle]'), 'the line').textContent).toBe('1 rule you gave');
+    expect(must(warned.querySelector('[data-rules-entry]'), 'the entry').textContent).toBe('Rules (1)');
     expect(warned.querySelector('[data-rule]')).toBeNull();
+  });
+
+  it('gives no entry without rules: nothing to open', async () => {
+    const none = scripted(() => ({ inForce: [] }));
+    expect((await show(none.client, true)).querySelector('[data-rules-entry]')).toBeNull();
   });
 
   it('stays open while a change is being made or refused: a refusal is never shut away', async () => {
@@ -155,7 +175,6 @@ describe('Rules you gave', () => {
     const root = await show(client);
     await interact(() => must(actOf(root, 'R2', 'Change'), 'Change').click());
     await settle();
-    expect(must(root.querySelector<HTMLButtonElement>('[data-rules-toggle]'), 'the line').disabled).toBe(true);
     await type(root, 'New words for rule R2', 'Something else.');
     await press(root, 'Save');
     expect(root.querySelector('[data-rule-refused]')?.textContent).toBe('not saved');
