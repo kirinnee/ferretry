@@ -18,6 +18,7 @@ const config = (nearLimitPercent?: number): WardenConfig => ({
     ...DEFAULT_WARDEN_CONFIG.autoMove,
     enabled: true,
     when: ['rate_limited'],
+    minHeadroomPercent: 20,
     ...(nearLimitPercent === undefined ? {} : { nearLimitPercent }),
   } as WardenConfig['autoMove'],
 });
