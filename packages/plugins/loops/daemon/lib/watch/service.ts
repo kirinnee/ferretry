@@ -165,7 +165,7 @@ export class WatchService {
     if (replaces !== undefined && approvedBy === null && earlier !== undefined && this.runs(earlier))
       throw new ApiError(
         409,
-        `${task} is already watched, and the new watch would wait for the owner's yes: the one that runs stays. Stop it first if nothing has to watch meanwhile.`,
+        `${task} is already watched, and the new watch would wait for the owner's yes: the one that runs stays. A look at a file of your folder or at a public page needs no yes.`,
         'exists',
       );
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
