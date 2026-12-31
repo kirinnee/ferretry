@@ -246,7 +246,7 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
     w.setting = 'ask';
     expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
     w.setting = 'never';
-    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'never' });
   });
 
   test('a CLAUDE.md or AGENTS.md line allows nothing by itself: the lead is still asked', async () => {
@@ -305,7 +305,7 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
     const w = world();
     expect(await w.consent.decide(target())).toMatchObject({
       allowed: false,
-      sentence: expect.stringContaining('(No topic grant covers it: F1 is on no topic.)'),
+      sentence: expect.stringContaining('No topic grant covers it: F1 is on no topic.'),
     });
     expect(w.asked).toEqual([target()]);
   });
@@ -743,7 +743,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const verdict = await w.consent.decide(target(), { standingOnly: true });
     expect(verdict).toMatchObject({
       allowed: false,
-      sentence: expect.stringContaining('topic grant'),
+      sentence: expect.stringContaining('Ask me first'),
       reason: 'no-grant',
     });
     expect(w.store.asks.size).toBe(0);
@@ -1337,7 +1337,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     const w = world();
     const gh = ferretRunner(w);
     expect(await gh.ferret(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge'])).toMatchObject({
-      refused: expect.stringContaining('topic grant'),
+      refused: expect.stringContaining('Ask me first'),
     });
     expect(
       await gh.ferret(['api', '-X', 'POST', 'repos/acme/app/merges', '-f', 'base=main', '-f', 'head=x']),
@@ -1633,6 +1633,12 @@ describe('a direct push to the default branch asks the owner about that push (D1
     w.setting = 'always';
     expect(await w.consent.decidePush(push())).toEqual({ allowed: true, source: { kind: 'lead' } });
     expect(w.store.asks.size).toBe(0);
+    // Deleting the default branch is deleting for good: it asks whatever the project says.
+    expect(await w.consent.decidePush(push({ newSha: '0'.repeat(40) }))).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(w.store.asks.size).toBe(1);
     w.setting = 'never';
     expect(await w.consent.decidePush(push())).toMatchObject({ allowed: false, reason: 'never' });
     w.setting = 'ask';

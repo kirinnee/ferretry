@@ -234,7 +234,7 @@ export class MergeConsent {
         sentence:
           this.deps.topicsLive?.() === false
             ? "Merging through the API needs the owner's yes, and there is none for this. Use `gh pr merge <number>` and the owner will be asked, or ask the owner to merge it."
-            : `Merging through the API needs the owner's topic grant, and it does not cover this: ${grant.why}. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
+            : `The owner keeps the merge of this pull request for the owner (${wording}), so it does not go through the API. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
       };
     const where = `${target.repo}#${target.number}`;
     const mark = pullMark(target.repo, target.number);
@@ -252,7 +252,10 @@ export class MergeConsent {
       return { allowed: false, reason: 'never', sentence: 'This project is now set to never let ferrets merge.' };
     // Said with the waiting sentence, so the lead knows what a topic grant still needs.
     return !answer.allowed && answer.sentence.startsWith('Still waiting') && this.deps.topicsLive?.() !== false
-      ? { ...answer, sentence: `${answer.sentence} (No topic grant covers it: ${grant.why}.)` }
+      ? {
+          ...answer,
+          sentence: `${answer.sentence} (Asked because ${wording}. No topic grant covers it: ${grant.why}.)`,
+        }
       : answer;
   }
 
@@ -270,8 +273,11 @@ export class MergeConsent {
   async decidePush(push: PushTarget): Promise<MergeVerdict> {
     const refused = await this.refusal({ ferret: push.ferret, project: push.project });
     if (refused !== undefined) return refused;
-    // Nothing written asks for his yes: the lead decides, as for a merge.
-    if ((await this.deps.setting(push.project)) !== 'ask') return { allowed: true, source: { kind: 'lead' } };
+    // Nothing written asks for the owner's yes: the lead decides, as for a merge. Deleting the branch is deleting for good, so it asks
+    // always. (A forced overwrite cannot be told from the two commits alone: GitHub's own protection of the branch holds it. A declared gap.)
+    const deleting = /^0+$/u.test(push.newSha);
+    if (!deleting && (await this.deps.setting(push.project)) !== 'ask')
+      return { allowed: true, source: { kind: 'lead' } };
     const branch = push.ref.replace(/^refs\/heads\//u, '');
     const where = `a direct push to ${branch} of ${push.repo}`;
     const identity = pushIdentity(push);
@@ -322,7 +328,7 @@ export class MergeConsent {
         allowed: false,
         reason: 'helper',
         sentence:
-          'Ferretry could not tell whether this ferret is a lead, so it was not merged. Ask your lead to merge it, or the owner.',
+          'Ferretry could not tell yet whether this ferret is a lead (Ferrets may still be starting), so it was not merged. Run the command again in a moment; if it stays so, ask your lead.',
       };
     return undefined;
   }

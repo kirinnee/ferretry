@@ -150,7 +150,8 @@ describe('the owner’s press on a merge question', () => {
     expect(await open()).toEqual([]);
     expect(await push('5'.repeat(40))).toEqual({ allowed: true });
     expect(await open()).toEqual([]);
-    expect(await consents()).toEqual(['lead']);
+    // The merge and the push each wrote one line naming the lead (any other line of the log is not about them).
+    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead', 'lead']);
     // The owner writes "Ask me first" on the topic: the rows below are about what is asked of him then.
     await askFirst(daemon, topic);
   });

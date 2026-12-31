@@ -4017,15 +4017,17 @@ owner's word "Ask me first", and every task that links it can be read (no task, 
 as the same immediate, head-checked REST merge as a topic grant: never `--auto`, never a queue, and a head named with
 `--match-head-commit` is a precondition. A direct push to the default branch is decided the same way. The topic's word is read only
 while Topics is on for the ferret. **GAP, going live:** no setting says that merging here makes something go live, so none is read and
-nothing is guessed; `ask` on the project or the topic is how the owner keeps such a merge for himself. 5. **The owner's yes to this one merge**, where 4b did not hold (the project says `ask`, a topic says "Ask me first", or something that
-might say so cannot be read): one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
-requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
-are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
-ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
-even when delivery fails or is uncertain, and survives a daemon restart. A spent yes buys nothing more: the next run asks
-him anew. A new head asks again. The ferret's call waits for the answer and
-otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
-counts. `--auto` is never a ferret's. Raw API merge commands go out only where 4b or the topic grant holds. Cancellation is exempt only with strict cancellation-only argv.
+nothing is guessed; `ask` on the project or the topic is how the owner keeps such a merge for himself.
+
+5. **The owner's yes to this one merge**, where 4b did not hold (the project says `ask`, a topic says "Ask me first", or something that
+   might say so cannot be read): one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
+   requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
+   are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
+   ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
+   even when delivery fails or is uncertain, and survives a daemon restart. A spent yes buys nothing more: the next run asks
+   him anew. A new head asks again. The ferret's call waits for the answer and
+   otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
+   counts. `--auto` is never a ferret's. Raw API merge commands go out only where 4b or the topic grant holds. Cancellation is exempt only with strict cancellation-only argv.
 
 **Standing consent allows and refuses nothing.** `consent.merge: always` and a plain "may merge" line in `CLAUDE.md` or
 `AGENTS.md` on the repository's DEFAULT BRANCH (read through the account seam, pinned to the branch head's commit, cached for a
