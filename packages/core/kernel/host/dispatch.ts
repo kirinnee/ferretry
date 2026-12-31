@@ -26,6 +26,8 @@ import type {
 import type { SocketAccept, SocketDescriptor, SocketUpgradeDecision } from '../contract/socket.ts';
 import { SOCKET_CLOSES } from '../contract/socket.ts';
 import type { Bypass } from './bypass/bypass.ts';
+import { doorOf } from './bypass/doors.ts';
+import type { TurnedBack } from './bypass/open.ts';
 import { DEFAULT_ACTOR, runInCall } from './call-scope.ts';
 import { ferretOfStanding } from './config/agent.ts';
 import {
@@ -108,6 +110,8 @@ export interface DispatchBindings {
   readonly slices?: SliceLog;
   /** The way past a no (docs/bypass.md): hears every refusal a ferret gets and adds the line that asks the owner. Absent: refusals go as they are. */
   readonly bypass?: Pick<Bypass, 'offer'>;
+  /** Who of the ferrets goes through an open door (docs/bypass.md). Absent: every door that is a person's stays shut for a ferret. */
+  readonly turnedBack?: TurnedBack;
 }
 
 /**
@@ -179,6 +183,8 @@ function admit(
   params: ReadonlyMap<string, string>,
   /** The route as the log names it: the declared template, or `null` for a path no route claims (never the caller's text). */
   route: string | null = descriptor.path,
+  /** A ferret's own credential goes through although the route is a person's. */
+  open = false,
 ): AdmissionDecision {
   const named = route ?? undefined;
   const refuse = (response: PlainApiResponse): AdmissionDecision => {
@@ -192,7 +198,7 @@ function admit(
       : refuse(ADMISSION_UNAVAILABLE());
   }
   try {
-    const decision = admission.admit({ table, descriptor, request, params });
+    const decision = admission.admit({ table, descriptor, request, params, ...(open ? { open } : {}) });
     if (decision === undefined || decision === null) return refuse(ADMISSION_UNAVAILABLE());
     if (decision.outcome === 'refused') noteRefusal(bindings, table, named, request, decision.response);
     return decision;
@@ -461,8 +467,24 @@ export class Dispatcher {
   ): Promise<ApiResponse> {
     if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
       return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
-    const decision = admit(this.bindings, 'route', found.route, request, found.params);
+    const key = `${found.route.method} ${found.route.path}`;
+    const { turnedBack } = this.bindings;
+    const open = found.route.caller === 'person' && turnedBack !== undefined ? doorOf(key)?.open : undefined;
+    const decision = admit(
+      this.bindings,
+      'route',
+      found.route,
+      request,
+      found.params,
+      undefined,
+      open !== undefined && request.arrival.kind !== 'delegated',
+    );
     if (decision.outcome === 'refused') return withVersion(decision.response, this.bindings.version);
+    if (open !== undefined) {
+      const ferret = ferretOfStanding(decision.standing);
+      const back = ferret === undefined ? undefined : turnedBack?.(key, open, ferret, found.params);
+      if (back !== undefined) return withVersion(back, this.bindings.version);
+    }
     const refusal = notServing(found.route.owner);
     const handle = found.route.handle;
     if (refusal !== undefined || handle === undefined)
