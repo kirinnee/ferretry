@@ -1,6 +1,5 @@
 /**
- * A RUNTIME IN ITS OWNER'S WORDS, the one set (owner, 2026-12-22: "just let us give name to the runtime ... it should just have the
- * name, and have a badge to say its harness"; 2026-12-25: "why does claude says 'claude . sign in'?"). A runtime is its name, its ONE
+ * A RUNTIME IN ITS OWNER'S WORDS, the one set. A runtime is its name, its ONE
  * harness and the login that pays for it, said apart and the same way on every page: the list, New ferret, the chooser, the default,
  * its own page, Warden's choice, a project's defaults.
  *

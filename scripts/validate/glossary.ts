@@ -41,8 +41,7 @@ export const PHRASE_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
 
 /**
  * One screen's own label that carries a banned word on purpose, by place ("<package> screen <id>") → the exact label. The word stays
- * banned everywhere else. `usage screen status`: the page named Status says what is LEFT on the logins (owner, 2026-12-26: "insights and
- * status are two different things"); it is not a ferret's whole status, which stays a sitrep.
+ * banned everywhere else. `usage screen status`: the page named Status says what is LEFT on the logins; it is not a ferret's whole status, which stays a sitrep.
  */
 export const PLACE_EXCEPTIONS: ReadonlyMap<string, string> = new Map([['usage screen status', 'Status']]);
 

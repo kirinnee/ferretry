@@ -7,7 +7,7 @@ const WARDEN_FILE = 'warden.yaml';
 
 /**
  * The one file whose lines are a lasting choice made in the owner's name ("Use automatically"): an added or changed
- * default takes effect only with a fresh passkey proof, from every caller (owner ruling 2026-12-17). The machine's admin
+ * default takes effect only with a fresh passkey proof, from every caller. The machine's admin
  * token holds no passkey, so at the machine such a line is written HELD and confirmed from the app. Removing one asks nothing.
  */
 export const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';

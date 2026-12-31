@@ -1,8 +1,8 @@
 /**
- * r11 O6, owner item 6 ("why in codex' segment, it ask you to use claude code?"): an add-login panel mounted with a
- * `harness` is that tool's own sign-in. It draws no Tool picker, folds (closed, not removed) the optional name and the
- * other ways to sign in, reads the preset catalog only once that fold is opened, and its one press makes a login of THAT
- * tool only. The registered panel gets the harness from the subject `harness:codex` / `harness:claude`.
+ * An add-login panel mounted with a `harness` is that tool's own sign-in: opened for one tool, it never asks for the
+ * other tool. It draws no Tool picker, folds (closed, not removed) the optional name and the other ways to sign in,
+ * reads the preset catalog only once that fold is opened, and its one press makes a login of THAT tool only. The
+ * registered panel gets the harness from the subject `harness:codex` / `harness:claude`.
  */
 import { describe, expect, it } from 'bun:test';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';

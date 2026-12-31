@@ -1,6 +1,5 @@
 /**
- * LOGINS' REQUEST KIND: how "<login> needs signing in again" and "Sign-ins end soon" join the one Requests modal Asks owns (owner, 28 Dec
- * 2026: "its login AND perms -- all are requests"). A ferret on a login that ended stands still, so the owner is told in the window.
+ * LOGINS' REQUEST KIND: how "<login> needs signing in again" and "Sign-ins end soon" join the one Requests modal Asks owns. A ferret on a login that ended stands still, so the owner is told in the window.
  *
  * THE CARD DRAWS NOTHING TO TYPE. It says in the daemon's own words what stopped, and has ONE button that opens the page where the sign-in
  * already is (Settings › Logins, at the login itself when the raise key names it). No code, key or address is drawn, read or kept here: the

@@ -1,7 +1,7 @@
 /**
- * THE MERGE CARD (owner, 2026-12-28: "ferrets should be able to embed merge cards in chat or agenda, which allow users to click merge
- * immediately"). A ferret writes `%merge:octo/demo#7` alone on a line and nothing else of the card is its own: everything drawn is what the
- * daemon read from GitHub, and the daemon alone says whether it can merge ({@link CardStand}).
+ * THE MERGE CARD. A ferret writes `%merge:octo/demo#7` alone on a line and nothing else of the card is its own: everything drawn is what the
+ * daemon read from GitHub, and the daemon alone says whether it can merge ({@link CardStand}). It lets the person merge a pull
+ * request right where a ferret writes about it, in a chat or on an agenda item.
  *
  * A PRESS SENDS WHAT WAS DRAWN: the head, the branch it goes into and the way of merging. The daemon reads all of it again at the press and
  * merges only the same thing, still ready; anything else is "It changed" and nothing is sent. GitHub itself is given the head only, so a

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ProjectInfoSchema, ProjectRefSchema } from './wire.ts';
 
 /**
- * Deleting a project removes its worktrees (owner point 1: "worktrees are project-scoped"), and shows what would be lost
+ * Deleting a project removes its worktrees (a worktree belongs to the project it was made for), and shows what would be lost
  * first. The folder the project was registered at, and every main checkout in it, are never deleted.
  *
  * A worktree is named by its absolute path: that is what Git and Ferrets call it, and what `accept` repeats.

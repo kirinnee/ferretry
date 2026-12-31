@@ -284,7 +284,7 @@
   outline-offset: var(--focus-offset);
 }
 
-/* THE BROWSER BAR IS ONE SLIM ROW holding everything (owner, 19 Dec: "ONE bar holding everything"): the page, the address, the
+/* THE BROWSER BAR IS ONE SLIM ROW holding everything: the page, the address, the
    status, back, reload and the controls menu, at the style's own control height instead of the phone's 44px floor (lifted
    here for this bar only, each control keeps a box over 24px, WCAG 2.5.8). The bar answers to the width of its own frame, not
    the screen: the ferret page docks it in a 328px column on any display, and a viewport breakpoint cannot see that. In a narrow

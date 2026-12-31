@@ -1,6 +1,6 @@
 /**
- * The SPEED half of `../../unit/host-state/upgrade-jsonl.test.ts` (CORE-76, the owner bar "never block the daemon main
- * thread"): a 64 MiB journal at the previous format is upgraded in slices, each of which holds the thread under the
+ * The SPEED half of `../../unit/host-state/upgrade-jsonl.test.ts` (CORE-76; the bar: the daemon's main thread is never blocked): a 64 MiB
+ * journal at the previous format is upgraded in slices, each of which holds the thread under the
  * 60 ms the daemon allows, while every reader meanwhile is refused (never an empty, damaged or two-shaped answer) and the
  * source is whole until the rename commits. Measured on a real disk.
  *

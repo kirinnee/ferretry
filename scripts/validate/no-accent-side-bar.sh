@@ -3,9 +3,9 @@ set -euo pipefail
 
 # Fails when a stylesheet draws a coloured bar on the side of a selected or current item.
 #
-# WHY. The owner said of the settings nav's current item: "this side highlight thing is VERY LLM, please dont use it"
-# (r11 S2). A selected item reads by a soft fill, the body colour and a heavier weight; never by a 2-6px accent strip
-# down its leading edge. Style files are included, so every style keeps the rule.
+# WHY. A strip of colour down the leading edge of a selected item reads as machine-made ornament, not as design.
+# A selected item reads by a soft fill, the body colour and a heavier weight; never by a 2-6px accent strip down its
+# leading edge. Style files are included, so every style keeps the rule.
 #
 # WHAT IS MATCHED, in every tracked `*.css` file (the exact shapes the product had):
 #   1. an inset shadow that is a bar:            `inset 3px 0 0 <colour>`, `inset -3px 0 0 <colour>`, and the colourless

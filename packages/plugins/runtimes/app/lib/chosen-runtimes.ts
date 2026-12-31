@@ -1,5 +1,5 @@
 /**
- * WHICH RUNTIMES NOBODY CHOSE (owner, 2026-12-22: "i didn't configure claude for GLM at all, why would it come up??"). Ferretry makes a
+ * WHICH RUNTIMES NOBODY CHOSE. Ferretry makes a
  * runtime by itself for a login that has none. Beside one the person added on the same login it is noise, so no surface lists it.
  */
 

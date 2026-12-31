@@ -1140,7 +1140,7 @@ describe('a standing rule’s terminal write: the value, the reader proved again
   it('should still answer target_changed, writing nothing, when the look before the write differs from the card', async () => {
     const w = lineMode();
     const expected = await observed(w);
-    w.capture = ok('kirin@kirin-box:~$ \n');
+    w.capture = ok('kirin@mara-desk:~$ \n');
 
     should(await target(w).type('s1', dev, SECRET, true, expected, { reprove: true })).equal('target_changed');
     should(sends(w)).have.length(0);

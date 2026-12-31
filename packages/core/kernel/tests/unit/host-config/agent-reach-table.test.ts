@@ -229,7 +229,7 @@ const ROWS: readonly Row[] = [
 ];
 
 /**
- * Owner ruling !A525 item 9 ("agents may write config/instructions and codex/hooks behind an owner hold"): for these two
+ * The files whose every agent write is held for the owner (instructions and Codex hooks): for these two
  * files EVERY agent add and EVERY agent change is HELD, not only a loosening, so they cannot share the rows above (whose
  * first test has the agent write the base into effect). Each is proved below by its own tests.
  */
@@ -494,7 +494,7 @@ for (const row of ROWS)
   });
 
 /**
- * EVERY LOOSENING TODAY'S HOLD HELD (round-3 review N3, britnee's binding condition), for every file in the agent's
+ * EVERY LOOSENING TODAY'S HOLD HELD (round-3 review N3, a binding condition), for every file in the agent's
  * reach. The `words` below are not chosen by hand: they are the extraction, from today's code (rebuild-ref
  * `packages/fleet/src/lib/config-files/kinds.ts` `configLoosening`'s per-kind rules, `loginLoosening`,
  * `runtimeLoosening`, and `packages/protocol/src/lib/limits.ts` `limitsLoosening`), of every sentence the
@@ -780,7 +780,7 @@ const TODAY_HOLDS: readonly TodayHold[] = [
     door: [
       { path: 'accounts.yaml', base: 'sites: {}\n', text: 'sites:\n  github.com: HOME\n' },
       { path: 'accounts.yaml', base: 'sites:\n  github.com: HOME\n', text: 'sites:\n  github.com: WORK\n' },
-      // A removal (`sites: {}`) is NOT here: owner ruling 2026-12-17 — only an ADDED or CHANGED default is a lasting act that needs
+      // A removal (`sites: {}`) is NOT here: only an ADDED or CHANGED default is a lasting act that needs
       // the every-caller approve-account-default proof; taking a default away never loosens (see the test below).
     ],
   },
@@ -957,7 +957,7 @@ describe("T-0034 every loosening today's hold held, for every file in the agent'
       });
 });
 
-describe("T-0034 accounts.yaml: an agent's removal of a default is applied, not held (owner ruling 2026-12-17)", () => {
+describe("T-0034 accounts.yaml: an agent's removal of a default is applied, not held", () => {
   test('T-0034 removing a default line is no loosening: the write is in effect and nothing is held', async () => {
     const { agent, files } = world();
     await files.reload();

@@ -1,7 +1,7 @@
 /**
- * The project page's CI tab in a real browser over made-up runs (owner walk 27 Dec: "menus on one line, titles, 'ago', spacing"):
- * the two menus sit on ONE line side by side, a row says WHEN with "ago" and never loses it to a long branch, a long title wraps
- * to two lines instead of ending in dots, nothing scrolls sideways. 390 and 1280, light and dark. FY_CI_TAB_SHOTS_DIR keeps pictures.
+ * The project page's CI tab in a real browser over made-up runs: the two menus sit on ONE line side by side, a row
+ * says WHEN with "ago" and never loses it to a long branch, a long title wraps to two lines instead of ending in dots,
+ * nothing scrolls sideways. 390 and 1280, light and dark. FY_CI_TAB_SHOTS_DIR keeps pictures.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';

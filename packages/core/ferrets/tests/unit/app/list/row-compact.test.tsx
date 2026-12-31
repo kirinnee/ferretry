@@ -1,5 +1,5 @@
 /**
- * The compact row (owner, 5.0 preview: "vertical usage of a lot of these are too much"). Three rules:
+ * The compact row (many of these rows together took too much height). Three rules:
  *   1. ONE line per ferret by default: the status mark, the title and its marks are one flex line, no detail line.
  *   2. The folder is a short suffix only when it differs from the group's project; never when equal.
  *   3. Usage is a chip only from QUOTA_CHIP_FROM_PERCENT; the row asks for that through the mark slot.

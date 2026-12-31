@@ -51,7 +51,7 @@ export function FerretStatus({ ferret, compact }: { readonly ferret: FerretSumma
 /**
  * START / STOP, WHERE THE STATE IS SAID: a stopped ferret that can come back shows a visible Resume beside "Stopped", and a
  * running one a quiet Stop, which opens the same window as the Actions menu's "Stop ferret…" (`stop-ferret.tsx`). The
- * menu keeps every act, and what came of one is the page's own line; this is only the owner's first reach for the two they look for ("where do I start/stop it?"). Whether
+ * menu keeps every act, and what came of one is the page's own line; this is only the owner's first reach for the two they look for (where a ferret is started and stopped). Whether
  * a button shows is the ONE rule the menu uses ({@link reviveOffer}); the daemon still decides who may.
  */
 export function FerretLifecycle({

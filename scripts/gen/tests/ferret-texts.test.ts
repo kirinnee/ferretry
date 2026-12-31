@@ -91,7 +91,7 @@ describe('the texts a lead ferret reads', async () => {
           expect([part.plugin, part.id, WORDS[id].exec(part.text)?.[0]]).toEqual([part.plugin, part.id, undefined]);
     });
 
-    // The owner, 25 Dec 2026: "when agenda goes on, convert all notifications to agenda".
+    // With the agenda on a notice becomes an agenda item, so the notice text is taught only while the agenda is off.
     test(`${name}: a notice is taught only while the agenda is off`, () => {
       const taught = partsWith(on).filter(part => part.text.includes('fy notify'));
       expect(taught.map(part => part.id)).toEqual((on as readonly string[]).includes('agenda') ? [] : ['notify']);
@@ -129,7 +129,7 @@ describe('the texts a lead ferret reads', async () => {
     });
   }
 
-  // The owner, 26 Dec 2026: "background ferrets (like auto ferrets) should NOT even be allowed to open agendas".
+  // One that works in the background never raises an agenda item, so it reads nothing of the agenda.
   test('one that works in the background reads nothing of the agenda, and is told where a question of its own belongs', () => {
     for (const { on } of COMBINATIONS) {
       const parts = partsWith(on, true);

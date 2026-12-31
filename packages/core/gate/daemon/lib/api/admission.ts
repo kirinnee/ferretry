@@ -870,8 +870,7 @@ export class GateAdmission implements Admission {
     const notAfterMs = epochMs(admittedAt);
     return ((act?: StepUpAct, bound?: string, options?: { readonly minute?: boolean }): boolean => {
       if (subject === undefined) return false;
-      // THE ACTS THAT RETURN A PLAINTEXT VALUE ARE NEVER SKIPPED, in any build (owner rule 2026-12-17: "Passkey is ALWAYS
-      // required"): the act and its subject are checked BEFORE a bypass can accept any claim, and only a proof bound to
+      // THE ACTS THAT RETURN A PLAINTEXT VALUE ARE NEVER SKIPPED, in any build: the act and its subject are checked BEFORE a bypass can accept any claim, and only a proof bound to
       // exactly this act and this staged subject, proved on this copy of the app, is taken.
       if (act !== undefined && stepUpReturnsValue(act))
         return (

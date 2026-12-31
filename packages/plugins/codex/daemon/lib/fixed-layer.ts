@@ -92,7 +92,7 @@ export function codexFixedArguments(permissionMode: HarnessConfig['permissionMod
 export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
 
 /**
- * The question tool (owner !A527, again 2026-11-17: "make sure ferrets dont use question tool"): NEVER enabled, for any
+ * The question tool: NEVER enabled, for any
  * ferret, with no setting to turn it back on, so Codex keeps `request_user_input` to its Plan mode and a ferret asks
  * through the agenda.
  *

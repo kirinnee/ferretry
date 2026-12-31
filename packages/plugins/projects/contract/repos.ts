@@ -100,7 +100,7 @@ export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 export const MAX_EXTRA_REPOS = 500;
 
 /**
- * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
+ * One repository from elsewhere: a git repository that
  * sits OUTSIDE the project's folder and belongs to the project all the same. It is kept apart from `repos`, which a scan
  * of the folder rewrites, so a rescan never drops it.
  */
@@ -171,7 +171,7 @@ export const accountLinks = (
   return (linked ?? []).map(id => ({ id, removed: !known.has(id) }));
 };
 
-// ─── the order a card's pull requests merge in (owner design: "one card, three repos") ─────────────────────────────
+// ─── the order a card's pull requests merge in (a card's work can span several repos) ─────────────────────────────
 
 /** A repository as a pull request names it: `owner/name`, any letter case. */
 const REPO_ADDRESS = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;

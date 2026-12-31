@@ -1,6 +1,6 @@
 /**
  * THE `layout` SETTINGS PAGE (§5.3): ONE page, one set of rows — sidebar side, navigation, panels, density — and it is
- * DEVICE-FIRST (owner, 2026-12-11: "isn't the layout supposed to be device-based?"): a change is saved on THIS device, in the
+ * DEVICE-FIRST: a change is saved on THIS device, in the
  * app's saved data (`--device`): no route, nothing sent to a daemon, and a phone and a laptop can differ. The page is filed
  * with this device's look (Appearance), not under the machine.
  *

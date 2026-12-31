@@ -14,7 +14,7 @@ refuse() {
 }
 # The upper-bound assertions, spelled as test-tiers.sh's integration rule spells them.
 upper='\.(below|belowOrEqual|lessThan|lessThanOrEqual)\(|toBeLessThan(OrEqual)?\('
-# Owner, 2026-11-16: "dont mix performance and correctness test together". A unit test proves behaviour; a claim
+# A test proves behaviour or it measures; never both at once. A unit test proves behaviour; a claim
 # about how fast or how small the code ran is the PERF tier's (<package>/tests/perf/, bunfig.perf.toml, its own CI
 # job on a runner with nothing else on it). A unit file may not read a real clock, CPU or memory counter, nor feed a
 # clock difference or a named duration to an upper bound. A fake that REPLACES a clock marks the line

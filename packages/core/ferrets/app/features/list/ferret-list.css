@@ -117,9 +117,9 @@
   padding: var(--gap-xs) 0 0;
   border-top: var(--stroke-control) solid var(--border);
 }
-/* The door fills the footer: the list is a narrow column, and a small button floating in the middle of it reads as unfinished
-   (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). Its height is the style's control height
-   (compact, owner 20 Dec 2026), which the touch floor lifts to a finger's height on a phone. */
+/* The door fills the footer: the list is a narrow column, and a small button floating in the middle of it reads as unfinished,
+   so the button fills the footer's width. Its height is the style's control height (the compact one), which the touch floor
+   lifts to a finger's height on a phone. */
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
@@ -154,8 +154,8 @@
   text-transform: var(--label-transform);
   font-variant-caps: var(--label-variant);
 }
-/* A group is its heading (one slim line, no air under it) and its rows; the next group follows one small step below (owner,
-   19 Dec: a group took 112px for one ferret). */
+/* A group is its heading (one slim line, no air under it) and its rows; the next group follows one small step below (a group
+   with one ferret once took 112px). */
 .fy-sbar__group + .fy-sbar__group {
   margin-top: var(--gap-sm);
 }
@@ -193,7 +193,7 @@
   align-items: center;
   gap: 6px;
 }
-/* A list row's name is small and plain, like any list row (owner, 10 Dec 2026: "the name is too big"). The open row and a ferret that
+/* A list row's name is small and plain, like any list row. The open row and a ferret that
    waits on you stand out by their fill and their count, not by a bigger or bolder name. */
 .fy-sbar__name {
   flex: 0 1 auto;
@@ -444,7 +444,7 @@
 .fy-sbar__pin[aria-pressed='true'] {
   opacity: 1;
 }
-/* J4 (the owner's "more space for content"): WITH A MOUSE the room for the pin and the ⋯ is kept only while the row is hovered or a part of it
+/* J4 (a title keeps its room): WITH A MOUSE the room for the pin and the ⋯ is kept only while the row is hovered or a part of it
    has the keyboard focus, so a title is cut at the row's real end, not 52px early. Nothing jumps: the title keeps ONE width, and the two
    buttons then lie over its last stretch (the title fades out under them, so no colour has to match the row's own). The chevron (it
    always shows its count) and a PINNED ferret's pin (always drawn) keep their room all the time. The order from the right is now

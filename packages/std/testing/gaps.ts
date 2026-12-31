@@ -4,7 +4,7 @@
  * test never asserts a max alone, because one interruption (a neighbouring process, a GC slice, a runner stealing the
  * CPU) is not a regression - the four receipts-caps reds were one 224-545 ms slice out of ~28k.
  *
- * WHAT BLOCKS (owner, 2026-12-17/18; the rule is owned by docs/standards/testing/index.md, "What blocks, on a train" -
+ * WHAT BLOCKS (the rule is owned by docs/standards/testing/index.md, "What blocks, on a train" -
  * this comment says where it is computed, not what it is for). Every verdict in this file - `holdProblems`,
  * `GapTally.problems`, `callProblems` - is the same two-part rule, so the ~80 perf files follow it from one place:
  *   1. **p90 is at or under the budget** (the test's own, unchanged), judged on at least 11 samples (`sorted[floor(n *

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Keeps the browser's own `<select>` out of the app (owner, r11: "for dropdown, please use a custom component instead of the
-# browser's default"). Every choice from a list is a `SelectBox` (packages/app/src/ui/select-box.tsx): drawn by the app, so
+# Keeps the browser's own `<select>` out of the app. Every choice from a list is a `SelectBox` (packages/app/src/ui/select-box.tsx): drawn by the app, so
 # every theme styles it, searchable, and a centred dialog on a phone.
 #
 # WHAT IS MATCHED. A JSX `<select` element (spaced, `>`-closed or compact `<select/>`) in a product `.tsx` file: `packages/app/src`,

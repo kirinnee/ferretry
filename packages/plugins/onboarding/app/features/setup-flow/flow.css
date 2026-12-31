@@ -64,7 +64,7 @@
 .fy-sf-cover[data-flow-opening] .kt-btn {
   min-height: 44px;
 }
-/* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer (owner: "very top heavy"). While the
+/* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer. While the
    cover is up, every box from the frame's main column down to the cover grows to fill that space, and the cover centres its
    loader in it; the page itself is hidden, so nothing else is in that space. */
 .fy-spf__main:has(.fy-sf-cover),

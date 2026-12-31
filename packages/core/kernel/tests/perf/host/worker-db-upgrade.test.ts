@@ -1,5 +1,5 @@
 /**
- * The SPEED half of `../../unit/worker-db-upgrade.test.ts` (CORE-76b, the owner bar "never block"): a worker-db file
+ * The SPEED half of `../../unit/worker-db-upgrade.test.ts` (CORE-76b; the bar: the daemon's main thread is never blocked): a worker-db file
  * with 200,000 rows at the previous format is upgraded in backfill batches of 5,000 on a real WAL file, and EVERY
  * batch transaction stays under the 60 ms the daemon allows. `FY_BENCH_ROWS=1000000` runs the nightly size.
  */

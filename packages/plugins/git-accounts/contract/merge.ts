@@ -1,6 +1,7 @@
 /**
- * Merging a pull request (owner, Q4: "ferrets CAN run the merge tool, provided they have consent"). What consent a
+ * Merging a pull request. What consent a
  * project holds, where it came from, and the one merge call the seam makes. No shape carries a token.
+ * A ferret merges only under a consent this file names.
  */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';

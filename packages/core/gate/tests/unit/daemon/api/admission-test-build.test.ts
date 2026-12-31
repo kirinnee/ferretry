@@ -137,8 +137,7 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
         `cpa_${'0123456789abcdef'.repeat(4)}`,
       ])
         if (schema.safeParse(candidate).success) stageIds[act] = candidate;
-    // The two acts that RETURN a plaintext value are never satisfied without a ceremony, whatever the build (owner rule
-    // 2026-12-17: "Passkey is ALWAYS required"); a bypass that admits one fails this test.
+    // The two acts that RETURN a plaintext value are never satisfied without a ceremony, whatever the build; a bypass that admits one fails this test.
     const neverSkipped: readonly string[] = [
       STEP_UP_ACTS.revealValue,
       STEP_UP_ACTS.exportAccounts,

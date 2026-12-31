@@ -1,6 +1,5 @@
 /**
- * MCP'S REQUEST KIND: how "Sign in again: <server>" and "Sign in tonight" join the one Requests modal Asks owns (owner, 28 Dec 2026: "its login AND perms -- all
- * are requests"). A tool server whose sign-in ended or was refused leaves the ferrets without that tool, so the owner is told in the window,
+ * MCP'S REQUEST KIND: how "Sign in again: <server>" and "Sign in tonight" join the one Requests modal Asks owns. A tool server whose sign-in ended or was refused leaves the ferrets without that tool, so the owner is told in the window,
  * not only on a list.
  *
  * THE CARD DRAWS NOTHING TO TYPE. It names the server, says in one line what stopped, and has ONE button that opens the Settings page where

@@ -3,7 +3,7 @@
  * A pure function of `GET /v1/logins` (the first page's "What is left" and the top of Insights draw the same answer); it reads
  * nothing, stores nothing and asks nobody.
  *
- * The rules (owner, Dec 25: "the unified quota of all my accounts, in %, and when the next refresh is, and how many %"):
+ * The rules:
  *   - A kind is Claude, ChatGPT (Codex), GLM, MiniMax, or another provider that measures a week under its preset's label. Kinds are
  *     never mixed into one number. A login that is money stays money and is in no kind.
  *   - The number of a kind is the mean of the WEEK's percent left over the logins that COUNT: signed in, switched on, the week

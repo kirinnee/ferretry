@@ -1,5 +1,5 @@
 /**
- * Whether a ferret may merge (owner, Q4; point 21: "only LEAD ferrets merge, never helpers"; D18: the grant is per topic):
+ * Whether a ferret may merge (only a lead ferret merges, never a helper; the grant is per topic):
  * consent, found in one place, with where it came from.
  *
  * In this order, and each refusal ends it:

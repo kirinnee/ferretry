@@ -28,9 +28,9 @@ function held(n: number, createdAt = 1_000, caller = CALLER): HeldPreview {
     provenance: {
       source: 'registry',
       publisher: DAEMON,
-      publisherName: 'kirin-box',
+      publisherName: 'mara-desk',
       registryId: item.registryId,
-      registryName: "Kirin's registry",
+      registryName: "Mara's registry",
       itemId: item.itemId,
       kind: 'skill',
       name: item.name,

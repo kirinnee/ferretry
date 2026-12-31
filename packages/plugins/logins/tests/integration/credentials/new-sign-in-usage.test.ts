@@ -217,8 +217,8 @@ describe('the quota of a new sign-in', () => {
 });
 
 /**
- * A sign-in shared with the person's terminal: the owner allowed its token for this read only ("Yes, only for that"), when
- * the login is added and on a person's Check now.
+ * A sign-in shared with the person's terminal: its token is allowed for this read only, when the login is added and
+ * on a person's Check now.
  */
 describe('what is left on a sign-in shared with the terminal', () => {
   const HOST = {

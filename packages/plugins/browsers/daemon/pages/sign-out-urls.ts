@@ -1,5 +1,5 @@
 /**
- * KNOWN SIGN-OUT ADDRESSES, BLOCKED IN A FERRET'S PAGES (owner ruling 17 Dec: "no agent may sign out").
+ * KNOWN SIGN-OUT ADDRESSES, BLOCKED IN A FERRET'S PAGES.
  *
  * A browser profile is shared: every ferret in it uses the same logins, so one ferret that signs out signs out all of
  * them. Ferretry's own tools never press a sign-out. This is the second layer: a small, data-driven table of each site's

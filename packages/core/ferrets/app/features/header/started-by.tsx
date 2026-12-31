@@ -1,5 +1,5 @@
 /**
- * "STARTED BY <name>" beside a helper's title (owner, 22 Dec: "auto ferrets should be able to see their parents too"): a link
+ * "STARTED BY <name>" beside a helper's title: a link
  * to the ferret that started this one, and for an auto ferret the words "Auto ferret" first, so a reader knows at once that nobody
  * typed to it. Presentational: the header panel reads the parent and builds the address.
  *

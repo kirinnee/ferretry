@@ -1,5 +1,5 @@
 /**
- * REPOS FROM ELSEWHERE (owner Q1: "one home folder, plus adding repos from elsewhere"): the git repositories outside the
+ * REPOS FROM ELSEWHERE: the git repositories outside the
  * project's folder that belong to it. The list is the project's own record; "Add a repo from elsewhere" opens the folder
  * explorer, and a folder the daemon refuses (not a repo, or another project's) is quoted in its own words.
  */

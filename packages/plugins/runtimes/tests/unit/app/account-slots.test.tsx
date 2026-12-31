@@ -121,7 +121,7 @@ describe('Ferrets’ account slots and Runtimes’ panels', () => {
 
 describe('the new-ferret account slot, Usage on', () => {
   it('shows the tile of a runtime added while the page is open: one changed event, the real store, no reload', async () => {
-    // Kirin: "after adding logins or runtimes, the UI doesn't automatically show the new runtimes".
+    // A login or runtime added while this page is open must appear here without a reload.
     const changed: ((event: { runtimes: string[] }) => void)[] = [];
     const subscribe = (event: { name: string }, handler: (event: { runtimes: string[] }) => void) => {
       if (event.name === RuntimesChanged.name) changed.push(handler);

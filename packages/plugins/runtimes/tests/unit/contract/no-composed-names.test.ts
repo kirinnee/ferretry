@@ -1,6 +1,7 @@
 /**
- * THE OLD COMPOSED NAME MUST NOT COME BACK ("Claude · Claude.ai sign-in", "Claude · signed in on this machine", "Codex · API key"). A runtime
- * and its login are named by `runtime-words.ts` and nothing else (owner, 2026-12-25: "why does claude says 'claude . sign in'?").
+ * THE OLD COMPOSED NAME MUST NOT COME BACK ("Claude · Claude.ai sign-in", "Claude · signed in on this machine", "Codex · API key"): the way of
+ * signing in inside a name reads as an order to sign in on a login that works. A runtime
+ * and its login are named by `runtime-words.ts` and nothing else.
  *
  * What it looks for, in the product source of every package (tests, comments and docs are not read):
  *   1. the names of the functions that built the old name (`runtimeDisplayName`, `loginDisplayName`, `runtimeAccounts…`, the two

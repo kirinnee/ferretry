@@ -660,7 +660,7 @@ export class RegistryMemberService {
   }
 
   /**
-   * The owner's mark on a live single-use invite: "They need a new passkey" (D8), or taking it off again. Only the
+   * The owner's mark on a live single-use invite: "They need a new passkey", or taking it off again. Only the
    * owner calls this (the route claims a fresh passkey for putting it ON; taking it off only narrows). A code that is
    * not live or is used up many times over cannot carry it.
    */

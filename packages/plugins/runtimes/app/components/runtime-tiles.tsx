@@ -1,6 +1,5 @@
 /**
- * EVERY RUNTIME A FERRET CAN START ON, ON THE PAGE AT ONCE (owner, 2026-12-21: "for runtime, i rather it shows all configured
- * runtimes"), the one with the most left first: one tile each, in three columns that share their edges with the fields above,
+ * EVERY RUNTIME A FERRET CAN START ON, ON THE PAGE AT ONCE, the one with the most left first: one tile each, in three columns that share their edges with the fields above,
  * one column on a phone. Each says what its row in Settings says: name, harness, login and model, and what is left as one number.
  *
  * WHAT CANNOT BE CHOSEN IS ONE LINE under them ("5 need setup"), which opens to each one's reason and the way to fix it: half

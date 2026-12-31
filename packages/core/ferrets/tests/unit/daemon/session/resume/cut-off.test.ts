@@ -8,7 +8,7 @@ describe('resuming a session a person cut off', () => {
     should([cutOffResume(true, 'admin-cli'), cutOffResume(true, 'admin-ui')]).deepEqual(['restore', 'restore']);
   });
 
-  it('should restore it for the owner in the app on a paired device (C4): "Resume session" is a person asking', () => {
+  it('should restore it for the owner in the app on a paired device: "Resume session" is a person asking', () => {
     should(cutOffResume(true, 'device')).equal('restore');
   });
 

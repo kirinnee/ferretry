@@ -19,7 +19,7 @@ setDefaultTimeout(240_000);
 const SKILLS = ['brief', 'checklist', 'deploy-notes'];
 /** Tools gives these two to every ferret, whatever its profile names (owner decision, 16 Dec 2026). */
 const SHIPPED = ['make-a-tool', 'pack-my-tools'];
-/** Board shares its planning skill with every launch, and a NEW home runs Board from its first start (owner, 26 Dec 2026: "All three on"). */
+/** Board shares its planning skill with every launch, and a NEW home runs Board from its first start. */
 const PLANNING = ['ferretry-planning'];
 const CLI = path.resolve(import.meta.dir, '../../../../../cli/bin/fy.ts');
 

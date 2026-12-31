@@ -53,7 +53,7 @@ async function world() {
     format: 'ferretry-catalog-manifest',
     version: 1,
     publisher: identity.daemonId,
-    publisherName: 'kirin-box',
+    publisherName: 'mara-desk',
     registryId: REGISTRY,
     name: 'Skills',
     description: '',

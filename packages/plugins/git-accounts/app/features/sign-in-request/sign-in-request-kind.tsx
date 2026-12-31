@@ -1,6 +1,5 @@
 /**
- * GIT ACCOUNTS' REQUEST KIND: how "GitHub @<login> needs signing in" joins the one Requests modal Asks owns (owner, 28 Dec 2026: "its login
- * AND perms -- all are requests"). Ferrets cannot push or open pull requests with an account GitHub no longer accepts, so the owner is told
+ * GIT ACCOUNTS' REQUEST KIND: how "GitHub @<login> needs signing in" joins the one Requests modal Asks owns. Ferrets cannot push or open pull requests with an account GitHub no longer accepts, so the owner is told
  * in the window, not only on the first page.
  *
  * This is the ONE card that draws this key: the Agenda's own kind for a right question leaves a notice of this plugin out (it is a notice,

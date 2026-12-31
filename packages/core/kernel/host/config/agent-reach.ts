@@ -16,7 +16,7 @@
  * Never `gate.yaml`, `plugins.yaml` or any file the 5.0 plugins added with no today equivalent: widening that is the
  * owner's decision, not a side effect of the declared-file reader.
  *
- * Also, by owner ruling (!A525 item 9, "agents may write config/instructions and codex/hooks behind an owner hold"):
+ * Also, held for the owner in the same way (an agent's write of instructions or of Codex hooks is never applied unseen):
  * `instructions/<n>.yaml` (Runtimes; today's `components/instructions/<n>`) and `codex/hooks/<n>.yaml` (Codex; today's
  * Codex `components/hooks/<n>`). Each plugin's `loosens` HOLDS EVERY add and EVERY change by an agent for the owner (it is
  * not `neverLoosens`: instructions are what a ferret is told and a hook is a shell command, so no agent's write of either

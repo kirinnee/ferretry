@@ -1,6 +1,6 @@
 /**
- * THE MODEL CHIP SHOWS THE CHOSEN MODEL AT ONCE (owner bug #4, 2026-12-20: "after changing a ferret's model, the model chip under
- * the message box doesn't change right away").
+ * THE MODEL CHIP SHOWS THE CHOSEN MODEL AT ONCE: a model chosen for a ferret is named under the message box at once,
+ * not once the daemon has applied the switch.
  *
  * The chip used to name the model only after the daemon had finished applying the switch (the command is awaited), and then
  * it named the one SENT for good — an observation that disagreed never replaced it. Now:

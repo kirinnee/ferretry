@@ -734,7 +734,7 @@ describe('hypermedia teaching', () => {
     // The owner's three asks: reach for it when teaching, keep it inline, and tell it interactively.
     should(teaching).startWith('Hypermedia: to teach, explain or compare anything not simple');
     should(teaching).containEql('Inline: never publish a page or link unless asked.');
-    // The owner: "interactive should not be steppers … the visualization changes based on user interaction".
+    // Interactive means the picture changes as the reader acts on it; stepping through fixed frames is not interactive.
     should(teaching).containEql(
       'Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers;',
     );
@@ -881,9 +881,8 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).containEql('Owner reply/answer rests it;');
     // The ferret's answer ON the item brings it back; an owner's question is answered there, its options open.
     should(text).containEql('`put` returns it.');
-    // The owner (&C48): "make sure the chat ALWAYS update their asks, their body"; tabs hold any kind, and steps and
-    // explainers stay in them.
-    // And READ → EDIT (the owner: "we need to read to know what needs to be updated"): every part, the ask's too.
+    // The chat always shows an item's current asks and body; tabs hold any kind, and steps and explainers stay in them.
+    // And READ → EDIT: every part, the ask's too.
     // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays in sight, what was answered stands in History.
     should(text).containEql('Ask/answer stack on ONE item.');
     // The owner's rule as 5.0 does it (PR 3179): every update rewrites the WHOLE item through one document.
@@ -903,7 +902,7 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).not.containEql('(main)');
     should(text).not.containEql('--back');
     should(text).containEql("Only you mark `done` when nothing's left.");
-    // No item type (the owner: "now agenda doesn't have a "main" type any more"): the stage chain is not taught.
+    // No item type (an item has no type such as "main"): the stage chain is not taught.
     should(text).not.containEql('Type:');
     should(text).not.containEql('`--stage`');
     // Only verbs 5.0 has: the removed ones are not taught (`merge` is a recipe over `done` and `patch`, not a verb).

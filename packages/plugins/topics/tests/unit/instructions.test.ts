@@ -31,7 +31,7 @@ describe('the Topics instructions', () => {
       '`fy topic new --file t.yaml` with `title, goal, premise, context,',
       '`goal`: what it is for, one sentence, or none.',
       '`fy topic put T12 --file t.yaml`',
-      // The owner, 26 Dec 2026: "topics should be read in full and re-written, like a contiunously updated report".
+      // A topic is read in full and written anew, as a report that is true today.
       'a report that is true today, never a list of additions',
       'read it WHOLE, every page, and write it anew',
       '`type: status`; its first sentence (at most 90 characters) says where it stands',

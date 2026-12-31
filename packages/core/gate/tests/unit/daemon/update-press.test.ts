@@ -14,7 +14,7 @@ import {
 } from './support.ts';
 
 /**
- * "UPDATE NOW" ASKS NO PASSKEY, ALSO ON A LOCKED DEVICE (the owner, 2026-12-26: "it require passkey unlock -- very annoying"). The press
+ * "UPDATE NOW" ASKS NO PASSKEY, ALSO ON A LOCKED DEVICE. The press
  * carries nothing and puts in only the newest official build, so the grant is enough. These rows run the REAL `GateAdmission` over the
  * route as the shipped manifest declares it: who gets in, who does not, and that a device gets nothing else by it.
  */

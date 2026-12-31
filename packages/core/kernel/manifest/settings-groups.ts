@@ -1,6 +1,6 @@
 /**
  * THE GROUPS A DAEMON'S SETTINGS PAGE IS DRAWN IN: six, so the list stays short. A person looks for a setting by what
- * it is FOR (owner, 2026-12-10: "split by what it is, not too much"):
+ * it is FOR:
  *
  *   Appearance      how it looks and reads: look, layout, conversation width
  *   Audio           what it hears and says: dictation, voice mode, reply voice, clean-up, and the models behind them

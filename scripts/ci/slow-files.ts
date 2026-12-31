@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * THE 30-SECOND FILE GATE. A test file over 30 s of measured test time must be split, given a fake clock, or cut (owner order,
- * 2026-12-21: "each of this should be under 10 minute"; one slow file sets a whole group's wall time). Measured seconds live in
+ * THE 30-SECOND FILE GATE. A test file over 30 s of measured test time must be split, given a fake clock, or cut (no file may run
+ * for minutes: one slow file sets a whole group's wall time). Measured seconds live in
  * config/test-seconds.tsv; the files already over the line when this gate landed are listed in config/slow-files.txt, each with the
  * seconds it may NOT grow past, so the list is a ratchet: it can only shrink.
  *

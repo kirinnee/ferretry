@@ -6,8 +6,8 @@ const listOfflineWords = (machine: string): string =>
   `${machine} is offline. The ferret list can’t be read until it is back.`;
 
 /**
- * The list is never a wheel that turns for ever (owner, OB-S2: "never blank: the cached list at once, else 'Reading ferrets…', else
- * error + a way out"). While the list waits for its FIRST read and the machine has been away for 3 s, this is what it draws instead
+ * The list is never a wheel that turns for ever (something is always shown: the saved list at once, else a line that says it is being read, else
+ * an error and a way out). While the list waits for its FIRST read and the machine has been away for 3 s, this is what it draws instead
  * of the wait; `null` otherwise, so saved rows and a healthy start are never touched.
  */
 export function useListOffline(daemon: string | undefined, waiting: boolean): ReactNode {

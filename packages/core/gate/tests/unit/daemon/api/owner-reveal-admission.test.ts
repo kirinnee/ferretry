@@ -1,5 +1,5 @@
 /**
- * THE OWNER REVEAL'S PASSKEY, ON THE REAL PATH (owner rule 2026-12-17: "Passkey is ALWAYS required"):
+ * THE OWNER REVEAL'S PASSKEY, ON THE REAL PATH:
  *  1. a test/preview build (`skipsPasskey`) never admits `reveal-value` or `export-accounts` on a claim, bypass or not;
  *  2. the shipped reveal routes reach their handler with NO generic step-up asked or spent (per-action confirmation on or
  *     off, a step-up current or absent, a zero-minute window), so the handler stages the reveal and the browser is asked

@@ -155,7 +155,7 @@ describe('a producer sending through the queue', () => {
   });
 
   it('should queue a send that stops the turn first as an interrupt, keeping its place', async () => {
-    // `fy send --now` is a flag on a queued message, not a separate path (owner, 2026-10-30).
+    // `fy send --now` is a flag on a queued message, not a separate path.
     const urgent = world('auto', 'human');
 
     await urgent.sends.send({ id: ID, sendId: 'n', message: 'stop and do this', now: true });
@@ -208,7 +208,7 @@ describe('a producer sending through the queue', () => {
   });
 
   it('should say who each message is from as data, with the producer’s feature, never as text', async () => {
-    // The owner: "there should not be any append or prepend on any feature".
+    // Nothing is added before or after a message on any feature.
     const requests: QueueRequest[] = [];
     const sends = (kind: 'human' | 'daemon', feature?: string) =>
       new QueueingSends(

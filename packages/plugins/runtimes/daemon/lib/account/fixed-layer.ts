@@ -351,8 +351,7 @@ export { AGENDA_ENV };
  * whole on every update with the chat as its log, tabs holding any kind of content, chat discussion),
  * then the commands that open, read, change and close one (`add`, `show` and `show --yaml`, `put`, `ls`, `done`: the verbs 5.0 has;
  * docs/pack-mode.md records their budget). It
- * teaches no item type: the tabs hold any kind of content (the owner, 2026-11-04: "now agenda doesn't have a "main"
- * type any more").
+ * teaches no item type: the tabs hold any kind of content.
  */
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
@@ -372,7 +371,7 @@ export const SUB_FERRET_ENV = 'FY_SUB_FERRET';
 
 /**
  * What a sub-ferret is told in place of the notify and agenda rules: how it reports to its lead. Its task lines (the one
- * task edit it may make, the owner: "sub-ferrets and ferrets should update them!") are Board's own helper instruction
+ * task edit it may make, so a sub-ferret keeps the progress of its own task current) are Board's own helper instruction
  * (`plugins/board/instructions/board-helper.md`), so they are given only while Board is on.
  */
 export const SUB_FERRET_INSTRUCTION = (fy: string): string =>

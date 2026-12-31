@@ -114,7 +114,7 @@ export function tryInstancePullRequest(tryBuild: boolean, origin: string): numbe
 }
 
 /**
- * NO PASSKEY IN A TRY BUILD (owner decision, 2026-12-11: "a no-passkey mode for testing"). A try instance has no passkey to ask
+ * NO PASSKEY IN A TRY BUILD. A try instance has no passkey to ask
  * for, so a paired device is treated as unlocked and stepped up for every use and configure act: Gate's admission asks no
  * ceremony and the app draws no passkey prompt, offer or setup step. Grants still apply exactly as before. It is the
  * compile-time fact {@link TRY_INSTANCE} and nothing else, so in every other build it is `false` and the branches it guards are

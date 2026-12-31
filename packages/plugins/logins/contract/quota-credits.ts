@@ -1,7 +1,7 @@
 /**
- * QUOTA IN CREDITS (owner, Dec 28: "we use 5% of a 10x, then we use 0.5 worth of usage ... show how much we have total, that would be 80
- * credit, and the status should show how many credit left, and how much will add back (each refresh add back 10). show in both credit
- * and % of total credit"). A pure function of `GET /v1/logins`: it reads nothing, stores nothing, asks nobody.
+ * QUOTA IN CREDITS. A percent is worth a different amount on each plan size, and a credit is an amount: logins of several
+ * sizes add up to one total, and a refresh says how much it gives back.
+ * A pure function of `GET /v1/logins`: it reads nothing, stores nothing, asks nobody.
  *
  * The rules:
  *   - A credit is ONE WEEK of a 20-dollar plan, the same unit at both makers (`CREDIT_UNIT`): Claude Pro, Codex Plus. A login is worth its plan's

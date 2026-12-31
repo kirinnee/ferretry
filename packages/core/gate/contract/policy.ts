@@ -368,8 +368,7 @@ export type MachineSkippableStepUpAct = Exclude<StepUpAct, EveryCallerStepUpAct>
 /**
  * THE ACTS THAT RETURN A PLAINTEXT VALUE to the person (the owner's reveal and export), or seal one for a machine the
  * caller names (a copy of accounts: whoever holds the offer's key reads the values). No build skips their passkey, and
- * none is covered by a generic step-up or an unlock: each takes only a proof bound to its exact act and staged subject
- * (owner rule 2026-12-17: "Passkey is ALWAYS required").
+ * none is covered by a generic step-up or an unlock: each takes only a proof bound to its exact act and staged subject.
  */
 export const STEP_UP_ACTS_RETURN_VALUE = [
   STEP_UP_ACTS.revealValue,

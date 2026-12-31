@@ -47,7 +47,7 @@ describe('pulled item routes', () => {
       await code(
         callRoute(routes, 'POST', '/v1/registry-pulls/blocked', {
           ferret: true,
-          body: { publisher: identity.daemonId, name: 'kirin-box' },
+          body: { publisher: identity.daemonId, name: 'mara-desk' },
         }),
       ),
     ).toBe('forbidden');
@@ -70,7 +70,7 @@ describe('pulled item routes', () => {
     expect(
       await status(
         callRoute(routes, 'POST', '/v1/registry-pulls/blocked', {
-          body: { publisher: identity.daemonId, name: 'kirin-box' },
+          body: { publisher: identity.daemonId, name: 'mara-desk' },
           proof,
         }),
       ),
@@ -91,7 +91,7 @@ describe('pulled item routes', () => {
     expect(
       await status(
         callRoute(routes, 'POST', '/v1/registry-pulls/blocked', {
-          body: { publisher: identity.daemonId, name: 'kirin-box' },
+          body: { publisher: identity.daemonId, name: 'mara-desk' },
         }),
       ),
     ).toBe(403);
@@ -108,7 +108,7 @@ describe('pulled item routes', () => {
 
   test('a governed device blocks and unblocks only with a fresh passkey for it', async () => {
     const { routes, calls } = world();
-    const block = { body: { publisher: identity.daemonId, name: 'kirin-box' } };
+    const block = { body: { publisher: identity.daemonId, name: 'mara-desk' } };
     const unblock = { params: { publisher: identity.daemonId } };
     expect(
       await status(callRoute(routes, 'POST', '/v1/registry-pulls/blocked', { ...block, governed: { fresh: false } })),

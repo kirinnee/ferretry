@@ -386,13 +386,10 @@ function world() {
 }
 
 describe('through the real writer', () => {
-  // Changed 2026-12-23 (the second program hold). This test, written 2026-11-16 under owner decision !A525 ("allow ANY flag in
-  // Codex settings items, remove the allowlist: else lots of things can't be done"), said an AGENT adding flags of any name
-  // is applied at once. !A525 is about what may be WRITTEN there at all, and that stays: every flag is still accepted, nothing
-  // is refused, and a person's own edit never waits. What changed is that a flag an AGENT adds which is not on the short
-  // harmless list now waits for ONE press by the owner ("more rights and new programs still wait for you", said to the owner
-  // 2026-12-23). The test that follows keeps the old line for the flags that are harmless (a model name); the next one pins
-  // the new wait. The line "any flag is accepted" is kept by the person's test and by the launch tests.
+  // Any flag may be WRITTEN to Codex settings items: every flag is still accepted, nothing is refused, and a person's own
+  // edit never waits. A flag an AGENT adds which is not on the short harmless list waits for ONE press by the owner: it may give
+  // more rights or add new programs. The test that follows keeps the line for the flags that are harmless (a model name); the
+  // next one pins the wait. The line "any flag is accepted" is kept by the person's test and by the launch tests.
   test('an agent adding only harmless flags (a model name) is applied at once, and the flags are in effect', async () => {
     const { agent, files, inEffect } = world();
     await files.reload();

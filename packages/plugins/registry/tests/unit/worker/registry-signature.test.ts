@@ -46,7 +46,7 @@ async function publish(publisher: string, item: SharedRegistryItem, revision = 1
     format: 'ferretry-catalog-manifest',
     version: 1,
     publisher,
-    publisherName: 'kirin-box',
+    publisherName: 'mara-desk',
     registryId: item.registryId,
     name: "Kirin's skills",
     description: '',

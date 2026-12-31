@@ -1,6 +1,6 @@
 /**
  * "HOW MUCH MAY FERRETS DO ALONE?": ONE page, ONE question for every harness the person picked, two choices and NOTHING chosen at first
- * (a file that says nothing means Skip, owner !A525, but that is a default and not an answer): "Keep ferrets within limits" (Auto) or
+ * (a file that says nothing means Skip, but that is a default and not an answer): "Keep ferrets within limits" (Auto) or
  * "Let ferrets act without asking" (Skip, the harness's never-ask flag). The page has no "Skip for now" (the setup flow leaves it out) and
  * its cover's way out says "Decide later".
  *

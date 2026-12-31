@@ -466,8 +466,8 @@ jobs:
           ./scripts/ci/in-devshell.sh ./scripts/ci/node-proof-folder.sh \
             --base "${FY_SCOPE_BASE_SHA}" --head "${FY_SCOPE_HEAD_SHA}" --body-file "${RUNNER_TEMP}/pr-body.md"
 
-  # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
-  # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
+  # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups.
+  # On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
   # tests 618-2273 ms on identical code (52 perf jobs, suite wall 121-327 s), so a budget cannot gate a PR. On a PR the
   # job shows what went over budget and exits 0 (and Full CI does not count it, scripts/ci/full-status.sh); on main a

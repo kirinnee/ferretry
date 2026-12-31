@@ -1,7 +1,7 @@
 /**
  * THE SLOW-CONNECTION INDICATOR: a small icon in the top chrome (the shell's `indicators` slot: the phone's title bar and the
  * side bar's top row) while the link mode is `saver`. It is a status, not an error, and not a full-width banner: the
- * connection works, it is only slow (owner: "the slow thing should be an indicator, not the full thing").
+ * connection works, it is only slow.
  *
  * A tap opens one small panel that is ONE LINE ("Slow connection: saving data.") and an (i); the (i) opens the detail: what the
  * mode does and WHY it is on — only what was measured. A second tap, Escape or a tap outside closes it. "Hide for this visit" removes the icon until the page is reloaded; within the visit it comes back once

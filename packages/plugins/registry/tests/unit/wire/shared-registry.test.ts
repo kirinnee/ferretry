@@ -81,7 +81,7 @@ const manifest = (overrides: Record<string, unknown> = {}) => ({
   format: 'ferretry-catalog-manifest',
   version: 1,
   publisher: PUBLISHER,
-  publisherName: 'kirin-box',
+  publisherName: 'mara-desk',
   registryId: REGISTRY,
   name: "Kirin's skills",
   description: 'Things I use.\nAll of them.',
@@ -118,8 +118,8 @@ describe('shared registry schemas', () => {
   });
 
   it('refuses spaces at the ends of a label rather than trimming them', () => {
-    expect(RegistryLabelSchema.safeParse(' kirin-box').success).toBe(false);
-    expect(RegistryLabelSchema.safeParse('kirin-box ').success).toBe(false);
+    expect(RegistryLabelSchema.safeParse(' mara-desk').success).toBe(false);
+    expect(RegistryLabelSchema.safeParse('mara-desk ').success).toBe(false);
   });
 
   it('refuses control and text-direction characters in a label, and line breaks outside a description', () => {
@@ -600,7 +600,7 @@ describe('what the security review found (PR #1166)', () => {
       ]);
     }
     expect(RegistryLabelSchema.safeParse('a\nb').success).toBe(false);
-    expect(RegistryLabelSchema.safeParse('Kirin’s skills · kirin-box').success).toBe(true);
+    expect(RegistryLabelSchema.safeParse('Kirin’s skills · mara-desk').success).toBe(true);
   });
 
   it('allows only plain ASCII names in a skill, and refuses .git, Windows device names and a trailing dot', () => {

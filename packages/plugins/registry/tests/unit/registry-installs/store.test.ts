@@ -25,9 +25,9 @@ const record = {
   provenance: {
     source: 'registry',
     publisher: DAEMON,
-    publisherName: 'kirin-box',
+    publisherName: 'mara-desk',
     registryId: `cat_${'c'.repeat(22)}`,
-    registryName: "Kirin's registry",
+    registryName: "Mara's registry",
     itemId: `itm_${'s'.repeat(22)}`,
     kind: 'skill',
     name: 'pdf-tools',
