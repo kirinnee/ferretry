@@ -51,7 +51,7 @@ Good, says it all:
   Title "What makes it slow". "The map takes half of the time. Without it the page opens in 1.5 seconds, with a picture of the map in 1.8. My pick: the picture."
 
 - **The answer first.** The first two lines say what it comes to. The reasons come after.
-- **One page, one purpose.** Its title says which: "Costs", "How it works". Never "Details" or "Notes".
+- **One page, one purpose.** Its title says which: "Costs", "Risk plan". Never "Details" or "Notes".
 - **Headings that say something.** "The map takes half of the time", not "Analysis". Somebody who reads only the headings knows the result.
 - **Short parts.** One idea in a line, 2 to 4 lines in a paragraph.
 - **Nothing twice.** What stands on another page is named there, not copied.
@@ -88,7 +88,7 @@ A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` b
 - The first tab holds the answer. A second one is for what they look up. "tabs: not-needed" is often right. At most about 5 tabs.
 - A spec or a design they must approve: show it, one tab for each: \`{id: spec, from-work: spec, task: F12}\`. Its Approve stands there (of a single one it is the button at the bottom), so the item is a \`got-it\` and you ask for no yes yourself, no "Build it?" either: Approve is that question. When they wrote on the item instead of pressing, answer by writing the item again: that brings the button back.
 - A merge, a command, a tool or a setting of yours that waits for their yes: show it on your item, \`{id: merge, from-request: waiting}\` (several wait: name one by its number, like \`from-request: A12\`; also one of a ferret you started). A single one is pressed at the bottom of the item, several each in its own tab, so the item is a \`got-it\` and you ask for no yes yourself. It comes up without an item too: write one only when they need more than it says.
-- One tab, one purpose: "Costs", "How it works". A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
+- One tab, one purpose, and a NAME of one or two words, so the row of tabs stays short and none is cut with dots on a phone: "Costs", "Risk plan". Never a sentence or three words ("How it works": call it "Design"). A page of a topic may hold pages below it, one level: title them \`Plan\`, \`Plan / Costs\`, \`Plan / Risks\` (a slash with a space on both sides). Only when 3 or more pages are parts of one thing, never for one lone page. An item's own tabs stay flat.
 
 ## Links
 

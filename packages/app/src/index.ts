@@ -111,12 +111,14 @@ export {
   useOverlayOwnChat,
   useOverlayRoute,
   useOwnOverlayHead,
+  useSheetMenu,
   PageCoveredProvider,
   useHeadCovered,
   useNothingHere,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
+export { publishRulesEntry, type RulesEntry, useRulesEntry } from './shell/rules-entry.ts';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -126,6 +128,7 @@ export {
 export { useHoldsPage } from './shell/page-in-use.ts';
 export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
+export { type RequestAlong, RequestAlongProvider, useRequestAlong } from './shell/request-along.tsx';
 export {
   NOT_HERE_WORDS,
   REQUEST_WAITS,

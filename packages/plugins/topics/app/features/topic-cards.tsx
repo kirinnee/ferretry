@@ -4,6 +4,7 @@
  * what waits for the owner, decisions, when it last changed and (only on the Topics page) the ferret that leads it. A zero is left out.
  * Tokens only; the order (waiting first) is the daemon's.
  */
+import { plainWords } from '@ferretry/std';
 import { type TopicCard, topicReference } from '@ferretry/core-asks/contract/v2';
 import { type ReactNode, useState } from 'react';
 import { decisionWords, waitingWords } from '../lib/topic-cards.ts';
@@ -53,7 +54,7 @@ export function TopicCardList({
         >
           <span className="fy-topic-card__head">
             <TopicMark size={16} />
-            <span className="fy-topic-card__title">{card.title}</span>
+            <span className="fy-topic-card__title">{plainWords(card.title)}</span>
             <ItemNumber
               facts={{ stands: 'Open', needsYou: card.waiting > 0 }}
               kind="topic"

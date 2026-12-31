@@ -23,7 +23,7 @@ const ASK = {
 };
 
 /** A made-up machine client: the routes of the asks, and what each was called with. */
-function client(world: { readonly refuse?: number; readonly calls?: string[] } = {}) {
+function client(world: { readonly refuse?: number; readonly calls?: string[]; readonly failAnswer?: true } = {}) {
   return {
     call: async (route: string, args?: { readonly body?: unknown }) => {
       world.calls?.push(`${route} ${args?.body === undefined ? '' : JSON.stringify(args.body)}`.trim());
@@ -31,7 +31,10 @@ function client(world: { readonly refuse?: number; readonly calls?: string[] } =
         if (world.refuse !== undefined) throw Object.assign(new Error('refused'), { status: world.refuse, code: 'x' });
         return { asks: [ASK] };
       }
-      if (route === 'POST /v1/pair/asks/answer') return { ok: true };
+      if (route === 'POST /v1/pair/asks/answer') {
+        if (world.failAnswer === true) throw new Error('The machine did not take the answer.');
+        return { ok: true };
+      }
       throw new Error(`unexpected ${route}`);
     },
   } as never;
@@ -101,6 +104,34 @@ describe('the pairing ask on the request card', () => {
     expect(calls).toEqual(['GET /v1/pair/asks', 'POST /v1/pair/asks/answer {"id":"ask1","answer":"no"}']);
     expect(done).toBe(1);
     expect(pairPhoneRequests.snapshot()).toBeNull();
+  });
+
+  it('says the machine took his press only for a No it took: never for Allow, which opens a screen, nor for a No that was refused', async () => {
+    const taken: string[] = [];
+    const press = async (selector: string, world: Parameters<typeof client>[0] = {}) => {
+      const [card] = await cardsOf(client(world));
+      view = await mount(
+        <>
+          {card?.render({
+            onDone: () => undefined,
+            onRefresh: () => undefined,
+            onTaken: () => void taken.push('taken'),
+          })}
+        </>,
+      );
+      await interact(() => must(document.querySelector<HTMLButtonElement>(selector), selector).click());
+      await interact(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      await view.unmount();
+      view = null;
+    };
+    await press('[data-pair-ask-allow]');
+    expect(taken).toEqual([]);
+    await press('[data-pair-ask-no]', { failAnswer: true });
+    expect(taken).toEqual([]);
+    await press('[data-pair-ask-no]');
+    expect(taken).toEqual(['taken']);
   });
 
   it('a device that may not pair, or a machine that has no such route, has no card at all; any other failure is a failure', async () => {

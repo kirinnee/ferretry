@@ -305,11 +305,24 @@ export interface ReferencesBlock extends PartBase {
     problems: { line: number; msg: string; level: 'error' | 'warn' }[];
   };
 }
+/** What a part of a folder of its own read (`src/parts/<name>/part.ts`): each has a list of its mistakes; the rest is the drawing's own. */
+interface PartData {
+  readonly errors: readonly { readonly line: number; readonly msg: string }[];
+}
+/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`), by fence word. */
+export type DrawnPart =
+  | (PartBase & { type: 'compare'; data: PartData })
+  | (PartBase & { type: 'diff'; data: PartData & { readonly plain: boolean } })
+  | (PartBase & { type: 'sequence'; data: PartData })
+  | (PartBase & { type: 'stats'; data: PartData })
+  | (PartBase & { type: 'timeline'; data: PartData });
 export interface AnimationBlock extends PartBase {
   type: 'animation';
   anim: {
     head: string;
     steps: { title: string; raw: string; line: number }[];
+    /** the author's `@start <words>` line: what the first frame says before anything moves */
+    start?: { words: string; line: number };
     base: number;
     info: Record<string, string>;
   };
@@ -353,7 +366,7 @@ export interface HostBlock extends PartBase {
 
 /**
  * The blocks a document of ours can hold. Durian has more (a state, class or ER diagram, columns, a part a reference stands for, and one
- * for each folder of `src/parts/`): their words are plain code before it reads the text (`contract/durian-fences.ts`), and
+ * for each other folder of `src/parts/`): their words are plain code before it reads the text (`contract/durian-fences.ts`), and
  * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the two lists to its `PART_NAMES`.
  */
 export type Block =
@@ -365,6 +378,7 @@ export type Block =
   | CodeWalkBlock
   | ChartBlock
   | ReferencesBlock
+  | DrawnPart
   | AnimationBlock
   | TierListBlock
   | AlignmentBlock

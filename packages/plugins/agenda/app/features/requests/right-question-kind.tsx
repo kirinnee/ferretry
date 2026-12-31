@@ -71,6 +71,8 @@ interface CardProps {
   /** False: this device may read the question and not answer it. */
   readonly mayAnswer?: boolean;
   readonly onDone: (only?: 'yes') => void;
+  /** The machine took his press (an answer, a merge): the words in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
 }
 
@@ -84,6 +86,7 @@ export function RightQuestionCard({
   give,
   mayAnswer = true,
   onDone,
+  onTaken,
   onRefresh,
 }: CardProps) {
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
@@ -91,7 +94,14 @@ export function RightQuestionCard({
     daemon,
     ask,
     mayAnswer,
-    surface === 'item' ? { onMerged: () => onDone('yes') } : undefined,
+    surface === 'item'
+      ? {
+          onMerged: () => {
+            onTaken?.();
+            onDone('yes');
+          },
+        }
+      : undefined,
   );
   const mergeAct = merge.act;
   /** While the box offers the merge it says all of it, read from GitHub; a Yes needs the question's own words in hand. */
@@ -114,6 +124,8 @@ export function RightQuestionCard({
     setNotice(null);
     try {
       await send();
+      // The machine took his press: the words he left in the box follow it.
+      onTaken?.();
       setSent(label);
       onDone();
     } catch (failure) {
@@ -344,6 +356,7 @@ export function rightQuestionKind(
               mayAnswer={mayAnswer}
               onDone={hooks.onDone}
               onRefresh={hooks.onRefresh}
+              onTaken={hooks.onTaken}
               tabs={tabs}
               tabsRead={tabsRead}
             />

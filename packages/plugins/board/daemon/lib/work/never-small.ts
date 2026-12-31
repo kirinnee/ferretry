@@ -237,6 +237,8 @@ export const lineNeverSmall = (line: string): boolean => {
 /** Money in a sentence: an amount. A bare number is none: "it costs 2 more lines of code". */
 const MONEY_AMOUNT =
   /[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:dollars?|euros?|cents?|usd|eur)\b|\bcosts? (?:about |only |up to )?\d+(?:[.,]\d+)? (?:a|per) (?:month|year|week|user|seat)\b/iu;
+/** Every amount of a shown text: {@link withRealAmounts}. */
+const SHOWN_AMOUNT = new RegExp(MONEY_AMOUNT.source, 'giu');
 /** A word that means money wherever it stands. A lead is "in charge", one pays attention, and an event has a subscription: none of them is. */
 const MONEY_WORDS =
   /\b(?:pric(?:e|es|ed|ing)|(?<!\bin )charg(?:e|es|ed|ing)|pay(?:s|ing|ments?)?(?! attention)|paid|fees?|billing|invoices?|dollars?|euros?|(?:monthly|yearly|annual|cancel(?:s|led|ling)?(?: \w+)?) subscriptions?|subscriptions? (?:fee|plan|price|per|a (?:month|year)))\b/iu;
@@ -330,24 +332,88 @@ const QUOTED = /"[^"\n]{0,200}"|“[^“”\n]{0,200}”|„[^„“”\n]{0,200
 
 /** The most words a text on a page has: "Sign in", "Delete all notes". A longer quote is somebody's sentence, and is read. */
 const LABEL_WORDS = 3;
+const isLabel = (quote: string): boolean => quote.slice(1, -1).trim().split(/\s+/u).length <= LABEL_WORDS;
 /** A line that begins a sentence of its own, with or without a list mark; any other line goes on where the one before it ended. */
 const NEW_LINE = /\n[ \t]{0,20}(?:[-*•][ \t]{1,9}|(?=\p{Lu}))/gu;
 
 /** The wish as one text: labels are out, longer quotes stay, and a deed that runs over a line end or a label is whole again. */
 const asSaid = (wish: string): string =>
   wish
-    .replace(QUOTED, quote =>
-      quote.slice(1, -1).trim().split(/\s+/u).length > LABEL_WORDS ? ` ${quote.slice(1, -1)} ` : ' ',
-    )
+    .replace(QUOTED, quote => (isLabel(quote) ? ' ' : ` ${quote.slice(1, -1)} `))
     .replace(NEW_LINE, '. ')
     .replace(/\s+/gu, ' ');
+
+/** The parts a page of text is made of, and the pages an amount may stand on. No shop, no price, no contract: an amount there may be a real one. */
+const LINE = '(?:lines?|labels?|texts?|headings?|titles?|captions?|rows?|footers?|headers?|tooltips?)';
+const SHEET = `(?:orders?|receipts?|pages?|lists?|cards?|tables?|columns?|summary|summaries|exports?|reports?|screens?|menus?|dialogs?|${LINE})`;
+/** "the receipt", "the order page". */
+const A_SHEET = `(?:${SHEET} )?${SHEET}`;
+const ONE = '(?:the|an?|each|every|this|my|one) ';
+/** "on the receipt", "at the end of the list": where the text stands. */
+const PLACE = `(?: (?:on|in|for|of|under|above|below|at) ${ONE}(?:${A_SHEET}|end|top|bottom|start))`;
+const WHERE = `${PLACE}{0,2}`;
+const WANTS = `^(?:please )?(?:(?:i|we) (?:want|need|would like)|add|show|write|print|put)(?: to (?:have|see|add|show))? (?:${ONE})?${LINE}(?: of text)?`;
+const SAYING = '(?: (?:that|which) (?:says|reads|shows)| saying| like)?:? ""';
+/**
+ * THE FEW SENTENCES THAT ONLY SHOW A TEXT, whole from the first word to the last: "I want a line of text for an order: “…”", "the receipt should
+ * say “…”"; `""` stands for each quote. A list of the words that spend would never be whole ("Rent the flat whose ad says “…”"), so what is
+ * not one of these asks.
+ */
+const ONLY_SHOWS: readonly RegExp[] = [
+  // With its place, before or behind it: “write a text” alone may be one to a person.
+  new RegExp(`${WANTS}${PLACE}{1,2}${SAYING}${WHERE}$`, 'iu'),
+  new RegExp(`${WANTS}${SAYING}${PLACE}{1,2}$`, 'iu'),
+  new RegExp(
+    `^(?:please )?(?:it|${ONE}${A_SHEET}${WHERE}) (?:(?:should|must|has to|needs to) )?(?:now )?(?:says?|shows?|reads?|prints?|spells?):? ""${WHERE}(?: (?:twice|and not ""|instead of ""|not ""))?$`,
+    'iu',
+  ),
+];
+/** A sentence beside it that speaks of the work alone: "Plan it as a task first, then build it with a test and commit it." */
+const ONLY_THE_WORK =
+  /^(?:(?:please|then|and|it|is|an?|the|this|as|first|with|small|tiny|one|thing|task|tests?|plan|build|fix|check|commit|do|just|so|there|too|also|now)(?:,? |$)){0,40}$/iu;
+/** The shape may fit and the text itself still make a deal, or name what is asked for from today or for a time. */
+const REAL_IN_IT =
+  /\b(?:pay(?:s|ing|ments?)?|paid|buy(?:s|ing)?|bought|sell(?:s|ing)?|sold|spend(?:s|ing)?|spent|costs?|charg(?:e|es|ed|ing)|pric(?:e|es|ed|ing)|fees?|subscri(?:be|bes|bed|ption|ptions)|refund(?:s|ed)?|invoices?|bill(?:s|ed|ing)?|discounts?|budgets?|limits?|plans?(?! (?:it|this|that)\b)|salary|wages?|rent(?:s|ed)?|donat(?:e|es|ion)|tips?|sends?|sent|transfers?|offers?|accept(?:s|ed)?|agree(?:s|d)?|deals?|contracts?|sign(?:s|ed)?|forward|hands?|gives?|gets?|takes?|owes?|bids?|sellers?|buyers?|landlords?|customers?|suppliers?|banks?|ship(?:s|ped)?|deliver(?:s|ed)?|more|extra|another|only|from|(?:an?|per|each|every) (?:hour|day|night|week|month|year|user|seat|person))\b/iu;
+/** A longer wish is not looked at: a text for a page is asked for in a few sentences. */
+const SHORT_WISH = 1_000;
+
+const onlyShown = (wish: string): boolean =>
+  wish.length <= SHORT_WISH &&
+  !REAL_IN_IT.test(wish) &&
+  wish
+    .replace(QUOTED, '""')
+    .split(/[.!?](?=\s|$)|\n/u)
+    .map(sentence => sentence.trim())
+    .every(sentence => ONLY_THE_WORK.test(sentence) || ONLY_SHOWS.some(form => form.test(sentence)));
+
+/** A number people pay by, as a label of a few words: "change the label to “12 euros”", "show “0.90 dollars” for the apple in the shop". */
+const SETS_IT =
+  /\b(?:chang(?:e|es|ing)|sets?|setting|rais(?:e|es|ing)|lower(?:s|ing)?|increas(?:e|es|ing)|reduc(?:e|es|ing)) (?:[\w-]+ ){0,4}to $/iu;
+const PAID_BY =
+  /\b(?:shops?|stores?|checkouts?|products?|invoices?|budgets?|limits?|discounts?|fees?|subscriptions?|(?:yearly|monthly|small|big|free|paid) plans?|prices?(?! (?:column|heading|title)s?\b))\b/iu;
+
+/**
+ * An amount in a text that is only SHOWN is no money, so it is read as two plain words; every other deed in that text is still read. In
+ * doubt it stays an amount, and the wish asks. A label of a few words says nothing, as ever, unless it is what people pay.
+ */
+const withRealAmounts = (wish: string): string => {
+  const shown = onlyShown(wish);
+  const paidBy = PAID_BY.test(wish);
+  return wish.replace(QUOTED, (quote, at: number) => {
+    // A code span is code: `$1` is no dollar.
+    if (quote.startsWith('`') || !MONEY_AMOUNT.test(quote)) return quote;
+    if (isLabel(quote))
+      return paidBy || SETS_IT.test(wish.slice(Math.max(0, at - 120), at)) ? ` ${quote.slice(1, -1)} ` : quote;
+    return shown ? quote.replace(SHOWN_AMOUNT, 'x x') : quote;
+  });
+};
 
 /** Which of the four a reader asks about; every one, where it says nothing. */
 export type Held = (what: NeverTiny) => boolean;
 const EVERY: Held = () => true;
 
 const firstDeed = (wish: string, held: Held): { readonly what: NeverTiny; readonly words: string } | undefined => {
-  const said = asSaid(wish);
+  const said = asSaid(withRealAmounts(wish));
   for (const { what, deeds } of NEVER_TINY)
     for (const deed of held(what) ? deeds : []) {
       const words = deed.exec(said)?.[0];

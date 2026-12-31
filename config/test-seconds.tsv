@@ -6493,11 +6493,16 @@ int	3.6	packages/app/tests/integration/durian-worker-dev.test.ts
 int	2.1	packages/app/tests/integration/early-arrival/early-arrival.test.ts
 int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
 int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
+int	15.0	packages/app/tests/integration/full-screen-answer.visual.test.ts
+int	24.0	packages/app/tests/integration/full-screen-other.visual.test.ts
+int	24.0	packages/app/tests/integration/full-screen.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
 int	5.3	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
 int	17.8	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	22.0	packages/app/tests/integration/more-room-head.visual.test.ts
+int	24.0	packages/app/tests/integration/more-room.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
 int	7.5	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
 int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
@@ -6505,6 +6510,7 @@ int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
 int	9.6	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	16.1	packages/app/tests/integration/phone-menu-list.visual.test.ts
 int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
@@ -6516,9 +6522,14 @@ int	0.2	packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx
 int	16.2	packages/app/tests/integration/real-registry/paired-device-opens.test.ts
 int	8.5	packages/app/tests/integration/release-reload.test.ts
 int	0.5	packages/app/tests/integration/retry-press.visual.test.ts
+int	12.0	packages/app/tests/integration/rules-entry.visual.test.ts
 int	0.2	packages/app/tests/integration/select-box.visual.test.ts
 int	7.2	packages/app/tests/integration/settings-forms.visual.test.ts
 int	5.4	packages/app/tests/integration/settings-narrow.visual.test.ts
+int	15.0	packages/app/tests/integration/status-float-head.visual.test.ts
+int	10.0	packages/app/tests/integration/status-float-wide.visual.test.ts
+int	14.5	packages/app/tests/integration/status-float.visual.test.ts
+int	12.0	packages/app/tests/integration/tabs-row.visual.test.ts
 int	0.3	packages/app/tests/integration/two-release/two-release.test.tsx
 int	1.2	packages/app/tests/integration/unlock-over-sheet.visual.test.ts
 int	0.4	packages/app/tests/integration/vite-config-node-load.test.ts
@@ -6592,6 +6603,7 @@ int	0.0	packages/core/asks/tests/integration/daemon/topics-closed-at.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/topics-previous-routes.test.ts
 int	0.1	packages/core/ferrets/tests/integration/acp-harnesses.test.ts
 int	0.5	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
+int	21.0	packages/core/ferrets/tests/integration/app/move-card.visual.test.ts
 int	11.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
 int	1.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
@@ -7401,6 +7413,7 @@ int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
+int	2.0	packages/plugins/conversation/tests/integration/app/durian-worker-hostile.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
@@ -7510,6 +7523,7 @@ int	0.0	packages/plugins/git-accounts/tests/integration/cli/regular-file.test.ts
 int	1.6	packages/plugins/git-accounts/tests/integration/cli/ssh.test.ts
 int	0.2	packages/plugins/git-accounts/tests/integration/daemon/agent-processes.test.ts
 int	0.1	packages/plugins/git-accounts/tests/integration/daemon/agents-sweep-real.test.ts
+int	0.2	packages/plugins/git-accounts/tests/integration/daemon/ancestry-real.test.ts
 int	0.1	packages/plugins/git-accounts/tests/integration/daemon/backup-loopback.test.ts
 int	0.4	packages/plugins/git-accounts/tests/integration/daemon/checkout-account.test.ts
 int	0.5	packages/plugins/git-accounts/tests/integration/daemon/checkout.test.ts
@@ -7738,6 +7752,8 @@ int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts
 int	0.6	packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts
+int	7.4	packages/plugins/runtimes/tests/integration/app/move-runtimes.visual.test.ts
+int	8.5	packages/plugins/runtimes/tests/integration/app/runtime-cards.visual.test.ts
 int	0.5	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts

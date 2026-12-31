@@ -57,7 +57,7 @@ export function PullFilesView({
 }: PullFilesViewProps) {
   const { state, reload } = usePullFiles(client, project, repo, number, refresh);
   const wide = useWide();
-  const { split: wanted } = useDiffView();
+  const { split: wanted, drawn: rendered } = useDiffView();
   const { box, room } = useSplitRoom(wide);
   const files = state.status === 'ready' ? state.answer.files : [];
   const ticks = useViewedTicks(`${daemon}.${project}.${repo.owner}.${repo.name}.${number}`);
@@ -91,6 +91,8 @@ export function PullFilesView({
   );
   const [treeOpen, setTreeOpen] = useState(false);
   const drawable = useMemo(() => files.some(file => isMarkdownPath(file.path) || isPicturePath(file.path)), [files]);
+  // Rendered Markdown stands in Durian's viewer, which has controls of its own: with nothing else in the list, ours over the lines would do nothing.
+  const lines = useMemo(() => !rendered || files.some(file => !isMarkdownPath(file.path)), [files, rendered]);
   // A file that can be drawn, at the PR's base or head commit, through the daemon (the account's token never reaches the app).
   // It changes with `refresh`, so a rendered file follows a push the way the diff does.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the trigger; the callback does not read it
@@ -177,7 +179,7 @@ export function PullFilesView({
         <span aria-live="polite">
           {files.filter(viewed).length} of {files.length} viewed
         </span>
-        <DiffViewBar drawable={drawable} room={room} />
+        <DiffViewBar drawable={drawable} lines={lines} room={room} />
         <span className="flex items-center gap-xs">
           {wide ? null : (
             <Button aria-expanded={treeOpen} onClick={() => setTreeOpen(value => !value)} size="sm">

@@ -205,6 +205,9 @@ function standingsKey(surfaces: readonly SurfaceEntry[], standing: (id: string) 
     .join('\n');
 }
 
+/** A grace timer that runs this much later than it was set for says the page was asleep, not that the computer was quiet. */
+const QUIET_SLEEP_SLACK_MS = 2_000;
+
 export class ShellRuntime {
   readonly appVersion: string;
   readonly appBuild: number;
@@ -311,6 +314,7 @@ export class ShellRuntime {
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;
     this.#quiet = new QuietBook(this.#now, options.quietGraceMs);
+    this.#watchSight();
     this.#passkey = options.passkey ?? (() => undefined);
     this.#daemonless = options.daemonless ?? { views: new Map(), location: () => '' };
     this.#halves = new HalfCache(
@@ -1157,15 +1161,48 @@ export class ShellRuntime {
       return;
     }
     if (!this.#quiet.note(daemon, this.#answers(daemon))) return;
+    this.#armQuiet(daemon);
+  }
+
+  /** The one timer that wakes the page when the grace of a silence runs out. */
+  #armQuiet(daemon: string): void {
     const left = this.#quiet.graceLeft(daemon);
     if (left === undefined || left <= 0) return;
     clearTimeout(this.#quietTimers.get(daemon));
+    const armedAt = this.#now();
     const timer = setTimeout(() => {
       this.#quietTimers.delete(daemon);
+      // A timer that ran far later than it was set for means the page was asleep (a phone in a pocket): that time was not listening.
+      if (this.#now() - armedAt > left + QUIET_SLEEP_SLACK_MS) {
+        this.resumed();
+        return;
+      }
       this.#changed();
     }, left + 1);
     (timer as { unref?: () => void }).unref?.();
     this.#quietTimers.set(daemon, timer);
+  }
+
+  /**
+   * The page is in sight again after being hidden, frozen or asleep: it has not been listening, so it assumes every computer answers and the
+   * grace of each silence begins now (`quiet.ts`). Called when the tab shows again, when a frozen page is restored, and by the timer above.
+   */
+  resumed(): void {
+    for (const daemon of this.#quiet.resume()) this.#armQuiet(daemon);
+    this.#changed();
+  }
+
+  /** Listens for the page coming back into sight: `visibilitychange` to visible, `pageshow` and `resume` (a frozen page thawing). */
+  #watchSight(): void {
+    const page = globalThis.document;
+    if (page === undefined) return;
+    const back = (): void => {
+      if (page.visibilityState === 'hidden') return;
+      this.resumed();
+    };
+    page.addEventListener('visibilitychange', back);
+    globalThis.addEventListener?.('pageshow', back);
+    page.addEventListener('resume', back);
   }
 
   /** Whether this page was refused on this machine (`4403`): the frame says so and offers to pair again. */

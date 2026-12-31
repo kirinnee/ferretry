@@ -8418,6 +8418,14 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/bypass",
+      "minimum": "authenticated",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "POST /v1/chatgpt-signin/logins/:login/sign-out",
       "minimum": "operator",
       "caller": "person",

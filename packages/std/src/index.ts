@@ -12,6 +12,7 @@ export * from './harness-command.ts';
 export * from './harness-process.ts';
 export * from './secret-names.ts';
 export * from './drawn-text.ts';
+export * from './plain-words.ts';
 export * from './git-providers.ts';
 export * from './fts-query.ts';
 export * from './looks-alike.ts';

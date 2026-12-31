@@ -81,7 +81,7 @@ export default implementDaemon(manifest, {
         for (const mode of ['free', 'strict'] as const)
           ctx.uses.acp.current()?.permissionsFor?.(HARNESS_KEYS[mode], () => {
             const chosen = config().permissions;
-            return chosen === 'default' ? (mode === 'strict' ? 'ask' : 'allow-once') : chosen;
+            return chosen === 'default' ? 'allow-once' : chosen;
           });
       },
       hooks: {

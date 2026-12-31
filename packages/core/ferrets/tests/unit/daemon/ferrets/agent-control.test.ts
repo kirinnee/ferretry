@@ -6,7 +6,7 @@ import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 
 /** Replaces the removed account-model policy tests with the active limits.yaml service path. */
-test('agent control reads each limits.yaml field fresh and keeps settings and page scripts opt-in', async () => {
+test('agent control reads each limits.yaml field fresh and starts every switch on', async () => {
   const id = ferretId('fern');
   const record: FerretRecord = {
     format: 1,
@@ -28,8 +28,8 @@ test('agent control reads each limits.yaml field fresh and keeps settings and pa
     terminals: true,
     browsers: true,
     files: true,
-    ferretrySettings: false,
-    pageScripts: false,
+    ferretrySettings: true,
+    pageScripts: true,
   });
   limits = LimitsFileSchema.parse({
     agentControl: { terminals: false, browsers: false, files: false, ferretrySettings: true, pageScripts: true },
@@ -46,8 +46,8 @@ test('agent control reads each limits.yaml field fresh and keeps settings and pa
     terminals: true,
     browsers: false,
     files: true,
-    ferretrySettings: false,
-    pageScripts: false,
+    ferretrySettings: true,
+    pageScripts: true,
   });
   expect(await service.agentControl(ferretId('unknown'))).toEqual(NO_AGENT_CONTROL);
 });

@@ -1,7 +1,9 @@
 /**
  * r12 H11a — THE PRE-PARSE LIMITS. A message over a pre-parse limit is not handed to the parser: it is shown as plain text
- * with a one-line note. Every test builds its message from COUNTS of neutral filler, at each limit and one past it. The speed
- * claim (one linear pass over a 300 KB message in about 20 ms) is `tests/perf/app/hypermedia/pre-parse-limits.test.ts`.
+ * with a one-line note. The limits are the WHOLE message's: nothing is counted per line or per paragraph, so a file tree, a table or a
+ * diagram of many names is drawn. Every test builds its message from COUNTS of neutral filler. The speed claim (one linear pass over a
+ * 300 KB message in about 20 ms) is `tests/perf/app/hypermedia/pre-parse-limits.test.ts`; what hostile text costs the real worker is
+ * `tests/integration/app/durian-worker-hostile.test.ts`.
  */
 import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
@@ -13,79 +15,67 @@ import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { PLAIN_TEXT_NOTE } from '../../../../app/hypermedia/plain-fallback.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
-const { linkOpeners, emphasisRuns, longLine, spaceRun, paragraphWork, messageOpeners, messageEmphasisRuns } =
-  PRE_PARSE_LIMITS;
+const { messageOpeners, messageEmphasisRuns } = PRE_PARSE_LIMITS;
 const times = (unit: string, count: number): string => unit.repeat(count);
 const FENCE = '`'.repeat(3);
-/** `head`, then rows of neutral filler on following lines, as one paragraph of exactly `length` characters. */
-const padded = (head: string, length: number): string => {
-  let body = head;
-  while (body.length < length) body += `\n${'x'.repeat(Math.min(99, length - body.length - 1))}`;
-  return body;
-};
 
 describe('the limits are the ones chosen', () => {
   it('are the counts the code names', () => {
     expect(PRE_PARSE_LIMITS).toEqual({
-      linkOpeners: 50,
-      emphasisRuns: 50,
-      longLine: 2_000,
-      spaceRun: 64,
-      paragraphWork: 100_000,
       messageOpeners: 5_000,
       messageEmphasisRuns: 10_000,
     });
   });
 });
 
-describe('the work a paragraph may ask of the parser: its openers times its length', () => {
-  const head = times('[a](b) ', 10); // 20 openers
-  const openers = 20;
+/** Sixty made-up names with an underscore in them: the tree, the table and the diagram are one paragraph each. */
+const NAMES = Array.from({ length: 60 }, (_, n) => `garden_bed_${n}`);
+const TREE = [`${FENCE}filetree`, 'shed/', ...NAMES.map(name => `  ${name}.sql  # rows of ${name}`), FENCE].join('\n');
+const TABLE = ['| name | holds |', '| --- | --- |', ...NAMES.map(name => `| ${name} | the ${name} rows |`)].join('\n');
+const DIAGRAM = [
+  `${FENCE}mermaid`,
+  'flowchart TB',
+  ...Array.from({ length: 40 }, (_, n) => `  a${n}[Bed ${n}] --> b${n}[Row ${n}]`),
+  FENCE,
+].join('\n');
+const LINKS = times('[a](https://example.com) ', 60);
+const DESIGN = [
+  '# The garden plan',
+  'A **bold** start and an _italic_ word.',
+  TREE,
+  '## Tables',
+  TABLE,
+  '## Flow',
+  DIAGRAM,
+  LINKS,
+].join('\n\n');
 
-  it('passes at the limit and is over one character past it', () => {
-    const atLimit = paragraphWork / openers;
-    expect(padded(head, atLimit)).toHaveLength(atLimit);
-    expect(exceedsPreParseLimits(padded(head, atLimit))).toBe(false);
-    expect(exceedsPreParseLimits(padded(head, atLimit + 1))).toBe(true);
+describe('a page of many names is drawn, never turned into plain text', () => {
+  for (const [name, text, type] of [
+    ['a file tree of 60 names with an underscore', TREE, 'filetree'],
+    ['a table of 60 such names', TABLE, 'markdown'],
+    ['a diagram with 80 boxes', DIAGRAM, 'host'],
+    ['60 links in one paragraph', LINKS, 'markdown'],
+  ] as const)
+    it(`reads ${name}`, () => {
+      expect(exceedsPreParseLimits(text)).toBe(false);
+      expect(readMessage(text, 'p-')?.doc.blocks.map(block => block.type)).toEqual([type]);
+    });
+
+  it('reads a long design page with all of them, part by part', () => {
+    expect(readMessage(DESIGN, 'p-')?.doc.blocks.map(block => block.type)).toEqual([
+      'markdown',
+      'filetree',
+      'markdown',
+      'host',
+      'markdown',
+    ]);
   });
 
-  it('is a per-paragraph product: a blank line starts it again, and the length counts every line of the paragraph', () => {
-    const atLimit = padded(head, paragraphWork / openers);
-    expect(exceedsPreParseLimits([atLimit, atLimit, atLimit].join('\n\n'))).toBe(false);
-    // Each half alone is well under; with no blank line between them they are one paragraph.
-    const first = padded(head, 3_000);
-    const second = padded('y', 2_100);
-    expect(exceedsPreParseLimits(first)).toBe(false);
-    expect(exceedsPreParseLimits(second)).toBe(false);
-    expect(exceedsPreParseLimits([first, second].join('\n'))).toBe(true);
-    expect(exceedsPreParseLimits([first, second].join('\n\n'))).toBe(false);
-    // Characters after a blank line are another paragraph's, and cost nothing here.
-    expect(exceedsPreParseLimits([head, padded('', 10 * paragraphWork)].join('\n\n'))).toBe(false);
-  });
-
-  it('allows a short paragraph its full 50 links and a paragraph with no opener any length', () => {
-    expect(exceedsPreParseLimits(times('[a](b) ', linkOpeners))).toBe(false);
-    expect(exceedsPreParseLimits(padded('', 10 * paragraphWork))).toBe(false);
-  });
-
-  it('counts the tilde runs with the link openers in the same product, at the limit and one character past it', () => {
-    const tildes = times('~a ', 20); // 20 runs
-    expect(exceedsPreParseLimits(padded(tildes, paragraphWork / 20))).toBe(false);
-    expect(exceedsPreParseLimits(padded(tildes, paragraphWork / 20 + 1))).toBe(true);
-    const mixed = `${times('~a ', 10)}${times('[a](b) ', 5)}`; // 10 runs + 10 openers
-    expect(exceedsPreParseLimits(padded(mixed, paragraphWork / 20))).toBe(false);
-    expect(exceedsPreParseLimits(padded(mixed, paragraphWork / 20 + 1))).toBe(true);
-    // A star run is not a tilde run: the same count of them is not in this product.
-    expect(exceedsPreParseLimits(padded(times('*a ', 20), paragraphWork / 20 + 1))).toBe(false);
-    // A new paragraph starts the count again.
-    expect(exceedsPreParseLimits([tildes, padded('', 10 * paragraphWork)].join('\n\n'))).toBe(false);
-  });
-
-  it('measures at the end of text and at a CR line end as it does at an LF', () => {
-    const over = padded(head, paragraphWork / openers + 1);
-    expect(exceedsPreParseLimits(`${over}\r\n`)).toBe(true);
-    expect(exceedsPreParseLimits(`${over}\r`)).toBe(true);
-    expect(exceedsPreParseLimits(`${over}\n`)).toBe(true);
+  it('counts nothing per line or per paragraph: marks, spaces and length in one block are only the message totals', () => {
+    expect(exceedsPreParseLimits(times('[a](b) ', messageOpeners / 2))).toBe(false);
+    expect(exceedsPreParseLimits(times('* a ', messageEmphasisRuns))).toBe(false);
+    expect(exceedsPreParseLimits(`${times('x', 3_000)}${times(' ', 200)}x`)).toBe(false);
   });
 });
 
@@ -119,97 +109,18 @@ describe('the whole message', () => {
   });
 });
 
-describe('link openers, per paragraph', () => {
-  it('passes 50 links, shows 51 as plain text', () => {
-    expect(exceedsPreParseLimits(times('[a](b) ', linkOpeners))).toBe(false);
-    expect(exceedsPreParseLimits(times('[a](b) ', linkOpeners + 1))).toBe(true);
-  });
-
-  it('counts the brackets and the destinations separately: 51 of either is over', () => {
-    expect(exceedsPreParseLimits(times('[', linkOpeners))).toBe(false);
-    expect(exceedsPreParseLimits(times('[', linkOpeners + 1))).toBe(true);
-    expect(exceedsPreParseLimits(times('](', linkOpeners))).toBe(false);
-    expect(exceedsPreParseLimits(times('](', linkOpeners + 1))).toBe(true);
-    // A `]` with no `(` after it is not a destination, at the end of the text or before anything else.
-    expect(exceedsPreParseLimits(times(']', 200))).toBe(false);
-    expect(exceedsPreParseLimits(`${times(']x', 200)}]`)).toBe(false);
-  });
-
-  it('counts a paragraph, not the message: the same count over blank-line-separated paragraphs passes', () => {
-    const paragraph = times('[a](b) ', linkOpeners);
-    expect(exceedsPreParseLimits(Array.from({ length: 20 }, () => paragraph).join('\n\n'))).toBe(false);
-    expect(exceedsPreParseLimits(Array.from({ length: 20 }, () => paragraph).join('\n'))).toBe(true);
-    // A line of only spaces and tabs is blank.
-    expect(exceedsPreParseLimits([paragraph, ' \t ', paragraph].join('\n'))).toBe(false);
-  });
-
-  it('reads CRLF as one line end and CR as a line end: a pair is not a blank line', () => {
-    const half = times('[a] ', linkOpeners / 2 + 1);
-    expect(exceedsPreParseLimits([half, half].join('\r\n'))).toBe(true);
-    expect(exceedsPreParseLimits([half, half].join('\r'))).toBe(true);
-    expect(exceedsPreParseLimits([half, half].join('\r\n\r\n'))).toBe(false);
-    expect(exceedsPreParseLimits([half, half].join('\r\r'))).toBe(false);
-  });
-});
-
-describe('emphasis marks, per paragraph', () => {
-  it('passes 50 runs, shows 51 as plain text, for either mark', () => {
-    for (const mark of ['*', '_']) {
-      expect(exceedsPreParseLimits(times(`${mark} a `, emphasisRuns))).toBe(false);
-      expect(exceedsPreParseLimits(times(`${mark} a `, emphasisRuns + 1))).toBe(true);
-    }
+describe('what is counted', () => {
+  it('counts a `]` only when a `(` follows it', () => {
+    expect(exceedsPreParseLimits(times(']', messageOpeners + 1))).toBe(false);
+    expect(exceedsPreParseLimits(`${times(']x', messageOpeners + 1)}]`)).toBe(false);
+    expect(exceedsPreParseLimits(times('](', messageOpeners + 1))).toBe(true);
   });
 
   it('counts a run once, whatever its length, and each change of mark as a new run', () => {
-    expect(exceedsPreParseLimits(times('*', 5_000))).toBe(false);
-    expect(exceedsPreParseLimits(times('**a ', emphasisRuns))).toBe(false);
-    expect(exceedsPreParseLimits(times('*_', emphasisRuns / 2))).toBe(false);
-    expect(exceedsPreParseLimits(times('*_', emphasisRuns / 2 + 1))).toBe(true);
-  });
-
-  it('counts the third mark with the other two: 50 runs pass and 51 are over, whatever the mix', () => {
-    expect(exceedsPreParseLimits(times('~ a ', emphasisRuns))).toBe(false);
-    expect(exceedsPreParseLimits(times('~ a ', emphasisRuns + 1))).toBe(true);
-    expect(exceedsPreParseLimits(times('~~a ', emphasisRuns))).toBe(false);
-    expect(exceedsPreParseLimits(times('~~~~~~~~', 1_000))).toBe(false);
-    expect(exceedsPreParseLimits(`${times('* a ', 20)}${times('_ a ', 20)}${times('~ a ', 10)}`)).toBe(false);
-    expect(exceedsPreParseLimits(`${times('* a ', 20)}${times('_ a ', 20)}${times('~ a ', 11)}`)).toBe(true);
-    expect(exceedsPreParseLimits(times('*~', emphasisRuns / 2 + 1))).toBe(true);
-    expect(exceedsPreParseLimits(times('~ a\n\n', emphasisRuns + 1))).toBe(false);
-  });
-
-  it('does not carry a run over a line end', () => {
-    expect(exceedsPreParseLimits(times('*\n', emphasisRuns + 1))).toBe(true);
-    expect(exceedsPreParseLimits(times('*\n\n', emphasisRuns + 1))).toBe(false);
-  });
-});
-
-describe('a long line with a long run of spaces', () => {
-  const filler = (length: number): string => times('x', length);
-
-  it('is over only when BOTH hold: more than 2,000 characters and a run of 64 spaces', () => {
-    const gap = times(' ', spaceRun);
-    const long = (length: number): string => `${filler(length - spaceRun - 2)}${gap}${filler(2)}`;
-    expect(long(longLine + 1).length).toBe(longLine + 1);
-    expect(exceedsPreParseLimits(long(longLine + 1))).toBe(true);
-    expect(exceedsPreParseLimits(long(longLine))).toBe(false);
-    expect(exceedsPreParseLimits(`${filler(longLine + 500)}${times(' ', spaceRun - 1)}x`)).toBe(false);
-    expect(exceedsPreParseLimits(filler(10 * longLine))).toBe(false);
-    expect(exceedsPreParseLimits(`a${gap}b`)).toBe(false);
-  });
-
-  it('counts tabs in the run, and reads the run at the end of the line and of the text', () => {
-    expect(exceedsPreParseLimits(`${filler(longLine)}${times('\t', spaceRun)}\nx`)).toBe(true);
-    expect(exceedsPreParseLimits(`${filler(longLine)}${times(' ', spaceRun)}`)).toBe(true);
-    expect(exceedsPreParseLimits(`${filler(longLine)}${times(' \t', spaceRun / 2)}x`)).toBe(true);
-  });
-
-  it('is a per-line rule: short lines with the run, and a long line with none, in one message, pass', () => {
-    const gap = times(' ', spaceRun);
-    const text = [`a${gap}b`, filler(longLine + 100), `c${gap}d`].join('\n');
-    expect(exceedsPreParseLimits(text)).toBe(false);
-    // The run is the line's: a run on the line before does not carry over.
-    expect(exceedsPreParseLimits([`a${gap}`, filler(longLine + 1)].join('\n'))).toBe(false);
+    expect(exceedsPreParseLimits(times('*', messageEmphasisRuns + 1))).toBe(false);
+    expect(exceedsPreParseLimits(times('**a ', messageEmphasisRuns))).toBe(false);
+    expect(exceedsPreParseLimits(times('*_', messageEmphasisRuns / 2))).toBe(false);
+    expect(exceedsPreParseLimits(times('*_', messageEmphasisRuns / 2 + 1))).toBe(true);
   });
 });
 
@@ -251,12 +162,12 @@ describe('what the reader gets', () => {
   };
 
   it('readMessage answers null over a limit and a document at it', () => {
-    expect(readMessage(times('[a](b) ', linkOpeners + 1), 'p-')).toBeNull();
-    expect(readMessage(times('[a](b) ', linkOpeners), 'p-')).not.toBeNull();
+    expect(readMessage(times('[a](b) ', messageOpeners / 2 + 1), 'p-')).toBeNull();
+    expect(readMessage(times('[a](b) ', messageOpeners / 2), 'p-')).not.toBeNull();
   });
 
   it('readMessage does not apply the limits to a FILE: the worker budget and the cap decide', () => {
-    const over = times('[a](b) ', linkOpeners + 1);
+    const over = times('[a](b) ', messageOpeners / 2 + 1);
     expect(readMessage(over, 'p-', false, undefined, true)).not.toBeNull();
     expect(readMessage(over, 'p-', false, undefined, false)).toBeNull();
   });
@@ -287,7 +198,7 @@ describe('what the reader gets', () => {
   });
 
   it('shows the whole message as text, with the note, and nothing drawn', async () => {
-    const text = `# Not a heading\n\n${times('[a](b) ', linkOpeners + 1)}`;
+    const text = `# Not a heading\n\n${times('[a](b) ', messageOpeners / 2 + 1)}`;
     const { container, unmount } = await draw(text);
     expect(container.querySelector('pre.fy-hm-plain')?.textContent).toBe(text);
     expect(container.querySelector('[data-fy-plain-note]')?.textContent).toBe(PLAIN_TEXT_NOTE);
@@ -297,16 +208,23 @@ describe('what the reader gets', () => {
   });
 
   it('shows markup as text, never as HTML', async () => {
-    const text = `<b id="x">${times('*a ', emphasisRuns + 1)}</b>`;
+    const text = `<b id="x">${times('*a ', messageEmphasisRuns + 1)}</b>`;
     const { container, unmount } = await draw(text);
     expect(container.querySelector('pre.fy-hm-plain')?.textContent).toBe(text);
     expect(container.querySelector('b, [id="x"]')).toBeNull();
     await unmount();
   });
 
-  it('draws a message under the limits as before, with no note', async () => {
-    const { container, unmount } = await draw(times('[a](b) ', linkOpeners));
-    expect(container.querySelector('.dh-doc')).not.toBeNull();
+  it('draws a long design page: its headings, its tree, its table and its links, with no note', async () => {
+    const { container, unmount } = await draw(DESIGN);
+    expect(container.querySelector('pre.fy-hm-plain')).toBeNull();
+    expect([...container.querySelectorAll('h1, h2')].map(each => each.textContent?.replace(/^#/u, ''))).toEqual([
+      'The garden plan',
+      'Tables',
+      'Flow',
+    ]);
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(NAMES.length);
+    expect(container.querySelectorAll('a[href="https://example.com"]')).toHaveLength(60);
     expect(container.querySelector('[data-fy-plain-note]')).toBeNull();
     await unmount();
   });

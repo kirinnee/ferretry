@@ -42,5 +42,6 @@ export * as link from './link/index.ts';
 export * as session from './session/index.ts';
 export * as state from './state/index.ts';
 export * as config from './config/index.ts';
+export { bypass, type Bypass, type BypassSources } from './bypass/bypass.ts';
 
 export { lockPrivateFile } from './adapters/private-file-lock.ts';

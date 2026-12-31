@@ -411,6 +411,18 @@ describe('one act: the bottom button', () => {
     }
     expect(page.pressed).toHaveLength(3);
   });
+  it('refused because a newer version came: the page draws that one, and says beside its button why nothing was sent', async () => {
+    const page = await open(['F1'], [act('F1')]);
+    page.refuseWith(Object.assign(new Error('x'), { status: 409, code: 'ask_changed' }));
+    await click(page.root, '[data-answer="act:no"]');
+    await page.becomes([act('F1', { id: 'A11', version: 2, asked: 1 })]);
+    expect(page.find('[data-act-line="F1"]')?.textContent).toContain('It changed while you read it. Look again');
+    page.refuseWith(undefined);
+    await click(page.root, '[data-answer="act:no"]');
+    await settle();
+    expect(page.pressed.map(each => each.id)).toEqual(['A10', 'A11']);
+    expect(page.find('[data-act-line="F1"]')).toBeNull();
+  });
   it('another version on the screen than the one asked about takes no yes', async () => {
     const page = await open(['F1'], [act('F1')], { says: { newest: 2 } });
     await page.tab('The work of F1');

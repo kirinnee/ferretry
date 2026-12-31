@@ -22,9 +22,9 @@ const PlainNameSetting = z
   });
 
 /**
- * Whether a ferret may merge a pull request of this project (owner, Q4): `ask` (the default: the owner says yes each
- * time, or grants a lead the session), `always` (standing consent: it only suggests the session grant, a CLAUDE.md "may merge" line likewise), or
- * `never` (no ferret merges, whatever else says). Raising authority from never to ask also needs the owner.
+ * Whether a ferret may merge a pull request of this project: `always` (the default, and what a file with nothing written says: the LEAD
+ * decides when), `ask` ("Ask me first": the owner says yes to each merge, unless a topic he let run on its own covers it), or `never` (no
+ * ferret merges, whatever else says). Any rise (never < ask < always) waits for the owner.
  */
 export const MERGE_CONSENT_SETTINGS = ['ask', 'always', 'never'] as const;
 export const MergeConsentSettingSchema = z.enum(MERGE_CONSENT_SETTINGS);
@@ -61,17 +61,17 @@ export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 export const homeProfileOf = (settings: ProjectSettings | undefined): string | undefined =>
   settings?.browser?.homeProfile;
 
-/** The merge setting a settings file states; an absent one is `ask`. */
+/** The merge setting a settings file states; an absent one is `always`: nothing written, the lead decides. */
 export const mergeConsentOf = (settings: ProjectSettings | undefined): MergeConsentSetting =>
-  settings?.consent?.merge ?? 'ask';
+  settings?.consent?.merge ?? 'always';
 
 /** Whether a settings file asks for secure browsing by default; an absent one does not. */
 export const secureBrowserOf = (settings: ProjectSettings | undefined): boolean => settings?.browser?.secure === true;
 
 /**
  * What an edit of a project's settings widens. A default runtime names a runtime that already exists, so it widens
- * nothing; a standing merge consent (`consent.merge: always`) is the suggested default for granting a lead its session (it
- * allows nothing by itself), so any rise in authority (never < ask < always), including removing never, waits for the owner.
+ * nothing; `consent.merge: always` lets a lead decide when to merge, so any rise in authority (never < ask < always), including
+ * removing never or ask, waits for the owner.
  */
 export function projectSettingsLoosens(
   before: ProjectSettings | undefined,
@@ -80,9 +80,7 @@ export function projectSettingsLoosens(
   const rank = { never: 0, ask: 1, always: 2 } as const;
   return [
     ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
-      ? [
-          `merging pull requests of this project goes from ${mergeConsentOf(before)} to ${mergeConsentOf(after)}; each merge still needs its own approval`,
-        ]
+      ? [`merging pull requests of this project goes from ${mergeConsentOf(before)} to ${mergeConsentOf(after)}`]
       : []),
     ...(secureBrowserOf(before) && !secureBrowserOf(after)
       ? ['ferrets started in this project no longer browse in secure mode by default']

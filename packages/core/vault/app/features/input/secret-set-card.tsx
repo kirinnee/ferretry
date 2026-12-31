@@ -49,6 +49,8 @@ export interface SecretSetCardProps {
   readonly client: VaultClient;
   readonly agentName?: string;
   readonly onDone: () => void;
+  /** The machine took his press (a send, a save, a cancel): the words he left in the host's message box follow it. */
+  readonly onTaken?: () => void;
   readonly onRefresh?: () => void;
   readonly onHold?: (holding: boolean, settled?: string) => void;
   readonly embedded?: boolean;
@@ -60,7 +62,16 @@ const isSecret = (row: SecretRow): row is SecretRowOf => row.kind === 'secret';
 const scopeNote = (fact: Pick<Fact, 'scope'> | undefined): string =>
   fact?.scope === 'project' ? PROJECT_NOTE : fact?.scope === 'ferret' ? FERRET_NOTE : MACHINE_NOTE;
 
-export function SecretSetCard({ request, client, agentName, onDone, onRefresh, onHold, embedded }: SecretSetCardProps) {
+export function SecretSetCard({
+  request,
+  client,
+  agentName,
+  onDone,
+  onTaken,
+  onRefresh,
+  onHold,
+  embedded,
+}: SecretSetCardProps) {
   const target = request.target;
   const rows = target.kind === 'secrets' ? target.rows : [];
   const facts = request.observed?.kind === 'secrets' ? request.observed.rows : undefined;
@@ -184,6 +195,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         ...(finish ? { finish: true } : {}),
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
+      onTaken?.();
       if (result.state === 'pending') {
         onHold?.(false);
         onRefresh?.();
@@ -207,6 +219,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     setSending(true);
     try {
       await cancelInput(client, request);
+      onTaken?.();
       onHold?.(false, 'Dismissed.');
       onDone();
     } catch (cause) {

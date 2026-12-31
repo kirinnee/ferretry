@@ -242,6 +242,7 @@ export default implementDaemon(manifest, {
             agenda: !isBackground(summary) && ((await modeStore.recorded(ferret)) ?? config().agendaMode),
           };
         },
+        working: async ferret => (await ferrets.get(ferret as FerretId))?.state === 'working',
         tail: async (ferret, limit) => {
           const read = await uses.conversation.current()?.transcriptEvents(ferret as FerretId, { limit });
           // The line a switch left under a message is not the sender's.

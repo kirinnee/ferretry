@@ -54,29 +54,17 @@ export const loginLeft = (row: UsageAccountView | null, now: number): LoginLeft 
   };
 };
 
-/** At a quarter left or less a person asks when it is full again; above it they do not. */
-const SOON_GONE = 25;
+/** Under 0, the least a reading can be: a login nobody read. */
+const NOT_READ = -1;
 
 /**
- * The same as ONE number, for a row: the tighter window, with when it is full again only once that matters, or the money. Nothing
- * when nothing was measured: a person can decide nothing with "no usage data".
- */
-export const tightestLeft = (row: UsageAccountView | null, now: number): Omit<LoginLeft, 'note'> => {
-  const { fiveHour, week, money } = loginLeft(row, now);
-  const brief = (window: NonNullable<LoginLeft['week']>) => (window.left <= SOON_GONE ? window : { left: window.left });
-  if (fiveHour !== undefined && (week === undefined || fiveHour.left < week.left)) return { fiveHour: brief(fiveHour) };
-  if (week !== undefined) return { week: brief(week) };
-  return money === undefined ? {} : { money };
-};
-
-/**
- * How much a login has left, 0 to 100, for "the one with the most left first". The tighter of its two windows decides. Money and
- * a login nobody measured have no percentage: money that is there goes above a half-used window, not measured just below it,
- * so neither ever hides a login that is known to be fresh, nor sits under one that is nearly spent.
+ * How much a login has left, 0 to 100, for "the one with the most left first". The tighter of its two windows decides. Money has no
+ * percentage: money that is there goes above a half-used window, money that is gone at the bottom of the readings. A login nobody
+ * read comes after every one that was read: it is not a guess in the middle of the list.
  */
 export const leftRank = (row: UsageAccountView | null, now: number): number => {
   const { fiveHour, week } = loginLeft(row, now);
   if (fiveHour !== undefined || week !== undefined) return Math.min(fiveHour?.left ?? 100, week?.left ?? 100);
   if (row?.balance !== undefined) return row.balance.amount > 0 ? 51 : 0;
-  return 49;
+  return NOT_READ;
 };

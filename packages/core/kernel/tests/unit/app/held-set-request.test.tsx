@@ -57,6 +57,7 @@ function card(
 ) {
   const recorded = recordingClient((route, init) => reply(route, init?.body));
   const done: string[] = [];
+  const taken: string[] = [];
   const element = (
     <HeldSetCard
       client={recorded.client}
@@ -65,10 +66,11 @@ function card(
       {...(extra.askSetPasskey === undefined ? {} : { askSetPasskey: extra.askSetPasskey })}
       onLooked={each => void done.push(`looked ${each.path}`)}
       onDone={() => void done.push('done')}
+      onTaken={() => void taken.push('taken')}
       onRefresh={() => void done.push('refresh')}
     />
   );
-  return { ...recorded, done, element };
+  return { ...recorded, done, taken, element };
 }
 
 describe('the card of a list of held changes', () => {
@@ -211,6 +213,36 @@ describe('the card of a list of held changes', () => {
     expect(left).not.toContain('logins/a.yaml');
     expect(w.done).toContain('refresh');
     await view.unmount();
+  });
+
+  it('says the machine took his press once it decided something: all of it, or a part of it with some left; never when nothing was decided or it was refused', async () => {
+    const all = card(() => everyone(FILES));
+    const first = await mount(all.element);
+    await press(first.container, '[data-held-set-allow]');
+    expect(all.taken).toEqual(['taken']);
+    await first.unmount();
+    const part = card(() => ({
+      results: [
+        { path: 'logins/a.yaml', outcome: 'confirmed' },
+        { path: 'runtimes/a.yaml', outcome: 'changed' },
+        { path: 'models/a.yaml', outcome: 'confirmed' },
+      ],
+    }));
+    const second = await mount(part.element);
+    await press(second.container, '[data-held-set-allow]');
+    expect(second.container.querySelector('[data-held-set-left]')).not.toBeNull();
+    expect(part.taken).toEqual(['taken']);
+    await second.unmount();
+    const none = card(() => ({ results: FILES.map(each => ({ path: each.path, outcome: 'changed' })) }));
+    const third = await mount(none.element);
+    await press(third.container, '[data-held-set-allow]');
+    expect(none.taken).toEqual([]);
+    await third.unmount();
+    const refused = card(() => demand('confirm-set:v1:abc'), { askSetPasskey: async () => false });
+    const fourth = await mount(refused.element);
+    await press(fourth.container, '[data-held-set-allow]');
+    expect(refused.taken).toEqual([]);
+    await fourth.unmount();
   });
 
   it('a Refuse that is answered with a step-up never asks a passkey and never sends an approve', async () => {

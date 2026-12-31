@@ -18,6 +18,7 @@ const config = (nearLimitPercent?: number): WardenConfig => ({
     ...DEFAULT_WARDEN_CONFIG.autoMove,
     enabled: true,
     when: ['rate_limited'],
+    minHeadroomPercent: 20,
     ...(nearLimitPercent === undefined ? {} : { nearLimitPercent }),
   } as WardenConfig['autoMove'],
 });
@@ -135,7 +136,13 @@ function rig(parts: Parts = {}) {
       ],
       tools: [tool('claude', true)],
     });
-  const moves: { sessionId: string; agent: string; note?: string; atBreak?: true }[] = [];
+  const moves: {
+    sessionId: string;
+    agent: string;
+    note?: string;
+    atBreak?: true;
+    noteIfCut?: { note: string; sinceMs: number };
+  }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
   const proposedFor = new Set<string>();
@@ -200,6 +207,7 @@ function rig(parts: Parts = {}) {
         agent: request.agent,
         ...(request.note === undefined ? {} : { note: request.note }),
         ...(request.atBreak === undefined ? {} : { atBreak: request.atBreak }),
+        ...(request.noteIfCut === undefined ? {} : { noteIfCut: request.noteIfCut }),
       });
       agents.set(sessionId, request.agent);
     },
@@ -776,6 +784,55 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.ledger().sessions.s1?.asked).toBeUndefined();
     });
 
+    describe('a look just as a message goes in: at rest, at no limit yet, and no job named', () => {
+      const job = { pid: 9, command: 'bun run dev' };
+      /** The wait began at NOW under a limit that ends then (`undefined`: nobody knows), and the next look found the ferret so. */
+      const goingIn = async (resetAt: number | undefined) => {
+        const seen = { jobs: [job] as Parts['jobs'] };
+        const r = rig({
+          source: 100,
+          refusal: () => helper('refused'),
+          get jobs() {
+            return seen.jobs;
+          },
+        });
+        const plain = view('s1', 'your-turn', 'auto', 'rate_limited');
+        const atLimit =
+          resetAt === undefined
+            ? plain
+            : ({
+                ...plain,
+                state: { ...plain.state, quota: { resetAt } },
+              } as WardenSessionView);
+        const look = async (limited: boolean, jobs: Parts['jobs'], seconds: number) => {
+          seen.jobs = jobs;
+          await r.sweep([limited ? atLimit : view('s1')], config(), NOW + seconds * 1000);
+          return r.ledger().sessions.s1?.asked?.at;
+        };
+        const began = await look(true, [job], 0);
+        expect(began).toBe(new Date(NOW).toISOString());
+        const after = await look(false, [], 15);
+        expect(r.tries()).toBe(1);
+        return { look, began, after };
+      };
+      const HOUR = 3_600_000;
+
+      it('should leave the wait as it began, under the same limit', async () => {
+        const { look, began, after } = await goingIn(NOW + HOUR);
+        expect([after, await look(true, [job], 30)]).toEqual([began, began]);
+      });
+
+      it('should end it when the ferret stays at no limit for more than three minutes', async () => {
+        const { look, began } = await goingIn(NOW + HOUR);
+        expect([await look(false, [], 190), await look(false, [], 200)]).toEqual([began, undefined]);
+      });
+
+      it('should end it at once, as ever, when nobody knows when the limit ends', async () => {
+        const { look, after } = await goingIn(undefined);
+        expect([after, await look(true, [job], 30)]).toEqual([undefined, new Date(NOW + 30_000).toISOString()]);
+      });
+    });
+
     it('should drop the wait with the move itself when the ferret is moved at a break: it was for the login it left', async () => {
       const seen = { jobs: [{ pid: 9, command: 'bun run dev' }] as Parts['jobs'] };
       const r = rig({
@@ -820,6 +877,22 @@ describe('moving a ferret before its login is cut off', () => {
       await tryIt(r, 'at work');
       expect(r.refusals.map(row => [row.code, row.reason])).toEqual([['refused', undefined]]);
     });
+  });
+
+  it('should bring words for a ferret at rest whose turn turns out to be cut, and for no other', async () => {
+    const [resting, working, limited] = [rig(), rig({ source: 98 }), rig({ source: 100 })];
+    await resting.sweep([view('s1')]);
+    await working.atBreak('s1');
+    await limited.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')]);
+    expect(resting.moves[0]?.note).toBeUndefined();
+    const { note, ...which } = resting.moves[0]?.noteIfCut ?? {};
+    // True on both logins: a move that fails here starts it again on the one it left.
+    expect(note).toContain('was moving you from claude-a-wrapper to claude-b-wrapper because');
+    expect(note).toContain('go on with it where it stopped');
+    // A cut of this moment, by the time of the look.
+    expect(which).toEqual({ sinceMs: NOW - 60_000 });
+    expect([working.moves[0]?.noteIfCut, limited.moves[0]?.noteIfCut]).toEqual([undefined, undefined]);
+    expect([working.moves.length, limited.moves.length]).toEqual([1, 1]);
   });
 
   it('should leave a ferret on a limit to today\u2019s rule, unchanged', async () => {

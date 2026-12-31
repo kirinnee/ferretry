@@ -533,6 +533,7 @@ flag	browser type --secret
 flag	browser type --session
 flag	browser type --stdin
 flag	browser type -s
+flag	bypass --why
 flag	compact-at --json
 flag	config check --json
 flag	config confirm --etag
@@ -586,6 +587,7 @@ flag	daemon simple --no-restart
 flag	daemon status --json
 flag	daemon which --json
 flag	ddd --json
+flag	ddd check --json
 flag	ddd set --cross
 flag	device grant --configure
 flag	device grant --no-configure
@@ -2004,6 +2006,7 @@ flag	worktrees --json
 flag	writing --json
 flag	writing reset --json
 flag	writing set --json
+route	POST /v1/bypass
 route	account_hint
 route	account_propose
 route	avatar_video_status
@@ -3191,6 +3194,7 @@ verb	browser start
 verb	browser status
 verb	browser stop
 verb	browser type
+verb	bypass
 verb	card
 verb	compact-at
 verb	config check
@@ -3237,6 +3241,7 @@ verb	daemon uninstall
 verb	daemon update
 verb	daemon which
 verb	ddd
+verb	ddd check
 verb	ddd remove
 verb	ddd set
 verb	device grant

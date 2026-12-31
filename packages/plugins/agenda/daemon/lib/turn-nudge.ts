@@ -7,6 +7,7 @@ import {
   readOwnerReply,
   withoutOurParts,
 } from '@ferretry/core-asks/contract/v2';
+import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -427,6 +428,22 @@ export const silentNudgeMessage = (binary: string): string =>
  */
 const DELIVERED_ANSWER = /^\s*The owner answered \^([A-Za-z][0-9]+) \(.*\): [^\n]*([\s\S]*)$/u;
 
+/** Where Ferretry's own rules begin in a sub-ferret's first prompt: a line of three dashes, then its first line. The owner writes such lines too. */
+const FERRETRY_RULES_BEGIN = '\n---\nYou are a sub-ferret, started by ferret ';
+
+/**
+ * The owner's words in a turn's document. The first one opens with Ferretry's heading ("# Assigned task") and a sub-ferret's carries
+ * Ferretry's own rules at its end: neither is the owner speaking, so "Wait for work, please" is read as that, not as an order with a
+ * heading in front of it. Only the LAST place where those rules begin is cut, so a line of dashes the owner wrote, and the words behind
+ * it, stay. Any other document is its text.
+ */
+function ownersWordsIn(document: string): string {
+  const prompt = promptOfAssignedTask(document);
+  if (prompt === undefined) return document;
+  const rules = prompt.lastIndexOf(FERRETRY_RULES_BEGIN);
+  return rules < 0 ? prompt : prompt.slice(0, rules);
+}
+
 /**
  * The words a turn was opened with. A turn that opens on a pointer ("Read the queued message file …", "Read the file …/turn-NNN.md") holds its
  * words in the ledger (or the turn's document), not in the opener; anything else is the opener itself. A pointer that names nothing known is the
@@ -438,8 +455,7 @@ function turnWords(opener: string, sends: readonly NudgeSend[], documents: reado
   if (pointer?.kind === 'turn')
     return (
       sends.find(send => send.turn === pointer.turn)?.message ??
-      documents.find(document => document.turn === pointer.turn)?.text ??
-      opener
+      ownersWordsIn(documents.find(document => document.turn === pointer.turn)?.text ?? opener)
     );
   return opener;
 }
@@ -670,6 +686,12 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
+  /**
+   * Whether the ferret is in a round again, asked once the wait is over. A turn end can be announced before the ferret's first message is in
+   * (its launch counts as a round, and the first look at an idle screen ends it), and the words the check then reads are already the first
+   * REAL turn, still going on. A ferret that works has not ended anything. Absent: never.
+   */
+  readonly working?: (ferret: string) => Promise<boolean>;
   /** Lets this long pass. */
   readonly pause: (ms: number) => Promise<void>;
   /** Now, as an instant. */
@@ -703,6 +725,7 @@ export class AgendaTurnNudge {
       finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
       if (finished === undefined) return false;
     }
+    if ((await this.ports.working?.(ferret)) === true) return false;
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);

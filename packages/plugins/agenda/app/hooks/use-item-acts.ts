@@ -23,8 +23,8 @@ export interface ActAlong {
   readonly holds: () => string | undefined;
   /** `inAnswer`: the question takes words with this very answer. `said` goes in it; `counted` sends the rest as a message once the answer was taken. */
   readonly take: (inAnswer: boolean) => { readonly said: string; readonly counted?: (() => void) | undefined };
-  /** These words went in the answer: they leave the box. */
-  readonly went: (said: string) => void;
+  /** The machine took the press. The words that went in it (`said`, empty for none) leave the box. */
+  readonly taken: (said: string) => void;
 }
 
 /** What the page knows of one act beside what the machine says. */
@@ -59,6 +59,9 @@ const actRefusal = (failure: unknown): string => {
 };
 
 const keyOf = (act: ItemAct): string => `${act.id}.v${String(act.asked)}`;
+
+/** What came of the last press stands beside the button of the same thing: a press that is refused because of a newer version is said where that one is drawn. */
+const thingOf = (act: ItemAct): string => `${act.kind}:${act.thing}`;
 
 export function useItemActs(
   runtime: AgendaRuntime,
@@ -139,14 +142,15 @@ export function useItemActs(
     (act: ItemAct, what: ActPress): void => {
       if (giving.current) return;
       const key = keyOf(act);
+      const thing = thingOf(act);
       const held = box.current.holds();
       if (held !== undefined) {
-        setRefused(before => ({ ...before, [key]: held }));
+        setRefused(before => ({ ...before, [thing]: held }));
         return;
       }
       giving.current = true;
       setPressing({ key, what });
-      setRefused(({ [key]: _gone, ...others }) => others);
+      setRefused(({ [thing]: _gone, ...others }) => others);
       const headers = requestIdHeaders();
       const choice = { type: 'choice', choice: what } as const;
       const question = questions.current.get(key);
@@ -158,11 +162,11 @@ export function useItemActs(
       });
       void sent
         .then(() => {
-          if (said !== '') box.current.went(said);
+          box.current.taken(said);
           counted?.();
         })
         .catch((failure: unknown) => {
-          if (live.current) setRefused(held => ({ ...held, [key]: actRefusal(failure) }));
+          if (live.current) setRefused(held => ({ ...held, [thing]: actRefusal(failure) }));
         })
         .finally(() => {
           giving.current = false;
@@ -187,7 +191,7 @@ export function useItemActs(
       return {
         stands,
         pressing: pressing?.key === key ? pressing.what : undefined,
-        refused: refused[key],
+        refused: refused[thingOf(act)],
         ready: act.state !== 'ended' && stands === 'press' && ripeNow.has(key),
       };
     },

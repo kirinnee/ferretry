@@ -171,15 +171,22 @@ describe('nobody knows whether what was sent arrived', () => {
     );
     await settle();
     const done: string[] = [];
+    const taken: string[] = [];
     const [card] = (await kinds[0]?.list()) ?? [];
     const drawn = await mount(
-      <>{(card as RequestCard).render({ onDone: () => done.push('done'), onRefresh: () => undefined })}</>,
+      <>
+        {(card as RequestCard).render({
+          onDone: () => done.push('done'),
+          onTaken: () => taken.push('taken'),
+          onRefresh: () => undefined,
+        })}
+      </>,
     );
     await settle();
     expect(page.container.querySelector(unsure)).toBeNull();
     await act(drawn.container);
     await settle();
-    return { page, drawn, done, delivers: () => delivers };
+    return { page, drawn, done, taken, delivers: () => delivers };
   }
 
   const cases = [
@@ -208,9 +215,11 @@ describe('nobody knows whether what was sent arrived', () => {
   ];
   for (const { what, request, act, words } of cases)
     it(`says so for ${what} on the page, where it stands after its card is gone, until the person closes it`, async () => {
-      const { page, drawn, done, delivers } = await sent(request, act);
+      const { page, drawn, done, taken, delivers } = await sent(request, act);
       try {
         expect([done, delivers()]).toEqual([['done'], 1]);
+        // Nobody knows whether it arrived: the press was not taken, so none of his words go along.
+        expect(taken).toEqual([]);
         // The card has ended: nothing more to press, and it says the same.
         expect(drawn.container.querySelector('[data-input-send], [data-input-allow], [data-input-offer]')).toBeNull();
         expect(drawn.container.textContent).toContain(words);

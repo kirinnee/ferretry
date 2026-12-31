@@ -38,6 +38,8 @@ export interface SignInGrantCardProps {
   readonly onAnswer: (yes: boolean) => Promise<SignInGrantAnswer>;
   /** The card is finished with (answered, or gone). */
   readonly onDone: () => void;
+  /** The machine took his press (not an ask that had already ended): the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   /** The card moved: the list is read again and the card drawn anew. */
   readonly onRefresh: () => void;
 }
@@ -48,6 +50,7 @@ export function SignInGrantCardView({
   askPasskey,
   onAnswer,
   onDone,
+  onTaken,
   onRefresh,
 }: SignInGrantCardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
@@ -67,9 +70,11 @@ export function SignInGrantCardView({
         setNotice(PASSKEY_DECLINED_WORDS);
         return;
       }
-      const outcome = answerOutcome(await onAnswer(yes));
+      const answered = await onAnswer(yes);
+      const outcome = answerOutcome(answered);
       if (outcome.done) {
         setTaken(outcome.words);
+        if (answered.kind !== 'no-card') onTaken?.();
         onDone();
       } else {
         setNotice(outcome.words);

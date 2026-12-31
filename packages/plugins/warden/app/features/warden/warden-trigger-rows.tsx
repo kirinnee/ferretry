@@ -7,6 +7,7 @@
  * timeline — flag, Jev's check, the investigation, the act — and nothing else.
  */
 
+import { plainWords } from '@ferretry/std';
 import type { WardenStatusView } from '../../wire.ts';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { SelectBox } from '@ferretry/app/ui';
@@ -214,8 +215,8 @@ function TriggerItem({
             }}
           />
           {row.result.note !== undefined && (
-            <span className="min-w-0 truncate text-meta text-muted" title={row.result.note}>
-              {row.result.note}
+            <span className="min-w-0 truncate text-meta text-muted" title={plainWords(row.result.note)}>
+              {plainWords(row.result.note)}
             </span>
           )}
         </span>

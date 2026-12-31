@@ -159,13 +159,14 @@ export const buildViteScene = async (
 };
 
 /**
- * The diff viewer's package (`durian-markdown/diff`, `/diff/view`, `/diff-styles.css`) is a lazy chunk the SHELL's own build makes (`packages/app/scripts/vite-durian-diff.ts`); a
- * plugin-only build that reaches the viewer leaves it out as an external module, so what it measures is the rest of the page. It is listed BEFORE the
- * chat's plugin, which would resolve these imports to the package's source.
+ * The diff viewer draws from a copy of the package of its own, in a lazy chunk the SHELL's build makes (`packages/app/scripts/vite-durian-diff.ts`); a
+ * plugin-only build that reaches the viewer leaves every import of its files (`md-diff*`) from the package out as an external module, so what it
+ * measures is the rest of the page. It is listed BEFORE the chat's plugin, which would resolve these imports to the package's source.
  */
-const DIFF_IMPORT = /^durian-markdown\/diff(?:$|\/|-)/u;
+const VIEWER_FILE = /[\\/]hypermedia[\\/]md-diff[\w-]*\.tsx?$/u;
 export const diffPackageLeftOut = {
   name: 'diff-package-left-out',
   enforce: 'pre' as const,
-  resolveId: (source: string) => (DIFF_IMPORT.test(source) ? { id: source, external: true } : null),
+  resolveId: (source: string, importer?: string) =>
+    source.startsWith('durian-markdown') && VIEWER_FILE.test(importer ?? '') ? { id: source, external: true } : null,
 };

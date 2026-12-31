@@ -11,7 +11,7 @@ import { DrawerDock, DrawerNav, navPlacement } from './drawer-nav.tsx';
 import { ShellIndicators } from './indicators.tsx';
 import { MachineItem } from './machine-switcher.tsx';
 import { useApplyPanelWidths } from './panel-widths.ts';
-import { drawerHoldsSide, holdsFerretList, SideBody, useSideHolds } from './side-column.tsx';
+import { holdsFerretList, SideBody, useDrawerList } from './side-column.tsx';
 
 /**
  * THE LEFT DRAWER, the shell's one side of navigation (owner, 11-18: no bar of places across the top; Find in the side bar;
@@ -21,6 +21,10 @@ import { drawerHoldsSide, holdsFerretList, SideBody, useSideHolds } from './side
  * Wide: a column that collapses to a slim icon rail (destinations and Find; the list slot is put away), remembered on this
  * device. Phone: shut by default and opened over the page by a menu button, in the same order, with a scrim; Escape, the scrim, a
  * place chosen or the close button shut it.
+ *
+ * THE DRAWER IS NEVER EMPTY under Find, at every width and whatever a saved layout says about the side column: its list slot draws the
+ * layout's own column when it can, else the ferret list, else one sentence that says why there is none (no computer chosen, or a
+ * computer with no ferret list): `useDrawerList`, side-column.tsx.
  */
 
 /**
@@ -71,7 +75,7 @@ export function Drawer({
   // The list is for the machine the places are for: the page's, else the selected one (the Daemons page and device Settings have none).
   // The drawer is where the list lives at EVERY width and on EVERY page, the Ferrets page included: a wide drawer (an unfolded
   // Fold, a tablet) drew none there ("the ferrets still dont appear on the <== bar").
-  const holds = useSideHolds(navDaemon, route, true);
+  const list = useDrawerList(navDaemon, route);
   const panel = useRef<HTMLElement | null>(null);
   const shown = !phone || open;
   const { onKeyDown } = useDialogFocus(phone && open, panel, () => setOpen(false));
@@ -125,13 +129,19 @@ export function Drawer({
         {rail ? null : <div className="fy-drawer__notices" data-slot="drawer-notices" />}
         {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
-        {rail || !drawerHoldsSide(plan.side) || holds === undefined || navDaemon === undefined ? null : (
+        {rail ? null : (
           <div
             className="fy-drawer__list fy-outer-room"
             data-slot="side"
-            data-holds={holdsFerretList(holds) ? 'ferret-list' : undefined}
+            data-holds={list.kind === 'holds' && holdsFerretList(list.holds) ? 'ferret-list' : undefined}
           >
-            <SideBody daemon={navDaemon} holds={holds} />
+            {list.kind === 'holds' && navDaemon !== undefined ? (
+              <SideBody daemon={navDaemon} holds={list.holds} />
+            ) : list.kind === 'note' ? (
+              <p className="fy-drawer__note" data-slot="drawer-list-note">
+                {list.words}
+              </p>
+            ) : null}
           </div>
         )}
         {/* THE DOCK: the places at the foot of the drawer, under the ferret list (r11 S1). */}

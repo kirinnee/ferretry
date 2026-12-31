@@ -102,6 +102,30 @@ describe('ModelSelect', () => {
     await screen.unmount();
   });
 
+  test('words the last option as the form says, and opens the same custom box from it', async () => {
+    const seen: string[] = [];
+    const screen = await mount(
+      <ModelSelect
+        customIds={true}
+        customLabel="Another model…"
+        defaultLabel="The login’s usual model"
+        defaultModel="glm-5.3"
+        id="model"
+        models={MODELS}
+        onChange={next => seen.push(next)}
+        value=""
+      />,
+    );
+    await opened(screen.container);
+    const labels = options().map(labelOf);
+    expect(labels.at(0)).toBe('The login’s usual model (GLM-5.3)');
+    expect(labels.at(-1)).toBe('Another model…');
+    expect(labels).not.toContain('Custom id…');
+    await interact(() => must(options().at(-1), 'the last option').click());
+    expect(screen.container.querySelector('input')).not.toBeNull();
+    await screen.unmount();
+  });
+
   test('opens on the custom box for a value the list does not have, and lists an untiered one flat', async () => {
     const screen = await mount(<Host customIds={true} initial="glm-next" seen={[]} />);
     expect(must(screen.container.querySelector<HTMLInputElement>('input'), 'the custom box').value).toBe('glm-next');

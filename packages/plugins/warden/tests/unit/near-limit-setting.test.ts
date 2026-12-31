@@ -122,3 +122,11 @@ describe('autoMove.maxMovesPerHour: the default', () => {
     expect(effectiveWardenConfig({ autoMove: { maxMovesPerHour: 1 } }).autoMove.maxMovesPerHour).toBe(1);
   });
 });
+
+describe('autoMove.minHeadroomPercent: the default', () => {
+  it('should be three where nobody named it, and a written number stays as written', () => {
+    expect(effectiveWardenConfig({}).autoMove.minHeadroomPercent).toBe(3);
+    expect(effectiveWardenConfig({ autoMove: { minHeadroomPercent: 20 } }).autoMove.minHeadroomPercent).toBe(20);
+    expect(effectiveWardenConfig({ autoMove: { minHeadroomPercent: 0 } }).autoMove.minHeadroomPercent).toBe(0);
+  });
+});

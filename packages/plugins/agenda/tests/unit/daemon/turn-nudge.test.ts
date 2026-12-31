@@ -5,6 +5,7 @@ import {
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
 import { aboutItemText, aboutWaitingText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { assignedTaskDocument } from '@ferretry/core-ferrets/contract';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -784,6 +785,7 @@ describe('an answer that stands only in the chat', () => {
       mark?: NudgeMark;
       documents?: NudgeTurnDocument[];
       topicsLive?: () => boolean;
+      working?: boolean;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -791,6 +793,7 @@ describe('an answer that stands only in the chat', () => {
     const check = new AgendaTurnNudge(
       {
         enabled: () => true,
+        working: async () => over.working === true,
         ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
@@ -825,6 +828,16 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('a turn end announced while the ferret already works again says nothing: its first round is still going on', async () => {
+    // What a real ferret left in its transcript: the owner's first prompt, tools, no word yet. The watch had ended the launch's own round
+    // 2 s before; the ferret is working again when the wait is over.
+    const midway = [said('user', QUESTION), call('Bash', { command: 'ls' }, 'c1'), result('c1')];
+    expect((await run({ events: midway })).sent).toHaveLength(1);
+    expect((await run({ events: midway, working: true })).sent).toEqual([]);
+    expect((await run({ working: true })).sent).toEqual([]);
+    expect((await run({ working: false })).sent).toHaveLength(1);
   });
 
   test('"Wait for work, please" asked nothing: the ferret that answers it gets no nudge; a question or an order does', async () => {
@@ -1184,6 +1197,39 @@ describe('an answer that stands only in the chat', () => {
         })
       ).sent,
     ).toEqual([]);
+  });
+
+  test('"Wait for work, please" as the first prompt is a wait with its heading and a sub-ferret’s rules taken off, as the turn-one file holds it', async () => {
+    const events = [
+      said('user', turnFileInstruction('/home/x/state/sessions/s1/turns/turn-001.md')),
+      said('assistant', 'Understood, I will wait here until something comes. Nothing is open on my side.'),
+    ];
+    const RULES =
+      '\n\n---\nYou are a sub-ferret, started by ferret s0-lead (Pack mode). When the work is done, finish with `fy signal done "<your result>"`.';
+    for (const prompt of ['Wait for work, please.', `Wait for work, please.${RULES}`]) {
+      const documents: NudgeTurnDocument[] = [{ turn: 1, text: assignedTaskDocument(prompt), author: 'unrecorded' }];
+      expect((await run({ events, sends: [], documents })).sent, prompt).toEqual([]);
+    }
+    // A line of dashes the owner wrote is no start of Ferretry's rules: the order behind it still counts, with the rules after it or without.
+    for (const rules of ['', RULES]) {
+      const behind: NudgeTurnDocument[] = [
+        {
+          turn: 1,
+          text: assignedTaskDocument(`Wait for work, please.\n\n---\nAlso check why the first page is slow.${rules}`),
+          author: 'unrecorded',
+        },
+      ];
+      expect((await run({ events, sends: [], documents: behind })).sent, rules).toHaveLength(1);
+    }
+    // The same file with an order in it still asks.
+    const ordered: NudgeTurnDocument[] = [
+      {
+        turn: 1,
+        text: assignedTaskDocument(`Check why the first page is slow and tell me.${RULES}`),
+        author: 'unrecorded',
+      },
+    ];
+    expect((await run({ events, sends: [], documents: ordered })).sent).toHaveLength(1);
   });
 
   test('a message queued while the turn ran is not the one that opened it', async () => {

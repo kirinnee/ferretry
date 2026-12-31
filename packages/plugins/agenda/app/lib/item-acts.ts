@@ -79,6 +79,15 @@ export const actEnd = (act: ItemAct): string | undefined => {
   return act.ended.words === '' ? 'Not asked any more' : act.ended.words;
 };
 
+/** Whether an answered act took exactly these words: it says the label that was pressed, then what was typed beside it. */
+export const tookWords = (hung: unknown, words: string): boolean =>
+  Array.isArray(hung) &&
+  (hung as readonly HungAct[]).some(act => {
+    const said = act.state === 'ended' ? (act.ended?.words ?? '') : '';
+    const typed = said.indexOf(': ');
+    return typed > 0 && said.slice(typed + 2) === words;
+  });
+
 /**
  * What can be done with an act by what of it stands on the screen. `changed`: the text here is another version than the one asked
  * about. `newer`: the one asked about came while an older one is read, and the Board's view offers it. `no`: its owner takes no yes for it now. `press`: the yes counts

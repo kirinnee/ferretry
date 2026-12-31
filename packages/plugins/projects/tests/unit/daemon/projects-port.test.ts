@@ -8,6 +8,7 @@ import { OWNERSHIP_TABLE, TABLE_HOME } from '../../../contract/testing/index.ts'
 
 const WORK = '11111111-1111-4111-8111-111111111111' as ProjectId;
 const BARE = '22222222-2222-4222-8222-222222222222' as ProjectId;
+const BROKEN = '33333333-3333-4333-8333-333333333333' as ProjectId;
 
 const settings = { browser: { homeProfile: 'work' } } as unknown as ProjectSettings;
 
@@ -32,6 +33,7 @@ const harness = (commons = new Map<string, string>(), listed?: readonly unknown[
       expect(name).toBe(PROJECT_SETTINGS_CONFIG);
       return new Map<string, ProjectSettings>([[WORK, settings]]);
     },
+    fileState: (_def: unknown, name: string) => ({ state: name === BROKEN ? 'invalid' : 'absent', etag: 'e' }),
   } as unknown as KernelPorts['config'];
   return {
     calls,
@@ -100,8 +102,10 @@ describe('projectsPort', () => {
     const { port } = harness();
     expect(await port.settings(WORK)).toBe(settings);
     expect(await port.settings(BARE)).toBeUndefined();
-    expect(await port.mergeConsent(WORK)).toBe('ask');
-    expect(await port.mergeConsent(BARE)).toBe('ask');
+    expect(await port.mergeConsent(WORK)).toBe('always');
+    expect(await port.mergeConsent(BARE)).toBe('always');
+    // A first file that does not check has nothing in effect: it asks, it is never "nothing written".
+    expect(await port.mergeConsent(BROKEN)).toBe('ask');
     expect(await port.homeProfileOf(WORK)).toBe('work');
     expect(await port.homeProfileOf(BARE)).toBeUndefined();
   });

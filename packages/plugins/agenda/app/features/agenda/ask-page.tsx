@@ -37,7 +37,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreenTitle } from '@ferretry/app';
-import { useNow } from '@ferretry/app/ui';
+import { useLayoutMode, useNow } from '@ferretry/app/ui';
 import {
   AGENDA_CONVERSATION_SLOT,
   AGENDA_ITEM_NOTES_SLOT,
@@ -51,6 +51,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { ASKED_ANEW, useAskedAnew } from '../../hooks/use-asked-anew.ts';
+import { useItemCloses } from '../../hooks/use-item-closes.ts';
 import { failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -128,6 +129,8 @@ import {
   useRouter,
   useSlotHasUsablePanels,
   type ShownText,
+  RequestAlongProvider,
+  type RequestAlong,
   ShownTextProvider,
   WorkProse,
 } from '../../shell.ts';
@@ -146,6 +149,7 @@ import {
 } from './agenda-round.tsx';
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
+import { tookWords } from '../../lib/item-acts.ts';
 import { useWordsStood } from '../../hooks/use-words-stood.ts';
 import { bottomAct } from './item/item-acts.tsx';
 import {
@@ -237,12 +241,15 @@ function AskReferences({
   runtime,
   ferret,
   shown,
+  along,
   children,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string | undefined;
   /** What the words below show, for the words that explain them (read once for the page). */
   readonly shown: ShownText;
+  /** What stands in the message box goes with a press on a Request here (its message, once the answer counted). */
+  readonly along: RequestAlong | null;
   readonly children: ReactNode;
 }) {
   const { navigate } = useRouter();
@@ -280,7 +287,9 @@ function AskReferences({
   return (
     <ReferenceSurfaceProvider surface={surface}>
       <LinkPlaceProvider ferret={ferret}>
-        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
+        <ShownTextProvider shown={shown}>
+          <RequestAlongProvider along={along}>{children}</RequestAlongProvider>
+        </ShownTextProvider>
       </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
@@ -381,6 +390,8 @@ export function AskPage({
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
   const now = useNow();
+  /** A phone's head is one line with a "…" menu: a closed item keeps it too. */
+  const phone = useLayoutMode() === 'drawer';
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
@@ -687,12 +698,37 @@ export function AskPage({
     holds: () => boxHolds(composer()) ?? (composer()?.messageWith === undefined ? tooLong(words()) : undefined),
     // The program keeps the words of a yes and opens no file: with a file in the box all of it follows as a message.
     take: inAnswer => goingAlong(inAnswer && composer()?.holdsMore?.() !== true),
-    went: said => {
-      if (text.trim() === said) setText(() => '');
+    taken: said => {
+      // What stood there was true of an item that still waited.
+      setHint(null);
+      if (said !== '' && text.trim() === said) setText(() => '');
       else emptyBoxOf(composer(), true, said);
     },
   });
   const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
+  useItemCloses({
+    daemon,
+    subject: deck === undefined ? subject : undefined,
+    given: sending || away || (phase.kind === 'sent' && !phase.maybe),
+    shown,
+    round: roundRead,
+    ferret,
+    chat: ferret !== undefined && overOwnChat === `${daemon}/${ferret}` ? links.chat(daemon, ferret) : undefined,
+    box: composer,
+    answering: () => sending || giving.current || away || acts.busy || (phase.kind === 'sent' && phase.maybe),
+  });
+  /**
+   * A page that was left right at the press never emptied its box. The words that an answered act took are no draft any more: they leave the box as the item is
+   * opened again. Words begun on this page are new ones, also when they read the same.
+   */
+  useEffect(() => {
+    const box = composer();
+    const draft = box?.draft().trim() ?? '';
+    if (box === null || draft === '' || heard === '' || box.holdsMore?.() === true || box.begunAt?.() !== undefined)
+      return;
+    const hung = round.kind === 'ready' ? round.round.hung : undefined;
+    if (tookWords(hung, draft)) box.replaceDraft('', { focus: false });
+  }, [composer, heard, round]);
   /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, whatever tab is open. */
   const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
   useReadWhenOver(daemon, requests.each, readAgain);
@@ -1274,6 +1310,7 @@ export function AskPage({
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable}
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
@@ -1307,13 +1344,15 @@ export function AskPage({
             : ((request === undefined ? onSkip : undefined) ?? onBack)
         }
       />
-    ) : hasChanges ? (
-      // A closed item is only read: what changed before it closed, and its link.
+    ) : hasChanges || phone ? (
+      // A closed item is only read: what changed before it closed, and its link. On a phone the "…" is always there, so a closed item
+      // (Inbox, Done) keeps its Menu, its place and the way to the next and the previous one, and the ferret's rules.
       <AskTools
         disabled
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
-        onChanges={() => setChangesOpen(true)}
+        onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onOwnTime={() => undefined}
       />
@@ -1995,6 +2034,7 @@ export function AskPage({
           closeLabel={closeLabel}
           number={number}
           onClose={onBack}
+          asWritten={subject.type === 'permission' || subject.type === 'input'}
           title={title}
           tools={tools}
           whole={once.inTitle || top?.inTitle === true}
@@ -2064,7 +2104,12 @@ export function AskPage({
             subject={subject.id}
           />
         ) : null}
-        <AskReferences ferret={subject.from} runtime={runtime} shown={shownText}>
+        <AskReferences
+          along={() => composer()?.messageWith?.({})}
+          ferret={subject.from}
+          runtime={runtime}
+          shown={shownText}
+        >
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>

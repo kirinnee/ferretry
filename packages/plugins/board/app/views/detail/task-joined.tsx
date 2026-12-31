@@ -3,6 +3,7 @@
  * says so and a way to read the old task itself. The task that goes on has one entry for each that came: whose words it began with, who joined it
  * and why, and the press that takes the join back.
  */
+import { plainWords } from '@ferretry/std';
 import { TextLink } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { formatTaskRef, type JoinedFrom, type TaskId, type TaskView } from '../../../contract/index.ts';
@@ -49,7 +50,7 @@ export function WentInto({
   if (into === undefined) return null;
   return (
     <p className="fy-board-detail__joined" data-joined="into">
-      Joined into {formatTaskRef(into)} by {into.by} · {ageLabel(into.at, now) ?? ''}: {into.why}{' '}
+      Joined into {formatTaskRef(into)} by {into.by} · {ageLabel(into.at, now) ?? ''}: {plainWords(into.why)}{' '}
       <button className="fy-board-detail__link" onClick={() => onItself(null)} type="button">
         Go to {formatTaskRef(into)}
       </button>
@@ -69,10 +70,10 @@ const Entry = ({
 }): ReactNode => (
   <div className="fy-board-detail__joined-from" data-joined="from" data-task={from.id}>
     <h4 className="fy-board-detail__joined-title">
-      {formatTaskRef(from)} {from.title}
+      {formatTaskRef(from)} {plainWords(from.title)}
     </h4>
     <p className="fy-board-detail__quiet">
-      Joined by {from.by} · {ageLabel(from.at, now) ?? ''}: {from.why}
+      Joined by {from.by} · {ageLabel(from.at, now) ?? ''}: {plainWords(from.why)}
     </p>
     <Prose text={from.ask.text} />
     <p className="fy-board-detail__quiet">From: {from.ask.source}</p>
