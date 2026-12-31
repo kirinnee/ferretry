@@ -48,7 +48,14 @@ function toolTitle(verdict: InflightVerdict, name: string): string {
  * group is named by its root (the shell's own command), is as old as its oldest process and as dangerous as its worst, and it
  * blocks when any of them does. The whole inventory (the terminal's table, the report) still lists every process.
  */
-function commandsOf(processes: readonly ProcessInfo[]): readonly (readonly ProcessInfo[])[] {
+interface Command {
+  /** The group's root: the tool shell, or the topmost process the walk reached. */
+  readonly head: ProcessInfo;
+  /** The root and everything below it. */
+  readonly members: readonly ProcessInfo[];
+}
+
+function commandsOf(processes: readonly ProcessInfo[]): readonly Command[] {
   const plain = processes.filter(entry => entry.known === undefined);
   const byPid = new Map(plain.map(entry => [entry.pid, entry] as const));
   const rootOf = (entry: ProcessInfo): number => {
@@ -69,10 +76,12 @@ function commandsOf(processes: readonly ProcessInfo[]): readonly (readonly Proce
     if (group === undefined) groups.set(key, [entry]);
     else group.push(entry);
   }
-  return [...groups.entries()].map(([root, group]) => {
+  return [...groups.entries()].flatMap(([root, group]): readonly Command[] => {
     const head =
-      group.find(entry => entry.pid === root) ?? group.find(entry => !group.some(other => other.pid === entry.ppid));
-    return [head ?? (group[0] as ProcessInfo), ...group.filter(entry => entry !== head)];
+      group.find(entry => entry.pid === root) ??
+      group.find(entry => !group.some(other => other.pid === entry.ppid)) ??
+      group[0];
+    return head === undefined ? [] : [{ head, members: group }];
   });
 }
 
@@ -109,8 +118,7 @@ function itemsOf(report: InflightReport): readonly InflightItem[] {
       });
     }
   }
-  for (const [entry, ...below] of commandsOf(report.processes)) {
-    const group = [entry, ...below];
+  for (const { head: entry, members: group } of commandsOf(report.processes)) {
     const verdict = worstVerdict(group.map(member => member.verdict));
     const oldest = group.reduce<number | undefined>(
       (most, member) => (member.startedSecondsAgo === undefined ? most : Math.max(most ?? 0, member.startedSecondsAgo)),

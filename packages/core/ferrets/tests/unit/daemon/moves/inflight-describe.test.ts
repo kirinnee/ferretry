@@ -138,7 +138,9 @@ describe('the in-flight inventory, in plain words', () => {
   it('should say the blocker and how many more there are in one sentence', () => {
     // Act
     const one = refusalSentence(report({ processes: seen(stranger) }));
-    const several = refusalSentence(report({ processes: seen(stranger, push, push) }));
+    const several = refusalSentence(
+      report({ processes: seen(stranger, push, { ...push, pid: 18 }, { ...push, pid: 28 }) }),
+    );
     const none = refusalSentence(report({ processes: seen(peek) }));
 
     // Assert

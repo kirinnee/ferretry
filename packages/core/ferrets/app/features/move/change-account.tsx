@@ -255,7 +255,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
         >
           {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
               be re-dispatched at the input and close the panel under the finger. */}
-          <div className="grid gap-1.5 text-ui text-fg">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 text-ui text-fg">
             <span className="font-semibold" id={`${headingId}-agent-label`}>
               Login
             </span>
@@ -279,7 +279,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
             />
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
             <label className="text-ui font-semibold text-fg" htmlFor={modelId}>
               Model
             </label>

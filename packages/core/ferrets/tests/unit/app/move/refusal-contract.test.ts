@@ -99,7 +99,7 @@ describe('the card over the daemon’s real refusal', () => {
     const refusal = refusalOf(...clone, ...second);
 
     expect(refusal.items.filter(item => item.kind === 'process')).toHaveLength(2);
-    expect(moveCardOf(refusal).commands.map(command => command.label)).toEqual(['bun run', 'git clone']);
+    expect(moveCardOf(refusal).commands.map(command => command.label)).toEqual(['git clone', 'bun run']);
     expect(moveCardOf(refusal).ending).toBe(2);
   });
 

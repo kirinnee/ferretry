@@ -168,12 +168,12 @@ describe('the agent’s own background jobs', () => {
     // Assert
     should(jobs.map(job => job.pid)).deepEqual([5100, 5101]);
     should(jobs[1]).deepEqual({ pid: 5101, command: 'bash /tmp/merge-all.sh 765', age: '4m' });
+    // The shell, merge-all.sh below it and its `sleep 5` are ONE command: one item, which blocks, named by the shell's own words.
     const blockers = refusal.items.filter(item => item.blocks);
-    should(blockers).have.length(2);
-    should(blockers.every(item => item.backgroundJob === true)).be.true();
-    should(blockers.map(item => item.pid)).deepEqual([5100, 5101]);
-    // `sleep 5` is listed but does not block, and is not something the agent is asked about.
-    should(refusal.items.find(item => item.detail === 'sleep 5')).match({ blocks: false, backgroundJob: true });
+    should(blockers).have.length(1);
+    should(blockers[0]).match({ backgroundJob: true, pid: 5100, age: '4m' });
+    should(blockers[0]?.title).startWith('bash /tmp/merge-all.sh 765 — ');
+    should(refusal.items.filter(item => item.kind === 'process')).have.length(1);
   });
 
   it('should leave a process the agent did not start through its shell unmarked', () => {
