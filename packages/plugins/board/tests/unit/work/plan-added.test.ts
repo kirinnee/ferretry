@@ -56,6 +56,17 @@ describe('what other plugins add to a plan', () => {
     should(withAdded(quoted, [])).equal(quoted);
   });
 
+  it('should keep a longer fence open until one as long closes it, and a fence of the other kind does not close it', () => {
+    const block = '````md\n```\n## Done when\n~~~\n## Where it stands\n- inside\n````';
+    const plan = `## Goal\n\nShow the day.\n\n${block}\n\n## Done when\n\n- G1: b\n`;
+    const text = withAdded(plan, [STAYS]);
+    should(text).equal(
+      `## Goal\n\nShow the day.\n\n${block}\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n\n## Done when\n\n- G1: b\n`,
+    );
+    should(withAdded(text, [])).equal(plan);
+    should(addedIn(text)).eql([STAYS]);
+  });
+
   it("should leave a ferret's own prose under the same heading as it was written, with and without lines of ours", () => {
     const own = `## Goal\n\nG\n\n## ${ADDED_SECTION}\n\nToday the button is on two pages.\n\n## Done when\n\n- G1: b\n`;
     should(withAdded(own, [])).equal(own);

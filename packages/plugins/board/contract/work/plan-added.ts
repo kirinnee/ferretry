@@ -18,13 +18,18 @@ const NEW = ' (new)';
 /** A line under the heading that the section is made of: a row, or nothing. */
 const OWN_LINE = /^(?:- .*)?$/u;
 
-/** Which lines of a text are a fence or stand inside a fenced block: a "## " line there is code, never a heading. */
+/**
+ * Which lines of a text are a fence or stand inside a fenced block: a "## " line there is code, never a heading. A fence is three or more
+ * backticks or tildes; it closes only by one of the same kind, at least as long, with nothing after it.
+ */
 const fenced = (lines: readonly string[]): boolean[] => {
-  let inside = false;
+  let open: { readonly kind: string; readonly size: number } | undefined;
   return lines.map(line => {
-    const fence = /^\s*(?:```|~~~)/u.test(line);
-    if (fence) inside = !inside;
-    return inside || fence;
+    const run = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (run === undefined) return open !== undefined;
+    if (open === undefined) open = { kind: run.charAt(0), size: run.length };
+    else if (run.charAt(0) === open.kind && run.length >= open.size && line.trim() === run) open = undefined;
+    return true;
   });
 };
 
