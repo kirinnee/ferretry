@@ -115,12 +115,6 @@
   color: inherit;
   cursor: pointer;
 }
-/* A sheet that brings its own head gets the Menu button on a line of its own above it (a phone only; the button is not drawn wide). */
-.fy-overlay__menu-row {
-  display: flex;
-  flex: none;
-  padding-inline: 4px;
-}
 .fy-overlay__close {
   display: inline-flex;
   align-items: center;
