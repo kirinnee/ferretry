@@ -1,5 +1,6 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { widenRuleLimits } from './rules.upgrade.ts';
 
 /**
  * THE OWNER'S RULES A FERRET KEEPS (the owner, 2026-12-24: "stop asking" said once holds for the whole session, and a later rule on the
@@ -58,7 +59,9 @@ export const AsksRulesFile = defineState({
   name: 'rules',
   path: 'rules/*.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  // Format 1 held at most 20 rules in force, each of at most 240 characters; both only widen, so the step passes the body on (docs/upgrade-step.md).
+  upgrade: { from: 1, run: widenRuleLimits },
   schema: RulesFileSchema,
   mode: 0o600,
   // 200 in force and 100 ended, each at most 2,000 characters of words (3 bytes each at the very most, plus its fields): under this.
