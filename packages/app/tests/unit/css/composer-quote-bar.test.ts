@@ -27,7 +27,10 @@ const rules = (): readonly Rule[] =>
   }));
 
 const quoteRules = (): readonly Rule[] =>
-  rules().filter(rule => rule.selector.includes('.fy-live-editor') && rule.selector.includes("[data-block='quote']"));
+  rules().filter(
+    rule =>
+      rule.selector.includes('.fy-live-editor') && rule.selector.replace(/["']/gu, '').includes('[data-block=quote]'),
+  );
 
 describe('the quote of the message box in Markdown style', () => {
   it('has a rule that draws its bar', () => {
