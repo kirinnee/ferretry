@@ -16,7 +16,7 @@ import { PanelSlot, ScreenView } from './views.tsx';
  * the page and even on the page that IS the held screen: it is the list the person looks for in the drawer. Only a column
  * beside the page leaves the page's own copy to the page.
  */
-export function useSideHolds(daemon: string | undefined, route: Route, overlay = false): SideHolds | undefined {
+function useSideHolds(daemon: string | undefined, route: Route, overlay = false): SideHolds | undefined {
   const { plan, viewport, offeredOn } = useShell();
   const { show, holds } = plan.side;
   if (show === 'never' || holds.kind === 'none') return undefined;
@@ -44,7 +44,7 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
  * such a layout. The drawer is the ferret list's home at every width and on every page; every other column (another screen, or
  * panels) keeps the edge the layout saved, so a right-hand Inbox stays on the right whatever the drawer is doing.
  */
-export function drawerHoldsSide(side: FramePlan['side']): boolean {
+function drawerHoldsSide(side: FramePlan['side']): boolean {
   return side.at === 'left' || holdsFerretList(side.holds);
 }
 
@@ -71,6 +71,42 @@ export function useDrawerHoldsPage(route: Route, daemon: string | undefined): bo
     route.screen.plugin === holds.screen.plugin &&
     route.screen.id === holds.screen.id
   );
+}
+
+/** What the drawer's list slot draws: the column the layout holds, or one sentence (never an empty box). */
+export type DrawerList =
+  | { readonly kind: 'holds'; readonly holds: SideHolds }
+  | { readonly kind: 'note'; readonly words: string };
+
+/** The one place that says the ferret list is not in the phone's menu, and where to turn it back on. */
+const MENU_WITHOUT_LIST_WORDS =
+  'The menu is set to hold the places only, with no ferret list. Settings › Layout turns it back on.';
+
+/**
+ * WHAT THE LEFT DRAWER'S LIST SLOT DRAWS, or `undefined` when it draws no slot. The PHONE'S OVERLAY MENU IS NEVER EMPTY under the
+ * Find row, whatever the layout says: the column the layout holds when the drawer can draw it, else THE FERRET LIST (a layout that
+ * holds another screen on the right, panels with none in the slot, a name that no longer resolves, a screen this machine turned
+ * off, or no column at all: all of them left the menu with Find, the close button and the dock only), and only when there is no
+ * list to draw — the layout said "Never", no computer is chosen, or this computer has none — a sentence that says so. A wide drawer
+ * keeps what the layout says: the column beside the page is its other half.
+ */
+export function useDrawerList(daemon: string | undefined, route: Route, overlay: boolean): DrawerList | undefined {
+  const { plan, views, offeredOn } = useShell();
+  const holds = useSideHolds(daemon, route, true);
+  const drawn =
+    holds !== undefined &&
+    daemon !== undefined &&
+    drawerHoldsSide(plan.side) &&
+    (holds.kind !== 'panels' || plan.panels('side').length > 0);
+  if (!overlay) return drawn ? { kind: 'holds', holds } : undefined;
+  if (daemon === undefined)
+    return { kind: 'note', words: 'No computer is chosen yet, so there is no ferret list to show.' };
+  if (plan.side.show === 'never') return { kind: 'note', words: MENU_WITHOUT_LIST_WORDS };
+  if (drawn) return { kind: 'holds', holds };
+  const list = views.screens.get('ferrets.ferrets');
+  if (list !== undefined && offeredOn(daemon, list.plugin) && !needsSubject(list.path))
+    return { kind: 'holds', holds: { kind: 'screen', screen: list } };
+  return { kind: 'note', words: 'This computer has no ferret list turned on, so the menu holds the places only.' };
 }
 
 export function SideBody({ daemon, holds }: { readonly daemon: string; readonly holds: SideHolds }) {
