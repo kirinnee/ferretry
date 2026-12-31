@@ -126,18 +126,17 @@ export {
 export { useHoldsPage } from './shell/page-in-use.ts';
 export { openHeldRequest } from './shell/open-held-request.ts';
 export { type HeldFiles, publishHeldFiles } from './shell/held-files.ts';
+export { type RequestAlong, RequestAlongProvider, useRequestAlong } from './shell/request-along.tsx';
 export {
   NOT_HERE_WORDS,
   REQUEST_WAITS,
   RequestAnswer,
   RequestBody,
   RequestButtons,
-  RequestEnd,
   RequestHere,
   type RequestHereProps,
   RequestLine,
   useGuardedHere,
-  useStillReading,
   useLiveAfter,
   useRequestInFront,
 } from './shell/request-card.tsx';
@@ -501,7 +500,7 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
-export { boxHasRoom, lastLineInSight, leadOn, onceFirstCounts } from './ui/last-line.ts';
+export { lastLineInSight } from './ui/last-line.ts';
 export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
 export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';

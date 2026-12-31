@@ -10,7 +10,7 @@
  *   field. They are emptied on Send and when the page is hidden; a Send that failed puts them back, because nothing was taken.
  * - SEND is the ordinary deliver, tied to the card the owner saw (`observedDigest`). STOP asks nothing. SAVE is its own route.
  */
-import { RequestButtons, RequestEnd } from '@ferretry/app';
+import { RequestButtons } from '@ferretry/app';
 import { Button, Spinner } from '@ferretry/app/ui';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { padInputValue } from '../../../contract/index.ts';
@@ -69,6 +69,8 @@ interface SignInCardProps {
   /** Fixed clock for the Save question's time (tests); absent: the real one, ticking. */
   readonly now?: number;
   readonly onDone: () => void;
+  /** The machine took his press (a send, a save, a cancel): the words he left in the host's message box follow it. */
+  readonly onTaken?: () => void;
   readonly onRefresh?: () => void;
   readonly onHold?: (holding: boolean, settled?: string) => void;
   readonly embedded?: boolean;
@@ -241,6 +243,7 @@ export function SignInCard({
   agentName,
   now: fixedNow,
   onDone,
+  onTaken,
   onRefresh,
   onHold,
   embedded,
@@ -379,6 +382,22 @@ export function SignInCard({
   const off = sending || request.observedDigest === undefined;
   // The amber box belongs to the question: once the new value is being typed, the old refusal is over.
   const wrong = card.phase === 'ask' ? wrongWords(card) : undefined;
+  /** What the person must not miss, once more right over the buttons: another site, not encrypted. */
+  const warning =
+    card.phase !== 'ask'
+      ? undefined
+      : [
+          wrong === undefined ? undefined : twoSentences(wrong)[0],
+          addressView(card.start).secure ? undefined : NOT_ENCRYPTED,
+        ]
+          .filter(each => each !== undefined)
+          .join(' ');
+  const warnNote =
+    warning === undefined || warning === '' ? undefined : (
+      <span className="text-warn" data-request-warning="">
+        {warning}
+      </span>
+    );
   const save = card.save;
   const over = save !== undefined && savingTimeOver(save.until, now);
   // The mark is offered only with every field at once, and only when a password stands among them.
@@ -437,6 +456,7 @@ export function SignInCard({
         ...answer,
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
+      onTaken?.();
       if (result.state === 'pending') {
         onHold?.(false);
         onRefresh?.();
@@ -464,6 +484,7 @@ export function SignInCard({
     setSending(true);
     try {
       await cancelInput(client, request);
+      onTaken?.();
       onHold?.(false, stoppedWords(card));
       onDone();
     } catch (cause) {
@@ -483,6 +504,7 @@ export function SignInCard({
         // The daemon keeps where the code came from with the way, whichever button was pressed.
         ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
+      onTaken?.();
       onHold?.(false, result.sentence);
       setSavedWords(result.sentence);
       onDone();
@@ -665,7 +687,6 @@ export function SignInCard({
       {rows.length === 0 ? null : (
         <div className="relative min-w-0">
           <ul className="m-0 flex list-none flex-col gap-3 p-0">{rows}</ul>
-          {asking ? <RequestEnd /> : null}
         </div>
       )}
 
@@ -681,7 +702,6 @@ export function SignInCard({
           >
             {TYPE_INSTEAD_WORDS}
           </Button>
-          <RequestEnd />
         </div>
       )}
 
@@ -723,20 +743,17 @@ export function SignInCard({
             {SAVE_FAILED_WORDS}
           </p>
           <RequestButtons says={refused}>
-            {() => (
-              <div className={ACTIONS} ref={actionsRef}>
-                <Button
-                  className="min-h-[44px] w-full sm:w-auto"
-                  data-request-at-once=""
-                  data-sign-in-not-now=""
-                  disabled={sending}
-                  onClick={() => void answerSave('not_now')}
-                  type="button"
-                >
-                  Close
-                </Button>
-              </div>
-            )}
+            <div className={ACTIONS} ref={actionsRef}>
+              <Button
+                className="min-h-[44px] w-full sm:w-auto"
+                data-sign-in-not-now=""
+                disabled={sending}
+                onClick={() => void answerSave('not_now')}
+                type="button"
+              >
+                Close
+              </Button>
+            </div>
           </RequestButtons>
         </div>
       ) : save !== undefined ? (
@@ -826,91 +843,79 @@ export function SignInCard({
               {TOO_LATE_WORDS}
             </p>
           ) : (
-            <RequestButtons says={refused}>
-              {look => (
-                <div className={ACTIONS} ref={actionsRef}>
-                  <Button
-                    className="min-h-[44px] w-full sm:w-auto"
-                    data-request-at-once=""
-                    data-sign-in-not-now=""
-                    disabled={sending}
-                    onClick={() => void answerSave('not_now')}
-                    type="button"
-                  >
-                    Not now
-                  </Button>
-                  {look ?? (
-                    <Button
-                      busy={sending}
-                      busyLabel="Saving…"
-                      className="min-h-[44px] w-full justify-center sm:w-auto"
-                      data-sign-in-save-button=""
-                      disabled={sending || name.trim() === ''}
-                      onClick={() => void answerSave('save')}
-                      type="button"
-                      variant="primary"
-                    >
-                      Save
-                    </Button>
-                  )}
-                </div>
-              )}
+            <RequestButtons note={warnNote} says={refused}>
+              <div className={ACTIONS} ref={actionsRef}>
+                <Button
+                  className="min-h-[44px] w-full sm:w-auto"
+                  data-sign-in-not-now=""
+                  disabled={sending}
+                  onClick={() => void answerSave('not_now')}
+                  type="button"
+                >
+                  Not now
+                </Button>
+                <Button
+                  busy={sending}
+                  busyLabel="Saving…"
+                  className="min-h-[44px] w-full justify-center sm:w-auto"
+                  data-sign-in-save-button=""
+                  disabled={sending || name.trim() === ''}
+                  onClick={() => void answerSave('save')}
+                  type="button"
+                  variant="primary"
+                >
+                  Save
+                </Button>
+              </div>
             </RequestButtons>
           )}
         </div>
       ) : card.phase === 'save' ? null : (
-        <RequestButtons says={refused}>
-          {look => (
-            <div className={ACTIONS} ref={actionsRef}>
+        <RequestButtons note={warnNote} says={refused}>
+          <div className={ACTIONS} ref={actionsRef}>
+            <Button
+              className="min-h-[44px] w-full sm:w-auto"
+              data-input-cancel=""
+              disabled={sending}
+              onClick={() => void stop()}
+              type="button"
+            >
+              {STOP_WORDS}
+            </Button>
+            {saved !== undefined ? (
               <Button
-                className="min-h-[44px] w-full sm:w-auto"
-                data-input-cancel=""
-                data-request-at-once=""
-                disabled={sending}
-                onClick={() => void stop()}
+                busy={sending}
+                busyLabel="Signing in…"
+                className="min-h-[44px] w-full justify-center sm:w-auto"
+                // The card keeps one version while its steps change. THIS button says yes to the steps it covers: other steps make it
+                // another button, so it takes no press until it has stood still anew (`use-stood-still.ts`).
+                data-press-version={coversKey(card)}
+                data-sign-in-with-saved=""
+                disabled={off}
+                onClick={() => void signInWithSaved()}
                 type="button"
+                variant="primary"
               >
-                {STOP_WORDS}
+                {SIGN_IN_WORDS}
               </Button>
-              {saved !== undefined ? (
-                (look ?? (
-                  <Button
-                    busy={sending}
-                    busyLabel="Signing in…"
-                    className="min-h-[44px] w-full justify-center sm:w-auto"
-                    // The card keeps one version while its steps change. THIS button says yes to the steps it covers: other steps make it
-                    // another button, so it takes no press until it has stood still anew (`use-stood-still.ts`).
-                    data-press-version={coversKey(card)}
-                    data-sign-in-with-saved=""
-                    disabled={off}
-                    onClick={() => void signInWithSaved()}
-                    type="button"
-                    variant="primary"
-                  >
-                    {SIGN_IN_WORDS}
-                  </Button>
-                ))
-              ) : !asking ? null : allFilled && look !== undefined ? (
-                look
-              ) : (
-                <Button
-                  // At another step or address it is another button: its half second begins anew.
-                  key={`${stepKey} ${hereOrigin ?? ''}`}
-                  busy={sending}
-                  busyLabel="Entering…"
-                  className="min-h-[44px] w-full justify-center sm:w-auto"
-                  data-input-send=""
-                  disabled={off || !allFilled}
-                  data-waits-for-typing={off ? undefined : ''}
-                  form={formId}
-                  type="submit"
-                  variant="primary"
-                >
-                  {SEND_WORDS}
-                </Button>
-              )}
-            </div>
-          )}
+            ) : !asking ? null : (
+              <Button
+                // At another step or address it is another button: its half second begins anew.
+                key={`${stepKey} ${hereOrigin ?? ''}`}
+                busy={sending}
+                busyLabel="Entering…"
+                className="min-h-[44px] w-full justify-center sm:w-auto"
+                data-input-send=""
+                disabled={off || !allFilled}
+                data-waits-for-typing={off ? undefined : ''}
+                form={formId}
+                type="submit"
+                variant="primary"
+              >
+                {SEND_WORDS}
+              </Button>
+            )}
+          </div>
         </RequestButtons>
       )}
       {sleeping.length === 0 ? null : <ul className="m-0 flex list-none flex-col gap-1 p-0">{sleeping}</ul>}

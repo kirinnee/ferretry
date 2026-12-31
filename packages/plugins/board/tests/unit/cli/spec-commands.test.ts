@@ -34,6 +34,9 @@ class FakeSpec {
     this.calls.push({ verb: 'approve', id, request });
     return this.answer;
   }
+  async note(id: string, text: string) {
+    this.calls.push({ verb: 'note', id, request: text });
+  }
   async supersede(id: string, request: unknown) {
     this.calls.push({ verb: 'supersede', id, request });
     return this.answer;
@@ -107,6 +110,8 @@ describe('SpecController.spec', () => {
       'Only if the history in `fy task show F7` says that this question could not be raised',
     );
     should(output.lines[0]).containEql('ask the owner yourself');
+    // Whether the owner sees it is the daemon's to say, on the next line: nothing here says that they do.
+    should(output.lines[0]).not.containEql('question is up');
   });
 
   it('should put the next step on a line of its own, after a plan and after a yes, when the daemon names one', async () => {
@@ -136,7 +141,7 @@ describe('SpecController.spec', () => {
 
     should(output.lines[0]).containEql('approved (it needed no yes) — the task is at work');
     should(output.lines[1]).containEql('approved — the task is at work');
-    should(output.lines[2]).containEql('waiting for the lead');
+    should(output.lines[2]).containEql('waiting for a yes, and the lead of the task decides who says it');
   });
 
   it('should print the answer as JSON on request', async () => {
@@ -157,6 +162,14 @@ describe('SpecController.approve and supersede', () => {
     await spec.approve('F7', { version: '4' });
     should(gateway.calls[0]?.request).eql({ version: 4 });
     should(await refusal(spec.approve('F7', { version: 'x' }))).containEql('--version');
+  });
+
+  it('should write who read it, and why it is right, into the story after the yes, and nothing for empty words', async () => {
+    const { gateway, spec } = controller();
+    await spec.approve('F7', { note: ' Fern read it: it is small. ' });
+    await spec.approve('F7', { note: ' ' });
+    should(gateway.calls.map(call => call.verb)).eql(['approve', 'note', 'approve']);
+    should(gateway.calls[1]?.request).eql('the yes to spec version 3: Fern read it: it is small.');
   });
 
   it('should send the words and the new text, list the children to re-triage and refuse empty words', async () => {
@@ -193,12 +206,15 @@ describe('ClientSpecGateway', () => {
     const written = await gateway.write('F7', { markdown: 'x' });
     const approved = await gateway.approve('F7', {});
     const superseded = await gateway.supersede('F7', { words: 'w' });
+    await gateway.note('F7', 'why');
 
     should(calls.map(call => call.route)).eql([
       'PUT /v1/board/tasks/:taskId/spec',
       'POST /v1/board/tasks/:taskId/spec/approve',
       'POST /v1/board/tasks/:taskId/supersede',
+      'POST /v1/board/tasks/:taskId',
     ]);
+    should(calls[3]?.init).eql({ params: { taskId: 'F7' }, body: { action: 'note', text: 'why' } });
     should(calls[0]?.init).eql({ params: { taskId: 'F7' }, body: { markdown: 'x' } });
     should([written, approved, superseded].map(each => each.card.id)).eql(['F7', 'F7', 'F7']);
   });

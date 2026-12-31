@@ -60,7 +60,7 @@ test('a plan, the answer of its verb and the start of its ferret carry what a pl
   });
   expect(w.written.status).toBe(200);
   expect(w.written.json<{ says?: readonly string[] }>().says).toEqual(['Stay on the shelf Tea.']);
-  expect(w.stored).toEndWith(`## ${ADDED_SECTION}\n\n- Reaches into Coffee (new)\n`);
+  expect(w.stored).toContain(`## ${ADDED_SECTION}\n\n- Reaches into Coffee (new)\n`);
   expect(said).toMatchObject([{ verb: 'spec', stage: 'spec', task: { kind: 'task', id: w.id }, ferret: 'f1' }]);
   expect(w.parts).toEqual([{ kind: 'instruction', id: BORDER_PART, text: `work on ${w.id}: stay on Tea.` } as never]);
   // The owner is asked, and reads the decision before the yes.

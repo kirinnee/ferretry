@@ -5,7 +5,7 @@
  * (`ask-top.tsx`). Both kinds of ask draw this one part: a plain ask's answers and an agenda round's choices.
  */
 
-import { Fragment, type ReactNode, useId } from 'react';
+import type { ReactNode } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
 import { Button, SegmentSign, segmentById } from '../../shell.ts';
 import { AfterPart, NowPart } from './item/now-part.tsx';
@@ -44,73 +44,45 @@ function AskChoices({
   pressed,
   disabled,
   listed = choices.length > 3 || choices.some(choice => choice.label.length > SHORT),
-  confirm,
   words,
   onBelow,
-}: Pick<AskNeedProps, 'choices' | 'pressed' | 'disabled' | 'confirm' | 'onBelow'> & {
+}: Pick<AskNeedProps, 'choices' | 'pressed' | 'disabled' | 'onBelow'> & {
   /** One under the other, each the whole width. */
   readonly listed?: boolean;
   /** What stands under the label inside the button. */
   readonly words?: (choice: AskChoice) => ReactNode;
 }) {
-  const confirmField = useId();
   const watched = useAnswersWatched(choices.length > 1 ? choices.map(choice => choice.key).join('\n') : '', onBelow);
   return (
     <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined} ref={watched}>
       {choices.map(choice => (
-        <Fragment key={choice.key}>
-          {confirm?.key !== choice.key ? null : (
-            <div className="fy-ask-confirm" data-ask-confirm="">
-              <label htmlFor={confirmField}>
-                To pick “{choice.label}”, type: <strong className="fy-ask-confirm__word">{confirm.text}</strong>
-              </label>
-              {/* A phone's keyboard must not change the word: no capital, no correction. Enter sends nothing. */}
-              <input
-                autoCapitalize="none"
-                autoComplete="off"
-                autoCorrect="off"
-                data-ask-confirm-word=""
-                data-warn-confirm=""
-                disabled={disabled || choice.held === true}
-                id={confirmField}
-                maxLength={200}
-                onChange={event => confirm.onTyped(event.target.value)}
-                spellCheck={false}
-                type="text"
-                value={confirm.typed}
-              />
-            </div>
-          )}
-          <Button
-            busy={pressed === choice.key}
-            className="fy-ask-choice"
-            data-answer={choice.key}
-            data-half={listed && choice.half === true ? '' : undefined}
-            data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
-            data-recommended={choice.recommended === true ? '' : undefined}
-            data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
-            disabled={
-              disabled || choice.held === true || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)
-            }
-            onClick={choice.onPress}
-            type="button"
-            variant={
-              choice.tone === 'danger'
-                ? 'destructive'
-                : choices.length === 1 && choice.label === 'Got it'
-                  ? 'primary'
-                  : 'secondary'
-            }
-          >
-            <span className="fy-ask-choice__words">
-              <span className="fy-ask-choice__top">
-                <span className="fy-ask-choice__label">{choice.label}</span>
-                {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-              </span>
-              {words?.(choice)}
+        <Button
+          key={choice.key}
+          busy={pressed === choice.key}
+          className="fy-ask-choice"
+          data-answer={choice.key}
+          data-half={listed && choice.half === true ? '' : undefined}
+          data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
+          data-recommended={choice.recommended === true ? '' : undefined}
+          disabled={disabled || choice.held === true}
+          onClick={choice.onPress}
+          type="button"
+          variant={
+            choice.tone === 'danger'
+              ? 'destructive'
+              : choices.length === 1 && choice.label === 'Got it'
+                ? 'primary'
+                : 'secondary'
+          }
+        >
+          <span className="fy-ask-choice__words">
+            <span className="fy-ask-choice__top">
+              <span className="fy-ask-choice__label">{choice.label}</span>
+              {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
             </span>
-          </Button>
-        </Fragment>
+            {words?.(choice)}
+          </span>
+        </Button>
       ))}
     </div>
   );
@@ -139,15 +111,6 @@ export interface AskNeedProps {
   readonly allows?: boolean;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
-  /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
-  readonly confirm?:
-    | {
-        readonly key: string;
-        readonly text: string;
-        readonly typed: string;
-        readonly onTyped: (typed: string) => void;
-      }
-    | undefined;
   /** One line under the options: what to type first, that it was sent, or the machine's refusal. */
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
@@ -211,7 +174,6 @@ export function AskNeed({
   after,
   heavy = false,
   allows = false,
-  confirm,
   note,
   titled = true,
   asksNothing = false,
@@ -229,10 +191,7 @@ export function AskNeed({
   const said = asWords && choices.some(choice => detailOf(choice) !== undefined);
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const listed =
-    said ||
-    confirm !== undefined ||
-    choices.length > 3 ||
-    choices.some(choice => detailOf(choice) !== undefined || choice.label.length > SHORT);
+    said || choices.length > 3 || choices.some(choice => detailOf(choice) !== undefined || choice.label.length > SHORT);
   /** "Why" belongs to the picked option: inside its button, quiet, in a list; directly under the row, naming the pick, when the answers stand side by side. */
   const recommended = choices.find(choice => choice.recommended === true);
   /** The reason of the pick, unless its own button says those words already. */
@@ -296,7 +255,6 @@ export function AskNeed({
       {choices.length === 0 || asWords ? null : (
         <AskChoices
           choices={choices}
-          confirm={confirm}
           disabled={disabled}
           listed={listed}
           onBelow={onBelow}

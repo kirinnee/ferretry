@@ -50,6 +50,7 @@ const world = (
   const sent: { sha: string; request: DesignPartRequest }[] = [];
   const handed: DesignWriteRequest[] = [];
   const withdrawn: string[] = [];
+  const told: string[] = [];
   const written = new Map<string, string | Uint8Array>();
   const views = options.views ?? { shown: view(), '2': view() };
   const gateway: DesignGateway = {
@@ -64,6 +65,11 @@ const world = (
       handed.push(request);
       return { design: view({ version: 3 }), next: 'Version 3 waits.' };
     },
+    approve: async (id, version) => {
+      told.push(`yes ${id} ${String(version)}`);
+      return { design: view({ version }), next: 'Now write its spec.' };
+    },
+    note: async (_id, text) => void told.push(text),
     withdraw: async (_id, { reason }) => {
       withdrawn.push(reason);
       return { design: view({ version: 3, state: 'withdrawn' }) };
@@ -92,7 +98,7 @@ const world = (
     output: { success: message => void said.push(message), diagnostic: message => void notes.push(message) },
   });
   const run = async (flags: DesignFlags, id = '&C12') => await controller.design(id, flags);
-  return { controller, run, said, notes, sent, handed, withdrawn, written };
+  return { controller, run, said, notes, sent, handed, told, withdrawn, written };
 };
 
 describe('--from', () => {
@@ -235,6 +241,9 @@ test('the line `fy task show` says; nothing for a task without a design or a dae
   expect(await line({ shown: view({ state: 'waits' }) })).toBe(
     'design: version 2, 2 pages, it waits for the owner’s yes (fy task design C12)',
   );
+  expect(await line({ shown: view({ state: 'waits', approver: null }) })).toBe(
+    'design: version 2, 2 pages, it waits for a yes, and the lead of the task decides who says it (fy task design C12)',
+  );
   const silent = {
     get shown(): never {
       throw new Error('no such route');
@@ -263,6 +272,22 @@ test('a task has to be named', async () => {
   await expect(world().run({}, '')).rejects.toThrow('name the task');
 });
 
+describe('the yes to a design', () => {
+  test('goes to the version that stands, or to the one named, with why in the story', async () => {
+    const w = world();
+    await w.controller.approve('C12', { note: ' Fern read it. ' });
+    await w.controller.approve('C12', { version: '1', note: ' ' });
+    expect(w.told).toEqual(['yes C12 2', 'the yes to design version 2: Fern read it.', 'yes C12 1']);
+    expect(w.said[0]).toBe('&C12 design: approved\nNow write its spec.');
+  });
+  test('no design, or a version that is no number: nothing is sent', async () => {
+    const w = world({ views: {} });
+    await expect(w.controller.approve('C12', {})).rejects.toThrow('&C12 has no design');
+    await expect(w.controller.approve('C12', { version: 'x' })).rejects.toThrow('--version');
+    expect(w.told).toEqual([]);
+  });
+});
+
 test('the gateway asks each route for the task that is named, and reads its answer', async () => {
   const calls: [string, unknown][] = [];
   const answers: Readonly<Record<string, unknown>> = {
@@ -272,6 +297,7 @@ test('the gateway asks each route for the task that is named, and reads its answ
     'PUT /v1/board/tasks/:taskId/design/parts/:sha': {},
     'PUT /v1/board/tasks/:taskId/design': { design: view(), next: 'on' },
     'POST /v1/board/tasks/:taskId/design/withdraw': { design: view() },
+    'POST /v1/board/tasks/:taskId/design/approve': { design: view() },
   };
   const client = {
     call: async (route: string, init: unknown) => {
@@ -289,6 +315,8 @@ test('the gateway asks each route for the task that is named, and reads its answ
   await gateway.send('C12', sha, { kind: 'page', text: '# A' });
   expect((await gateway.hand('C12', { content })).next).toBe('on');
   expect((await gateway.withdraw('C12', { reason: 'x' })).design.version).toBe(2);
+  expect((await gateway.approve('C12', 2)).design.version).toBe(2);
+  await gateway.note('C12', 'why');
   const params = { taskId: 'C12' };
   expect(calls.map(([route, init]) => [route.split(' ')[0], init])).toEqual([
     ['GET', { params }],
@@ -298,5 +326,7 @@ test('the gateway asks each route for the task that is named, and reads its answ
     ['PUT', { params: { ...params, sha }, body: { kind: 'page', text: '# A' } }],
     ['PUT', { params, body: { content } }],
     ['POST', { params, body: { reason: 'x' } }],
+    ['POST', { params, body: { version: 2 } }],
+    ['POST', { params, body: { action: 'note', text: 'why' } }],
   ]);
 });

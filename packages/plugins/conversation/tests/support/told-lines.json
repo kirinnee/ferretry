@@ -16,6 +16,11 @@
   },
   "a plan put aside with words": {
     "sendId": "tell:board:spec-park-answer-1",
+    "message": "The owner said not now to the spec of &F1 (version 1): do not go on with it until the owner asks for it, and put it aside (fy task stage F1 parked). They wrote with it:\n> After the rain",
+    "chat": "You said not now to the plan of &F1:\n\nAfter the rain"
+  },
+  "a plan put aside with words, as an earlier build said it": {
+    "sendId": "tell:board:spec-park-answer-1",
     "message": "The owner parked &F1 for now: do not go on with it until the owner asks for it. They wrote with it:\n> After the rain",
     "chat": "You put &F1 aside for now:\n\nAfter the rain"
   },
@@ -47,12 +52,37 @@
   },
   "a design put aside": {
     "sendId": "tell:board:design-park-answer-1",
+    "message": "The owner said not now to the design of &F1 (version 2): do not go on with it until the owner asks for it, and put it aside (fy task stage F1 parked).",
+    "chat": "You said not now to the design of &F1"
+  },
+  "a design put aside, as an earlier build said it": {
+    "sendId": "tell:board:design-park-answer-1",
     "message": "The owner put &F1 aside for now: do not go on with it until the owner asks for it.",
     "chat": "You put &F1 aside for now"
   },
   "a design left open": {
     "sendId": "tell:board:design-park-answer-1",
     "message": "The owner does not decide on the design of &F1 (version 2) now: the version before it counts, go on with that one.",
+    "chat": "You did not decide on the design of &F1"
+  },
+  "a change of the design of a done task": {
+    "sendId": "tell:board:design-answer-1",
+    "message": "The owner wants changes to the design of &F1 (version 2): Bigger. Find out what that needs, then hand over a new version (fy task design F1 --from <folder>). &F1 is done: take it out of Done first (fy task stage F1 discovery --reason \"<why>\"). They wrote 2 comments on its pages.\n1. &F1/start, at “the red door”: Paint it green.\nAnd the frame.\n2. &F1/end: Too long.\nAnswer each one: fy task comments F1 --answer 1 \"what you did or why not\".",
+    "chat": "You asked for changes to the design of &F1:\n\nBigger.\n\nYou wrote 2 comments on its pages:\n\n1. &F1/start, at “the red door”: Paint it green.\nAnd the frame.\n2. &F1/end: Too long."
+  },
+  "a change of the design of a done task with no words": {
+    "sendId": "tell:board:design-answer-1",
+    "message": "The owner wants changes to the design of &F1 (version 2) but wrote no words: ask what to change, then hand over a new version (fy task design F1 --from <folder>). &F1 is done: take it out of Done first (fy task stage F1 discovery --reason \"<why>\").",
+    "chat": "You asked for changes to the design of &F1"
+  },
+  "the design of a done task left open": {
+    "sendId": "tell:board:design-park-answer-1",
+    "message": "The owner does not decide on the design of &F1 (version 2) now: &F1 stays done, and there is nothing to do.",
+    "chat": "You did not decide on the design of &F1"
+  },
+  "a later design of a done task left open": {
+    "sendId": "tell:board:design-park-answer-1",
+    "message": "The owner does not decide on the design of &F1 (version 2) now: the version before it counts, &F1 stays done, and there is nothing to do.",
     "chat": "You did not decide on the design of &F1"
   },
   "comments on a design": {

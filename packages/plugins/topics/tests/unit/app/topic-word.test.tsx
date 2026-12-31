@@ -57,21 +57,21 @@ const pressedOn = (root: ParentNode): (string | null)[] =>
   [...root.querySelectorAll('[data-topic-word] [aria-pressed="true"]')].map(each => each.textContent);
 
 describe('how a topic runs, on its page', () => {
-  it('asks first until the owner said otherwise, and one press lets it go on: here at once, and on the other device', async () => {
+  it('has neither press in until the owner said one, and one press lets it go on: here at once, and on the other device', async () => {
     const { world, puts, headers } = machine(opened());
     const here = await draw(world);
     const there = await draw(world);
-    expect([wordOn(here), pressedOn(here)]).toEqual(['ask', ['Ask me first']]);
+    expect([wordOn(here), pressedOn(here)]).toEqual(['none', []]);
     // The one word is the lead's right to merge as well: whoever presses reads that, on either side.
     expect(here.querySelector('[data-topic-word]')?.textContent).toContain(
-      'comes to you first, and the lead is told to ask before it merges. With Keep going they do both without asking.',
+      'its ferrets decide who says yes to a plan, and the lead asks before it merges. Sign-in, money, deleting and going live always come to you.',
     );
 
     await click(here, { text: 'Keep going' });
     expect(puts).toEqual([{ etag: 'e1', topic: { ...opened().topic, autonomy: 'own' } }]);
     expect(headers[0]?.['x-fy-topic-owner-write']).toBe('1');
     expect([wordOn(here), pressedOn(here)]).toEqual(['own', ['Keep going']]);
-    expect(here.querySelector('[data-topic-word]')?.textContent).toContain('the lead decides when to merge');
+    expect(here.querySelector('[data-topic-word]')?.textContent).toContain('the lead also decides when to merge');
     await interact(() => world.changed());
     await spin();
     expect([wordOn(there), pressedOn(there)]).toEqual(['own', ['Keep going']]);

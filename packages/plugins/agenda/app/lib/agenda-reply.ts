@@ -45,7 +45,7 @@ const ANSWERED_ON_A_ROW: ReadonlySet<string> = new Set(['choice', 'got-it']);
 const isTopicTab = (tab: unknown): boolean =>
   typeof (tab as { readonly fromTopic?: unknown } | null | undefined)?.fromTopic === 'string';
 
-/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default, a default that needs a typed word). */
+/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default, a risky default: its name and its text stand on the page). */
 const roundOf = async (client: AgendaCall, id: string, topicsOff: boolean): Promise<ShownRound | undefined> => {
   const body = await agendaCall(client, AGENDA_ONE, { params: { id } });
   const { etag, action, request, page } = CurrentSchema.parse(body);

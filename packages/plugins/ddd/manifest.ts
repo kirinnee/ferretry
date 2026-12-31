@@ -61,6 +61,13 @@ export default definePlugin({
         args: [{ name: 'thing', help: 'a task (F12), an item or a topic (A7)', optional: true }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
+      verb('ddd check', {
+        summary: 'which imports step into another context that nobody agreed to: it tells, and stops nothing',
+        args: [
+          { name: 'files...', help: 'the files to look at, or - to read their names from a pipe', optional: true },
+        ],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
       verb('ddd set', {
         summary: 'say which context a task, an item or a topic stands in, before its plan',
         args: [
@@ -82,7 +89,11 @@ export default definePlugin({
   },
 
   // How the parts of a project are set up, when the owner asks for it; what one task stands in reaches its ferret through the places.
-  instructions: [{ id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } }],
+  // A review started by hand has no task that names a context, so what a crossing weighs is told to every ferret, not only to a loop's reviewer.
+  instructions: [
+    { id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } },
+    { id: 'ddd-borders', text: 'instructions/borders.md' },
+  ],
 
   // The section that says which context a thing stands in: on a task's page (Board's `card.detail`), a topic's and an item's, each in a slot its page
   // offers to every plugin. With this plugin off no panel is placed, and no page asks for anything (app/views/mark-panel.tsx).

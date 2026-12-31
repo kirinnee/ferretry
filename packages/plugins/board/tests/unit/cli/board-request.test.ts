@@ -19,6 +19,7 @@ import {
   buildOrderAction,
   buildRefileAction,
   buildReparentAction,
+  buildSnoozeAction,
   buildUnblockAction,
   buildUndependAction,
   createPrLinks,
@@ -580,6 +581,15 @@ describe('the block kind builders (Work)', () => {
     should(() => buildBlockAction(['x'], { on: 'F2' })).throw(/need --kind/u);
     should(() => buildBlockAction(['x'], { kind: 'Not A Word' })).throw(/--kind must be a lowercase word/u);
     should(() => buildBlockAction(['x'], { kind: 'build-after', on: 'junk' })).throw(/--on/u);
+  });
+
+  it('should build a snooze until an instant, with words of its own when none are given', () => {
+    const until = '2027-01-01T00:00:00.000Z';
+    const snooze = { action: 'block', kind: 'snoozed', nudgeAt: until };
+    should(buildSnoozeAction(['the', 'shop', 'opens'], until)).eql({ ...snooze, reason: 'the shop opens' });
+    should(buildSnoozeAction([], until)).eql({ ...snooze, reason: `snoozed until ${until}` });
+    should(() => buildSnoozeAction(['x'], undefined)).throw(/say until when/u);
+    should(() => buildSnoozeAction(['x'], 'tomorrow')).throw(/--until is an instant/u);
   });
 
   it('should build an unblock of a kind, with the task it waited on', () => {

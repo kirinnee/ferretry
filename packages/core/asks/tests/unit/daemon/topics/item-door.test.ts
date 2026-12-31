@@ -657,6 +657,55 @@ describe('the checks a ferret meets (checks on)', () => {
     expect((await put({}, named)).status).toBe(200);
   });
 
+  test('a choice that ends with the line "You asked:" is the same question after he answered it: the same words again are sent back', async () => {
+    const topic = await makeTopic('Asked again shed');
+    const choice = {
+      type: 'choice',
+      steps: undefined,
+      options: [{ label: 'Green' }, { label: 'Grey' }],
+      recommended: 'Green',
+      why: 'It fits the garden.',
+      need: 'You asked: can it do X?',
+    };
+    const made = await makeItem(topic.id, todo(topic.id, choice));
+    const before = await read(made.id);
+    expect(
+      (
+        await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+          etag: before.etag,
+          reply: { type: 'choice', choice: 'green' },
+        })
+      ).status,
+    ).toBe(200);
+    const again = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      // Another sentence in the box (written as the file is made, not as a key of the converted one), the same question.
+      { etag: (await read(made.id)).etag, item: todo(topic.id, { ...choice, where: 'The base is level, and dry.' }) },
+      { strict: true },
+    );
+    const { error } = jsonBody(again) as { error: string };
+    expect([again.status, error]).toEqual([400, expect.stringContaining('the owner already answered this')]);
+    expect(error).not.toContain('gone');
+    // The way the ferret takes after the first sentence (it says what still holds) is the same answer: the owner is not asked again what they answered.
+    const named = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      {
+        etag: (await read(made.id)).etag,
+        item: todo(topic.id, { ...choice, where: 'The base is level, and dry.' }),
+        stillTrue: ['recommended', 'options'],
+      },
+      { strict: true },
+    );
+    expect([named.status, (jsonBody(named) as { error?: string }).error]).toEqual([
+      400,
+      expect.stringContaining('the owner already answered this'),
+    ]);
+  });
+
   test('finished: the lines over it stay, and the result is all of "Now"', async () => {
     const topic = await makeTopic('Based shed');
     const made = await makeItem(topic.id);

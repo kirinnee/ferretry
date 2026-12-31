@@ -78,6 +78,18 @@ export const planDismissers = (ids: readonly number[]): Plan => ({
   params: [...ids, ids.length],
 });
 
+/**
+ * Who closed each of these items by the line of their close (`tidy`, kind `closed`: a lead that put away an item of a ferret below it, which ends
+ * as `withdrawn`): the fact counts only while the item is still at the version the close made. By primary key; at most one row per ask.
+ */
+export const planClosers = (ids: readonly number[]): Plan => ({
+  sql: `SELECT a.id AS ask_id, json_extract(v.content_json, '$.tidy.by') AS by
+          FROM asks a JOIN ask_versions v ON v.ask_id = a.id AND v.v = (SELECT max(w.v) FROM ask_versions w WHERE w.ask_id = a.id)
+         WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.state = 'archived' AND a.close_reason = 'withdrawn'
+           AND json_extract(v.content_json, '$.tidy.kind') = 'closed' AND json_extract(v.content_json, '$.tidy.v') = a.version LIMIT ?`,
+  params: [...ids, ids.length],
+});
+
 /** The words one version of an ask kept (`ask_versions`, by primary key). */
 export const planVersion = (id: number, version: number): Plan => ({
   sql: 'SELECT v, at, summary, content_json FROM ask_versions WHERE ask_id = ? AND v = ?',
@@ -125,11 +137,15 @@ export const planNearOwn = (ferret: string, limit: number): Plan => ({
   params: [ferret, limit],
 });
 
-/** The open items about one card, of any ferret (index `asks_about`). */
-export const planNearCard = (card: string, limit: number): Plan => ({
-  sql: `${NEAR_COLUMNS} WHERE about_kind = 'task' AND about_ref = ? AND raised_by = 'agent' AND raise_key IS NULL AND state = 'open' AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
-  params: [card, limit],
+/** One row when the owner wrote on this ask or answered it: what they said there was said to its ferret. A bare press on a Got it says nothing; a form they filled in does, also after its ferret made a Got it of the item. */
+export const planOwnerSpoke = (id: number): Plan => ({
+  sql: `SELECT 1 AS n WHERE EXISTS (SELECT 1 FROM ask_messages WHERE ask_id = ?1 AND (who = 'host' OR who LIKE 'device:%'))
+          OR EXISTS (SELECT 1 FROM ask_acts WHERE ask_id = ?1 AND (by = 'host' OR by LIKE 'device:%')
+            AND NOT (effect = 'done' AND json_extract(answer_json, '$.values') IS NULL AND EXISTS (SELECT 1 FROM ask_objects WHERE ask_id = ?1 AND action = 'got-it')))`,
+  params: [id],
 });
+/** What a lead reads that would close or join such an item of a ferret below it. */
+export const OWNER_SPOKE = 'holds words of the owner to its ferret: only that ferret or the owner closes or joins it';
 
 /** The newest version row of an ask (primary key `(ask_id, v)`, read from its end): where a finished item's fact lives. An answer or an archive moves `asks.version` with no row, so the version column is not asked. */
 export const planLastVersion = (id: number): Plan => ({

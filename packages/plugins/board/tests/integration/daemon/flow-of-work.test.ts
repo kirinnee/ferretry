@@ -37,7 +37,7 @@ describe('1. work starts with triage', () => {
       expect(await w.get(id)).toEqual(before as Stored);
       const moved = await w.stage(id, 'work');
       expect([what, moved.status]).toEqual([what, 200]);
-      expect(moved.body).toContain('Moved without a triage, and without a plan the owner said yes to');
+      expect(moved.body).toContain('Moved without a triage, and without a plan with a yes');
       expect(await w.flow(id)).toMatchObject({ stage: 'work' });
       expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a triage');
@@ -327,12 +327,14 @@ describe('3. a helper works on a part', () => {
     await w.host.stop();
   });
 
-  test('a task a helper held in Triage goes to work as a part when its lead’s task is triaged', async () => {
+  test('a task a helper holds in Triage stays there when its lead’s task is triaged, and goes to work as a part when its lead moves it', async () => {
     const w = await world();
     const id = await w.wish('Gate paint', 'Paint the gate green');
     const held = await w.own('Buy the paint', 'Buy the paint', { parent: { id }, assignee: 'h1' });
     expect((await w.flow(held)).stage).toBe('triage');
     okay(await w.triages(id, { size: 'tiny' }));
+    expect((await w.flow(held)).stage).toBe('triage');
+    expect((await w.stage(held, 'work')).status).toBe(200);
     expect(await w.flow(held)).toMatchObject({ stage: 'work', origin: { kind: 'part', of: id } });
     await w.host.stop();
   });

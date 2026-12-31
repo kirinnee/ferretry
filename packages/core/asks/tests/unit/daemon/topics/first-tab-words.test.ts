@@ -20,6 +20,13 @@ describe('the first tab of an item is short', () => {
     expect(wordsRead('it is > 5 now')).toBe(4);
   });
 
+  test('the line that says what was asked is not counted while it is short; a long one counts whole', () => {
+    expect(wordsRead('Bus 12, every 20 minutes.\n\nYou asked ^A3: how does the bus go?')).toBe(5);
+    const long = `You asked: ${words(15)}`;
+    expect(wordsRead(`Bus 12.\n\n${long}`)).toBe(2 + 17);
+    expect(wordsRead('Bus 12.\n\nYou asked for a price. Pick one.')).toBe(2 + 7);
+  });
+
   test('two letters of a script without spaces are about one word', () => {
     expect(wordsRead('船は正午に出ます。')).toBe(4);
     expect(wordsRead('The 船 leaves')).toBe(3);

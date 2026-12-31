@@ -16,6 +16,7 @@ import {
   toldOfAct,
   toldOfReply,
 } from '../../../../contract/v2/index.ts';
+import { ASKED_TAIL, TOLD_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -184,6 +185,9 @@ for (const [name, item, replyOf] of CASES)
     expect((await delivered()).map(each => ({ ...each }))).toEqual([
       { ferret: ours?.ferret ?? '', text: ours?.text ?? '', id: ours?.id ?? '' },
     ]);
+    // Only words alone may have been meant for something else; what asked nothing does not come back.
+    const tail = reply.type !== 'words' ? undefined : item.type === 'got-it' ? TOLD_TAIL : ASKED_TAIL;
+    for (const each of [ASKED_TAIL, TOLD_TAIL]) expect(ours?.text.includes(`(${each}): clarify`)).toBe(each === tail);
   });
 
 test('a repeat of the request, and the same reply from another device, hear the same ferret; a Later names none', async () => {

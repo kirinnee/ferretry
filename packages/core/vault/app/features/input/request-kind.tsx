@@ -70,13 +70,14 @@ export function inputCard(
     staleAfterMs: STALE_CARD_MS,
     ...(request.signIn?.phase === 'save' ? { leaveAfterMs: SAVE_ANSWERED_STAYS_MS } : {}),
     observe: () => observeInput(client, request),
-    render: ({ onDone, onRefresh }) => (
+    render: ({ onDone, onRefresh, onTaken }) => (
       <RequestAnswer>
         <InputCard
           {...(agentName === undefined ? {} : { agentName })}
           client={client}
           embedded
           onDone={onDone}
+          {...(onTaken === undefined ? {} : { onTaken })}
           onRefresh={onRefresh}
           {...(onUnsure === undefined ? {} : { onUnsure: words => onUnsure(request.id, words) })}
           request={request}

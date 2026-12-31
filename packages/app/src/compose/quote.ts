@@ -186,12 +186,23 @@ export type ComposerExtras = { readonly words: string } | { readonly wait: strin
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
+  /**
+   * When what stands in it was begun: the empty box took its first letter, or the first words spoken into it, from the person HERE (`performance.now()`). `undefined`: not known, for
+   * the words came from another device, from the program or from before this page was opened.
+   */
+  readonly begunAt?: () => number | undefined;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
   /** Those files and that place as words an ANSWER carries (each file by its `%attachment:` token). Absent: only a message takes them. */
   readonly extras?: () => ComposerExtras;
   /** The answer took them: they leave the box, on every device. */
   readonly clearExtras?: () => void;
+  /**
+   * What stands in it now as the person's message about the item it stands under, to go with an answer that is being pressed (`choice`: the one
+   * pressed). It gives the act that sends it, for the moment the answer has counted; until then, and when it never does, all of it stays in the box.
+   * `undefined`: nothing in it can go.
+   */
+  readonly messageWith?: (pressed: { readonly choice?: string | undefined }) => (() => void) | undefined;
   /**
    * Replace the draft, then focus and put the caret at the end of it. With `{ focus: false }` the draft changes and NOTHING else
    * does: focus and the caret stay where they were, so a keystroke the person meant for something else never lands here.

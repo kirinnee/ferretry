@@ -32,6 +32,7 @@ const played = () => {
     tellFails: 0,
     holder: undefined as string | undefined | 'unknown',
     waits: false,
+    answered: undefined as string | undefined,
   };
   const seen = {
     told: [] as string[],
@@ -58,6 +59,7 @@ const played = () => {
     serial: new KeyedSerial(),
     task: async () => set.task,
     waits: async () => set.waits,
+    designAnswered: async () => set.answered,
     lead: async () => {
       if (set.lead === 'unread') throw new Error('Ferrets is off');
       return set.lead;
@@ -75,7 +77,7 @@ const played = () => {
       seen.told.push(`${ferret} ${sendId}: ${line}`);
     },
     note: async (_task, text) => void seen.notes.push(text),
-    ask: async (_task, line, { code }, kept) => {
+    say: async (_task, line, { code }, kept) => {
       if (set.askFails > 0) {
         set.askFails -= 1;
         throw new Error('Asks is off');
@@ -83,7 +85,7 @@ const played = () => {
       seen.asked.push(kept ? code : `${code} not kept`);
       return `key-${String(line.version)}-${code}`;
     },
-    close: async key => void seen.closed.push(key),
+    over: async id => void seen.closed.push(id),
     warn,
   });
   const say = async (over: Partial<SaidLine> = {}) =>
@@ -111,7 +113,7 @@ describe('a line for a stopped ferret', () => {
     p.set.lead = 'running';
     for (let look = 0; look < 3; look += 1) await p.lines.look();
     expect(p.seen.told).toEqual(['lead-1 spec-answer-a1: go on with it.']);
-    expect(p.seen.closed).toEqual(['key-1-warden']);
+    expect(p.seen.closed).toEqual(['F2']);
     expect(await p.held.lines()).toEqual([]);
   });
 
@@ -129,7 +131,8 @@ describe('a line for a stopped ferret', () => {
     expect(p.seen.told).toEqual([]);
     await p.lines.look();
     expect(p.seen.told).toHaveLength(1);
-    expect(p.seen.warned).toHaveLength(3);
+    // Each reason is said once, however often it is tried.
+    expect(p.seen.warned).toHaveLength(2);
   });
 
   test('whether it runs cannot be read: it waits in silence, and is judged as soon as it can be', async () => {
@@ -202,7 +205,7 @@ describe('a line for a stopped ferret', () => {
     p.set.holder = 'mara';
     for (let look = 0; look < 3; look += 1) await p.lines.look();
     expect(p.seen.told).toEqual(['mara spec-answer-a1: go on with it.']);
-    expect(p.seen.closed).toEqual(['key-1-warden']);
+    expect(p.seen.closed).toEqual(['F2']);
   });
 
   test('a yes to a task that waits on another one starts its stopped ferret once, when it is free, with the words for then', async () => {
@@ -311,17 +314,17 @@ describe('a line for a stopped ferret', () => {
     expect(p.seen.told).toEqual(['lead-1 spec-answer-a1: go on with it.\nComments: read them.']);
   });
 
-  test('a newer answer takes its place and closes its question; one that is told leaves nothing behind', async () => {
+  test('a newer answer takes its place and what stands on the task ends; one that is told leaves nothing behind', async () => {
     const p = played();
     await p.say();
     p.set.task = at(2);
     await p.say({ version: 2, verb: 'change', line: 'smaller.', sendId: 'spec-answer-a2' });
     expect((await p.held.lines()).map(each => each.sendId)).toEqual(['spec-answer-a2']);
-    expect(p.seen.closed).toEqual(['key-1-warden']);
+    expect(p.seen.closed).toEqual(['F2']);
     p.set.lead = 'running';
     expect(await p.say({ version: 2, sendId: 'spec-answer-a3' })).toBe('lead-1');
     expect(await p.held.lines()).toEqual([]);
-    expect(p.seen.closed).toEqual(['key-1-warden', 'key-2-warden']);
+    expect(p.seen.closed).toEqual(['F2', 'F2']);
   });
 
   const PARK = { verb: 'park', line: 'do not go on.', sendId: 'spec-park-answer-a2' } as const;
@@ -331,31 +334,32 @@ describe('a line for a stopped ferret', () => {
       const p = played();
       await p.say();
       p.set.lead = lead;
-      p.set.task = at(1, { stage: 'parked' });
+      p.set.task = at(1, { stage: 'spec' });
       expect(await p.say(PARK)).toBeUndefined();
       for (let look = 0; look < 3; look += 1) await p.lines.look();
       expect(p.seen.told).toEqual([]);
       expect(p.seen.notes.at(-1)).toBe('do not go on. (kept: its ferret reads it when it runs next)');
       expect(p.seen.asked).toEqual(['warden']);
-      expect(p.seen.closed).toEqual(['key-1-warden']);
+      expect(p.seen.closed).toEqual(['F2']);
       p.set.lead = 'running';
       for (let look = 0; look < 3; look += 1) await p.lines.look();
       expect(p.seen.told).toEqual(['lead-1 spec-park-answer-a2: do not go on.']);
     }
   });
 
-  test('"not now" is forgotten once the task goes on, and is only a note where nothing was put aside or its ferret is gone', async () => {
+  test('"not now" is forgotten once the task goes on, and is only a note where it leaves nothing to do or its ferret is gone', async () => {
     const p = played();
     p.set.task = at(1, { stage: 'parked' });
     await p.say(PARK);
+    await p.lines.look();
     expect(await p.held.lines()).toHaveLength(1);
     p.set.task = at(1);
     p.set.lead = 'running';
     await p.lines.look();
     expect([p.seen.told, await p.held.lines()]).toEqual([[], []]);
     p.set.lead = WARDEN;
-    await p.say(PARK);
-    p.set.task = at(1, { stage: 'parked' });
+    await p.say({ ...PARK, nothingToDo: true });
+    p.set.task = at(1, { stage: 'spec' });
     p.set.lead = { ended: 'gone', causes: { kind: 'absent' } };
     await p.say({ ...PARK, sendId: 'spec-park-answer-a3' });
     expect(await p.held.lines()).toEqual([]);
@@ -381,8 +385,51 @@ describe('a line for a stopped ferret', () => {
       await p.lines.look();
       expect(p.seen.told).toEqual([]);
       expect(await p.held.lines()).toEqual([]);
-      expect(p.seen.closed).toEqual(['key-1-warden']);
+      expect(p.seen.closed).toEqual(['F2']);
     }
+  });
+
+  test('what the owner says of a design reaches the ferret of a task that is done: it ended while the design waited', async () => {
+    const p = played();
+    await p.say({ sendId: 'design-answer-a1', verb: 'change' });
+    const done = (endedAt: string) =>
+      ({
+        ...at(1, { stage: 'done' }),
+        history: [
+          {
+            type: 'staged',
+            from: 'work',
+            to: 'done',
+            reason: 'built',
+            lane: 'done',
+            at: endedAt,
+            actor: { kind: 'human' },
+          },
+        ],
+      }) as unknown as Task;
+    p.set.answered = '2026-12-20T10:05:00.000Z';
+    p.set.task = done('2026-12-20T10:00:00.000Z');
+    p.set.lead = 'running';
+    await p.lines.look();
+    expect(p.seen.told).toEqual(['lead-1 design-answer-a1: go on with it.']);
+    expect(await p.held.lines()).toEqual([]);
+    // Said before the end, or nobody knows when: the end is the newer word, and nothing is asked about a stopped ferret.
+    for (const answered of ['2026-12-20T09:59:00.000Z', undefined]) {
+      const other = played();
+      await other.say({ sendId: 'design-answer-a1', verb: 'change' });
+      other.set.answered = answered;
+      other.set.task = done('2026-12-20T10:00:00.000Z');
+      other.set.lead = 'running';
+      await other.lines.look();
+      expect([other.seen.told, await other.held.lines()]).toEqual([[], []]);
+    }
+    // A comment asks for something whenever it is written.
+    const comment = played();
+    await comment.say({ sendId: 'design-comments-F2-1', verb: 'change' });
+    comment.set.task = done('2026-12-20T10:00:00.000Z');
+    comment.set.lead = 'running';
+    await comment.lines.look();
+    expect(comment.seen.told).toHaveLength(1);
   });
 
   test('taken over by another ferret meanwhile: that one is told', async () => {

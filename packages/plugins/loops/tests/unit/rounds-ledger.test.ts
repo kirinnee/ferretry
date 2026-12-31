@@ -74,7 +74,7 @@ describe('P1: a live reviewer, A then B (a need) then back to A', () => {
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_A }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_A }]);
   });
 });
 
@@ -136,7 +136,7 @@ describe('P2 and P2b: the reviewer ended after its verdict on B', () => {
     );
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_C }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_C }]);
   });
 });
 
@@ -196,7 +196,7 @@ describe('what closes a need, and what does not', () => {
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
     await r.ticks(3);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     // round 2's fixer is handed fnd-2 (open, by its own id) and not fnd-1 (addressed); a verdict that addresses fnd-2 closes it
     const fixer = r.fakes.started.find(each => each.requestId === 'round:F12:2:fixer');
     expect(fixer?.prompt).toContain('fnd-2');

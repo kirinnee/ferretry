@@ -36,7 +36,6 @@ export interface DetailDeps {
   readonly limits: Pick<RoundLimits, 'roleMs'>;
   readonly nowMs: () => number;
   readonly watch: (task: string) => Promise<WatchRow>;
-  readonly ask: (key: string) => Promise<string | null>;
 }
 
 export class RoundDetailService {
@@ -79,14 +78,9 @@ export class RoundDetailService {
       decision,
       ...(recorded === undefined ? {} : { recorded }),
       watch,
-      askId: null,
       ...(isAnswered(design) ? { stepBack: design } : {}),
     };
-    const picture = projectRoundDetail(pictureInput);
-    const answer =
-      picture.breaker === null
-        ? picture
-        : { ...picture, breaker: { ...picture.breaker, askId: await this.deps.ask(picture.breaker.askKey) } };
+    const answer = projectRoundDetail(pictureInput);
     // Fence an asynchronous read too: returning to the same SHA on a new visit while CI is read must not resurrect READY.
     const currentRun = await runs.get(task.data);
     const currentRound = await rounds.latestRound(task.data);
@@ -107,7 +101,6 @@ export class RoundDetailService {
         head: after,
         judgement: headWaitReason(after, round?.headSha ?? null) ?? 'the head changed during the detail read',
         verdicts: [],
-        askId: answer.breaker?.askId ?? null,
       });
     return answer;
   }

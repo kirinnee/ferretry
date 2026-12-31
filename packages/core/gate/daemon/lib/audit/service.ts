@@ -81,6 +81,19 @@ export class AuditLog {
     return true;
   }
 
+  /**
+   * For a record whose caller may be stopped before it knows that the line stands, and then hands it over again: written unless a line of the
+   * same event, subject and action is in either store. A store that cannot be read holds none: a second line is better than a gap.
+   */
+  async recordOnce(entry: AuditDraft): Promise<void> {
+    const { records, kept } = await this.options.journal.recent(Number.POSITIVE_INFINITY, 0);
+    const stands = [...kept, ...records].some(
+      line =>
+        line.event === entry.event && line.subject === entry.subject && line.detail?.action === entry.detail?.action,
+    );
+    if (!stands) await this.record(entry);
+  }
+
   /** Writes one record — or, for a REPEAT inside its fold window, counts it. */
   async record(entry: AuditDraft): Promise<void> {
     const at = this.options.clock.now();

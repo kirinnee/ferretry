@@ -1,4 +1,4 @@
-/* The two owner cards Loops draws on an item of the Agenda (`ask:loops`): the watch waiting for approval and the stopped loop. Tokens only; no shadow, nothing new in colour. */
+/* The owner cards Loops draws on an item of the Agenda (`ask:loops`): the watch waiting for approval, and one that runs by itself. Tokens only; no shadow, nothing new in colour. */
 .fy-ask-card {
   display: flex;
   min-width: 0;
@@ -85,23 +85,6 @@
   gap: var(--gap-xs);
   list-style: none;
   overflow-wrap: anywhere;
-}
-.fy-ask-card__meanings {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.fy-ask-card__words {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--gap-sm);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-input);
-  background: var(--surface);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--text-input);
-  resize: vertical;
 }
 .fy-ask-card__actions {
   display: flex;

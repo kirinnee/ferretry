@@ -6,10 +6,12 @@ import {
   begunLine,
   endedLine,
   helperDoneLine,
+  helperLeftLine,
   helperOnLine,
   helperUnderLine,
   mergedLine,
   newsWords,
+  partFreeLine,
   staysLine,
   toldLine,
   waitsLine,
@@ -50,6 +52,16 @@ const rig = (tasks: readonly Task[], above: Readonly<Record<string, string>> = {
   });
   return { world, news };
 };
+
+describe('what the lead reads when the Board moves nothing for it', () => {
+  it('should name the ferret that ended and the one command that takes its task', () => {
+    expect(helperLeftLine(task('F3'), ':wren')).toBe(':wren has ended and still has &F3 (next: fy task claim F3).');
+  });
+
+  it('should say that a part may begin, with the move that begins it', () => {
+    expect(partFreeLine(task('F3'))).toBe('&F3 may begin now (next: fy task stage F3 work).');
+  });
+});
 
 describe('the lines that wait', () => {
   it('should go to the lead of their tasks in one, once', async () => {

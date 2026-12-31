@@ -393,13 +393,13 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await shot(page, `no-item-${width}`);
       throw error;
     });
-    // What the task has to read stands in the item by itself; it opens on "Now", and Approve waits for the design to be read.
+    // What the task has to read stands in the item by itself; it opens on "Now", and Approve can be pressed there.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
     expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Discovery', 'Design']);
     expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
-    expect(await answers.isDisabled(), 'no yes to what was not opened').toBe(true);
-    await page.locator('[data-plan-open]').click();
+    await answers.and(page.locator(':enabled')).waitFor({ timeout: 15_000 });
+    await tabs.nth(2).click();
     await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
     expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
@@ -456,9 +456,16 @@ test('in its item the answers stay in sight while the pages are read', async () 
       }
       if (line === 18) await shot(page, `item-${width}`);
     }
-    // What a press asks for stands over the answers, and they stay in sight with it.
+    // What a press asks for stands over the answers, and they stay in sight with it. Words for the ferret go in the ONE message box under
+    // the item (there is no box of its own in the note any more): the note says that box answers Change now, and the box is on the screen.
     await page.locator('[data-answer="change"]').click();
-    await page.locator('.fy-dock-note textarea').waitFor();
+    await page.locator('[data-ask-wanted="change"]').waitFor();
+    const box = page.locator('.fy-live-editor').filter({ visible: true }).last();
+    await box.waitFor();
+    const placed = await box.boundingBox();
+    expect((placed?.y ?? 9_999) + (placed?.height ?? 0), `the message box is in sight at ${width}`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
     await free('Approve, with words to write');
     await shot(page, `item-change-${width}`);
   }
@@ -543,7 +550,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
   await shot(phone, 'comment-kept-390');
   // The same comments stand in the item, and one is written there: nobody has to leave it.
   await phone.goto(await itemAddress());
-  await phone.locator('[data-plan-open]').click({ timeout: 90_000 });
+  await phone.locator('[data-item-tab]').nth(2).click({ timeout: 90_000 });
   await phone.locator('[data-comment-add]').click();
   await box(phone).fill('Who carries the water?');
   await done(phone, 'Keep').click();
@@ -654,8 +661,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(await tabs.allInnerTexts()).toEqual(all);
     expect(await tab('Now').getAttribute('aria-selected')).toBe('true');
     const approve = page.locator('[data-answer="approve"]');
-    await page.locator('[data-plan-open]').click();
-    // The page turns to it a drawing after the press.
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await tab('Spec').click();
     await tab('Spec').and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
     await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
@@ -753,7 +760,6 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(new URL(page.url()).pathname.split('/').at(-1)).toBe(asks.split('/').at(-1));
   }
   const [phone] = windows.map(each => each.page);
-  await phone?.locator('[data-plan-open]').click({ timeout: 90_000 });
   await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
   /** Waits for the yes: the board no longer asks for one to this version. */
   const state = async () =>

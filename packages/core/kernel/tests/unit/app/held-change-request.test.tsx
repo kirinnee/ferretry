@@ -13,7 +13,7 @@ import {
   useRequestKinds,
 } from '@ferretry/app';
 import { WaitsForYourOk } from '@ferretry/app/ui';
-import { interact, mount, must, ShellContext, unseenFoot, WithViewPlace } from '@ferretry/app/testing';
+import { footButtons, interact, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfigChanged } from '../../../contract/index.ts';
 import {
@@ -31,7 +31,6 @@ import {
   UNKNOWN_AUTHOR,
 } from '../../../app/config-files/held-change-request.tsx';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
-import { CANNOT_ALLOW_WORDS } from '../../../app/config-files/cannot-allow.ts';
 import type { KernelClient } from '../../../app/lib/client.ts';
 import { recordingClient, Refusal } from '../../support/app-client.ts';
 
@@ -121,18 +120,17 @@ describe('the card of one held change', () => {
     await bare.unmount();
   });
 
-  it('is not allowed unseen: at the foot of the window only No stands until the end of the card was in sight', async () => {
+  it('draws its answers at the foot of the window from the start: nothing waits for the end of the card', async () => {
     const foot = async (change: ConfigPending) => {
       const w = card(route => (route === 'GET /v1/config/status' ? status([change]) : {}));
       const [listed] = await heldChangeKind(w.client, 'seen-m').list();
-      return await unseenFoot(must(listed, 'a card'));
+      return await footButtons(must(listed, 'a card'));
     };
-    expect(await foot({ ...pending, alone: true })).toEqual({ look: true, atOnce: ['No'], other: [] });
-    // A No that may drop more than the card names waits for the end too, also where nothing can be allowed.
-    expect(await foot(pending)).toEqual({ look: true, atOnce: [], other: [] });
-    const refused = { ...pending, changes: [`a change: ${CANNOT_ALLOW_WORDS}`] };
-    expect(await foot(refused)).toEqual({ look: true, atOnce: [], other: [] });
-    expect(await foot({ ...refused, alone: true })).toEqual({ look: false, atOnce: ['No'], other: [] });
+    const alone = await foot({ ...pending, alone: true });
+    expect([alone.length, alone.at(-1)]).toEqual([2, 'No']);
+    // A No that may drop more than the card names is said right over the buttons, and nothing waits for it.
+    const other = await foot(pending);
+    expect([other.length, other.at(-1)]).toEqual([2, 'No']);
   });
 
   it('the Requests list hands each held file only its own warnings', async () => {

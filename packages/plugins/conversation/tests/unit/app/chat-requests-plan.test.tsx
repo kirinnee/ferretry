@@ -61,7 +61,7 @@ describe('a Request that is over, in a chat', () => {
   it('stands as one quiet line from the machine’s record, with its title and no button', async () => {
     const plan = planChatRequests(TALK, { requests: [asked(2, 6), asked(1, 0)], more: false }, 'start');
     const view = await mount(
-      <ChatRequestsProvider daemon="m" plan={plan} refresh={() => undefined}>
+      <ChatRequestsProvider along={() => undefined} daemon="m" plan={plan} refresh={() => undefined}>
         <ChatRequestsTop />
         <ChatRequestsAfter id="b" />
       </ChatRequestsProvider>,
@@ -243,7 +243,7 @@ describe('a card with the Undo of a change, in a chat', () => {
     publishRequestFeed('m', { cards: [undoCard()], reading: 0, failed: 0, read: () => undefined });
     const plan = planChatRequests(TALK, { requests: [asked(2, 6)], more: false }, 'start');
     return await mount(
-      <ChatRequestsProvider daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
+      <ChatRequestsProvider along={() => undefined} daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
         <ChatRequestsAfter id="b" />
       </ChatRequestsProvider>,
     );
@@ -296,7 +296,7 @@ describe('a card with the Undo of a change, in a chat', () => {
     });
     const plan = planChatRequests(TALK, { requests: [asked(2, 6, 'open')], more: false }, 'start');
     const view = await mount(
-      <ChatRequestsProvider daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
+      <ChatRequestsProvider along={() => undefined} daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
         <ChatRequestsAfter id="b" />
       </ChatRequestsProvider>,
     );

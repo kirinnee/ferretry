@@ -376,7 +376,7 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
       root,
       confirm: async () => {
         asks += 1;
-        return asks < 2;
+        return asks < 2 && 'free';
       },
     });
     expect((await run.run(file, signal)).observation.status).toBe('error');
@@ -404,7 +404,7 @@ describe('http and file probes keep to their own doors (rule 5)', () => {
       confirm: async () => {
         asks += 1;
         if (asks === 2) controller.abort();
-        return true;
+        return 'free';
       },
     });
     expect((await run.run(file, controller.signal)).observation.status).toBe('error');
@@ -523,7 +523,7 @@ describe('the last question before a launch (the approval is checked directly be
         valid = false;
         return ok(command);
       },
-      confirm: async () => valid,
+      confirm: async () => valid && 'free',
     });
     const got = await run.run(approve(commandSpec('true')), signal);
     expect(got.observation.status).toBe('error');
@@ -538,7 +538,7 @@ describe('the last question before a launch (the approval is checked directly be
       folder: '/w',
       confirm: async (_approved, folder) => {
         asked.push(folder);
-        return folder === '/approved-elsewhere';
+        return folder === '/approved-elsewhere' && 'free';
       },
     }).run(approve(commandSpec('true')), signal);
     expect(asked).toEqual(['/w']);

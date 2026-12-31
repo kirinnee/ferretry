@@ -244,6 +244,7 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
             basis: await maskMaybe(page.basis),
             around: await maskMaybe(page.around),
             idea: page.idea,
+            type: page.type,
             leftOut: page.leftOut,
           },
   });

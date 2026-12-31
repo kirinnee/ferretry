@@ -23,9 +23,6 @@ export const loginFileInEffect = (config: ConfigPort, id: string): boolean => {
   const { state } = config.fileState(LOGINS_CONFIG, id);
   return state === 'valid' || state === 'held';
 };
-/** Proved that no login file stands on the disk, a broken or a held one counted. Not read yet is no proof. */
-export const noLoginFile = (config: ConfigPort): boolean =>
-  config.names?.(LOGINS_CONFIG as ConfigCollectionDef<LoginFile>)?.length === 0;
 export const endpointFiles = (config: ConfigPort): ReadonlyMap<string, EndpointFile> =>
   config.collection(ENDPOINTS_CONFIG as ConfigCollectionDef<EndpointFile>);
 export const modelFiles = (config: ConfigPort): ReadonlyMap<string, ModelCatalogFile> =>

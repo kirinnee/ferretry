@@ -27,8 +27,11 @@ import {
   isStoredUntil,
   kindOfUntil,
   openNonCardBlocks,
+  UNREAD_KIND,
+  unreadOf,
   EXTERNAL_WAIT_KIND,
   MAX_NON_CARD_BLOCKS,
+  SNOOZED_KIND,
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardIndex } from '../board/graph.ts';
@@ -93,23 +96,44 @@ export const putExternalWait = (
   };
 };
 
+/** The one line of a task with more than one thing on it: each of them stands whole below. */
+const MORE_TO_READ = 'There is more than one thing to read.';
+
 /**
  * A new block on the world. One OPEN block per kind: a second would make `unblock --kind` ambiguous. The active list is
  * bounded on its own (freed blocks are not in it), and `shipped` / `released` are the older spellings of two kinds of
  * waiting on a TASK, so they are not kinds of the world.
  */
 export const putWorldBlock = (task: Task, input: WorldBlockInput, now: string): WorldBlockWrite<BlockedEvent> => {
+  // What he has not read yet is ONE entry, however many results are behind it: the words stand in the story, and it keeps its first instant so that all of them are found.
+  if (input.kind === UNREAD_KIND) {
+    const before = unreadOf(task);
+    const unread = {
+      kind: UNREAD_KIND,
+      on: null,
+      freedBy: BY_HAND_EVENT,
+      since: before?.since ?? now,
+      note: before === undefined || before.note === input.note ? input.note : MORE_TO_READ,
+    } as const;
+    return {
+      worldBlocks: [...activeBlocks(task).filter(block => block.kind !== UNREAD_KIND), unread],
+      clearsExternal: false,
+      event: { type: 'blocked', kind: input.kind, reason: input.note },
+    };
+  }
   if (isStoredUntil(input.kind))
     throw new BoardError(
       'invalid',
       `${input.kind} is the older spelling of ${kindOfUntil(input.kind)}, which waits on a task: name it with --on`,
     );
-  if (openOfKind(task, input.kind))
+  // Snoozed again: the new time stands in the place of the old one.
+  const others = activeBlocks(task).filter(block => input.kind !== SNOOZED_KIND || block.kind !== SNOOZED_KIND);
+  if (input.kind !== SNOOZED_KIND && openOfKind(task, input.kind))
     throw new BoardError(
       'invalid',
       `${ref(task)} already has an open ${input.kind} block: free it before you add another`,
     );
-  if (activeBlocks(task).length >= MAX_NON_CARD_BLOCKS)
+  if (others.length >= MAX_NON_CARD_BLOCKS)
     throw new BoardError(
       'invalid',
       `${ref(task)} already has ${String(MAX_NON_CARD_BLOCKS)} open blocks: free one first`,
@@ -125,7 +149,7 @@ export const putWorldBlock = (task: Task, input: WorldBlockInput, now: string): 
     ...(input.nudgeAt === undefined ? {} : { nudgeAt: input.nudgeAt }),
   };
   return {
-    worldBlocks: [...activeBlocks(task), block],
+    worldBlocks: [...others, block],
     clearsExternal: false,
     event: { type: 'blocked', kind: input.kind, reason: input.note },
   };

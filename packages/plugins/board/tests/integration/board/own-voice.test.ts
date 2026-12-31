@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
-import { ConversationMessages, reminderPrefix } from '../../../daemon/adapters/messages.ts';
+import { ConversationMessages } from '../../../daemon/adapters/messages.ts';
 import { ScheduledFerrets } from '../../../daemon/adapters/scheduled-ferrets.ts';
 import { ownersStop, startRefusal } from '../../../daemon/adapters/may-start.ts';
 
@@ -14,7 +14,7 @@ const F1 = ferretId('f1');
 
 const world = (
   state: 'working' | 'stopped' = 'working',
-  options: { note?: (task: string, text: string, key: string) => Promise<void> } = {},
+  options: { lead?: string; note?: (task: string, text: string, key: string) => Promise<void> } = {},
 ) => {
   const warnings: string[] = [];
   const notes: { task: string; text: string; key: string }[] = [];
@@ -30,7 +30,7 @@ const world = (
   const messages = new ConversationMessages(
     () => conversation,
     ferrets,
-    { leadOf: async () => undefined } as never,
+    { leadOf: async () => options.lead } as never,
     { warn: message => warnings.push(message) },
     {
       refusal: async ferret => await startRefusal(ferrets, ferret),
@@ -50,20 +50,15 @@ describe('the Board is not the owner', () => {
     expect((await conversation.sendRecord(F1, 'board-alert-1'))?.senderKind).toBe('daemon');
   });
 
-  test('a reminder is the daemon’s own words too, and a waiting one sent as the owner before the update is still found and replaced', async () => {
-    const { conversation, messages } = world();
-    await conversation.send(F1, { kind: 'owner' }, { message: 'idle 1h', sendId: `${reminderPrefix('F7')}old` });
-
-    await messages.remind('f1', 'idle 2h', 'F7', 'new');
-    const waiting = (await conversation.queue(F1)).messages.filter(entry => entry.state === 'queued');
-
-    expect(waiting.map(entry => entry.text)).toEqual(['idle 2h']);
-
-    await messages.withdraw('f1', 'F7');
-    await messages.remind('f1', 'idle 3h', 'F7', 'newer');
-    const again = (await conversation.queue(F1)).messages.filter(entry => entry.state === 'queued');
-    expect(again.map(entry => entry.text)).toEqual(['idle 3h']);
-    expect((await conversation.sendRecord(F1, again[0]?.id ?? ''))?.senderKind).toBe('daemon');
+  test('words for a helper go to its lead, and to this very ferret when who hears them was chosen before', async () => {
+    const { conversation, ferrets, messages } = world('working', { lead: 'f2' });
+    const F2 = ferretId('f2');
+    ferrets.add({ id: F2, state: 'stopped', cause: { kind: 'stopped' } } as never);
+    await messages.send('f1', 'it is yours', 'board-road-1', { task: 'F7', start: true, exactly: true });
+    expect((await conversation.sends(F1)).sends.map(sent => sent.message)).toEqual(['it is yours']);
+    expect([await messages.deaf('f1', true), await messages.deaf('f1')]).toEqual([undefined, 'f2']);
+    expect(await messages.send('f1', 'its helper is done', 'board-1', { task: 'F7', start: false })).toBe('stopped');
+    expect((await conversation.sends(F1)).sends).toHaveLength(1);
   });
 });
 
@@ -233,16 +228,15 @@ describe('a message to a stopped ferret never starts it by itself', () => {
     expect(notes.map(note => note.task)).toEqual(['F7']);
   });
 
-  test('a reminder, or a check about no task, is dropped and SAID in the log: nothing is started, nothing is lost in silence', async () => {
+  test('a check about no task is dropped and SAID in the log: nothing is started, nothing is lost in silence', async () => {
     const { conversation, ferrets, messages, notes, warnings } = world('stopped');
 
     await messages.send('f1', 'you worked without a card', 'board-check-1');
-    await messages.remind('f1', '&F7 is idle', 'F7', 'a');
 
     expect(ferrets.resumes).toEqual([]);
     expect(notes).toEqual([]);
     expect((await conversation.queue(F1)).messages).toEqual([]);
-    expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(2);
+    expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(1);
   });
 });
 

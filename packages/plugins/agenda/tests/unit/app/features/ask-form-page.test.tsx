@@ -362,8 +362,8 @@ describe('answering a form in the app', () => {
     expect(sent(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'form', values: { constructor: ['B'] } } });
   });
 
-  it('leaves words in the message box alone and says they did not travel', async () => {
-    // A form a part of the program raised about a ferret: that ferret's message box stands under it, and only the form is its answer.
+  it('of a part of the program is sent by the arrow too: the fields are its answer, the words go to the ferret as his message', async () => {
+    // Raised about a ferret: that ferret's message box stands under it, so the form has no Send of its own.
     const table = tableOf(askWorld());
     const about = { from: FERRET, type: 'agenda', raisedBy: 'daemon', raiser: 'board' } as const;
     table.world.daemon.asks.A1 = full(1, about);
@@ -374,14 +374,15 @@ describe('answering a form in the app', () => {
       const { root, box } = page;
       expect(root.querySelector('[data-ask-reply] [data-stand-in-composer]')).not.toBeNull();
       await pick(root, 'restart', 'Yes');
-      expect(root.querySelector('[data-form-words]')).toBeNull();
+      expect(root.querySelector('[data-form-send]')).toBeNull();
       await page.type('a note for the ferret');
-      expect(root.querySelector('[data-form-words]')?.textContent).toContain('They stay there.');
-      await send(root);
+      await interact(page.send);
+      await spin();
       expect(sent(table).map(each => each.body)).toEqual([
         { etag: 'etag-1', reply: { type: 'form', values: { restart: 'Yes' } } },
       ]);
-      expect(box.draft).toBe('a note for the ferret');
+      expect(box.messages).toEqual(['a note for the ferret']);
+      expect(box.draft).toBe('');
     } finally {
       page.release();
     }

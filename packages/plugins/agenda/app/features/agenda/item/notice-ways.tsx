@@ -11,7 +11,6 @@ import './notice-ways.css';
 
 const WAYS: Readonly<Record<WayPage, { readonly words: string; readonly to: (daemon: string) => string }>> = {
   logins: { words: 'Open Settings › Logins', to: daemon => daemonSettingsHref(daemon, 'logins', 'logins') },
-  warden: { words: 'Open Settings › Warden', to: daemon => daemonSettingsHref(daemon, 'warden') },
 };
 
 export function NoticeWays({ daemon, pages }: { readonly daemon: string; readonly pages: readonly WayPage[] }) {

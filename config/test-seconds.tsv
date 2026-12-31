@@ -10,6 +10,7 @@
 # THE TRUE COUNT (PR 4578): the rows of the 22 files that use .concurrent are the median over the same six runs of the time the FILE took (min of the sum of its cases and its own file time,
 # never under the longest case), measured from those runs' own JUnit; the browser gate sum is 446.0 + 10.19 = 456.2 against the cap 457. The five files PR 4583 split are not in those runs:
 # collision 20.2 and identities-parallel 18.0 are their CI case times (24h round), and the old release-guards file's 48.3 s is shared over its three parts by their measured shares (server run 4583): replaced by the next refresh.
+# release-guards-hosted 13.7 and release-guards-token-job 20.6: the old file's 33 s at GitHub, shared by their medians of three server runs (11.0 and 16.6, the old file 26.6).
 unit	0.0	packages/app/tests/unit/arrival-script.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/cap.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/chat-probe.test.ts
@@ -2547,7 +2548,6 @@ unit	0.1	packages/plugins/board/tests/unit/app/work-task-detail.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/board/activity.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/adopt.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/agenda-context.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/alert-sends.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/archived-board.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/archived-settle.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/ask-links.test.ts
@@ -2574,7 +2574,6 @@ unit	0.0	packages/plugins/board/tests/unit/board/kick-after-archive.test.ts
 unit	0.1	packages/plugins/board/tests/unit/board/machine-id.test.ts
 unit	0.1	packages/plugins/board/tests/unit/board/merge-gate-port.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/merge-gate.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/notice-route.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/opt-in.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/origin.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/owner-asks.test.ts
@@ -2586,7 +2585,6 @@ unit	0.0	packages/plugins/board/tests/unit/board/query.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/queue-view.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/retention-offer.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/retention.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/return-to-lead.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/roster-reads.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/section-followups.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/service-fix1.test.ts
@@ -6528,10 +6526,12 @@ int	1.1	packages/app/tests/integration/zod-first-entry.visual.test.ts
 int	5.6	packages/cli/tests/integration/agenda-real-daemon-answers.test.ts
 int	4.2	packages/cli/tests/integration/agenda-real-daemon-items.test.ts
 int	4.1	packages/cli/tests/integration/agenda-real-daemon.test.ts
+int	12.0	packages/cli/tests/integration/agenda-rules-real-daemon.test.ts
 int	8.6	packages/cli/tests/integration/agenda-targets-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts
 int	9.5	packages/cli/tests/integration/ask-buzz-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/ask.test.ts
+int	24.6	packages/cli/tests/integration/board-moves-real-daemon.test.ts
 int	12.1	packages/cli/tests/integration/board-work-real-daemon.test.ts
 int	0.3	packages/cli/tests/integration/compile-autoload.test.ts
 int	0.0	packages/cli/tests/integration/daemon/adapters.test.ts
@@ -6548,13 +6548,16 @@ int	5.2	packages/cli/tests/integration/daemon/tool-bundle.test.ts
 int	0.0	packages/cli/tests/integration/docker-credential-home.test.ts
 int	0.0	packages/cli/tests/integration/docker-credential-socket.test.ts
 int	2.4	packages/cli/tests/integration/exit-now.test.ts
+int	15.0	packages/cli/tests/integration/lead-closes-real-daemon.test.ts
 int	2.7	packages/cli/tests/integration/machine-agent-control-real-daemon.test.ts
 int	5.6	packages/cli/tests/integration/machine-settings-owners-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/mcp-token-credential.test.ts
+int	15.0	packages/cli/tests/integration/own-agenda-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/plugin-host.test.ts
 int	12.7	packages/cli/tests/integration/plugin-on-real-daemon.test.ts
 int	0.1	packages/cli/tests/integration/release-script.test.ts
 int	0.1	packages/cli/tests/integration/secret-audit-real-daemon.test.ts
+int	7.5	packages/cli/tests/integration/snooze-told-real-daemon.test.ts
 int	0.1	packages/cli/tests/integration/socket-transport.test.ts
 int	0.0	packages/cli/tests/integration/statusline-adapter.test.ts
 int	0.5	packages/cli/tests/integration/stored-device-grants-real-daemon.test.ts
@@ -7215,7 +7218,6 @@ int	0.0	packages/plugins/board/tests/integration/daemon/newer-file-words.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/planning-skill-home.test.ts
 int	0.3	packages/plugins/board/tests/integration/daemon/project-needs-route.test.ts
 int	0.9	packages/plugins/board/tests/integration/daemon/project-needs.test.ts
-int	0.0	packages/plugins/board/tests/integration/daemon/reminder-queue.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/retention-offer.test.ts
 int	0.0	packages/plugins/board/tests/integration/daemon/scheduled-ferrets.test.ts
 int	0.8	packages/plugins/board/tests/integration/daemon/spec-moves.test.ts
@@ -8195,9 +8197,10 @@ scripts	3.8	scripts/validate/pre-push-fresh.test.ts
 scripts	0.1	scripts/validate/publish-prerelease.test.ts
 scripts	4.4	scripts/validate/release-guards-feed.test.ts
 scripts	2.2	scripts/validate/release-guards-g23.test.ts
-scripts	19.8	scripts/validate/release-guards-hosted.test.ts
+scripts	13.7	scripts/validate/release-guards-hosted.test.ts
 scripts	7.1	scripts/validate/release-guards-preview.test.ts
 scripts	18.8	scripts/validate/release-guards-pwa-deploy.test.ts
+scripts	20.6	scripts/validate/release-guards-token-job.test.ts
 scripts	11.9	scripts/validate/release-guards-try.test.ts
 scripts	9.7	scripts/validate/release-guards.test.ts
 scripts	24.0	scripts/validate/repo-move.test.ts

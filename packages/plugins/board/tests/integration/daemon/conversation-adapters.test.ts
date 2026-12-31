@@ -243,18 +243,14 @@ describe('Board’s messages through Conversation', () => {
     };
   };
 
-  test('a helper’s message goes to its lead, a plain send and a withheld alert are logged, and the mode is read from Ferrets', async () => {
+  test('a helper’s message goes to its lead, and nothing is said in the log', async () => {
     const conversation = fakeConversation();
     const { messages, warned } = over(conversation, async ferret => (ferret === 'f1' ? 'f1' : undefined));
 
     await messages.send('f1', 'nudge', 'k1');
-    await messages.withheld('f1', 'an alert');
 
     expect((await conversation.sends(FERRET)).sends.map(send => send.sendId)).toEqual(['k1']);
-    expect(warned).toEqual(['a board alert for f1 was held back (the ferret is interactive): an alert']);
-    expect(await messages.mode('f1')).toBe('auto');
-    expect(await messages.mode('ghost')).toBeUndefined();
-    expect(await messages.mode('not a ferret id!')).toBeUndefined();
+    expect(warned).toEqual([]);
   });
 
   test('a done on version 1 and on version 2 of the plan, and every kind of answer, are different messages; the same key is the one message', async () => {

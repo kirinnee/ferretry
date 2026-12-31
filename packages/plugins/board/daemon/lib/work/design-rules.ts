@@ -32,8 +32,8 @@ export interface DesignStanding {
   readonly inForce: DesignRow | undefined;
   readonly waits: DesignRow | undefined;
   /**
-   * The newest version the owner was asked about and never said yes to, later than the one in force: it waits, was sent back with "Change it", or
-   * was taken back. While there is one, no later version and no spec passes without the owner.
+   * The newest version whose yes was the owner's and that never got it, later than the one in force: it waits, or was taken back; or any the owner sent back
+   * with "Change it". While there is one, no later version and no spec passes without the owner.
    */
   readonly unsettled: DesignRow | undefined;
 }
@@ -48,10 +48,25 @@ export const designStanding = (rows: readonly DesignRow[]): DesignStanding | und
     inForce,
     waits: rows.find(row => row.state === 'waits'),
     unsettled: rows.find(
-      row => row.version > (inForce?.version ?? 0) && row.state !== 'draft' && row.approver === 'owner',
+      row =>
+        row.version > (inForce?.version ?? 0) &&
+        row.state !== 'draft' &&
+        (row.approver === 'owner' || row.state === 'changes'),
     ),
   };
 };
+
+/** The reasons that make a yes the owner's. A design handed over before its lead could decide names others alone (whose idea it was, a new decision). */
+const OWNERS: ReadonlySet<string> = new Set([
+  'the-four',
+  'money-or-live',
+  'topic-said-ask',
+  'joined-asks',
+  'he-said-no',
+  'design-unsettled',
+]);
+export const isOwners = (reasons: readonly { readonly code: string }[]): boolean =>
+  reasons.some(({ code }) => OWNERS.has(code));
 
 /** The version a reader sees who names none: the one that waits, else the one in force, else the newest. */
 export const shownVersion = (standing: DesignStanding): number =>
@@ -98,11 +113,15 @@ export const designHolds = (
   standing: DesignStanding | undefined,
   said: boolean,
 ): string | undefined => {
-  const row = standing?.unsettled;
+  const row = standing?.unsettled ?? standing?.waits;
   if (row === undefined || standing?.inForce !== undefined || !isPhase(to) || rank(to) <= rank(standsAt(task)))
     return undefined;
   if (rank(to) <= rank('discovery')) return undefined;
   const ref = formatTaskRef(task);
+  if (standing?.unsettled === undefined)
+    return said
+      ? undefined
+      : `version ${String(row.version)} of the design of ${ref} has no yes yet, and you decide who says it: say it yourself (fy task approve ${task.id} --design), or take the design back: fy task design ${task.id} --withdraw "why"`;
   const version = String(row.version);
   const takeBack = `fy task design ${task.id} --withdraw "why"`;
   if (row.state === 'waits' && task.dropped !== null)

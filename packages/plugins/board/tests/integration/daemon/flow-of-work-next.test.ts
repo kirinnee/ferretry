@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { TriageRecord } from '../../../contract/index.ts';
 import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
@@ -11,12 +9,14 @@ import {
   closeHome,
   openHome,
   commandIn,
+  design,
   DISCOVERY,
   flowOf,
   inHome,
   okay,
   plan,
   refused,
+  saysYes,
   typed,
   types,
   world,
@@ -36,23 +36,6 @@ const TWO = [
 ];
 const SAID = { answer: 'The clock stands three hours behind.', next: TWO };
 const titles = (tasks: readonly Stored[]): readonly string[] => tasks.map(task => task.title).toSorted();
-
-const PAGE = '# The garden\n\nHow it shall be.\n';
-const PAGE_SHA = createHash('sha256').update(PAGE).digest('hex');
-/** Hands over a design of one page, which then waits for the owner's yes. */
-const design = async (w: World, id: string) => {
-  okay(await w.send('ferret:f1', `/${id}/design/parts/${PAGE_SHA}`, { kind: 'page', text: PAGE }, 'PUT'));
-  const pages = [{ id: 'start', title: 'start', sha: PAGE_SHA, bytes: PAGE.length }];
-  okay(await w.send('ferret:f1', `/${id}/design`, { content: { pages, pictures: [] } }, 'PUT'));
-};
-const saysYes = async (w: World, id: string): Promise<void> => {
-  const ask = w.openAsks().find(each => each.raiseKey === `board.design:${id}:v1`);
-  if (ask === undefined) throw new Error('the design is not in front of the owner');
-  await w.ownerAnswer(ask.id, 'approve', undefined, 'host', undefined, ask.version);
-  const answer = w.asks.answers.filter(each => each.ask === ask.id).at(-1);
-  w.host.emit(AskAnsweredV2, { ask: ask.id as never, answerId: answer?.answerId as never, raiser: 'board' });
-  await w.host.settle();
-};
 
 describe('5. a wish with something unknown is a Discovery, and its end makes the next tasks', () => {
   const unknown = {
@@ -368,7 +351,7 @@ describe('what an unknown brings to the task above it', () => {
       expect({ kind, atWork: (await w.flow(id)).stage === 'work' }).toEqual({ kind, atWork: false });
       const moved = await w.stage(id, 'work');
       expect({ kind, status: moved.status }).toEqual({ kind, status: 200 });
-      expect(moved.body).toContain('Moved without a plan the owner said yes to');
+      expect(moved.body).toContain('Moved without a plan with a yes');
       expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(await w.heard('f1')).toContain(`&${id}`);
     }
@@ -499,7 +482,7 @@ describe('6. a next task keeps what the wish said', () => {
     okay(await w.send('ferret:f1', `/${next}/spec`, { markdown: plan(record) }, 'PUT'));
     const moved = await w.stage(next, 'work');
     expect(moved.status).toBe(200);
-    expect(moved.body).toContain('Moved without the owner’s yes to its plan');
+    expect(moved.body).toContain('Moved without a yes to its plan');
     expect((await w.flow(next)).spec?.approved ?? null).toBeNull();
     await w.host.stop();
   });

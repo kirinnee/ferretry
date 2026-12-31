@@ -46,11 +46,14 @@ function PairAskCard({
   client,
   ask,
   onDone,
+  onTaken,
 }: {
   readonly daemon: string;
   readonly client: PairingClient;
   readonly ask: PairAskView;
   readonly onDone: () => void;
+  /** The machine took his No: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [says, setSays] = useState<string | undefined>(undefined);
@@ -58,6 +61,7 @@ function PairAskCard({
     setBusy(true);
     try {
       await refusePairAsk(client, ask.id);
+      onTaken?.();
       onDone();
     } catch (cause) {
       setSays(cause instanceof Error ? cause.message : 'The machine did not take the answer.');
@@ -86,34 +90,27 @@ function PairAskCard({
         it.
       </p>
       <RequestButtons says={says}>
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {look ?? (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-pair-ask-allow=""
-                disabled={busy}
-                onClick={() =>
-                  pairPhoneRequests.open(daemon, { id: ask.id, name: ask.name, askedRights: ask.askedRights })
-                }
-              >
-                Allow: open Add a device
-              </Button>
-            )}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-pair-ask-no=""
-              data-request-at-once=""
-              disabled={busy}
-              onClick={() => void refuse()}
-            >
-              {busy ? 'Saying no…' : 'No'}
-            </Button>
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-pair-ask-allow=""
+            disabled={busy}
+            onClick={() => pairPhoneRequests.open(daemon, { id: ask.id, name: ask.name, askedRights: ask.askedRights })}
+          >
+            Allow: open Add a device
+          </Button>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-pair-ask-no=""
+            disabled={busy}
+            onClick={() => void refuse()}
+          >
+            {busy ? 'Saying no…' : 'No'}
+          </Button>
+        </span>
       </RequestButtons>
     </section>
   );
@@ -130,7 +127,9 @@ function cardOf(daemon: string, client: PairingClient, ask: PairAskView): Reques
     raisedAt: ask.raisedAt,
     title: PAIR_ASK_TITLE,
     leaveAfterMs: DECIDED_STAYS_MS,
-    render: ({ onDone }) => <PairAskCard daemon={daemon} client={client} ask={ask} onDone={() => onDone()} />,
+    render: ({ onDone, onTaken }) => (
+      <PairAskCard daemon={daemon} client={client} ask={ask} onDone={() => onDone()} onTaken={onTaken} />
+    ),
   };
 }
 
