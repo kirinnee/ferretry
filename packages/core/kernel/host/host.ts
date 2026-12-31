@@ -100,6 +100,7 @@ import { bindDirectory } from './bound-directory.ts';
 import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
 import { bypass } from './bypass/bypass.ts';
+import { turnedBack } from './bypass/open.ts';
 import { runInCall } from './call-scope.ts';
 import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
@@ -1757,7 +1758,15 @@ async function bootLocked(
   void receipts.warm();
   /** The receipt store's standing doctor lines: a store that cannot be used or a file grown too big. */
   const receiptLines = (): Promise<readonly DoctorLine[]> => receiptDoctorLines(storeWatch.lines(), receipts);
-  const dispatcher = new Dispatcher({ ...bindings, receipts, bypass: wayPast }, { routes, sockets, memberRoutes });
+  const dispatcher = new Dispatcher(
+    {
+      ...bindings,
+      receipts,
+      bypass: wayPast,
+      turnedBack: turnedBack(() => boundValue(AgentControlPort), options.binaries?.client ?? PRODUCT_BINARIES.client),
+    },
+    { routes, sockets, memberRoutes },
+  );
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);

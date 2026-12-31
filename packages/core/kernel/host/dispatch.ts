@@ -18,6 +18,7 @@ import type {
   MemberRouteDescriptor,
   MemberCallContext,
   MemberRouteHandler,
+  PersonWouldPass,
   RouteDescriptor,
   RouteHandler,
   ScopedRoute,
@@ -25,6 +26,8 @@ import type {
 import type { SocketAccept, SocketDescriptor, SocketUpgradeDecision } from '../contract/socket.ts';
 import { SOCKET_CLOSES } from '../contract/socket.ts';
 import type { Bypass } from './bypass/bypass.ts';
+import { doorOf } from './bypass/doors.ts';
+import type { TurnedBack } from './bypass/open.ts';
 import { DEFAULT_ACTOR, runInCall } from './call-scope.ts';
 import { ferretOfStanding } from './config/agent.ts';
 import {
@@ -107,6 +110,8 @@ export interface DispatchBindings {
   readonly slices?: SliceLog;
   /** The way past a no (docs/bypass.md): hears every refusal a ferret gets and adds the line that asks the owner. Absent: refusals go as they are. */
   readonly bypass?: Pick<Bypass, 'offer'>;
+  /** Who of the ferrets goes through an open door (docs/bypass.md). Absent: every door that is a person's stays shut for a ferret. */
+  readonly turnedBack?: TurnedBack;
 }
 
 /**
@@ -178,6 +183,8 @@ function admit(
   params: ReadonlyMap<string, string>,
   /** The route as the log names it: the declared template, or `null` for a path no route claims (never the caller's text). */
   route: string | null = descriptor.path,
+  /** A ferret's own credential goes through although the route is a person's. */
+  open = false,
 ): AdmissionDecision {
   const named = route ?? undefined;
   const refuse = (response: PlainApiResponse): AdmissionDecision => {
@@ -191,7 +198,7 @@ function admit(
       : refuse(ADMISSION_UNAVAILABLE());
   }
   try {
-    const decision = admission.admit({ table, descriptor, request, params });
+    const decision = admission.admit({ table, descriptor, request, params, ...(open ? { open } : {}) });
     if (decision === undefined || decision === null) return refuse(ADMISSION_UNAVAILABLE());
     if (decision.outcome === 'refused') noteRefusal(bindings, table, named, request, decision.response);
     return decision;
@@ -413,13 +420,21 @@ export class Dispatcher {
       );
     }
     request.onRoute?.(`${found.route.method} ${found.route.path}`);
-    const response = await this.matched(request, found, door);
-    if (bypass === undefined || response.status !== 403) return response;
+    let yes: PersonWouldPass | undefined;
+    const response = await this.matched(request, found, door, given => {
+      yes = given;
+    });
+    if (bypass === undefined || (response.status !== 403 && yes === undefined)) return response;
     const ferret = this.ferretOf(request);
     if (ferret === undefined) return response;
     try {
       return await bypass.offer(
-        { request, key: `${found.route.method} ${found.route.path}`, owner: found.route.owner.title },
+        {
+          request,
+          key: `${found.route.method} ${found.route.path}`,
+          owner: found.route.owner.title,
+          ...(yes === undefined ? {} : { yes }),
+        },
         ferret,
         response,
       );
@@ -448,11 +463,28 @@ export class Dispatcher {
     request: ApiRequest,
     found: { readonly route: MountedRoute; readonly params: RouteParameters },
     door: boolean,
+    wouldPass: (yes: PersonWouldPass) => void,
   ): Promise<ApiResponse> {
     if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
       return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
-    const decision = admit(this.bindings, 'route', found.route, request, found.params);
+    const key = `${found.route.method} ${found.route.path}`;
+    const { turnedBack } = this.bindings;
+    const open = found.route.caller === 'person' && turnedBack !== undefined ? doorOf(key)?.open : undefined;
+    const decision = admit(
+      this.bindings,
+      'route',
+      found.route,
+      request,
+      found.params,
+      undefined,
+      open !== undefined && request.arrival.kind !== 'delegated',
+    );
     if (decision.outcome === 'refused') return withVersion(decision.response, this.bindings.version);
+    if (open !== undefined) {
+      const ferret = ferretOfStanding(decision.standing);
+      const back = ferret === undefined ? undefined : turnedBack?.(key, open, ferret, found.params);
+      if (back !== undefined) return withVersion(back, this.bindings.version);
+    }
     const refusal = notServing(found.route.owner);
     const handle = found.route.handle;
     if (refusal !== undefined || handle === undefined)
@@ -462,7 +494,7 @@ export class Dispatcher {
           : (refusal ?? skeletonResponse(found.route.owner.title)),
         this.bindings.version,
       );
-    const call = { request, params: found.params, ...decision.standing } as CallContext;
+    const call = { request, params: found.params, ...decision.standing, wouldPass } as CallContext;
     let executed = false;
     // The receipt sits OUTSIDE the slice timing: a replay, a refusal or a waiter never reaches `effect`, so it runs no
     // handler and logs no slice; only the first call is timed as a route slice.
