@@ -30,6 +30,10 @@ describe('the message box in Markdown style keeps the signs and draws the look (
         await page.keyboard.press('Shift+Enter');
         await page.keyboard.press('Shift+Enter');
         await page.keyboard.type('# a big heading');
+        await page.waitForSelector('.fy-composer-input-layer .fy-live-editor [data-block="quote"]', {
+          timeout: 10_000,
+        });
+        await page.waitForSelector('.fy-composer-input-layer .fy-live-editor [data-block="h1"]', { timeout: 10_000 });
         await settled(page);
         await run.shot(page, `quote-${cell.name}`);
 
