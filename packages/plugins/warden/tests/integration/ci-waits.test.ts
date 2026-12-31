@@ -122,15 +122,16 @@ function world(options: Options) {
       boot();
     },
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
-    /** What reached the owner's list about CI (the test ferrets sit still, so other notices stand there too). */
+    /** What reached the owner's list about CI (other notices may stand there too). */
     owner: async () => (await daemonNotices(asks)).filter(notice => notice.key.includes('ci_wait')),
     asked: ci.asked,
   };
 }
 
 const read = (checks: CiCheckTiming[], sha = SHA): FakeCiAnswer['answer'] => ({ kind: 'read', sha, checks });
+/** The Warden's notices, but for the one that the ferret hangs: the test ferrets sit still in the middle of a turn. */
 const notices = async (w: ReturnType<typeof world>, ferret: string) =>
-  (await w.typedTo(ferret)).filter(text => text.includes('Warden notice'));
+  (await w.typedTo(ferret)).filter(text => text.includes('Warden notice') && !text.includes('does not answer'));
 
 describe('a check that hung', () => {
   const answers: FakeCiAnswer[] = [{ target: { pr: 7 }, answer: read([...passes, hung, clock(25 * MIN)]) }];
