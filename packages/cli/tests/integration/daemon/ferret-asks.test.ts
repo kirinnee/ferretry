@@ -1,6 +1,6 @@
 /**
  * A FERRET ASKS FOR A PLUGIN OR A SETTING, A PERSON DECIDES, on the real daemon with "Ferretry settings" OFF (as every new machine has it): the ask is a
- * real Request with an item, no file moves before the yes, and the ferret can neither read the asks nor answer one.
+ * real Request with an item, no file moves before the yes, and the ferret reads the asks and answers none.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
