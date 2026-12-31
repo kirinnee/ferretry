@@ -220,6 +220,24 @@ describe('Rules you gave', () => {
     expect(root.querySelector('textarea'), 'the box is still there').not.toBeNull();
   });
 
+  it('a rule taken away while it is being changed leaves nothing to hold: a tap beside the sheet closes it', async () => {
+    let rules: unknown[] = [RULE_1, RULE_2];
+    const { client, listeners } = scripted(() => ({ inForce: rules }));
+    const root = await show(client);
+    await interact(() => must(actOf(root, 'R2', 'Change'), 'Change').click());
+    await settle();
+    rules = [RULE_1];
+    await interact(async () => {
+      for (const listener of listeners) listener();
+    });
+    await settle();
+    await interact(() =>
+      must(root.querySelector<HTMLButtonElement>('[aria-label="Close the rules"]'), 'the scrim').click(),
+    );
+    await settle();
+    expect(root.querySelector('[data-bottom-sheet]')?.getAttribute('aria-hidden'), 'the sheet is shut').not.toBeNull();
+  });
+
   it('gives no entry without rules: nothing to open', async () => {
     const none = scripted(() => ({ inForce: [] }));
     expect((await show(none.client, true)).querySelector('[data-rules-entry]')).toBeNull();
