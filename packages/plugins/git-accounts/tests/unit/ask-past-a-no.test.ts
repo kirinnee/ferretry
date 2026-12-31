@@ -137,7 +137,7 @@ describe('gh', () => {
       {
         act: 'to run “gh project item-add”',
         words: 'It runs once, as the GitHub account of this folder.',
-        capability: { capability: 'secrets', axis: 'configure' } as never,
+        capability: { capability: 'secrets', axis: 'configure', noun: 'Git accounts' } as never,
         longest: 1_000,
         run: expect.any(Function),
       },
