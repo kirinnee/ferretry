@@ -14,7 +14,7 @@ setDefaultTimeout(120_000);
 describe('ddd, what the file of a project says', () => {
   let daemon: RealDaemon;
   beforeAll(async () => {
-    daemon = await bootShop('plugins:\n  ddd: on\n');
+    daemon = await bootShop('');
   });
   afterAll(async () => await daemon?.dispose());
 
