@@ -38,7 +38,7 @@ describe('the message box in Markdown style keeps the signs and draws the look (
           const quote = editor?.querySelector<HTMLElement>('[data-block="quote"]');
           const head = editor?.querySelector<HTMLElement>('[data-block="h1"]');
           const sign = quote?.querySelector<HTMLElement>('[data-md-marker="quote"]');
-          const body = editor?.querySelector<HTMLElement>('[data-block="p"], [data-line]:not([data-block="quote"])');
+          const body = quote;
           return {
             bar: quote === null || quote === undefined ? null : getComputedStyle(quote).borderLeftWidth,
             sign: sign?.textContent ?? null,
