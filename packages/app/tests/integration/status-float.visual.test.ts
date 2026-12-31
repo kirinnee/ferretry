@@ -1,0 +1,46 @@
+/**
+ * A LINE AT THE TOP MOVES NOTHING, in a real browser over the REAL app: a connection line put into the strip that hangs over the page, and an
+ * empty line put into the strip that stands in the flow, leave the page's top, its first box and the message box exactly where they were.
+ * (The dead-computer bar and the offline line were in the flow: each took its height from the page, and an empty line took 13 px.)
+ */
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { settled, visualScene } from '../support/browser/index.ts';
+
+setDefaultTimeout(120_000);
+
+const scene = visualScene({ entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname, shots: 'MENU_LIST' });
+
+describe('the lines at the top', () => {
+  it('a connection line and an empty line move nothing', async () => {
+    await scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?asks=1&theme=studio-light');
+      await page.waitForSelector('[data-slot="status-float"]', { state: 'attached' });
+      await settled(page, { within: 30_000 });
+      const read = () =>
+        page.evaluate(() => {
+          const top = (selector: string) => Math.round(document.querySelector(selector)?.getBoundingClientRect().top ?? -1);
+          return { main: top('[data-slot="main"]'), composer: top('[data-composer-send]') };
+        });
+      const before = await read();
+      await page.evaluate(() => {
+        const line = document.createElement('div');
+        line.className = 'fy-dead__bar';
+        line.setAttribute('data-test-line', '');
+        line.textContent = 'Laptop has not answered since 3:42 PM.';
+        document.querySelector('[data-slot="status-float"]')?.append(line);
+        const empty = document.createElement('p');
+        empty.className = 'fy-shell-line';
+        document.querySelector('[data-slot="status"]')?.append(empty);
+      });
+      await run.shot(page, 'status-float-390-line');
+      const after = await read();
+      const drawn = await page.evaluate(() => {
+        const box = document.querySelector('[data-test-line]')?.getBoundingClientRect();
+        return { height: Math.round(box?.height ?? 0), position: getComputedStyle(document.querySelector('[data-slot="status-float"]') as Element).position };
+      });
+      expect(drawn.height, 'the line is really drawn').toBeGreaterThan(20);
+      expect(drawn.position).toBe('absolute');
+      expect(after, 'the page and the message box stand where they stood').toEqual(before);
+    });
+  });
+});
