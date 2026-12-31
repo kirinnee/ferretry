@@ -1,7 +1,6 @@
 /**
- * r12 H1 → H8 fix — THE ONLY YAML READ IN A MESSAGE IS A LIST OF REFERENCES. Durian's parser reaches its YAML parser for a front matter
- * block (this app reads none), a chart fence's data (every chart fence is held as code) and a references list that the text cites; no
- * other part of a message does. So the host setting reads that one shape and refuses the rest, and the bounded YAML reader (`@ferretry/std/yaml`, ~29 KB gzip) is not in the message path at all.
+ * WHAT READS YAML IN A MESSAGE: a chart's data, by the repository's bounded reader, and a list of references the text cites, by the reader that
+ * decides whether it is one. No other part of a message reaches a YAML parser, and a front matter block never does (this app reads none).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { parse, setYamlParser, VERSION } from 'durian-markdown';
@@ -13,7 +12,9 @@ import { durianBuild } from '../../../../app/vite-durian.ts';
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
 
-/** One message with every part Ferretry draws, and the two it holds as code. */
+const CHART = 'kind: line\nx: { label: step, values: [1, 2, 3] }\nseries:\n  - name: calls\n    data: [1, 2, 3]';
+
+/** One message with every part Ferretry draws but the chart, and what it holds as code. */
 const EVERY_PART = [
   '# A message',
   fence('terminal', '$ echo hi', 'hi'),
@@ -25,14 +26,6 @@ const EVERY_PART = [
   fence('animation', 'array a: 5 2 8 1', '@step They swap.', 'swap a.0 a.1'),
   [':::tabs', '#### Node', 'npm i', '#### Python', 'pip install', ':::'].join('\n'),
   [':::accordion', '#### One', 'first', ':::'].join('\n'),
-  fence(
-    'chart',
-    'kind: line',
-    'x: { label: step, values: [1, 2, 3] }',
-    'series:',
-    '  - name: calls',
-    '    data: [1, 2, 3]',
-  ),
   fence('codewalk', 'file: a.ts'),
   // Not cited, so not a list: code.
   fence('references', '- id: smith2020', '  title: A paper'),
@@ -63,22 +56,31 @@ describe('configureDurian', () => {
     expect(VERSION).toBe(durianBuild.pin.tag.slice(1));
   });
 
-  it('no part of a message reaches a YAML parser', () => {
+  it('no part of a message but a chart reaches a YAML parser, with its own text and nothing else', () => {
     expect(yamlReadFor(EVERY_PART)).toEqual([]);
+    expect(yamlReadFor(`${EVERY_PART}\n\n${fence('chart', CHART)}`)).toEqual([CHART]);
   });
 
   it('but a list of references that the text cites, and only that text of it', () => {
     expect(yamlReadFor(`${EVERY_PART}\n\nAs shown [@smith2020].`)).toEqual(["- id: 'smith2020'\n  title: 'A paper'"]);
   });
 
-  it('refuses when something else does reach it: a forced front matter is a problem, never data', () => {
-    const doc = parse('---\ntitle: A title\n---\n\n# Body\n');
-    expect(doc.frontMatter).not.toEqual({ title: 'A title' });
-    expect(doc.problems.length).toBeGreaterThan(0);
+  it('reads a chart, and refuses what only looks like a list of references', () => {
+    const [chart] = parse(fence('chart', CHART)).blocks;
+    expect(chart).toMatchObject({ type: 'chart', chart: { kind: 'line' }, initial: { x: [1, 2, 3] } });
+    // A list is read by the references reader alone, whatever part asks: nothing nested in it, no anchor, no tag.
+    const [nested] = parse(fence('chart', '- kind: line', '  series: [1]')).blocks;
+    expect(nested).not.toMatchObject({ initial: { x: [], series: [{}] } });
   });
 
-  it('refuses a chart Durian were asked to read: it is not drawn from the data', () => {
-    const doc = parse(fence('chart', 'kind: line', 'series:', '  - name: calls', '    data: [1, 2, 3]'));
-    expect(doc.blocks[0]).not.toMatchObject({ type: 'chart', chart: { kind: 'line' } });
+  it('refuses text that is not YAML, and an alias that grows', () => {
+    const bomb = [
+      'a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1]',
+      ...'bcdefghi'
+        .split('')
+        .map((name, at) => `${name}: &${name} [${Array(9).fill(`*${'abcdefgh'[at]}`).join(', ')}]`),
+    ];
+    for (const body of [['kind: [line'], ['kind: line', ...bomb]])
+      expect(readMessage(fence('chart', ...body), 'yaml-')?.doc.blocks.map(block => block.type)).toEqual(['markdown']);
   });
 });

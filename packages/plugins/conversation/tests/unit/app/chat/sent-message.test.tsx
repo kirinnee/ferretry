@@ -9,6 +9,7 @@ import { pageClock } from '../../../support/app/page-clock.ts';
 import { readSentMessage, type SentMessage } from '../../../../app/chat/peer-delivery.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, mount, must } from '@ferretry/app/testing';
+import { withDurianReader } from '../../../support/durian-reader.tsx';
 import { useState } from 'react';
 
 const sentRow = (
@@ -37,17 +38,20 @@ const fleet = [
 describe('a message this ferret sent', () => {
   test('is a "Sent to" card naming the proved recipient, with the message and where it got to', async () => {
     const view = await mount(
-      <ScreenHrefProvider href={testHref}>
-        <ReferenceSurfaceProvider
-          surface={{
-            agentReferenceResolver: fleetAgentResolver('d1' as DaemonId, fleet),
-            onNavigate: () => undefined,
-          }}
-        >
-          <TranscriptRow entry={sentRow()} previous={{ id: 'a', kind: 'assistant', text: 'ok' }} />
-        </ReferenceSurfaceProvider>
-      </ScreenHrefProvider>,
+      withDurianReader(
+        <ScreenHrefProvider href={testHref}>
+          <ReferenceSurfaceProvider
+            surface={{
+              agentReferenceResolver: fleetAgentResolver('d1' as DaemonId, fleet),
+              onNavigate: () => undefined,
+            }}
+          >
+            <TranscriptRow entry={sentRow()} previous={{ id: 'a', kind: 'assistant', text: 'ok' }} />
+          </ReferenceSurfaceProvider>
+        </ScreenHrefProvider>,
+      ),
     );
+    for (let turn = 0; turn < 6; turn += 1) await interact(() => Promise.resolve());
     const task = must(view.container.querySelector<HTMLElement>('.fy-message-sent'), 'the card');
     expect(task.dataset['sentState']).toBe('delivered');
     expect(task.dataset['transcriptDensity']).toBe('message');
