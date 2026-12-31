@@ -177,8 +177,21 @@
   padding: 10px 12px;
 }
 /* The reader's own message has no header row, so its text starts at the bubble's top padding. */
-.fy-message-user > p {
+.fy-message-user > p,
+.fy-message-user > .fy-own-words > :first-child {
   margin-top: 0;
+}
+.fy-own-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A line the person ended stays a line, in an entry of a list too. */
+.fy-own-words li {
+  white-space: pre-wrap;
+}
+/* A drawn part has no width of its own to give the bubble: the bubble takes all it may have. */
+.fy-message-user:has(> .fy-own-words [data-dh-part], > .fy-own-words .code-block) {
+  width: 100%;
 }
 /* A sign in the person's own words is the same link as in every other message, so it is not told by its colour alone. */
 .fy-message-user > p a[data-fy-reference] {
@@ -2140,6 +2153,17 @@ button.fy-receipt {
   display: -webkit-box;
   max-height: 2lh;
   overflow: hidden;
+}
+/* A heading and the space between two paragraphs would leave half a line of what follows. */
+.fy-peer-text:not([data-open]) .dh-doc :is(h1, h2, h3, h4, h5, h6),
+.fy-sent-text:not([data-open]) .dh-doc :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  line-height: inherit;
+  margin-block: 0;
+}
+.fy-peer-text:not([data-open]) .dh-doc p,
+.fy-sent-text:not([data-open]) .dh-doc p {
+  margin-block: 0;
 }
 .fy-peer-text > .fy-peer-body > :first-child {
   margin-top: 0;

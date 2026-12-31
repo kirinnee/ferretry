@@ -159,11 +159,11 @@ extend the grammar there rather than adding a second one.
 A computer's first page (`/d/<daemon>`) is laid out by the app and filled by plugins through five `home.*` places; what each holds, and
 the rules for a line in "Needs you", are [docs/home-page.md](docs/home-page.md).
 
-A fenced `fy-render` block renders an illustration inline in an assistant's own chat message (and in a
-closed top-level block of a ferret's queued message). The chat reads a message as Durian hypermedia
+A fenced `fy-render` block renders an illustration inline in an assistant's own chat message (and in one that waits
+in that ferret's Queue panel). The chat reads a message as Durian hypermedia
 (`HypermediaProse`), and `fy-render` is one of its fences, drawn only where a surface lends the fence
-door (`ReferenceSurface.fences`, lent by the chat alone: the agenda, All queues and the shell's
-`Markdown` show a block as code),
+door (`ReferenceSurface.fences`, lent whole by the chat alone; a page, a letter and All queues lend a narrower one,
+and the shell's `Markdown` shows a block as code),
 and **author code runs in exactly one kind of frame, the interactive shell; the other frame is hash-pinned** — `svg` and
 `image` become an `<img>`. `mermaid` and `lottie` are handed as **data** to a trusted library in the **library
 shell** (`fy-render-sandbox`): its `script-src` lists nothing but build-time hashes, and those pin only the trusted

@@ -100,8 +100,8 @@ points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
 [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message, that ferret's Queue panel
-(closed, top-level fences) and, through the narrower page door, a tab of an agenda item or a topic and the texts of a task. A Markdown file and PR text draw
-a diagram and a chart alone, and the standalone All-queues page shows a block as code.
+and, through the narrower page door, a letter between ferrets, a person's own message, All queues, a tab of an agenda item or a topic and the texts of a task. A Markdown file and PR text draw
+a diagram and a chart alone.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
@@ -404,8 +404,8 @@ repaints them. A `chart` that names a colour is refused, and a Mermaid `%%{init}
 `themeVariables` or `themeCSS` is ignored ([fy-render.md § Charts](fy-render.md#charts)).
 
 **An interactive `html` page looks like the app.** It draws in a chat message and in that ferret's Queue
-panel (the agenda, tasks, the Board, PR text, the standalone All-queues page and the shell's `Markdown` show an
-`fy-render` block as code). It is transparent — it sits on the
+panel (the agenda, tasks, the Board, PR text, a letter, a person's own message, the standalone All-queues page and the shell's `Markdown` show it
+as code). It is transparent — it sits on the
 chat column's own surface — and gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark,
 following a theme switch live) and a small component kit (`.fy-btn`, `.fy-range`, `.fy-toggle`,
 `.fy-bars`, `.fy-table`, …) inside its sandbox. It grows to its own height and never scrolls inside
