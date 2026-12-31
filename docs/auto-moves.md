@@ -117,8 +117,9 @@ would move every ferret off a good login:
   close with it. The notice says to sign in again in the terminal (`claude`), because Ferretry holds no sign-in button for it.
 - **Nothing new is stored.** A login that was never marked has no entry in the health state, and a marked one uses the
   entry shape every login already uses.
-- **A move still needs the same rules**: both logins allowed, or the owner's yes. The terminal's own sign-in is still never
-  offered as a target.
+- **A move still needs the same rules**: both logins allowed, or the owner's yes. The terminal's own sign-in is a target like any
+  other, but its number is never read, so it comes last in the order (after every login whose number is known and has room), and a move
+  ahead of the limit, which needs a sure number, never goes there.
 
 **GAP (declared).** An ended **Codex** login kept in the terminal's folder is not seen: Ferretry never refreshes it, so the only
 signal of its end (a refused refresh of its own) never exists. It always reads as ready.
