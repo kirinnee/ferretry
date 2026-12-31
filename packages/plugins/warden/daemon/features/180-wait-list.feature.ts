@@ -44,6 +44,8 @@ export default {
               nudge: async () => {
                 const held = stopping() || (await boundedHold(ladderHeld(lead))) !== undefined;
                 if ((await late.outage?.offlineNow().catch(() => false)) === true) throw new OfflineRefusedError();
+                // A lead the owner chats with: its words wait in `chat-leads.ts`, also while its screen is held.
+                if (!stopping() && (await late.chatLeads.take({ lead, message, id: sendId, leadOnly: true }))) return;
                 if (held) {
                   // Warden's own refusal, before Mailbox is asked: nothing was sent.
                   refused = true;

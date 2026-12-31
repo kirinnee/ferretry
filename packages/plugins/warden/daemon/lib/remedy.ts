@@ -68,7 +68,8 @@ interface InterruptResult {
 
 /** Carrying out a verdict. Each method throws when the act did not take. */
 export interface WardenRemedyPort {
-  nudge(sessionId: string, message: string, delivery?: 'live-lead'): Promise<void>;
+  /** `delivery` says the message is for a LEAD about its ferret: `live-lead` the passive notice, `lead` an ordinary one. One the owner chats with is told by `chat-leads.ts` either way. */
+  nudge(sessionId: string, message: string, delivery?: 'live-lead' | 'lead' | 'lead-only'): Promise<void>;
   /**
    * The same nudge, answering what Mailbox said of it: `delivered` only when the message is already in the ferret (a receipt), and
    * its `sendId` so a later look can see a queued one land. The reflex's nudge goes this way: step 3 follows only a delivered one.

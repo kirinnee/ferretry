@@ -7,6 +7,7 @@ import {
   INBOX_STUCK_HORIZON_MS,
   INBOX_STALE_QUEUE_MS,
   INBOX_STUCK_LIMITS_MS,
+  type InboxStuckMemory,
   type InboxSend,
   inboxDueMs,
   inboxExpired,
@@ -383,6 +384,44 @@ describe('B187 a queue behind a working turn that never ends', () => {
     should(
       inboxStuckOf(ferret('nelly', { turnState: 'working', frameQuietSince: 'not a date' }), queued, [], NOW)?.cause,
     ).equal('no_reason');
+  });
+});
+
+describe('inbox_stuck: the Warden’s own letters', () => {
+  const wardens = (id: string, agoMin: number): QueuedMessage =>
+    message(id, agoMin, {
+      sender: 'daemon',
+      from: undefined,
+      fromName: undefined,
+      by: { kind: 'ferretry', feature: 'Warden' },
+    });
+  const silent = ferret('nelly');
+  const flagOf = (...queue: readonly QueuedMessage[]) => inboxStuckOf(silent, queue, [], NOW);
+
+  it('should mark a queue that holds nothing else, and count only the others’ where there are some', () => {
+    should(flagOf(wardens('check', 40), wardens('nudge', 25))).match({ own: true, messageId: 'check', waiting: 2 });
+    const mixed = flagOf(wardens('check', 60), message('report', 30), wardens('nudge', 25));
+    should(mixed).match({ messageId: 'report', waiting: 1, idleMinutes: 30 });
+    should(mixed).not.have.property('own');
+    // One that is not overdue yet is nobody's stuck queue; another part of Ferretry is not the Warden.
+    should(flagOf(wardens('check', 60), message('report', 5))).match({ own: true, messageId: 'check' });
+    const board = message('board', 30, { sender: 'daemon', by: { kind: 'ferretry', feature: 'Board' } });
+    should(flagOf(board)).not.have.property('own');
+    const flag = flagOf(wardens('check', 40));
+    should(flag === undefined ? undefined : inboxStuckAnomaly(flag)).not.have.property('own');
+  });
+
+  it('should get the safe re-check once and no notice, and take off one that stands', () => {
+    const plan = (memory: InboxStuckMemory) =>
+      planInboxStuck({
+        stuck: [{ sessionId: 'nelly', messageId: 'check', cause: 'turn_never_ends', own: true }],
+        memory,
+        enabled: true,
+      });
+    const told = { messageId: 'check', cause: 'turn_never_ends' as const, unstuckAt: iso(NOW) };
+    should(plan({}).steps.map(step => step.kind)).eql(['unstick']);
+    should(plan({ nelly: told })).eql({ steps: [], recovered: [] });
+    should(plan({ nelly: { ...told, noticedAt: iso(NOW), lead: 'boss' } })).eql({ steps: [], recovered: ['nelly'] });
   });
 });
 

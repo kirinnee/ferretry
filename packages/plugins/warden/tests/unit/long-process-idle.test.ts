@@ -41,6 +41,12 @@ describe('the long-process look at a ferret at "your turn" with a command still 
     const host = await run({ state: 'working', lead: true, sample: sleeping });
     expect((await told(host)).length).toBe(1);
   });
+  it('a lead the owner chats with is told the same, once, by an ordinary message', async () => {
+    const host = await run({ state: 'idle', lead: 'interactive', sample: sleeping });
+    const words = await told(host);
+    expect(words.length).toBe(1);
+    expect(words[0]).toContain('looks broken');
+  });
   it('a real quiet build left in the background says nothing', async () => {
     const host = await run({ state: 'idle', lead: true, sample: building });
     expect(await told(host)).toEqual([]);

@@ -34,8 +34,8 @@ export interface LivenessHostOptions {
   readonly config?: unknown;
   /** What else Ferrets' summary of the ferret says: a declared wait, its own nudge and frozen times. */
   readonly ferret?: Partial<FerretSummary>;
-  /** An auto lead `lead1` that started the ferret (its parent), so a word to its lead has somewhere to go. */
-  readonly lead?: boolean;
+  /** A lead `lead1` that started the ferret (its parent), so a word to its lead has somewhere to go: one that works alone, or one the owner chats with. */
+  readonly lead?: true | 'interactive';
 }
 
 /** Lets queued work run: a few turns of the event loop, not a timer. */
@@ -58,11 +58,12 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     mode: 'auto',
     createdAt: START,
     stateAt: START,
-    ...(options.lead === true ? { parent: 'lead1' } : {}),
+    ...(options.lead === undefined ? {} : { parent: 'lead1' }),
     ...options.ferret,
   } as never);
-  if (options.lead === true) {
-    ferrets.add({ id: 'lead1', state: 'working', mode: 'auto', createdAt: START, stateAt: START } as never);
+  if (options.lead !== undefined) {
+    const mode = options.lead === 'interactive' ? 'interactive' : 'auto';
+    ferrets.add({ id: 'lead1', state: 'working', mode, createdAt: START, stateAt: START } as never);
     ferrets.setPrompt('lead1' as never, { turnState: 'working' });
   }
   ferrets.setPrompt(FERRET, { turnState: options.state === 'idle' ? 'your-turn' : 'working' });

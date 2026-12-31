@@ -55,7 +55,7 @@ describe('spendCapRequests', () => {
     should(requests.map(request => causeDetail(request.cause))).eql(Array(2).fill('Wed 00:00 (America/Los_Angeles)'));
   });
 
-  it('should skip a ferret with no live autonomous lead: a top-level one, an interactive lead, a finished lead', () => {
+  it('should skip a ferret with no live lead, a top-level one or one whose lead finished, and tell a lead the owner chats with', () => {
     const fleet = fleetOf(
       { id: 'top' },
       { id: 'chat', status: 'running', mode: 'interactive' },
@@ -64,7 +64,10 @@ describe('spendCapRequests', () => {
       { id: 'orphan', parent: 'gone' },
     );
 
-    should(spendCapRequests(event('top', 'under-chat', 'orphan'), fleet)).eql([]);
+    should(spendCapRequests(event('top', 'orphan'), fleet)).eql([]);
+    should(spendCapRequests(event('top', 'under-chat', 'orphan'), fleet).map(each => each.sessionId)).eql([
+      'under-chat',
+    ]);
   });
 
   it('should make nothing when no ferret was stopped', () => {

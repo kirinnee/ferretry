@@ -77,6 +77,7 @@ function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 
     tell: async (request: Partial<LeadRequest> = {}) =>
       await instance.tell({ sessionId: 'child', cause: HUNG, causeKey: 'hung|o/r#7|a|integration', ...request }),
     reconcile: async () => await instance.reconcile(),
+    ports,
     nudges,
     notes,
     journal,
@@ -318,5 +319,76 @@ describe('a slow-start report that must still be true when it is delivered', () 
       { ferret: 'child', stateAt: 1 },
     ])
       should(parseLeadToldMemory(record(damaged)).k?.payload).be.undefined();
+  });
+});
+
+describe('a report for leads alone goes up the line, and never to the owner', () => {
+  const MIN = 60_000;
+  const LINE = [view('child', 'boss'), view('boss', 'top'), view('top')];
+  const SPEND: LeadCause = {
+    kind: 'spend_cap',
+    login: 'work',
+    period: 'daily',
+    limit: '$5.00',
+    resets: '2026-12-22T08:00:00.000Z',
+    ferrets: [{ id: 'child', name: 'child' }],
+  };
+
+  it('should go to the next lead above when one did not read it in 30 minutes, and end with the last one', async () => {
+    for (const cause of [HUNG, SPEND]) {
+      const h = teller(LINE);
+      const asked: string[] = [];
+      h.ports.passiveRead = async lead => {
+        asked.push(lead);
+        return 'unread';
+      };
+      await h.tell({ cause });
+      await h.reconcile();
+      h.advance(29 * MIN);
+      await h.reconcile();
+      should(h.nudges.map(each => each.lead)).eql(['boss']);
+      for (let at = 0; at < 3; at += 1) {
+        h.advance(31 * MIN);
+        await h.reconcile();
+      }
+      should(h.nudges.map(each => each.lead)).eql(['boss', 'top']);
+      // The last lead is asked about once: nobody is above it.
+      should(asked).eql(['boss', 'top']);
+      should(h.notes).eql([]);
+    }
+  });
+
+  it('should stay with a lead that read it, also when that lead ended since', async () => {
+    let fleet = LINE;
+    const h = teller(LINE);
+    (h.ports as { fleet: WardenLeadTellerPorts['fleet'] }).fleet = async () => fleet;
+    h.ports.passiveRead = async () => 'read';
+    await h.tell();
+    await h.reconcile();
+    const boss = view('boss', 'top');
+    fleet = [view('child', 'boss'), { ...boss, state: { ...boss.state, status: 'completed' } }, view('top')];
+    h.advance(MIN);
+    await h.reconcile();
+    h.advance(31 * MIN);
+    await h.reconcile();
+    should(h.nudges.map(each => each.lead)).eql(['boss']);
+  });
+
+  it('should go up at once when a lead cannot be given it, and count one try for the whole line', async () => {
+    const h = teller(LINE);
+    const { nudge } = h.ports;
+    (h.ports as { nudge: WardenLeadTellerPorts['nudge'] }).nudge = async (lead, ...rest) => {
+      if (lead === 'boss') throw new Error('refused');
+      await nudge(lead, ...rest);
+    };
+    await h.tell();
+    await h.reconcile();
+    should(h.nudges.map(each => each.lead)).eql(['top']);
+
+    const nobody = teller(LINE, true);
+    await nobody.tell();
+    await nobody.reconcile();
+    should(nobody.records()[0]).containDeep({ pending: true, tries: 1 });
+    should(nobody.notes).eql([]);
   });
 });
