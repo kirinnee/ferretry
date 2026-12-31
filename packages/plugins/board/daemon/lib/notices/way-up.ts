@@ -2,7 +2,8 @@
  * TOLD AND NOT TAKEN: when a notice goes one step further, and to whom (docs/board.md "A pull request waits for nobody"). Pure, and read from facts alone, so a
  * restart in the middle comes to the same answer.
  *
- * The steps: `first` telling, `again` to the same ferret, its `lead`, and `owner` at the very end. One that a second message can not wake (it never got the first
+ * The steps: `first` telling, `again` to the same ferret, its `lead`, then the lead above that one in turn (the step `lead` again, to the next one up), and
+ * `owner` at the very end, when there is nobody above. One that a second message can not wake (it never got the first
  * one: it stands before a question, its login is out) goes straight up.
  */
 import type { NoticeStep, NoticeTold } from '../../../contract/index.ts';
@@ -59,7 +60,8 @@ export const outOfTime = (now: TellingNow): { readonly canWake: boolean } | unde
 /** The step after `step`. */
 export const stepAfter = (step: NoticeStep, canWake: boolean, hasLead: boolean): Exclude<NoticeStep, 'first'> => {
   if (step === 'first' && canWake) return 'again';
-  return step !== 'lead' && hasLead ? 'lead' : 'owner';
+  // A lead that does not take it in time is followed by the lead above it, and so on up; the owner is the end of the ladder.
+  return hasLead ? 'lead' : 'owner';
 };
 
 /** The tellings of the last hour. */

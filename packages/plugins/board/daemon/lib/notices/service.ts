@@ -5,7 +5,7 @@
  * WHO HEARS IT is asked anew at each telling: the ferret that owns the task, and where that one has ended for good its own lead, and so on up; for a pull
  * request somebody follows, that ferret.
  *
- * WHO DOES NOT TAKE IT in time is told once more, then its lead is, and at the very end the owner reads it on one item (`way-up.ts`). The Warden says which step
+ * WHO DOES NOT TAKE IT in time is told once more, then its lead is, then the lead above that one, and so up; at the very end the owner reads it on one item (`way-up.ts`). The Warden says which step
  * comes while it is there (`way`); while it is not, the same steps are taken here. One ferret gets one message for everything, and only so many in an hour: what
  * is held back stays open and goes with the next free place.
  *
@@ -351,7 +351,9 @@ export class Notices implements PullNotices {
         const [fate, ferret] = [await this.fateOf(told), await this.ports.doing(told.to)];
         const over = outOfTime({ told, fate, ferret, limitMs, startedMs, nowMs });
         if (over === undefined) continue;
-        const lead = await this.nearestThere(told.to, 1);
+        // The next one up, never one that was told already: the ladder ends at the top, and a ring in the lineage cannot hold a notice for ever.
+        const above = await this.nearestThere(told.to, 1);
+        const lead = above !== undefined && notice.told.some(each => each.to === above) ? undefined : above;
         steps.push({ notice, next: stepAfter(told.step, over.canWake, lead !== undefined), from: told.to, lead });
       } catch {
         // Nobody can tell how that ferret is: the next beat asks again.

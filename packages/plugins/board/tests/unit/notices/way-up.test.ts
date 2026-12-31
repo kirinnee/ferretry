@@ -54,7 +54,9 @@ describe('when the time is over', () => {
     ['first', false, false, 'owner'],
     ['again', true, true, 'lead'],
     ['again', true, false, 'owner'],
-    ['lead', true, true, 'owner'],
+    ['lead', true, true, 'lead'],
+    ['lead', true, false, 'owner'],
+    ['lead', false, true, 'lead'],
   ] as const)('after %s (can wake %p, has a lead %p) comes %s', (step, canWake, hasLead, next) => {
     expect(stepAfter(step, canWake, hasLead)).toBe(next);
   });
@@ -96,6 +98,33 @@ describe('a notice nobody takes, with no Warden there', () => {
     await pass(300);
     expect(world.said).toHaveLength(3);
     expect(world.itemWrites).toBe(writes);
+  });
+
+  it('should climb the whole ladder, one lead after the other, and stand on the item of the owner only past the last one', async () => {
+    const { world, pass } = await start({ lead: 'boss', boss: 'chief' });
+    await pass(12);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead']);
+    await pass(10);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss']);
+    expect(world.items).toEqual([]);
+    await pass(12);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss', 'chief']);
+    expect(world.said[3]?.text).toContain('your ferret :boss was told and did not take it');
+    expect(world.items).toEqual([]);
+    await pass(12);
+    expect(world.said).toHaveLength(4);
+    expect(world.items).toHaveLength(1);
+    expect(world.items[0]?.lines[0]?.title).toContain(':chief does not answer');
+  });
+
+  it('should take the notice off the ladder at the lead that takes it: nobody above is told', async () => {
+    const { world, notices, pass } = await start({ lead: 'boss', boss: 'chief' });
+    await pass(22);
+    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss']);
+    await notices.take({ notices: [1] }, ferret('boss'));
+    await pass(60);
+    expect(world.said).toHaveLength(3);
+    expect(world.items).toEqual([]);
   });
 
   it('should stop at any step once it is taken or is over, and leave the item', async () => {
