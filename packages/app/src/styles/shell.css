@@ -611,6 +611,12 @@
     --fy-float-chat: 0px;
   }
 }
+/* FULL SCREEN for a document (`item-parts.css`) has one slim bar of 44 px at the top and nothing else: the lines hang below THAT, at every width. */
+.fy-frame:has(.fy-item[data-reading-full]) {
+  --fy-float-chat: 0px;
+  --fy-float-head: 2.75rem;
+  --fy-float-pages: 0px;
+}
 /* A chat's held "As of" hangs there too (`ui/stale-mark.tsx`, only where the page asks): it takes no press, and says nothing while the bar says the same. */
 .fy-status-float > [data-stale-mark] {
   margin: 0;
