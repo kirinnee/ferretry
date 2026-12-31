@@ -14,6 +14,7 @@ import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { standsOnFullEntry, takeFullEntryOut } from '../../../../app/features/agenda/item/full-entry.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { SlotShell } from '../../../support/app/slot-shell.tsx';
 import { ItemTopicPageShell } from '../../../support/app/topic-page-host.tsx';
@@ -308,6 +309,70 @@ describe('an item on the ask page', () => {
     await spin();
     expect(state()).toBe('off');
     expect(root.querySelector('[data-item-tab="notes"]')).not.toBeNull();
+  });
+
+  const pressEscape = async (): Promise<void> => {
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await spin();
+  };
+
+  it('FULL SCREEN pushes ONE marked entry, and a way out that takes it out first goes on after ONE popstate', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    await click(root, '[data-item-tab="notes"]');
+    expect(standsOnFullEntry(), "before: the item's own entry").toBe(false);
+    await click(root, '[data-item-full]');
+    expect(standsOnFullEntry(), 'in full screen: our marked step').toBe(true);
+    let went = 0;
+    takeFullEntryOut(() => {
+      went += 1;
+    });
+    await spin();
+    expect(went, 'after the popstate it goes on, once').toBe(1);
+    expect(standsOnFullEntry()).toBe(false);
+    expect(root.querySelector('[data-item-full]')?.getAttribute('data-item-full'), 'and full screen is off').toBe(
+      'off',
+    );
+    // Where no step stands it goes on at once.
+    takeFullEntryOut(() => {
+      went += 1;
+    });
+    expect(went).toBe(2);
+  });
+
+  it('a step another layer adds and takes back (a list of pages without a close watcher) does not end full screen', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    await click(root, '[data-item-tab="notes"]');
+    await click(root, '[data-item-full]');
+    const state = () => root.querySelector('[data-item-full]')?.getAttribute('data-item-full');
+    await interact(() => window.history.pushState({ ...(window.history.state ?? {}), other: 1 }, ''));
+    await interact(() => window.history.back());
+    await spin();
+    expect(state(), "the other layer's step is not ours").toBe('on');
+    await interact(() => window.history.back());
+    await spin();
+    expect(state(), 'our own step ends it').toBe('off');
+  });
+
+  it('Escape leaves full screen even where the item stands in a modal window of its own, and a window that does not hold the item takes it first', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    await click(root, '[data-item-tab="notes"]');
+    const state = () => root.querySelector('[data-item-full]')?.getAttribute('data-item-full');
+    await click(root, '[data-item-full]');
+    root.setAttribute('aria-modal', 'true');
+    await pressEscape();
+    expect(state(), 'the sheet that holds the item is not "above" it').toBe('off');
+    root.removeAttribute('aria-modal');
+    await click(root, '[data-item-full]');
+    const other = document.createElement('div');
+    other.setAttribute('aria-modal', 'true');
+    document.body.append(other);
+    await pressEscape();
+    expect(state(), 'another window takes the first Escape').toBe('on');
+    other.remove();
+    await pressEscape();
+    expect(state()).toBe('off');
   });
 
   it('a tab that is no document has no full screen', async () => {
