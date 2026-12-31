@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import { Composer } from '../../../../app/composer/composer.tsx';
+import { composerQuoteTarget } from '@ferretry/app';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { giveWordsBack } from '../../../../app/composer/instant-send.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
@@ -121,5 +122,39 @@ describe('a key beside the words that come back', () => {
     });
     expect(shown(view)).toBe('first words\nand thenxy');
     expect(carets.at(-1)).toEqual([22, 22]);
+  });
+});
+
+describe('words that replace the box, or empty it, before a key', () => {
+  const key = (view: ReactTestRenderer, value: string): void => {
+    const at = { value, selectionStart: value.length, selectionEnd: value.length };
+    view.root.findByType('textarea').props.onChange({ currentTarget: at, target: at });
+  };
+
+  test('a recalled message that replaces a half-typed box stays, and the key goes behind it', () => {
+    const { view, scope } = mount('half typed');
+    run(() => {
+      composerQuoteTarget(scope)?.replaceDraft('the recalled message');
+      key(view, 'half typedx');
+    });
+    expect(shown(view)).toBe('the recalled messagex');
+  });
+
+  test('a send that empties the box does not bring the sent words back with the next key', () => {
+    const { view, scope } = mount('hello there');
+    run(() => {
+      composerQuoteTarget(scope)?.replaceDraft('');
+      key(view, 'hello therex');
+    });
+    expect(shown(view)).toBe('x');
+  });
+
+  test('a phone keyboard that rewrites the last word lands as one edit inside the written words', () => {
+    const { view, store, scope } = mount('and teh');
+    run(() => {
+      giveWordsBack(store, scope, 'first words');
+      key(view, 'and the ');
+    });
+    expect(shown(view)).toBe('first words\nand the ');
   });
 });

@@ -34,8 +34,37 @@ describe('a key typed before the box drew words written into it', () => {
     expect(rebaseTyped('', 'x', 'first words')).toEqual({ text: 'first wordsx', caret: 'first wordsx'.length });
   });
 
-  test('says nothing when the written text does not hold the shown one', () => {
-    expect(rebaseTyped('old text', 'old textx', 'something else entirely')).toBeUndefined();
+  test('says nothing when there is nothing to do: the box already shows the written words', () => {
     expect(rebaseTyped('same', 'samex', 'same')).toBeUndefined();
+  });
+
+  test('words that replace the shown ones take the letters typed BEHIND them, never the old text back', () => {
+    // A recalled message or a quote replaced a half-typed box.
+    expect(rebaseTyped('half typed', 'half typedx', 'the recalled message')).toEqual({
+      text: 'the recalled messagex',
+      caret: 'the recalled messagex'.length,
+    });
+    // A send emptied the box: the sent words do not come back with the next key.
+    expect(rebaseTyped('hello there', 'hello therex', '')).toEqual({ text: 'x', caret: 1 });
+  });
+
+  test('a key that only deleted leaves replacing words as they are', () => {
+    expect(rebaseTyped('half typed', 'half type', 'the recalled message')).toEqual({
+      text: 'the recalled message',
+      caret: 'the recalled message'.length,
+    });
+  });
+
+  test('a phone keyboard that rewrites the last word is one edit of several letters', () => {
+    // Autocorrect: "teh" becomes "the " inside the shown text, which stands in the written words.
+    expect(rebaseTyped('and teh', 'and the ', 'first words\nand teh')).toEqual({
+      text: 'first words\nand the ',
+      caret: 'first words\nand the '.length,
+    });
+    // Where the written words do not hold the shown text only the letters the key put in go behind them ("the" lost its "t": it was shown text).
+    expect(rebaseTyped('and teh', 'and the ', 'something else')).toEqual({
+      text: 'something elsehe ',
+      caret: 'something elsehe '.length,
+    });
   });
 });

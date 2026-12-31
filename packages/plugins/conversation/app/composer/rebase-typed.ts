@@ -5,16 +5,20 @@
  * the saved draft ("first words" gone, "and thenx" left).
  *
  * Pure. The edit the key made is read as the difference between what the field showed and what it holds now (the part both share at the
- * front and at the back is untouched), and put into the text that was written, at the place where the shown text stands inside it.
+ * front and at the back is untouched), and put into the text that was written, at the place where the shown text stands inside it. When the
+ * written text does not hold the shown one (a recalled message or a quote that replaces a half-typed box, a send that empties the box), the
+ * letters typed go BEHIND the written words, never the other way round: the old shown text is never brought back by a key. A key that only
+ * deleted (nothing inserted) leaves the written words as they are.
  */
 
-/** The draft after the key, and where the caret goes; `undefined` when the written text does not hold the shown one (nothing can be placed: the key stands alone). */
+/** The draft after the key, and where the caret goes. */
 export interface Rebased {
   readonly text: string;
   readonly caret: number;
 }
 
 /**
+ * @returns `undefined` only when there is nothing to do (the box already shows the written words)
  * @param shown the text the field showed when the words were written (and still shows: it was not drawn yet)
  * @param typed the text the field holds now, after the key
  * @param written the text that was written from outside, still to be drawn
@@ -23,7 +27,6 @@ export function rebaseTyped(shown: string, typed: string, written: string): Reba
   if (shown === written) return undefined;
   // An empty box that received words: the key goes behind them.
   const at = shown === '' ? written.length : written.indexOf(shown);
-  if (at < 0) return undefined;
   let front = 0;
   while (front < shown.length && front < typed.length && shown[front] === typed[front]) front += 1;
   let back = 0;
@@ -35,6 +38,10 @@ export function rebaseTyped(shown: string, typed: string, written: string): Reba
     back += 1;
   const removed = shown.length - front - back;
   const inserted = typed.slice(front, typed.length - back);
+  if (at < 0) {
+    const text = written + inserted;
+    return { text, caret: text.length };
+  }
   const from = at + front;
   return {
     text: written.slice(0, from) + inserted + written.slice(from + removed),

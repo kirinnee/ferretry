@@ -651,8 +651,7 @@ export function Composer({
   const setDraft = useCallback(
     (text: string) => {
       const shown = shownNow.current();
-      if (shown !== undefined && shown !== text && (shown === '' || text.includes(shown)))
-        unpainted.current = { key: daemonFerretKey(scope), text, shown };
+      if (shown !== undefined && shown !== text) unpainted.current = { key: daemonFerretKey(scope), text, shown };
       setDraftTyped(text);
     },
     [scope, setDraftTyped],
