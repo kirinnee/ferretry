@@ -1,14 +1,13 @@
 /**
  * THE PHONE'S MENU IS NEVER EMPTY under Find (an unfolded Fold, 720 to 760 px wide, drew Find, the close button and the dock with
  * nothing between them), in a real browser over the REAL app (`fixtures/mobile-scene.tsx`; `?layout=<name>` leaves the record an old
- * session would have saved). With the menu open at least one ferret row has a height and stands inside the drawer's box, or, where a
- * layout says "Never", the one sentence that says why does. The cells: the layout that held another screen on the right at 360, 720,
+ * session would have saved). With the menu open at least one ferret row has a height and stands inside the drawer's box, in every
+ * way a layout can leave the column out, "Never" included. The cells: the layout that held another screen on the right at 360, 720,
  * 757 and 767 px on the Ferrets page and at 360 and 757 on a ferret's chat, Settings and the Inbox; a fresh device at 360, 757, 768 and
  * 900; and every other way of leaving the column out. Four cells read EVERY style there is, light and dark; the rest read once.
  *
  * Only a real Chrome has the heights: a row can be in the page and have none (a slot that is cut, a box with no room). At 768 and wider
- * the drawer is the wide one: a column the layout holds on the RIGHT keeps its edge there by design, so those widths are read for the
- * layouts that put the list in the drawer. Set `FY_MENU_LIST_SHOTS_DIR` to keep `<width>-<layout>-<page>.png`.
+ * the drawer is the wide one, and holds the list too, whatever the layout holds in the column beside the page; "Never" keeps it as well.
  */
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,11 +29,11 @@ const STYLE_IDS = readdirSync(join(import.meta.dir, '../../src/theme/packs/style
 
 /** What the list slot holds under each saved layout (`?layout=<name>` of the scene). */
 const LAYOUTS = [
-  { name: 'fresh', query: '', draws: 'rows' },
-  { name: 'right-board', query: '&layout=right-board', draws: 'rows' },
-  { name: 'held-nothing', query: '&layout=held-nothing', draws: 'rows' },
-  { name: 'phone-right', query: '&layout=phone-right', draws: 'rows' },
-  { name: 'never', query: '&layout=never', draws: 'note' },
+  { name: 'fresh', query: '' },
+  { name: 'right-board', query: '&layout=right-board' },
+  { name: 'held-nothing', query: '&layout=held-nothing' },
+  { name: 'phone-right', query: '&layout=phone-right' },
+  { name: 'never', query: '&layout=never' },
 ] as const;
 const WIDTHS = [360, 720, 757, 767, 768, 900] as const;
 const PAGES = {
@@ -66,9 +65,13 @@ add('phone-right', 757, 'ferrets');
 add('phone-right', 900, 'ferrets');
 add('never', 767, 'ferrets', true);
 add('never', 360, 'settings');
+// The wide drawer holds the list too, whatever the layout holds in the column beside the page (and "Never" is that column's word, not the menu's).
+add('right-board', 768, 'ferrets');
+add('right-board', 900, 'ferrets');
+add('never', 900, 'ferrets');
 
 describe('the phone menu under Find', () => {
-  it('draws a ferret row with a height (or its one sentence) in every style, light and dark, whatever the saved layout', async () => {
+  it('draws a ferret row with a height in every style, light and dark, whatever the saved layout', async () => {
     const problems: string[] = [];
     let judged = 0;
     const one = async (cell: Cell): Promise<void> => {
@@ -79,17 +82,11 @@ describe('the phone menu under Find', () => {
           await page.waitForSelector('#root *', { timeout: 15_000 });
           if (cell.width < 768) {
             await settled(page, { within: 30_000 });
-            // The page's own Menu button, as a person presses it; a page that draws none is opened by the shortcut every page keeps.
-            const menu = page.locator('button[aria-label="Menu"], [data-chat-menu]').first();
-            if ((await menu.count()) > 0) await menu.click();
-            else {
-              await page.keyboard.press('Control+b');
-            }
+            // The page's own Menu button, as a person presses it: every page draws one (the Inbox's sheet draws its own).
+            await page.locator('button[aria-label="Menu"], [data-chat-menu]').first().click({ timeout: 15_000 });
           }
           await page.waitForSelector('.fy-drawer');
-          if (cell.layout.draws === 'rows')
-            await page.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 15_000 });
-          else await page.waitForSelector('.fy-drawer [data-slot="drawer-list-note"]', { timeout: 15_000 });
+          await page.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 15_000 });
           await settled(page, { within: 30_000 });
           await page.addStyleTag({
             content: '*, *::before, *::after { transition: none !important; animation: none !important; }',
@@ -97,7 +94,7 @@ describe('the phone menu under Find', () => {
           for (const mode of cell.sweep ? ['light', 'dark'] : ['light'])
             for (const style of cell.sweep ? STYLE_IDS : ['studio']) {
               const miss = await page.evaluate(
-                async ({ kind, style, mode }) => {
+                async ({ style, mode }) => {
                   document.documentElement.dataset.style = style;
                   document.documentElement.dataset.mode = mode;
                   await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
@@ -109,20 +106,12 @@ describe('the phone menu under Find', () => {
                     box.top >= drawer.top - 1 &&
                     box.bottom <= drawer.bottom + 1 &&
                     box.top < window.innerHeight;
-                  if (kind === 'note') {
-                    const note = document.querySelector('.fy-drawer [data-slot="drawer-list-note"]');
-                    return note !== null &&
-                      (note.textContent ?? '').trim() !== '' &&
-                      inside(note.getBoundingClientRect())
-                      ? null
-                      : 'no sentence with a height in the drawer';
-                  }
                   const rows = [...document.querySelectorAll('.fy-drawer [data-sbar-session]')];
                   return rows.some(row => inside(row.getBoundingClientRect()))
                     ? null
                     : `${rows.length} ferret rows in the drawer, none with a height inside it`;
                 },
-                { kind: cell.layout.draws, style, mode },
+                { style, mode },
               );
               judged += 1;
               if (miss !== null) problems.push(`${at} ${style} ${mode}: ${miss}`);
