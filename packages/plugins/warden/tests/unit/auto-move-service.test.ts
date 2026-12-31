@@ -5218,7 +5218,7 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(unread.recorded.moves).deepEqual([]);
   });
 
-  it('should leave the terminal’s own sign-in out of the question: no question, ONE line to the lead that no login could take it', async () => {
+  it('should ask the one question for the terminal’s own sign-in like for any other login that is not marked', async () => {
     // Arrange: the only other login is the terminal's own
     const hostOnly = facts({
       runtimes: [runtime('claude-a'), runtime('claude-h')],
@@ -5236,10 +5236,33 @@ describe('the No to a question at a full login is kept for the login and its lim
     await r.sweep(NOW + MINUTE, config(), fleetOf('f1'));
 
     // Assert
-    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.proposed.map(entry => entry.to)).deepEqual(['claude-h-wrapper']);
     should(r.recorded.moves).deepEqual([]);
-    should(new Set(r.recorded.leads.map(lead => lead.causeKey)).size).equal(1);
-    should(JSON.stringify(r.recorded.leads[0]?.cause)).containEql('no_login');
+  });
+
+  it('should move onto the terminal’s own sign-in by itself when both logins are marked and no other login can take it', async () => {
+    // Arrange: both marked; the terminal's own sign-in is the only other login, and its number is never read
+    const bothMarked = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-h')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-h-login', {
+          store: 'host',
+          allowAutoMove: true,
+          usage: { fiveHour: { usedPercent: 10 }, weekly: {} },
+        }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => bothMarked });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+
+    // Assert
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-h-wrapper']);
   });
 });
 

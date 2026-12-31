@@ -445,7 +445,7 @@ describe('login_ended moves', () => {
     should(r.proposed).have.length(0);
   });
 
-  it('should move the first ferret with no question when the read brings no newer number, and ask nobody for the one that waits behind it', async () => {
+  it('should move both ferrets of the look with no question when the read brings no newer number, and park nobody, also inside the hour', async () => {
     const names = ids(2);
     const base = world();
     const r = rig(base, onDead(names), {
@@ -469,11 +469,12 @@ describe('login_ended moves', () => {
     await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
     // The ask brought no newer number: a marked login that did not answer counts as usable until it says it is full.
     should(r.proposed).have.length(0);
-    should(r.moves.map(move => move.sessionId)).deepEqual(['f0']);
-    // The one that finds the login taken in this look is parked, never asked about: nobody gets a question.
-    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: NOW + 70_000 });
-    should(r.proposed).have.length(0);
-    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+    should(r.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1']);
+    should(
+      Object.values(ends(r))
+        .map(end => end.phase)
+        .includes('parked'),
+    ).be.false();
   });
 
   it('should move three ferrets onto the marked login with a fresh number while the other marked login never answers, with no question', async () => {
@@ -1947,7 +1948,7 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should((older.ledger as AutoMoveMemory).loginNo).be.undefined();
   });
 
-  it('should leave the terminal’s own sign-in out of the question: no question and ONE line to the lead that no login could take it', async () => {
+  it('should ask the one question for the terminal’s own sign-in like for any other login that is not marked', async () => {
     // Arrange: the only other login is the terminal's own
     const base = world();
     const hostOnly = {
@@ -1968,10 +1969,8 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW + 60_000 });
 
     // Assert
-    should(r.proposed).deepEqual([]);
+    should(r.proposed.map(entry => entry.proposal.to)).deepEqual(['claude-host-wrapper']);
     should(r.moves).deepEqual([]);
-    // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
-    should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
   });
 });
 

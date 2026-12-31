@@ -153,20 +153,16 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
   runtime.credential.store === 'host' ||
   facts.credentials.find(row => row.id === runtime.credential.id)?.store === 'host';
 
-/**
- * The targets a QUESTION may offer: never the terminal's own sign-in (its account cannot be read, so a Yes to it is always refused) until the owner
- * allows that read (!A1536). ONE place: take this filter out to offer it again. Left empty, the ferret is "no login could take it" with one line to its lead.
- */
-const askable = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
+/** Near its limit a target needs a number that is sure, and the terminal's own sign-in's number is never read: there it stays out. */
+const withoutTerminal = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
   runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
 
-/** The targets a ferret of `source` may be moved to by itself: a marked pair, never the terminal's own sign-in. Nothing here asks for a number. */
+/** The targets a ferret of `source` may be moved to by itself: a marked pair (the terminal's own sign-in too: its number is never read, so it comes last). Nothing here asks for a number. */
 const markedPairs = (
   runtimes: readonly FleetRuntimeView[],
   facts: PackFleetFacts,
   source: string,
-): readonly FleetRuntimeView[] =>
-  runtimes.filter(runtime => !isTerminalLogin(runtime, facts) && allowedMove(facts, source, runtime) !== undefined);
+): readonly FleetRuntimeView[] => runtimes.filter(runtime => allowedMove(facts, source, runtime) !== undefined);
 
 /**
  * The targets a move can use right now: a marked pair (the ferret's login and the target), never the terminal's own sign-in, and a number
@@ -178,10 +174,6 @@ const usableNow = (
   source: string,
 ): readonly FleetRuntimeView[] =>
   markedPairs(runtimes, facts, source).filter(runtime => noFreshReading(runtime, facts) === undefined);
-
-/** What a ferret of an ended login is told while the ask for numbers is paused for the hour and no marked login has a number. */
-const HOLD_WORDS =
-  'no login could take it just now: the numbers of the other logins could not be read, and they are asked for again later.';
 
 /**
  * What of a cause keeps its line to the lead apart from another: the lead's own dedupe holds this key, so it must carry NO sentence and no
@@ -1271,8 +1263,7 @@ export class WardenAutoMoveService {
     if (endedKey !== undefined && wave !== undefined) {
       // A resting login's number is nearly always older than the rule: ask Logins for a fresh one of the marked targets first, as at a
       // limit, or a marked pair would always become a question. In the minute's pause nothing is said and nothing changes: the next look
-      // asks. In the hour's pause the ferret stands still NOW (its login is cut), so its lead hears one line, as at a limit, and the first
-      // look after the pause asks and moves; the owner is not asked.
+      // asks. In the hour's pause the ask was made in vain: the ferret goes on, as at a limit, and the owner is not asked.
       const rankedEnded = rankMoveTargets({
         source: subject,
         facts: wave.facts,
@@ -1300,22 +1291,20 @@ export class WardenAutoMoveService {
         this.lookFacts = askedEnded.facts;
         askedAnew = true;
       }
-      // Only for a marked PAIR (this login too) whose target's number is old and no marked target has a number now: the minute is silent, the
-      // hour parks the ferret as "no login could take it" with ONE line to its lead, and no question. An unmarked pair is the question as ever.
+      // Only for a marked PAIR (this login too) whose target's number is old and no marked target has a number now: the minute is silent (the
+      // next look asks). The hour means the ask was made in vain: the number could not be had, so the login counts as usable until it says it
+      // is full, the ferret goes by itself and nobody waits behind the first. An unmarked pair is the question as ever.
       if (
-        askedEnded.paused !== undefined &&
+        askedEnded.paused === 'minute' &&
         usableNow(readyEnded, wave.facts, subject.agent).length === 0 &&
         readyEnded.some(
           runtime =>
-            !isTerminalLogin(runtime, wave.facts) &&
             allowedMove(wave.facts, subject.agent, runtime) !== undefined &&
             noFreshReading(runtime, wave.facts) !== undefined,
         )
-      ) {
-        if (askedEnded.paused === 'minute') return { memory, moved: false };
-        const parked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because, true);
-        if (!('target' in parked)) return parked;
-      }
+      )
+        return { memory, moved: false };
+      if (askedEnded.paused === 'hour') askedAnew = true;
       facts = wave.facts;
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
       if ('target' in picked) {
@@ -1346,8 +1335,8 @@ export class WardenAutoMoveService {
       }
       const ready =
         subject.near === undefined
-          ? askable(ranked.ready, facts)
-          : nearTargets(askable(ranked.ready, facts), facts, subject, config, this.nearPlaced);
+          ? ranked.ready
+          : nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, this.nearPlaced);
       const failed = failedTargets(memory, subject);
       const untried = ready.filter(runtime => !hasFailed(failed, runtime));
       // A marked target with a fresh number comes first (and the spread is among THEM): one login whose number stays old, because its
@@ -1364,7 +1353,7 @@ export class WardenAutoMoveService {
       // HOUR leaves the question as it is.
       if (subject.near !== undefined && usable.length === 0) {
         const markedWaiting = markedPairs(
-          nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).filter(
+          nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, new Set()).filter(
             runtime => !hasFailed(failed, runtime),
           ),
           facts,
@@ -1907,7 +1896,7 @@ export class WardenAutoMoveService {
         if (blocked !== undefined) return { refused: notMovedYet(blocked) };
         if (proposal.trigger === 'login_ended' && (await this.nothingToResume(proposal.sessionId)))
           return { refused: `not moved: ${noConversationWords(proposal.from)}` };
-        const plan = await this.approvedPlan(proposal, config);
+        const plan = await this.approvedPlan(proposal);
         if ('refused' in plan) return plan;
         const { subject, target, trigger } = plan;
         const memory = observeStay(await this.load(), proposal.sessionId, current, nowMs);
@@ -2252,10 +2241,13 @@ export class WardenAutoMoveService {
           continue;
         // The Warden is switched off: nothing is moved (the time still runs, and ends the Yes above when it is over).
         if (!config.enabled || !config.autoMove.enabled) continue;
-        const plan = await this.approvedPlan(
-          { sessionId: id, from: wait.from, to: wait.to, trigger: wait.trigger, episode: wait.episode },
-          config,
-        );
+        const plan = await this.approvedPlan({
+          sessionId: id,
+          from: wait.from,
+          to: wait.to,
+          trigger: wait.trigger,
+          episode: wait.episode,
+        });
         if ('refused' in plan) {
           if (plan.worksAgain === true)
             await finish(`Its move to ${wait.to} is not needed any more: ${wait.from} works again (it is signed in).`);
@@ -2317,10 +2309,7 @@ export class WardenAutoMoveService {
    * What an owner's Yes is carried out with: the ferret as it is now and the login it was approved to go to, judged by the same readiness
    * rules as any move (the owner named the login, so only the owner's target list does not count). A refusal is the sentence the owner reads.
    */
-  private async approvedPlan(
-    proposal: MoveProposal,
-    config: WardenConfig,
-  ): Promise<
+  private async approvedPlan(proposal: MoveProposal): Promise<
     | { readonly refused: string; readonly worksAgain?: true }
     | {
         readonly subject: AutoMoveSubject;
@@ -3108,8 +3097,6 @@ export class WardenAutoMoveService {
     wave: Wave,
     key: string,
     because: string,
-    /** The ask for numbers is paused and no marked target has one: nowhere to go for now, parked with one line to its lead. */
-    hold = false,
   ): Promise<Considered | { readonly target: FleetRuntimeView }> {
     const settings = config.autoMove;
     const choice = rankMoveTargets({
@@ -3123,28 +3110,26 @@ export class WardenAutoMoveService {
     const redo =
       recorded?.phase === 'intent' ? choice.ready.find(runtime => runtime.wrapper === recorded.to) : undefined;
     const failed = failedTargets(memory, subject);
-    const untried = askable(choice.ready, wave.facts).filter(runtime => !hasFailed(failed, runtime));
+    const untried = choice.ready.filter(runtime => !hasFailed(failed, runtime));
     // As at a limit: a marked target with a fresh number first, so a login whose read fails never takes the ferret's place in the spread.
     const usable = usableNow(untried, wave.facts, subject.agent);
     const yesTo = memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to;
     const yesTarget = untried.find(runtime => runtime.wrapper === yesTo);
-    const target = hold
-      ? undefined
-      : (redo ??
-        yesTarget ??
-        (usable.length > 0
-          ? pickSpread(usable, wave.facts, wave.placed)
-          : untried.length > 0
-            ? pickSpread(untried, wave.facts, wave.placed)
-            : untriedFirst(askable(choice.ready, wave.facts), failed)[0]));
+    const target =
+      redo ??
+      yesTarget ??
+      (usable.length > 0
+        ? pickSpread(usable, wave.facts, wave.placed)
+        : untried.length > 0
+          ? pickSpread(untried, wave.facts, wave.placed)
+          : untriedFirst(choice.ready, failed)[0]);
     if (target !== undefined) return { target };
     // Nowhere to go: left where it is, and found again when its login is signed in again (`restoreParked`).
     // Parked once: its first instant stands, so a standing wait never rewrites the ledger every sweep.
     const parked =
       recorded?.phase === 'parked' ? memory : withEnd(memory, key, endRecord(subject, 'parked', undefined, nowMs));
-    const ownOnly = !hold && choice.tried.length === 1 && choice.tried[0]?.runtime === subject.agent;
-    const ownWords = ownOnly ? `${choice.tried[0]?.why}.` : `no login could take it. ${triedLine(choice.tried)}`;
-    const words = hold ? HOLD_WORDS : ownWords;
+    const ownOnly = choice.tried.length === 1 && choice.tried[0]?.runtime === subject.agent;
+    const words = ownOnly ? `${choice.tried[0]?.why}.` : `no login could take it. ${triedLine(choice.tried)}`;
     // Recorded once under Recent actions, and NOT told to the owner here: one login ending is one item for the whole login
     // ("claude-4 needs signing in again — 5 moved, 2 waiting"), which Logins' notices raise, never one notice per ferret.
     const detail = `Not moved although ${because}: ${words} It stays where it is and carries on by itself once ${subject.agent} is signed in again.`;
@@ -3164,7 +3149,7 @@ export class WardenAutoMoveService {
     // No login has room: the ferret is one open stop of the ladder (its parent asked, every lead above told once, then the owner's own
     // item of Logins), in the place of the one line to its lead. Not for the hour's pause (`hold`), which is not a login's fault.
     const stopped =
-      hold || subject.loginId === undefined
+      subject.loginId === undefined
         ? 'none'
         : await reportEndedStop(
             this.ports.stops,
