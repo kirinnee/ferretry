@@ -58,7 +58,7 @@ describe('fy-render opt-in', () => {
     // panel is NOT a mount (r12 H7 fix 2): `QueueProse` draws the shell's Markdown and hands only a closed fy-render fence
     // to the surface's fence door, so a queued message keeps its location chip and plain fences on both screens. A third
     // entry is a new execution surface and needs the threat model re-read, not a test update.
-    should(files).eql([`${CONVERSATION}/chat/transcript-row.tsx`, `${CONVERSATION}/hypermedia/hypermedia-prose.tsx`]);
+    should(files).eql([`${CONVERSATION}/chat/transcript-row.tsx`, `${CONVERSATION}/hypermedia/provided-prose.tsx`]);
   });
 
   test('should leave the shell Markdown with no way to draw an illustration', () => {
