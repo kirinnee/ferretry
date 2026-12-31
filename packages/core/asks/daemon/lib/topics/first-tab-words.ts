@@ -2,12 +2,12 @@ import { ASKED_LINE_WORDS, isAskedLine, type ItemDocument } from '../../../contr
 
 /**
  * THE FIRST TAB OF AN ITEM IS SHORT (owner, 2026-12-27: "at most about 80 words on the first tab"). `now` has about
- * {@link FIRST_TAB_WORDS} words; what the owner looks up stands in a tab. The routes ask this for a write a FERRET sends, new or anew: never
- * for the owner, nor for a daemon part that raises through the service. An item stored before keeps every word and is answered as ever.
+ * {@link FIRST_TAB_WORDS} words; what the owner looks up stands in a tab. The routes say
+ * this under a write a FERRET sent, new or anew: it is stored as written. Never to the owner, nor to a daemon part that raises through the service.
  */
 export const FIRST_TAB_WORDS = 80;
-/** "About": a few words over are let through, so nobody rewrites an item for one word. */
-const REFUSED_OVER = 90;
+/** "About": a few words over are fine, so nobody rewrites an item for one word. */
+const LONG_OVER = 90;
 
 const EAST_ASIAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
@@ -35,6 +35,6 @@ export function wordsRead(text: string): number {
 /** The sentence for an item whose first tab is too long; `undefined` when it fits. */
 export function firstTabProblem(item: Pick<ItemDocument, 'now'>): string | undefined {
   const total = wordsRead(item.now);
-  if (total <= REFUSED_OVER) return undefined;
-  return `now has ${total} words and holds about ${FIRST_TAB_WORDS}: keep what they need to answer now, and put the rest in a tab`;
+  if (total <= LONG_OVER) return undefined;
+  return `now has ${total} words: about ${FIRST_TAB_WORDS} are read well. Keep what they need to answer now, and put the rest in a tab`;
 }

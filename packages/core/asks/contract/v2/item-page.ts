@@ -637,7 +637,7 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
 /** `POST /v1/agendas` with an item. `newItem` is `--new --reason`: a different item from the near open one the daemon would refuse it for. */
 export const ItemCreateSchema = z.strictObject({
   item: ItemDocumentSchema,
-  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240).optional() }).optional(),
   /** `--same-as A17 --reason`: it asks what that open item of another ferret asks, and is made standing with it, or not at all. */
   sameAs: z.strictObject({ id: AskIdSchema, why: z.string().trim().min(1).max(240) }).optional(),
 });

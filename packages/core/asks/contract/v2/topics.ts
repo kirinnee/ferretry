@@ -135,9 +135,11 @@ export function requireTopicPreferences(by: string, written: TopicPreferences, s
 export const TopicCreateSchema = z.strictObject({
   topic: TopicBodySchema,
   urgency: z.number().int().min(0).max(3).default(1),
-  /** `--new --reason "<why>"`: a different topic from the near open one the daemon would refuse it for. */
+  /** `--new`, with or without `--reason "<why>"`: another one than those this ferret has, so nothing is compared. */
   newItem: z
-    .strictObject({ reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE) })
+    .strictObject({
+      reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    })
     .optional(),
 });
 export type TopicCreate = z.input<typeof TopicCreateSchema>;
@@ -261,9 +263,11 @@ export const AgendaCreateSchema = z.strictObject({
   urgency: z.number().int().min(0).max(3).default(1),
   /** The Request fields (Work wiring E24): an agenda that carries them is a Request, in the place it names. Old rows have none. */
   request: RequestInputSchema.optional(),
-  /** `--new --reason "<why>"`: a different agenda from the near open one the daemon would refuse it for. */
+  /** `--new`, with or without `--reason "<why>"`: another one than those this ferret has, so nothing is compared. */
   newItem: z
-    .strictObject({ reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE) })
+    .strictObject({
+      reason: z.string().trim().min(1).max(240).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+    })
     .optional(),
 });
 export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
