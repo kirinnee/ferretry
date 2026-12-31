@@ -841,6 +841,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # Our own build of a public speech library is in the repository: built again and compared where a change touches it, or cannot tell.
+      # Outside the devshell, with a compiler of its own (the script pins it).
+      - name: TinyASR's files are what their source gives
+        env:
+          TINYASR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./scripts/ci/tinyasr-again.sh
       - uses: ./.github/actions/install-nix
       - name: Run the full-only static gates
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/full-gates.sh
