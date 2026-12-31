@@ -22,9 +22,9 @@ import { holdsFerretList, SideBody, useDrawerList } from './side-column.tsx';
  * device. Phone: shut by default and opened over the page by a menu button, in the same order, with a scrim; Escape, the scrim, a
  * place chosen or the close button shut it.
  *
- * THE PHONE'S MENU IS NEVER EMPTY under Find, whatever a saved layout says about the side column: its list slot draws the ferret
- * list, or one sentence that says why there is none (`useDrawerList`, side-column.tsx). The sentence is the layout's own "Never"
- * (Settings › Layout), no computer chosen, or a computer with no ferret list.
+ * THE DRAWER IS NEVER EMPTY under Find, at every width and whatever a saved layout says about the side column: its list slot draws the
+ * layout's own column when it can, else the ferret list, else one sentence that says why there is none (no computer chosen, or a
+ * computer with no ferret list): `useDrawerList`, side-column.tsx.
  */
 
 /**
@@ -75,7 +75,7 @@ export function Drawer({
   // The list is for the machine the places are for: the page's, else the selected one (the Daemons page and device Settings have none).
   // The drawer is where the list lives at EVERY width and on EVERY page, the Ferrets page included: a wide drawer (an unfolded
   // Fold, a tablet) drew none there ("the ferrets still dont appear on the <== bar").
-  const list = useDrawerList(navDaemon, route, phone);
+  const list = useDrawerList(navDaemon, route);
   const panel = useRef<HTMLElement | null>(null);
   const shown = !phone || open;
   const { onKeyDown } = useDialogFocus(phone && open, panel, () => setOpen(false));
@@ -129,7 +129,7 @@ export function Drawer({
         {rail ? null : <div className="fy-drawer__notices" data-slot="drawer-notices" />}
         {placement === 'list' ? <DrawerNav daemon={navDaemon} rail={rail} /> : null}
         {/* THE LIST SLOT: the ferret list (its Mine / All / Agents header and rows) is drawn here, whole; the rail has no room for it. */}
-        {rail || list === undefined ? null : (
+        {rail ? null : (
           <div
             className="fy-drawer__list fy-outer-room"
             data-slot="side"

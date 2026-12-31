@@ -881,16 +881,16 @@ describe('a screen the side column holds', () => {
     );
   });
 
-  test('a right-hand column that holds another screen keeps its edge: it stays beside the page and the drawer holds no list', async () => {
+  test('a right-hand column that holds another screen keeps its edge: it stays beside the page, and the drawer holds the ferret list as well', async () => {
     const app = await bootApp({
       surfaces: [inbox, ferretList],
       machines: ['d1'],
       path: '/d/d1/lanes',
-      storage: holdingInboxOnTheRight(),
+      storage: holdingInboxOnTheRight('list'),
     });
     view = app.view;
     expect(app.view.container.querySelector('.fy-side--right')?.textContent).toContain('inbox page');
-    expect(app.view.container.querySelector('.fy-drawer__list')).toBeNull();
+    expect(app.view.container.querySelector('.fy-drawer__list')?.textContent).toContain('ferret rows');
   });
 
   test('a right-hand column that holds another screen: visiting that screen shows its page, never the side-bar message', async () => {

@@ -9,9 +9,9 @@ import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf } from './frame-fixtures.tsx';
 
 /**
- * THE PHONE'S MENU IS NEVER EMPTY under Find (an unfolded foldable drew Find, the close button and the dock, and nothing between
- * them). Whatever a layout says about the side column, the overlay drawer draws the ferret list, or one
- * sentence that says why it does not.
+ * THE DRAWER IS NEVER EMPTY under Find (an unfolded foldable drew Find, the close button and the dock, and nothing between
+ * them). Whatever a layout says about the side column, at a phone's width and at a wide one, the drawer draws the ferret list, or
+ * one sentence that says why it does not.
  */
 
 const inboxManifest = manifestOf('inbox', {
@@ -62,13 +62,15 @@ const menuList = async (
   storage: ReturnType<typeof memoryStore>,
   surfaces = [inbox, ferrets],
   path = '/d/d1/inbox',
+  viewport: 'phone' | 'wide' = 'phone',
 ): Promise<{ words: string; held: string | null }> => {
-  const app = await bootApp({ surfaces, machines: ['d1'], path, storage, viewport: 'phone' });
+  const app = await bootApp({ surfaces, machines: ['d1'], path, storage, viewport });
   view = app.view;
-  await interact(() =>
-    must(app.view.container.querySelector<HTMLElement>('button[aria-label="Menu"]'), 'the menu button').click(),
-  );
-  const slot = app.view.container.querySelector('.fy-drawer--overlay .fy-drawer__list');
+  if (viewport === 'phone')
+    await interact(() =>
+      must(app.view.container.querySelector<HTMLElement>('button[aria-label="Menu"]'), 'the menu button').click(),
+    );
+  const slot = app.view.container.querySelector('.fy-drawer__list');
   return { words: slot?.textContent ?? '', held: slot?.getAttribute('data-holds') ?? null };
 };
 
@@ -96,16 +98,47 @@ describe('the phone menu always holds the ferret list or a sentence', () => {
       expect(held).toBe('ferret-list');
     });
 
-  test('the layout says Never: one sentence says why, where to turn it back on, and no list is drawn', async () => {
-    const { words, held } = await menuList(saved({ show: 'never', holds: 'ferrets.ferrets', at: 'left' }));
-    expect(words).toContain('hold the places only, with no ferret list');
-    expect(words).toContain('Settings › Layout');
-    expect(held).toBeNull();
+  test('the layout says Never: the list is drawn all the same (Never is the column beside the page, not the menu)', async () => {
+    for (const viewport of ['phone', 'wide'] as const) {
+      const { words, held } = await menuList(
+        saved({ show: 'never', holds: 'ferrets.ferrets', at: 'left' }),
+        [inbox, ferrets],
+        '/d/d1/inbox',
+        viewport,
+      );
+      expect(words, viewport).toContain('ferret rows');
+      expect(held, viewport).toBe('ferret-list');
+      await view?.unmount();
+      view = null;
+    }
   });
 
-  test('this computer has no ferret list: one sentence says so', async () => {
-    const { words } = await menuList(saved({ show: 'always', holds: 'inbox', at: 'right' }), [inbox]);
-    expect(words).toContain('has no ferret list turned on');
+  test('the wide drawer holds the list too, whatever the layout holds in the column beside the page', async () => {
+    for (const [name, side] of [
+      ['another screen on the right', { show: 'wide-only', holds: 'inbox', at: 'right' }],
+      ['nothing', { show: 'always', holds: 'none' }],
+      ['panels with none in the slot', { show: 'always', holds: 'panels', at: 'left' }],
+    ] as const) {
+      const { words, held } = await menuList(saved(side), [inbox, ferrets], '/d/d1/lanes', 'wide');
+      expect(words, name).toContain('ferret rows');
+      expect(held, name).toBe('ferret-list');
+      await view?.unmount();
+      view = null;
+    }
+  });
+
+  test('this computer has no ferret list: one sentence says so, at both widths', async () => {
+    for (const viewport of ['phone', 'wide'] as const) {
+      const { words } = await menuList(
+        saved({ show: 'always', holds: 'inbox', at: 'right' }),
+        [inbox],
+        '/d/d1/inbox',
+        viewport,
+      );
+      expect(words, viewport).toContain('has no ferret list turned on');
+      await view?.unmount();
+      view = null;
+    }
   });
 
   test('the layout that holds the ferret list on the left still draws it (nothing changes for a good layout)', async () => {
