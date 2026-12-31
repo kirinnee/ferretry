@@ -46,7 +46,7 @@ function toolTitle(verdict: InflightVerdict, name: string): string {
  * runs it as a shell with the program below it (and that program's own children below that). A tool shell and everything
  * below it are one command; so is a command a Codex app-server runs together with what it started (the ppid chain). The
  * group is named by its root (the shell's own command), is as old as its oldest process and as dangerous as its worst, and it
- * blocks when any of them does. The whole inventory (the table in the move report) still lists every process.
+ * blocks when any of them does. The whole inventory (the table in the move report) still lists them all.
  */
 interface Command {
   /** The group's root: the tool shell, or the topmost process the walk reached. */
