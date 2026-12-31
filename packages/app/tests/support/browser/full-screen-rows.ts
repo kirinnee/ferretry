@@ -8,10 +8,12 @@ import { settled, visualScene } from './index.ts';
 
 setDefaultTimeout(120_000);
 
-const scene = visualScene({
-  entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
-  shots: 'MENU_LIST',
-});
+/** One scene per file that calls the rows: two files in one process must not share (and so close) one server. */
+const newScene = () =>
+  visualScene({
+    entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
+    shots: 'MENU_LIST',
+  });
 
 export interface FullScreenCell {
   readonly width: number;
@@ -22,6 +24,7 @@ export interface FullScreenCell {
 
 /** The rows of full screen for a design, over the cells a file is given (two files, so each stays under the 30 s a file may take). */
 export const fullScreenRows = (cells: readonly FullScreenCell[]): void => {
+  const scene = newScene();
   describe('full screen for a design', () => {
     for (const cell of cells)
       it(`${String(cell.width)} ${cell.mode}: shows only the bar, the text, the answers and the message box; Back returns to the item with the typed words`, async () => {

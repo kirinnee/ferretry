@@ -182,6 +182,9 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   grace) begin anew and a connection that is back within the grace is never seen to have gone. **Still open:** the lines of plugins in the status strip (a relay line, parts closed,
   a passkey wanted) still push the page; "is offline" on Settings pages and an empty list still comes after 3 s; the bar for ANOTHER computer inside an open item is still in the flow;
   the bad-network walk (`warm-return.ts`) reads the mark at the first draw and will say "not shown to be held".
+- **Tab names** are one or two words ("Costs", "Risk plan"): the guide a ferret reads (`core/asks/cli/lib/guide.ts`) says so with two examples. A row that holds more tabs than room scrolls
+  sideways (`PageTabs` with `sideways`): by the wheel (only while the row overflows, so a row that fits never takes the page's scroll), by a drag of the mouse and by an arrow at an end that
+  is drawn only while more tabs wait beyond it; the tab on show is always scrolled into sight and no name is cut with dots.
 - **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button. In it the item's head, its cards,
   its row of tabs and, wide, the list of ferrets give way: one slim bar of 44 px (the page's name, "3 of 18" where the item stands in a list, and "Back" at least 44 px wide), the
   text (no wider than is good to read, in the middle), the answers in one row and the message box. Back is the bar's button, Escape (a menu or window that is open takes the
