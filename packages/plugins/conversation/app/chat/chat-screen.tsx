@@ -464,7 +464,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         {log.heldAt === undefined ? null : (
           <StaleMark
             className="px-3 py-1"
-            missing="Newer messages are not here yet; connecting."
+            missing="Newer messages are not here yet."
             now={Date.now()}
             refreshed={log.status === 'live'}
             savedAt={log.heldAt}
