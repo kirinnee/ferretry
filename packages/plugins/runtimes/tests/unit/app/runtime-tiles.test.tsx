@@ -560,7 +560,7 @@ describe('the runtime tiles', () => {
     expect(tile(view, 'claude-a').textContent).toContain('Quota reading is old');
     expect(tile(view, 'claude-a').textContent).not.toContain('at limit');
     expect(tile(view, 'claude-a').textContent).not.toContain('%');
-    // It is pickable but has the least left, so it is drawn last and is not the one filled in.
+    // It is pickable, but its figures cannot be trusted: it is drawn after the ones nobody read and is not the one filled in.
     expect(seen.value).toBe('codex-c');
   });
 
