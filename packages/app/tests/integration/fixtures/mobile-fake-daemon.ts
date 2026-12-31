@@ -727,6 +727,37 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
  * A got-it whose need is left to the page (no words of its own) draws no need card; made-up garden words.
  */
 const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
+const DESIGN = {
+  title: 'Whole garden docs design, in plain Markdown',
+  overview: [
+    { label: 'Context', text: 'The nine garden documents are plain text. You asked for drawings in them.' },
+    { label: 'Where we are', text: 'The design is written. The work has not started.' },
+  ],
+  now: 'The design is finished. It covers all nine documents.\n\nSay whether this design is what you want.',
+  action: {
+    type: 'choice',
+    options: [
+      { id: 'approve', label: 'Approve', detail: 'the work starts at once.' },
+      { id: 'not-now', label: 'Not now', detail: 'nothing happens until you ask again.' },
+    ],
+    recommended: 'approve',
+    why: 'nothing in it is open any more.',
+  },
+  after: 'You see the finished files here.',
+  tabs: [
+    {
+      id: 'design',
+      title: 'Design',
+      body: Array.from(
+        { length: 18 },
+        (_, at) =>
+          `## Section ${at + 1}: the garden path number ${at + 1}\n\nThe gardener walks the path and counts the stones. Mei wants the bench on Friday at 8:30 AM, and the pond pump must run. This paragraph is made up, and so is every word of it; it is long enough to fill a few lines on a phone.\n\nThe second paragraph of section ${at + 1} says the same in other words, so that the page has something to scroll.`,
+      ).join('\n\n'),
+    },
+  ],
+  tasks: ['F1'],
+  talk: 2,
+} as const;
 /** `?cards=cards-spec|cards-choice|cards-news`: the three examples of the look the owner said yes to, with the cards their ferret picked. `cards-pick`: four answers. */
 const EXAMPLES = {
   'cards-spec': {
@@ -760,6 +791,13 @@ const EXAMPLES = {
     ],
     tasks: ['F1'],
     talk: 2,
+  },
+  /** `?cards=cards-design`: a long design to read (eighteen made-up sections) with Approve and Not now. `cards-design-long`: the same with a title far wider than a phone. */
+  'cards-design': DESIGN,
+  'cards-design-long': {
+    ...DESIGN,
+    title:
+      'Whole garden docs design, in plain Markdown, with drawings for every one of the nine documents and a short word list',
   },
   'cards-choice': {
     title: 'Which database for the shop?',
@@ -987,8 +1025,26 @@ const GH_WHILE = {
     { label: 'For today', description: 'The same, until midnight on its computer.' },
   ],
 };
+/** `?rules=1`: the ferret has one rule from the owner ("1 rule you gave" above its message box). */
+const RULES_ON = new URLSearchParams(globalThis.location?.search ?? '').get('rules') === '1';
+const ruleRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
+  RULES_ON
+    ? {
+        'GET /v1/ferrets/zoe/agenda-rules': () => ({
+          inForce: [
+            {
+              id: 'R1',
+              words: 'Never push to main without asking me first.',
+              at: ago(300),
+              writtenBy: 'owner',
+              source: 'owner-message',
+            },
+          ],
+        }),
+      }
+    : {};
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
-  if (CARD_KIND === '') return {};
+  if (CARD_KIND === '') return ruleRoutes();
   if (CARD_KIND.startsWith('tonight')) return tonightRoutes();
   const ask: Record<string, unknown> =
     CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
@@ -1053,6 +1109,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
                 }
               : CARD_ASK;
   return {
+    ...ruleRoutes(),
     'GET /v1/agenda/asks/A1': () => (CARD_KIND === 'gh-while' ? { ...CARD_ASK, ...GH_WHILE } : ask),
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
     ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'

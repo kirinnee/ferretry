@@ -6,8 +6,9 @@
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
  * as the daemon wrote it. The lists are read again whenever the ferret’s asks change.
  *
- * It is SHUT by default, as ONE line above the reply box ("3 rules you gave", the ferret’s own notes counted apart): a tap opens the lists. What the owner
- * must not miss stays in sight without a tap: a damaged rules file, rules this app cannot read, a refusal, and a row being changed.
+ * It is SHUT by default and takes NO line above the reply box: the way in is "Rules (3)" in the ferret's Options menu and in an open item's "…" menu
+ * (`publishRulesEntry`), and it opens the lists in a sheet. What the owner must not miss stays in sight without a tap: a damaged rules file and rules
+ * this app cannot read.
  *
  * It draws NOTHING while there are no rules, while the daemon has no such route, and while the read is on its way: the chat is
  * the chat, with no empty box. A damaged rules file is the one thing drawn without a rule: `damagedText`, what is wrong and what to do.
@@ -15,8 +16,10 @@
  * A rule's words are DATA: they are drawn as text on one line in quotes, never as markup, never as a heading or a second rule,
  * and a quote mark inside them is drawn as a single quote so that it cannot look like the end of the quote.
  */
-import { Button, ContextMenu, Textarea } from '@ferretry/app/ui';
+import { publishRulesEntry } from '@ferretry/app';
+import { BottomSheet, Button, ContextMenu, Textarea } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import {
@@ -124,6 +127,8 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const ownersId = useId();
   const notesId = useId();
   const box = useRef<HTMLDivElement>(null);
+  /** The lists, in the sheet at the body: the rows' own buttons are looked for here. */
+  const lists = useRef<HTMLDivElement>(null);
   /** Set by every act that closes or fails a row; the effect below moves the focus once the page has settled. */
   const back = useRef<Back | undefined>(undefined);
 
@@ -147,7 +152,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   useEffect(() => {
     const want = back.current;
     if (want === undefined || busy) return;
-    const mine = [...(box.current?.querySelectorAll<HTMLElement>('[data-rule]') ?? [])].find(
+    const mine = [...(lists.current?.querySelectorAll<HTMLElement>('[data-rule]') ?? [])].find(
       each => each.getAttribute('data-rule') === want.id,
     );
     if (want.to === 'row' && row !== undefined) return;
@@ -184,6 +189,13 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     [client, ferret],
   );
 
+  const total = now?.rules.length ?? 0;
+  // The way into the lists, for the menus that offer "Rules (N)".
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `total` is the whole of what the entry says
+  useEffect(() => {
+    publishRulesEntry(ferret, total === 0 ? undefined : { count: total, open: () => setOpen(true) });
+    return () => publishRulesEntry(ferret, undefined);
+  }, [ferret, total]);
   if (now === undefined) return null;
   if (now.rules.length === 0 && now.damaged === undefined) return null;
   const owners = now.rules.filter(isOwners);
@@ -366,19 +378,16 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     );
   };
 
-  const held = row !== undefined || refusal !== undefined;
-  const expanded = open || held;
-  const count = (n: number, one: string, many: string): string => `${String(n)} ${n === 1 ? one : many}`;
-  const summary = [
-    owners.length === 0 ? undefined : count(owners.length, 'rule you gave', 'rules you gave'),
-    notes.length === 0 ? undefined : count(notes.length, 'note from the ferret', 'notes from the ferret'),
-  ]
-    .filter(part => part !== undefined)
-    .join(' · ');
+  const expanded = open;
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-2 px-4 py-1 outline-none"
+      // Nothing to say above the message box (the lists are in the sheet): the box takes no room.
+      className={
+        now.damaged === undefined && now.unreadable === 0
+          ? 'contents'
+          : 'flex min-w-0 flex-col gap-2 px-4 py-1 outline-none'
+      }
       data-ferret-rules={ferret}
       ref={box}
       tabIndex={-1}
@@ -393,57 +402,52 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
           {String(now.unreadable)} rules this app cannot read
         </p>
       )}
-      {now.rules.length === 0 ? null : (
-        <button
-          aria-controls={listId}
-          aria-expanded={expanded}
-          className="flex min-h-[44px] w-full min-w-0 items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-cell font-medium text-fg"
-          data-rules-toggle=""
-          disabled={held}
-          onClick={() => setOpen(was => !was)}
-          type="button"
-        >
-          <span className="min-w-0 break-words">{summary}</span>
-          <svg
-            aria-hidden="true"
-            className="shrink-0"
-            fill="none"
-            height="16"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="2"
-            style={{ transform: expanded ? 'rotate(180deg)' : undefined }}
-            viewBox="0 0 24 24"
-            width="16"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
-      )}
-      {!expanded ? null : (
-        <div className="flex min-w-0 flex-col gap-6 pb-4 pt-2" id={listId}>
-          {owners.length === 0 ? null : (
-            <section aria-labelledby={ownersId} className="flex min-w-0 flex-col gap-4" data-rules-owners="">
-              <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={ownersId}>
-                Rules you gave
-              </h2>
-              <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{owners.map(item)}</ul>
-            </section>
-          )}
-          {notes.length === 0 ? null : (
-            <section aria-labelledby={notesId} className="flex min-w-0 flex-col gap-4" data-rules-notes="">
-              <div className="flex min-w-0 flex-col gap-1">
-                <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={notesId}>
-                  The ferret’s own notes
-                </h2>
-                <p className="m-0 text-cell leading-base text-muted">Not confirmed by you. They allow nothing.</p>
+      {/* At the page's body: this panel stands in the chat's foot, which is out of sight while an item's own box is there. */}
+      {typeof document === 'undefined'
+        ? null
+        : createPortal(
+            <BottomSheet
+              ariaLabel="Rules you gave"
+              closeLabel="Close the rules"
+              id={listId}
+              onClose={() => {
+                setOpen(false);
+                setRow(undefined);
+                setRefusal(undefined);
+              }}
+              open={expanded}
+              panelClassName="bg-surface"
+              // Over an open item's sheet (a phone's is at 60) and the drawer's scrim.
+              zIndexClass="z-[70]"
+            >
+              <div
+                className="flex min-w-0 flex-col gap-6 overflow-y-auto px-4 pb-4 pt-2"
+                data-rules-list=""
+                ref={lists}
+              >
+                {owners.length === 0 ? null : (
+                  <section aria-labelledby={ownersId} className="flex min-w-0 flex-col gap-4" data-rules-owners="">
+                    <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={ownersId}>
+                      Rules you gave
+                    </h2>
+                    <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{owners.map(item)}</ul>
+                  </section>
+                )}
+                {notes.length === 0 ? null : (
+                  <section aria-labelledby={notesId} className="flex min-w-0 flex-col gap-4" data-rules-notes="">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <h2 className="m-0 text-title font-semibold leading-tight text-fg" id={notesId}>
+                        The ferret’s own notes
+                      </h2>
+                      <p className="m-0 text-cell leading-base text-muted">Not confirmed by you. They allow nothing.</p>
+                    </div>
+                    <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{notes.map(item)}</ul>
+                  </section>
+                )}
               </div>
-              <ul className="m-0 flex min-w-0 list-none flex-col gap-5 p-0">{notes.map(item)}</ul>
-            </section>
+            </BottomSheet>,
+            document.body,
           )}
-        </div>
-      )}
       <ContextMenu
         anchor={menu === undefined ? { x: 0, y: 0 } : { x: menu.x, y: menu.y, end: menu.end }}
         ariaLabel="What to do with this rule"

@@ -6498,6 +6498,8 @@ int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
 int	5.3	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
 int	17.8	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	22.0	packages/app/tests/integration/more-room-head.visual.test.ts
+int	24.0	packages/app/tests/integration/more-room.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
 int	7.5	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
 int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts

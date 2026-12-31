@@ -7,7 +7,7 @@ import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { PageStripPlace, useNothingHere, usePageCovered, usePageStripPlace } from '../../../src/index.ts';
 import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { sideExpand } from '../../../src/shell/side-expand.ts';
-import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
+import { useOwnOverlayHead, useSheetMenu } from '../../../src/shell/overlay-layers.tsx';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
@@ -151,9 +151,15 @@ const half = provideToShell(
         ),
         item: ({ params }: { readonly params: Readonly<Record<string, string>> }) => {
           useOwnOverlayHead();
+          const openMenu = useSheetMenu();
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              {openMenu === undefined ? null : (
+                <button data-testid="sheet-menu" onClick={openMenu} type="button">
+                  menu
+                </button>
+              )}
               <a data-testid="open-card" href="/d/d1/ferrets/f2/chat">
                 card
               </a>
@@ -355,6 +361,34 @@ describe('an overlay screen', () => {
     expect(document.querySelector('[data-overlay-menu]')).toBeNull();
   });
 
+  test('a screen with its own head (an item, the Inbox) gets the way to the drawer from the sheet and the frame draws no Menu line of its own; wide there is none', async () => {
+    const app = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page', viewport: 'phone' });
+    view = app.view;
+    await settle();
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the link').click());
+    await settle();
+    expect(document.querySelector('.fy-overlay__menu-row'), 'no line of its own').toBeNull();
+    expect(
+      document.querySelector('.fy-overlay [data-overlay-menu]'),
+      'the frame draws no button over a head of its own',
+    ).toBeNull();
+    expect(document.querySelector('.fy-drawer--overlay')).toBeNull();
+    await interact(() => must(q('sheet-menu'), 'the item’s own Menu').click());
+    await settle();
+    expect(document.querySelector('.fy-drawer--overlay')).not.toBeNull();
+    await view.unmount();
+    const wide = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page' });
+    view = wide.view;
+    await settle();
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the link').click());
+    await settle();
+    expect(document.querySelector('[data-testid="sheet-menu"]')).toBeNull();
+  });
+
   test('an item opened from the list takes focus into the sheet (not the page), and Back gives the list its scroll place back', async () => {
     await boot('/d/d1/page');
     await interact(() => must(q('open-list'), 'the link').click());
@@ -474,7 +508,8 @@ describe('an overlay screen', () => {
       expect(frame.className).toContain('fy-overlay--over-chat');
       expect(frame.style.getPropertyValue('--fy-chat-left')).toBe('280px');
       expect(frame.style.getPropertyValue('--fy-chat-width')).toBe('600px');
-      expect(frame.style.getPropertyValue('--fy-chat-top')).toBe('32px');
+      // From the top of the column: the item covers the chat's head and tabs too.
+      expect(frame.style.getPropertyValue('--fy-chat-top')).toBe('0px');
       expect(panelOf().getAttribute('aria-modal'), 'beside a side panel nothing is modal').toBeNull();
       await interact(() => must(q('next-item-other-ferret'), 'the next item link').click());
       await settle();
@@ -538,7 +573,7 @@ describe('an overlay screen', () => {
 
       test('the sheet ends above the box, follows it as it grows, and follows the one that stands there', async () => {
         await openItem();
-        expect([at('top'), at('bottom')]).toEqual(['32px', '100px']);
+        expect([at('top'), at('bottom')]).toEqual(['0px', '100px']);
         faked.foot = { ...FOOT, top: 640, height: 160 };
         await reMeasure();
         expect(at('bottom'), 'four lines were typed').toBe('160px');
