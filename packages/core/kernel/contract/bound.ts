@@ -412,6 +412,8 @@ export interface AgentControlReader {
    * `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
    */
   standingOf?(ferret: FerretId): 'here' | 'away' | 'ended' | 'gone';
+  /** The ferret that started this one, when one did: a card that names a helper names its lead too. Absent on a reader that cannot say. */
+  leadOf?(ferret: FerretId): FerretId | undefined;
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');
