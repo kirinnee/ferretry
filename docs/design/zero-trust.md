@@ -7,8 +7,8 @@ moves the matching section below from _design_ to _built_ and updates the contra
 touches ([pairing](../pairing.md), [grants](../grants.md), [relay-protocol](../relay-protocol.md),
 [secrets](../secrets.md)).
 
-The owner's goal, verbatim: _"we need it to be as secure as cloudflare zerotrust (like VPN)"_ and
-_"i dont want user needing to signin to an id provider every other second"_.
+The goal: as secure as a zero-trust network, where every caller is proved the way a VPN proves it, and without a
+person having to sign in to an identity provider every other second.
 
 ## The one-paragraph version
 
@@ -318,7 +318,7 @@ allowed`, never `4403`, which would tell the device it is unpaired. The re-check
 
 A v1 document (records carrying `tokenHash`) is read as **no devices**: every device pairs again
 once, the boot trail says how many grants were dropped and why, and the next write replaces the file.
-That is the owner's decision ("NO backward compatibility needed"), and it is the only migration that
+That is a deliberate choice (no backward compatibility), and it is the only migration that
 deletes the bearer path completely rather than keeping a reader for it.
 
 The browser drops its stored `deviceToken` the same way: a stored connection without a device key is
@@ -388,7 +388,7 @@ cost stated below.
 - **While unlocked, the device may do anything its grants allow, with no further prompt** — terminals,
   files, secrets, settings, starting sessions with any flags, mode or directory. The unlock IS the
   step-up for its whole validity: every demand below that needs a step-up is satisfied.
-- **The unlock is a per-device setting** (owner ruling 2026-12-17: "the 2-minute screen lock that blocks everything … it goes").
+- **The unlock is a per-device setting**, so that no phone starts behind a screen lock that blocks everything: its own screen lock is the check.
   The device record carries `unlock` and `form` (`phone` | `laptop`), the form chosen by the MINTER when the code is minted
   (never from what the device says about itself, which is untrusted; none said is `laptop`). A phone starts with the unlock
   off, a laptop with it on, and a record with no field reads ON. `unlockOnOpen` stays the machine-wide master switch above
@@ -404,11 +404,11 @@ cost stated below.
   over loopback) is never asked.
 - **The per-act step-up remains as an option** (`stepUpOnActions`, off by default). When the owner turns
   it on, the acts below ask for a passkey again inside an unlock, for `stepUpWindowMinutes`. **A machine
-  with the unlock turned off asks nothing more per act** (owner ruling 2026-12-17: turning the unlock off must
+  with the unlock turned off asks nothing more per act** (turning the unlock off must
   not mean "a passkey on every act"); a plain `use` and a `configure` ask a passkey only when `stepUpOnActions`
   is on, so a machine with both switches off asks none for them (the device key alone governs, an accepted
   trade-off) — except the lasting acts, which always ask (below).
-- **The lasting acts always ask** (owner ruling 2026-12-17, "Always a passkey"). Saving a code seed (`add-2fa-key`),
+- **The lasting acts always ask**. Saving a code seed (`add-2fa-key`),
   approving a plugin (`approve-plugin`, bound to the plugin and the hash read), installing from a catalog, moving a ferret to another machine (`relocate-ferret`, asked on each machine), and
   choosing "Use automatically" for an account (`approve-account-default`, bound to that one line, asked of every
   caller: the machine's own admin token has no passkey, so the CLI is refused and it is done from the app), saving logins picked from another
@@ -480,8 +480,7 @@ challenge is single-use and bound to one device and `appSession`).
 - Issued challenges are swept on every issue: an unanswered one lives at most its two minutes, so a
   device that opens a session per fresh `appSession` and asks once cannot grow the ledger without bound.
 - A verified **unlock** is held by the daemon for the `deviceId` — every page of it — for
-  `unlockValidityHours` (8 by default), and **survives a daemon restart** (owner decision 2026-10-21: "we
-  don't need to authenticate every time the daemon updates"): `state/unlocks.json` keeps the device id and
+  `unlockValidityHours` (8 by default), and **survives a daemon restart**, so a daemon update does not ask for a passkey again: `state/unlocks.json` keeps the device id and
   the instant, nothing else, bound to the daemon identity. A verified per-act **step-up** is held in memory
   for `(deviceId, appSession)` for `stepUpWindowMinutes` (1 by default since point 170). Both end early on revoke; a
   step-up also ends on a restart and when the page closes (a new `appSession`). Neither is a value the
@@ -677,7 +676,7 @@ was kept.
 
 ### B4. Only the owner's admin token is ungoverned, and it is the recovery path
 
-**Owner decision (2026-10-13): "at the machine" means ONLY a caller presenting the owner-only local
+**"At the machine" means ONLY a caller presenting the owner-only local
 credential** — the CLI with the admin token, over loopback. That caller is ungoverned: no step-up, no
 per-device narrowing. Reading the token needs this machine's disk, so somebody presenting it already has
 the machine.
@@ -806,22 +805,22 @@ default and hard bounds; a value outside the bounds is refused, never clamped.
   `stepUpWindowMinutes` for one `appSession` (`0` asks every time). A machine with the unlock turned
   off still asks per act for a `configure`, whatever this says, but a plain `use` asks only when this is on.
 
-## One passkey covers the next minute (owner order 2026-12-28, point 170)
+## One passkey covers the next minute
 
-> "if i used my passkey in the pass X minute (configurable, set it at 1 minute), the next 1 min doesn't require passkey. each unlock extends it to 1 min from it."
+The rule: a passkey used within the last X minutes (configurable, set to 1 minute) means the next minute needs no passkey, and each unlock extends that to one minute from it.
 
 **What it is.** After any passkey on a device — the unlock or any step-up — in the same open copy of the app, no act asks for another for `stepUpWindowMinutes` (the security setting; **default 1**, choices 0 = always ask, 1, 5, 15; bounds 0–60). A new passkey starts the time again; an act that rode it never makes it longer. The daemon keeps the time (a map in the step-up registry, never the page), **per device key and per open copy**: a second device or a second tab has its own minute (two devices, two minutes). It ends at a lock, a revoke, a closed copy, the end of the unlock, a daemon restart, a clock that stepped back and a daemon that slept.
 
 **What it replaces.** Only the passkey prompt at a claim — for the named acts that can ride, for the person's own confirm of a held change, for the owner-only acts (update, restart, agent CLIs, the test browser proxy, lessons). It never replaces the grant (`fleet.configure`, …), the judge's reading of what a change loosens (a plain save of a loosening stays held until the person says yes in the window), or the passkey of **what always asks**:
 
-| Always asks, whatever the minute says                                                                            | Why                                                                           |
-| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| a new device, more for a device, a worker machine                                                                | adds access                                                                   |
-| adding or removing a passkey, (the rotation of a key)                                                            | its own routes ask their own proof                                            |
-| showing, exporting or copying a secret or an account; cloning secrets to another machine                         | a value leaves (the owner's rule of 2026-12-17: "Passkey is ALWAYS required") |
-| making the time longer or switching the unlock off (`loosen-security`)                                           | the minute cannot widen itself                                                |
-| a standing sign-in rule (`approve-sign-in-rule`)                                                                 | it keeps the assertion itself as evidence                                     |
-| `gate.yaml` and `accounts.yaml` (who may do what, the security settings, how strong a yes for a sign-in must be) | confirmed **alone**, never in a list, never on the minute                     |
+| Always asks, whatever the minute says                                                                            | Why                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| a new device, more for a device, a worker machine                                                                | adds access                                               |
+| adding or removing a passkey, (the rotation of a key)                                                            | its own routes ask their own proof                        |
+| showing, exporting or copying a secret or an account; cloning secrets to another machine                         | a value leaves (a passkey is always required for it)      |
+| making the time longer or switching the unlock off (`loosen-security`)                                           | the minute cannot widen itself                            |
+| a standing sign-in rule (`approve-sign-in-rule`)                                                                 | it keeps the assertion itself as evidence                 |
+| `gate.yaml` and `accounts.yaml` (who may do what, the security settings, how strong a yes for a sign-in must be) | confirmed **alone**, never in a list, never on the minute |
 
 **An act bound to one staged subject** (a plugin approval, an account default, a worker proxy, an import, a publication, a 2FA key, a paste rule) takes the minute only through `POST /v1/step-up/minute`, after the person pressed the dialog that shows the act and what it is bound to. The route finds the staged thing exactly as the options route does, for this device, and buys the same bound proof a passkey would, spent once, on that subject only. The claim still compares the subject with the one of now. Refusals are `step_up_no_minute` (expected, never counted as a passkey that did not check out). The security log says `step-up.minute`: "Confirmed within the minute of a passkey".
 

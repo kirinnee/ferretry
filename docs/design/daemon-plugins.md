@@ -10,10 +10,7 @@ title: Daemon feature modules — splitting fyd.ts so features stop colliding
 re-run with `scripts/local/daemon-modules-probe/` (see its README).
 **Runs in a quiet window after &C51 (Biome reformat) and &C52 (compat removal) have landed.**
 
-The owner asked:
-
-> consider refactoring into a better system, following @docs/standards/ folder, and build in plugin mode,
-> so less conflict (and less rebuilds) are needed.
+What was asked: refactor into a better system that follows the `docs/standards/` folder, built in plugin mode, so that less conflict and fewer rebuilds are needed.
 
 "Plugin" here means **compiled-in feature modules**, not third-party code. Nothing is loaded at
 runtime and nothing a user writes runs in the daemon. Third-party plugins are a separate question, and

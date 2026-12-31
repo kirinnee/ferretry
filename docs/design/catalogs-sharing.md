@@ -276,7 +276,7 @@ Share         an invitation link for a person to one or more registries     (unc
   - an update is published once;
   - a member who sees it twice sees it once;
   - install pins (`itemId` + version + digest) stay valid.
-- **No hidden single registries.** The owner wants "just the file, with a link", so a Link is its own small record
+- **No hidden single registries.** A share may be nothing more than one file with a link, so a Link is its own small record
   and not a fake registry. **Membership stays registry-based.**
 - **Members are unchanged.** They still read one signed manifest per registry. Links use their own signed bundle and
   their own label.

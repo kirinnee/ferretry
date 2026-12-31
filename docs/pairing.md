@@ -127,8 +127,7 @@ that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a devic
 says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
 turning it off asks for the passkey.
 
-**`fy pair` at a terminal asks ONE question and prints only the answer** (owner decision 2026-12-26: "it should ask do they need the
-code, QR or link and print accordingly"). The question is asked BEFORE the code is minted (it lives two minutes), so Ctrl-C leaves nothing
+**`fy pair` at a terminal asks ONE question and prints only the answer**. The question is asked BEFORE the code is minted (it lives two minutes), so Ctrl-C leaves nothing
 behind: **1** a link, for a browser on this computer (Enter), **2** a QR code, for a phone's camera; another answer is asked once more, then
 the link. It asks only when stdin AND stdout are terminals and none of `--link --qr --code --open --large --host --worker` was given. The
 screen is then the link alone (or the QR with one line above it), ONE live line that says the code is a key (`Works once, and only for you.
@@ -439,14 +438,13 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
   and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
-- **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
-  `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
+- **The 5.0 preview is a test build too.** The preview (`https://ferretry-v5.pages.dev`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
   The define is set by the preview's daemon compile only (`FY_TRY_INSTANCE=1 ./scripts/release/compile.sh --preview-test-build`; the script refuses the switch on the default address without that argument, and beside any release tag, or the nix `#preview` package);
   `hosted-app-origin.sh` honours it on exactly the default origin (which IS the preview's address: Ferretry 5 keeps one) or a try origin. **A test build
-  is known by its switch, never by the address**: without it the same address is a real build, and no default route carries the switch. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
-  so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
+  is known by its switch, never by the address**: without it the same address is a real build, and no default route carries the switch. **The hosted preview app is NOT built with it**: it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
+  so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the preview daemon's unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
   field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
-- **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
+- **Real logins are a try build too.** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
   ask no passkey and its codes last two hours. `--owner-asked` is still accepted and does nothing. The only thing that keeps the define off a real install is
   the boot refusal above and `scripts/validate/try-instance.sh` (no release route can set it).
 - **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
@@ -943,7 +941,7 @@ its unlock prompt (and Settings → Security) says so in plain words and prints 
 this device's own name in it and a copy button: `fy passkey window 'Name'`. The name is text the device chose, so it
 is always printed as ONE single-quoted word, and a name that is empty, starts with `-` or holds a control character
 is replaced by the device's id. The screen only READS `GET /v1/passkeys` (which now also answers the caller's own
-`deviceName` and `clientName`, the client program this machine runs: `fy5` on a preview, so the printed line reaches THIS daemon and
+`deviceName` and `clientName`, the client program this machine runs: the renamed client on a preview, so the printed line reaches THIS daemon and
 not whichever one a bare `fy` points at); it opens nothing. Pressing **Add a passkey** afterwards works only once the owner has run the command.
 
 **The step-up prompt ("Confirm it's you") says the same, in the same order.** A device with no passkey is never left at a dead end
@@ -951,7 +949,7 @@ when it opens a terminal or changes a setting: (a) with a passkey window open it
 passkey in the same press, (b) with no window it says "This device has no passkey yet" and prints the owner's command, and (c) with a passkey
 held it confirms as before. Only the daemon decides: a registration outside an open window is refused exactly as in Settings, and the screen
 never offers a way around the step-up. The program in the command is the `clientName` the daemon reports, which the daemon reads from the
-`FY_BINARY_NAME` of its own environment (a launcher that runs a renamed client, such as a `fy5` preview, sets it); a daemon that reports none
+`FY_BINARY_NAME` of its own environment (a launcher that runs a renamed client, such as a preview, sets it); a daemon that reports none
 is printed as `fy`.
 
 **The first window is offered at pairing.** Where the success screen has a way to reach the machine it just paired with, it offers

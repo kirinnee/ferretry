@@ -9,11 +9,7 @@ title: Can a capability and its user interface be a plugin?
 **Verified against `origin/main` at `635cf559` (`Brew cask update for ferretry version v3.0.0`).**
 Every claim about current behaviour below cites a file and line at that commit.
 
-It answers the owner's request:
-
-> i want users to be able to add things to the UI to visualize things (they can add capabilities).
-> for example, we have browser and terminal features. i want these to be plugins. or kanban board, or
-> if they want graph or loop engineering etc, it can all be added in! UI changes and stuff too
+It answers the request that users be able to add things to the UI to visualize things (they can add capabilities): the browser and terminal features become plugins, and so can a kanban board, a graph or loop engineering, with UI changes included.
 
 So a plugin is **a capability AND its user interface**, not one or the other. That framing is right,
 and it is also why the two halves get different answers.

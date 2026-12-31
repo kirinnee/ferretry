@@ -1339,11 +1339,11 @@ and redeems an hour per share, 10 failed joins a minute per peer on the direct c
 join and leaves the code live. A member key unused for 90 days is removed; the member stays. Until the sweep reaches it, such a key is already
 refused (`4403`) and opening a session never refreshes it: one predicate decides both.
 
-### Sharing mode (owner decision 2026-12-21)
+### Sharing mode
 
-The owner's words: _"private we can allow sharing mode, where a one time code will allow any client to exchange for an perma
-identity with it, much like v4's design. the code can be controlled to allow X number of exchanges or time limited or
-both, and ppl who are all registered won't count against the limit."_ A **sharing code** is a share with
+A registry may be shared with people who are not named in advance: a one-time code lets any client that holds it
+trade the code for a permanent identity, much as an earlier design did. A code may be limited to a number of
+exchanges, to a time, or to both, and somebody who is already registered does not count against the limit. A **sharing code** is a share with
 `uses: { "kind": "multi", "cap"?: n }` and no person named.
 
 - **Each exchange is its own identity.** A browser that opens the link joins as a NEW member, named after the code and
@@ -1432,7 +1432,7 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
   here already has the user ID ‹id›. Pick another."), so a mint never makes a second person of the same ID. A
   **sharing code** takes a name too, but it is the CODE's name, not a person's: nobody holds or reserves it, a member
   may have the same name, and every exchange makes a new person named after it ("workshop 1", "workshop 2"; see
-  [Sharing mode](#sharing-mode-owner-decision-2026-12-21)). A sharing code can never name an existing member.
+  [Sharing mode](#sharing-mode)). A sharing code can never name an existing member.
 - **A new ID is reserved.** An invite for an ID nobody holds yet holds it, as the shares themselves do (nothing
   is stored apart): the ID is held while any live share that names the person has not been used, and while a join
   with it is in flight, and lets go by itself when every invite naming them is used up, ended or expired and they
@@ -1770,8 +1770,7 @@ online only. An unavailable, private or unknown registry says **“This registry
 
 The context rail's **Skills** list and its **MCP** list draw every item with **one** row
 (`features/registries/registry-item-row.tsx`). Since &B131 the side panel lists **what this session can use** and nothing
-on a row publishes: a list of what an agent has is not a shop (owner, 2026-11-02: "the side panel should show skills
-ACTIVE in this session … the add button is too overloaded").
+on a row publishes: a list of what an agent has is not a shop.
 
 - **The Skills header** says it in words: "16 active in this session · Claude · inserts /name · account ‹runtime›"
   (`activeSkillsLine`). The count is the skills no same-named skill elsewhere overrides.

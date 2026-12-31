@@ -4,9 +4,8 @@ A person can send a file of **any size and any kind** to a ferret (a video, a so
 later by name. This page owns the numbers, the pace over the relay, what a file does on the way, and the holes that are
 declared.
 
-The owner's words: uploads should not be capped ("allow video, pdf, music, everything, don't cap them to 2 MB or whatever"),
-and they should be reference-able ("there's a little + button where I can reference them in my convo so I know what I'm
-talking about").
+Two rules hold: an upload is never capped (a video, a PDF, music, everything), and a file can be pointed at later in
+the conversation, so a person knows what they are talking about.
 
 ## What is decided
 

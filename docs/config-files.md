@@ -64,7 +64,7 @@ says how to confirm it. Declared GAPs: `show` does not list which profiles use t
 ## A new home's plugins.yaml
 
 **A home a start MAKES (a missing or empty folder, or the scaffolding of a first start that was killed) is given `config/plugins.yaml`
-with `work: on`** — Agenda, Board and Topics run from the first start, Loops stays off (owner, 26 Dec 2026: "All three on"). It is
+with `work: on`** — Agenda, Board and Topics run from the first start, Loops stays off. It is
 the very next write after `home.json`, and only when no such file is there: a home that EXISTS (its `home.json` is there) is never
 given it and never changed, so a home from before with no file, no `work` line or `work: off` keeps the three off, and the default in
 the code stays "off". The daemon says "this text is mine" to the config service before the first load, so exactly that text is in
@@ -500,8 +500,8 @@ with the disk inside its write queue, so a file that changed after the review is
 ### One approval for several changes
 
 A ferret that adds a model writes a login, a profile and a runtime one file at a time, and each file that loosens is held.
-They are asked about **once, and approved with one passkey touch** (the owner's ask, 2026-12-25: "make many changes at once and
-make 1 request for all the changes, instead of unlocking the passkey like 10 times").
+They are asked about **once, and approved with one passkey touch** (one job that changes several files is one request,
+not a passkey unlock for every file).
 
 - **One item for one job.** The held files **one ferret** made (named by the session credential that claimed each write)
   are one Request, raised once the ferret has been quiet for 20 seconds (at most 2 minutes after its first file), so the

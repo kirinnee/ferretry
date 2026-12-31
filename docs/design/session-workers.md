@@ -1,8 +1,7 @@
 # Session workers — stage 3 of the event-driven daemon
 
 Status: **in progress** — 3a shipped (#712); 3b adds the workers (turn part only) · Date: 2026-10-22 · Parent: [event-driven-daemon.md](event-driven-daemon.md) (stage 3) ·
-Owner directive, verbatim: _"use things like inotify, 1 thread per agent, fan into the daemon (daemon should
-just communicate)"_.
+Directive: use things like inotify, one thread per agent, and fan into the daemon, so that the daemon only communicates.
 
 This is the research and the design for stage 3: one Bun Worker per RUNNING session that takes over that
 session's observation, while the main thread keeps every durable write and every client-facing view. It
@@ -391,7 +390,7 @@ Consequences:
 - **Estimate for the real worker**: lean + the observer + the control-protocol parser + a transcript window of up
   to 400 events ≈ **5–10 MB** shipped. From source (dev, tests) ≈ 60 MB, which is why integration tests share one
   worker across cases where they can.
-- **Pool: `sessionWorkers.max` threads, default 2** (owner decision 2026-10-22, "pool of X, default 2"; it shipped as 8 in
+- **Pool: `sessionWorkers.max` threads, default 2** (a pool of a set number of threads, two by default; it shipped as 8 in
   3b — measured after 3c: each thread carries ≈14 MB of engine, so 5 dedicated cost +72 MB and one pooled thread +18 MB with the
   least CPU). Up to `max` live sessions get one thread each; one thread per agent is `max` at or above the running count. Above `max`, no new threads: session 9+ is attached to the
   least-loaded existing worker (load = hosted sessions, ties by recent parse ms). A worker hosts a

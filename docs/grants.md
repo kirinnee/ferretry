@@ -439,7 +439,7 @@ it is about cannot be done reliably, so a ferret receives none of it in any form
   own cannot change them. `nextSweepAt` is the fixed periodic schedule and is shown as is.
 - The agenda's "could not be read" banner is computed from the ferret's own reports only, and its "all accounts
   exhausted" state carries no timestamp (that instant belongs to whichever lineage's investigation failed). On a ferret's
-  view the strip reads "no flags for your work", not the owner's "no Warden flags".
+  view the strip reads "no flags for your work".
 
 The owner and a device keep today's semantics byte for byte, an unreadable report included.
 
@@ -691,8 +691,7 @@ media folder has this route.
 
 <a id="ignored-markdown"></a>
 
-**A Markdown file Git ignores may be read, by a person who asks, and only read** (owner ask 2026-12-22: "can you allow rendering markdown and
-durian markdown for private files too?"; decided by lizzette: a gitignored MARKDOWN file may be shown with the note "Ignored by git"; `.env`,
+**A Markdown file Git ignores may be read, by a person who asks, and only read** (a gitignored MARKDOWN file may be shown with the note "Ignored by git"; `.env`,
 key files and the denylist stay closed; a file inside an ignored folder stays closed). It is a narrowing of ONE question of the gitignore
 gate on ONE route, and no new capability, route or grant. `GET /v1/ferrets/:ferretId/fs/file?path=&ignored=markdown` is today's read
 (`operator`, `caller: 'any'`, `filesystem` _use_) and asks the same grant; the word says "this reader can show such a file". A daemon that does not
@@ -1059,8 +1058,7 @@ right about the artefact it was handed, and the formatter had changed the artefa
 **The unlock comes first** (owner decision 2026-10-14, [design/zero-trust.md](design/zero-trust.md) B1): a
 governed device is answered `401 unlock_required` on everything but the routes it needs to get in, until it
 unlocks this machine with a passkey; one unlock lasts `unlockValidityHours` (8 by default, 1 hour to 7 days)
-for that device — **across a daemon restart too** (owner decision 2026-10-21: "we don't need to authenticate
-every time the daemon updates"). `state/unlocks.json` keeps each device's id and the instant it unlocked —
+for that device — **across a daemon restart too**, so a daemon update does not ask for a passkey again. `state/unlocks.json` keeps each device's id and the instant it unlocked —
 no key, token or signature, owner-only, bound to the daemon identity that wrote it — and is read back at boot
 for devices that are still paired. Whether that instant is still inside the period is asked of the settings
 in force, so a shorter period set meanwhile applies at once; revoking a device removes its line; a damaged
@@ -1075,7 +1073,7 @@ is not told apart from an earlier one.
 
 ### The unlock is per device
 
-**Owner ruling 2026-12-17** ("the 2-minute screen lock that blocks everything … it goes"): the machine unlock is a
+**No screen lock that blocks everything**: the machine unlock is a
 **setting on each paired device**, not a machine-wide wall. The device record carries `unlock` (does the machine ask this
 device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
 
@@ -1122,7 +1120,7 @@ It is the owner's explicit opt-out of both prompts, so it is not a default (both
 off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 **What "ask again for each act" does not reach yet:** an answer or approval on the agenda (a spec, a plan, a watch, a loop, an input) is gated by who acts and never by a capability, so it asks for no passkey again, whatever `stepUpOnActions` says; a sign-in approval does ask, because it is an act of the `secrets` permission (a grant approval always, a recipe or rule approval whenever the switch is on). The Security row says so in one line.
 
-**A device that only reads and chats (`fy pair --limited`) answers nothing on the agenda** (owner, 2026-12-24, on the agenda: "just read and chat"). The doors that answer, decide or write on it — `POST /v1/agendas/:id/answer`, `POST /v1/ferrets/:ferretId/agenda` (an answer, Later, dismiss, a new item), `POST /v1/machine/agenda`, `POST /v1/topics`, `PUT /v1/topics/:id`, closing, opening, deleting and joining a topic, and taking a join back (`POST /v1/topics/:id/close`, `POST /v1/topics/:id/open`, `POST /v1/topics/:id/delete`, `POST /v1/topics/:id/merge`, `POST /v1/topics/:id/unmerge`), a new item or a rewrite of one (`POST /v1/agendas`, `PUT /v1/agendas/:id`, `PUT /v1/ferrets/:ferretId/agenda/:id`), a tick (`PUT /v1/agendas/:id/ticks`), joining agenda items into one and taking it back (`POST /v1/agendas/:id/merge`, `POST /v1/agendas/:id/unmerge`), the end of a request (`POST /v1/requests/:id/end`), the Requests page's Later and Put away (`POST /v1/requests/:id/later`, `POST /v1/requests/:id/put-away`), clearing the agents' items (`POST /v1/agenda/clear-agents`), a ferret's rules (`POST /v1/ferrets/:ferretId/agenda-rules`) a lesson's accept, reject or edit (`POST /v1/lessons/proposals/:id`) and a ferret's agenda mode (`PATCH /v1/ferrets/:ferretId/agenda-mode`) — demand `fleet.configure` with `grantOnly: true`: **the grant must be held, daemon-wide and on the device, and nothing else is asked**. No passkey, whatever `stepUpOnActions` says (so the owner's full device feels nothing, the outbox's queued answers are not stopped by a prompt, and a voice or MCP server that answers through these routes keeps doing so); and the handler is handed no grants, so the call looks to it exactly as before — an approved tool update still waits for the host's Approve or a full device with a fresh passkey. A `--limited` device is refused `403 grant_device_not_granted` with "This device can read and chat. Answer on another one, or at the computer."; if the owner turned `fleet.configure` off for the whole machine, nobody is let in by a device and the refusal says the operator did it. Not refused: ferrets and leads (never governed), the host's key and `fy` on the computer, a connector, the admin token from outside. One test lists every route that says `grantOnly`; `scripts/validate/route-security.ts` treats adding it to a route that already had a demand as a loosening that needs the owner's accepted line.
+**A device that only reads and chats (`fy pair --limited`) answers nothing on the agenda**. The doors that answer, decide or write on it — `POST /v1/agendas/:id/answer`, `POST /v1/ferrets/:ferretId/agenda` (an answer, Later, dismiss, a new item), `POST /v1/machine/agenda`, `POST /v1/topics`, `PUT /v1/topics/:id`, closing, opening, deleting and joining a topic, and taking a join back (`POST /v1/topics/:id/close`, `POST /v1/topics/:id/open`, `POST /v1/topics/:id/delete`, `POST /v1/topics/:id/merge`, `POST /v1/topics/:id/unmerge`), a new item or a rewrite of one (`POST /v1/agendas`, `PUT /v1/agendas/:id`, `PUT /v1/ferrets/:ferretId/agenda/:id`), a tick (`PUT /v1/agendas/:id/ticks`), joining agenda items into one and taking it back (`POST /v1/agendas/:id/merge`, `POST /v1/agendas/:id/unmerge`), the end of a request (`POST /v1/requests/:id/end`), the Requests page's Later and Put away (`POST /v1/requests/:id/later`, `POST /v1/requests/:id/put-away`), clearing the agents' items (`POST /v1/agenda/clear-agents`), a ferret's rules (`POST /v1/ferrets/:ferretId/agenda-rules`) a lesson's accept, reject or edit (`POST /v1/lessons/proposals/:id`) and a ferret's agenda mode (`PATCH /v1/ferrets/:ferretId/agenda-mode`) — demand `fleet.configure` with `grantOnly: true`: **the grant must be held, daemon-wide and on the device, and nothing else is asked**. No passkey, whatever `stepUpOnActions` says (so the owner's full device feels nothing, the outbox's queued answers are not stopped by a prompt, and a voice or MCP server that answers through these routes keeps doing so); and the handler is handed no grants, so the call looks to it exactly as before — an approved tool update still waits for the host's Approve or a full device with a fresh passkey. A `--limited` device is refused `403 grant_device_not_granted` with "This device can read and chat. Answer on another one, or at the computer."; if the owner turned `fleet.configure` off for the whole machine, nobody is let in by a device and the refusal says the operator did it. Not refused: ferrets and leads (never governed), the host's key and `fy` on the computer, a connector, the admin token from outside. One test lists every route that says `grantOnly`; `scripts/validate/route-security.ts` treats adding it to a route that already had a demand as a loosening that needs the owner's accepted line.
 On the Board, `spec/approve` and `hold` ("more rounds") ask the same right in the handler, with the same words. A move of a task into work is as it was: it is recorded from any device, and starts a ferret by itself only when that device holds `fleet.configure` with a fresh passkey. **Not yet:** Stop, Resume and `POST /v1/watches/:task/stop` still admit a limited device (the program does not refuse them yet, and the app's buttons for them are not changed by this piece), and so do the Board's other moves and `POST /v1/tidy/close`. **The app does not change in this piece:** a limited device still draws its answer buttons and shows the refusal's words when one is pressed.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
@@ -1154,7 +1152,7 @@ and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, nev
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
 `404 stage_not_found` and no challenge ([secrets.md](secrets.md#standing-sign-in-rules)).
 
-**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+**The lasting acts always ask a passkey** (the rule is always a passkey, whatever the other switches say;
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
 for an account** (`approve-account-default`, bound to that one line; **the account switch's Use automatically is no such write since W1-12**:
@@ -1329,7 +1327,7 @@ The grant gates the whole profile: the ferret can use every site signed in there
 ## Test builds ask no passkey
 
 A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the
-owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
+**5.0 preview** (`https://ferretry-v5.pages.dev`; a test build asks no passkey, because
 the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
 variable or route. The preview is told apart from a try instance by its origin (one check, `testInstanceKind`), and from a real build of the same address by the switch alone; it also
@@ -1339,8 +1337,8 @@ deb/rpm or goreleaser route could set it, and the build script refuses it on any
 act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
 (`FailClosedStepUps.skipsPasskey`) is the one place it lives.
 
-**The app learns it PER MACHINE, from the daemon, never from its own build** (owner decision, 2026-12-12). The hosted apps (`ferretry-v5.pages.dev`,
-the try apps) are one bundle for every machine, and a real 5.0 release candidate pairs to the same app as the owner's try-build preview, so no app
+**The app learns it PER MACHINE, from the daemon, never from its own build**. The hosted apps (`ferretry-v5.pages.dev`,
+the try apps) are one bundle for every machine, and a real 5.0 release candidate pairs to the same app as the try-build preview, so no app
 build sets the switch (`scripts/validate/try-instance.sh` fails if one does). A test daemon says `testInstance: "try" | "preview"` on
 `GET /v1/health` (`HealthSchema`, with `tryInstance` for the pull request); the shell reads it per daemon (`ShellRuntime.testInstanceOf`) and hands it
 to Access as `skipsPasskey(daemon)`. The app's passkey prompt, its "Add a passkey / Not now" screen after pairing, the onboarding Passkey step, the

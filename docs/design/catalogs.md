@@ -9,7 +9,7 @@ is §2.9 and §3.8. The nix tool registry (&F246) is a parked follow-up, not par
 The next round (the Sharing page, compact skill rows, versions and single-skill links, approved 2026-11-01) is
 [catalogs-sharing.md](catalogs-sharing.md); where it and this page differ on those, it wins.
 
-The owner's ask is quoted whole in [Appendix A](#appendix-a-the-owners-ask-verbatim). The lead's
+The original request is restated in [Appendix A](#appendix-a-what-was-asked). The lead's
 notes, and where each is answered, are [Appendix B](#appendix-b-the-leads-notes-and-where-each-is-answered).
 
 ## Contents
@@ -67,7 +67,7 @@ notes, and where each is answered, are [Appendix B](#appendix-b-the-leads-notes-
 
 ## 1. Concepts and names
 
-**Plain words first.** The owner said "registry (or collection, wtv we call it)". This document says
+**Plain words first.** The thing is called a **registry** and not a "collection". This document says
 **registry**, because that is the owner's word. In code it is `SharedRegistry` and `shared-registry.ts`,
 because the bare word already means four other things (below; Q1).
 
@@ -77,7 +77,7 @@ because the bare word already means four other things (below; Q1).
 | **Registry**       | A named list of items on the publisher, with a description, a **revision** number that only goes up, and a visibility: `members` (the default) or `public`.                                                                                                                   |
 | **Item**           | One thing in a registry: a **skill** (a folder: `SKILL.md` and its files), an **MCP setup** (one MCP server definition) or an **artifact** (a file or page). Each item has **versions** 1, 2, 3…, and each version is frozen and hashed.                                      |
 | **Library**        | The "registry of registries": every registry **this person** subscribes to, merged and searchable in their own app. It lives in the subscriber's browser.                                                                                                                     |
-| **Member**         | A **person** the owner shared with, named by the owner ("Alice"). It is the owner's "unique identifier". A member holds read grants on specific registries, and nothing else.                                                                                                 |
+| **Member**         | A **person** the owner shared with, named by the owner ("Alice"). This is the owner's unique identifier. A member holds read grants on specific registries, and nothing else.                                                                                                 |
 | **Member key**     | One browser's key for one member on one publisher. It is non-extractable, made by that browser, and the publisher keeps only the public half. A member can have many.                                                                                                         |
 | **Member passkey** | A passkey that browser registered for that member. The publisher's daemon verifies it, exactly as it verifies a device's passkey today. It is named so the passkey manager shows which daemon and which registry it belongs to (§3.2).                                        |
 | **Share**          | One invitation the owner minted. It holds a **code** shown once, an expiry (15 minutes, 1 hour, 3 hours, 8 hours or 1 day, the sharer's choice), single or multi use, the registries it grants and the member it grants them to. The publisher keeps only a hash of the code. |
@@ -141,7 +141,7 @@ sequenceDiagram
   under a different path so the app knows it is a share and not a pairing. **The code never enters a
   path or query.** The QR follows every rule in [../pairing.md](../pairing.md#the-qr-code-is-a-live-credential):
   drawn locally, never announced to a screen reader, never persisted, never screenshotted for real.
-- **"Only can be read once"** (the owner's words) means two things here. The owner's screen shows the
+- **"Can be read only once"** means two things here. The owner's screen shows the
   code once (the daemon keeps a hash, so there is nothing to show again). And it redeems once.
 - A share can name an **existing** member ("share Sam's MCP setups with Alice too") or a **new** one.
 
@@ -183,7 +183,7 @@ sequenceDiagram
 
 ### 2.3 Join again: the browser already belongs to a member
 
-The owner's rule is "check if the user is allowed, then use the OTP regardless". So:
+The rule: check whether the user is allowed, then use the one-time code regardless. So:
 
 ```mermaid
 flowchart TD
@@ -1027,7 +1027,7 @@ the decision.
 | --- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Q1  | **What do we call it?** "Registry" or "Collection" on screen?                                      | **"Registry" on screen**, `SharedRegistry` in code. The four existing uses are mostly internal. "Library" for the registry of registries.                                                                                                                       |
 | Q2  | When the owner edits a shared skill, do members get the change automatically?                      | **No, explicit "Publish update".** Adding freezes a copy, and the registry editor shows "source changed". The owner reviews what outsiders see, as the installer does.                                                                                          |
-| Q3  | A multi-use code: one member for all its browsers, or one member each?                             | **One member each** (owner decision 2026-12-21, replacing "one member, named by the share"): each exchange makes its own permanent identity named after the code ("Workshop Oct 31 1"), revocable alone, listed under the code. See registry.md "Sharing mode". |
+| Q3  | A multi-use code: one member for all its browsers, or one member each?                             | **One member each** (this replaces the earlier wording of "one member, named by the share"): each exchange makes its own permanent identity named after the code ("Workshop Oct 31 1"), revocable alone, listed under the code. See registry.md "Sharing mode". |
 | Q4  | How often must a member use their passkey?                                                         | **At join (required), then once per 30 days** (`memberUnlockDays`, 1–90). A member only reads, so the device unlock's 8 hours is needlessly strict. Missed first window: the owner re-opens it with `fy member passkey-window`.                                 |
 | Q5  | A browser that is already member Alice opens a code made for Bob. What happens?                    | **Burn the code, refuse, tell the owner.** Merging two people into one by accident is worse than asking for a new code.                                                                                                                                         |
 | Q6  | Hosted store limits, and who pays?                                                                 | **10 MiB per artifact, 200 MiB and 500 objects per daemon, 30 days renewed while the publisher runs.** Free on Ferretry's account at these sizes. Revisit before anything resembling a public launch.                                                           |
@@ -1042,57 +1042,18 @@ the decision.
 | Q15 | An MCP setup with an unpinned package (`npx foo@latest`): warn or refuse?                          | **Warn, in words, at add time and at install.** Refusing would block most real MCP servers. The publisher's "Add to registry" also suggests pinning.                                                                                                            |
 | Q16 | Can a member share onward (re-share a registry they can read)?                                     | **No.** Only the publisher mints shares. A member can still forward files they downloaded (G1).                                                                                                                                                                 |
 
-## Appendix A: the owner's ask, verbatim
+## Appendix A: what was asked
 
-> lets build a registry of registry for artifacts, skills and MCP configurations!
->
-> this refers to mainly two main things:
->
-> 1. how to share to anonymous people
-> 2. what is registry of registry, and how to use it!
->
-> so lets start will skills and MCP -- these are basically a file or a generalized config (for MCP,
-> users still have to log in themselves etc).
->
-> what happens now is in the skill tab and mcp tab, we can add our skills/mcp to an existing or new
-> named registry (or collection, wtv we call it), and then we can share this registry
->
-> other users (the PWA client) and subscribe to this registry (as long as it is still online). so lets
-> say they are in a ferret. they open up their skill side panel and click "add more skills button" or
-> something. this allows them to search through all the registry they subscribe to -- and they can
-> choose to add to project or their runtimes directly
->
-> similar for MCP
->
-> how do we authenticate, tho?
->
-> everytime we share a registry, we need to give them a unique identifier -- this will generate a
-> one-time-password (only can be read once) and is limited to next 15minute or next 1day (selectable).
->
-> the first person that opens it will use that code to exchange for an permision to setup passkey and
-> a key exchange (secure key exchange) and this person is assoicated with this unique identifer, and
-> is marked as allowed for this specific registry. if we share again, with a NEW single-use OTP, with
-> the same identifier, but they using a different client, it can be assoicated with the same unique
-> identifer (essentailly, the unique identifer can have many passkeys). if we re-share to someone who
-> ALREADY has the key and the passkey, then, it will first attempt to check if the user is allowed,
-> before trying to use the OTP -- it will trigger the use of the OTP regardless (so other ppl can't use
-> it again)
->
-> from client side (the daemon), we can revoke access via identifer -- and user will then be notified
-> to delete their passkey or wtv
->
-> this works the same with sharing artifact, just that the artifact (Without OTP WILL require passkey
-> and the exchange key), but with OTP, it can be added, and will require user pair with the daemon
-> (essentially registering as a user)
->
-> of course, many of these registry will be gone when the daemon is down -- so maybe (specifically for
-> artifacts), we need to think of a different way. anws the client should keep offline copy of the
-> registries, and sync only when they open or periodically. we might need a different approach for
-> artifacts.
->
-> sharing to public is also possible, or a non-single use (unlimited use) OTP with time limit
->
-> let me know if you understand, and if it makes sense
+The request, restated in plain words:
+
+- **A registry of registries** for artifacts, skills and MCP setups, with two questions to answer: how to share with people who are not your devices, and what a registry of registries is and how it is used.
+- **Start with skills and MCP.** A skill is a file and an MCP setup is a generalised configuration (the person using it still signs in to the service themselves). In the Skills and MCP tabs a person adds their own items to an existing or new named registry (or collection) and shares that registry.
+- **Subscribing.** Another person, in the PWA, subscribes to a shared registry for as long as it is online. From a ferret's skill side panel an "add more skills" action searches every registry they subscribe to, and an item can be added to a project or straight to their runtimes. MCP works the same way.
+- **Authentication.** Each share carries a unique identifier and a one-time code that can be read once and lasts 15 minutes or 1 day (the sharer picks). The first person to open it exchanges the code for permission to set up a passkey and a key exchange, and is tied to that identifier as allowed for that registry. Sharing again with a new single-use code and the same identifier lets a different client join as the same member, so one identifier can hold many passkeys. When someone who already holds a key and a passkey is shared with again, the system first checks that they are allowed, and the code is burned anyway so nobody else can use it.
+- **Revocation.** The publishing daemon can revoke access by identifier, and the person is then told to delete their passkey.
+- **Artifacts.** Sharing an artifact works the same way: without a code it needs a passkey and the key exchange; with a code it can be added, and it asks the person to pair with the daemon, which registers them as a user.
+- **Offline.** Registries disappear while the publishing daemon is down, so the client keeps an offline copy and syncs when it is opened or periodically. Artifacts may need a different approach.
+- **Public sharing** is also wanted, as is a non-single-use code with a time limit.
 
 ## Appendix B: the lead's notes, and where each is answered
 

@@ -20,7 +20,7 @@ when it does not.
 
 ## A project's board is on unless you turn it off
 
-The owner's decision (27 Dec 2026): "can you turn on board by default?". Before it (1 Nov 2026) every board was off until
+A project's board is on by default. Before this default every board was off until
 the owner turned it on. So:
 
 | The board of …                     | Nobody touched its switch | The owner turned it on or off |
@@ -179,22 +179,19 @@ How to test written for the owner ([How a task reads](#how-a-task-reads)). Regis
 longer in the rule, because a ferret's first task registers its repository. The full `fy task new` command is no
 longer in the rule either: the command's own refusals and `--help` say every flag it needs.
 
-The rule names no gate: **the board runs itself and a task never asks** (the owner, 2026-11-04: _"TASK no longer have
-user interactivity anymore! agenda tracks all those and are the one request user to test so it can move it. the board
-is almost fully autonomous!"_). The owner's answers about a task — approve this plan, try this release, Done or Not
+The rule names no gate: **the board runs itself and a task never asks**. The owner's answers about a task — approve this plan, try this release, Done or Not
 good — belong in the task's agenda, which moves the task ([One task, one outcome](#one-task-one-outcome)). Whether a plan needs the owner at all is
 its lead's to say, but for the four ([Who says yes to a plan](#who-says-yes-to-a-plan)). How the
 daemon puts them there is [Task asks](agenda.md#task-asks).
 
-The rest of the rule is the owner's too (2026-11-04):
+The rest of the rule:
 
-- **Public = the owner's asks, private = the ferrets' own sub-tasks.** _"the board should answer the question 'What's
-  the current status of all the things I asked you to do' or 'what's the sitrep'. that is how you decide internal or
-  external."_ ([Public and private tasks](#public-and-private-tasks)).
-- **Planning is a phase** (_"planning can be a phase!"_): a plan is worked in the task's planning lane, never a reason
+- **Public = the owner's asks, private = the ferrets' own sub-tasks.** The board has to answer "what's the sitrep?",
+  the status of everything asked for, and that question decides what is internal and what is external
+  ([Public and private tasks](#public-and-private-tasks)).
+- **Planning is a phase**: a plan is worked in the task's planning lane, never a reason
   to skip the task.
-- **The title and summary read as a sitrep** (_"reading the title should directly reflect what is doing -- similar to
-  asking "sitrep""_): "Rewrite task teaching" says what the work does; "Board stuff" does not.
+- **The title and summary read as a sitrep**: "Rewrite task teaching" says what the work does; "Board stuff" does not.
 - **The task's status is rewritten whole at each step** ([The task's Status](#the-tasks-status)).
 
 ## One task, one outcome
@@ -439,7 +436,7 @@ result stands on its item, nothing about the owner's own tiny `make` task is sti
 ([Only a lead moves a task](#only-a-lead-moves-a-task)). A change that is not committed is asked about first; after "Leave it" the line comes too. An item that names no task counts only while the ferret has no other open task. In doubt nothing is said, and nothing of small and larger tasks, of every other kind, or
 of a task something still runs on (a watch), also when its plugin cannot say. `fy task stage F1 done` on a tiny task at work does both steps.
 
-**Never tiny** (`daemon/lib/work/never-tiny.ts`, the words in `never-small.ts`). The owner, 25 Dec 2026: "Yes, only these four". A `make` or `act` task whose title, or whose ask in
+**Never tiny** (`daemon/lib/work/never-tiny.ts`, the words in `never-small.ts`). Exactly four things are never tiny. A `make` or `act` task whose title, or whose ask in
 the owner's own words, or whose words beside the owner's "Build it", asks for something at **the sign-in**, with **money**, for **deleting** something kept or for **going live** always gets a plan and the owner's yes; everything else stays tiny
 when its ferret says tiny, and in doubt a wish is none of the four. A ferret that triages one as tiny or low risk is refused with the words found and the command to run (at least `--size small --risk medium`),
 so the plan comes to the owner as ONE item, which says "This is about money, so I show you the plan first." The owner's own words win: "just do it" (`fy task
@@ -778,8 +775,8 @@ plain words ([reference-standard.md](reference-standard.md)).
 
 ### Patch: a task as one document
 
-The owner: _"can you make it such that they modify agendas and tasks as YAML or JSON as patched?"_ (&F957), and
-_"we need to read to know what needs to be updated, else there might be many segments that might be outdated!"_. A
+A task is changed as one document, in YAML or in JSON, patched. Only a whole read shows every part that is out of
+date, and there can be many. A
 task's words are one document, so a ferret reads it whole, updates every part that is out of date, and writes it back
 in one go:
 
@@ -894,8 +891,7 @@ task's `status` ([The task's Status](#the-tasks-status)).
 
 ## The task's Status
 
-The owner (2026-11-04): _"task content should have well formatted status updates too -- what is happening to the task,
-what has been implemented. sub-ferrets and ferrets should update them!"_ A task's notes are its history, appended one
+A task says what is happening to it and what has been implemented, in a status its ferrets keep current. A task's notes are its history, appended one
 line at a time, so the latest state is scattered across them. **`status` is the task's current state, in one place,
 kept current** — the task's answer to "what's the sitrep?".
 
@@ -954,8 +950,8 @@ alone, because only the ferret knows what the work is doing; the lane already sa
 tasks included. The board shows public tasks by default; the rest are one switch away. A public task stays linked
 to its PRs and its approval exactly as any task is: visibility only decides whether the board lists it.
 
-**How a ferret uses this.** The board has to answer the owner's "What's the current status of all the things I asked you to do?"
-("what's the sitrep?"), and that question is how a ferret decides whether a task is public. A task for the owner's ask is
+**How a ferret uses this.** The board has to answer "what's the sitrep?", the status of everything the owner asked for,
+and that question is how a ferret decides whether a task is public. A task for the owner's ask is
 **top-level**: no `--parent`, no `--private`, because a sub-task is private and a ferret cannot make it public. `--parent` and
 `--private` are for the ferret's own bookkeeping only. Related work is named in the task's `--context`, not by grouping the
 asks under a parent. The Board prompt teaches it in one sentence, `fy task new --help` says it on `--parent` and in its rule,
@@ -1018,8 +1014,8 @@ asked).
 and Archive are visits under More views. The Tasks tab beside a ferret has the same three over this ferret's tasks, remembered apart from the page, a List until
 one is chosen; its Table has the same lines in the same order and no choices of its own.
 
-**The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL", and later that all the
-tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the
+**The Table** (`app/lib/task-table.ts`; a line holds only a task's name and its status, nothing else, and every task
+an ask turns into has a line of its own). One line for each task that goes on: its name, its type and its status. There is no line for the
 ask and no record of it; each next task of a Discovery is a line of its own.
 
 - **What stands there:** the open tasks. "Needs you" comes first, then Doing, Discovery, Spec, Ready, Triage, Proving, Built, Parked, the newest touched first. A
@@ -1057,7 +1053,7 @@ even when `askedBy: agent`: no verbatim owner message matched its ask. The app r
 
 1. the owner made it (a paired device, the admin CLI; the Board page no longer has an "Add task", but a task an older
    app wrote carries the source `owner (board)`, which still counts);
-2. its ask's source names the owner (`owner`, "owner via lead jaeda", "the owner (fy task reopen)"), whoever wrote
+2. its ask's source names the owner (`owner`, "owner via lead <name>", "the owner (fy task reopen)"), whoever wrote
    it down; or
 3. a ferret recorded it from a session the owner started: the source's `session:<id>`, else the recording ferret
    itself. Only the owner talks in such a session.
@@ -1088,7 +1084,7 @@ the request (the create body has no such field, so a caller cannot claim it). `d
 `person` when any of these holds:
 
 1. the owner's own app made it (an owner caller that is not on the admin token, which a ferret can hold too);
-2. the ask's source names the owner (`owner (board)`, "owner via lead jaeda");
+2. the ask's source names the owner (`owner (board)`, "owner via lead <name>");
    (A task the daemon wrote for a started session skips the next step: the ferret's brief proves nothing about the owner's words.)
 3. the ask's text matches words the OWNER said to the session it came from (`wordsSessionOf`: the session id the
    source names, in any form — `session:<id>`, `session <id>`, a turn document's path — else the recording ferret),
@@ -1463,7 +1459,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   request id is answered BEFORE any check that can change after the commit (standing, dependencies, children); a twin that
   commits between the probe and the checks is answered by probing again. A row whose answer holds no readable response is
   `unavailable`, never rebuilt from the task as it stands. Another body under the same id is refused.
-- **The board is wrong: say so** (the owner, 2026-12-26: "boards should be EASILY changed by ferrets"). `fy task stage <id> <stage> --reason "…"` by a FERRET
+- **The board is wrong: say so**. `fy task stage <id> <stage> --reason "…"` by a FERRET
   puts the task at any stage, forward or back (`daemon/lib/work/stage-correction.ts`). The strict table above stays for the Board's own moves, the owner's and the rounds'. Who may:
   who leads the task ([Only a lead moves a task](#only-a-lead-moves-a-task)).
   - **What is only written down.** A step left out, an open wait, an open question of its discovery, an open scoping or mitigation: the task moves, its story says "still open: …", and so does the
@@ -1543,7 +1539,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **A watch tells one thing once, and once a day while it goes on.** The wake names the way to say "I cured it, tell me again": `fy watch heard F12`
   (`POST /v1/watches/:task/heard`), for the lead it wakes or the owner. It forgets what was told and nothing else: no check is made, and the command, the approval and
   the end of the watch stay. The next check that finds something is heard at once, while messages are left today.
-- **A watch its ferret starts for itself begins at once (owner, 28 Dec 2026, 12:06 PM Pacific, point 176, verbatim: "also a watch tasks should be start-able without an approval -- else the user is too invovled").** It is the same approval, bound to the same digest, given by the start itself, with nothing of ours asked beside it: a watch is a command of that ferret, and its own runtime asks for it or not as for any command it types (`fy watch start`). It starts, or it is refused in ONE sentence: the starter must be the ferret it wakes; the task is that ferret's own or one of a ferret below it; a person did not stop the watch of this task (a person's stop or No bars a ferret whatever came before it, kept by the write itself, and only a person starts it again); a look through the person's GitHub account is one the person's setting allows, on this project's own repository. The watch runs with the folder and rights of the ferret that started it, until its task ends, `--until` or a stop; no count of watches, no length of time, no word of `gh` in the command (the check runs with a closed GitHub login). A watch that began alone is looked at again before every check: its ferret must be alive and its folder the same; one whose folder moved, or whose ferret now runs inside walls, is ended once and its ferret is told FIRST, under a send id fixed for that start, the whole command to start it anew (every flag of the spec, each value in single quotes; the stop is written only after the line was taken, else it is tried again at the next pass). **A ferret whose runtime has walls** (Codex on Auto, or a launch nobody can read) keeps the question of before for a COMMAND: the watch is stored waiting and the owner is asked, until a later piece asks it once in true words at the start. An older watch that waits is left alone: nothing starts it, nobody is told, its question stands and his Yes or No decides; a ferret that starts the same task anew replaces it, and the old row and its question go in the same write. **A look** (`daemon/lib/watch/look.ts` in Loops) starts in every mode, also where nobody can say how the ferret was launched, because the daemon reads and nothing runs: a file of the ferret's own folder whose name, and the name the disk gives it, hold no secret by the shared rule (`isSecretPath`; looked at again at each check, so a link moved since leads nowhere), or a page on `https` with a public name, no port, no credentials, nothing after the path and a path of at most 120 letters. The page is read by `kernel.publicWeb`: every hop's name is resolved once, all its addresses must be public, and a name that leads into a private network is a failed check. It follows up to three redirects and says the last answer, where the look of a ferret that runs anything unasked follows none, so a page can read as changed when its ferret's mode changes. Four such reads run on the machine at once, the Registry's included; one that finds no room is no check and is tried again. Such a ferret opens at most 5 NEW addresses in 24 hours this way, counted by address and not by the watches that stand; an address it had in that time is free, the next new one asks. Everything else that only looks (`.env`, `http:`, this machine, an address with a query) asks only where the ferret has walls. A command of a ferret whose launch is not known asks and names the way out: start it again after the ferret was restarted. The last line of `fy watch start` and `fy watch show` says WATCHING until when, or NOT WATCHING YET, and a watch that waits is called running nowhere; the command `fy task triage` prints names an end and the ferret itself, so it starts as it stands. Before EVERY check the ferret's mode and folder are read again: a ferret that was made stricter (a look goes on), or moved, takes the yes back and the owner is asked once; a ferret that was stopped or ended ends the watch and is never woken by it. The owner hears it without being asked: one quiet notice on the task (what it looks at, how often, until when) with Stop on it. The day's 10 messages are the FERRET's, over all such watches, and a new start does not clear them. A watch started this way never proves its task by being quiet; only a watch a person said yes to does. A watch that waits already starts by itself only when its ferret runs any command unasked and its question was not refused; its open question then closes. One that is only a look waits on for the owner's yes: what is open with the owner is answered by the owner, and only a new start begins for being a look. Loops (which start ferrets) do not change.
+- **A watch its ferret starts for itself begins at once, with no approval, so the owner is not asked for every watch.** It is the same approval, bound to the same digest, given by the start itself, with nothing of ours asked beside it: a watch is a command of that ferret, and its own runtime asks for it or not as for any command it types (`fy watch start`). It starts, or it is refused in ONE sentence: the starter must be the ferret it wakes; the task is that ferret's own or one of a ferret below it; a person did not stop the watch of this task (a person's stop or No bars a ferret whatever came before it, kept by the write itself, and only a person starts it again); a look through the person's GitHub account is one the person's setting allows, on this project's own repository. The watch runs with the folder and rights of the ferret that started it, until its task ends, `--until` or a stop; no count of watches, no length of time, no word of `gh` in the command (the check runs with a closed GitHub login). A watch that began alone is looked at again before every check: its ferret must be alive and its folder the same; one whose folder moved, or whose ferret now runs inside walls, is ended once and its ferret is told FIRST, under a send id fixed for that start, the whole command to start it anew (every flag of the spec, each value in single quotes; the stop is written only after the line was taken, else it is tried again at the next pass). **A ferret whose runtime has walls** (Codex on Auto, or a launch nobody can read) keeps the question of before for a COMMAND: the watch is stored waiting and the owner is asked, until a later piece asks it once in true words at the start. An older watch that waits is left alone: nothing starts it, nobody is told, its question stands and his Yes or No decides; a ferret that starts the same task anew replaces it, and the old row and its question go in the same write. **A look** (`daemon/lib/watch/look.ts` in Loops) starts in every mode, also where nobody can say how the ferret was launched, because the daemon reads and nothing runs: a file of the ferret's own folder whose name, and the name the disk gives it, hold no secret by the shared rule (`isSecretPath`; looked at again at each check, so a link moved since leads nowhere), or a page on `https` with a public name, no port, no credentials, nothing after the path and a path of at most 120 letters. The page is read by `kernel.publicWeb`: every hop's name is resolved once, all its addresses must be public, and a name that leads into a private network is a failed check. It follows up to three redirects and says the last answer, where the look of a ferret that runs anything unasked follows none, so a page can read as changed when its ferret's mode changes. Four such reads run on the machine at once, the Registry's included; one that finds no room is no check and is tried again. Such a ferret opens at most 5 NEW addresses in 24 hours this way, counted by address and not by the watches that stand; an address it had in that time is free, the next new one asks. Everything else that only looks (`.env`, `http:`, this machine, an address with a query) asks only where the ferret has walls. A command of a ferret whose launch is not known asks and names the way out: start it again after the ferret was restarted. The last line of `fy watch start` and `fy watch show` says WATCHING until when, or NOT WATCHING YET, and a watch that waits is called running nowhere; the command `fy task triage` prints names an end and the ferret itself, so it starts as it stands. Before EVERY check the ferret's mode and folder are read again: a ferret that was made stricter (a look goes on), or moved, takes the yes back and the owner is asked once; a ferret that was stopped or ended ends the watch and is never woken by it. The owner hears it without being asked: one quiet notice on the task (what it looks at, how often, until when) with Stop on it. The day's 10 messages are the FERRET's, over all such watches, and a new start does not clear them. A watch started this way never proves its task by being quiet; only a watch a person said yes to does. A watch that waits already starts by itself only when its ferret runs any command unasked and its question was not refused; its open question then closes. One that is only a look waits on for the owner's yes: what is open with the owner is answered by the owner, and only a new start begins for being a look. Loops (which start ferrets) do not change.
 - **A watch asks for its yes on the agenda, and speaks at most 10 times in 24 hours.** A watch that waits raises one item to the owner: first which
   task and what for, in its ferret's own words and marked as such, then the whole command (or file) with its folder, or the address, how often, when it speaks and until when (the
   rest under "More about this watch"), then Approve and Not needed (which stops that watch). Approve is bound to the digest that was shown: when another
@@ -1575,10 +1571,10 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   proof for a merge (`judgePassed`).
 - **The four, with nobody to look** (`daemon/lib/work/unseen.ts`). A task about sign-in, money, deleting or going live (its wish says so, or, for this look alone, its triage says risk medium or high AND the approved plan's own Risk part does: `fourAtTheEnd`; there the deleting is known in other words too, "thrown away for good") that no passed loop has looked at, with Loops on or off: when its lead moves it to built or done, the answer and the story say that it went without a look by anybody else, and nobody is asked. The Board tells its lead nothing of "nothing left to prove" there. The owner's own "no loop" and "just do it" stand, and so does a merge. A helper's part of such a task is not judged beside the task itself. An item "Nobody else has looked at this yet." of before closes by itself, unanswered.
 - **Who else takes part in a task** (hook `board.course`, `contract/course.ts`). The Board knows no plugin by name here. A plugin may say three things: `workers` (its live ferrets, for capacity), `open` (tasks something still runs on, so nobody is told yet that a tiny one is over) and `holds` (what still runs, in its own words with the one next step). Nothing of it holds a lead or the owner back: the answer to a lead's move and the story say that the task went without the end of it, also when a source cannot answer. No source holds nothing, and a plugin that is on but failed to start counts as no source: then nothing of it runs, and nothing of it holds. Loops holds only a task whose run is active.
-- **A task knows no loop (owner, 25 Dec 2026: "make sure tasks are just tasks, without loops").** The triage asks nothing about one, with Loops on or off; no plan item, send-back line or
+- **A task knows no loop.** The triage asks nothing about one, with Loops on or off; no plan item, send-back line or
   result item names a loop, a round or another ferret's check, and the lack of one holds nothing. A ferret may start helpers and reviewers by itself; that is its own way of working. Whoever wants a loop starts it with
   `fy round start`, and what a running one means for its task it says itself, through `board.course`. Sign-in, money, deleting and going live keep their plan and the owner's yes.
-  **A tiny, clear `make` task the owner asked for needs no yes** ("if it thinks its tiny, it IS tiny"): when it has a plan all the same (a loop wants its three lines), the Board takes that plan at once, unless the owner asked to change an earlier version, or what they wrote beside their press cannot be read: then they are asked. A ferret's own idea goes by its topic's word whatever its size: it asks the owner unless the topic says `own`, also with topics off. For one of the four, and for a part of such a task, it asks as ever.
+  **A tiny, clear `make` task the owner asked for needs no yes** (what the ferret triaged as tiny is taken as tiny): when it has a plan all the same (a loop wants its three lines), the Board takes that plan at once, unless the owner asked to change an earlier version, or what they wrote beside their press cannot be read: then they are asked. A ferret's own idea goes by its topic's word whatever its size: it asks the owner unless the topic says `own`, also with topics off. For one of the four, and for a part of such a task, it asks as ever.
   An older build kept an answer per task in `state/board/loops.json` (`contract/loops-file.ts`). Nothing writes that file any more; it stays as it is, so nothing of it is lost. One thing is read of it: the owner's own "no loop". That task is not asked about again at its end, and a ferret cannot start rounds on it.
   While Loops is on, a make plan is put in order when it is written (goals numbered, commands as run lines: form alone), so a loop somebody starts later reads the plan the owner said yes to; a plan it could not read is taken as it was written.
   A lead reads `instructions/board.md`, which speaks of tasks alone; `loops.md` (the plugin `rounds`') is given only while Loops is on
@@ -1866,8 +1862,7 @@ Any plugin can add lines to a plan, a text to the start of the ferret and a sent
 
 ### How a plan fits the open work
 
-A make plan that is not quick and not tiny has a section `## Fits with the open work` (owner's wish, 19 Dec: "figure out ALL the
-work and how to fit into this work graph"). One line each, four forms and no others: `joins &F12: why`, `replaces &F9: why`,
+A make plan that is not quick and not tiny has a section `## Fits with the open work` (the plan says how the work fits into the open work around it). One line each, four forms and no others: `joins &F12: why`, `replaces &F9: why`,
 `waits for &F7: why`, `nothing fits: why` ("nothing fits" is a valid answer; it must be written). The form is
 `contract/work/fits.ts`, the one reader and writer; a plan written before this stays valid and nothing is asked again.
 
@@ -2348,9 +2343,9 @@ stored.
 
 ### Clashing claims queue the later task
 
-The owner: _"make sure that features that will conflcit gets "queued up", and add depends on on the board, and wait
-for that feature to be built before merging."_ (&I38; the design is
-[design/clash-queue.md](design/clash-queue.md)).
+Features that will conflict get queued up: a dependency is added on the board between the two tasks, and the later
+one waits for the earlier feature to be built before it merges. The design is
+[design/clash-queue.md](design/clash-queue.md).
 
 - **A claim is a file or a folder** the work will touch: `fy task new --file <path>` or `fy task file <id> <path>`.
   The task's lead claims at brief time, and the ferret holding the task may claim and release files on it too.
@@ -2395,7 +2390,7 @@ for that feature to be built before merging."_ (&I38; the design is
   is a wait the queue **refuses to store** (it would close a loop between tasks or PRs, or pass the dependency cap): it is
   not a row and says so in a note. Held by a property test over random sequences on real SQLite
   (`clash-invariant.property.test.ts`).
-- **Only the merge waits**, as the owner put it: _"wait for that feature to be built before merging"_. Both tasks are built at once; the later one's PR
+- **Only the merge waits**: the later feature waits for the earlier one to be built, and for nothing else. Both tasks are built at once; the later one's PR
   merges after the first ships, then rebases. `fy task merge-gate <pr-url>` (over `GET /v1/board/merge-gate?pr=`)
   answers for the merger from ONE read of the board. A PR ships a **merge unit**: every task not dropped that links
   it, and every task not dropped riding one of those tasks' units (its helpers, finished or not, and an umbrella lead
@@ -2533,8 +2528,7 @@ in Triage for good. So the end of a LEAD's turn is read first by this rule (`dae
     since), no other `make` task of this ferret was going since it was raised, ended ones too, and it lies on the task's own topic, or on one no other task lies on.
   - It is the only such press, it was not used for another plan, and he wrote nothing AFTER it, on the item, on another item of this ferret, or in the chat. (A further line on an item only
     stops things here: which work it may open is read from the item itself, never from the chat's record.)
-  - **Words beside the press are part of the order** (owner, 2026-12-26: "it should include the forms answer + the composer answer. the ferret will
-    decide what to do"), not a condition that needs a second yes. They get the same look as the option, and a closer one: money, stored data, deleting,
+  - **Words beside the press are part of the order**, not a condition that needs a second yes. They get the same look as the option, and a closer one: money, stored data, deleting,
     taking away, going live or sign-in in them, and he is asked as ever. They must stand whole in the plan (`missingFrom`), the one text every builder
     reads, whoever asked him: a plan without them is refused with a sentence that quotes them, also one that needs nobody's yes. The task's history says them too. Words ALONE are no yes,
     but for the few above, and a plan's own Approve still takes no words.

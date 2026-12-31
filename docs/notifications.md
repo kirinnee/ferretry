@@ -152,7 +152,7 @@ written.
 
 ### High priority
 
-The owner asked for it: a push about a **one-time code** waiting on an input (sensitivity `code`,
+A push about a **one-time code** waiting on an input (sensitivity `code`,
 [input requests](input-requests.md#one-time-codes-code)) is high priority: only a push that SHOWS the code input, its own
 push at raise or a stop whose shown item is the input (a code input waiting behind another item does not make that item loud). One rule decides it, `pushUrgencyFor` (`packages/protocol/src/lib/push.ts`):
 `one-time-code` and `approve-on-phone` are high, everything else normal.
@@ -208,8 +208,8 @@ code input that no longer waits included, since the ledger never said which inpu
 
 ## When an alert is cleared
 
-The owner asked for it: "if an agenda went to sleep, then you should dismiss all notifications sent out related to
-the agenda! or when on 1 device is alr replied or resolved. then it should dismiss on other phones".
+An item's alerts are taken down on every device once it no longer waits: it went to sleep, or it was answered or
+resolved on one device.
 
 **When.** After every change to a board, the daemon (`AgendaAlertClearer`) looks at each item whose push a device
 accepted, and takes its alerts down on every device once the item no longer waits on the owner:
@@ -529,7 +529,7 @@ Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options
   `PATCH` answers `{ ferret, enabled, restartRequired, note }`. It holds from the ferret's next message on, so `restartRequired` is true only
   when the line could not be left for it. The contract is [agenda.md § Agenda mode is a switch](agenda.md#agenda-mode-is-a-switch).
 - **The nudge names the agenda, never a notice,** and it is for a ferret whose agenda is on: with the mode off nothing reminds it at the end of a
-  turn (the owner, 2026-12-26: "allow disabling agenda mode per ferret").
+  turn.
 - **Size:** [pack-mode.md](pack-mode.md) has the whole instruction budget (its Size table).
 
 ## Migration

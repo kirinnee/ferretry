@@ -3,8 +3,6 @@
 **A harness that can stream its reply shows the reply growing in the chat, and voice speaks finished lines while it
 grows.** A harness that cannot stream shows the reply when its transcript has it, as before.
 
-Owner order, 2026-12-17: "those that can stream, should stream".
-
 ## Where the words come from
 
 | Harness                     | Source                                                                                                                                                | Why                                                                                                                                                                                                                                                                                               |
@@ -95,7 +93,7 @@ so it cannot stream; a pane draft for it would need a working Kiro TUI to fixtur
 
 **OpenCode** (`opencode acp`, OpenCode 2.4.5) **streams: measured** against a fake OpenAI-compatible endpoint (a 3445-character reply as 138 chunks
 over 14.9 s, the first at 0.18 s), so it declares that as `HarnessFacts.protocol` (`streams: true`, with its pane to fall back to) and **the route
-is its runtime's `channel`**. **Its default is Live** (owner, 2026-12-20: "those that can stream, should stream"): a runtime left on `default` runs `opencode acp` while Live replies is on, and `channel: typed` (the Normal switch in Settings › Runtimes › Replies, or `fy runtime set <name> --channel typed`) keeps the pane. The launch and the Replies view call the same `resolveChannel`, so the view says what runs. A NEW ferret whose runtime resolves to the protocol
+is its runtime's `channel`**. **Its default is Live**: a runtime left on `default` runs `opencode acp` while Live replies is on, and `channel: typed` (the Normal switch in Settings › Runtimes › Replies, or `fy runtime set <name> --channel typed`) keeps the pane. The launch and the Replies view call the same `resolveChannel`, so the view says what runs. A NEW ferret whose runtime resolves to the protocol
 is created on the ACP runner, which runs `<opencode> acp` through the same wrapper, private home and child environment as the pane (the login's
 environment, a BYOK key included, reaches it the same way and is never copied or printed); a `typed` runtime keeps today's pane, argv unchanged.
 The choice is the record's own `runner`: a ferret never changes route when its runtime's channel changes later. The route is read from the runtime's own `channel` key through Runtimes' cached narrow `channel(id)` read (no catalog build, no credentials or tool discovery) and

@@ -343,7 +343,7 @@ one whole reference its preset maps); a login without one lists nothing, with or
 
 ### Set up the key (once, no owner step)
 
-The owner does nothing. **britnee**, or any agent with the owner's `gh` login, runs `scripts/local/bootstrap-model-feed.sh` once,
+The owner does nothing. An agent with the owner's `gh` login runs `scripts/local/bootstrap-model-feed.sh` once,
 after the workflows are merged (`--dry-run` first prints every step and calls nothing). The private key is never held by a
 person or an agent. Five lines:
 

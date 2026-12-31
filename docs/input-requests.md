@@ -1663,7 +1663,7 @@ the agenda subject and the push from the approval's own fields, and from nothing
 
 - **Input:** "Approve on your phone" · "ClickUp · a@gmail.com" · "ClickUp via Okta on company.okta.com" · "Tap 42
   on your phone" (Duo: "Enter 123456 in Duo Mobile").
-- **Push** (owner ruling 17 Dec 2026, which reverses !A171): one plain line, "A ferret needs your approval", the same
+- **Push**: one plain line, "A ferret needs your approval", the same
   for every Request. No ferret, account, site or number is on the lock screen, and there are no action buttons: a push
   reaches every subscribed device, one without `secrets.use` included (secrev-1329a L7), and the owner can only tap it.
   The number, the place and the account are on the page the tap opens ([notifications](notifications.md#what-a-push-says)).
@@ -1795,7 +1795,7 @@ While it waits, the ferret is told only the state and, once the sign-in moved on
 
 ### Pre-approved fills: the shared matcher
 
-> **Task plans are gone** (owner ruling 17 Dec 2026: "A grant covers what a plan pre-approved"). A ferret asks to sign in
+> **Task plans are gone**. A ferret asks to sign in
 > with the [just-in-time grant](#the-just-in-time-grant) and the [account switch](#the-account-switch); the only source
 > of a fill in advance left in this section is the [standing rule](#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret),
 > which goes with W1-12. Any plan a machine still held is ignored (a leftover ask is closed, a leftover paste rule is
@@ -2183,7 +2183,7 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
   fails** (a repeat of the same value still ends a paused rule left behind); the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
   own 7-day cap and its own rows, untouched.
-- **Codes made here (W1-19; owner ruling 17 Dec: "two factors become one").** It is a part of the staged rule, not a second setting: the
+- **Codes made here.** It is a part of the staged rule, not a second setting: the
   code factor is in the signed bytes the ONE `approve-sign-in-rule` passkey covers, so adding it is never a separate passkey act, and
   nothing about it is stored in `accounts.yaml` (a hand edit can add nothing; the rule alone says). Turning it off is a narrowing with
   no passkey (`DELETE /v1/accounts/:id/switch/codes`, which drops the code from the rule in force); adding it back is a new stage with the

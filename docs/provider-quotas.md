@@ -41,7 +41,7 @@ When somebody is watching, when a login is new, and on one steady round. Never i
   usage read then. A secret that changes asks the logins whose last reading failed for want of a good key. A login that is
   switched off is not asked, and an edit asks nobody.
 - **A sign-in shared with the person's terminal** (`store: host`): when a person presses **Check now** or finishes a sign-in, and
-  when its login file appears (owner decision 2026-12-23: that token for this read, "only for that"). A ferret cannot press
+  when its login file appears (that token is used for this one read and nothing else). A ferret cannot press
   Check now here, but it can write a file, so files ask at most once in 10 minutes for each tool, whatever they are called.
   Never by a list, a timer or a start, never a refresh, and an expired sign-in sends nothing. The number is kept by tool, not by login (every
   such login is that one sign-in), each window is shown until it resets, and a read that brings none drops it. GAP: after the

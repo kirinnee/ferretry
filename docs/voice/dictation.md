@@ -212,8 +212,7 @@ choosing Your browser's speech there sends no audio anywhere and Record says to 
 
 ## Dictation on the machine
 
-For a device that has **no on-device engine that fits** (owner rule 2026-11-26: "if none loads on a device, that device uses the
-machine's transcriber … and says so"). The microphone goes to the paired machine over the same sealed voice stream and the words
+For a device that has **no on-device engine that fits**. The microphone goes to the paired machine over the same sealed voice stream and the words
 come back to the review box like any other engine's. It is the **last resort, never a quiet one**:
 
 - **When.** `shouldDictateOnMachine` (`app/lib/stt/machine-voice.ts`) says yes only when the machine can be reached, the person did

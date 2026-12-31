@@ -15,9 +15,7 @@ and are left as they were written**, because a decision record that quietly rewr
 code teaches the next reader that nothing was ever in doubt. Every line number below is that commit's;
 several have moved, and two of its factual claims are corrected in §9.4.
 
-It answers the owner's question:
-
-> cant you make the fleet same as the capability/authority system?
+It answers the question whether the fleet can be made the same as the capability/authority system.
 
 Short answer: **yes for half of it, and the other half must not be touched — but not for the reason you would
 expect.** The obstacle is not that the fleet is special. It is that the capability system, as it stands
@@ -28,9 +26,7 @@ about that.
 
 ## 0. The decision, and what it overrides
 
-**Decided by the owner, 2026-08-17.** Verbatim:
-
-> fleert configure on should be default!
+**Decided:** fleet configure is on by default.
 
 This is the answer to §8's question, and it **overrules one half of §8's recommendation**. Recorded here at
 the top rather than at the end, because every later section was written before it and reads differently now.

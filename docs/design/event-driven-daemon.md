@@ -1,7 +1,6 @@
 # The event-driven daemon — staged plan
 
-Status: **adopted target design** · Date: 2026-10-21 · Owner directive, verbatim: _"use things like
-inotify, 1 thread per agent, fan into the daemon (daemon should just communicate)"_.
+Status: **adopted target design** · Date: 2026-10-21 · Directive: use things like inotify, one thread per agent, and fan into the daemon, so that the daemon only communicates.
 
 The daemon lags because its main thread does everything: it serves every carrier, AND it polls every
 session on timers — tmux capture, `ps`, transcript tails, state documents — parsing on the same loop

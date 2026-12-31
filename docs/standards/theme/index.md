@@ -17,8 +17,7 @@ every style-owned token's default, `theme/packs/style/<id>/style.css` one style'
 
 ## The look a person starts with
 
-Paint with Watercolour is the look of a device that never picked one (owner, 2026-12-22: "make paint the default
-theme"). It is data, not code: the style pack flagged `default: true` is `theme/packs/style/paint/style.ts` and the palette
+Paint with Watercolour is the look of a device that never picked one. It is data, not code: the style pack flagged `default: true` is `theme/packs/style/paint/style.ts` and the palette
 pack is `theme/packs/palette/watercolour/palette.ts`; `DEFAULT_STYLE` and `DEFAULT_PALETTE` (`theme/catalog.ts`) read them,
 and the generator checks there is exactly one of each. `public/pre-paint.js` says the same two ids so the first frame is the
 default look; `tests/unit/pre-paint.test.ts` fails if the two ever differ.

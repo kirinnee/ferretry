@@ -42,7 +42,7 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 ## Topic
 
-**A topic is no agenda item** (owner, 25 Dec 2026: "topic is not an agenda … it doesn't ask for anything"). It is in no list of items and in no
+**A topic is no agenda item**. It is in no list of items and in no
 number: not the chip above the composer, its list, the tab beside the chat, the number on the menu, a ferret's row, the first page, the stop message or
 `in: 'me'`. The Agenda's lists leave it out where they are read (`ITEM_KINDS` in `plugins/agenda/app/lib/ask-find.ts`). A new `got-it` a ferret writes
 with `need: not-needed` asks nothing, so it is refused in one sentence that names `fy topic new`; what stands already is left as it is.
@@ -125,7 +125,7 @@ its own, `ask_objects.action`) and never a document.
 
 ## A lead ferret tidies its own topics
 
-The owner (29 Dec 2026): "allow them to close topics, delete topics, merge ...". A **lead** ferret may `fy topic close <id> --why`, `fy topic open <id>`
+A **lead** ferret may `fy topic close <id> --why`, `fy topic open <id>`
 and `fy topic delete <id> --why` (`POST /v1/topics/:id/close|open|delete`) with no Request and no agenda item: the act stands as one line for the
 owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed" on the topics page).
 
@@ -205,7 +205,7 @@ No row is rewritten. A topic operation on an existing item works under its exist
 ## One-off requests
 
 A code to type, a sign-in to approve, a login that ended: each is **said once**, by the request itself. No producer makes a topic or an agenda
-beside it (the owner, 25 Dec 2026: "make sure requests and agendas are two different things"), and a Request raised with
+beside it, and a Request raised with
 `AsksApiV2.raiseRequest` that names no topic is on none.
 
 **What an older build made.** Beside each request it made a small agenda (raise key `oneoff:<key>`, `oneOffKey`) and a topic

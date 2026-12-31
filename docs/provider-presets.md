@@ -421,8 +421,8 @@ Clone ([account-model.md](account-model.md)) copies an environment login as its 
 secret NAMES, its preset, its references, its Codex provider and its halves. The keys it names follow in ONE
 sealed copy the source confirms with a passkey, so the cloned runtime works on arrival; the preview lists them
 ("Copy 1 API key with the logins: ZAI*API_KEY") and what the target still needs ("uses your AWS profile acme
-on work-linux"). A signed-in login is **not** copied — owner decision 2026-10-20, "don't copy sign-in, copy env
-var credentials only" ([secrets.md](secrets.md#sign-ins-are-not-copied-api-keys-are)) — and becomes an empty slot
+on work-linux"). A signed-in login is **not** copied, only a credential that works by an environment variable
+([secrets.md](secrets.md#sign-ins-are-not-copied-api-keys-are)) — and becomes an empty slot
 marked "Sign in on \_machine*". A runtime keeps the CLI it names.
 
 ## The catalogue, verified 2026-10-16

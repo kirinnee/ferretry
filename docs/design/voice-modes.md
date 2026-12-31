@@ -5,31 +5,14 @@ plans two cards: **&F1268 Live Chat Voice Mode** and **&F1269 Daemon Streams Voi
 the &F137 live-voice slices already merged or in review. Section 10 lists the choices only the owner
 makes; everything else here is a proposal a slice may correct when it measures something.
 
-The owner's words (2026-11-05, !A410), verbatim — first the request, then the refinement that sets the
-shape of this plan:
+What was asked, in plain words. First the request: allow voice to run on the device or to stream from the daemon. That opens the way to sending voice by RTC to a live-streaming model in the daemon, which injects the "send" itself, so nothing happens in the browser for live chat. For the modes that are not live chat, the transcript has to come back to the browser to be put in the box, even for real-time transcription. That makes three modes: transcribe, live-transcribe and live-chat. Live chat is started by a button; the conversation stops using the composer, and the ferret writes a `<voice>` summary of what to tell the person, always answering something first (a short "let me check") and then doing the work.
 
-> _"allow for on-device, or stream from daemon, which opens up the possibility of US just RTC-ing voice
-> to a livestream model in the daemon, which injects "send" for us, so there's nothing that happens here
-> (for live-chat mode). for non-livechat mode, the transcription will have to return back to the
-> browser, for injection. even for "real-time transcription"_
-> _so there are couple of modes: 1. transcribe 2. live-transcribe 3. live-chat_
-> _live chat can be triggered by a button, which the conversation just stops using the composer, and
-> goes into live-chat mode, and the ferret agents will need to inject <voice> or wtv output, to
-> summarioze what needs to be replied to the user concisely, and make them always reply something FIRST
-> then do some tasks. like say "like me check" or something."_
-
-> _"for multi-CPU and GPU mode, please make it such that it is opt in and user is aware that it will
-> break embed. users can also choose to do daemon-transcript (for voice mode) and on-device for ad-hoc
-> transcription. so there are two settings here: 1. ad-hoc 2. voice chat. for ad-hoc, it can be realtime
-> or non-real time (real-time can use REAL real-time model, or chunking technic). voicec-chat always
-> happen on daemon-side -- there's no reason not to, right? ad-hoc, users can choose daemonside, or
-> on-device, and if they choose on-device, ask them if they wanna use GPU/multi-CPU."_
+The refinement that sets the shape of this plan: multi-CPU and GPU use is opt-in, and the person is told that it breaks embedding. A person can choose daemon-side transcription (for voice mode) or on-device for ad-hoc dictation, so there are two settings: ad-hoc and voice chat. Ad-hoc can be real-time (a genuinely real-time model, or chunking) or not. Voice chat always runs on the daemon side, as there is no reason for it not to. For ad-hoc dictation the person chooses daemon-side or on-device, and on-device asks whether to use the GPU or several CPUs.
 
 Carried over from !A395 and the &F137 slices, and **not reopened here**: auto-send after a **1.5 s
 countdown** with **Hold** / **Send now**; read **only the last message**, describe code, tables and
 pictures, stop after **~60 s**; interrupt **by tap or key only**, **mic off while reading**; **free device
-voices** only; clean-up **Fix** style only in voice chat. And: _"use multiple GPU and CPU ... and how to
-let it not affect the main agent"_.
+voices** only; clean-up **Fix** style only in voice chat. And: use multiple GPUs and CPUs, without letting that affect the main agent.
 
 Paths are relative to the repository root. "Measured" means a number from a run cited here; everything
 else is an estimate and says so.
@@ -266,7 +249,7 @@ voice-worker` with Bun's advanced IPC — not a source path, which a compiled in
 
 ### 2.3.1 Built: the native engine, and what it measured
 
-Owner decision O2 was "WebAssembly first, native only if measured too slow". It was: the reply voice on WebAssembly took
+The decision (O2) was WebAssembly first, native only if it measures too slow. It did: the reply voice on WebAssembly took
 5.6 s to speak six words (it ran at 2.8× the time the speech lasts, where anything under 1× plays without gaps), so
 every reply had gaps. The native engine described above is now built for both engines (`packages/plugins/voice/daemon/lib/native/`):
 
@@ -490,7 +473,7 @@ be CBR, because variable-bitrate packet sizes are known to leak what was said.
 | Daemon-side cost      | None new: the session already exists                                                                                          | RTP depacketizing (libdatachannel can) **plus an Opus decoder** (a second native library)                                   |
 | Latency               | 40 ms units + the carrier's path (one leg on direct/WebRTC, two on relay)                                                     | ~20 ms framing + the path, but only where a peer-to-peer path exists                                                        |
 
-Speech recognition wants every sample more than it wants the last 20 ms. The owner's "RTC-ing voice"
+Speech recognition wants every sample more than it wants the last 20 ms. Voice over a real-time connection
 is satisfied in spirit — real-time audio to the machine — and when the WebRTC carrier wins, the voice
 stream **does** ride a peer-to-peer UDP path, as one more data channel.
 

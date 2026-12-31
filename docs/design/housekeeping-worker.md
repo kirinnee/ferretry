@@ -1,10 +1,7 @@
 # Housekeeping worker — stage 4 of the event-driven daemon
 
 Status: **in progress** — PR 0 and PR 1 merged, PR 2, PR 3 and PR 4 built, and Codex discovery moved after them (§4.1–§4.4) · Date: 2026-10-22 · Parent: [event-driven-daemon.md](event-driven-daemon.md) (stage 4) ·
-Sibling: [session-workers.md](session-workers.md) (stage 3, PR #701) · Owner directive, verbatim: _"use things
-like inotify, 1 thread per agent, fan into the daemon (daemon should just communicate)"_. Lead's ask: _"fleet
-refresh must be event-driven (only when runtime homes/config actually change) and run on the housekeeping
-worker."_
+Sibling: [session-workers.md](session-workers.md) (stage 3, PR #701) · Directive: use things like inotify, one thread per agent, and fan into the daemon, so that the daemon only communicates. Ask for this stage: fleet refresh is event-driven (it runs only when runtime homes or config actually change) and runs on the housekeeping worker.
 
 This is the research and the design for stage 4. It moves the fleet-wide jobs' file reads, parsing,
 credential reads and provider calls onto ONE housekeeping worker, and replaces the fleet refresh's timer with

@@ -1929,7 +1929,7 @@ is typed, and then puts the real sudo back before the second kernel check has no
 the rule carries on as if nothing happened. That is why the rule says it stops "if it notices", never "then". Nothing
 more is claimed.
 
-**Accepted risk (owner, 2026-11-01, re-confirmed 2026-11-02 (!A239) knowing a swap that puts everything back before the re-check may go UNDETECTED; `SIGN_IN_RULE_TERMINAL_RESIDUAL`, the second sentence of the one red block, drawn from the structured root flag on the sheet, the machine view, the passkey dialog and Settings, and printed by `fy rules`: "In the split second before typing, a ferret could swap in another program and read the password once. Ferretry stops the rule if it notices.").** The owner switched sudo rules on knowing this: in the split second between
+**Accepted risk, known when sudo rules are switched on: a swap that puts everything back before the re-check may go UNDETECTED (`SIGN_IN_RULE_TERMINAL_RESIDUAL`, the second sentence of the one red block, drawn from the structured root flag on the sheet, the machine view, the passkey dialog and Settings, and printed by `fy rules`: "In the split second before typing, a ferret could swap in another program and read the password once. Ferretry stops the rule if it notices.").** In the split second between
 Ferretry's last check of who is reading the terminal and the moment it types, a ferret could swap in its own program,
 and that program could read the password once. If Ferretry notices, it stops the rule and tells the owner, so the same
 approval can never be used to try again; a swap that is put back before the check is not noticed. A sudo rule also means every ferret can get root on this machine while the rule
@@ -2238,7 +2238,7 @@ still copy; rows that do not have the shape are not drawn either, and the panel 
 
 ### Sign-ins are not copied; API keys are
 
-**Owner decision, 2026-10-20: "don't copy sign-in, copy env var credentials only".** Cloning a machine
+**A clone copies environment-variable credentials only, never a sign-in.** Cloning a machine
 brings across everything that makes a runtime work by key, and nothing that makes it work by a signed-in
 account.
 
@@ -2488,8 +2488,7 @@ has paired, by name, and keeps the id each passkey prompt shows in the details o
 All three routes are `secrets` / `configure` ([grants.md](grants.md)), so a device switched off on that
 axis can do none of them. On top of that, **sealing for another machine wants a passkey proved for that
 act alone, every time** — an unlocked device is asked again, whatever `stepUpOnActions` says, exactly
-like adding a device (`clone-secrets` in `STEP_UP_ACTS`; owner decision 2026-10-20: "require the passkey
-again"). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere. **That is for a copy of secrets.
+like adding a device (`clone-secrets` in `STEP_UP_ACTS`). The owner at the machine — `fy` with the host's admin token — is not asked, as everywhere. **That is for a copy of secrets.
 A copy that carries accounts is the stricter `copy-accounts` on the source and `import-accounts` on the target, asked of every caller
 (the machine's own admin token included, which is therefore refused), from a device holding `secrets.configure` and `fleet.configure`:
 [Two passkeys](#two-passkeys-for-a-copy-of-accounts).**
@@ -2805,7 +2804,7 @@ writes itself. A host on another machine is refused today, and runs no wrapper a
 
 ## In every terminal: a secret you mark is in every terminal and job
 
-Design: Secrets › Scopes › Three ways in, #3 (the owner's words: "all terminals and process should contain it"). This is the
+Design: Secrets › Scopes › Three ways in, #3 (every terminal and every process holds it). This is the
 **least safe** of the three ways a secret reaches a program, and it is **off for every secret**.
 
 - **What it is.** The owner marks one secret **In every terminal** (Settings › Secrets, a switch beside each secret; `PUT` and
@@ -3238,7 +3237,7 @@ become a seventh holder. `housekeeping.enabled: false` in `daemon.json` runs the
 thread, as before the worker existed. The token reaches its provider or — for the idle bench and the CI budget,
 through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin is refused.
 
-**The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
+**The person's own terminal sign-in** (`store: host`) gets the same one read (its token is used for this read and nothing else),
 when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
 each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
 Logins open exactly two sign-in files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and beside them only Claude Code's account

@@ -187,7 +187,7 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
 
 ### The topic sigil is `#T`
 
-A topic is `#TN`. Kirin asked for a sign of its own (26 December 2026: "topic should use a different sigil"): an agenda item asks
+A topic is `#TN`, a sign of its own: an agenda item asks
 something, a topic never does, and one sign for both made every topic read as a question.
 
 - **The number is the ask's.** Topics are kept among the asks and share their counter, so `#T12` is the topic kept as `A12`: the
@@ -354,9 +354,9 @@ The picker inserts what the harness invokes, which is why `$` can insert `/name`
 harness ignores is a broken offer. That is not the same as rewriting an authored reference, which
 never happens.
 
-### The ladder has seven rungs (owner decision, 2026-12-26)
+### The ladder has seven rungs
 
-The owner asked that topics, projects and surfaces get the `@` ladder too — "they are official sigils now" — which REVERSES the earlier
+Topics, projects and surfaces are on the `@` ladder too, as official signs, which REVERSES the earlier
 rule that there is no fifth `@@@@@` tier. The ladder is now `@` files, `@@` ferrets, `@@@` agenda, `@@@@` tasks, `@@@@@` topics,
 `@@@@@@` projects and `@@@@@@@` **Open here**: terminals, pages (browser) and phones in ONE list. **Loops are not on the ladder**; they open
 only by their own sign `~`. The direct signs (`#` topics, `+` projects, `%` surfaces, `~` loops) stay exactly as they are.

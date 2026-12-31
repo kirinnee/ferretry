@@ -482,7 +482,8 @@ what was saved. An answer counts as given only when it was written to the agent:
 
 ## Restart only when it is needed
 
-Owner: "what's the restart for? restart should only be if we truly need to, like the underlying harness upgrade."
+A restart is not a routine step: it is taken only when something cannot be applied any other way, as when the
+harness underneath the ferret was upgraded.
 
 A ferret is **outdated** (the mark, `fy restart --outdated`, "Restart outdated (N)") only while a restart is the one
 thing that can apply something, and the daemon says WHICH in words. There are exactly these reasons:
@@ -632,8 +633,7 @@ the user-settings control and the `--rc` argv in the unit tests.
 
 ## The question tool is withheld from every ferret
 
-Owner decisions !A527 ("disable question tool, so we dont get blocked") and 2026-11-17 ("make sure ferrets dont use
-question tool"): **no ferret has the harness's question tool, an interactive one included, and there is no setting to
+**No ferret has the harness's question tool, an interactive one included, and there is no setting to
 turn it back on**, because a form only the pane shows stops a ferret nobody is watching. A ferret asks through the
 agenda instead (`fy agenda add`). Whatever the ferret's mode, each harness spells it the same way:
 
@@ -654,7 +654,7 @@ ferret launched with it on **Restart needed**. A record from before this reads a
 An interactive ferret's `AskUserQuestion` is offered as a question only when the daemon knows the question is
 open. Claude Code 2.1.281 writes the call to its transcript only in the same write as its answer, so the transcript says
 nothing while the form waits. The fixed layer used to put a `PreToolUse` hook in the overlay for that; **it no longer
-writes one** (M7, owner: "dont use hooks"). The conversation plugin's question watch
+writes one**. The conversation plugin's question watch
 (`questions/lib/watch.ts`) reads the pane instead, through the same form seam the answer driver uses:
 
 - a pane that shows Claude's own form — its rule and `☐ Header` chip or tab strip, exactly one selection cursor, and its

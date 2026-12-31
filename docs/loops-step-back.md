@@ -10,7 +10,7 @@ The loop stops asking for rounds when it is not converging. It trips on the firs
 
 ## The step back is gone
 
-Until 2026-12-28 the third CHANGES verdict in different code paths started a design review: one fresh reviewer answered `patch` or `redesign` with `fy round design`. **That step no longer exists** (owner decision 2026-12-28, "break cleanly, no old name kept"):
+Until 2026-12-28 the third CHANGES verdict in different code paths started a design review: one fresh reviewer answered `patch` or `redesign` with `fy round design`. **That step no longer exists**:
 
 - The judge's verdicts are `pass`, `another-round` and `stop`; it never steps back, whatever the needs name.
 - `fy round design` and its route are gone. A ferret that types it is refused, nothing is sent, exit 2, and the sentence says to write the opinion on the task with `fy task note`.

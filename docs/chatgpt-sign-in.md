@@ -4,8 +4,8 @@ A person signs in with their ChatGPT account, and Ferretry's built-in agent (`fe
 their ChatGPT plan on Responses API requests, with no API key. It is **our own** OAuth client, registered through OpenAI's
 documented open-source flow. It **never** reuses the Codex CLI's sign-in, its client id or its `auth.json`.
 
-Owner decision 2026-12-08 (via lizzette): give Ferretry an open-source licence first, then this login.
-**Status: built. The licence is in** (AGPL-3.0-only, owner decision 2026-12-08; `LICENSE` on `main` via PR 2877 and on `rebuild/5.0-after` via PR 2881).
+Ferretry gets an open-source licence first, then this login.
+**Status: built. The licence is in** (AGPL-3.0-only; `LICENSE` on `main` via PR 2877 and on `rebuild/5.0-after` via PR 2881).
 
 - Plugin: `packages/plugins/chatgpt-signin/` (login kind key `chatgpt`).
 - Source of the rules: <https://developers.openai.com/siwc/token-sharing-open-source> and the pages it links, fetched

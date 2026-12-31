@@ -39,7 +39,7 @@ It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.t
 | `connections`      | The carriers (direct, relay, tunnel, WebRTC) and the direct socket route: without it no browser can reach the daemon at all.         |
 
 Their **daemon halves** stay (the runner, the carriers, the sign-in), but three chat-set members have **no UI in simple mode**, because
-the owner's words for it are "just a chat … nothing else". They carry one more manifest flag, `simpleModeUi: 'hidden'`
+simple mode is just a chat and nothing else. They carry one more manifest flag, `simpleModeUi: 'hidden'`
 (`Manifest.simpleModeUi`, only meaningful with `chatSet: true`); the table says what each hides and what it keeps, and why.
 
 | Plugin           | Hidden in simple mode (its manifest `ui`)                                                                                                                    | Kept                                                                                                                                                                                                                                                   | Why kept                                                                                                                                                                                                                                                             |

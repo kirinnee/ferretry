@@ -1,7 +1,6 @@
 # Shared history: one pool per harness, and an index that makes linking fast
 
-Status: design, 2026-11-16, card &F4326 (under &C58). Owner ask, verbatim: "history linking -- can we link with
-default history (default claude history) and codex share across all -- and it being FAST?"
+Status: design, 2026-11-16, card &F4326 (under &C58). The ask: link the histories (the default Claude history and Codex) so they are shared across all, and make it fast.
 
 This turns the parked "shared-history pooling (conversation's: an apply skips it and says so)" line in
 `packages/plugins/runtimes/ports-pending.json` back ON, and adds the index the owner's "FAST" needs.

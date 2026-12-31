@@ -57,7 +57,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   **What it cannot see it says: `not known`, never 0.** That is a call the page never reported on (an older page, a phone that slept or lost the link before it could say, a
   page closed in the call, a connection that broke for good) and a call in which the page's output was not running when some sound was scheduled (a sleeping phone). Sound that goes down after the last report makes the holes not known again until a later report fills them, so an old report never passes as the end. A pause between two lines begins at the later of the last sound's end and the moment the page sent the next line, so the person's own talk and the wait for text not yet written are no pause (and a line heard only after the voice's own making time IS a pause: it is a wait the person hears, also counted in the first sound). Never tried with a real phone and a real relay.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
-  commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
+  commas. **The first piece of a line is cut short**: a first piece of more than
   7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and
   nearest to five; with no such place it is cut at 7, never after "the", "a", "to", "of" and the like, and never leaving fewer
   than 3 words behind. The pieces after it are cut as described next. **The first unit with sound goes down at once** when
@@ -203,7 +203,7 @@ By part (Intel 4 CPU, 12-word first sentence, before → after): the call to the
 
 **Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8. **Since 2026-12-28 two on Intel and AMD from 4 to 7 processors**: on GitHub's 4-processor computers, where two processors are one core, two threads made six words in 0.39 to 0.77 s on three chips and three in 0.45 to 0.90. The Intel numbers above are from a server whose four processors were four cores: there the third thread was worth 0.15 s, and the daemon cannot tell the two apart (hearing goes by the same rule). What it buys everywhere is a processor left free.
 
-**What hearing loses while both run** (a 5 s sentence heard while a long reply is being made, last word to message): Intel 8 CPU 1481 alone, 1480 with 4 reply threads (nothing); Intel 4 CPU 1959 alone, 1802 with 3 threads, 2040 with 4 (inside the noise, n = 8). **ARM 4 vCPU 1161 alone, 1400 over the old two threads (+21 %), 1559 over three (+34 %; +11 % against today)**: the words are ready as soon as before (289 against 276 ms), the end of speech is noticed 0.4 s later because hearing's three threads and the reply's three share four cores. It happens only while somebody talks over a reply. Owner decision for lori: three threads from 4 cores.
+**What hearing loses while both run** (a 5 s sentence heard while a long reply is being made, last word to message): Intel 8 CPU 1481 alone, 1480 with 4 reply threads (nothing); Intel 4 CPU 1959 alone, 1802 with 3 threads, 2040 with 4 (inside the noise, n = 8). **ARM 4 vCPU 1161 alone, 1400 over the old two threads (+21 %), 1559 over three (+34 %; +11 % against today)**: the words are ready as soon as before (289 against 276 ms), the end of speech is noticed 0.4 s later because hearing's three threads and the reply's three share four cores. It happens only while somebody talks over a reply. Hence three threads from 4 cores.
 
 **The gap between piece 1 and piece 2** (sum of the downlink units of a line that are not full sound, ms; 0 = none): Intel 8 and 4 CPU 0 at every cell; Intel 2 CPU (one thread) 0 for one piece, a median of 160 and p90 of 280 ms for a line of three sentences; ARM 4 vCPU 0 with three threads.
 
@@ -264,7 +264,7 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
 ### The phone's own voice (B5-12)
 
 **Built.** Settings › Voice › Voice mode › **Reply voice source** has a third choice between "On this machine" and
-"ElevenLabs": **Phone's own voice** (owner, 2026-12-12: "for voice mode, why not allow the default voice too?"). It is the
+"ElevenLabs": **Phone's own voice**. It is the
 voice already on the device (`speechSynthesis`, the same speaker Read aloud uses), so there is **nothing to download** and the
 text never leaves the device.
 

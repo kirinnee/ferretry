@@ -1,8 +1,6 @@
 # Clashing work waits its turn
 
-Status: **built** (owner decision taken: merge only) · Date: 2026-11-06 · Card: &I38 · Owner's Go on !A423, verbatim: _"make sure that features that
-will conflcit gets "queued up", and add depends on on the board, and wait for that feature to be built before
-merging."_
+Status: **built** (owner decision taken: merge only) · Date: 2026-11-06 · Card: &I38 · The go-ahead was: features that would conflict are queued up, with dependencies on the board, and the later one waits for the earlier feature to be built before it merges.
 
 Paths are relative to `packages/daemon/` unless they start with `packages/`, `scripts/` or `docs/`.
 

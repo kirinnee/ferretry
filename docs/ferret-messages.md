@@ -151,8 +151,7 @@ message and each picture once after them.
 
 ## Notices from Ferretry itself
 
-**No tag and no footer, on anything** (the owner, 2026-10-30: "there should not be any append or prepend on
-any feature"). A message Ferretry types into a session on its own account is plain sentences with Ferretry
+**No tag and no footer, on anything**. A message Ferretry types into a session on its own account is plain sentences with Ferretry
 — or its Warden — as their subject ("Ferretry restarted you mid-turn…", "Ferretry's Warden resumed you…",
 "Ferretry could not confirm your message to…"), so the agent reads whose it is from the words themselves.
 Who it is from is METADATA the app reads, never text: a queued message's `by` (`QueuedMessage.by`), and a
@@ -190,8 +189,7 @@ alone the offer says to update this machine's daemon instead of offering the ask
 
 ## What the board types into a chat
 
-No board news reaches a chat (the owner, 2026-10-30: "there should not be any append or prepend on any
-feature"). A task's move, block, unblock, drop, reopen or done is never typed into the lead's chat, alone
+No board news reaches a chat. A task's move, block, unblock, drop, reopen or done is never typed into the lead's chat, alone
 or as a batched digest: the ferret that finished tells its lead in its own words (`fy signal done` reaches
 it through `fy wait`), the board shows the state, and the task's history keeps every event.
 

@@ -83,9 +83,8 @@ Exactly this, from `HYPERMEDIA_INSTRUCTION` in `packages/plugins/runtimes/daemon
 binary's name for `fy`). It is in every turn's context, so it is at most 20 lines: it names the part fences, the
 `fy-render` fence and its types and every reference sigil once, and every spec is one `fy render guide <part>` away,
 printed from the [guide below](#guide-for-agents). `fy render check <file|->` is the doccheck an agent can run on a
-message before sending it; nothing runs it for the agent. Its second line is the owner's explainer rule (2026-11-04: _"for explainers, make sure its ADHD Firendly
-(make sure you say that) and user hypermeida to walk user through things"_, _"give example to illustrate your
-points etc"_). Change it there and here together.
+message before sending it; nothing runs it for the agent. Its second line is the rule for explainers (ADHD-friendly, and it says so; hypermedia that walks the user
+through things; an example to illustrate each point). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
 [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message, that ferret's Queue panel

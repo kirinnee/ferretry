@@ -34,13 +34,11 @@ among them. Which carriers a daemon holds is the daemon's answer rather than the
 | **Direct** | The browser opens a WebSocket straight at the daemon, and runs a session on it. | Attempted first under **Auto** (§15), and in first contact (§14). |
 | **Relay**  | A Cloudflare Worker + Durable Object forwarding opaque frames it cannot read.   | The **default** carrier (§15). Up to four; Ferretry operates one. |
 
-**The default asks nothing; a choice exists for whoever wants one.** The owner decided on 2026-10-21
-that a person may choose a carrier per device and machine — Auto, direct only, WebRTC only, tunnel only or relay
-only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
-is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
-published, in its own order, then the hosted fallback). **The owner then said, on 2026-12-10, "also we should always go
-tunnel first -- can that work?", and on 2026-12-11 the unchosen default became the tunnel raced against the relay, but
-only for a machine that published a tunnel** (§15): a machine with none keeps the default it had, Relay (then the
+**The default asks nothing; a choice exists for whoever wants one.** A person may choose a carrier per device
+and machine — Auto, direct only, WebRTC only, tunnel only or relay only (§15) — and **Relay is the default**, with
+no Auto mode unless it is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
+published, in its own order, then the hosted fallback). **Where a machine published a tunnel, the unchosen default is
+the tunnel raced against the relay, and only there** (§15): a machine with none keeps the default it had, Relay (then the
 address paired over); the tunnel stays an owner opt-in per machine (the machine's tunnel switch), and the default never
 asks for one. A chosen "Relay only" still walks the relay alone. Auto stays an explicit option a person picks, never a
 default — direct first,
@@ -3415,9 +3413,8 @@ receives it cannot disagree by arithmetic.
 
 ## 15. The tunnel carrier, and the carrier choice
 
-Two owner decisions (2026-10-21) changed what §1 used to forbid: "can we choose between WebRTC,
-relay and Cloudflare tunnel? make it a choice … make the default WebRTC … can I give multiple
-Cloudflare accounts so multiple tunnels are possible?" This section is the contract for both the
+Two decisions changed what §1 used to forbid: a person may choose between WebRTC, relay and Cloudflare tunnel, and
+several Cloudflare accounts may each carry a tunnel. This section is the contract for both the
 **hosted tunnel carrier** and the **per-device choice** among carriers. The end-to-end session is
 untouched by either: every carrier below runs §6's handshake against the fingerprint pairing pinned,
 and §7's records, and nothing a carrier operator holds can read, alter or insert into it.
@@ -3435,7 +3432,7 @@ and §7's records, and nothing a carrier operator holds can read, alter or inser
 
 **A connection preference is per device and per machine**, chosen in the PWA's Settings › This
 device and in the Connection status popover, and stored in that browser keyed by the daemon's
-fingerprint. **The default is Relay, and where the machine published a tunnel it is the tunnel raced against the relay** (decision: the owner's 2026-12-10 words, "also we should always go tunnel first -- can that work?"): a machine with no stored choice and no published tunnel is walked the relay and then the address paired over, as before; one with a tunnel is walked tunnel first with the relay dialled alongside after a short head start, then the address paired over. The tunnel stays an owner opt-in per machine (the default never asks for one), and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
+fingerprint. **The default is Relay, and where the machine published a tunnel it is the tunnel raced against the relay**: a machine with no stored choice and no published tunnel is walked the relay and then the address paired over, as before; one with a tunnel is walked tunnel first with the relay dialled alongside after a short head start, then the address paired over. The tunnel stays an owner opt-in per machine (the default never asks for one), and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
 publishes the carriers it holds (§13), and the preference decides only which of them this browser
 walks, and in what order.
 

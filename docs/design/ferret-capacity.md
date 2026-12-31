@@ -1,6 +1,6 @@
 # Ferret capacity: starting a ferret waits for room instead of failing
 
-Status: **v1 BUILT 2026-12-22 (owner point 18, the "start line"; what it is and what it left out is the next section), the rest is plan, not built; decided D1 (a), D2 (b), D3 (c, dynamic) on 2026-11-06 (!A426); the build waits
+Status: **v1 BUILT (the "start line"; what it is and what it left out is the next section), the rest is plan, not built; decided D1 (a), D2 (b), D3 (c, dynamic); the build waits
 for C50 (plugin split) and C52 (compat removal).** Nothing in this document is implemented by the change
 that adds it. It plans card
 **&F1302 Ferret Capacity Requests**. The "Decisions" section records the three choices only the owner
@@ -8,9 +8,8 @@ makes; everything else here is a proposal a slice may correct when it measures s
 
 ## What v1 built (2026-12-22)
 
-The owner asked (point 18, 2026-12-22): _"is there a work queue (when people wanna request auto ferrets, we need to be
-under certain load, and have a hook to let them know there's enough load to start? is it some queue?)"_ The smallest
-useful answer is built; it is described for a user in [../ferret-limits.md](../ferret-limits.md) (the start line).
+A start the machine is too loaded for waits in a queue instead of failing, and whoever asked is told when there is
+room to start. The smallest useful answer is built; it is described for a user in [../ferret-limits.md](../ferret-limits.md) (the start line).
 
 Built (D1 (a) only, plus one signal of D3 that the owner re-opened on 2026-12-22: the machine's whole pressure):
 
@@ -40,9 +39,7 @@ ceiling and `capacity.yaml` (D3: v1 reuses the load guard's hold, with the PSI s
 `queue_full` and per-lead queue bounds (v1 has one fixed bound of 200 on the machine); voice's reservation; the agenda notice
 when the machine is too small; the Warden's, the board's and loops' starts waiting (they keep their own retries).
 
-The owner's words (card &F1302), verbatim:
-
-> _"starting a ferret waits for free capacity instead of failing"_
+What was asked: starting a ferret waits for free capacity instead of failing.
 
 Paths are relative to the repository root. "Measured" means a number from a run cited here; everything
 else is an estimate and says so.

@@ -192,8 +192,7 @@ stateDiagram-v2
    and a lead runs `task pr:ready`; it rejoins the queue like any READY PR, oldest first. Only the cutter ever
    pushes `train/<n>`.
 
-**Why eject at once, not hold the train for a fix** (decided 2026-12-18 by delorise, delegated by the owner on
-!A778): with one train at a time, a held train makes every member wait for the slowest fix. In the simulation,
+**Why eject at once, not hold the train for a fix**: with one train at a time, a held train makes every member wait for the slowest fix. In the simulation,
 ejecting at once cuts the worst p90 from ~18 h to ~7 h for ~$1.33 a day, at ~5.5 ejections a day instead of ~1.8
 ([evidence](./merge-train-evidence.md#what-the-policy-choices-cost)). `onRed.mode: fix-hold` still exists (one fix
 round, `onRed.fixWaitMinutes`, clash fixes handed to the cutter as `train.ts fix <sha>` with a `Train-Fix-For:`
