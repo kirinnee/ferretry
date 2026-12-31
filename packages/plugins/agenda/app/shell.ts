@@ -51,7 +51,6 @@ export {
   composerQuoteTarget,
   type RequestAlong,
   RequestAlongProvider,
-  useRequestAlong,
   databaseName,
   daemonFerretScope,
   daemonOfClient,
