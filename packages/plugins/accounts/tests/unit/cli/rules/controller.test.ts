@@ -59,7 +59,7 @@ const SITE_VIEW = {
 const TERMINAL_VIEW = {
   ...SITE_VIEW,
   id: TERMINAL_RULE,
-  place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+  place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' },
   flags: ['root'],
 } as unknown as SignInRuleView;
 
@@ -229,10 +229,10 @@ describe('fy rules (controller)', () => {
     const { controller, gateway, said } = rig();
     gateway.staged = stagedOf({
       root: true,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
-      does: 'Ferretry types your sudo password for any ferret on kirin-box, without asking.',
+      place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' },
+      does: 'Ferretry types your sudo password for any ferret on mara-desk, without asking.',
       rows: [
-        { label: 'Machine', value: 'kirin-box' },
+        { label: 'Machine', value: 'mara-desk' },
         { label: 'Types', value: 'the sudo password' },
         { label: 'Who', value: 'Any ferret on this machine' },
         { label: 'Until', value: '2026-11-02 09:55 UTC' },
@@ -241,8 +241,8 @@ describe('fy rules (controller)', () => {
     });
     await controller.add(SIGN_IN, {});
     should(said.slice(0, 11)).eql([
-      '  Ferretry types your sudo password for any ferret on kirin-box, without asking.',
-      '  Machine  kirin-box',
+      '  Ferretry types your sudo password for any ferret on mara-desk, without asking.',
+      '  Machine  mara-desk',
       '  Types    the sudo password',
       '  Who      Any ferret on this machine',
       '  Until    2026-11-02 09:55 UTC',

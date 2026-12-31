@@ -139,7 +139,7 @@ function sighting(over: Partial<GrantSighting> = {}, listing?: Partial<GrantSigh
     sessionId: SESSION,
     facts,
     matchKey:
-      'matchKey' in over ? over.matchKey : facts.kind === 'page' ? new URL(facts.origin).host : 'sudo@kirin-box',
+      'matchKey' in over ? over.matchKey : facts.kind === 'page' ? new URL(facts.origin).host : 'sudo@mara-desk',
     fields: LOGIN_FIELDS,
     listing: { accounts: [account()], signIns: [site()], ...listing },
     keys: new Map([['GITHUB' as AccountId, KEY]]),
@@ -410,16 +410,16 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
       surface: 'terminal',
       fields: new Set(['password']),
       pins: {
-        placeKeys: ['sudo@kirin-box'],
+        placeKeys: ['sudo@mara-desk'],
         recipeVersion: undefined,
         // A rule pins the prompt the owner's own taps went into.
-        identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
+        identities: [identityOf(terminal(), 'sudo@mara-desk') as string],
       },
     });
   const sudoListing = {
-    signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })],
+    signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' } })],
   };
-  const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@kirin-box'): GrantSighting =>
+  const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@mara-desk'): GrantSighting =>
     sighting({ facts, matchKey, fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }] }, sudoListing);
 
   it('S124 should fill a proved, setuid-root sudo prompt in line mode with echo off', () => {
@@ -444,13 +444,13 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
   ];
   for (const row of rows)
     it(`S124 I229 should not fill ${row.name}: ${row.reason}`, () => {
-      // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@kirin-box;
+      // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@mara-desk;
       // the row still proves the checks behind it on their own.
       should(reasonOf(sudoGrant(), sudoSeen(row.facts))).equal(row.reason);
     });
 
   it('should not fill su or doas at a grant pinned to sudo, nor another machine’s sudo', () => {
-    should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@kirin-box'))).equal('not-here');
+    should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@mara-desk'))).equal('not-here');
     should(reasonOf(sudoGrant(), sudoSeen(terminal(), 'sudo@other-box'))).equal('not-here');
     // An unproved program has no key at all.
     should(
@@ -473,7 +473,7 @@ describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid r
     const seen = sighting(
       {
         facts: terminal(),
-        matchKey: 'sudo@kirin-box',
+        matchKey: 'sudo@mara-desk',
         fields: [{ id: 'value', label: 'Username', sensitivity: 'plain' }],
       },
       sudoListing,
@@ -728,14 +728,14 @@ describe('Appendix D: what a grant may type, and where', () => {
       surface: 'terminal',
       fields: new Set(['password']),
       pins: {
-        placeKeys: ['sudo@kirin-box'],
+        placeKeys: ['sudo@mara-desk'],
         recipeVersion: undefined,
-        identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
+        identities: [identityOf(terminal(), 'sudo@mara-desk') as string],
       },
     });
-  const sudoListing = { signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })] };
+  const sudoListing = { signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' } })] };
   const secretField = [{ id: 'value', label: 'Password', sensitivity: 'secret' as const }];
-  const sudoSeen = (facts: TerminalFacts, matchKey: string | null = 'sudo@kirin-box'): GrantSighting =>
+  const sudoSeen = (facts: TerminalFacts, matchKey: string | null = 'sudo@mara-desk'): GrantSighting =>
     sighting({ facts, matchKey: matchKey ?? undefined, fields: secretField }, sudoListing);
 
   it('I212 should type only after every check passes, and a code only when its tick is on the grant', () => {
@@ -795,8 +795,8 @@ describe('Appendix D: what a grant may type, and where', () => {
     for (const make of [ruleGrant]) {
       should(reasonOf(sudoGrant(make), sudoSeen(terminal()))).equal('filled');
       // Another program, another host, or no proof of which program: never filled.
-      should(reasonOf(sudoGrant(make), sudoSeen(terminal({ program: 'su' }), 'su@kirin-box'))).equal('not-here');
-      should(reasonOf(sudoGrant(make), sudoSeen(terminal({ program: 'ssh' }), 'ssh@kirin-box'))).oneOf(
+      should(reasonOf(sudoGrant(make), sudoSeen(terminal({ program: 'su' }), 'su@mara-desk'))).equal('not-here');
+      should(reasonOf(sudoGrant(make), sudoSeen(terminal({ program: 'ssh' }), 'ssh@mara-desk'))).oneOf(
         'not-here',
         'not-proved',
       );
@@ -809,7 +809,7 @@ describe('Appendix D: what a grant may type, and where', () => {
       const username = sighting(
         {
           facts: terminal(),
-          matchKey: 'sudo@kirin-box',
+          matchKey: 'sudo@mara-desk',
           fields: [{ id: 'value', label: 'User', sensitivity: 'plain' }],
         },
         sudoListing,
@@ -838,7 +838,7 @@ describe('Appendix D: what a grant may type, and where', () => {
         sighting(
           {
             facts: terminal(),
-            matchKey: 'sudo@kirin-box',
+            matchKey: 'sudo@mara-desk',
             fields: [{ id: 'value', label: 'Code', sensitivity: 'code' }],
           },
           sudoListing,

@@ -77,15 +77,15 @@ describe('a sign-in id', () => {
 describe('a place and the keys it is matched on (invariant 9)', () => {
   it('should give the keys the daemon derives for a target: the page host, program@host, ssh@destination', () => {
     expect(placeKeys(site(['github.com', 'localhost:8443'], ['github.com']))).toEqual(['github.com', 'localhost:8443']);
-    expect(placeKeys(terminal('sudo', 'kirin-box'))).toEqual(['sudo@kirin-box']);
-    expect(placeKeys(terminal('ssh', 'kirin-box', 'build.example.com'))).toEqual(['ssh@build.example.com']);
+    expect(placeKeys(terminal('sudo', 'mara-desk'))).toEqual(['sudo@mara-desk']);
+    expect(placeKeys(terminal('ssh', 'mara-desk', 'build.example.com'))).toEqual(['ssh@build.example.com']);
   });
 
   it('I129 should match exactly: no look-alike, no parent or child domain, no other program, no other destination', () => {
     // Arrange
     const github = site(['github.com']);
-    const sudo = terminal('sudo', 'kirin-box');
-    const ssh = terminal('ssh', 'kirin-box', 'build.example.com');
+    const sudo = terminal('sudo', 'mara-desk');
+    const ssh = terminal('ssh', 'mara-desk', 'build.example.com');
 
     // Act / Assert
     expect(signInMatches(github, 'github.com')).toBe(true);
@@ -98,11 +98,11 @@ describe('a place and the keys it is matched on (invariant 9)', () => {
       'github.com:443',
     ])
       expect(signInMatches(github, key)).toBe(false);
-    expect(signInMatches(sudo, 'sudo@kirin-box')).toBe(true);
-    for (const key of ['su@kirin-box', 'sudo@other-box', 'sudo@kirin-box.local', 'kirin-box'])
+    expect(signInMatches(sudo, 'sudo@mara-desk')).toBe(true);
+    for (const key of ['su@mara-desk', 'sudo@other-box', 'sudo@mara-desk.local', 'mara-desk'])
       expect(signInMatches(sudo, key)).toBe(false);
     expect(signInMatches(ssh, 'ssh@build.example.com')).toBe(true);
-    for (const key of ['ssh@build.example.org', 'ssh@kirin-box', 'scp@build.example.com'])
+    for (const key of ['ssh@build.example.org', 'ssh@mara-desk', 'scp@build.example.com'])
       expect(signInMatches(ssh, key)).toBe(false);
     expect(signInMatches(github, undefined)).toBe(false);
   });
@@ -116,13 +116,13 @@ describe('a place and the keys it is matched on (invariant 9)', () => {
   it('should refuse a place that is not one', () => {
     expect(PlaceSchema.safeParse(site([])).success).toBe(false);
     expect(PlaceSchema.safeParse(site(['GitHub.com'])).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('sudo', 'kirin-box', 'elsewhere')).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('Sudo', 'kirin-box')).success).toBe(false);
+    expect(PlaceSchema.safeParse(terminal('sudo', 'mara-desk', 'elsewhere')).success).toBe(false);
+    expect(PlaceSchema.safeParse(terminal('Sudo', 'mara-desk')).success).toBe(false);
     expect(PlaceSchema.safeParse({ kind: 'site', domains: ['a.example'], match: [], extra: 1 }).success).toBe(false);
-    expect(PlaceSchema.safeParse(terminal('scp', 'kirin-box', 'files.example.com')).success).toBe(true);
+    expect(PlaceSchema.safeParse(terminal('scp', 'mara-desk', 'files.example.com')).success).toBe(true);
     // ssh, scp and sftp name where they go: without it, this machine's name would be read as the destination (L2).
     for (const tool of ['ssh', 'scp', 'sftp'])
-      expect(PlaceSchema.safeParse(terminal(tool, 'kirin-box')).success).toBe(false);
+      expect(PlaceSchema.safeParse(terminal(tool, 'mara-desk')).success).toBe(false);
   });
 });
 
@@ -172,7 +172,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     {
       [SI(1)]: signIn(1, site(['accounts.google.com'])),
       [SI(2)]: signIn(2, site(['vercel.com']), { method: { kind: 'google', viaKey: KEY(1) } }),
-      [SI(3)]: signIn(2, terminal('vercel', 'kirin-box')),
+      [SI(3)]: signIn(2, terminal('vercel', 'mara-desk')),
       // A second account on the same site is two sign-ins there, which is allowed.
       [SI(4)]: signIn(3, site(['vercel.com'])),
     },
@@ -194,7 +194,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     );
     const terminalTwice = index(
       { A: account(1) },
-      { [SI(1)]: signIn(1, terminal('sudo', 'kirin-box')), [SI(2)]: signIn(1, terminal('sudo', 'kirin-box')) },
+      { [SI(1)]: signIn(1, terminal('sudo', 'mara-desk')), [SI(2)]: signIn(1, terminal('sudo', 'mara-desk')) },
     );
 
     // Act / Assert
@@ -220,7 +220,7 @@ describe('the account index (format 1) and the store’s rules', () => {
       index({ A: account(1) }, { [SI(1)]: signIn(1, site(['a.example']), via(KEY(9))) }),
       index(
         { A: account(1), B: account(2) },
-        { [SI(1)]: signIn(1, site(['a.example']), via(KEY(2))), [SI(2)]: signIn(2, terminal('sudo', 'kirin-box')) },
+        { [SI(1)]: signIn(1, site(['a.example']), via(KEY(2))), [SI(2)]: signIn(2, terminal('sudo', 'mara-desk')) },
       ),
       index(
         { A: account(1), B: account(2) },
@@ -370,7 +370,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     // Arrange
     const many = Object.fromEntries(Array.from({ length: 257 }, (_, n) => [`A${String(n)}`, account(n)]));
     const spread = Object.fromEntries(
-      Array.from({ length: 513 }, (_, n) => [SI(n), signIn(n % 33, terminal(`tool${String(n)}`, 'kirin-box'))]),
+      Array.from({ length: 513 }, (_, n) => [SI(n), signIn(n % 33, terminal(`tool${String(n)}`, 'mara-desk'))]),
     );
     const owners = Object.fromEntries(Array.from({ length: 33 }, (_, n) => [`A${String(n)}`, account(n)]));
 
@@ -387,7 +387,7 @@ describe('the account index (format 1) and the store’s rules', () => {
     const signIns = Object.fromEntries(
       Array.from({ length: MAX_SIGN_INS_PER_ACCOUNT + 1 }, (_, n) => [
         SI(n),
-        signIn(1, terminal(`tool${String(n)}`, 'kirin-box')),
+        signIn(1, terminal(`tool${String(n)}`, 'mara-desk')),
       ]),
     );
     expect(AccountIndexDocumentSchema.safeParse(index({ A: account(1) }, signIns)).success).toBe(false);
@@ -1132,7 +1132,7 @@ describe('the account wire shapes (invariant 1, the protocol half)', () => {
 describe('config/account-defaults.yaml', () => {
   it('should accept the owner’s sites, projects and folders', () => {
     const file = {
-      sites: { 'app.clickup.com': 'CLICKUP_A', 'sudo@kirin-box': 'KIRIN' },
+      sites: { 'app.clickup.com': 'CLICKUP_A', 'sudo@mara-desk': 'KIRIN' },
       projects: { ferretry: { 'app.clickup.com': 'CLICKUP_B' } },
       folders: {
         '~/Workspace/personal/scratch': { 'github.com': 'GITHUB_WORK' },

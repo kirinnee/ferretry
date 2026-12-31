@@ -120,8 +120,7 @@ export function isSignInSecretName(name: string): boolean {
 }
 
 /**
- * The name of a secret a copy MAY carry: a key a person stored, never a sign-in (owner decision 2026-10-20: "don't
- * copy sign-in, copy env var credentials only"). A BRAND, so a sign-in's name cannot reach a bundle by forgetting a
+ * The name of a secret a copy MAY carry: a key a person stored, never a sign-in. A BRAND, so a sign-in's name cannot reach a bundle by forgetting a
  * check: there is no other way to make one than to parse through here.
  */
 export const CloneableSecretNameSchema = SecretNameSchema.refine(

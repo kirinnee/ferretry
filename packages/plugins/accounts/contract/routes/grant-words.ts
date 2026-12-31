@@ -3,7 +3,7 @@ import { LoginFieldRoleSchema } from './login-entries.ts';
 
 /**
  * THE WORDS AND LIMITS A PRE-APPROVED FILL SHARES (the checks the task plans carried that the switch and the grant do
- * not own). Task plans are gone (owner ruling 17 Dec, "Task plans: dropped. A grant covers what a plan pre-approved."):
+ * not own). Task plans are gone:
  * what is left here is what a standing sign-in rule still reads, until the rules go too, and the terminal-tool list
  * every grant fill obeys. The Vault keeps a text copy of the three declarations it needs (`vault-parity.test.ts`).
  */

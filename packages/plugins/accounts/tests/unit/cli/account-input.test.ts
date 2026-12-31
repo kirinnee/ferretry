@@ -27,7 +27,7 @@ const messageOf = (run: () => unknown): string => {
 
 describe('the handles a verb takes', () => {
   it('should trim an account handle and refuse one that is not uppercase letters, digits and underscores', () => {
-    should(accountHandle('  SUDO_KIRIN_BOX ')).equal('SUDO_KIRIN_BOX');
+    should(accountHandle('  SUDO_MARA_DESK ')).equal('SUDO_MARA_DESK');
     should(messageOf(() => accountHandle('sudo kirin'))).containEql('"sudo kirin" is not a usable account handle');
   });
 
@@ -97,7 +97,7 @@ describe('namesPlace', () => {
 describe('placeOf', () => {
   const site: Place = { kind: 'site', domains: ['accounts.google.com'], match: ['vercel.com'] };
   const ssh: Place = { kind: 'terminal', tool: 'ssh', host: 'laptop', dest: 'build.example.com' };
-  const sudo: Place = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' };
+  const sudo: Place = { kind: 'terminal', tool: 'sudo', host: 'mara-desk' };
 
   it('should make a site from login domains and what it is for, normalising each host', () => {
     should(placeOf({ domain: ['https://Accounts.Google.com/login'], for: ['Vercel.com'] })).eql(site);
@@ -111,7 +111,7 @@ describe('placeOf', () => {
   });
 
   it('should make a terminal from the tool and host, lowercased and trimmed, with a destination for ssh', () => {
-    should(placeOf({ tool: ' SUDO ', host: 'Kirin-Box' })).eql(sudo);
+    should(placeOf({ tool: ' SUDO ', host: 'Mara-Desk' })).eql(sudo);
     should(placeOf({ tool: 'ssh', host: 'laptop', dest: ' Build.Example.com ' })).eql(ssh);
   });
 

@@ -1,5 +1,5 @@
 /**
- * THE JUST-IN-TIME GRANT CARD (W1-9, owner ruling 17 Dec: https://ferretry-secrets.pages.dev/grant/ "The modal"). The
+ * THE JUST-IN-TIME GRANT CARD. The
  * Requests modal draws it under the header line that names the ferret, account, site and profile.
  *
  * - A WHOLE CHAIN lists every sign-in, root first, and takes ONE yes.

@@ -73,8 +73,7 @@ export interface BoundInputHolds extends InputHolds {
  *   (the ferret, the warden and the owner's tools alike, I119); a card of only codes lets `keys` and `type` through (I32) on a TERMINAL; a PAGE is frozen whole while any card waits on it.
  *
  * **Nothing here refuses a read.** A delivered value takes no hold: no terminal is quarantined, no page is held and no
- * reader is closed while the daemon boots (owner decisions !A607, 2026-11-23, and 2026-12-17: "the 2-minute screen lock
- * blocks everything, which makes everything very slow. You're gonna remove that"). A read is answered whole and the
+ * reader is closed while the daemon boots: a lock on reads slowed everything down. A read is answered whole and the
  * redaction window masks the typed value (docs/input-requests.md, "No lock after an answer").
  *
  * A `TargetRef` names no ferret, so every session with a pending card is asked: a key two ferrets share is held for

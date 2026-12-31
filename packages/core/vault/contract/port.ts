@@ -202,7 +202,7 @@ export interface VaultApi {
    * terminal or job being opened, resolved afresh and kept by nothing. A marked secret the store no longer holds (or a
    * store that cannot be read) refuses the whole answer, naming the secret and never a value, so the open is refused.
    * Additive, and handed to Terminals ALONE (`EVERY_TERMINAL_READER`): it is the third place a value leaves the Vault, and
-   * the one the owner asked for ("all terminals and process should contain it"). Absent for every other needer.
+   * the one that exists so every terminal, and every process started from one, holds the marked secrets. Absent for every other needer.
    */
   everyTerminalEnvironment?(): Promise<EveryTerminalOutcome>;
   /** Input requests: a ferret raises one, the owner answers on its card. */

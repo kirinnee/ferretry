@@ -2,7 +2,7 @@ import { type AccountDefaultsFile, type AccountDefaultsRepoint } from './routes/
 import { type AccountId, type AccountSwitch } from './wire.ts';
 
 /**
- * THE ACCOUNT SWITCH AS PURE FUNCTIONS (W1-10; owner ruling 17 Dec, docs/input-requests.md "The account switch").
+ * THE ACCOUNT SWITCH AS PURE FUNCTIONS (docs/input-requests.md "The account switch").
  * Nothing here reads a store or a clock: the caller hands in the file and gets the file, or a sentence, back.
  *
  * - {@link accountSwitchOf}: the switch in effect. It is the owner's entry and nothing else: no entry reads as Ask

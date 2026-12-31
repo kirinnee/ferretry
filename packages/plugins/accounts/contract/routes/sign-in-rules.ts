@@ -104,7 +104,7 @@ const SIGN_IN_RULE_TERMINAL_MAX_DAYS = 7;
 export const SIGN_IN_RULE_TERMINAL_DEFAULT_SECONDS = SIGN_IN_RULE_TERMINAL_DEFAULT_DAYS * DAY_SECONDS;
 export const SIGN_IN_RULE_TERMINAL_MAX_SECONDS = SIGN_IN_RULE_TERMINAL_MAX_DAYS * DAY_SECONDS;
 /**
- * THE ACCOUNT SWITCH'S RULE (W1-12, owner ruling 17 Dec): "Use automatically" has no fixed end, so the page rule it makes
+ * THE ACCOUNT SWITCH'S RULE: "Use automatically" has no fixed end, so the page rule it makes
  * is signed for ten years (the schema still needs a bound, and a rolled-back file must not outlive it) and PAUSES after
  * {@link SIGN_IN_SWITCH_UNUSED_DAYS} days unused instead. The old 30–90 day cap stays only on a rule made by hand.
  */

@@ -29,23 +29,23 @@ describe('AccountController add', () => {
       list: { ...LIST, accounts: [] },
       hidden: [PASSWORD],
     });
-    await controller.add(' SUDO_KIRIN_BOX ', { label: ' sudo on box ', username: ' kirin ' });
-    should(askedHidden).eql(['password for SUDO_KIRIN_BOX (hidden): ']);
+    await controller.add(' SUDO_MARA_DESK ', { label: ' sudo on box ', username: ' kirin ' });
+    should(askedHidden).eql(['password for SUDO_MARA_DESK (hidden): ']);
     should(gateway.calls.at(-1)).eql([
       'putAccount',
-      'SUDO_KIRIN_BOX',
+      'SUDO_MARA_DESK',
       { label: 'sudo on box', username: 'kirin', password: PASSWORD },
     ]);
-    should(said[0]).startWith('Added SUDO_KIRIN_BOX  sudo on box');
-    should(said[1]).containEql('SUDO_KIRIN_BOX has no sign-in yet').and.containEql('account site add SUDO_KIRIN_BOX');
+    should(said[0]).startWith('Added SUDO_MARA_DESK  sudo on box');
+    should(said[1]).containEql('SUDO_MARA_DESK has no sign-in yet').and.containEql('account site add SUDO_MARA_DESK');
     should(said.join('\n')).not.containEql(PASSWORD);
   });
 
   it('should save an account with no password when --no-password is given, and ask nothing', async () => {
     const { controller, gateway, askedHidden } = rig({ list: { ...LIST, accounts: [] } });
-    await controller.add('SUDO_KIRIN_BOX', { label: 'sudo', password: false });
+    await controller.add('SUDO_MARA_DESK', { label: 'sudo', password: false });
     should(askedHidden).eql([]);
-    should(gateway.calls.at(-1)).eql(['putAccount', 'SUDO_KIRIN_BOX', { label: 'sudo' }]);
+    should(gateway.calls.at(-1)).eql(['putAccount', 'SUDO_MARA_DESK', { label: 'sudo' }]);
   });
 
   it('should add the first sign-in too when a place is named, with the method when one is', async () => {
@@ -322,11 +322,11 @@ describe('AccountController defaults', () => {
     });
     should(project.said[0]).containEql('(project ferretry)');
     const folder = rig();
-    await folder.controller.defaultSet('sudo@kirin-box', 'SUDO_KIRIN', { folder: '~/scratch' });
+    await folder.controller.defaultSet('sudo@mara-desk', 'SUDO_KIRIN', { folder: '~/scratch' });
     should(folder.gateway.calls[0]?.[1]).eql({
       scope: 'folders',
       within: '~/scratch',
-      key: 'sudo@kirin-box',
+      key: 'sudo@mara-desk',
       account: 'SUDO_KIRIN',
     });
     should(folder.said[0]).containEql('(folder ~/scratch)');

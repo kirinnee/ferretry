@@ -3,7 +3,7 @@ import { AccountRefSchema } from './routes/accounts.ts';
 import { IdentityKeySchema } from './routes/identity-links.ts';
 
 /**
- * THE `sign_in` TOOL (W1-13; owner ruling 17 Dec, design "The sign_in tool"): a ferret names a SITE or a TOOL, and may add a
+ * THE `sign_in` TOOL (design "The sign_in tool"): a ferret names a SITE or a TOOL, and may add a
  * few words ("work") to choose among accounts. It never names a username or a password, and it never gets one back.
  *
  * - The call is STRICT: a field it does not list (a `username`, a `password`, a `code`) is refused, not ignored.

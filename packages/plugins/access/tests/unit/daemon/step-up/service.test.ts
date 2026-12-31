@@ -504,8 +504,8 @@ describe('StepUpService', () => {
       // Arrange
       const bytes = (text: string) => new TextEncoder().encode(text).length;
       const { service } = fixture({
-        deviceName: 'Kirin’s very long iPhone 17 Pro Max with a story',
-        machineName: 'AMER-D22HXVF42W',
+        deviceName: 'Mara’s very long Galaxy S25 smart phone with a story',
+        machineName: 'studio-laptop-1',
       });
 
       // Act
@@ -513,8 +513,8 @@ describe('StepUpService', () => {
 
       // Assert
       if (!options.ok) throw new Error(options.refusal);
-      should(options.value.user.name).equal('Kirin’s very long iPhone 17 Pro Max wit… → AMER-D22HXVF42W');
-      should(options.value.user.displayName).equal('Ferretry: Kirin’s very long iPhone 17 P… → AMER-D22HXVF42W');
+      should(options.value.user.name).equal('Mara’s very long Galaxy S25 smart phone… → studio-laptop-1');
+      should(options.value.user.displayName).equal('Ferretry: Mara’s very long Galaxy S25 s… → studio-laptop-1');
       should(bytes(options.value.user.name)).belowOrEqual(64);
       should(bytes(options.value.user.displayName)).belowOrEqual(64);
     });
@@ -1481,7 +1481,7 @@ class MemoryUnlockLedger implements UnlockLedgerPort {
   }
 }
 
-describe('StepUpService unlock across a restart (owner: "we don\'t need to authenticate every time the daemon updates")', () => {
+describe('StepUpService unlock across a restart', () => {
   const nextAssertion = (authenticator: Authenticator, signCount: number) =>
     assertionBody(authenticator, { auth: { signCount }, storedCount: signCount - 1 });
 

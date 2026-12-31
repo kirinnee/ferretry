@@ -89,7 +89,7 @@ export const signIn = (overrides: Partial<SignInSummary> = {}): SignInSummary =>
     ...overrides,
   }) as unknown as SignInSummary;
 
-/** GitHub (eligible), sudo on kirin-box, a sign-in via Google, and one the owner never tapped in. */
+/** GitHub (eligible), sudo on mara-desk, a sign-in via Google, and one the owner never tapped in. */
 export const listing = (): { accounts: AccountSummary[]; signIns: SignInSummary[]; keys: Map<string, string> } => ({
   accounts: [account(), account({ id: 'SUDO' as AccountId, label: 'sudo', username: undefined } as never)],
   signIns: [
@@ -97,8 +97,8 @@ export const listing = (): { accounts: AccountSummary[]; signIns: SignInSummary[
     signIn({
       id: SUDO,
       account: 'SUDO' as AccountId,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
-      observed: [{ ...tappedFact('sudo@kirin-box'), surface: 'terminal' }],
+      place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' },
+      observed: [{ ...tappedFact('sudo@mara-desk'), surface: 'terminal' }],
     } as never),
     signIn({ id: VIA_GOOGLE, method: { kind: 'google', via: 'GOOGLE' as AccountId } } as never),
     signIn({ id: UNTAPPED, place: { kind: 'site', domains: ['gitlab.com'], match: [] }, observed: [] } as never),

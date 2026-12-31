@@ -126,7 +126,7 @@ export const withSudoSignIn = (base: AccountList): AccountList =>
       {
         id: SI_SUDO,
         account: 'SUDO_BOX',
-        place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+        place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' },
         method: { kind: 'password' },
         createdAt: AT,
         updatedAt: AT,

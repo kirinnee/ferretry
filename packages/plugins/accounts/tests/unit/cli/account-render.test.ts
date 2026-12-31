@@ -59,8 +59,8 @@ describe('renderSignInLine', () => {
     should(renderSignInLine(signIn({ place: { kind: 'site', domains: [], match: ['vercel.com'] } }))).equal(
       `${SI(1)}  Password, site for vercel.com`,
     );
-    should(renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } }))).equal(
-      `${SI(1)}  Password, terminal sudo@kirin-box`,
+    should(renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' } }))).equal(
+      `${SI(1)}  Password, terminal sudo@mara-desk`,
     );
     should(
       renderSignInLine(signIn({ place: { kind: 'terminal', tool: 'ssh', host: 'laptop', dest: 'build.example.com' } })),
@@ -284,12 +284,12 @@ describe('renderDefaults', () => {
     const text = renderDefaults({
       sites: { 'github.com': 'GITHUB_WORK' },
       projects: { ferretry: { 'vercel.com': 'VERCEL_WORK' } },
-      folders: { '~/scratch': { 'sudo@kirin-box': 'SUDO_KIRIN' } },
+      folders: { '~/scratch': { 'sudo@mara-desk': 'SUDO_KIRIN' } },
     });
     should(text.split('\n')).eql([
       'github.com -> GITHUB_WORK  (every session on this machine)',
       'vercel.com -> VERCEL_WORK  (project ferretry)',
-      'sudo@kirin-box -> SUDO_KIRIN  (folder ~/scratch)',
+      'sudo@mara-desk -> SUDO_KIRIN  (folder ~/scratch)',
     ]);
   });
 });

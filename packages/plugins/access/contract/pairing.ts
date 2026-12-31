@@ -317,7 +317,7 @@ export type PairingGrantSet = (typeof PAIRING_GRANT_SETS)[number];
 export const PairingGrantSetSchema = z.enum(PAIRING_GRANT_SETS);
 
 /**
- * WHAT KIND OF DEVICE A CODE IS FOR (owner ruling 2026-12-17: "the 2-minute screen lock that blocks everything … it goes").
+ * WHAT KIND OF DEVICE A CODE IS FOR.
  *
  * - `phone` — the machine unlock is OFF for the device: its own screen lock is the check.
  * - `laptop` — the machine unlock is ON: a laptop browser left open has no phone lock to lean on.

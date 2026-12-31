@@ -67,7 +67,7 @@ async function source() {
     note: { text: 'private note', private: true },
   });
   await w.directory.addSignIn('GITHUB', { place: site('github.com') });
-  await w.directory.addSignIn('GITHUB', { place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
+  await w.directory.addSignIn('GITHUB', { place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' } });
   await w.directory.addFactor('GITHUB', { kind: 'sms', label: 'Phone', endsWith: '42' });
   await w.directory.addFactor('GITHUB', { kind: 'email', label: 'Mail', to: 'k***@example.com' });
   await w.directory.addFactor('GITHUB', { kind: 'push', label: 'Okta', app: 'okta-verify' });

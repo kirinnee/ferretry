@@ -40,9 +40,9 @@ describe('one account signs in at a place once', () => {
       'place_taken',
     );
     should((await w.directory.addSignIn('GITHUB_WORK', { place: site('github.com') })).account).equal('GITHUB_WORK');
-    const other = await w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'kirin-box') });
+    const other = await w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'mara-desk') });
     should(await refusal(w.directory.putSignIn(other.id, { place: site('github.com') }))).equal('place_taken');
-    should(await refusal(w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'kirin-box') }))).equal(
+    should(await refusal(w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'mara-desk') }))).equal(
       'place_taken',
     );
     // Changing a sign-in onto its own place is not a clash.
@@ -68,7 +68,7 @@ describe('a via link never dangles or loops', () => {
     await w.directory.putAccount('SITE', { label: 'Site' });
     await w.directory.putAccount('NOSITE', { label: 'Terminal only' });
     const google = await w.directory.addSignIn('GOOGLE', { place: site('accounts.google.com') });
-    await w.directory.addSignIn('NOSITE', { place: terminal('sudo', 'kirin-box') });
+    await w.directory.addSignIn('NOSITE', { place: terminal('sudo', 'mara-desk') });
     return { ...w, google };
   }
 
@@ -118,7 +118,7 @@ describe('these look like one account', () => {
     const w = world();
     await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirin', password: 'same-UNIQUE-pw-1' });
     await w.directory.putAccount('GH_BOX', {
-      label: 'gh on kirin-box',
+      label: 'gh on mara-desk',
       username: ' Kirin ',
       password: 'same-UNIQUE-pw-1',
     });
@@ -170,7 +170,7 @@ describe('merging two accounts', () => {
     await plantSeed(logins.accounts, 'FROM', SEED);
     await w.directory.addSignIn('KEEP', { place: site('github.com') });
     const moved = await w.directory.addSignIn('FROM', {
-      place: terminal('gh', 'kirin-box'),
+      place: terminal('gh', 'mara-desk'),
       recipe: 'Run gh auth login as [[FROM]]',
     });
     await w.directory.putAccount('SITE', { label: 'Site' });

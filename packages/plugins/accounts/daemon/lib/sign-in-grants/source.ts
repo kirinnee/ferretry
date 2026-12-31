@@ -4,8 +4,7 @@ import type { ScriptedOriginsView, SignInGrant } from './matcher.ts';
 
 /**
  * WHAT A GRANT SOURCE ANSWERS (docs/input-requests.md, "Standing rule fills"): the one shape the Vault's fill path reads
- * a pre-approval through. A standing rule (`rules.ts`) is the only source left: task plans are gone (owner ruling
- * 17 Dec, "A grant covers what a plan pre-approved"), and the just-in-time grant is read at the sign-in's own door, not
+ * a pre-approval through. A standing rule (`rules.ts`) is the only source left: task plans are gone, and the just-in-time grant is read at the sign-in's own door, not
  * here.
  */
 

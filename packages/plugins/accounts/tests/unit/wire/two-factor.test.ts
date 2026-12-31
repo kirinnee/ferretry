@@ -206,7 +206,7 @@ describe('whether a pasted key is for the account it is being saved to', () => {
     [
       'the issuer is the registrable label of an ssh destination',
       { label: 'Build box' },
-      [{ kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'build.example.com' }],
+      [{ kind: 'terminal', tool: 'ssh', host: 'mara-desk', dest: 'build.example.com' }],
       { issuer: 'Example' },
     ],
   ])('should find nothing amiss when %s', (_name, account, places, key) => {
@@ -337,7 +337,7 @@ describe('a code card’s title', () => {
   it('should name the place alone, never the account, where the title reaches the agenda', () => {
     // Agenda text is readable by every ferret (secrev-1261 L4): the daemon passes the place, the app the account.
     expect(factorAskWords([push], { place: 'github.com' })).toBe('One-time code for github.com');
-    expect(factorAskWords([], { place: 'sudo@kirin-box' })).toBe('One-time code for sudo@kirin-box');
+    expect(factorAskWords([], { place: 'sudo@mara-desk' })).toBe('One-time code for sudo@mara-desk');
     // The keys by kind alone (secrev-1329a L6): no label, no digits, no address, which is often the username.
     expect(factorAskWords([sms], { place: 'github.com' })).toBe('One-time code for github.com, by SMS');
     const toUsername = key({ kind: 'email', label: 'kirinnee mail', to: 'kirinnee@example.com' });

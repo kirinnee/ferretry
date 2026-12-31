@@ -372,7 +372,7 @@ export function world(options: WorldOptions = {}) {
     },
     values,
     redact: async text => values.scrubAll(text),
-    hostName: 'kirin-box',
+    hostName: 'mara-desk',
     ...(options.scripts === undefined ? {} : { scripts: options.scripts }),
     ...((options.withLogins ?? true) ? { logins: options.loginPort ?? logins } : {}),
     ...(options.choicePort === undefined ? {} : { choice: options.choicePort }),

@@ -75,7 +75,7 @@ describe('fy account verbs', () => {
   it('should reach the account controller with the arguments and flags each verb takes', async () => {
     const { reached, verbs } = rig();
     should(await run(verbs, 'account ls', [], { json: true })).equal(0);
-    await run(verbs, 'account add', ['SUDO_KIRIN_BOX'], {
+    await run(verbs, 'account add', ['SUDO_MARA_DESK'], {
       label: 'sudo',
       username: 'kirin',
       domain: ['github.com', 'gist.github.com'],
@@ -114,7 +114,7 @@ describe('fy account verbs', () => {
       'accounts.importFile',
     ]);
     should(reached[0]?.[1]).eql({ json: true });
-    should(reached[1]?.[1]).equal('SUDO_KIRIN_BOX');
+    should(reached[1]?.[1]).equal('SUDO_MARA_DESK');
     should(reached[1]?.[2]).eql({
       label: 'sudo',
       username: 'kirin',

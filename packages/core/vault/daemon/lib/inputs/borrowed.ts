@@ -1106,7 +1106,7 @@ export function chosenSignIn(
 
 /**
  * What a push is about, as far as how fast it must reach a phone. A one-time code is waited on for minutes, not
- * hours (the owner's ask: "for 2FA notification, please make it high priority"), and so is a push the owner approves
+ * hours (a one-time code is wanted at once, so its push is sent with a high priority), and so is a push the owner approves
  * on their phone (`approve-on-phone`, docs/input-requests.md "Approve on your phone"): the sign-in gives up on it in a
  * minute or two.
  */

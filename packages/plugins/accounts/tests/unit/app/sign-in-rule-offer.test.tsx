@@ -21,7 +21,7 @@ const SLOT = {
   request: 'ir_0123456789abcdef',
   entry: 'SUDO_BOX',
   signIn: SI_SUDO,
-  place: 'sudo@kirin-box',
+  place: 'sudo@mara-desk',
   subject: 'fy_ferret_pip',
 } as const;
 
@@ -47,7 +47,7 @@ describe('the "Don’t ask again" offer after a saved sign-in', () => {
       expect(q(mounted.container, '[data-rule-offer]').getAttribute('data-rule-offer')).toBe('idle');
       expect(q(mounted.container, '[data-rule-offer-open]').textContent).toBe('Don’t ask again…');
       expect(mounted.container.textContent).not.toContain('kirinnee');
-      expect(mounted.container.textContent).not.toContain('kirin-box');
+      expect(mounted.container.textContent).not.toContain('mara-desk');
     } finally {
       await mounted.unmount();
     }

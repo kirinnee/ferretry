@@ -37,7 +37,7 @@ export interface DeviceUnlockDeps {
 export type DeviceUnlockOutcome = 'changed' | 'loosened' | 'not-found';
 
 /**
- * Changing ONE paired device's unlock and form (owner ruling 2026-12-17; `docs/grants.md`, "The unlock, per device").
+ * Changing ONE paired device's unlock and form (`docs/grants.md`, "The unlock, per device").
  *
  * ## THE RULE
  *

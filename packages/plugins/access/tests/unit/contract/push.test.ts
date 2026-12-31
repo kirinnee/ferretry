@@ -457,7 +457,7 @@ describe('push schemas', () => {
   });
 });
 
-describe('high priority (the owner: "for 2FA notification, please make it high priority")', () => {
+describe('high priority', () => {
   it('should make a one-time code high and everything else normal, in one rule', () => {
     // Act / Assert
     should(push.pushUrgencyFor('one-time-code')).equal('high');
@@ -475,7 +475,7 @@ describe('high priority (the owner: "for 2FA notification, please make it high p
   });
 });
 
-describe('a clear (the owner: "when on 1 device is alr replied or resolved. then it should dismiss on other phones")', () => {
+describe('a clear', () => {
   it('should carry only version, kind, eventKey, sessionId and tags', () => {
     // Act
     const parsed = push.PushPayloadSchema.parse(clearPayload);

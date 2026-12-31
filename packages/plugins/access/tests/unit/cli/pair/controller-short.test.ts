@@ -138,11 +138,11 @@ describe('fy pair asks ONE question at a terminal, before anything is minted', (
 
 describe('the short screen prints only the chosen thing and one line about the key', () => {
   it('the link: the sentence, the link alone, then the ONE live line, then the device and the computer by name', async () => {
-    const h = harness(['1'], new ScriptedPairGateway([pending, redeemed('Kirin’s Pixel')]));
+    const h = harness(['1'], new ScriptedPairGateway([pending, redeemed('Mara’s Pixel')]));
     await h.run();
     expect(h.screen.writes).toEqual([`Open this link:\n\n${PAIR_URL}\n`]);
     expect(h.progress.events[0]).toBe('start:Works once, and only for you. Waiting, 2:00 left');
-    expect(h.progress.ending).toBe('succeed:Kirin’s Pixel is paired with workstation.');
+    expect(h.progress.ending).toBe('succeed:Mara’s Pixel is paired with workstation.');
     for (const gone of ['aloud', 'PAIRING CODE', 'relay', 'LAPTOP', 'passkey'])
       expect(h.screen.text).not.toContain(gone);
     // The code is inside the link and nowhere else: it is not printed on its own.

@@ -153,8 +153,7 @@ export interface DeviceKeyRotationPort {
 }
 
 /**
- * Where each device's last UNLOCK is kept across a restart (owner: "can you make it such that we don't
- * need to authenticate every time the daemon updates?").
+ * Where each device's last UNLOCK is kept across a restart.
  *
  * A device id and an instant per device — nothing that proves anything, and nothing a copy could replay:
  * the device still has to open a session with its own key, and the unlock still lapses at

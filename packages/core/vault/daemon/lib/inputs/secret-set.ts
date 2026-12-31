@@ -155,7 +155,7 @@ const placeOf = (row: SecretRowOf): Extract<InputTarget, { readonly kind: 'secre
   ...(row.scope === undefined ? {} : { scope: row.scope }),
 });
 
-/** The card looks at its rows' places again (the owner's "look again", a stale card opened): it redraws from the facts, empty. */
+/** The card looks at its rows' places again (a card opened a while ago may show what is no longer there): it redraws from the facts, empty. */
 export async function reobserveSet(host: SetHost, held: Held): Promise<void> {
   const { request } = held;
   if (request.target.kind !== 'secrets') return;

@@ -443,7 +443,7 @@ async function seedWorld(passkeys = true) {
     cipher: new FakeSecretCipher(),
     clock: { nowMs: () => 0 },
     anyPasskey: async () => passkeys,
-    hostName: 'kirin-box',
+    hostName: 'mara-desk',
   });
   const routes = accountRoutes({ accounts: directory, seeds, lookAlike: vault });
   const call = async (

@@ -1,7 +1,7 @@
 import type { AccountsConfig } from './wire.ts';
 
 /**
- * HOW STRONG A JUST-IN-TIME GRANT'S YES IS (W1-8; owner ruling 17 Dec, docs/input-requests.md "Just-in-time grant"):
+ * HOW STRONG A JUST-IN-TIME GRANT'S YES IS (docs/input-requests.md "Just-in-time grant"):
  * `app` (default) is a plain yes in the Requests modal, `passkey` adds the owner's passkey to that yes, `off` asks
  * nothing (an Ask-first account is used with no ask). It is the `signInApproval` line of `accounts.yaml`.
  *

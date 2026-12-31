@@ -487,7 +487,7 @@ export function pairingRoutes(
     },
     {
       /**
-       * One device's unlock and form, changed (owner ruling 2026-12-17; `docs/grants.md`, "The unlock, per device").
+       * One device's unlock and form, changed (`docs/grants.md`, "The unlock, per device").
        *
        * `pairing.use` at the boundary, so turning the unlock ON — a narrowing — is free for every paired device. Turning
        * it OFF is judged inside: at the machine anybody; remotely only a device for itself, with a passkey proved for

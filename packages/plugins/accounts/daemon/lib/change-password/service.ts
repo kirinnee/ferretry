@@ -22,7 +22,7 @@ import { hostOf, locate, noPageWords, requestOf, stoppedWords } from './plan.ts'
 
 /**
  * CHANGE A PASSWORD (W4-1b; https://ferretry-secrets.pages.dev/accounts/ "Generator and change password"; grant.mdx "What you still
- * approve": "Change a password — One yes"). The owner (or a ferret asking) says "change the GitHub work password"; the owner taps ONE
+ * approve": "Change a password — One yes"). The owner, or a ferret asking, names the account to change; the owner taps ONE
  * yes; the machine opens the site's change page in its own window, types the old and a freshly made new password, and keeps the old
  * one usable until a fresh sign-in with the new one works.
  *

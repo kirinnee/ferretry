@@ -16,7 +16,7 @@ import { AGENT, OWNER, PAGE_LOGIN, PASSWORD, ruleLine, refusal, SUDO_RAISE, USER
 const github = () => ({ accounts: [account()], signIns: [site()] });
 const SUDO_ACCOUNT = account({ id: 'SUDO' as never, label: 'sudo', username: undefined, signIns: [SIGN_IN] });
 const sudoSignIn = () =>
-  site({ account: 'SUDO' as never, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
+  site({ account: 'SUDO' as never, place: { kind: 'terminal', tool: 'sudo', host: 'mara-desk' } });
 const sudo = () => ({ accounts: [SUDO_ACCOUNT], signIns: [sudoSignIn()] });
 const sudoRule = () =>
   grant({
@@ -24,9 +24,9 @@ const sudoRule = () =>
     fields: new Set(['password']),
     accountPins: { id: 'SUDO' as never, username: undefined, factors: grant().accountPins?.factors ?? '' },
     pins: {
-      placeKeys: ['sudo@kirin-box'],
+      placeKeys: ['sudo@mara-desk'],
       recipeVersion: undefined,
-      identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
+      identities: [identityOf(terminal(), 'sudo@mara-desk') as string],
     },
   });
 const tick = async () => await new Promise(resolve => setTimeout(resolve, 0));
@@ -698,7 +698,7 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
         request.id,
         w.send(request, {
           padded: padInputValue('a-long-enough-password'),
-          save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
+          save: { entry: 'SUDO_MARA_DESK', label: 'sudo on mara-desk', username: 'kirin' },
         }),
         OWNER,
       ),
@@ -797,7 +797,7 @@ describe('the rows of a saved fill and of a save', () => {
         card.id,
         prompt.send(card, {
           padded: padInputValue(short),
-          save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box', username: 'kirin' },
+          save: { entry: 'SUDO_MARA_DESK', label: 'sudo on mara-desk', username: 'kirin' },
         }),
         OWNER,
       ),
