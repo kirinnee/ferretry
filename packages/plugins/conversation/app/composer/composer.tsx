@@ -996,7 +996,16 @@ export function Composer({
   // Words put back from the transcription log land at the end of THIS composer's draft, when it is the visible one.
   const draftNow = useRef(draft);
   draftNow.current = draft;
-  useShownBox(scope, draftNow, setDraft);
+  // Words a refused send gave back stand in front of nothing the person typed: the caret goes BEHIND them, as for every other programmatic edit,
+  // or the next words typed land in front of the person's own.
+  const setDraftCaretBehind = useCallback(
+    (text: string) => {
+      pendingSelection.current = { value: text, start: text.length, end: text.length };
+      setDraft(text);
+    },
+    [setDraft],
+  );
+  useShownBox(scope, draftNow, setDraftCaretBehind);
   useEffect(() => {
     const onReinsert = (event: Event): void => {
       const element = elementRef.current;
