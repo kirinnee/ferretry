@@ -589,23 +589,37 @@
 .fy-status-float:empty {
   display: none;
 }
+/* WHERE THEY HANG, at every width: below the head of what is open. A chat's row (the Menu button and the ferret, `--chat-head-h`) and its tabs are twice that; an
+   item over a chat adds its own title row (3rem) and, where it has one, its row of pages (2.75rem); a panel with the shell's own head (`.fy-overlay__head`) adds
+   that. A phone's sheet covers the chat's head and tabs, so there only the sheet's own head counts. */
+.fy-frame {
+  --fy-float-top: calc(var(--fy-float-chat, 0px) + var(--fy-float-head, 0px) + var(--fy-float-pages, 0px));
+}
+.fy-frame[data-chat-chrome] {
+  --fy-float-chat: calc(var(--chat-head-h) * 2);
+}
+.fy-frame:has(.fy-ask-head, .fy-overlay__head) {
+  --fy-float-head: 3rem;
+}
+.fy-frame:has(.fy-ask-head .kt-page-tabs, .fy-item .kt-page-tabs) {
+  --fy-float-pages: 2.75rem;
+}
 @media (max-width: 767.98px) {
-  /* A chat has no title bar over it: its row (the Menu button and the ferret) is `--chat-head-h` and its tabs one more; an open item's sheet covers
-     both and has its own head of 48 px. */
-  .fy-frame[data-chat-chrome] {
-    --fy-float-top: calc(var(--chat-head-h) * 2);
-  }
-  .fy-frame:has(.fy-ask-head) {
-    --fy-float-top: 3rem;
+  .fy-frame:has(.fy-ask-head, .fy-overlay__head) {
+    --fy-float-chat: 0px;
   }
 }
-/* A held page's "As of" hangs there too (`ui/stale-mark.tsx`). */
+/* A chat's held "As of" hangs there too (`ui/stale-mark.tsx`, only where the page asks): it takes no press, and says nothing while the bar says the same. */
 .fy-status-float > [data-stale-mark] {
   margin: 0;
   width: 100%;
   padding: 4px 12px;
   box-sizing: border-box;
   border-bottom: var(--border-width) solid var(--border);
+  pointer-events: none;
+}
+.fy-status-float > .fy-dead__bar ~ [data-stale-mark] {
+  display: none;
 }
 .fy-status-float > * {
   pointer-events: auto;

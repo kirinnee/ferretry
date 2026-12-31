@@ -37,6 +37,8 @@ export interface StaleMarkProps {
   readonly missing?: string;
   /** Placement from the host: the mark has no position of its own. */
   readonly className?: string;
+  /** Hangs in the shell's strip over the page (no height, so what stands under it never moves). Only a chat's mark asks; every other stays where its page put it. */
+  readonly hangs?: boolean;
 }
 
 /** The words, or `null` when nothing should be said. Exported for the callers that put them somewhere of their own. */
@@ -48,7 +50,7 @@ export function staleMarkText(
   return `As of ${viewerClock(savedAt, clock)}`;
 }
 
-export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps) {
+export function StaleMark({ className, clock, hangs = false, missing, ...when }: StaleMarkProps) {
   const text = staleMarkText(when, clock);
   const waiting = text !== null;
   const [late, setLate] = useState(false);
@@ -96,6 +98,6 @@ export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps
   );
   // It hangs where the connection lines hang (no height, so what stands under it never moves); with no frame around it (a test, a bare page) it
   // stands where the caller put it.
-  const hanging = globalThis.document?.querySelector('[data-slot="status-float"]');
+  const hanging = hangs ? globalThis.document?.querySelector('[data-slot="status-float"]') : undefined;
   return hanging === null || hanging === undefined ? mark : createPortal(mark, hanging);
 }
