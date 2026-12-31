@@ -133,11 +133,11 @@ describe('the answer to a new item', () => {
     const second = await add(agentIn('birch-shed'), same);
     expect(second.id).not.toBe(first.id);
     expect([first.hint, second.hint]).toEqual([undefined, undefined]);
-    // A double of its own is stopped as before, and the stop names its own alone.
-    const stopped = await post(agentIn('birch-shed'), { ...same, title: 'Paint of the back fence' });
-    expect(stopped.status).toBe(400);
-    expect(JSON.stringify(stopped.body)).toContain(`^${second.id} «Paint for the back fence»`);
-    expect(JSON.stringify(stopped.body)).not.toContain(`^${first.id} `);
+    // The same again goes onto its own, and the answer names its own alone.
+    const again = await add(agentIn('birch-shed'), same);
+    expect(again.id).toBe(second.id);
+    expect(again.hint).toContain(`^${second.id} asks this already`);
+    expect(again.hint).not.toContain(`${first.id} `);
     // And its list names its own alone.
     const next = await add(agentIn('birch-shed'), { title: 'Lamp over the gate' });
     expect(next.hint).toContain(second.id);

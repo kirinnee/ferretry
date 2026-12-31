@@ -105,7 +105,7 @@ describe('done --result on an agenda', () => {
     expect((await readOf(id)).agenda.rounds).toHaveLength(1);
   });
 
-  test('a to-do he answered with steps still open is refused, naming them, and nothing changes', async () => {
+  test('a to-do they answered with steps still open ends, and says which were not done', async () => {
     const lead = agentIn('f-fin-3');
     const topic = await topicOf(lead, 'Finish steps');
     const id = await raise(
@@ -132,16 +132,15 @@ describe('done --result on an agenda', () => {
       reply: { type: 'form', values: { steps: ['Do the first job', 'Do the second job'] } },
     });
     expect(reply.status).toBe(200);
-    let refused = '';
-    try {
-      await topics.finishAgenda(id as never, 'Done.', { requestId: 'fin-3', by: 'f-fin-3' });
-    } catch (error) {
-      refused = String((error as Error).message);
-    }
-    expect(refused).toContain('Do the third job');
-    expect(refused).not.toContain('Do the first job');
+    const done = await topics.finishAgenda(id as never, 'The rest is not needed.', {
+      requestId: 'fin-3',
+      by: 'f-fin-3',
+    });
+    expect(done.finished).toBe(true);
     const after = await readOf(id);
-    expect(after.agenda.rounds).toHaveLength(1);
+    expect(after.agenda.rounds).toHaveLength(2);
+    expect(after.agenda.whereWeAre).toContain('The rest is not needed.');
+    expect(after.agenda.whereWeAre).toContain('Not done: “Do the third job”.');
   });
 
   test('an answered item keeps his answer and the Got it is the next round', async () => {

@@ -6,7 +6,7 @@ import {
   AgendaReplyInputSchema,
   ItemCreateSchema,
   ItemReplaceSchema,
-  nullsAsWords,
+  tidyBody,
   type ItemPage,
   NOT_NEEDED,
   itemOfRead,
@@ -53,6 +53,10 @@ export interface TopicsIo {
   readFile(path: string): Promise<string>;
 }
 
+/** `--new`, and why where it was said. */
+const newItemOf = (reason: string | undefined): { readonly reason?: string } =>
+  reason === undefined || reason.trim() === '' ? {} : { reason: reason.trim() };
+
 /**
  * `fy topic agenda …` and `fy agenda doc …`: create, read and replace an agenda, and answer its round. (The topic's own verbs, `fy topic new|show|put|ls|items|…`, are Topics'.) A document is
  * a YAML (or JSON) file; `show --yaml` prints the very file `put` takes back (the etag it was read at inside it), so a rewrite is
@@ -87,11 +91,8 @@ export class AgendaDocController {
 
   async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = withTopicId(await this.#document(file, `${this.agendaVerb} new --file <path | ->`));
-    if (distinct && (reason === undefined || reason.trim() === ''))
-      throw new Error('--new needs --reason "<why this is a different agenda>"');
-    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
     const wrapped: unknown = distinct
-      ? { ...(wrap(document, 'agenda') as object), newItem: { reason: (reason as string).trim() } }
+      ? { ...(wrap(document, 'agenda') as object), newItem: newItemOf(reason) }
       : wrap(document, 'agenda');
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
@@ -177,9 +178,6 @@ export class AgendaDocController {
   /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
   async addItem(file: string | undefined, distinct = false, reason?: string, json = false): Promise<void> {
     const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
-    if (distinct && (reason === undefined || reason.trim() === ''))
-      throw new Error('--new needs --reason "<why this is a different question>"');
-    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
     if (document === null || typeof document !== 'object' || !('type' in document))
       throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
     // The command the old flags are answered with says so where nothing was typed: a gap never reaches the owner.
@@ -188,13 +186,15 @@ export class AgendaDocController {
       throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
     const body = {
       item: document,
-      ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}),
+      ...(distinct ? { newItem: newItemOf(reason) } : {}),
     };
-    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));
+    // Checked here for a fast answer and sent as written: the daemon puts it in shape too, and says what it did.
+    this.#parse(ItemCreateSchema, tidyBody(body).body, file);
+    const made = await this.#sendItem('POST /v1/agendas', body);
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
-    this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
+    if (made.existing !== true) this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
     if (made.hint !== undefined) this.io.success(made.hint);
   }
 
@@ -203,11 +203,8 @@ export class AgendaDocController {
     const document = withTopicId(await this.#document(file, `agenda put ${id} --file <path | ->`));
     needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
-    const written = this.#parse(
-      ItemReplaceSchema,
-      nullsAsWords({ etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) }),
-      file,
-    );
+    const written = { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) };
+    this.#parse(ItemReplaceSchema, tidyBody(written).body, file);
     const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {
       // An ask of an older kind (a choice, a yes-or-no …) is not an agenda: it is never written as an item.
       if (error instanceof Error && /not found/iu.test(error.message) && !/older than this fy/u.test(error.message))
@@ -266,6 +263,7 @@ export class AgendaDocController {
     readonly etag?: string;
     readonly topic?: string;
     readonly hint?: string;
+    readonly existing?: boolean;
     readonly hadTicked?: readonly string[];
     readonly detailChanged?: readonly string[];
   }> {
@@ -305,14 +303,25 @@ export class AgendaDocController {
     route: string,
     body: unknown,
     params?: Record<string, string>,
-  ): Promise<{ readonly id?: string; readonly etag?: string; readonly changed?: boolean; readonly until?: string }> {
+  ): Promise<{
+    readonly id?: string;
+    readonly etag?: string;
+    readonly changed?: boolean;
+    readonly until?: string;
+    readonly hint?: string;
+    readonly existing?: boolean;
+  }> {
     // One id per call, on every send of it: the daemon applies a request once per id.
     const headers = { 'x-fy-request-id': crypto.randomUUID() };
     return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;
   }
 
-  #made(what: string, result: { readonly id?: string; readonly etag?: string }): void {
-    this.io.success(`${what} ${result.id ?? ''} created (${result.etag ?? ''})`);
+  #made(
+    what: string,
+    result: { readonly id?: string; readonly etag?: string; readonly hint?: string; readonly existing?: boolean },
+  ): void {
+    if (result.existing !== true) this.io.success(`${what} ${result.id ?? ''} created (${result.etag ?? ''})`);
+    if (result.hint !== undefined) this.io.success(result.hint);
   }
 
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
