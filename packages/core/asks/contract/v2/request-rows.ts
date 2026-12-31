@@ -27,7 +27,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   accounts: ['accounts.*'],
   // A setting the machine holds until the owner allows it, or one approval for all that one ferret changed.
   // And a plugin or a setting a ferret asks for.
-  kernel: ['config-held:*', 'config-held-set:*', 'ferret-ask:*'],
+  // And a call Ferretry refused a ferret, which an Allow runs.
+  kernel: ['config-held:*', 'config-held-set:*', 'ferret-ask:*', 'bypass:*'],
   // A ferret's ask for a device to be added.
   access: ['pair-ask:*'],
   // A login that ended: always a Request, one for each login.
@@ -48,12 +49,19 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * THE QUESTIONS WHOSE YES IS A RIGHT (a merge, a push, a GitHub command at Ask me, a tool a ferret asks for): who raises them and how their keys
+ * THE QUESTIONS WHOSE YES IS A RIGHT (a merge, a push, a GitHub command at Ask me, a tool a ferret asks for, a call a ferret was refused): who raises them and how their keys
  * start. They are Requests by the table above, but they are asked with the ordinary raise (no problem key, so one yes never covers another act),
  * so a lock screen, a tap and the window know them by THIS list, never by a name inside the raise.
  */
-export const RIGHT_QUESTION_RAISERS: readonly string[] = ['git-accounts', 'tools'];
-const RIGHT_QUESTION_KEYS: readonly string[] = ['merge-press:', 'gh-ask:', 'tool-ask:', 'tools.need:', 'tools.update:'];
+export const RIGHT_QUESTION_RAISERS: readonly string[] = ['git-accounts', 'tools', 'kernel'];
+const RIGHT_QUESTION_KEYS: readonly string[] = [
+  'merge-press:',
+  'gh-ask:',
+  'tool-ask:',
+  'tools.need:',
+  'tools.update:',
+  'bypass:',
+];
 
 /** Whether a row (a list row, or an ask read whole) is such a question: by who raised it and its key, or by the mark the table gave it. A notice is none. */
 export const isRightQuestionRow = (row: {
@@ -65,7 +73,9 @@ export const isRightQuestionRow = (row: {
   row.raiser !== undefined &&
   RIGHT_QUESTION_RAISERS.includes(row.raiser) &&
   row.type !== 'notice' &&
-  (row.request === 'own' || RIGHT_QUESTION_KEYS.some(prefix => row.raiseKey?.startsWith(prefix) === true));
+  // The kernel's other Requests are decided at their own place: of its rows only a question with buttons of its own is one.
+  ((row.request === 'own' && (row.raiser !== 'kernel' || row.type === 'choice')) ||
+    RIGHT_QUESTION_KEYS.some(prefix => row.raiseKey?.startsWith(prefix) === true));
 
 /** Raised with no raise key: the sign-in ahead of time (Logins). */
 const KEYLESS: Readonly<Record<string, readonly AskRow['type'][]>> = {
