@@ -163,6 +163,21 @@ export function buildWatches(input: {
         async id => (await ferrets.get(id as FerretId))?.parent,
       );
     },
+    taskInProjectOf: async (task, ferret) => {
+      const view = await input.board()?.card(task as TaskId);
+      const project = await input.board()?.projectOf?.(ferret);
+      return view !== undefined && project !== undefined && project !== 'unfiled' && view.projectId === project;
+    },
+    lineage: {
+      // A lead is a ferret no other ferret started; one that is not in the registry is nobody's lead.
+      isLead: async ferret => {
+        const record = await ferrets.get(ferret);
+        return record !== undefined && record.parent === undefined;
+      },
+      // `ferret` is `ancestor` or was started by it, however far down.
+      below: async (ancestor, ferret) =>
+        await lineageHolds([ferret], ancestor, async id => (await ferrets.get(id as FerretId))?.parent),
+    },
     clock: kernel.clock,
     github,
     resolveFerret: reference => ferrets.resolve(reference),
