@@ -51,24 +51,19 @@ function rig(file: string, reply: (route: string) => unknown = () => ({ id: 'A13
 
 describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
   const CASES = [
-    { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
-    { verb: 'agenda add', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
+    { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, route: 'POST /v1/agendas' },
+    { verb: 'agenda add', args: [], file: ITEM_FILE, route: 'POST /v1/agendas' },
   ];
-  for (const { verb, args, file, what, route } of CASES) {
-    test(`${verb}: --new without a reason is refused by name, and nothing is sent`, async () => {
-      const t = rig(file);
-      expect(await t.verb(verb, args, { file: 'f.yaml', new: true })).toBe(1);
-      expect(t.err.join('')).toContain(`--new needs --reason "<why this is a different ${what}>"`);
-      expect(t.calls).toEqual([]);
-    });
-
-    test(`${verb}: --reason without --new is refused, and a blank reason is no reason`, async () => {
-      const t = rig(file);
-      expect(await t.verb(verb, args, { file: 'f.yaml', reason: 'because' })).toBe(1);
-      expect(t.err.join('')).toContain('--reason goes with --new');
-      expect(await t.verb(verb, args, { file: 'f.yaml', new: true, reason: '   ' })).toBe(1);
-      expect(t.err.join('')).toContain('--new needs --reason');
-      expect(t.calls).toEqual([]);
+  for (const { verb, args, file, route } of CASES) {
+    test(`${verb}: --new needs no reason, and a blank one is none`, async () => {
+      for (const reason of [undefined, '   ']) {
+        const t = rig(file);
+        expect(
+          await t.verb(verb, args, { file: 'f.yaml', new: true, ...(reason === undefined ? {} : { reason }) }),
+        ).toBe(0);
+        expect(t.calls.map(call => call.route)).toEqual([route]);
+        expect(t.calls[0]?.body).toMatchObject({ newItem: {} });
+      }
     });
 
     test(`${verb}: --new with a reason sends it, trimmed, as the newItem the daemon shows on the item`, async () => {

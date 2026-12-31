@@ -55,7 +55,7 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
-/** Nine made-up questions, each its own: the daemon refuses a question that looks like one already open. */
+/** Nine made-up questions, each its own: the same question again goes onto the one that is open. */
 const TOPICS = ['Release plan', 'Speed numbers', 'Docs sweep', 'Server tidy', 'Colour picks', 'Quiet notes'];
 const QUESTIONS = [
   'Release day',
@@ -178,7 +178,7 @@ describe('fy agenda all over the real routes', () => {
     for (const [at, topicAt] of spread.entries()) {
       const response = await call('POST', '/v1/agendas', lead, {
         agenda: agendaBody(ids[topicAt] as string, QUESTIONS[at] as string),
-        // the daemon refuses a question that looks like one already open; these nine are different
+        // the same question again goes onto the one that is open; these nine are different
         newItem: { reason: 'a different question from the others' },
       });
       expect([response.status, response.status === 200 ? '' : response.body]).toEqual([200, '']);

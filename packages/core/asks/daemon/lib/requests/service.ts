@@ -55,7 +55,7 @@ import { pendingRefusal } from '../agenda-answers.ts';
 import { ferretRequestsRead, shownRead } from '../hung/reads.ts';
 import { type FerretRequestDb, planFerretRequests, planRequestEnds, type ShownDb } from '../hung/statements.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
-import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/no-topic.ts';
+import { topicOf } from '../topics/no-topic.ts';
 import { type ObjectDb, planObject } from '../topics/statements.ts';
 import {
   planDueRequests,
@@ -231,9 +231,6 @@ export class RequestsService {
     const who = whoOf(by, caller);
     const refused = raiserProblem(request.place, who, caller);
     if (refused !== undefined) throw new AskForbiddenError(refused);
-    // A raise a new Request would be refused for (no topic named while topics are on) joins none either.
-    if (parsed.agenda.topic === undefined)
-      requireNoneAllowed(this.deps.topics.topicsOff(), who, NAME_THE_AGENDAS_TOPIC);
     // How the expiry is spelled is decided BEFORE a join too: a raise that would be refused as a new Request never adds a waiter to one.
     const written = expiryOf(request, who.raisedBy === 'agent' ? 'ferret' : 'part');
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
