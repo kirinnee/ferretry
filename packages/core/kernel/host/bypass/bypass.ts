@@ -16,6 +16,7 @@ import { ApiError, type ApiRequest, type ApiResponse, finalised, type PlainApiRe
 import type { FerretId } from '../../contract/ids.ts';
 import { REQUEST_ID_HEADER } from '../../contract/once.ts';
 import type { Log } from '../../contract/ports.ts';
+import type { PersonWouldPass } from '../../contract/route.ts';
 import { currentRequest } from '../call-scope.ts';
 import type { ApplyingBypass, BypassQuestion, HeldRequestAsks } from '../config/held-requests.ts';
 import { publishResponse } from '../responses.ts';
@@ -44,6 +45,9 @@ const CALL_TAB = 'What Allow runs';
 const PROJECTS = '/v1/projects';
 
 /** Cut at a word where there is one near the end. */
+/** One question of the owner for one call: a ferret that made an item beside its Request asked them twice. */
+const ASKED_ONCE =
+  'It stands on their agenda: make no item of yours for it, and go on with other work. You are told what came of it.';
 const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).replace(/(?<=.{12})\s\S*$/u, '')}…`;
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -92,6 +96,8 @@ interface RefusedCall {
   readonly key: string;
   /** The title of the plugin that owns it. */
   readonly owner: string;
+  /** Said by a door that answers `{refused}` with a 200: a person's own call would go through. */
+  readonly yes?: PersonWouldPass;
 }
 
 interface Kept {
@@ -101,6 +107,8 @@ interface Kept {
   readonly owner: string;
   readonly kind: DoorKind | undefined;
   readonly words?: string;
+  /** Its no was a plain answer: what the door said a person's yes would run, in place of the call as it was refused. */
+  readonly yes?: PersonWouldPass;
   readonly method: string;
   readonly path: string;
   readonly query: ApiRequest['query'];
@@ -120,15 +128,15 @@ interface Kept {
 type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
 
 type Outcome =
-  | { readonly kind: 'done'; readonly answer?: string }
+  | { readonly kind: 'done'; readonly says?: string; readonly answer?: string }
   | { readonly kind: 'passkey'; readonly error: ApiError }
   | { readonly kind: 'no'; readonly says: string };
 
 export interface BypassSources {
   asks(): HeldRequestAsks | undefined;
   ferrets(): Pick<AgentControlReader, 'callsignOf' | 'standingOf' | 'leadOf'> | undefined;
-  /** Sends a call through the one table every call goes through. */
-  dispatch(request: ApiRequest): Promise<ApiResponse>;
+  /** Sends a call through the one table every call goes through; `yes` runs in place of the door's handler, behind the question it names. */
+  dispatch(request: ApiRequest, yes?: PersonWouldPass): Promise<ApiResponse>;
   readonly binary: string;
   random(): string;
   after(ms: number, fn: () => void): () => void;
@@ -219,13 +227,16 @@ export function bypass(sources: BypassSources): Bypass {
     }
   };
 
-  const same = (one: Kept, call: Call): boolean =>
+  const sameCall = (one: Kept, call: Call): boolean =>
     one.ferret === call.ferret &&
     one.method === call.method &&
     one.path === call.path &&
     one.body === call.body &&
     JSON.stringify([...one.query]) === JSON.stringify([...call.query]) &&
     ACT_HEADERS.every(name => one.headers.get(name) === call.headers.get(name));
+  /** The same call, and a yes to it would still be to the same thing: a merge holds a commit, and the next one is another act. */
+  const same = (one: Kept, call: Call): boolean =>
+    sameCall(one, call) && one.yes?.act === call.yes?.act && one.yes?.words === call.yes?.words;
 
   /** Keeps a refused call, or finds the one that already stands for it. The oldest that nobody asked for makes room. */
   const keep = (call: Call): Kept => {
@@ -249,10 +260,12 @@ export function bypass(sources: BypassSources): Bypass {
   };
 
   const offer: Bypass['offer'] = async (call, ferret, response) => {
-    if (response.status !== 403) return response;
+    const { yes } = call;
+    if (response.status !== 403 && (yes === undefined || response.status !== 200)) return response;
     const refused = bodyOf(response);
+    const field = response.status === 403 ? 'error' : 'refused';
     const code = typeof refused.code === 'string' ? refused.code : '';
-    if (typeof refused.error !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
+    if (typeof refused[field] !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
     const door = doorOf(call.key);
     const own = OWN_PROMPT.has(call.key) && call.request.path.split('/')[3] === ferret;
     const kind = own ? 'answer' : door?.kind;
@@ -271,8 +284,10 @@ export function bypass(sources: BypassSources): Bypass {
         ferret,
         key: call.key,
         owner: call.owner,
-        kind,
+        kind: yes === undefined ? kind : 'work',
         ...(door?.words === undefined ? {} : { words: door.words }),
+        ...(yes === undefined ? {} : { yes }),
+        ...(yes?.words === undefined ? {} : { words: yes.words }),
         method,
         path,
         query,
@@ -282,21 +297,24 @@ export function bypass(sources: BypassSources): Bypass {
         body,
       });
       line = askLine(sources.binary, row.code);
-      extra = { bypass: row.code };
+      // An answer has a shape of its own that its client checks: the line stands in its sentence alone.
+      if (yes === undefined) extra = { bypass: row.code };
     }
     const said = (from: ApiResponse): PlainApiResponse => {
-      const { error, ...rest } = bodyOf(from);
-      const text = String(error).trimEnd();
+      const { [field]: sentence, ...rest } = bodyOf(from);
+      const whole = String(sentence).trimEnd();
+      // The refusal gives way, never the line: one letter too many and the client of the door reads nothing at all.
+      const text = yes === undefined ? whole : cut(whole, yes.longest - line.length - 2);
       return {
         status: from.status,
         headers: from.headers,
-        body: JSON.stringify({ ...rest, ...extra, error: `${text}${/[.!?]$/u.test(text) ? '' : '.'} ${line}` }),
+        body: JSON.stringify({ ...rest, ...extra, [field]: `${text}${/[.!?…]$/u.test(text) ? '' : '.'} ${line}` }),
       };
     };
     // The final check stays the door's own: when it says something else at the end, that is what goes.
     const last = (): ReturnType<NonNullable<ApiResponse['late']>> => {
       const now = finalised(response);
-      return now.status === 403 ? publishResponse(said(now)) : (now as PlainApiResponse);
+      return now.status === response.status ? publishResponse(said(now)) : (now as PlainApiResponse);
     };
     return response.late === undefined ? said(response) : { ...last(), late: last };
   };
@@ -322,15 +340,15 @@ export function bypass(sources: BypassSources): Bypass {
     row.tries += 1;
     let response: ApiResponse;
     try {
-      response = finalised(await sources.dispatch(asPresser(row, presser)));
+      response = finalised(await sources.dispatch(asPresser(row, presser), row.yes));
     } catch {
       return { kind: 'no', says: 'the call failed' };
     }
     const said = bodyOf(response);
     if (response.status < 400) {
-      const tells = row.method === 'GET' || row.kind === 'work';
-      const answer = tells ? answerTold(response.body) : undefined;
-      return answer === undefined ? { kind: 'done' } : { kind: 'done', answer };
+      if (row.yes !== undefined && typeof said.refused === 'string') return { kind: 'no', says: said.refused };
+      if (row.yes !== undefined && typeof said.told === 'string') return { kind: 'done', says: said.told };
+      return { kind: 'done', ...(row.method === 'GET' || row.kind === 'work' ? answerTold(response.body) : {}) };
     }
     const { error, code, ...rest } = said;
     const says = typeof error === 'string' ? error : `the call was answered with ${String(response.status)}`;
@@ -358,10 +376,10 @@ export function bypass(sources: BypassSources): Bypass {
     if (outcome.kind === 'done') {
       over(row);
       // The first paragraph is what the chat shows; the answer stands after a blank line, which the chat keeps behind its "Show" control.
-      const first = `The owner allowed ${act}. It is done.${words(answer)}`;
+      const first = `The owner allowed ${act}. ${outcome.says ?? 'It is done.'}${words(answer)}`;
       await tell(
         row.ferret,
-        outcome.answer === undefined ? first : `${first}\n\nThe answer: ${outcome.answer}`,
+        outcome.answer === undefined ? first : `${first}\n\n${outcome.answer}`,
         `${String(row.item)}:done`,
       );
       return;
@@ -458,12 +476,11 @@ export function bypass(sources: BypassSources): Bypass {
         'There is no refused call under that code any more. Run the command again: its refusal carries a new one.',
         'not_found',
       );
-    if (row.item !== undefined)
-      return 'The owner is asked already. Go on with other work: you are told what came of it.';
+    if (row.item !== undefined) return `The owner is asked already. ${ASKED_ONCE}`;
     const asks = sources.asks();
     if (asks?.raise === undefined)
       throw new ApiError(503, 'The owner cannot be asked right now. Try again in a moment.', 'unavailable');
-    const act = actOf(row.key, row.path, await names(row, call));
+    const act = row.yes?.act ?? actOf(row.key, row.path, await names(row, call));
     row.act = act;
     row.item = String(
       await asks.raise(questionOf(row, act, input.why), {
@@ -471,8 +488,14 @@ export function bypass(sources: BypassSources): Bypass {
         raiseKey: `${BYPASS_KEY_PREFIX}${row.ferret}:${row.code}`,
       }),
     );
+    for (const old of own)
+      if (old !== row && old.item !== undefined && old.running === undefined && sameCall(old, row)) {
+        // The older question is about what the call would have done then: a yes to it could only be refused.
+        over(old);
+        await asks.close?.(old.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-moved:${old.item}` });
+      }
     look();
-    return `The owner is asked ${act}. Go on with other work: you are told what came of it.`;
+    return `The owner is asked ${act}. ${ASKED_ONCE}`;
   };
 
   /** The cards this daemon did not raise itself: it started again, so what they would run is gone. */
