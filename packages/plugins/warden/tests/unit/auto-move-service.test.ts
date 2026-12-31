@@ -5240,30 +5240,36 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(r.recorded.moves).deepEqual([]);
   });
 
-  it('should move onto the terminal’s own sign-in by itself when both logins are marked and no other login can take it', async () => {
-    // Arrange: both marked; the terminal's own sign-in is the only other login, and its number is never read
-    const bothMarked = facts({
-      runtimes: [runtime('claude-a'), runtime('claude-h')],
-      credentials: [
-        credential('claude-a-login', { allowAutoMove: true }),
-        credential('claude-h-login', {
-          store: 'host',
-          allowAutoMove: true,
-          usage: { fiveHour: { usedPercent: 10 }, weekly: {} },
-        }),
-      ],
-      tools: [tool('claude', true)],
+  for (const [what, usage] of [
+    ['29 minutes old', { at: new Date(NOW - 29 * MINUTE).toISOString(), fiveHour: { usedPercent: 10 }, weekly: {} }],
+    ['never read', undefined],
+  ] as const) {
+    it(`should ask the one question for the terminal’s own sign-in, and move nothing, also when both logins are marked and its number is ${what}`, async () => {
+      // Arrange: both marked; the terminal's own sign-in is the only other login, and its number is never asked for
+      const bothMarked = facts({
+        now: new Date(NOW).toISOString(),
+        runtimes: [runtime('claude-a'), runtime('claude-h')],
+        credentials: [
+          credential('claude-a-login', { allowAutoMove: true }),
+          credential('claude-h-login', {
+            store: 'host',
+            allowAutoMove: true,
+            ...(usage === undefined ? {} : { usage }),
+          }),
+        ],
+        tools: [tool('claude', true)],
+      });
+      const r = subject({ facts: async () => bothMarked });
+      r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+      // Act
+      await r.sweep(NOW, config(), fleetOf('f1'));
+
+      // Assert
+      should(r.recorded.proposed.map(entry => entry.to)).deepEqual(['claude-h-wrapper']);
+      should(r.recorded.moves).deepEqual([]);
     });
-    const r = subject({ facts: async () => bothMarked });
-    r.recorded.agents.set('f1', 'claude-a-wrapper');
-
-    // Act
-    await r.sweep(NOW, config(), fleetOf('f1'));
-
-    // Assert
-    should(r.recorded.proposed).deepEqual([]);
-    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-h-wrapper']);
-  });
+  }
 });
 
 describe('WardenAutoMoveService: the move is counted BEFORE it is made', () => {

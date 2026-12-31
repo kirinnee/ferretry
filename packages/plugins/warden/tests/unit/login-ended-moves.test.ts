@@ -1972,6 +1972,39 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should(r.proposed.map(entry => entry.proposal.to)).deepEqual(['claude-host-wrapper']);
     should(r.moves).deepEqual([]);
   });
+
+  for (const [what, usage] of [
+    ['29 minutes old', { ...measured(20).usage, at: new Date(NOW - 29 * 60_000).toISOString() }],
+    ['never read', undefined],
+  ] as const) {
+    it(`should ask the one question for the terminal’s own sign-in, and move nothing, also when both logins are marked and its number is ${what}`, async () => {
+      // Arrange: the only other login is the terminal's own, and both logins are marked
+      const base = world();
+      const hostOnly = {
+        ...base,
+        runtimes: [
+          ...base.runtimes.filter(each => each.credential.id === 'claude-4-login'),
+          runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+        ],
+        credentials: [
+          login('claude-4-login', { ended: ENDED, allowAutoMove: true as const }),
+          login('claude-host-login', {
+            store: 'host',
+            allowAutoMove: true as const,
+            ...(usage === undefined ? {} : { usage: usage as FleetCredentialView['usage'] }),
+          }),
+        ],
+      } as ReturnType<typeof world>;
+      const r = rig(hostOnly, onDead(['f0']));
+
+      // Act
+      await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+      // Assert
+      should(r.proposed.map(entry => entry.proposal.to)).deepEqual(['claude-host-wrapper']);
+      should(r.moves).deepEqual([]);
+    });
+  }
 });
 
 describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's No (by the end, never by the clock)", () => {

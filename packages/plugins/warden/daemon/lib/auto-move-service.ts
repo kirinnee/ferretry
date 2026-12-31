@@ -157,7 +157,16 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
 const withoutTerminal = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
   runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
 
-/** The targets a ferret of `source` may be moved to by itself: a marked pair (the terminal's own sign-in too: its number is never read, so it comes last). Nothing here asks for a number. */
+/**
+ * The terminal's own sign-in is the last place to look: only when no other login can take the ferret is it the target, and then it is proposed (a
+ * start there that opens on a sign-in screen is not brought back by itself), never moved to by itself.
+ */
+const terminalLast = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] => {
+  const others = runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
+  return others.length > 0 ? others : runtimes;
+};
+
+/** The targets a ferret of `source` may be moved to by itself: a marked pair, never the terminal's own sign-in. Nothing here asks for a number. */
 const markedPairs = (
   runtimes: readonly FleetRuntimeView[],
   facts: PackFleetFacts,
@@ -1375,7 +1384,7 @@ export class WardenAutoMoveService {
             ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
             : pickMostRoomNear(usable, facts)
           : untried.length > 0
-            ? pickSpread(untried, facts, wave?.placed ?? this.lookPlaced)
+            ? pickSpread(terminalLast(untried, facts), facts, wave?.placed ?? this.lookPlaced)
             : untriedFirst(ready, failed)[0];
       if (first === undefined) {
         // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
@@ -3121,7 +3130,7 @@ export class WardenAutoMoveService {
       (usable.length > 0
         ? pickSpread(usable, wave.facts, wave.placed)
         : untried.length > 0
-          ? pickSpread(untried, wave.facts, wave.placed)
+          ? pickSpread(terminalLast(untried, wave.facts), wave.facts, wave.placed)
           : untriedFirst(choice.ready, failed)[0]);
     if (target !== undefined) return { target };
     // Nowhere to go: left where it is, and found again when its login is signed in again (`restoreParked`).
