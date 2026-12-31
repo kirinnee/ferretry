@@ -18,6 +18,7 @@ import type {
   MemberRouteDescriptor,
   MemberCallContext,
   MemberRouteHandler,
+  PersonWouldPass,
   RouteDescriptor,
   RouteHandler,
   ScopedRoute,
@@ -234,6 +235,15 @@ function readAgain(request: ApiRequest): ApiRequest {
   };
 }
 
+/** The door as a yes goes through it: a person's alone, behind the right its handler named, and what runs is what that handler gave. */
+const letThrough = (route: MountedRoute, yes: PersonWouldPass): MountedRoute => ({
+  ...route,
+  caller: 'person',
+  capability: yes.capability,
+  audit: { skip: 'what a yes runs writes its own line' },
+  handle: yes.run,
+});
+
 /** The handler's synchronous part, timed under its route when the host keeps a slice log. */
 function prologue<T>(bindings: DispatchBindings, route: RouteDescriptor | MemberRouteDescriptor, call: () => T): T {
   return bindings.slices === undefined ? call() : bindings.slices.route(`${route.method} ${route.path}`, call);
@@ -364,16 +374,19 @@ export class Dispatcher {
   async dispatch(
     incoming: ApiRequest,
     delegation?: { readonly allowed: ReadonlySet<string>; readonly refused: (key: string) => void },
+    /** The owner's yes to what this door refused a ferret (docs/bypass.md): what the door said would pass runs in place of its handler. */
+    yes?: PersonWouldPass,
   ): Promise<ApiResponse> {
     const { work } = this.bindings;
     return work === undefined
-      ? await this.serve(incoming, delegation)
-      : await timedRoute(work, incoming, request => this.serve(request, delegation));
+      ? await this.serve(incoming, delegation, yes)
+      : await timedRoute(work, incoming, request => this.serve(request, delegation, yes));
   }
 
   private async serve(
     incoming: ApiRequest,
     delegation?: { readonly allowed: ReadonlySet<string>; readonly refused: (key: string) => void },
+    allowed?: PersonWouldPass,
   ): Promise<ApiResponse> {
     const { bypass } = this.bindings;
     const request = bypass === undefined ? this.stamped(incoming) : readAgain(this.stamped(incoming));
@@ -419,13 +432,23 @@ export class Dispatcher {
       );
     }
     request.onRoute?.(`${found.route.method} ${found.route.path}`);
-    const response = await this.matched(request, found, door);
-    if (bypass === undefined || response.status !== 403) return response;
+    if (allowed !== undefined)
+      return await this.matched(request, { route: letThrough(found.route, allowed), params: found.params }, door);
+    let yes: PersonWouldPass | undefined;
+    const response = await this.matched(request, found, door, given => {
+      yes = given;
+    });
+    if (bypass === undefined || (response.status !== 403 && yes === undefined)) return response;
     const ferret = this.ferretOf(request);
     if (ferret === undefined) return response;
     try {
       return await bypass.offer(
-        { request, key: `${found.route.method} ${found.route.path}`, owner: found.route.owner.title },
+        {
+          request,
+          key: `${found.route.method} ${found.route.path}`,
+          owner: found.route.owner.title,
+          ...(yes === undefined ? {} : { yes }),
+        },
         ferret,
         response,
       );
@@ -454,6 +477,7 @@ export class Dispatcher {
     request: ApiRequest,
     found: { readonly route: MountedRoute; readonly params: RouteParameters },
     door: boolean,
+    wouldPass?: (yes: PersonWouldPass) => void,
   ): Promise<ApiResponse> {
     if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
       return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
@@ -484,7 +508,12 @@ export class Dispatcher {
           : (refusal ?? skeletonResponse(found.route.owner.title)),
         this.bindings.version,
       );
-    const call = { request, params: found.params, ...decision.standing } as CallContext;
+    const call = {
+      request,
+      params: found.params,
+      ...decision.standing,
+      ...(wouldPass === undefined ? {} : { wouldPass }),
+    } as CallContext;
     let executed = false;
     // The receipt sits OUTSIDE the slice timing: a replay, a refusal or a waiter never reaches `effect`, so it runs no
     // handler and logs no slice; only the first call is timed as a route slice.

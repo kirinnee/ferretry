@@ -18,6 +18,7 @@ import { DOOR_ROWS, doorOf } from '../../../../kernel/host/bypass/doors.ts';
 import { turnedBack } from '../../../../kernel/host/bypass/open.ts';
 import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
 import { SESSION_ID_HEADER } from '../../../daemon/lib/api/admission.ts';
+import { NO_DEVICE_GRANTS } from '../../../contract/index.ts';
 import { ADMIN, carried, declaredRoutes, FERRET_TOKEN, local, request, WARDEN, world } from './support.ts';
 
 const declared = await declaredRoutes();
@@ -44,6 +45,8 @@ interface Family {
   readonly ended?: readonly string[];
 }
 
+const GH = 'POST /v1/git-accounts/gh/run';
+
 function machine(family: Family = {}) {
   const w = world();
   w.enrol('phone');
@@ -69,7 +72,7 @@ function machine(family: Family = {}) {
       },
     }),
     ferrets: () => undefined,
-    dispatch: async call => await dispatcher.dispatch(call),
+    dispatch: async (call, yes) => await dispatcher.dispatch(call, undefined, yes),
     binary: 'fy',
     random: () => (++count).toString(36).padStart(6, '0'),
     after: () => () => undefined,
@@ -93,19 +96,39 @@ function machine(family: Family = {}) {
     {
       sockets: [],
       memberRoutes: [],
-      routes: [...declared.values()]
-        .filter(route => route.caller === 'person')
-        .map(route => ({
-          ...(route as RouteDescriptor),
-          idempotent: undefined as never,
-          owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
+      routes: [
+        {
+          ...(declared.get(GH) as RouteDescriptor),
+          owner: { plugin: 'git-accounts' as PluginId, title: 'Git', serving: () => ({ kind: 'serving' as const }) },
+          // The gh of a pane reads a sentence, never a 403: the door itself says that a person would get past it.
           handle: async (context: CallContext) => {
-            const call = context.request;
-            asWho.push((context as { credential?: { tokenClass?: string } }).credential?.tokenClass);
-            ran.push(`${call.method} ${call.path} ${await call.text()}`);
-            return jsonResponse({ ok: true });
+            context.wouldPass?.({
+              act: 'to run “gh project item-add”',
+              capability: { capability: 'secrets' as never, axis: 'configure' },
+              longest: 1_000,
+              run: async yes => {
+                asWho.push((yes as { credential?: { tokenClass?: string } }).credential?.tokenClass);
+                ran.push(`yes ${await yes.request.text()}`);
+                return jsonResponse({ exitCode: 0, stdout: 'added', stderr: '' });
+              },
+            });
+            return jsonResponse({ refused: 'That row is off.' });
           },
-        })),
+        },
+        ...[...declared.values()]
+          .filter(route => route.caller === 'person')
+          .map(route => ({
+            ...(route as RouteDescriptor),
+            idempotent: undefined as never,
+            owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
+            handle: async (context: CallContext) => {
+              const call = context.request;
+              asWho.push((context as { credential?: { tokenClass?: string } }).credential?.tokenClass);
+              ran.push(`${call.method} ${call.path} ${await call.text()}`);
+              return jsonResponse({ ok: true });
+            },
+          })),
+      ],
     },
   );
   way.start();
@@ -115,10 +138,8 @@ function machine(family: Family = {}) {
       headers: headersFrom({ authorization: `Bearer ${FERRET_TOKEN}` }),
       text: async () => '{"a":1}',
     } as ApiRequest);
-  const press = async (ask: string) => {
-    const presser = {
-      ...request({ method: 'POST', path: '/v1/agendas/A1/answer', device: 'phone', arrival: carried() }),
-    };
+  const press = async (ask: string, from: Parameters<typeof request>[0] = { device: 'phone', arrival: carried() }) => {
+    const presser = { ...request({ method: 'POST', path: '/v1/agendas/A1/answer', ...from }) };
     return await runInCall({ actor: 'owner-viewer', request: presser }, () =>
       apply({ ask, raiseKey: raised.at(-1)?.raiseKey, answer: { effect: 'choose', choice: 'Allow' } }),
     );
@@ -269,6 +290,66 @@ test('the warden, and the machine’s own token with a ferret’s name beside it
     );
     expect([bearer === ADMIN, answer.status]).toEqual([bearer === ADMIN, 403]);
   }
+  expect(m.ran).toEqual([]);
+});
+
+/** A command of the pane's `gh` that was refused with a sentence, and is asked for. */
+async function askedGh() {
+  const m = machine();
+  const answer = await m.asFerret('POST', '/v1/git-accounts/gh/run');
+  const { refused } = JSON.parse(answer.body) as { refused: string };
+  const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(refused)?.[1];
+  const own = request({ method: 'POST', path: '/v1/bypass', bearer: FERRET_TOKEN });
+  await m.way.ask({ code, why: 'It is needed.' }, 'F12' as never, own);
+  return { ...m, status: answer.status, refused };
+}
+
+test('a no that is a plain answer carries the line too, and Allow runs once what the door gave, as the device that pressed', async () => {
+  const m = await askedGh();
+  expect([m.status, m.refused.startsWith('That row is off. To ask the owner')]).toEqual([200, true]);
+  expect(m.ran).toEqual([]);
+  expect(await m.press('A1')).toBe('applied');
+  await m.press('A1').catch(() => undefined);
+  expect([m.ran, m.asWho]).toEqual([['yes {"a":1}'], ['device']]);
+});
+
+test('a device that may only use ferrets, or may use Git accounts but not set them up, lets nothing through', async () => {
+  const all = { use: true, configure: true };
+  const use = { use: true, configure: false };
+  for (const grants of [{ fleet: use }, { fleet: all, secrets: use }]) {
+    const m = await askedGh();
+    m.w.enrol('small', { ...NO_DEVICE_GRANTS, ...grants });
+    expect(await m.press('A1', { device: 'small', arrival: carried() })).toEqual({
+      refused: expect.stringContaining('Not done: '),
+    });
+    expect(m.ran).toEqual([]);
+  }
+});
+
+test('a locked device is asked to unlock, and the same press goes on after it', async () => {
+  const m = await askedGh();
+  m.w.enrol('locked', undefined, false);
+  const from = { device: 'locked', arrival: carried() };
+  const first = await m.press('A1', from).catch((error: unknown) => (error as { code?: string }).code);
+  expect([first, m.ran]).toEqual(['unlock_required', []]);
+  m.w.enrol('locked');
+  expect([await m.press('A1', from), m.ran]).toEqual(['applied', ['yes {"a":1}']]);
+});
+
+test('no ferret and no warden gives the yes, whatever door their call came through', async () => {
+  for (const bearer of [FERRET_TOKEN, WARDEN]) {
+    const m = await askedGh();
+    expect(await m.press('A1', { bearer, arrival: local(true) })).toEqual({
+      refused: expect.stringContaining('Not done: '),
+    });
+    expect(m.ran).toEqual([]);
+  }
+});
+
+test('a person at the same address gets the door itself, not the yes', async () => {
+  const m = await askedGh();
+  const call = request({ method: 'POST', path: '/v1/git-accounts/gh/run', device: 'phone', arrival: carried() });
+  expect(JSON.parse((await m.dispatcher.dispatch(call)).body)).toEqual({ refused: 'That row is off.' });
   expect(m.ran).toEqual([]);
 });
 
