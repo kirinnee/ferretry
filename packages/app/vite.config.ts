@@ -101,7 +101,7 @@ export default defineConfig({
     ),
   },
   plugins: [
-    // Durian's diff viewer: its own view file, no parts, its own sheet (scripts/vite-durian-diff.ts). BEFORE the chat's plugin, which would
+    // Durian's diff viewer: a whole copy of the package for it alone, and its own sheet (scripts/vite-durian-diff.ts). BEFORE the chat's plugin, which would
     // otherwise answer for `durian-markdown/diff/view`.
     durianDiffBuild.plugin,
     // Durian Markdown's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).

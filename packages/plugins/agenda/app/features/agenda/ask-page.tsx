@@ -37,7 +37,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestInFront, useRequestOnScreenTitle } from '@ferretry/app';
-import { useNow } from '@ferretry/app/ui';
+import { useLayoutMode, useNow } from '@ferretry/app/ui';
 import {
   AGENDA_CONVERSATION_SLOT,
   AGENDA_ITEM_NOTES_SLOT,
@@ -51,6 +51,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { ASKED_ANEW, useAskedAnew } from '../../hooks/use-asked-anew.ts';
+import { useItemCloses } from '../../hooks/use-item-closes.ts';
 import { failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -389,6 +390,8 @@ export function AskPage({
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
   const now = useNow();
+  /** A phone's head is one line with a "…" menu: a closed item keeps it too. */
+  const phone = useLayoutMode() === 'drawer';
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
@@ -703,6 +706,17 @@ export function AskPage({
     },
   });
   const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
+  useItemCloses({
+    daemon,
+    subject: deck === undefined ? subject : undefined,
+    given: sending || away || (phase.kind === 'sent' && !phase.maybe),
+    shown,
+    round: roundRead,
+    ferret,
+    chat: ferret !== undefined && overOwnChat === `${daemon}/${ferret}` ? links.chat(daemon, ferret) : undefined,
+    box: composer,
+    answering: () => sending || giving.current || away || acts.busy || (phase.kind === 'sent' && phase.maybe),
+  });
   /**
    * A page that was left right at the press never emptied its box. The words that an answered act took are no draft any more: they leave the box as the item is
    * opened again. Words begun on this page are new ones, also when they read the same.
@@ -1296,6 +1310,7 @@ export function AskPage({
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable}
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
@@ -1329,13 +1344,15 @@ export function AskPage({
             : ((request === undefined ? onSkip : undefined) ?? onBack)
         }
       />
-    ) : hasChanges ? (
-      // A closed item is only read: what changed before it closed, and its link.
+    ) : hasChanges || phone ? (
+      // A closed item is only read: what changed before it closed, and its link. On a phone the "…" is always there, so a closed item
+      // (Inbox, Done) keeps its Menu, its place and the way to the next and the previous one, and the ferret's rules.
       <AskTools
         disabled
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
-        onChanges={() => setChangesOpen(true)}
+        onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onOwnTime={() => undefined}
       />
@@ -2017,6 +2034,7 @@ export function AskPage({
           closeLabel={closeLabel}
           number={number}
           onClose={onBack}
+          asWritten={subject.type === 'permission' || subject.type === 'input'}
           title={title}
           tools={tools}
           whole={once.inTitle || top?.inTitle === true}

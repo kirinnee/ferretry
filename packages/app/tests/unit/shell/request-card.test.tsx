@@ -175,6 +175,14 @@ describe('which card stands here', () => {
     expect((await here({ surface: 'chat' })).find('h3')?.textContent).toBe('Tal wants to push the garden');
   });
 
+  it('shows its title letter by letter: what somebody says yes to may be a branch or a path', async () => {
+    const title = 'Tal wants to push _old_branch_ and build/*old* to `beds`';
+    list([cardOf({ title })]);
+    const page = await here();
+    expect(page.find('h3')?.textContent).toBe(title);
+    expect(page.find('[data-request-here="card"]')?.getAttribute('aria-label')).toBe(title);
+  });
+
   it('is found by its number alone, on its machine', async () => {
     list([cardOf({ ask: 'A13', key: 'r13' })]);
     const page = await here();

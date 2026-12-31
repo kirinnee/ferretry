@@ -2,6 +2,7 @@
  * WHAT STANDS BESIDE THE YES ON A DESIGN: how many of its pages were read, and which were not, each a press away; or the pages that could not be
  * read, which hold the yes. A page nobody opened never holds it: it is said, by name, and that is all.
  */
+import { plainWords } from '@ferretry/std';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 
 export interface NamedPage {
@@ -56,7 +57,7 @@ export function ReadCount({
               }}
               type="button"
             >
-              {page.title}
+              {plainWords(page.title)}
             </button>
           ))}
         </div>

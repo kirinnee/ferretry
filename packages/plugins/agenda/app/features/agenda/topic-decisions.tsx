@@ -15,6 +15,7 @@
  * gone, under the list.
  */
 
+import { plainWords } from '@ferretry/std';
 import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
 import { Clock } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -264,7 +265,7 @@ function Decision({
   return (
     <li className="fy-topic__decision kt-panel" data-agenda={summary.id} data-urgency={summary.urgency}>
       <div className="fy-topic__decision-head">
-        <h3 className="fy-topic__decision-title">{summary.title}</h3>
+        <h3 className="fy-topic__decision-title">{plainWords(summary.title)}</h3>
         <span className="fy-topic__decision-side">
           <span className="fy-topic__muted">{askAge(summary.at)}</span>
           {later === undefined ? null : (
@@ -430,7 +431,7 @@ function NewAnswers({
       {told.map(agenda => (
         <li className="fy-topic__log-row kt-panel" data-agenda={agenda.id} key={agenda.id}>
           <span className="fy-topic__decision-title">
-            <RouteLink to={hrefOf(agenda.id)}>{agenda.title}</RouteLink>
+            <RouteLink to={hrefOf(agenda.id)}>{plainWords(agenda.title)}</RouteLink>
           </span>
           <span className="fy-topic__muted">New answer</span>
         </li>

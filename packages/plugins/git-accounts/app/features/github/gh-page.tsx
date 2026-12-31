@@ -84,7 +84,7 @@ function Row({
       </div>
       {choices.length === 0 || closed || options.length < 2 ? (
         <span className="text-ui text-muted" data-gh-word={row}>
-          {WORDS[standing]}
+          {row === 'merge' ? 'Per project' : WORDS[standing]}
         </span>
       ) : (
         <SegmentedChoice

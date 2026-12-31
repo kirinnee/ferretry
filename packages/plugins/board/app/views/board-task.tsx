@@ -16,6 +16,7 @@
  * `touch` is the phone: thumb-sized targets.
  */
 
+import { plainWords } from '@ferretry/std';
 import { taskFerretNamer } from '../lib/board-present.ts';
 import { formatTaskRef, type LaneCategory } from '../../contract/index.ts';
 import { taskNumberFacts } from '../lib/number-facts.ts';
@@ -107,7 +108,7 @@ export function BoardTask({
         to={href}
       >
         <span className="fy-board-card__head">
-          <span className="fy-board-card__title">{task.title}</span>
+          <span className="fy-board-card__title">{plainWords(task.title)}</span>
           <ItemNumber facts={taskNumberFacts(task, lane)} kind="task" text={formatTaskRef({ id: task.id })} within />
         </span>
         {task.loopNow === undefined ? null : (

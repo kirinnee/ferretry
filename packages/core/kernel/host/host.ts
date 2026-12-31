@@ -99,6 +99,8 @@ import type { HostFs } from './adapters/node-fs.ts';
 import { bindDirectory } from './bound-directory.ts';
 import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
+import { bypass } from './bypass/bypass.ts';
+import { turnedBack } from './bypass/open.ts';
 import { runInCall } from './call-scope.ts';
 import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
@@ -956,6 +958,16 @@ async function bootLocked(
     onFile: listener => config.onStateChange?.((_plugin, move) => listener(move.path)) ?? (() => undefined),
     log,
   });
+  // A call Ferretry refused a ferret can be asked of the owner: Allow sends that very call through the same table, as the person who pressed.
+  const wayPast = bypass({
+    asks: () => boundValue(HeldRequestAsksPort),
+    ferrets: () => boundValue(AgentControlPort),
+    dispatch: async request => await dispatcher.dispatch(request),
+    binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+    random: adapters.random,
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    log,
+  });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
   const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
@@ -1589,6 +1601,7 @@ async function bootLocked(
     snapshot: () => frozen as PostBuildSnapshot,
     switching,
     ferretAsks: asksOfFerrets,
+    bypass: wayPast,
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1745,7 +1758,15 @@ async function bootLocked(
   void receipts.warm();
   /** The receipt store's standing doctor lines: a store that cannot be used or a file grown too big. */
   const receiptLines = (): Promise<readonly DoctorLine[]> => receiptDoctorLines(storeWatch.lines(), receipts);
-  const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
+  const dispatcher = new Dispatcher(
+    {
+      ...bindings,
+      receipts,
+      bypass: wayPast,
+      turnedBack: turnedBack(() => boundValue(AgentControlPort), options.binaries?.client ?? PRODUCT_BINARIES.client),
+    },
+    { routes, sockets, memberRoutes },
+  );
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);
@@ -1964,6 +1985,7 @@ async function bootLocked(
   phase = 'started';
   own(held.start());
   own(asksOfFerrets.start());
+  own(wayPast.start());
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.

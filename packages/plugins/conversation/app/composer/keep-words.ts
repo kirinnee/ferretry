@@ -7,6 +7,9 @@
  * (`use-shared-draft.ts`). So the words are also remembered here — whether or not a box is drawn — until the box has had its first answer
  * from the machine, and are then added as an ordinary edit if they are not already at its end. Words the person has changed meanwhile
  * (deleted, or sent) are theirs and are never added again.
+ *
+ * A box whose page was closed onto its ferret's chat goes on THERE (`goOnIn`): its words, and what is still being said into it, belong to that box from then on,
+ * until its own page is opened again.
  */
 import { useEffect } from 'react';
 import type { DaemonDraftStore } from './drafts.ts';
@@ -30,14 +33,22 @@ const endsWithWords = (text: string, words: string): boolean => {
   );
 };
 
+/** Where the words of a box go on that was closed, by the box. */
+const goesOn = new Map<string, DaemonFerretScope>();
+export const goOnIn = (scope: DaemonFerretScope, to: DaemonFerretScope): void =>
+  void goesOn.set(daemonFerretKey(scope), to);
+/** Its page was opened again: its words are its own. */
+export const isBack = (scope: DaemonFerretScope): void => void goesOn.delete(daemonFerretKey(scope));
+
 /** Puts `words` at the end of the unsent words of `scope`; returns the new text. */
 export const keepWords = (
   store: Pick<DaemonDraftStore, 'load' | 'save'>,
-  scope: DaemonFerretScope,
+  begunIn: DaemonFerretScope,
   words: string,
   /** The words stand on their own lines, a blank line behind what is there (not one space): a path and its quote. */
   apart = false,
 ): string => {
+  const scope = goesOn.get(daemonFerretKey(begunIn)) ?? begunIn;
   if (words.trim() === '') return store.load(scope);
   const box = shownBoxFor(scope);
   const now = box?.read() ?? store.load(scope);

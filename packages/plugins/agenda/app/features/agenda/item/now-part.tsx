@@ -1,4 +1,5 @@
 /** ONE PART OF THE TAB "NOW": a bold name and its words, no frame and no colour (those are the cards' over the tabs). "Latest update", "What each answer does", "After your answer". */
+import { plainWords } from '@ferretry/std';
 import type { ReactNode } from 'react';
 import './now-part.css';
 
@@ -23,7 +24,7 @@ export function NowPart({
 export const AfterPart = ({ words, heavy = false }: { readonly words: string; readonly heavy?: boolean }) => (
   <NowPart name="After your answer" part="after">
     <p className="fy-now-part__line" data-agenda-after="" data-ask-yes={heavy ? '' : undefined}>
-      {words.replace(/^Then: /u, '')}
+      {plainWords(words.replace(/^Then: /u, ''))}
     </p>
   </NowPart>
 );

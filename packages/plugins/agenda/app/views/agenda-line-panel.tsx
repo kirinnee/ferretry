@@ -9,8 +9,9 @@
  * stays until it is answered), and it is not drawn at 0. Where the chat has no such place (an item's own box) there is no number. The
  * panel itself draws only a zero-size anchor, so the slot pays no gap for it (`.fy-panel:has(> [data-dock-anchor]:only-child)`).
  *
- * While items need the owner, what is typed in the message box is the reply to them, by itself; while it is EXACTLY ONE and it takes one to three plain
- * answers, they stand right on the box too, in the chat's place for them (`features/agenda/chat-answers.tsx`).
+ * While EXACTLY ONE item needs the owner and it takes one to three plain answers, its question stands right on the box too, in the chat's place for it, and
+ * what is typed is then the reply to it (`features/agenda/chat-answers.tsx`). An item he closed on this device neither stands there nor opens by itself
+ * (`lib/closed-items.ts`): with nothing of it on the screen, the box is a plain message box.
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -27,6 +28,7 @@ import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useItemComes } from '../hooks/use-item-comes.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { closedItems } from '../lib/closed-items.ts';
 import { ferretOrder } from '../lib/ferret-order.ts';
 import { openedByItself } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
@@ -118,14 +120,18 @@ function AgendaLine({
     window.location.pathname === links.chat(daemon, ferret) &&
     window.location.search === '' &&
     window.location.hash === '';
-  const openItem = (row: AskRow): void => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true });
+  const openItem = (row: AskRow, board = boardOf(row)): void => {
+    // From here on it is one he saw open, however soon he closes it.
+    closedItems.note(daemon, row, undefined);
+    openAgenda({ daemon, ferret: board, ask: row.id, alone: true });
+  };
   useFirstItem({
     ferret: `${daemon}/${ferret}`,
     settled,
     item: ferretOrder(
       groups.find(group => group.id === 'needs-you')?.rows ?? [],
       runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
-    )[0],
+    ).find(row => !closedItems.stands(daemon, row)),
     bare,
     busy,
     // The address is still the ferret's page, an item of it, or the item this page opened (which may stand under another board's name).
@@ -136,6 +142,16 @@ function AgendaLine({
     off: inItem,
     open: openItem,
   });
+  // One that does not need him any more (answered, put off) is a new one when it does again.
+  const resting = settled
+    ? rows
+        .filter(row => row.waiting !== 'owner')
+        .map(row => row.id)
+        .join(' ')
+    : '';
+  useEffect(() => {
+    for (const id of resting.split(' ')) closedItems.forget(daemon, id);
+  }, [daemon, resting]);
   // AND THE ONE THAT COMES WHILE THE PERSON SITS HERE (`hooks/use-item-comes.ts`): once, and only when nobody types, reads above or has something open.
   useItemComes({
     needs: settled ? (groups.find(group => group.id === 'needs-you')?.rows ?? []) : undefined,
@@ -212,7 +228,7 @@ function AgendaLine({
           onOpen={(row, board) => {
             // The list closes behind the item: Back from it is the chat, and no list stands open under it.
             close();
-            openAgenda({ daemon, ferret: board, ask: row.id, alone: true });
+            openItem(row, board);
           }}
           runtime={runtime}
         />
@@ -233,7 +249,7 @@ function AgendaLine({
               <ChatAnswers
                 ferret={ferret}
                 itemAtBox={itemAtBox}
-                onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
+                onOpen={openItem}
                 // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
                 // A list this device only held, or one cut short, does not know that it is the only one.
                 alone={read && !list.held && !cut && waitingItems(list.rows).length === 1}
@@ -263,7 +279,7 @@ function AgendaLine({
                 event.currentTarget.focus();
                 if (only !== undefined) {
                   close();
-                  openAgenda({ daemon, ferret: boardOf(only), ask: only.id, alone: true });
+                  openItem(only);
                   return;
                 }
                 setOpen(!open);

@@ -7,12 +7,12 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { PLAIN_FENCE_WORDS } from '../../../../contract/durian-fences.ts';
+import { DRAWN_PART_WORDS, PLAIN_FENCE_WORDS } from '../../../../contract/durian-fences.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 
 const HIDDEN = 'fy-as-code';
 const FENCE = '`'.repeat(3);
-const WORDS = [...PLAIN_FENCE_WORDS, 'svg', 'interactive', 'json explore', 'references'];
+const WORDS = [...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS, 'svg', 'interactive', 'json explore', 'references'];
 
 /** Where a fence line can stand; `word` is its info string. */
 const PLACES: Readonly<Record<string, (word: string) => string>> = {

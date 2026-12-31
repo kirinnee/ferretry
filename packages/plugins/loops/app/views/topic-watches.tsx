@@ -3,6 +3,7 @@
  * check, what the window says and Stop. Its yes is asked for on its agenda item.
  */
 
+import { plainWords } from '@ferretry/std';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { WatchFacts } from '../components/watch-facts.tsx';
@@ -22,7 +23,7 @@ function WatchRowView({
 }) {
   const head = (
     <h3 className="fy-watch__title">
-      <TaskLink client={client} id={item.task.id} /> {item.task.title}
+      <TaskLink client={client} id={item.task.id} /> {plainWords(item.task.title)}
     </h3>
   );
   if (item.kind !== 'running')

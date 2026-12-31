@@ -6,10 +6,13 @@
  * it, at the place the link names, while the chat stays; a repository that is not the project's stays a link to GitHub, and so does any press
  * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
-import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
+import { scopedStyles } from '../../scripts/vite-durian-diff.ts';
 import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
@@ -19,6 +22,30 @@ const scene = visualScene({
   shots: 'GITHUB_LINKS',
 });
 const HOME = 'https://github.com/octo-fake/garden';
+/** The two files a mermaid diagram is drawn with (the hash-pinned frame and the library), made as the app's build makes them, in a folder of this run. */
+let shellFiles = '';
+beforeAll(() => {
+  shellFiles = mkdtempSync(join(tmpdir(), 'ferretry-links-shell-'));
+  const builder = resolve(import.meta.dir, '../../scripts/build-fy-render-libs.ts');
+  const script = `import { buildFyRenderShell } from ${JSON.stringify(builder)}; await buildFyRenderShell(${JSON.stringify(shellFiles)});`;
+  execFileSync(process.execPath, ['--eval', script], { env: { PATH: process.env.PATH ?? '' }, stdio: 'pipe' });
+}, 240_000);
+afterAll(() => {
+  if (shellFiles !== '') rmSync(shellFiles, { force: true, recursive: true });
+});
+const diagramShell = async (page: Page) => {
+  await page.route('**/fy-render-{sandbox.html,mermaid.js}', route =>
+    route.fulfill({
+      path: join(shellFiles, new URL(route.request().url()).pathname),
+      headers: route.request().url().endsWith('.html')
+        ? {
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          }
+        : { 'content-type': 'text/javascript' },
+    }),
+  );
+};
 /** Durian's own stylesheet, which Vite makes and a scene lacks: laid under the page's, as in the app, so tables and code look as they do there. */
 const durianStyles = async (page: Page) => {
   const owner = resolve(import.meta.dir, '../../../plugins/conversation');
@@ -36,7 +63,7 @@ const durianStyles = async (page: Page) => {
     document.head.prepend(sheet);
   }, css);
 };
-/** Durian's DIFF stylesheet (the viewer's own sheet of the one package), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
+/** Durian's DIFF stylesheet (the viewer's own sheet of the one package), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`), after the app's own sheet: it comes with the viewer's chunk. */
 const durianDiffStyles = async (page: Page) => {
   const owner = resolve(import.meta.dir, '../../../plugins/conversation');
   const root = dirname(Bun.resolveSync('durian-markdown/package.json', owner));
@@ -45,12 +72,39 @@ const durianDiffStyles = async (page: Page) => {
     encoding: 'utf8',
     env: { PATH: process.env.PATH ?? '' },
     maxBuffer: 16 * 1024 * 1024,
-  }).replace(/\.dh-doc(?![\w-])/gu, '.fy-dh12 .dh-doc');
+  });
   await page.evaluate(text => {
     const sheet = document.createElement('style');
     sheet.textContent = text;
-    document.head.prepend(sheet);
-  }, css);
+    document.head.append(sheet);
+  }, scopedStyles(css));
+};
+/**
+ * THE VIEWER AS THE PACKAGE MAKES IT: one of it for the file, its two switches in view and working, the change marked, every part of the garden's
+ * book drawn in both versions, and nothing asked of the address a part or a picture names.
+ */
+const viewerAsItIs = async (viewer: Locator, asked: readonly string[]) => {
+  expect(await viewer.locator('.dh-diff').count()).toBe(1);
+  expect(await viewer.locator('.dh-seg:visible').count()).toBe(2);
+  expect(await viewer.locator('.dh-del').first().innerText()).toContain('hand');
+  expect(await viewer.locator('.dh-ins').first().innerText()).toContain('timer');
+  for (const side of ['old', 'new'])
+    for (const part of ['.fx-list', '.term', '.dh-mermaid', '.stg', '.chart'])
+      expect(
+        await viewer.locator(`.dh-cell[data-side="${side}"] ${part}`).count(),
+        `${part} in the ${side} version`,
+      ).toBeGreaterThan(0);
+  expect(await viewer.locator('.dh-error').count(), 'a part that is not shown').toBe(0);
+  // Every diagram is drawn, by the renderer of the chat: a picture, not its source.
+  for (const at of [0, 1])
+    await viewer
+      .locator('.dh-mermaid')
+      .nth(at)
+      .locator('img[src^="data:image/svg"]')
+      .first()
+      .waitFor({ timeout: 40_000 });
+  expect(await viewer.locator('.dh-fallback, iframe[src], form, a[data-fy-reference]').count()).toBe(0);
+  expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
 };
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
@@ -279,6 +333,7 @@ describe('the text of a pull request and of an issue', () => {
           if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
         });
         page.on('request', request => asked.push(request.url()));
+        await diagramShell(page);
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
         await durianDiffStyles(page);
@@ -305,9 +360,11 @@ describe('the text of a pull request and of an issue', () => {
         expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
         expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
         expect(await viewer.innerText()).not.toMatch(/no changes/iu);
-        // One switch only: the package's own Rendered / Raw and Split / Unified buttons are not shown beside ours.
-        expect(await viewer.locator('.dh-seg:visible').count()).toBe(0);
-        // A stranger's text: nothing is drawn that asks, runs or presses.
+        // One frame and one head: the viewer's own. Of our card only the row of the file is left, with no frame round both.
+        expect(await file.evaluate(card => getComputedStyle(card).borderTopWidth)).toBe('0px');
+        expect(await viewer.locator('.dh-diff').count()).toBe(1);
+        expect(await viewer.locator('.dh-seg:visible').count()).toBe(2);
+        // A stranger's text: nothing is drawn that asks or runs.
         expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
         // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
         const leads = await viewer.evaluate(root =>
@@ -322,14 +379,31 @@ describe('the text of a pull request and of an issue', () => {
             lead,
           );
         expect(leads).toContain('https://example.com/pump-book');
-        // The address behind the same words changed: a picture cannot show it, so a line says so.
-        const unseen = viewer.locator('[data-md-diff-unseen]');
-        expect(await unseen.count()).toBe(1);
-        expect(await unseen.innerText()).toContain('Open Code.');
         expect(await page.title()).not.toBe('ran');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
         await viewer.scrollIntoViewIfNeeded();
         await run.shot(page, `${String(width)}-${scheme}-file`);
+        // A Durian Markdown file: its parts are drawn, in one column and in two.
+        const book = page.locator('[data-diff-file="docs/garden.dh.md"] [data-md-diff="stranger"]').first();
+        // Tall enough to see all of it in one picture.
+        await page.setViewportSize({ width, height: 5_200 });
+        await page.locator('[data-diff-file="docs/garden.dh.md"]').first().scrollIntoViewIfNeeded();
+        await book.locator('.dh-doc').first().waitFor({ timeout: 30_000 });
+        await page.waitForTimeout(2000);
+        await run.shot(page, `${String(width)}-${scheme}-book`);
+        await viewerAsItIs(book, asked);
+        // The panel as wide as the window: two columns by themselves, a part beside its old self.
+        if (width === 1280) {
+          await page.locator('[data-side-expand="off"]').first().click();
+          await page.waitForTimeout(500);
+        }
+        for (const layout of ['Unified', 'Split'] as const) {
+          await book.getByRole('button', { name: layout, exact: true }).click();
+          await page.waitForTimeout(3000);
+          await run.shot(page, `${String(width)}-${scheme}-book-${layout.toLowerCase()}`);
+        }
+        await book.getByRole('button', { name: 'Raw', exact: true }).click();
+        await run.shot(page, `${String(width)}-${scheme}-book-raw`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);
       }));
@@ -345,12 +419,14 @@ describe('the text of a pull request and of an issue', () => {
             if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
           });
           page.on('request', request => asked.push(request.url()));
-          await run.goto(`${CHAT}?file=docs/beds.md&${look(scheme)}`);
+          await diagramShell(page);
+          await page.setViewportSize({ width, height: 5_200 });
+          await run.goto(`${CHAT}?file=docs/garden.dh.md&${look(scheme)}`);
           await durianStyles(page);
           await durianDiffStyles(page);
           await settled(page, { within: 30_000 }).catch(() => undefined);
           // The file opens drawn as itself: the git diff button of its toolbar shows the change.
-          await page.getByRole('button', { name: 'Show git diff for docs/beds.md' }).click({ timeout: 30_000 });
+          await page.getByRole('button', { name: 'Show git diff for docs/garden.dh.md' }).click({ timeout: 30_000 });
           // What the file's plain reading asked is the file reader's own; from here on, only the diff viewer is looked at.
           asked.length = 0;
           // The file's own bar over a change: Code or Rendered.
@@ -387,11 +463,7 @@ describe('the text of a pull request and of an issue', () => {
                 },
               );
             });
-          expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
-          expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
-          expect(await viewer.locator('.dh-seg:visible').count()).toBe(0);
-          expect(await viewer.locator('img, iframe, video, audio, form, input').count()).toBe(0);
-          expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+          await viewerAsItIs(viewer, asked);
           await run.shot(page, `${String(width)}-${scheme}-changes`);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           expect(run.errors).toEqual([]);

@@ -3,6 +3,7 @@
  * button, "Mark all as done" (ticks what is left, then answers the round); with every step done it says "Finish the list".
  */
 
+import { plainWords } from '@ferretry/std';
 import { useState } from 'react';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { doneCount, type ItemPageView, todoReply } from '../../../lib/item-page.ts';
@@ -82,7 +83,7 @@ export function ItemTodo({
                 type="checkbox"
               />
               <label className="fy-item__stepText" htmlFor={inputId}>
-                {step.text}
+                {plainWords(step.text)}
               </label>
               {step.detail === undefined ? null : (
                 <div className="fy-item__stepDetail" id={`${inputId}-detail`}>

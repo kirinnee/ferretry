@@ -72,7 +72,7 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       const [removed] = at === -1 ? [] : projects.splice(at, 1);
       return removed === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(removed);
     },
-    mergeConsent: async id => options.mergeConsent?.[id] ?? 'ask',
+    mergeConsent: async id => options.mergeConsent?.[id] ?? 'always',
     homeProfileOf: async id => options.homeProfiles?.[id],
   };
 }

@@ -495,7 +495,10 @@ describe('clone settings: the record keeps digests, never values', () => {
 describe('clone settings: controls are one keyed document', () => {
   const machine = parseAccountModel({ version: 1 }).machine;
   // What agents may control is limits.yaml's (Ferrets' file): the document is handed this machine's, never read off the model.
-  const mine = controlsDocument(machine, effectiveAgentControl(undefined));
+  const mine = controlsDocument(
+    machine,
+    effectiveAgentControl({ agentControl: { ferretrySettings: false, pageScripts: false } }),
+  );
   const controls = (theirs: object, patch: Partial<CloneSettingsInput> = {}): CloneSettingsInput => ({
     path: 'controls',
     theirs: JSON.stringify(theirs),

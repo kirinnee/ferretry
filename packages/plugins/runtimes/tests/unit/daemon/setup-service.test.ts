@@ -3402,21 +3402,21 @@ intervalMinutes: 5
     it('should hold a widening from a remote device for the owner, and write it at once at the machine', async () => {
       const settings = controls({ agentControl: { pageScripts: true } });
       const decisions = { controls: { 'agentControl.pageScripts': 'take' as const } };
-      const remote = files({});
+      const remote = files({ 'limits.yaml': 'agentControl:\n  pageScripts: false\n' });
       remote.state.pending = true;
       const held = await copied(remote);
       const outcome = await apply(held, await sourceAt(), settings, decisions, callerFor(REMOTE));
       should(remote.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', false]]);
       should(remote.writes[0]?.text).containEql('pageScripts: true');
       should(outcome).containEql('held until you confirm');
-      const here = files({});
+      const here = files({ 'limits.yaml': 'agentControl:\n  pageScripts: false\n' });
       const local = await copied(here);
       await apply(local, await sourceAt(), settings, decisions, callerFor(AT_THE_MACHINE));
       should(here.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', true]]);
     });
 
     it('should never let a ferret widen what agents may control by copying', async () => {
-      const own = files({});
+      const own = files({ 'limits.yaml': 'agentControl:\n  pageScripts: false\n' });
       const w = await copied(own);
       const settings = controls({ agentControl: { pageScripts: true } });
       const thrownError = await thrown(
@@ -3531,14 +3531,14 @@ intervalMinutes: 5
     });
 
     it('should not ask at the machine, and never let a ferret widen', async () => {
-      const own = files({});
+      const own = files({ 'limits.yaml': 'agentControl:\n  pageScripts: false\n' });
       const w = await copied(own);
       const bundle = await sourceAt();
       const settings = controls({ agentControl: { pageScripts: true } });
       const decisions = { controls: { 'agentControl.pageScripts': 'take' as const } };
       await apply(w, bundle, settings, decisions, callerFor(AT_THE_MACHINE));
       should(w.applied).have.length(1);
-      const ferret = await copied(files({}));
+      const ferret = await copied(files({ 'limits.yaml': 'agentControl:\n  pageScripts: false\n' }));
       const refused = await thrown(
         apply(ferret, bundle, settings, decisions, callerFor(AT_THE_MACHINE, { agent: true })),
       );

@@ -116,13 +116,18 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when what is written about an answer (its detail, the question, what happens after it) says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
    the chat's box **go along** (the owner, 2026-12-29), and the box is empty afterwards; a file that is still uploading holds the press and says so. A refusal puts the words and the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). **Over its own ferret's chat the chat and its item share ONE message box** (the owner, 2026-12-28; `chat/item-box.ts` of Conversation): the item ends above the box at the foot of the chat, and
-   **there is one arrow and no switch** (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda, with all info and choices of the agenda included").
-   Every message stands in the chat. **While items of the ferret need the owner, what is typed is the reply to them by itself**, whatever kind they are (four answers and more, a form, a to-do). It carries every
-   item that waits, each with its title, what it asked and every choice. **An item is answered by it, and sleeps, only when it is surely the one that was meant**: it is known to be the only one that waits (one whose own box stands in the chat
-   counts too), it stood there unchanged when the words were begun in this very box, typed or spoken (words from another device or from before the page was opened are never sure), and nothing it asks speaks of money, deleting or going public. In every other case all stay open, and the ferret reads that nothing was answered by itself: it acts on words that clearly
-   answer an item and settles it, else it asks ([reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds)). The box says no more about it than its
-   sign and its grey line ("Answer this item", "Answer these 3 items"). With nothing that waits it is a plain message; the **✕** beside the question over the box puts that item away there (the number at the box stays,
-   and the answers stand there again when the item asks something else). **What waits in the chat's box when an item opens is never taken along**: an open item has its own words, files and dictation, and a pencil on its box says that
+   **there is one arrow and no switch**. Every message stands in the chat, and **what stands on the screen now decides what a message is, never what waits**:
+   - **An item is open over the chat, or its question stands over the box:** what is typed is the reply to it, and carries that one item with its title, what it asked and every choice.
+   - **It is closed** (the ✕, Escape, Back, a swipe, the **✕** beside its question): the box is a plain message box. It wears no sign, a message carries no item and answers none, however many wait. The number at the box
+     stays, and a press on it opens the item again. **It stays closed on that device** (`lib/closed-items.ts`: noted as it opens, over a reload and a change of ferret): it does not open by itself and its question does not stand over the box
+     until it is opened again or asks something new (another question, other answers, another round; news in its text is none). **Skip** is no closing: what was skipped comes again when the ferret is opened anew. Another device keeps its own.
+   - **Words begun under it go on in the chat's box** when it closes onto its chat, behind what waits there, and go as a plain message; what is still being dictated follows them. A box with a file or a place in it
+     keeps everything with its item, and so do words that go with an answer on its way.
+
+   **An item is answered by typed words, and sleeps, only when it is surely the one that was meant**: it is known to be the only one that waits (one whose own box stands in the chat
+   counts too), it stood there unchanged when the words were begun in this very box, typed or spoken (words from another device or from before the page was opened are never sure), and nothing it asks speaks of money, deleting or going public. In every other case it stays open, and the ferret reads that nothing was answered by itself: it acts on words that clearly
+   answer it and settles it, else it asks ([reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds)). The box says no more about it than its
+   sign and its grey line ("Answer this item"). **What waits in the chat's box when an item opens is never taken along**: an open item has its own words, files and dictation, and a pencil on its box says that
    unsent words wait in the chat. **Typed words never allow anything**: about a permission, a plan, a
    spec, a design or a Request they reach the ferret as words about that item, with the sentence that nothing was answered. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
    or over another ferret's chat the item keeps a box under itself. **Talk** can be started there too: the call is the chat's, its keys are in the call
@@ -145,6 +150,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
    for more than a few seconds is said over the list: "1 answer waits to be sent." **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.
+
 4. **Tasks, Links and History**, folded under the content of every tab (the owner, 2026-12-28: "its information ppl wanna know sometimes ONLY but should always be associated"), each with
    its number; one with nothing in it is not drawn (`item/item-below.tsx`). Tasks are the Board's own rows. **History is the whole talk of this item**: what its ferret wrote and what the
    owner replied, in order (`GET /v1/agendas/:id/talk`), read when it is opened. Every write of an item is kept: the newest 20 whole, the last one of every round whole for as long as the item
@@ -164,6 +170,36 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`The owner wrote about ^A3 (title):`); the ask stays open. It carries the whole item: its title, its question
   and every choice. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
+- **An open item is the item and the message box, nothing else, and its head is ONE line.** The sheet starts at the top of the ferret's column
+  (its head and tabs are covered, on a phone and in a wide pane; the side list stays), and no "N rules you gave" line stands over the message box.
+  The head is the title (one line; one that is too wide slides to its end and back, paused while held, hovered or focused; where motion is
+  reduced it is whole and scrolls by hand, never cut with dots; a press shows it whole), the item's number, "…" and the X. On a phone the
+  "…" menu holds, in this order, Menu (opens the drawer: the covered title bar's button), "Item 3 of 8", Previous item, Next item, Later,
+  then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys step (the swipe only in Answer quickly). A closed item (Inbox, Done)
+  keeps the "…" on a phone too, with Menu, its place, Previous, Next, Rules and Copy link. A wide head keeps
+  the arrows and the clock beside the title. Rules (N) is also in the ferret's Options menu; it opens the list in a sheet over everything
+  (`publishRulesEntry` / `useRulesEntry`: every panel of a ferret puts in an entry of its own, the newest is asked, and a panel that goes takes away only its own; no rules, no sheet; the menu of one rule is drawn beside the sheet, at the body). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
+- **Connected until proved otherwise.** The connection lines (the dead-computer bar, the offline line) hang over the top of the page (`.fy-status-float`, z 61: over an open item's sheet,
+  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing. A computer is said not to answer after **8 s** of silence
+  (`quiet.ts`), and "As of 3:42 PM" over a held body waits the same 8 s (`staleMarkGrace`) and no longer says "connecting": a held chat, list or item is drawn as it is.
+  The bar has an X that puts it away until the next silence; on a phone it is ONE line of 44 px (the sentence, Try again, "More" for the other ways, the X) and, like
+  the "As of" line (which hangs in the same place, so a chat's message box never moves for it), it hangs BELOW the head of what is open (the chat's row, an item's title row),
+  never on its Menu, X, dots or tabs. Time a page was away (hidden, frozen, asleep) is no silence: when the page is in sight again both clocks (`quiet.ts` `resume`, the mark's
+  grace) begin anew and a connection that is back within the grace is never seen to have gone. **Still open:** the lines of plugins in the status strip (a relay line, parts closed,
+  a passkey wanted) still push the page; "is offline" on Settings pages and an empty list still comes after 3 s; the bar for ANOTHER computer inside an open item is still in the flow;
+  the bad-network walk (`warm-return.ts`) reads the mark at the first draw and will say "not shown to be held".
+- **Tab names** are one or two words ("Costs", "Risk plan"): the guide a ferret reads (`core/asks/cli/lib/guide.ts`) says so with two examples. A row that holds more tabs than room scrolls
+  sideways (`PageTabs` with `sideways`): by the wheel (only while the row overflows, so a row that fits never takes the page's scroll), by a drag of the mouse and by an arrow at an end that
+  is drawn only while more tabs wait beyond it; the tab on show is always scrolled into sight and no name is cut with dots.
+- **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button. In it the item's head, its parts,
+  its row of tabs and, wide, the list of ferrets and the ferret's own side panel give way: one slim bar of 44 px (the page's name and "Back", 44 px high), the text (in the middle, no wider than is good to read; a design with several pages keeps its list of pages beside the text and gets the item's whole measure,
+  and its own row of pages stays right under the bar), the answers in one row and the message box. Back is the bar's button, Escape and the phone's back. Going in pushes ONE history
+  entry that is marked (`full-entry.ts`; the address does not change, the item's own `fyIndex` stays): every way out of the item (an answer, the arrow keys to the next item, the X)
+  first takes that entry out, so an answer given in full screen leaves no step behind and one X is one X; a step that another layer adds (a list of pages where the browser has no close
+  watcher) is not ours and does not end full screen. Escape ends full screen first; only a menu, window or list that does NOT hold the item takes it before (the sheet of an item over a page
+  is a modal window itself). Nothing is unmounted, so what was typed stays, Approve stays pressable where it stood, and the same line of the text stands on top going in and out (the
+  distance of the text to the top of the sheet is kept in a layout effect: Safari has no scroll anchoring). A tab that is no document has no button, and full screen ends with its item
+  (another item never opens full by itself). The connection lines hang below this bar.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).

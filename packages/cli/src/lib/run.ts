@@ -56,6 +56,7 @@ const SHELL_HANDLERS: Readonly<Record<string, () => Promise<ShellVerb>>> = {
   'config confirm': async () => (await import('./commands/config.ts')).configConfirmVerb,
   'config discard': async () => (await import('./commands/config.ts')).configDiscardVerb,
   'config guide': async () => (await import('./commands/config.ts')).configGuideVerb,
+  bypass: async () => (await import('./commands/bypass.ts')).bypassVerb,
   'setting find': async () => (await import('./commands/setting.ts')).settingFind,
   'setting show': async () => (await import('./commands/setting.ts')).settingShow,
   'setting set': async () => (await import('./commands/setting.ts')).settingSet,

@@ -9,14 +9,19 @@
  *   ?theme=<family>-<mode>
  *   ?palette=<id>     the palette (default `studio`)
  *
+ * `window.fyLetters(text)` shows the text as three letters instead: one received, one sent, one that came through a file.
+ *
  * It reports `window.fyPartsReady = true` once the message is on the page (read by the worker, or shown as the text it is). Nothing here reads a network but its own origin.
  */
 
 import { ReferenceSurfaceProvider } from '@ferretry/app';
+import { turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { createRoot } from 'react-dom/client';
+import { type HandoffSource, HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
+import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -35,12 +40,41 @@ const entriesOf = (text: string): readonly TranscriptEntry[] => [
 
 const surface = chatReferenceSurface({ daemonId: 'daemon-h4', ferretId: 'mvh4scene-5e7d0b1e' });
 
-const view = (text: string) => (
+const PATH = '/home/me/.ferretry/state/sessions/s1/turns/turn-008.md';
+const AT = Date.UTC(2026, 9, 18, 2, 45, 0);
+const lettersOf = (text: string): readonly TranscriptEntry[] =>
+  [
+    { id: 'p1', kind: 'user', text, at: AT, peer: { name: 'torrey', kind: 'message' } },
+    {
+      id: 'sent:k1',
+      kind: 'tool',
+      text: 'sent to tanna',
+      at: AT,
+      tools: [{ key: 'k1', use: { name: 'Bash', input: { command: 'fy send tanna' } }, result: { text: 'delivered' } }],
+      sent: { to: 'tanna', body: text, ask: false, state: 'delivered' },
+    },
+    {
+      id: 'p2',
+      kind: 'user',
+      text: turnFileInstruction(PATH),
+      at: AT,
+      send: { from: 'mvtorrey-1', fromName: 'torrey', replyExpected: false },
+      handoff: { kind: 'turn', name: 'turn-008', turn: 8, path: PATH },
+    },
+  ] as unknown as readonly TranscriptEntry[];
+/** What the file of the third letter holds. */
+const filed = (text: string): HandoffSource => ({
+  daemon: daemonConnection('letters'),
+  sessionId: `s${String(text.length)}`,
+  read: async () => ({ name: 'turn-008', message: text, attachments: [] }),
+});
+
+const view = (text: string, entries = entriesOf(text)) => (
   <ReferenceSurfaceProvider surface={surface}>
     <div className="kt-chat-surface scene-chat">
       <div className="fy-chat-log">
         <div className="fy-chat-log__messages">
-          <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entriesOf(text)} sessionId="mvh4scene-5e7d0b1e" />
+          <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entries} sessionId="mvh4scene-5e7d0b1e" />
         </div>
       </div>
       {params.get('composer') === null ? null : (
@@ -58,6 +92,8 @@ if (root !== null) {
   const app = createRoot(root);
   Object.assign(window, {
     fyStream: (text: string) => app.render(view(text)),
+    fyLetters: (text: string) =>
+      app.render(<HandoffSourceProvider source={filed(text)}>{view(text, lettersOf(text))}</HandoffSourceProvider>),
     /** The milliseconds the main thread spends reading one message (the parse, before anything draws). */
     fyRead: (text: string): number => {
       const started = performance.now();

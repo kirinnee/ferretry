@@ -43,7 +43,7 @@ const config = (when: WardenConfig['autoMove']['when'] = ['login_ended'], target
   ...DEFAULT_WARDEN_CONFIG,
   enabled: true,
   mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: true },
-  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, targets },
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when, targets, minHeadroomPercent: 20 },
 });
 
 const ferret = (
@@ -445,16 +445,13 @@ describe('login_ended moves', () => {
     should(r.proposed).have.length(0);
   });
 
-  it('should tell the lead ONE line for a second ferret of the look while the hour holds the ask, ask the owner for the first only, and move it after the hour', async () => {
+  it('should move both ferrets of the look with no question when the read brings no newer number, and park nobody, also inside the hour', async () => {
     const names = ids(2);
     const base = world();
-    let at = NOW;
-    let fresh = false;
     const r = rig(base, onDead(names), {
       facts: () =>
         ({
           ...base,
-          now: new Date(at).toISOString(),
           credentials: base.credentials.map(each =>
             three.includes(each.id)
               ? {
@@ -462,36 +459,22 @@ describe('login_ended moves', () => {
                   allowAutoMove: true as const,
                   ...(each.id === 'claude-4-login'
                     ? {}
-                    : { usage: { ...measured(20).usage, at: new Date(fresh ? at : NOW - 5 * 60_000).toISOString() } }),
+                    : { usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
                 }
               : each,
           ),
         }) as ReturnType<typeof world>,
-      refresh: () => {
-        if (at > NOW) fresh = true;
-      },
+      refresh: () => undefined,
     });
     await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
-    should(r.moves).have.length(0);
-    // The first ferret is asked about (the read found nothing newer); the second is not: its lead hears one line, nobody is asked.
-    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
-    const parkedLines = () =>
-      r.leads.filter(lead => lead.causeKey.startsWith('login_ended|claude-4-wrapper|no_target'));
-    should(parkedLines()).have.length(1);
-    // The same look again, still inside the hour: the same one line (the lead's own dedupe holds the key), still nobody asked.
-    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
-    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
-    should(new Set(parkedLines().map(lead => lead.causeKey))).have.property('size', 1);
-    // The second ferret is PARKED where it is (found again when its login is signed in again), never silent without a trace.
+    // The ask brought no newer number: a marked login that did not answer counts as usable until it says it is full.
+    should(r.proposed).have.length(0);
+    should(r.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1']);
     should(
       Object.values(ends(r))
         .map(end => end.phase)
-        .sort(),
-    ).deepEqual(['parked', 'parked']);
-    // After the hour the first look asks again, the number is fresh, and the second ferret moves.
-    at = NOW + 61 * 60_000;
-    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: at });
-    should(r.moves.map(move => move.sessionId)).deepEqual(['f1']);
+        .includes('parked'),
+    ).be.false();
   });
 
   it('should move three ferrets onto the marked login with a fresh number while the other marked login never answers, with no question', async () => {
@@ -671,7 +654,7 @@ describe('login_ended moves', () => {
     should(new Set(r.leads.map(lead => lead.causeKey))).have.property('size', 2);
   });
 
-  it('should leave a marked pair as the question, once, when the ask fails', async () => {
+  it('should move a marked pair by itself, and ask nobody, when the ask fails', async () => {
     const base = world();
     const r = rig(base, onDead(['f0']), {
       facts: () =>
@@ -695,8 +678,8 @@ describe('login_ended moves', () => {
     });
     await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
     await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW + 10_000 });
-    should(r.moves).have.length(0);
-    should(r.proposed).have.length(1);
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(1);
   });
 
   it('should move nothing while login_ended is not a trigger, and remember its stay for approval recovery', async () => {
@@ -1990,6 +1973,32 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should(r.moves).deepEqual([]);
     // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
     should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
+  });
+
+  it('should move a ferret of an ended login to a marked login by itself, though the terminal’s own sign-in is also there', async () => {
+    // Arrange: the ended login, a marked login with a number, and the terminal's own sign-in
+    const withHost = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [
+        runtime('claude-4'),
+        runtime('claude-2'),
+        runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED, allowAutoMove: true as const }),
+        login('claude-2-login', { allowAutoMove: true as const, ...measured(60) }),
+        login('claude-host-login', { store: 'host', allowAutoMove: true as const, ...measured(5) }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = rig(withHost, onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert: never the terminal's, however much room it shows
+    should(r.proposed).deepEqual([]);
+    should(r.moves.map(move => move.agent)).deepEqual(['claude-2-wrapper']);
   });
 });
 
