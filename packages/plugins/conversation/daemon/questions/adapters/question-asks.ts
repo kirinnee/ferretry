@@ -259,13 +259,15 @@ export class QuestionAsks {
    * Says on the Agenda that the owner's words beside an answer did not reach the ferret, once per `sendId` (the id of the send that
    * could not be made): the form took the pick, the words did not, and nothing else would tell the person who wrote them.
    */
-  async wordsLost(ferret: string, words: string, sendId: string): Promise<void> {
+  async wordsLost(ferret: string, words: string, sendId: string, answerUnknown = false): Promise<void> {
     const name = await this.#name(ferret);
     const who = name === undefined || unclean(name) ? 'the ferret' : name;
     const raise = {
       kind: 'notice' as const,
       title: clipAtWord(`Your words did not reach ${who}`, NOTICE_TITLE_LENGTH),
-      why: 'Your answer went in, but the words you wrote with it did not reach the ferret. Send them again in its chat.',
+      why: answerUnknown
+        ? 'Nobody can say whether your answer arrived, and the words you wrote with it were not sent. Look in its chat, then send them again.'
+        : 'Your answer went in, but the words you wrote with it did not reach the ferret. Send them again in its chat.',
       howToResolve: 'Send the words to the ferret again.',
       context: clipLines(words, MAX_CONTEXT),
       urgency: 2,

@@ -430,12 +430,22 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
       );
     },
     /** The end mark: the same receipt again WITHOUT the words (taken by the mailbox, said to the owner, or never to be sent). */
-    async closeWords(reference: string, requestId: string): Promise<void> {
+    async closeWords(
+      reference: string,
+      requestId: string,
+      seen: { readonly outcome: AnswerOutcome; readonly sendId: string },
+    ): Promise<void> {
       const id = tryParseSessionId(reference);
-      const record = id === undefined ? undefined : await ledger.read(id, requestId);
-      if (id === undefined || record === undefined || record.words === undefined) return;
-      const { words: _owed, ...rest } = record;
-      await ledger.append(id, rest);
+      if (id === undefined) return;
+      // In the ferret's own queue, like every other write of its receipts, and read AGAIN there: a pick given again under the
+      // same id in the meantime has its own newer receipt, which an older outcome written last would take back.
+      await deps.serial.run(id, async () => {
+        const record = await ledger.read(id, requestId);
+        if (record === undefined || record.words === undefined) return;
+        if (record.outcome !== seen.outcome || record.words.sendId !== seen.sendId) return;
+        const { words: _owed, ...rest } = record;
+        await ledger.append(id, rest);
+      });
     },
     async answer(reference: string, request: QuestionAnswerRequest): Promise<SessionView> {
       const id = await open(reference, request.caller);

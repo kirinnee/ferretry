@@ -141,6 +141,9 @@ export default {
     const owingRead = new Set<string>();
     let owingLoaded = false;
     const loadOwing = async (): Promise<void> => {
+      // Asked BEFORE the list: a list never waits, so while the registry is still loading it answers what it has, also nothing.
+      // A Ferrets that cannot say is taken as whole (it has no such signal).
+      const whole = (await ferrets.rosterComplete?.()) !== false;
       let failed = false;
       for (const { id } of await ferrets.list()) {
         if (owingRead.has(id)) continue;
@@ -151,7 +154,7 @@ export default {
           failed = true;
         }
       }
-      owingLoaded = !failed;
+      owingLoaded = !failed && whole;
     };
     /** How many looks (two seconds each) a refused send is tried again, about ten minutes, before it is said on the Agenda. */
     const WORDS_TRIES = 300;
@@ -175,26 +178,36 @@ export default {
           const { words, outcome: receipt } = owed;
           // The pick is not settled yet: nothing is sent, and nothing is lost.
           if (receipt === 'accepted') continue;
-          const lostFor = async (): Promise<void> => {
+          const seen = { outcome: receipt, sendId: words.sendId };
+          const lostFor = async (unknown: boolean): Promise<void> => {
+            // The owner's own words are said to the owner; a lead's words are not his, so the log line is all there is. They are
+            // closed only once the notice stands (its raise key makes a second try harmless); else the next look tries again.
+            if (isOwner(words.by)) {
+              const said = await questionAsks.wordsLost(entry.ferret, words.text, words.sendId, unknown).then(
+                () => true,
+                error => {
+                  askFailure('say')(error);
+                  return false;
+                },
+              );
+              if (!said) return;
+            }
             kernel.log.warn(
               `conversation could not send the words that went with an answer to the question of ${entry.ferret}`,
             );
-            // The owner's own words are said to the owner; a lead's words are not his, so the log line is all there is.
-            if (isOwner(words.by))
-              await questionAsks.wordsLost(entry.ferret, words.text, words.sendId).catch(askFailure('say'));
-            await answering.closeWords(entry.ferret, entry.requestId);
+            await answering.closeWords(entry.ferret, entry.requestId, seen);
             owing.delete(key);
           };
           // The pick was refused (withdrawn, failed): nothing was answered, so nothing is sent, and the owner sees there that it did not go.
           if (receipt === 'withdrawn' || receipt === 'failed') {
-            await answering.closeWords(entry.ferret, entry.requestId);
+            await answering.closeWords(entry.ferret, entry.requestId, seen);
             owing.delete(key);
             continue;
           }
           // Nobody knows whether the pick landed: the words are not sent, and the owner is told. A person clearing the warning
           // (`acknowledged`) is no evidence it landed, and no notice may have been made before it: the same, once (one raise key).
           if (receipt === 'quarantined' || receipt === 'acknowledged') {
-            await lostFor();
+            await lostFor(true);
             continue;
           }
           const target = tryParseSessionId(entry.ferret);
@@ -220,9 +233,9 @@ export default {
                   .catch(() => 'later' as const);
           entry.tries += 1;
           if (sent === 'taken') {
-            await answering.closeWords(entry.ferret, entry.requestId);
+            await answering.closeWords(entry.ferret, entry.requestId, seen);
             owing.delete(key);
-          } else if (sent === 'gone' || entry.tries >= WORDS_TRIES) await lostFor();
+          } else if (sent === 'gone' || entry.tries >= WORDS_TRIES) await lostFor(false);
         }
       } finally {
         flushingWords = false;
