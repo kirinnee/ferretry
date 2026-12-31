@@ -102,6 +102,18 @@ const durianSource: Bun.BunPlugin = durianBun.source;
 /** Durian's diff viewer draws from a whole copy of the package of its own (`vite-durian-diff.ts`): listed BEFORE the plugin above in the build. */
 const durianDiffSource: Bun.BunPlugin = durianDiffBuild.bun;
 
+/** The sheets of the parts that come late are made by the app's build and are not part of a scene: each is empty. */
+const durianLateSheets: Bun.BunPlugin = {
+  name: 'durian-late-sheets',
+  setup(build) {
+    build.onResolve({ filter: /^durian-markdown\/(?:late|chart|animation)-styles\.css$/u }, () => ({
+      path: 'durian-late-sheet',
+      namespace: 'durian-late-sheet',
+    }));
+    build.onLoad({ filter: /.*/u, namespace: 'durian-late-sheet' }, () => ({ contents: '', loader: 'js' }));
+  },
+};
+
 /**
  * THE DURIAN WORKER, FOR A SCENE (r12 H11). A message is read by a worker (`plugins/conversation/app/hypermedia/durian-worker.ts`),
  * which the real build emits as a hashed chunk and `durian-spawn.ts` starts under the page's Trusted Types policy. A scene has no
@@ -220,6 +232,7 @@ const bundleOf = async (
       viteAssetUrls,
       viteDynamicImports,
       durianDiffSource,
+      durianLateSheets,
       durianSource,
       durianWorkerForScenes(workerCode),
       ...privateThemePacks,

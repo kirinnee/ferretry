@@ -7,7 +7,8 @@ import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
-import { HypermediaProse, ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { ProvidedProse } from '../../../../app/hypermedia/provided-prose.tsx';
 import { FEW } from '../../../../app/render/diagram-door.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
@@ -44,7 +45,7 @@ const draw = async (text: string, surface = fixture().surface) => {
 };
 
 describe('the parts a message draws', () => {
-  it('draws a file tree, an editor, a tier list, an alignment grid as Durian parts (tabs and accordion are held: held-fences.test.tsx)', async () => {
+  it('draws a file tree, an editor, a tier list, an alignment grid as Durian parts (tabs and rows: held-fences.test.tsx)', async () => {
     const text = [
       fence('filetree', 'app/', '  main.ts  (new)'),
       fence('editor', 'file: a.ts', '---', 'const a = 1;'),
@@ -83,7 +84,7 @@ describe('an author’s :::llm text is the disclosure beside a part, never the p
     ['filetree', fence('filetree', 'app/', '  main.ts')],
     ['tierlist', fence('tierlist', 'S: [a]')],
     ['tabs', [':::tabs', '#### A', 'one', '#### B', 'two', ':::'].join('\n')],
-    ['chart', fence('chart', 'type: bar', 'x: [a, b]', 'series:', '  - name: s', '    data: [1, 2]')],
+    ['chart', fence('chart', 'kind: bar', 'x: [a, b]', 'series:', '  - name: s', '    data: [1, 2]')],
     ['codewalk', fence('codewalk', '- file: src/api.ts', '  note: entry')],
   ] as const)
     it(`${name}: shown collapsed as "LLM-only text", and not poured into a fallback box`, async () => {
@@ -155,7 +156,7 @@ describe('a mermaid part is drawn by our renderer', () => {
 describe('only the strict entry of Durian reaches the app', () => {
   /**
    * `durian-markdown/react` (the full entry) brings every part Durian has, with the libraries each loads. The app imports the core, the
-   * strict entry, the stylesheet and the one list of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
+   * strict entry, the stylesheets and the lists of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
    * a new import of any other entry is this test failing, and a review.
    */
   const ALLOWED = new Set([
@@ -163,6 +164,14 @@ describe('only the strict entry of Durian reaches the app', () => {
     'durian-markdown/react/parts',
     'durian-markdown/react/strict',
     'durian-markdown/styles.css',
+    // The drawings that come with a chunk of their own (`app/hypermedia/late-parts.tsx`): our builds cut this entry down to them.
+    'durian-markdown/react',
+    'durian-markdown/late-styles.css',
+    'durian-markdown/react/chart',
+    'durian-markdown/chart-styles.css',
+    // The animation's lazy chunk (`app/hypermedia/late-animation.tsx`), with the sheets of its stage.
+    'durian-markdown/react/animation',
+    'durian-markdown/animation-styles.css',
     // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
     'durian-markdown/diff',
     'durian-markdown/diff/view',
@@ -187,6 +196,16 @@ describe('only the strict entry of Durian reaches the app', () => {
       }
     expect(bad).toEqual([]);
   });
+
+  it('asks for the full entry in the one module that is loaded late', async () => {
+    const folder = roots[0] ?? '';
+    const asks = await Promise.all(
+      sourcesOf(folder).map(async path =>
+        (await Bun.file(path).text()).includes("from 'durian-markdown/react'") ? [path] : [],
+      ),
+    );
+    expect(asks.flat().map(path => path.slice(folder.length))).toEqual(['/hypermedia/late-parts.tsx']);
+  });
 });
 
 // A page that does NOT ask for illustrations is drawn with no door (`WorkProse` removes `fences`): this is the surface it has, and
@@ -204,11 +223,11 @@ describe('a surface with no door draws no diagram, chart, picture or HTML', () =
     await unmount();
   });
 
-  it('shows an fy-render chart, a chart fence and an animation fence as code', async () => {
+  it('shows an fy-render chart, a chart fence that is no chart and an animation with one step as code', async () => {
     const text = [
       fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
       fence('chart', 'kind: bar'),
-      fence('animation', 'box a "a"', '@step One', '@step Two'),
+      fence('animation', 'box a "a"', '@step One'),
     ].join('\n\n');
     const { container, unmount } = await draw(text, noDoor());
     expect(container.querySelector('[data-fy-render-type]')).toBeNull();

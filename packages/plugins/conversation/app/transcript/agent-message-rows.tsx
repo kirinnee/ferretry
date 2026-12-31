@@ -1,3 +1,4 @@
+import { pressIsElsewhere } from '../chat/press-elsewhere.ts';
 import { splitFerretryNotice } from '@ferretry/core-mailbox/contract';
 import {
   Activity,
@@ -11,7 +12,7 @@ import {
   ShieldCheck,
   SquareKanban,
 } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { linkNudgePullRequests } from './board-nudge.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useTaskPullRequests } from './task-pull-requests.tsx';
@@ -23,6 +24,7 @@ import type { PeerFrom } from '../chat/peer-message.ts';
 import { HandoffFiles, useHandoffSource, useOwnMessageFiles } from '../chat/handoff-message.tsx';
 import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
+import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { Markdown } from '@ferretry/app';
 import { type ReferenceSurface, useReferenceSurface } from '@ferretry/app';
 import { MessageFooter } from '../chat/send-receipt.tsx';
@@ -33,7 +35,7 @@ import { MessageFooter } from '../chat/send-receipt.tsx';
  * A PEER MESSAGE reads as a message FROM that ferret, never as a "You" bubble: a task on the left with
  * the sender's monogram, the sender as a `:name` reference (docs/reference-standard.md) through the one
  * renderer so it proves and opens like any other, what kind of message it is, and the message itself as
- * Markdown. Nothing the daemon wrote for the RECEIVING agent is shown — not the banner, not the session
+ * Durian Markdown (`letter-words.tsx`). Nothing the daemon wrote for the RECEIVING agent is shown — not the banner, not the session
  * id, not the reply command — because the person reading is not who it was addressed to. The foot is
  * ONE row: "Show more" and the sender's own conversation at the left, the time and ticks at the right.
  *
@@ -77,10 +79,6 @@ export function PeerName({
   return <Markdown className="fy-peer-reference" text={`:${agent.name}`} {...surface} />;
 }
 
-/** Whether a press lands on something that has its own answer (a link, a control) or ends a text selection: then it opens nothing. */
-const pressIsElsewhere = (event: MouseEvent<HTMLElement>): boolean =>
-  (event.target as HTMLElement).closest('a, button') !== null || (globalThis.getSelection?.()?.toString() ?? '') !== '';
-
 /**
  * A ferret's message at rest: TWO LINES of its words (CSS clamp, nothing measured). A press on the words opens the rest and a second
  * press closes it, unless the press is a link's or ends a selection. The toggle stays in the page for the keyboard and a screen
@@ -104,7 +102,7 @@ function PeerBody({
       data-open={open ? '' : undefined}
       id={detailId}
       onClick={event => {
-        if (!pressIsElsewhere(event)) onToggle();
+        if (!pressIsElsewhere(event, open)) onToggle();
       }}
     >
       {children}
@@ -164,12 +162,10 @@ export function PeerMessageRow({
       <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
         {body ??
           (files === null ? (
-            <Markdown className="fy-peer-body" text={framed} {...surface} />
+            <LetterWords className="fy-peer-body" text={framed} />
           ) : (
             <>
-              {files.message.trim() === '' ? null : (
-                <Markdown className="fy-peer-body" text={files.message} {...surface} />
-              )}
+              {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
               <HandoffFiles attachments={files.attachments} source={filesSource} />
             </>
           ))}

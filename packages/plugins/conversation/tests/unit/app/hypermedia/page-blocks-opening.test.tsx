@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { ProvidedProse } from '../../../../app/hypermedia/provided-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);

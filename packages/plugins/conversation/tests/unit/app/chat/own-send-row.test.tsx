@@ -19,6 +19,10 @@ import { clockOfInstant } from '@ferretry/app';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { inProcessReader, untilDrawn, withDurianReader } from '../../../support/durian-reader.tsx';
+
+/** One reader for the file: a row that lands keeps what was read of its words. */
+const READER = inProcessReader();
 
 const daemon = daemonConnection('own-daemon');
 const PATH = '/home/owner/.ferretry/state/sessions/s1/turns/turn-009.md';
@@ -89,10 +93,11 @@ const inSession = (handoffs: HandoffSource | null, entries: readonly TranscriptE
       sessionId="s1"
     />
   );
-  return (
+  return withDurianReader(
     <AttachmentGalleryProvider load={async () => new Blob()}>
       {handoffs === null ? transcript : <HandoffSourceProvider source={handoffs}>{transcript}</HandoffSourceProvider>}
-    </AttachmentGalleryProvider>
+    </AttachmentGalleryProvider>,
+    READER,
   );
 };
 
@@ -138,6 +143,7 @@ describe('the reader’s own send', () => {
   it('cut out of a turn that went through a file, shows its own words and its own picture', async () => {
     const handoffs = source();
     const view = await mount(inSession(handoffs.value, cutFromFile(['att_1'])));
+    await untilDrawn(view.container, '.fy-handoff-text strong');
     const bubble = bubbleOf(view);
     expect(must(bubble.querySelector('.fy-handoff-text strong'), 'the bold word').textContent).toBe('Continue');
     expect(bubble.textContent).not.toContain('Attached files');
@@ -279,6 +285,7 @@ describe('the reader’s own send', () => {
     const bubble = bubbleOf(view);
     const draft = (): string =>
       must(bubble.querySelector('.fy-handoff-text strong'), 'the bold word').textContent ?? '';
+    await untilDrawn(bubble, '.fy-handoff-text strong');
     expect(draft()).toBe('Continue');
     expect(bubble.textContent).not.toContain('Attached files');
     expect(must(bubble.querySelector('.fy-handoff-chip'), 'the file').textContent).toBe('onboarding.png');

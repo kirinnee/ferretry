@@ -8,8 +8,8 @@
  *  1. WHERE A FENCE'S BODY IS. The `fy-render` slot matches the code text the reader made to the body CommonMark's tokens found
  *     (`fy-render-parse.ts`, `bodyKey`). The CHANGELOG says a tab in a fenced block inside a list item now stays a tab, and white
  *     space at a line's end is kept in code: a body with either must still be the one that draws.
- *  2. WHAT A HELD PART IS. A chart or a code walk is held as code before Durian reads it (`held-fence-parse.ts`), by Durian's OWN
- *     line scan, which the engine does not touch. Whatever the Markdown reader makes of a fence's surroundings, no `chart` or
+ *  2. WHAT A HELD PART IS. An animation or a code walk is held as code before Durian reads it (`held-fence-parse.ts`), by Durian's OWN
+ *     line scan, which the engine does not touch. Whatever the Markdown reader makes of a fence's surroundings, no `animation` or
  *     `codewalk` part may come out of any spelling of one.
  *  3. THAT A MESSAGE IS STILL READ AS BEFORE where the CHANGELOG says a line is plain text (a one-tilde pair, `<name>`): a reference
  *     beside it still becomes a reference.
@@ -65,7 +65,7 @@ const markdownCode = (nodes: readonly MdBlock[]): number =>
     return sum;
   }, 0);
 
-describe('no spelling of a chart or code-walk fence is a part', () => {
+describe('no spelling of a code-walk fence is a part', () => {
   const body = ['kind: line', 'series:', '  - name: s', '    data: [1, 2]'];
   const SPELLINGS = [
     ['top level', '', ''],
@@ -74,22 +74,20 @@ describe('no spelling of a chart or code-walk fence is a part', () => {
     ['in a quote', '> ', '> '],
     ['after a paragraph line', 'text\n\n', ''],
   ] as const;
-  for (const word of ['chart', 'codewalk'])
-    for (const [place, lead, rest] of SPELLINGS)
-      it(`${word}, ${place}`, () => {
-        const text = [`${lead}${FENCE}${word}`, ...body.map(line => `${rest}${line}`), `${rest}${FENCE}`].join('\n');
-        const parts: string[] = [];
-        walk(mustRead(text, 'p-').doc.blocks, block => parts.push(block.type));
-        expect(parts).not.toContain('chart');
-        expect(parts).not.toContain('codewalk');
-      });
+  for (const [place, lead, rest] of SPELLINGS)
+    it(`codewalk, ${place}`, () => {
+      const text = [`${lead}${FENCE}codewalk`, ...body.map(line => `${rest}${line}`), `${rest}${FENCE}`].join('\n');
+      const parts: string[] = [];
+      walk(mustRead(text, 'p-').doc.blocks, block => parts.push(block.type));
+      expect(parts).not.toContain('codewalk');
+    });
 
-  it('Durian reads a fence at any indent as a part, so an indented chart is the HELD host block, and one behind a list marker is Markdown code', () => {
-    const held = mustRead([`  ${FENCE}chart`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
+  it('Durian reads a fence at any indent as a part, so an indented code walk is the HELD host block, and one behind a list marker is Markdown code', () => {
+    const held = mustRead([`  ${FENCE}codewalk`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
     const hosts: string[] = [];
     walk(held.doc.blocks, block => (block.type === 'host' ? hosts.push(block.name) : undefined));
-    expect(hosts).toEqual(['fy-chart-held']);
-    const behindMarker = mustRead(['- item', `- ${FENCE}chart`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
+    expect(hosts).toEqual(['fy-codewalk-held']);
+    const behindMarker = mustRead(['- item', `- ${FENCE}codewalk`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
     const code = behindMarker.doc.blocks.reduce(
       (sum, block) => sum + (block.type === 'markdown' ? markdownCode(block.md) : 0),
       0,
@@ -98,7 +96,7 @@ describe('no spelling of a chart or code-walk fence is a part', () => {
     const behind: string[] = [];
     walk(behindMarker.doc.blocks, block => behind.push(block.type));
     expect(behind).not.toContain('host');
-    expect(behind).not.toContain('chart');
+    expect(behind).not.toContain('codewalk');
   });
 });
 
