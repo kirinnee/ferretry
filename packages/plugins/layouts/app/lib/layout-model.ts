@@ -51,12 +51,12 @@ const PHONE_NAV_SIDE_OPTIONS: readonly ChoiceOption[] = [
   },
 ];
 const SIDE_SHOW_OPTIONS: readonly ChoiceOption[] = [
-  { id: 'never', label: 'Never', title: 'No ferret list.' },
+  { id: 'never', label: 'Never', title: 'No fixed column beside the page; the ferret list stays in the menu.' },
   { id: 'wide-only', label: 'Wide screens', title: 'The ferret list on a wide screen; on a phone it is in the menu.' },
   { id: 'always', label: 'Always', title: 'The ferret list on every screen.' },
 ];
 const PHONE_SIDE_SHOW_OPTIONS: readonly ChoiceOption[] = [
-  { id: 'never', label: 'Never', title: 'The menu holds the places only, with no ferret list.' },
+  { id: 'never', label: 'Never', title: 'No column beside the page; the ferret list stays in the menu.' },
   { id: 'wide-only', label: 'Wide screens', title: 'The ferret list is in the menu, not beside the page.' },
   {
     id: 'always',
