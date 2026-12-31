@@ -12,6 +12,8 @@ export const FERRET = 'ferret-1';
 
 interface ItemBox {
   draft: string;
+  /** When its words were begun on this page; nothing for a draft that was there before. */
+  begunAt?: number;
   /** Files or a place stand in it, and what it says of them. */
   more: boolean;
   extras: ComposerExtras;
@@ -35,6 +37,7 @@ export const openWithBox = async (
     ferretId: FERRET,
     item: 'A1',
     draft: () => box.draft,
+    begunAt: () => box.begunAt,
     holdsMore: () => box.more,
     extras: () => box.extras,
     clearExtras: () => {

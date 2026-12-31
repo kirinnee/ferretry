@@ -49,6 +49,8 @@ export {
   ChoiceList,
   composeQuotedDraft,
   composerQuoteTarget,
+  type RequestAlong,
+  RequestAlongProvider,
   databaseName,
   daemonFerretScope,
   daemonOfClient,

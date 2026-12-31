@@ -110,6 +110,8 @@ describe('SpecController.spec', () => {
       'Only if the history in `fy task show F7` says that this question could not be raised',
     );
     should(output.lines[0]).containEql('ask the owner yourself');
+    // Whether the owner sees it is the daemon's to say, on the next line: nothing here says that they do.
+    should(output.lines[0]).not.containEql('question is up');
   });
 
   it('should put the next step on a line of its own, after a plan and after a yes, when the daemon names one', async () => {

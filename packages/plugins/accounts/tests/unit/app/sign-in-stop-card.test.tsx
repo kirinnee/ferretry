@@ -74,11 +74,14 @@ function rig(cards: readonly unknown[], answer: Answer | (() => never) = { kind:
 
 async function open(world: ReturnType<typeof rig>) {
   const [card] = await signInStopKind(world.client).list();
-  const done = { done: 0 };
+  const done = { done: 0, taken: 0 };
   const mounted = await mount(
     must(card, 'a card').render({
       onDone: () => {
         done.done += 1;
+      },
+      onTaken: () => {
+        done.taken += 1;
       },
       onRefresh: () => undefined,
     }) as ReactElement,
@@ -203,6 +206,8 @@ describe('the card', () => {
         { route: 'POST /v1/sign-in-stops/:id/answer', quiet: false, params: { id: STOP }, body: { choice: 'finish' } },
       ]);
       expect(done.done).toBe(1);
+      // The machine took his press: the words he left in the box follow it, once.
+      expect(done.taken).toBe(1);
     } finally {
       await mounted.unmount();
     }
@@ -228,6 +233,8 @@ describe('the card', () => {
       await click(query(mounted.container, '[data-sign-in-stop-stop]'));
       await settle();
       expect(done.done).toBe(1);
+      // It had ended already: this press took nothing, so none of his words go along.
+      expect(done.taken).toBe(0);
     } finally {
       await mounted.unmount();
     }
@@ -242,6 +249,7 @@ describe('the card', () => {
       await click(query(mounted.container, '[data-sign-in-stop-finish]'));
       await settle();
       expect(done.done).toBe(0);
+      expect(done.taken).toBe(0);
       expect(must(query(mounted.container, '[data-sign-in-stop-notice]'), 'notice').textContent).toBe(
         'the machine is not reachable',
       );

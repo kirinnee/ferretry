@@ -214,7 +214,9 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     });
 
     // Assert
-    await met('it works there', () => heard(fresh, 'Warden moved you')?.login === 'second');
+    // Cut between two looks, it is moved as one at rest and told so in other words.
+    const told = () => heard(fresh, 'Warden moved you') ?? heard(fresh, 'Warden was moving you');
+    await met('it works there', () => told()?.login === 'second');
   });
 
   it('waits where it is when every login is full, and says so once', async () => {

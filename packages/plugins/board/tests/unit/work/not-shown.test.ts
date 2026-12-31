@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskId } from '../../../contract/index.ts';
+import { type Task, type TaskId, UNREAD_KIND } from '../../../contract/index.ts';
 import {
   beginsFor,
   type LeadStands,
@@ -249,6 +249,33 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks.at(-1)?.[0]?.startsNobody).toBe(true);
     w.held.questions = [];
     expect(await word?.settled()).toBe(true);
+  });
+
+  test('the task says that no ferret runs: the line goes when somebody has heard, and no other line does', async () => {
+    const LINE = 'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.';
+    const mark = { kind: UNREAD_KIND, on: null, since: '2026-11-06T09:20:00.000Z', note: LINE };
+    const w = world([QUESTION], WORKING, { worldBlocks: [mark] } as never);
+    w.held.whose = { yes: 'lead' };
+    w.line.now = LINE;
+    // Left there, or nobody can hear yet: it stands.
+    for (const end of ['left', 'waiting'] as const) {
+      w.held.end = end;
+      await w.rule.look();
+      expect(w.ended).toEqual([]);
+    }
+    expect(w.looks[0]?.[0]).toMatchObject({ key: 'not-shown:whose-yes:A12', onlyToRead: true, saidLater: true });
+    w.held.end = 'settled';
+    // Another line stands there by now: that one stays.
+    w.line.now = 'something else';
+    await w.rule.look();
+    expect(w.ended).toEqual([]);
+    w.line.now = LINE;
+    await w.rule.look();
+    expect(w.ended).toEqual(['F3: a ferret has heard that it decides who says yes']);
+    // The owner has read it: there is nothing to end.
+    w.held.task = boardTask({ id: 'F3' as TaskId, owner: 'f1' });
+    await w.rule.look();
+    expect(w.ended).toHaveLength(1);
   });
 
   test('one that was the owner’s until now: its lead hears it, also while the item stands', async () => {

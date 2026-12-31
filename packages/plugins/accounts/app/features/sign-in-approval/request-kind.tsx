@@ -215,7 +215,20 @@ export function signInRequestKind(client: KindClient, addKey?: AccountsPasskeys[
             title: each.ref.kind === 'device-code' ? deviceCodeTitle(codeOf(each.ref)) : REQUEST_TITLE[each.ref.kind],
             // A refused approval says so in its own words; the window then goes by itself.
             ...(each.ref.kind === 'phone-approval' ? { leaveAfterMs: ANSWERED_STAYS_MS } : {}),
-            render: ({ onDone }) => draw(client, each, facts, { onDone }, addKey),
+            render: ({ onDone, onTaken }) =>
+              draw(
+                client,
+                each,
+                facts,
+                {
+                  onDone: () => {
+                    // His own press was taken: the words he left in the host's message box follow it.
+                    onTaken?.();
+                    onDone();
+                  },
+                },
+                addKey,
+              ),
           };
         }),
       );

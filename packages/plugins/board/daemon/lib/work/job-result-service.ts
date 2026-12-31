@@ -112,7 +112,7 @@ const LEAD_WORDS = 600;
 
 /** What the ferret is told: where the result goes is its own choice. */
 const noItemWords = (task: Task, notCommitted: boolean): string =>
-  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) ${ONTO_AN_ITEM}.${notCommitted ? ` ${COMMIT_TOO}` : ''} If none does in 10 minutes, the ferret above you is asked to.`;
+  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) ${ONTO_AN_ITEM}.${notCommitted ? ` ${COMMIT_TOO}` : ''} If none does in 10 minutes, it goes to the ferret above you, and with none left it stands on the task.`;
 
 const leadWords = (task: Task, name: string, words: string, notCommitted: boolean): string => {
   const ref = formatTaskRef(task);

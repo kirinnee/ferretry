@@ -27,10 +27,12 @@ export interface SignInStopCardProps {
   /** Sends the owner's choice for THIS card. Rejects with why. */
   readonly onAnswer: (choice: 'finish' | 'stop') => Promise<SignInStopAnswer>;
   /** The card is finished with (answered, or gone). */
+  /** The machine took his press (not an ask that had already ended): the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onDone: () => void;
 }
 
-export function SignInStopCardView({ card, ferretName, onAnswer, onDone }: SignInStopCardProps) {
+export function SignInStopCardView({ card, ferretName, onAnswer, onDone, onTaken }: SignInStopCardProps) {
   const [sending, setSending] = useState<'finish' | 'stop' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -39,7 +41,9 @@ export function SignInStopCardView({ card, ferretName, onAnswer, onDone }: SignI
     setSending(choice);
     setNotice(null);
     try {
-      stopOutcome(await onAnswer(choice));
+      const answered = await onAnswer(choice);
+      stopOutcome(answered);
+      if (answered.kind !== 'no-request') onTaken?.();
       onDone();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));

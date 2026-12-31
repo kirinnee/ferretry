@@ -69,6 +69,8 @@ interface SignInCardProps {
   /** Fixed clock for the Save question's time (tests); absent: the real one, ticking. */
   readonly now?: number;
   readonly onDone: () => void;
+  /** The machine took his press (a send, a save, a cancel): the words he left in the host's message box follow it. */
+  readonly onTaken?: () => void;
   readonly onRefresh?: () => void;
   readonly onHold?: (holding: boolean, settled?: string) => void;
   readonly embedded?: boolean;
@@ -241,6 +243,7 @@ export function SignInCard({
   agentName,
   now: fixedNow,
   onDone,
+  onTaken,
   onRefresh,
   onHold,
   embedded,
@@ -453,6 +456,7 @@ export function SignInCard({
         ...answer,
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
+      onTaken?.();
       if (result.state === 'pending') {
         onHold?.(false);
         onRefresh?.();
@@ -480,6 +484,7 @@ export function SignInCard({
     setSending(true);
     try {
       await cancelInput(client, request);
+      onTaken?.();
       onHold?.(false, stoppedWords(card));
       onDone();
     } catch (cause) {
@@ -499,6 +504,7 @@ export function SignInCard({
         // The daemon keeps where the code came from with the way, whichever button was pressed.
         ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
+      onTaken?.();
       onHold?.(false, result.sentence);
       setSavedWords(result.sentence);
       onDone();

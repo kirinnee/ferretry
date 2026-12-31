@@ -7,13 +7,13 @@
  * Free are only the few sentences that say outright that something is left alone. Nothing else of a plan is taken out before it is read, but for the parts
  * that say what is NOT done, how it is checked and how to go back.
  */
-import { ADDED_SECTION, FITS_SECTION, specWithout, type Task } from '../../../contract/index.ts';
+import { FITS_SECTION, specWithout, type Task, withAdded } from '../../../contract/index.ts';
 import { type Held, type NeverTiny, neverTinyBeside } from './never-small.ts';
 import { neverTiny, takesAway } from './never-tiny.ts';
 
 /** The parts of a plan that say nothing of what will be done. */
 const NOT_DONE: ReadonlySet<string> = new Set(
-  ['Not doing', 'Built check', 'Proven check', 'Rollback', 'Abort if', 'Repos', FITS_SECTION, ADDED_SECTION].map(name =>
+  ['Not doing', 'Built check', 'Proven check', 'Rollback', 'Abort if', 'Repos', FITS_SECTION].map(name =>
     name.toLowerCase(),
   ),
 );
@@ -71,8 +71,12 @@ export const fourInText = (
 /** How a step is taken back: "Undo: delete the copy" is no deleting that anybody planned. */
 const UNDO = /\b(?:undo|roll ?back)[ \t]*:[^\n.;]*/giu;
 
+/**
+ * What plugins add to a plan (their rows under "Where it stands", or the old "Also in this plan") are no plan of the ferret's and are taken out by the
+ * one function that writes them, under both names; a ferret's own prose under the same heading stays and is read like any other part.
+ */
 export const fourInPlan = (markdown: string, held?: Held): ReturnType<typeof fourInText> =>
-  fourInText(specWithout(markdown, NOT_DONE).replace(UNDO, ''), held);
+  fourInText(specWithout(withAdded(markdown, []), NOT_DONE).replace(UNDO, ''), held);
 
 /** What the task itself, or the plan in hand, is about. `beside`: the owner's words beside their press, already looked up. */
 export const fourOf = (

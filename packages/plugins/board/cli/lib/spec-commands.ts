@@ -127,7 +127,7 @@ const approvalLine = (response: WorkSpecResponse): string => {
       return `approved${response.approval.approver === 'none' ? ' (it needed no yes)' : ''} — the task is at ${response.card.work?.stage ?? 'work'}`;
     case 'waiting-owner':
       // Where the owner sees it, and what to do when no item shows it, is the daemon's to say: it stands on the next line.
-      return `waiting for the owner's yes: ${why}. The question is up. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
+      return `waiting for the owner's yes: ${why}. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
     case 'waiting-lead':
       // How the yes is said, and how the owner is shown the plan, is the daemon's to say: it stands on the next line.
       return `waiting for a yes, and the lead of the task decides who says it (${why})`;
