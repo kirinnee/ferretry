@@ -2762,9 +2762,11 @@ route	POST /v1/git-accounts/:id/repositories/search
 route	POST /v1/git-accounts/:provider/device
 route	POST /v1/git-accounts/:provider/token
 route	POST /v1/git-accounts/gh-program
+route	POST /v1/git-accounts/gh/let
 route	POST /v1/git-accounts/gh/run
 route	POST /v1/git-accounts/ssh/ask
 route	POST /v1/git-accounts/ssh/check
+route	POST /v1/git-accounts/ssh/let
 route	POST /v1/git-accounts/ssh/pushed
 route	POST /v1/hosts/local
 route	POST /v1/kiro/sign-in
