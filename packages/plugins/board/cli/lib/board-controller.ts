@@ -44,6 +44,7 @@ import {
   buildProgressAction,
   buildRefileAction,
   buildReparentAction,
+  buildSnoozeAction,
   buildUnblockAction,
   buildUndependAction,
   createPrLinks,
@@ -405,6 +406,10 @@ export class BoardController {
 
   async block(idText: string, why: readonly string[], options: BoardCommonOptions & BlockKindOptions) {
     await this.perform('block', requireTaskRef(idText), options, buildBlockAction(why, options));
+  }
+
+  async snooze(idText: string, why: readonly string[], options: BoardCommonOptions & { readonly until?: string }) {
+    await this.perform('snooze', requireTaskRef(idText), options, buildSnoozeAction(why, options.until));
   }
 
   async unblock(

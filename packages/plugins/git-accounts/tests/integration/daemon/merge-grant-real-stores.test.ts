@@ -25,7 +25,7 @@ import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
 import { RoundOutcomeService } from '../../../../board/daemon/lib/work/round-outcome-service.ts';
 import { specWiring } from '../../../../board/daemon/spec-wiring.ts';
 import { boardTask, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
-import { roundWork } from '../../../../board/tests/support/work.ts';
+import { doorTo, raiseOld, roundWork } from '../../../../board/tests/support/work.ts';
 import { type BoardDbRig, boardDbRig } from '../../../../board/tests/support/board-db-rig.ts';
 import { triage } from '../../../../board/tests/unit/work/fixtures.ts';
 import { boardAdapter } from '../../../../loops/daemon/lib/rounds/adapters.ts';
@@ -159,7 +159,7 @@ async function stack() {
       actorOf: (caller: never) => actorOf(caller, ports.names),
     } as never,
     host: service,
-    asks: boardAsks,
+    ...{ asks: boardAsks, door: doorTo(boardAsks) },
   });
   boardAsks.registerSource({
     apply: async (answer: ApplyingAnswer) => {
@@ -220,8 +220,7 @@ async function stack() {
     '- nothing fits: another place, with words of its own',
     '',
   ].join('\n');
-  // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
-  // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
+  // An earlier plan of the same topic, already approved by the owner.
   await seed(
     boardTask({
       id: 'F9' as TaskId,
@@ -242,6 +241,14 @@ async function stack() {
   );
   await wiring.service.write(TASK, { markdown: spec }, OWNER);
   await answer(`board.spec:${TASK}:v1`, 'approve');
+  // How the topic runs is no question of the Board's any more; one an older build asked stands open still, and the owner's answer to it counts.
+  await raiseOld(boardAsks, `autonomy:${topic.id}`, {
+    ...{ task: { id: TASK, title: 'Names', owner: LEAD }, topic: topic.id, title: 'How should this topic run?' },
+    presses: [
+      { id: 'ask', label: 'Ask me every time', detail: 'Every spec comes to you.' },
+      { id: 'own', label: 'Keep going on its own', detail: 'Specs a ferret thought of run on.' },
+    ],
+  });
 
   // The Board's own round outcome, as the daemon wires it: the judge's pass builds the task through the stage rules.
   const rounds = new RoundOutcomeService(

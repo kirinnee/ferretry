@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test';
 import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { TaskId } from '../../../contract/index.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { AsksDesignAsks } from '../../../daemon/adapters/design-asks.ts';
 import type { DesignItem } from '../../../daemon/lib/work/design-ports.ts';
 import { boardTask } from '../../support/board.ts';
@@ -61,11 +62,11 @@ const world = (rows: Readonly<Record<string, string>> = {}, consumed = true, clo
       return { consumed };
     },
   } as unknown as ConstructorParameters<typeof AsksDesignAsks>[0];
-  return { raised, notes, adapter: new AsksDesignAsks(asks) };
+  return { raised, notes, adapter: new AsksDesignAsks(asks, doorTo(asks as never)) };
 };
 
 test.each([
-  ['make', 'shows you that before work starts'],
+  ['make', 'Its ferret writes the spec from it.'],
   ['find-out', 'the design is its result'],
 ] as const)('the item of a %s: short, plain, and what Approve does', async (kind, does) => {
   const { raised, adapter } = world();

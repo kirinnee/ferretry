@@ -119,7 +119,7 @@ export const WatchRowSchema = z.strictObject({
   }),
   /** One plain sentence for the lead on how to get what it wanted at once (a command that names `gh` asks the owner; a github probe does not). Absent when there is none. */
   note: z.string().max(400).optional(),
-  /** True when the lead started this watch itself and nobody said yes (`approvedBy` is `self`): the item for the owner is one quiet line, not a question. */
+  /** True when the lead started this watch itself and nobody said yes (`approvedBy` is `self`): it stands on its task, and nobody was asked. */
   startedAlone: z.boolean().optional(),
   /** The messages it sent its lead in the last 24 hours; at {@link MAX_WATCH_MESSAGES} it is silent until the oldest is a day old. Absent: a daemon without that limit. */
   messagesToday: z.number().int().min(0).optional(),
@@ -137,14 +137,7 @@ export const MAX_WATCH_MESSAGES = 10;
 export const MAX_WATCH_LOG = 500;
 /** Watches (active or waiting for approval) one machine holds. */
 export const MAX_WATCHES = 200;
-/**
- * A WATCH A FERRET STARTS FOR ITSELF BEGINS AT ONCE (owner, 28 Dec 2026, point 176), and only under these rules: the starter is the ferret it wakes,
- * its own mode runs any command unasked or the check is only a look at a file or a public page, the watch ends within {@link SELF_START_DAYS} days, and the ferret holds fewer than
- * {@link SELF_START_LIMIT} such watches. Anything else asks the owner once, as before.
- */
-export const SELF_START_DAYS = 30;
-export const SELF_START_LIMIT = 5;
-/** The mark a watch row carries when a start without a yes is closed to it: its self-given yes was taken back, or a person stopped it or turned its question away. Only a person's yes lifts it. */
+/** The mark a watch row carries when a ferret may not start it: a person stopped it or turned its question away. Only a person starts it again. */
 export const BARRED = 'barred';
 
 /**

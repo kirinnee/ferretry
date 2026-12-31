@@ -86,8 +86,8 @@ describe('the acts of an item', () => {
     // The item asks something of its own: that has the bottom.
     expect(itemActsOf(read(['F1'], [act('F1')], 'choice')).several).toBe(true);
   });
-  it('waits while one is open or rests', () => {
-    expect(actsWait(itemActsOf(read(['F1'], [act('F1', { state: 'resting' })])))).toBe(true);
+  it('waits while one is open', () => {
+    expect(actsWait(itemActsOf(read(['F1'], [act('F1')])))).toBe(true);
     expect(actsWait(itemActsOf(read(['F1'], [act('F1', { state: 'ended' })])))).toBe(false);
   });
   it('names the thing and its end in plain words', () => {
@@ -107,11 +107,11 @@ describe('the acts of an item', () => {
       `${'x'.repeat(24)}…`,
     ]);
   });
-  it('the yes needs this very version, whole, and its owner must take it', () => {
+  it('the yes needs no text to be opened; it is off for another version, and where its owner takes none', () => {
     const one = act('F1') as never;
-    expect(actStands(one, undefined)).toBe('read');
-    expect(actStands(one, null)).toBe('read');
-    expect(actStands(one, { ...seen, whole: false })).toBe('read');
+    expect(actStands(one, undefined)).toBe('press');
+    expect(actStands(one, null)).toBe('press');
+    expect(actStands(one, { ...seen, whole: false })).toBe('press');
     expect(actStands(one, { ...seen, newest: 2 })).toBe('changed');
     expect(actStands(one, { ...seen, version: 2, newest: 2 })).toBe('changed');
     expect(actStands(one, { ...seen, canApprove: false })).toBe('no');

@@ -16,6 +16,7 @@ import {
   nudgeTarget,
 } from './lib/board/index.ts';
 import { ancestorsOf } from './lib/board/lineage.ts';
+import { type LeftPorts, leaveOnTasks } from './lib/notices/left-words.ts';
 import { Notices } from './lib/notices/service.ts';
 import type { NoticeFate } from './lib/notices/way-up.ts';
 import type { SerialRun } from './lib/projects/serial.ts';
@@ -30,6 +31,11 @@ export interface NoticesNeeds {
   readonly serial: SerialRun;
   readonly messages: Pick<ConversationMessages, 'send'>;
   readonly asks: ConstructorParameters<typeof PullNoticesAsks>[0];
+  /** What is left for the owner goes along the one road to its end: the task (`lib/notices/left-words.ts`). */
+  readonly hand: LeftPorts['hand'];
+  readonly look: LeftPorts['look'];
+  readonly leave: LeftPorts['leave'];
+  readonly over: LeftPorts['over'];
   /** Minutes a ferret at rest has to take what it was told. */
   readonly takeWithin: () => number;
   readonly conversation: () => Pick<ConversationApi, 'sendRecord'> | undefined;
@@ -55,6 +61,8 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
   const items = new PullNoticesAsks(needs.asks);
   /** Why the owner's items were last refused: said once, and tried again at each beat. */
   let refused: string | undefined;
+  /** What was last said of what is left for the owner, so that a beat that fails again says nothing twice. */
+  let lastWarned: string | undefined;
   const asked = async <Answer>(work: () => Promise<Answer>): Promise<Answer | undefined> => {
     try {
       const answer = await work();
@@ -108,11 +116,22 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
     namedBy: async (ferret, pulls) => await asked(async () => await items.namedBy(ferret, pulls)),
-    items: async (wanted, isEarly) =>
-      (await asked(async () => {
-        await items.keep(wanted, isEarly);
-        return true;
-      })) === true,
+    items: async (wanted, isEarly) => {
+      const through = await leaveOnTasks(wanted, isEarly, {
+        hand: needs.hand,
+        look: needs.look,
+        over: needs.over,
+        tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
+        leave: needs.leave,
+        warn: message => {
+          // Said once while it stays so: the next beat asks again.
+          if (message !== lastWarned) needs.diagnostics.warn(message);
+          lastWarned = message;
+        },
+      });
+      if (through) lastWarned = undefined;
+      return through;
+    },
     mintSendId: () => `board-notice-${needs.kernel.ids.mint('notice')}`,
     now: () => clock.now() as string,
     bin: 'fy',

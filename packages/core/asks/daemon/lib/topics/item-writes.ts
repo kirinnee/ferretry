@@ -40,7 +40,7 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { nearItems } from '../near.ts';
+import { answeredLike, likeSentence, nearItems } from '../near.ts';
 import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -102,7 +102,7 @@ const ASKS_NOTHING = `This got-it asks nothing of the owner (ack: false), so it 
 const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (ack: false), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_IT}.`;
 
 const refusePointer = (item: Pick<ItemDocument, 'type' | 'steps' | 'now'>): void => {
-  const problem = pointerProblem({ ...item, need: needOf(item.now) });
+  const problem = pointerProblem({ ...item, need: needOf(item.now, item.type) });
   if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
 };
 
@@ -142,9 +142,26 @@ export async function createItem(
   // A reason with --new was given already: this ferret has looked at its own. The item stands: a list that cannot be read is left out and refuses nothing.
   const hint =
     near && parsed.newItem === undefined
-      ? await ownOpen(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined)
-      : undefined;
-  return { ...made, ...(hint === undefined ? {} : { hint }) };
+      ? [
+          await likeAnswered(ctx, by, parsed.item, made.id).catch(() => undefined),
+          await ownOpen(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined),
+        ].filter(each => each !== undefined)
+      : [];
+  return { ...made, ...(hint.length === 0 ? {} : { hint: hint.join('\n') }) };
+}
+
+/** The sentence of a new question that looks like one of its own the owner answered. */
+async function likeAnswered(
+  ctx: TopicsContext,
+  by: string,
+  item: ItemCreate['item'],
+  made: AskId,
+): Promise<string | undefined> {
+  const like = answeredLike(
+    { title: item.title, ask: item.overview?.[0]?.text ?? item.title, card: undefined, tells: item.type === 'got-it' },
+    await nearOpen(ctx, by, undefined),
+  );
+  return like === undefined ? undefined : likeSentence(made, like);
 }
 
 async function itemCreatedOf(
@@ -163,6 +180,7 @@ async function itemCreatedOf(
   const { item } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
   const ask = item.overview?.[0]?.text ?? item.title;
+  const tells = item.type === 'got-it';
   const digest = digestOf('item.create', parsed);
   // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
   // found again after they are on, and no topic is made for it.
@@ -222,7 +240,10 @@ async function itemCreatedOf(
       const refused =
         topicRefusal(topics, 'item') ??
         // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
-        itemRefusal(nearItems({ title: item.title, ask, card: undefined }, await nearOpen(ctx, by, undefined)), 'item');
+        itemRefusal(
+          nearItems({ title: item.title, ask, card: undefined, tells }, await nearOpen(ctx, by, undefined)),
+          'item',
+        );
       if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
   }
@@ -283,7 +304,10 @@ async function itemCreatedOf(
             reason: parsed.newItem?.reason,
             ...(queued || topic === undefined ? {} : { scope: topic }),
             sentence: async () =>
-              itemRefusal(nearItems({ title: item.title, ask, card: topic }, await nearOpen(ctx, by, topic)), 'item'),
+              itemRefusal(
+                nearItems({ title: item.title, ask, card: topic, tells }, await nearOpen(ctx, by, topic)),
+                'item',
+              ),
           },
         }
       : {}),
@@ -422,7 +446,7 @@ async function askedBefore(
 
 /** What a stored item asked, in words: an item of before kept it by itself. */
 const needOfStored = (stored: Pick<StoredAgenda, 'whereWeAre' | 'page'>): string | undefined =>
-  stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre);
+  stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre, stored.page.type);
 
 /** Whether `now` stands as it was and the ferret did not say that it still holds. */
 const saysTheSame = (unchanged: readonly string[], claimed: readonly string[]): boolean =>
@@ -543,7 +567,7 @@ export async function replaceItem(
       const now = {
         title: item.title,
         where: projection.whereWeAre,
-        need: needOf(item.now),
+        need: needOf(item.now, item.type),
       };
       if (
         answered &&

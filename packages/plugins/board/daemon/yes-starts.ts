@@ -7,6 +7,7 @@
  */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
+import { NOBODY } from './lib/work/line-word.ts';
 import type { StoppedLead } from './lib/work/lead-stop.ts';
 import type { TellLead } from './tell-lead.ts';
 
@@ -21,6 +22,8 @@ export interface YesStartsNeeds {
   /** Who has the task now, when that ferret runs. */
   readonly holder: (task: TaskId) => Promise<string | undefined>;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  /** Puts on the task what the owner is to read there: the same key twice is once. */
+  readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
 }
 
 /** Whether no lead hears a yes about this task: it has none, or its record is gone. A lead nobody can read now is no lead that is gone. */
@@ -59,6 +62,12 @@ export const yesStarts =
         `The owner said yes, and nobody goes on: ${wordsOf(error)}`.slice(0, 2000),
         `board.yes-start.${sendId}`,
       );
+      await needs.leave(
+        task.id,
+        `You approved its plan, ${NOBODY}`,
+        `Nobody leads this task, and no ferret could be started for it: ${wordsOf(error)}\n\nYour yes stands. To go on, press the start button on this page, or ask a ferret of yours to take the task over.`,
+        `yes-start:${sendId}`,
+      );
       return true;
     }
     if (ferret === undefined) return true;
@@ -73,6 +82,12 @@ export const yesStarts =
           2000,
         ),
         `board.yes-untold.${sendId}`,
+      );
+      await needs.leave(
+        task.id,
+        'Its ferret could not be told what you answered.',
+        `A ferret has this task since your yes, and the message to it did not go out. Write it a line: ${line}`,
+        `yes-untold:${sendId}`,
       );
     }
     return true;

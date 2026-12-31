@@ -407,28 +407,6 @@
     height: 8px;
   }
 }
-/* The word a risky yes needs, right above its button. */
-.fy-ask-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  margin-top: var(--gap-sm);
-}
-.fy-ask-confirm__word {
-  overflow-wrap: anywhere;
-}
-.fy-ask-confirm input {
-  width: 100%;
-  min-height: 2.75rem;
-  padding-inline: var(--ask-inset);
-  border: var(--stroke-control) solid var(--border-strong);
-  border-radius: var(--radius-input);
-  background: var(--surface);
-  color: var(--fg);
-  font-family: var(--font-ui);
-  /* 16px: a smaller field makes a phone zoom in. */
-  font-size: 1rem;
-}
 .fy-ask-choice__words {
   display: flex;
   flex-direction: column;
@@ -668,8 +646,8 @@
   max-height: 40vh;
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }
-/* The line of the document a yes waits for, and the way to the note, on the edges of the answers under them. */
-:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line, .fy-ask-first) {
+/* The way to the note, on the edges of the answers under them. */
+:is(.fy-ask-reply, .fy-ask-foot) > :is(.fy-plan-newer, .fy-ask-note-line) {
   margin-inline: var(--ask-dock-gutter);
 }
 /* No message box: the answers stand clear of the screen's own edge. */

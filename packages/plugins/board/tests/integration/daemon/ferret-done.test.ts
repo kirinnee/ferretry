@@ -447,7 +447,7 @@ describe('a done, followed with the real fy', () => {
     expect(await stageOf(child.id)).toBe('triage');
 
     await fy('lead', 'task', 'triage', `&${his.id}`, '--kind', 'make', '--size', 'tiny', '--risk', 'low');
-    expect(await stageOf(child.id)).toBe('work');
+    expect(await stageOf(child.id)).toBe('triage');
     await fy('lead', 'task', 'stage', `&${child.id}`, 'built');
     await fy('lead', 'task', 'stage', `&${child.id}`, 'done');
 

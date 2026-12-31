@@ -1,30 +1,40 @@
 /**
  * THE PRESS OF AN ACT ON AN ITEM. It goes to the question itself, by the route every answer goes, and WAITS for the machine: it is never kept in the outbox and
- * never sent later by itself, for it gives a right. It names the version that was read, so a question that changed meanwhile refuses it.
+ * never sent later by itself, for it gives a right. It names the version that was read, so a question that changed meanwhile refuses it. What stands in the
+ * message box goes with it (`ActAlong`), as with every other answer.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SpecSeen } from '../../contract/slots.ts';
 import { agendaCall, DaemonResponseError, requestIdHeaders } from '../lib/agenda-call.ts';
-import type { AgendaRound } from '../lib/agenda-round.ts';
+import { type AgendaRound, goesWithWords, readAgendaRound } from '../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { AGENDA_ANSWER, AGENDA_SHOW_BUTTON } from '../lib/agenda-wire.ts';
+import { AGENDA_ANSWER } from '../lib/agenda-wire.ts';
 import { actStands, type ItemAct, type ItemActs, itemActsOf } from '../lib/item-acts.ts';
 import { useMayAnswer } from './use-may-answer.ts';
 
 /** How long a button that has just become the yes stays off: a finger that was on its way to another word presses nothing. */
 const STILL_MS = 500;
 
-type ActPress = 'approve' | 'not-now' | 'show';
+type ActPress = 'approve' | 'not-now';
+
+/** What stands in the message box of the page, for the press of an act. */
+export interface ActAlong {
+  /** Why it cannot go now, in one sentence. */
+  readonly holds: () => string | undefined;
+  /** `inAnswer`: the question takes words with this very answer. `said` goes in it; `counted` sends the rest as a message once the answer was taken. */
+  readonly take: (inAnswer: boolean) => { readonly said: string; readonly counted?: (() => void) | undefined };
+  /** These words went in the answer: they leave the box. */
+  readonly went: (said: string) => void;
+}
 
 /** What the page knows of one act beside what the machine says. */
 export interface ActState {
-  /** `end`: this very version stands here whole, and its last line was not in sight yet. */
-  readonly stands: ReturnType<typeof actStands> | 'end';
+  readonly stands: ReturnType<typeof actStands>;
   /** What is on its way for it. */
   readonly pressing: ActPress | undefined;
   /** Why the last press came to nothing, or that nobody knows. */
   readonly refused: string | undefined;
-  /** The yes may be pressed now: this version stood here whole and to its end, with what the program says to look at before it. */
+  /** The yes may be pressed now: it has stood there for a moment, and nothing newer is known. */
   readonly ready: boolean;
 }
 
@@ -32,10 +42,6 @@ export interface ActsOnPage extends ItemActs {
   readonly stateOf: (act: ItemAct) => ActState;
   /** Told what the Board's view shows of the document of an act. */
   readonly onSeen: (act: ItemAct, seen: SpecSeen | null) => void;
-  /** Told that what to look at before the yes stands over the document. */
-  readonly onNote: (act: ItemAct) => void;
-  /** Told that the last line of the document of an act came into sight. */
-  readonly onEnd: (act: ItemAct) => void;
   readonly press: (act: ItemAct, what: ActPress) => void;
   /** Something is on its way: every button of the item is off. */
   readonly busy: boolean;
@@ -59,6 +65,7 @@ export function useItemActs(
   item: AgendaRound | undefined,
   /** Reads the item again. */
   again: () => void,
+  along: ActAlong,
   still: number = STILL_MS,
 ): ActsOnPage {
   const acts = useMemo(() => itemActsOf(item), [item]);
@@ -66,10 +73,6 @@ export function useItemActs(
   const [seen, setSeen] = useState<Readonly<Record<string, SpecSeen | null>>>({});
   const [pressing, setPressing] = useState<{ readonly key: string; readonly what: ActPress } | undefined>();
   const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
-  const [noted, setNoted] = useState<ReadonlySet<string>>(new Set());
-  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
-  const shown = useRef(seen);
-  shown.current = seen;
   const giving = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -79,14 +82,10 @@ export function useItemActs(
     };
   }, []);
 
-  const standsOf = (act: ItemAct): ActState['stands'] => {
-    const key = keyOf(act);
-    const stands = actStands(act, seen[key]);
-    return stands === 'press' && !read.has(key) && seen[key]?.read !== true ? 'end' : stands;
-  };
-  /** The acts whose whole text stood here, since a moment ago. */
+  const standsOf = (act: ItemAct): ActState['stands'] => actStands(act, seen[keyOf(act)]);
+  /** The acts whose button came a moment ago. */
   const armed = acts.each
-    .filter(act => act.state === 'open' && noted.has(keyOf(act)) && standsOf(act) === 'press')
+    .filter(act => act.state !== 'ended' && standsOf(act) === 'press')
     .map(keyOf)
     .join(' ');
   const [ripe, setRipe] = useState('');
@@ -105,7 +104,6 @@ export function useItemActs(
         (before?.version === now.version &&
           before.newest === now.newest &&
           before.whole === now.whole &&
-          before.read === now.read &&
           before.canApprove === now.canApprove)
       )
         return held;
@@ -113,35 +111,56 @@ export function useItemActs(
     });
   }, []);
 
-  const onNote = useCallback((act: ItemAct) => {
-    const key = keyOf(act);
-    setNoted(held => (held.has(key) ? held : new Set([...held, key])));
-  }, []);
-
-  const onEnd = useCallback((act: ItemAct) => {
-    const key = keyOf(act);
-    shown.current[key]?.onEnd?.();
-    setRead(held => (held.has(key) ? held : new Set([...held, key])));
-  }, []);
-
   const { client } = runtime;
+  const box = useRef(along);
+  box.current = along;
+  /**
+   * The questions of the acts, by version. Only a question knows which of its answers take words, and it is read before the press: what stands in the box is taken
+   * at the press itself, for a page that is left a moment later has no box any more.
+   */
+  const questions = useRef(new Map<string, AgendaRound>());
+  const asking = acts.each
+    .filter(act => act.state !== 'ended')
+    .map(act => `${act.id} ${keyOf(act)}`)
+    .join('\n');
+  useEffect(() => {
+    if (asking === '') return;
+    for (const each of asking.split('\n')) {
+      const [id = '', key = ''] = each.split(' ');
+      if (questions.current.has(key)) continue;
+      readAgendaRound(client, id).then(
+        question => question !== undefined && questions.current.set(key, question),
+        // Not known: the words follow as a message.
+        () => undefined,
+      );
+    }
+  }, [client, asking]);
   const press = useCallback(
     (act: ItemAct, what: ActPress): void => {
       if (giving.current) return;
-      giving.current = true;
       const key = keyOf(act);
+      const held = box.current.holds();
+      if (held !== undefined) {
+        setRefused(before => ({ ...before, [key]: held }));
+        return;
+      }
+      giving.current = true;
       setPressing({ key, what });
       setRefused(({ [key]: _gone, ...others }) => others);
       const headers = requestIdHeaders();
-      const sent =
-        what === 'show'
-          ? agendaCall(client, AGENDA_SHOW_BUTTON, { params: { id: act.id }, body: {}, headers })
-          : agendaCall(client, AGENDA_ANSWER, {
-              params: { id: act.id },
-              body: { etag: key, reply: { type: 'choice', choice: what } },
-              headers,
-            });
+      const choice = { type: 'choice', choice: what } as const;
+      const question = questions.current.get(key);
+      const { said, counted } = box.current.take(question !== undefined && goesWithWords(question, choice));
+      const sent = agendaCall(client, AGENDA_ANSWER, {
+        params: { id: act.id },
+        body: { etag: key, reply: said === '' ? choice : { ...choice, text: said } },
+        headers,
+      });
       void sent
+        .then(() => {
+          if (said !== '') box.current.went(said);
+          counted?.();
+        })
         .catch((failure: unknown) => {
           if (live.current) setRefused(held => ({ ...held, [key]: actRefusal(failure) }));
         })
@@ -159,8 +178,6 @@ export function useItemActs(
   return {
     ...acts,
     onSeen,
-    onNote,
-    onEnd,
     press,
     busy: pressing !== undefined,
     may,
@@ -171,7 +188,7 @@ export function useItemActs(
         stands,
         pressing: pressing?.key === key ? pressing.what : undefined,
         refused: refused[key],
-        ready: act.state === 'open' && stands === 'press' && ripeNow.has(key),
+        ready: act.state !== 'ended' && stands === 'press' && ripeNow.has(key),
       };
     },
   };

@@ -137,8 +137,8 @@ describe('the words', () => {
         `1. \`fy task triage ${task.id} --kind make --size small --risk low --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result.`,
         `2. \`fy task stage ${task.id} spec --reason "the plan comes before the code"\``,
         `3. \`fy task spec --template make > /tmp/plan-${task.id}.md\`, then fill that file in: what you built already, and what is still missing.`,
-        `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner is asked by itself; ask nothing about it yourself).`,
-        `5. Wait for the owner's yes. Then start its rounds: \`${FACTS.roundStart}\` (or another reviewer from \`fy recommend\`).`,
+        `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (its answer says who says yes, and how).`,
+        `5. If the answer says approved, go on at once; else first get the yes it names. Then start its rounds: \`${FACTS.roundStart}\` (or another reviewer from \`fy recommend\`).`,
       ].join('\n'),
     );
   });

@@ -152,6 +152,19 @@ describe('useSavedDraft flushes before the page goes', () => {
     expect(saves.length).toBe(written);
   });
 
+  test('a box that goes on to another ferret inside the 400 ms writes what it leaves, for the ferret it leaves, once', async () => {
+    const { saved, saves, view: tab } = device();
+    const store = tab();
+    const view = await draw(store, '');
+    await typed(view, store, 'typed right before the answer');
+    await typed(view, store, 'theirs', other);
+    expect([...saved]).toEqual([[JSON.stringify(scope), 'typed right before the answer']]);
+    await wait(450);
+    await typed(view, store, 'typed right before the answer');
+    await wait(450);
+    expect(saves).toHaveLength(1);
+  });
+
   test('with nothing pending, a flush writes nothing', async () => {
     const { saves, store } = recorder();
     const view = await draw(store, 'old');

@@ -363,34 +363,22 @@ async function tripped(over: (r: Rig) => void = () => undefined) {
 }
 
 describe('a breaker trip', () => {
-  test('stalls the task, raises no Inbox item, tells the lead with the three choices, notes once; again is a no-op', async () => {
+  test('moves no task and asks nobody: the lead hears it once, with the reason, and it is noted once', async () => {
     const r = await tripped();
     expect((await r.run())?.state).toBe('tripped');
-    expect(r.fakes.staged).toHaveLength(1);
-    expect(r.fakes.staged[0]).toMatchObject({ task: 'F12', stage: 'stalled' });
-    expect(r.fakes.staged[0]?.reason).toContain('same-needs-open');
-    expect(r.fakes.staged.map(each => each.ask)).toEqual(['loops.trip:F12:g1:3']);
-    const told = r.fakes.sent.find(each => each.sendId.endsWith(':trip'));
-    expect(told?.message).toContain('F12 is now stalled');
-    expect(told?.message).toContain('the owner has one item (More rounds | New spec | Drop it)');
-    expect(told?.message).not.toContain('split');
-    expect(r.fakes.notes).toHaveLength(1);
+    const told = () => r.fakes.sent.filter(each => each.sendId.endsWith(':trip'));
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ ferret: 'fy-lead' });
+    expect(told()[0]?.message).toContain('Rounds stopped after round 3: ');
+    expect(told()[0]?.message).toContain('The same needs stayed open');
+    expect(told()[0]?.message).toContain('The task stays where it is and nobody was asked: you decide');
     await r.ticks(3);
-    expect(r.fakes.staged).toHaveLength(1);
     expect(r.fakes.notes).toHaveLength(1);
-    expect(r.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
+    expect(told()).toHaveLength(1);
+    expect(r.fakes.passes).toEqual([]);
   });
 
-  test('a Board that cannot move the task is said, and the lead is told to move it', async () => {
-    const r = await tripped(rig => {
-      rig.fakes.stageResult = { moved: false, reason: 'the Board refused: its deadline has passed' };
-    });
-    expect(r.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
-      'F12 was NOT moved to stalled (the Board refused: its deadline has passed): move it yourself',
-    );
-  });
-
-  test('the deadline FAILS the task and the lead is told so', async () => {
+  test('a passed deadline is told to the lead like any other stop, and the task stays', async () => {
     const r = await rig(undefined, fakes => {
       fakes.task = facts({ deadlineMs: 1_000_000 + 60_000 });
     });
@@ -398,10 +386,8 @@ describe('a breaker trip', () => {
     r.fakes.advance(2 * 60_000);
     await r.ticks(2);
     expect((await r.run())?.state).toBe('tripped');
-    expect(r.fakes.staged[0]).toMatchObject({ task: 'F12', stage: 'failed' });
-    expect(r.fakes.staged[0]?.reason).toContain('deadline-passed');
-    expect(r.fakes.staged[0]?.reason).toContain('The deadline has passed.');
-    expect(r.fakes.sent.at(-1)?.message).toContain('F12 is now failed');
+    expect(r.fakes.sent.at(-1)?.message).toContain('The deadline has passed.');
+    expect(r.fakes.sent.at(-1)?.message).toContain('The task stays where it is');
   });
 });
 

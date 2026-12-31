@@ -35,6 +35,7 @@ describe('may the board tell a ferret what the owner decided', () => {
     for (const lead of [ENDED, OWN, WARDEN, UNKNOWN, 'unread'] as const)
       expect(lineRule(facts({ verb: 'park', lead }))).toEqual({ do: 'hold' });
     expect(lineRule(facts({ verb: 'park', lead: GONE }))).toEqual({ do: 'note' });
+    expect(lineRule(facts({ verb: 'park', nothingToDo: true }))).toEqual({ do: 'note' });
   });
 
   test('a yes that leaves its ferret nothing to do starts nobody; changes are its own to make, whoever starts the work', () => {

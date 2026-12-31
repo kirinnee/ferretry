@@ -172,7 +172,7 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     expect(steps('1. delete the cache\n   Undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
     expect(steps('1. delete the cache\n   - Undo: TBD.')).toEqual([{ undo: false }]);
     expect(who({ kind: 'act' }, '## Goal\n\nx\n\n## Steps\n\n1. delete the prod cache\n   - Undo: TBD.\n')).toBe(
-      'owner',
+      'lead',
     );
   });
 
@@ -186,7 +186,7 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     expect(decisions('- n/a\n- Use the shared Button (rule)')).toEqual(['rule']);
     expect(
       who({}, '## Goal\n\nx\n\n## Decisions\n\n- None of the templates cover badges. Add another template (new).\n'),
-    ).toBe('owner');
+    ).toBe('lead');
   });
 
   const bound = (text: string): string => `## Goal\n\nx\n\n## Bound\n\n${text}\n`;
@@ -409,15 +409,15 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
 describe('an act step is undoable only by its own `Undo:` line (train-16 fix: the e2e review blocker 5)', () => {
   const mitigation = facts({ kind: 'act', mitigation: true });
   const complete = (steps: string) => `## Goal\n\nstop the harm\n\n## Steps\n\n${steps}\n`;
-  test('a fenced Steps block that says it cannot be undone asks the owner, even for an emergency mitigation', () => {
+  test('a fenced Steps block that says it cannot be undone needs a yes, even for an emergency mitigation', () => {
     const md = complete('```\n1. publish the announcement (this cannot be undone)\n```');
     expect(approvalInputOf(mitigation, md).steps).toContainEqual({ undo: false });
-    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('owner');
+    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('lead');
   });
-  test('a step that only mentions a rollback policy, with no `Undo:` line, asks the owner', () => {
+  test('a step that only mentions a rollback policy, with no `Undo:` line, needs a yes', () => {
     const md = complete('1. publish the announcement\n   - check: the rollback policy is followed');
     expect(approvalInputOf(mitigation, md).steps).toEqual([{ undo: false }]);
-    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('owner');
+    expect(whoApproves(approvalInputOf(mitigation, md)).approver).toBe('lead');
   });
   test('every step with its own real `Undo:` line still runs on as a mitigation', () => {
     const md = complete(
@@ -435,10 +435,10 @@ describe('an act step is undoable only by its own `Undo:` line (train-16 fix: th
 describe('an Undo line must hold an instruction (train-16 fix: #4096 r1 GPT blocker 1)', () => {
   const mitigation = facts({ kind: 'act', mitigation: true });
   const step = (undo: string) => `## Goal\n\nstop the harm\n\n## Steps\n\n1. move the marker\n   - Undo: ${undo}\n`;
-  test('"not applicable", a lone dash and "N.A." say nothing, so the owner is asked', () => {
+  test('"not applicable", a lone dash and "N.A." say nothing, so a yes is needed', () => {
     for (const nothing of ['not applicable.', 'Not needed', '—', '– –', 'N.A.', '...']) {
       expect(approvalInputOf(mitigation, step(nothing)).steps).toEqual([{ undo: false }]);
-      expect(whoApproves(approvalInputOf(mitigation, step(nothing))).approver).toBe('owner');
+      expect(whoApproves(approvalInputOf(mitigation, step(nothing))).approver).toBe('lead');
     }
   });
   test('a real instruction still counts (control)', () => {

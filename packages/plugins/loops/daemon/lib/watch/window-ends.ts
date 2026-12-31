@@ -2,8 +2,8 @@
  * TELLING THE BOARD AND THE LEAD HOW A WINDOW ENDED (E14). A row in `window_ends` is written with the end of the watch; this
  * delivers it, each step recorded so a crash or a refused send repeats nothing:
  *
- * 1. the BOARD is told (`BoardApi.work.windowEnded`): it moves the watch task and, for a quiet covered window whose make
- *    parent's approved spec names this watch, proves it. The board's own sentence is kept (`board_reason`) and the board is
+ * 1. the BOARD is told (`BoardApi.work.windowEnded`): it answers whether a quiet covered window proves the
+ *    watch's parent, and moves nothing. The board's own sentence is kept (`board_reason`) and the board is
  *    never asked again for this end. A board that is off or throws is asked again on the next fire, for up to
  *    {@link BOARD_WAIT_MS}; after that the lead is told it could not be reached, so a proof is never silently lost;
  * 2. the LEAD is told, once (the send id names the task and the watch's generation), unless the lead made the stop himself.
@@ -51,9 +51,9 @@ const toldWords = (told: BoardTold): string => {
     case 'told':
       return told.answer.reason;
     case 'refused':
-      return `The board refused to move the tasks: ${told.reason}. Move them by hand if they should move.`;
+      return `The board cannot say what it proves: ${told.reason}. You say where the tasks go.`;
     case 'unsupported':
-      return 'The board cannot move tasks from a window end here. Move them by hand if they should move.';
+      return 'The board does not say here what it proves. You say where the tasks go.';
   }
 };
 

@@ -496,7 +496,13 @@ export function FerretAskCard({
           Allowed. {titlesOf(pluginsOf(ask))} {pluginsOf(ask).length === 1 ? 'turns' : 'turn'} {ask.to} when this
           machine’s Ferretry restarts.
         </p>
-        <p className="m-0 break-words text-cell leading-base text-fg-muted">{RESTART_AND_FERRETS}</p>
+        <div className="flex min-w-0 flex-col gap-1 text-cell leading-base text-fg-muted">
+          <p className="m-0 break-words">A restart takes a moment. Some ferrets can lose the turn they are in.</p>
+          <details data-ferret-ask-which="">
+            <summary className="cursor-pointer py-1">Which ferrets?</summary>
+            <p className="m-0 break-words">{RESTART_AND_FERRETS}</p>
+          </details>
+        </div>
         <RequestButtons says={says}>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <Button
@@ -539,32 +545,27 @@ export function FerretAskCard({
         <blockquote className="m-0 break-words text-cell leading-base text-fg">{ask.why}</blockquote>
       </figure>
       <RequestButtons says={says}>
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {look ?? (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-ferret-ask-yes=""
-                disabled={busy}
-                onClick={() => void yes()}
-              >
-                {busy && doing.act === 'yes' ? 'Allowing…' : ferretAskAct(ask)}
-              </Button>
-            )}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-ferret-ask-no=""
-              data-request-at-once=""
-              disabled={busy}
-              onClick={() => void answer('no', 'Refused. Everything stays as it is.')}
-            >
-              {busy && doing.act === 'no' ? 'Saying no…' : 'No'}
-            </Button>
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-ferret-ask-yes=""
+            disabled={busy}
+            onClick={() => void yes()}
+          >
+            {busy && doing.act === 'yes' ? 'Allowing…' : ferretAskAct(ask)}
+          </Button>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-ferret-ask-no=""
+            disabled={busy}
+            onClick={() => void answer('no', 'Refused. Everything stays as it is.')}
+          >
+            {busy && doing.act === 'no' ? 'Saying no…' : 'No'}
+          </Button>
+        </span>
       </RequestButtons>
     </section>
   );

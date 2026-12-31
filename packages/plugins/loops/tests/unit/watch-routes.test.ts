@@ -13,25 +13,25 @@ const SPEC = {
 };
 
 describe('start, approve, stop and show over the routes', () => {
-  test("the owner's start is approved at once; a ferret's waits for the owner and shows the digest to approve", async () => {
+  test("the owner's start is approved at once; a ferret's on a task that is not its own is refused in a sentence, and nothing waits", async () => {
     const w = await world();
     const owned = await w.call<WatchRow>('POST', '/v1/watches/F1', { spec: SPEC });
     expect(owned.status).toBe(200);
     expect(owned.json.approval).toBe('approved');
     w.as(w.lead);
-    const asked = await w.call<WatchRow>('POST', '/v1/watches/F2', { spec: SPEC });
-    expect(asked.status).toBe(200);
-    expect(asked.json.approval).toBe('pending');
-    expect(asked.json.creator).toBe('fy-lead');
-    expect(asked.json.lead).toBe('fy-lead');
+    const refused = await w.call<{ error: string }>('POST', '/v1/watches/F2', { spec: SPEC });
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toContain('cannot start a watch on it');
+    expect(w.db.rows("SELECT task FROM watches WHERE task = 'F2'")).toEqual([]);
     await w.host.stop();
   });
 
   test('only the owner approves, and only the spec they read', async () => {
     const w = await world();
-    w.as(w.lead);
+    w.as(holding(['fleet.use']));
     const pending = (await w.call<WatchRow>('POST', '/v1/watches/F2', { spec: SPEC })).json;
-    // a ferret cannot approve its own watch
+    // a ferret cannot approve a watch
+    w.as(w.lead);
     const own = await w.call('POST', '/v1/watches/F2/approve', { digest: pending.digest });
     expect([401, 403]).toContain(own.status);
     w.as(ownerStanding());

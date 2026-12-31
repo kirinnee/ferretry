@@ -9,6 +9,7 @@
  *      `[discuss …]` — read by `parseAgendaMessage`, the reader that belongs to the writer of them.
  *   2. the ask's own delivery (`deliveryText`): `The owner answered ^A2 (title): chose\n<option>\n<typed words>`, or
  *      `The owner dismissed ^A2 (title); no answer is needed.`
+ *      Words written while items wait name every one of them there, `The owner wrote about ^A5 (title), ^A6 (title) (what the ferret does with them):`.
  *   3. the owner's chat message that names items at its start: `^A6 words` (the composer puts the reference there).
  *   4. a burst of the delivered replies (2), joined by a blank line, in the order they arrived.
  *
@@ -21,7 +22,15 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
-import { type AskedPart, cutAddedPart, fencedWords, splitFileList, withoutFence } from './reply-part.ts';
+import {
+  ANSWER_TAILS,
+  type AskedPart,
+  cutAddedPart,
+  fencedWords,
+  HEAD_TAILS,
+  splitFileList,
+  withoutFence,
+} from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -138,13 +147,29 @@ interface ReadForm {
   readonly to: number;
 }
 
+/** The items a head names: one with its title, or every item that waited, each with its own ({@link aboutWaitingText}). */
+const itemsNamed = (id: string, title: string): readonly OwnerReplyItem[] => {
+  const tail = HEAD_TAILS.map(told => `) (${told}`).find(each => title.endsWith(each));
+  if (tail === undefined) return [{ id, title }];
+  const [first = '', ...more] = title.slice(0, -tail.length).split(/\), \^(A[1-9][0-9]*) \(/u);
+  const items = [{ id, title: first }];
+  for (let at = 0; at < more.length; at += 2) items.push({ id: more[at] as string, title: more[at + 1] as string });
+  return items;
+};
+
+/** The title of an answered item, without what the ferret is told behind it when the answer is the owner's own words. */
+const titleAnswered = (title: string, effect: string): string => {
+  const tail = ANSWER_TAILS.map(told => `) (${told}`).find(each => title.endsWith(each));
+  return effect === 'clarify' && tail !== undefined ? title.slice(0, -tail.length) : title;
+};
+
 const readForm = (form: string): ReadForm | undefined => {
   const wrote = WROTE_ABOUT.exec(form);
   if (wrote !== null)
     return {
       part: {
         kind: 're',
-        items: [{ id: wrote[1] as string, title: wrote[2] as string }],
+        items: itemsNamed(wrote[1] as string, wrote[2] as string),
         words: (wrote[3] ?? '').trim(),
       },
       from: form.length - (wrote[3]?.length ?? 0),
@@ -164,8 +189,8 @@ const readForm = (form: string): ReadForm | undefined => {
   const match = DELIVERED.exec(form);
   if (match === null) return undefined;
   const bodyAt = form.length - (match[4]?.length ?? 0);
-  const item = { id: match[1] as string, title: match[2] as string };
   const effect = match[3] as string;
+  const item = { id: match[1] as string, title: titleAnswered(match[2] as string, effect) };
   const lines = match[4] === undefined ? [] : match[4].split('\n');
   if (effect === 'chose' && lines.length > 0) {
     const [first, ...rest] = lines as [string, ...string[]];

@@ -10,8 +10,6 @@ import {
   WorkAnswerRequestSchema,
   type WorkApproveRequest,
   WorkApproveRequestSchema,
-  type WorkHoldRequest,
-  WorkHoldRequestSchema,
   type WorkMoveResponse,
   type WorkSpecRequest,
   WorkSpecRequestSchema,
@@ -28,6 +26,7 @@ import {
   workWire,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
+import { nothingHeld } from '../lib/work/nothing-held.ts';
 import { answer, boardAnswerer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 
@@ -41,8 +40,6 @@ export interface WorkSubsystem {
   /** Where the task goes once its pull requests are merged, said before by its lead. */
   onMerge(id: TaskId, request: OnMergeRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
-  /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
-  hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
@@ -84,7 +81,7 @@ export const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefin
 
 /** The Work writes of a task: the stage moves are the Work service's, the spec's three writes the spec service's. */
 export const workSubsystem = (
-  work: Pick<WorkSubsystem, 'triage' | 'move' | 'hold'>,
+  work: Pick<WorkSubsystem, 'triage' | 'move'>,
   spec: {
     write: WorkSubsystem['writeSpec'];
     approve: WorkSubsystem['approve'];
@@ -106,7 +103,6 @@ export const workSubsystem = (
   unknown: (id, request, caller, requestId) => answers.unknown(id, request, caller, requestId),
   onMerge: (id, request, caller, requestId) => onMerge.say(id, request, caller, requestId),
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
-  hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
   specState: (id, caller) => spec.approvalState(id, caller),
@@ -179,10 +175,8 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       return await answer(async () => workWire(await work.onMerge(id, request, caller, requestIdOf(call))));
     },
     'POST /v1/board/tasks/:taskId/hold': async call => {
-      const caller = boardAnswerer(call);
       const id = pathTaskId(call);
-      const request = await parseBody(call, WorkHoldRequestSchema);
-      return await answer(async () => workWire(await work.hold(id, request, caller, requestIdOf(call))));
+      return await answer(async () => await Promise.reject(nothingHeld(id)));
     },
     'PUT /v1/board/tasks/:taskId/spec': async call => {
       const caller = boardCaller(call);

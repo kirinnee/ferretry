@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
-import { isLook, type LeadMode, NewPages, RESTART_HINT, standsAlone } from '../../daemon/lib/watch/look.ts';
+import { isLook, type LeadMode, NewPages, RESTART_HINT } from '../../daemon/lib/watch/look.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
 import { PublicWebBusyError } from '@ferretry/kernel/contract';
 import { approve, folderRoot, probeRunner } from '../support/watch-probe-rig.ts';
@@ -64,8 +64,19 @@ const NO_LOOKS: readonly (readonly ['file' | 'http' | 'command' | 'github', stri
   ['http', 'https://metadata.google.internal./x'],
 ];
 
+/** The walls a mode stands for: Auto of a runtime with walls, a launch nobody can read, a mode that cannot be read. */
+const wallsOf = (mode: LeadMode) =>
+  mode === 'free' ? ('open' as const) : mode === 'ask' ? ('walls' as const) : ('unknown' as const);
+
 async function rig(mode: LeadMode) {
-  const r = await timerRig();
+  const base = await timerRig();
+  const r = {
+    ...base,
+    setMode: (next: LeadMode) => {
+      base.setMode(next);
+      base.setWalls(wallsOf(next));
+    },
+  };
   r.setMode(mode);
   const service = new WatchService({
     store: r.store,
@@ -74,6 +85,7 @@ async function rig(mode: LeadMode) {
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
     folderOf: r.folderOf,
     leadMode: r.leadMode,
+    walled: r.walled,
     taskIsOwnedBy: async () => true,
     abort: () => undefined,
     started: () => undefined,
@@ -91,15 +103,6 @@ describe('what counts as a look', () => {
 
   test('a ferret whose own folder is a key store looks at nothing in it', () => {
     expect(isLook(watchOf('file', 'notes.txt'), '/home/ada/.ssh')).toBe(false);
-  });
-
-  test('a mode that runs anything unasked stays the reason; every other mode stands on the look, or on itself', () => {
-    const file = watchOf('file', 'logs/shop.txt');
-    expect(standsAlone('free', file, HOME)).toBe('free');
-    for (const mode of ['ask', 'restart', 'unknown'] as const) {
-      expect(standsAlone(mode, file, HOME)).toBe('look');
-      expect(standsAlone(mode, watchOf('command', 'true'), HOME)).toBe(mode);
-    }
   });
 });
 
@@ -122,13 +125,14 @@ describe('the start', () => {
       }
     });
 
-  test('the other bounds hold for a look: a task the person took from it stays barred, and a sixth waits', async () => {
+  test('the other bounds hold for a look: a task the person took from it stays barred, and there is no count of them', async () => {
     const r = await rig('ask');
     const look = watchOf('file', 'logs/shop.txt');
-    for (const n of [1, 2, 3, 4, 5]) await r.service.start(FERRET, `q${String(n)}`, `F${String(n)}`, { spec: look });
-    expect((await r.service.start(FERRET, 'q6', 'F6', { spec: look })).approval).toBe('pending');
+    for (const n of [1, 2, 3, 4, 5, 6, 7])
+      await r.service.start(FERRET, `q${String(n)}`, `F${String(n)}`, { spec: look });
+    expect((await r.service.show('F7')).approval).toBe('approved');
     await r.service.stop({ kind: 'owner' }, 'F1');
-    expect((await r.service.start(FERRET, 'q7', 'F1', { spec: look })).approval).toBe('pending');
+    await expect(r.service.start(FERRET, 'q8', 'F1', { spec: look })).rejects.toThrow('only the owner starts it again');
   });
 
   test('a ferret opens five new pages a day with nobody asked, counted by address: stopping one gives no place back', async () => {
@@ -196,13 +200,13 @@ describe('the start', () => {
     await r.service.start(FERRET, 'q2', 'F2', { spec: watchOf('command', 'true') });
     await r.service.turnedAway('F2');
     await r.service.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F2');
-    expect((await r.service.start(FERRET, 'q3', 'F2', { spec: watchOf('file', 'logs/shop.txt') })).approval).toBe(
-      'pending',
+    await expect(r.service.start(FERRET, 'q3', 'F2', { spec: watchOf('file', 'logs/shop.txt') })).rejects.toThrow(
+      'only the owner starts it again',
     );
   });
 });
 
-describe('a watch that waited for his yes before a look began by itself', () => {
+describe('a watch that waited for his yes before a look is left alone: his yes there starts it', () => {
   /** As the build before left it: started by its ferret, nobody said yes, and its question stands on the agenda. */
   const waiting = async (watch: ReturnType<typeof watchOf>) => {
     const r = await rig('ask');
@@ -223,11 +227,6 @@ describe('a watch that waited for his yes before a look began by itself', () => 
     };
     await read();
     await agenda.items.reconcile();
-    agenda.world.startAlone = async task => {
-      const began = await r.service.startAlone(task);
-      await read();
-      return began;
-    };
     return { ...r, agenda };
   };
   for (const [kind, target, ends] of [
@@ -263,12 +262,6 @@ describe('a watch that waited for his yes before a look began by itself', () => 
     const r = await waiting(page);
     await r.service.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F1');
     expect((await r.service.start(FERRET, 'q2', 'F1', { spec: page })).approval).toBe('approved');
-  });
-
-  test('where its ferret runs any command unasked it begins as before', async () => {
-    const r = await waiting(watchOf('http', 'https://example.com/shop'));
-    r.setMode('free');
-    expect(await r.service.startAlone('F1')).toBe(true);
   });
 });
 

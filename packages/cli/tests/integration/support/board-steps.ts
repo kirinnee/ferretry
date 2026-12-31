@@ -126,12 +126,8 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   expect(named.out).not.toContain('The title stays');
   const planned = await fy('fx-lead', ['task', 'spec', wishId, '--file', file]);
   expect(planned.code, planned.err).toBe(0);
-  // The wish came with no topic, so the Board put it on one of its own: the item is there, not in the ferret's list.
-  const asked = await fy('owner', ['task', 'show', wishId, '--json']);
-  const { topic } = (asked.json as { task: { work: { topic: { id: string } } } }).task.work;
-  expect((await daemon.call('GET', `/v1/agendas?topic=${topic.id}`)).text).toContain(
-    'Approve the spec: Search finds counts',
-  );
+  // The question for the yes stands on the task, and on no list until an item of the ferret shows it.
+  expect((await questionOf(daemon, wishId)).title).toBe('Approve the spec: Search finds counts');
 
   // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
   // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
@@ -298,6 +294,16 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], scratch: string): Promise<
   expect(start.err).not.toMatch(/Done when|Built check|proves|spec/u);
 }
 
+/** The open question about a task's plan: the task names it, whoever says the yes. */
+const questionOf = async (
+  daemon: RealDaemon,
+  id: string,
+): Promise<{ readonly title: string; readonly text: string }> => {
+  const spec = JSON.parse((await daemon.call('GET', `/v1/board/tasks/${id}/spec`)).text) as { agenda?: string };
+  const { text } = await daemon.call('GET', `/v1/agendas/${spec.agenda ?? ''}`);
+  return { title: (JSON.parse(text) as { agenda?: { title: string } }).agenda?.title ?? text, text };
+};
+
 /** The words of a loop, a round or a second look, as a ferret or the owner would read them. */
 const LOOP_WORDS = /\bloops?\b|\brounds?\b|another ferret|nobody else|second look|\breview/iu;
 
@@ -322,17 +328,11 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
     return (made.json as { task: { id: string } }).task.id;
   };
   const sized = (size: string, risk: string) => ['--kind', 'make', '--size', size, '--risk', risk];
-  /** The item that asks the owner about this task's plan, as his page reads it. */
+  /** The question about this task's plan, as the owner's page reads it. */
   const itemOf = async (id: string, title: string): Promise<string> => {
-    const shown = (await daemon.fy('owner', ['task', 'show', id, '--json'])).json as {
-      task: { work: { topic: { id: string } } };
-    };
-    const list = await daemon.call('GET', `/v1/agendas?topic=${shown.task.work.topic.id}`);
-    const rows = (JSON.parse(list.text) as { agendas: { id: string; title: string }[] }).agendas;
-    const row = rows.find(each => each.title === `Approve the spec: ${title}`);
-    expect(row, JSON.stringify(rows.map(each => each.title))).toBeDefined();
-    const read = await daemon.call('GET', `/v1/agendas/${row?.id ?? ''}`);
-    return read.text.replaceAll(/"rounds?":/gu, '"turns":');
+    const asked = await questionOf(daemon, id);
+    expect(asked.title).toBe(`Approve the spec: ${title}`);
+    return asked.text.replaceAll(/"rounds?":/gu, '"turns":');
   };
   const planned = async (id: string, title: string): Promise<string> => {
     clean('to its spec', await lead('task', 'stage', id, 'spec', '--reason', 'triaged'));

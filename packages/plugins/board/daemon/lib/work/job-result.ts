@@ -1,7 +1,7 @@
 /**
- * A JOB ENDS ON ONE PLAIN RESULT ITEM (docs/board.md "A job ends on one result item"): a tiny one, and a bigger one that was decided to
- * need no loop. Its ferret does it and tells the owner with one item. When it told him nothing, the Board does, in the ferret's own closing
- * words: "Done: <title>", "Nova says: …", Got it. The Board has not seen what the ferret says it checked, so the words stay the ferret's; it
+ * WHAT THE OWNER READS OF A FINISHED JOB (docs/board.md "A job's result reaches the owner"): a tiny one, and a bigger one that was decided to
+ * need no loop. Its ferret does it and tells the owner with one item. When no item tells it, the result stands on the task to be read, in the ferret's own closing
+ * words: "Nova says: …". The Board has not seen what the ferret says it checked, so the words stay the ferret's; it
  * judges nothing and warns of nothing. Pure and total; the service is `job-result-service.ts`.
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
@@ -184,6 +184,18 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
   return finished === undefined ? undefined : { begunAt: task.history[begun]?.at ?? task.createdAt, at: finished.at };
 };
 
+/**
+ * From when an item of a ferret ABOVE the one that did it can be its result: the first pull request of this work, else the finish. What it wrote before is that the work
+ * began, or a question about it. A pull request can be merged, and the task finished, hours after the lead has shown the owner what is ready. The story a task is read
+ * with has its newest events only: with the link no longer among them it is the finish, so the lead is asked once more.
+ */
+export const shownFrom = (task: Pick<Task, 'history'>, finish: Finish): string => {
+  const pull = task.history.find(
+    event => event.type === 'linked' && event.field === 'pr' && Date.parse(event.at) >= Date.parse(finish.begunAt),
+  );
+  return pull !== undefined && Date.parse(pull.at) < Date.parse(finish.at) ? pull.at : finish.at;
+};
+
 /** Where a result of this finish can begin: the finish before it, else when the task was made. */
 export const roomForResult = (task: Pick<Task, 'history' | 'createdAt'>, finish: Finish): string =>
   task.history.findLast(
@@ -201,9 +213,7 @@ export const toldEarlier = (id: TaskId, room: string, item: OwnItem): boolean =>
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
-/** The item that comes back when an answer to a result reached nobody; one per answer. */
-export const unheardEntry = (id: TaskId, finish: Finish | undefined, answerId: string): string =>
-  `${finish === undefined ? `${RESULT}${id}:0` : resultEntry(id, finish)}:${answerId.replace(/[^A-Za-z0-9]/gu, '').slice(0, 40)}`;
+/** The entry of an item about a result; the longer ones came back when an answer had reached nobody, before that went to the task. */
 export const parseResultEntry = (entry: string): TaskId | undefined =>
   /^result:([A-Za-z0-9]+):[0-9]+(?::[A-Za-z0-9]*)?$/u.exec(entry)?.[1] as TaskId | undefined;
 
@@ -230,6 +240,8 @@ export interface OwnItem {
   readonly tasks: readonly string[];
   readonly at: string;
   readonly open: boolean;
+  /** When it was last rewritten, for one that names the task it is read for; absent: it stands as it was raised. */
+  readonly written?: string;
   /** Whether it only wants to be read. */
   readonly gotIt: boolean;
   /** The ferret that raised it; absent: the one whose items were asked for. */
@@ -240,5 +252,7 @@ export interface OwnItem {
 export const tellsResult = (id: TaskId, finish: Finish, item: OwnItem): boolean => {
   if (item.tasks.includes(id) && (item.gotIt || item.offersCommit)) return true;
   if (item.tasks.length > 0 && !item.tasks.includes(id)) return false;
-  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit);
+  return (
+    Date.parse(item.written ?? item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit)
+  );
 };

@@ -4,7 +4,7 @@
  * Agenda draw this one.
  *
  *  - THE YES. When the version waits for the owner's yes and this caller may say it, `ApproveSpec` stands at the foot (`approve: 'here'`) and takes
- *    a press once the end of the text was in sight (`use-end-seen.ts`). A
+ *    a press once the whole text stands on the page. A
  *    host that says the yes itself (`'host'`, an item whose buttons are the approval) gets no button and no word about it here, and is told
  *    what is on screen (`onSpec`), so it can only ever approve a text that was read.
  *  - A NEWER VERSION WHILE THE OWNER READS never replaces the text under the finger: the view says one version came and offers to read it, and
@@ -22,7 +22,8 @@ import { browserKeeper, noteEnd, noteRead, type ReadNote, type SpecRead } from '
 import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
-import { canTellSight, useEndSeen } from '../hooks/use-end-seen.ts';
+import { useEndSeen } from '../hooks/use-end-seen.ts';
+import { useStill } from '../hooks/use-still.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { YesStartsLine } from './detail/yes-starts-line.tsx';
@@ -212,7 +213,9 @@ export function SpecDocument({
   const version = shown?.version;
   const newest = live?.version;
   const written = shown !== null && shown.markdown !== '';
-  const whole = written && stands;
+  // A second tap meant for something that moved is no yes: the text counts as whole for a press only once this view has stood still for a moment (no word beside it).
+  const still = useStill(`${String(version)} ${String(stands)} ${String(newer)}`, APPROVE_SETTLE_MS);
+  const whole = written && stands && still;
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
   const here = who === 'here' && canApprove;
@@ -272,7 +275,6 @@ export function SpecDocument({
                 <ApproveSpec
                   note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
                   onApprove={approve}
-                  unread={whole && read !== shown.version && canTellSight()}
                   version={shown.version}
                   waits={!whole}
                 />

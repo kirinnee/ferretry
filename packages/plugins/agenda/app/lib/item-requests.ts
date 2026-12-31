@@ -5,7 +5,7 @@
  */
 import { requestEndedByPerson, type ShownRequest } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRound } from './agenda-round.ts';
-import type { ItemActs } from './item-acts.ts';
+import { actsWait, type ItemActs } from './item-acts.ts';
 
 export interface ItemRequests {
   /** In the item's own order, over ones too. */
@@ -28,6 +28,10 @@ export function itemRequestsOf(read: AgendaRound | undefined, acts: Pick<ItemAct
   const alone = each.length === 1 && acts.each.length === 0 && read.action.type === 'got-it';
   return { each, bottom: alone ? each[0] : undefined, waits: each.some(one => one.state === 'open') };
 }
+
+/** Whether a yes waits on this item: to a document or to a Request it shows. Then words are a message about it, and its own "Got it" is no answer: it stays, with its buttons. */
+export const yesWaits = (acts: ItemActs, requests: Pick<ItemRequests, 'waits'>): boolean =>
+  actsWait(acts) || requests.waits;
 
 /** What he pressed on the item itself: by Request, the version of the item's words at the FIRST press on it; and which of them the machine has taken (`yes`: only if its record says yes). */
 export interface AnsweredHere {

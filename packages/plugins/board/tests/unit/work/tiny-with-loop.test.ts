@@ -166,21 +166,25 @@ describe('what keeps the plan and the yes as they were', () => {
     };
     for (const options of [{ topics: own }, { topics: ask }, {}, { topicsOff: true }] as const)
       should(await write('person', options)).eql(['approved', 'tiny-with-loop']);
-    for (const options of [{ topics: ask }, {}, { topicsOff: true }] as const)
-      should(await write('agent', options)).eql(['waiting-owner', 'topic-asks']);
+    should(await write('agent', {})).eql(['waiting-owner', 'topic-said-ask']);
+    for (const options of [{ topics: ask }, { topicsOff: true }] as const)
+      should(await write('agent', options)).eql(['waiting-lead', 'topic-asks']);
     should(await write('agent', { topics: own })).eql(['approved', 'agent-idea']);
     for (const askedBy of ['person', 'agent'] as const)
       should((await write(askedBy, { topics: own }, 'Delete the old accounts'))[0]).equal('waiting-owner');
   });
 
-  it('should ask the owner when what they wrote beside their press cannot be read: not knowing is not "nothing"', async () => {
+  it('should wait for a yes when what the owner wrote beside their press cannot be read: not knowing is not "nothing"', async () => {
     const beside = async () => {
       throw new Error('Asks is down');
     };
     const world = workWorld([atSpec(tiny())], { beside });
     const { approval } = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
-    should(approval.state).equal('waiting-owner');
-    should(approval.approver).equal('owner');
+    should(approval).containEql({
+      state: 'waiting-lead',
+      approver: 'lead',
+      reasons: [{ code: 'unread', text: 'what the owner wrote beside "Build it" cannot be read right now' }],
+    });
     should(world.raised.approvals).have.length(1);
     const money = workWorld([atSpec(tiny())], { beside: async () => 'and raise the price to 6 dollars' });
     should((await money.spec.write(F1, { markdown: THREE_LINES }, LEAD)).approval.state).equal('waiting-owner');

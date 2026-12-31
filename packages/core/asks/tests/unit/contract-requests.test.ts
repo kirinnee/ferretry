@@ -21,7 +21,6 @@ import {
   NO_EXPIRY_KINDS,
   neverProblem,
   isYes,
-  matchProblem,
   ownerOnly,
   roundProblem,
   sharedProblemKey,
@@ -192,19 +191,6 @@ describe('what the fields must fit', () => {
 });
 
 const stored = (over: object = {}): StoredRequest => ({ ...fields(over), waiting: ['f-1'] });
-
-describe('the match', () => {
-  test('is asked of the guarded yes only, and typed in full', () => {
-    const guarded = stored({ match: { yes: 'allow', text: 'feature/x' } });
-    expect(matchProblem(guarded, 'allow', 'feature/x')).toBeUndefined();
-    expect(matchProblem(guarded, 'allow', undefined)).toContain('feature/x');
-    expect(matchProblem(guarded, 'allow', 'Feature/x')).toContain('exactly');
-    expect(matchProblem(guarded, 'deny', undefined)).toBeUndefined();
-    expect(matchProblem(guarded, undefined, undefined)).toBeUndefined();
-    expect(matchProblem(stored(), 'allow', undefined)).toBeUndefined();
-    expect(matchProblem(undefined, 'allow', undefined)).toBeUndefined();
-  });
-});
 
 describe('what expiry says, and the push cap', () => {
   test('a default is never turned into an approval', () => {

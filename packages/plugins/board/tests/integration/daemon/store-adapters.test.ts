@@ -582,7 +582,7 @@ describe('the review marks file', () => {
     ['I12', 'infra'],
     ['C12', 'chore'],
   ] as const)(
-    'keeps the pass of %s, a %s: a wait refuses the move, and later its lead moves it by hand',
+    'keeps the pass of %s, a %s, also while it waits, and its lead moves it when the wait is over',
     async (id, kind) => {
       const { marks } = setup();
       const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
@@ -599,7 +599,8 @@ describe('the review marks file', () => {
       world.reviews.standing = async (task, stands) => await marks.standing(task, stands);
       world.reviews.mark = async (task, mark) => await marks.mark(task, mark);
 
-      await expect(world.rounds.passed(id as TaskId, { sha: SHA, specVersion: 1 })).rejects.toThrow('F1');
+      await world.rounds.passed(id as TaskId, { sha: SHA, specVersion: 1 });
+      expect(world.store.cards.get(id as TaskId)?.work.stage).toBe('work');
       expect(await marks.standing(id as TaskId, 1)).toEqual({ kind: 'passed', specVersion: 1 });
 
       const held = world.store.cards.get(id as TaskId);
