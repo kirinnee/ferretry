@@ -7513,6 +7513,7 @@ int	0.0	packages/plugins/git-accounts/tests/integration/cli/regular-file.test.ts
 int	1.6	packages/plugins/git-accounts/tests/integration/cli/ssh.test.ts
 int	0.2	packages/plugins/git-accounts/tests/integration/daemon/agent-processes.test.ts
 int	0.1	packages/plugins/git-accounts/tests/integration/daemon/agents-sweep-real.test.ts
+int	0.2	packages/plugins/git-accounts/tests/integration/daemon/ancestry-real.test.ts
 int	0.1	packages/plugins/git-accounts/tests/integration/daemon/backup-loopback.test.ts
 int	0.4	packages/plugins/git-accounts/tests/integration/daemon/checkout-account.test.ts
 int	0.5	packages/plugins/git-accounts/tests/integration/daemon/checkout.test.ts
