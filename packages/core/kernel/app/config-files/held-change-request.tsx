@@ -415,7 +415,7 @@ export function heldChangeCard(
     raisedAt,
     title: questionOf(pending),
     leaveAfterMs: DECIDED_STAYS_MS,
-    render: ({ onDone, onRefresh }) => (
+    render: ({ onDone, onRefresh, onTaken }) => (
       <HeldChangeCard
         client={client}
         pending={pending}
@@ -428,6 +428,8 @@ export function heldChangeCard(
           // Only the owner's own Allow or Refuse on this card ends what was shown of this path.
           seen.forget(daemon, pending.path);
           firstSeen.delete(memory);
+          // His own Allow or Refuse was taken: the words he left in the host's box follow it.
+          onTaken?.();
           onDone();
         }}
         onRefresh={onRefresh}

@@ -43,6 +43,7 @@ import {
   useRequestFeed,
   useRequestOnScreen,
 } from './request-kinds.ts';
+import { useRequestAlong } from './request-along.tsx';
 import { STOOD_STILL, useSlippedPress, useStoodStill } from './use-stood-still.ts';
 
 /** False for `afterMs` after `key` appears (a card and its version), true after: the card takes no press until then. */
@@ -226,6 +227,16 @@ export function RequestBody({
   over.current = isOver;
   const counts = useRef(onPress);
   counts.current = onPress;
+  // His words stand in the host's box until a kind says the machine took HIS press on this device: read at the press, sent at `onTaken`, once.
+  const along = useRequestAlong();
+  const reach = useRef(along);
+  reach.current = along;
+  const held = useRef<(() => void) | undefined>(undefined);
+  const taken = useCallback((): void => {
+    const send = held.current;
+    held.current = undefined;
+    send?.();
+  }, []);
   const touch = useCallback(
     (event: PointerEvent): void => {
       const button = event.target instanceof Element ? event.target.closest('button, [role="button"]') : null;
@@ -255,6 +266,7 @@ export function RequestBody({
       if (isMine(button) && stood.may(button) && !isDead) {
         setSoon(0);
         stood.pressed();
+        held.current = reach.current?.();
         counts.current?.(button);
         return;
       }
@@ -280,7 +292,13 @@ export function RequestBody({
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>
         <RowPlace.Provider value={place}>
-          {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
+          {card.render({
+            onDone,
+            onRefresh,
+            onTaken: taken,
+            surface,
+            ...(onLater === undefined ? {} : { later: onLater }),
+          })}
         </RowPlace.Provider>
       </div>
       {/* A kind whose buttons stand in its own card (a form with a field): in the window its line stands at the foot, for that is always in sight. */}

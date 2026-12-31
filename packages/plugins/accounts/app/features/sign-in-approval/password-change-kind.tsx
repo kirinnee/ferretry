@@ -56,7 +56,7 @@ function drawChange(
   card: PasswordChangeCard,
   askerName: string,
   askPasskey: (() => Promise<boolean>) | undefined,
-  hooks: { readonly onDone: () => void },
+  hooks: { readonly onDone: () => void; readonly onTaken?: (() => void) | undefined },
 ) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="password-change">
@@ -67,6 +67,7 @@ function drawChange(
         card={card}
         onAnswer={choice => answerPasswordChange(client, card.id, choice)}
         onDone={hooks.onDone}
+        onTaken={hooks.onTaken}
       />
     </div>
   );

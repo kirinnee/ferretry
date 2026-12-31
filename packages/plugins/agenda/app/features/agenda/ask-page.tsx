@@ -128,6 +128,8 @@ import {
   useRouter,
   useSlotHasUsablePanels,
   type ShownText,
+  RequestAlongProvider,
+  type RequestAlong,
   ShownTextProvider,
   WorkProse,
 } from '../../shell.ts';
@@ -238,12 +240,15 @@ function AskReferences({
   runtime,
   ferret,
   shown,
+  along,
   children,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string | undefined;
   /** What the words below show, for the words that explain them (read once for the page). */
   readonly shown: ShownText;
+  /** What stands in the message box goes with a press on a Request here (its message, once the answer counted). */
+  readonly along: RequestAlong | null;
   readonly children: ReactNode;
 }) {
   const { navigate } = useRouter();
@@ -281,7 +286,9 @@ function AskReferences({
   return (
     <ReferenceSurfaceProvider surface={surface}>
       <LinkPlaceProvider ferret={ferret}>
-        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
+        <ShownTextProvider shown={shown}>
+          <RequestAlongProvider along={along}>{children}</RequestAlongProvider>
+        </ShownTextProvider>
       </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
@@ -2079,7 +2086,12 @@ export function AskPage({
             subject={subject.id}
           />
         ) : null}
-        <AskReferences ferret={subject.from} runtime={runtime} shown={shownText}>
+        <AskReferences
+          along={() => composer()?.messageWith?.({})}
+          ferret={subject.from}
+          runtime={runtime}
+          shown={shownText}
+        >
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>

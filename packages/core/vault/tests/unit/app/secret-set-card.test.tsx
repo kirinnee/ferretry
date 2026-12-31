@@ -63,6 +63,7 @@ async function card(request = setRequest(), answer?: () => unknown) {
   });
   const done: string[] = [];
   const refreshed: string[] = [];
+  const taken: string[] = [];
   const mounted = await mount(
     <InputCard
       client={rig.client}
@@ -70,11 +71,12 @@ async function card(request = setRequest(), answer?: () => unknown) {
       now={NOW}
       onDone={() => done.push('done')}
       onRefresh={() => refreshed.push('refresh')}
+      onTaken={() => taken.push('taken')}
       request={request}
     />,
   );
   await settle();
-  return { ...rig, mounted, done, refreshed };
+  return { ...rig, mounted, done, refreshed, taken };
 }
 
 describe('the card of many secrets', () => {
@@ -371,5 +373,26 @@ describe('the card of many secrets', () => {
 
     expect(done).toEqual([]);
     expect(refreshed.length).toBeGreaterThan(0);
+  });
+
+  it('should say the machine took his press once it took a Send or a Dismiss, and never for a refused one or a row still not saved', async () => {
+    const sent = await card();
+    await typeInto(q(sent.mounted.container, '[data-input-field="a"]'), ALPHA);
+    await click(q(sent.mounted.container, '[data-input-send]'));
+    await settle();
+    expect(sent.taken).toEqual(['taken']);
+
+    const dismissed = await card();
+    await click(q(dismissed.mounted.container, '[data-input-cancel]'));
+    await settle();
+    expect(dismissed.taken).toEqual(['taken']);
+
+    const refused = await card(setRequest(), () => {
+      throw new Error('The machine did not take it.');
+    });
+    await typeInto(q(refused.mounted.container, '[data-input-field="a"]'), ALPHA);
+    await click(q(refused.mounted.container, '[data-input-send]'));
+    await settle();
+    expect(refused.taken).toEqual([]);
   });
 });
