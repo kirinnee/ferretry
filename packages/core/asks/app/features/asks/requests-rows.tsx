@@ -7,6 +7,7 @@
  * Two lists feed it: the ferrets' asks and questions, and the machine's own Requests (`use-request-rows.ts`), which also know what is on no ferret's
  * board. Each thing stands once. One with a card on top (a password, an approval on the phone) opens that card with its button.
  */
+import { plainWords } from '@ferretry/std';
 import { openRequest, SurePresses, useCloseOverlay } from '@ferretry/app';
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -106,7 +107,7 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
           type="button"
         >
           <span className="break-words text-cell font-medium" style={TWO_LINES}>
-            {entry.title}
+            {plainWords(entry.title)}
           </span>
           <span className="text-xs text-muted">
             {[entry.who, entry.kind === 'question' ? 'Question' : undefined, ago === '' ? undefined : ago]

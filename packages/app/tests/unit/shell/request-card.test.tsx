@@ -175,6 +175,13 @@ describe('which card stands here', () => {
     expect((await here({ surface: 'chat' })).find('h3')?.textContent).toBe('Tal wants to push the garden');
   });
 
+  it('shows the words of its title without the marks they were typed with', async () => {
+    list([cardOf({ title: 'Tal wants to **push** `beds.md`' })]);
+    const page = await here();
+    expect(page.find('h3')?.textContent).toBe('Tal wants to push beds.md');
+    expect(page.find('[data-request-here="card"]')?.getAttribute('aria-label')).toBe('Tal wants to push beds.md');
+  });
+
   it('is found by its number alone, on its machine', async () => {
     list([cardOf({ ask: 'A13', key: 'r13' })]);
     const page = await here();

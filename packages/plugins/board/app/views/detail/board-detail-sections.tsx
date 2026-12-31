@@ -4,6 +4,7 @@
  * renderer (`taskProse`), so references and code read the same everywhere on a task.
  */
 
+import { plainWords } from '@ferretry/std';
 import { type TaskView, formatTaskRef, onMergeWords } from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
@@ -446,7 +447,7 @@ export function HistorySection({
                   ({entry.actorNote})
                 </span>
               )}{' '}
-              {entry.text}
+              {plainWords(entry.text)}
               <span className="fy-board-detail__quiet"> · {ageLabel(entry.at, now) ?? ''}</span>
             </p>
             {entry.detail === null ? null : <div className="fy-board-detail__detail">{taskProse(entry.detail)}</div>}

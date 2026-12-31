@@ -1,4 +1,5 @@
 /** A list of topics, each in the height of an Inbox row: its mark, its words, and its small number beside it, and one quiet line with when it was started. A row opens its topic. */
+import { plainWords } from '@ferretry/std';
 import { topicReference } from '@ferretry/core-asks/contract/v2';
 import type { TopicList } from '../lib/topic-list.ts';
 import { startedAgo } from '../lib/topic-model.ts';
@@ -24,7 +25,7 @@ export function TopicRows({
           <button className="fy-topics__row" data-topic-row={row.id} onClick={() => onOpen(row.id)} type="button">
             <TopicMark size={16} />
             <span className="fy-topics__head">
-              <span className="fy-topics__title">{row.title}</span>
+              <span className="fy-topics__title">{plainWords(row.title)}</span>
               <ItemNumber facts={{ stands }} kind="topic" text={topicReference(row.id)} within />
             </span>
             <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>

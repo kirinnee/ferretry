@@ -3,6 +3,7 @@
  * press, where it stands in its list (`‹ 3 of 8 ›`) or in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
  */
 
+import { plainWords } from '@ferretry/std';
 import { X } from 'lucide-react';
 import { type ReactNode, useContext, useRef, useState } from 'react';
 import { Button, ItemNumber, type ItemNumberFacts, type ItemNumberKind } from '../../shell.ts';
@@ -11,7 +12,7 @@ import { DeckHeadContext } from '../deck/deck-head.ts';
 import { AskSteps } from './ask-steps.tsx';
 
 export function AskHead({
-  title,
+  title: written,
   number,
   closeLabel,
   onClose,
@@ -33,6 +34,7 @@ export function AskHead({
   /** Shown whole from the start: a part of the page was left out because the title says it. */
   readonly whole?: boolean;
 }) {
+  const title = plainWords(written);
   const deck = useContext(DeckHeadContext);
   const [pressed, setPressed] = useState<boolean | null>(null);
   const whole = pressed ?? shownWhole;
