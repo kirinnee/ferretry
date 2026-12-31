@@ -29,7 +29,8 @@ async function rig(
     owned?: (task: string) => boolean | Promise<boolean>;
     wrap?: (store: WatchStore) => WatchStore;
     github?: GithubReader;
-    walled?: boolean;
+    /** Whose runtime has walls: everybody's, or these ferrets'. */
+    walled?: boolean | readonly string[];
     /** The ferrets that no other ferret started; by default none. */
     leads?: readonly string[];
     /** `[above, below]` pairs: the first started the second, however far down. */
@@ -59,7 +60,10 @@ async function rig(
     },
     abort: task => void aborted.push(task),
     started: () => undefined,
-    walled: async () => (options.walled === true ? ('walls' as const) : ('open' as const)),
+    walled: async ferret =>
+      (typeof options.walled === 'object' ? options.walled.includes(ferret) : options.walled === true)
+        ? ('walls' as const)
+        : ('open' as const),
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,
   });
@@ -732,6 +736,49 @@ describe('a runtime with walls keeps the question of today until the check runs 
     const open = await rig({ walled: false });
     await open.service.start(FERRET, 'q1', 'F1', { spec: within() });
     expect(await standing(open, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+});
+
+describe('a watch that wakes a ferret below its starter runs behind the walls of both', () => {
+  const above = [['fy-other', 'fy-lead']] as const;
+  test('a starter with walls gets no command run through an open ferret: it waits as its own would, and a look starts', async () => {
+    for (const walled of [['fy-other'], ['fy-lead']]) {
+      const r = await rig({ above, walled });
+      await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
+      expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
+    }
+    const open = await rig({ above, walled: [] });
+    await open.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    expect(await standing(open, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('walls the starter got after the start hold too: the command is not run any more', async () => {
+    const r = await rig({ above });
+    await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    r.setWalls('walls', 'fy-other');
+    const row = await r.store.get('F1');
+    await r.fire();
+    r.time.advance(within().everySec * 1000);
+    await r.fire();
+    expect(row?.lead).toBe('fy-lead');
+    expect(r.ran).toEqual([]);
+  });
+});
+
+describe('a new watch that would wait for a yes never takes the place of one that runs', () => {
+  test('the running one stays, with a sentence that says how to go on; a waiting one is replaced as before', async () => {
+    const walled: string[] = [];
+    const r = await rig({ walled });
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    const running = await r.store.get('F1');
+    walled.push('fy-lead');
+    await expect(r.service.start(FERRET, 'q2', 'F1', { spec: within() })).rejects.toThrow('the one that runs stays');
+    expect(await r.store.get('F1')).toEqual(running);
+    expect(r.aborted).toEqual([]);
+
+    await r.service.start(FERRET, 'q3', 'F2', { spec: within() });
+    const again = await r.service.start(FERRET, 'q4', 'F2', { spec: within() });
+    expect(again.note).toContain('is replaced by this one');
   });
 });
 

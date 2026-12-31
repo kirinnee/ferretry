@@ -89,8 +89,8 @@ const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.det
 
 /**
  * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them) for the same rules,
- * and a number is still past its limit, or the probe answered word for word the same. A probe that answers something else (another run that failed in another way,
- * a new line in a log) is a new thing. What cannot be compared is new: a wake too many costs little. Nothing was told yet while a wake is still owed
+ * and with the same finding (the rule that was passed, the exit code). The message says no word of what the probe answered, so another line in it (the time a test run
+ * took) makes no new thing; only a watch for what CHANGED compares the whole answer. Nothing was told yet while a wake is still owed
  * (the lead was away): each finding is kept, and the lead gets them as one message. A thing that goes on is told again once a day.
  */
 const sameThing = (
@@ -109,8 +109,8 @@ const sameThing = (
     return false;
   const day = (at: Instant): number => Math.floor((epochMs(at) - epochMs(stats.startedAt)) / DAY_MS);
   if (stats.lastTickAt === undefined || day(tick) > day(stats.lastTickAt)) return false;
-  if (observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint) return true;
-  return spec.rules.every(rule => rule.kind === 'threshold');
+  if (!spec.rules.some(rule => rule.kind === 'changed')) return true;
+  return observation.fingerprint !== undefined && observation.fingerprint === stats.lastFingerprint;
 };
 
 export interface SettleInput {

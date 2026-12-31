@@ -2,8 +2,8 @@
  * THE GITHUB PROBE: "how are the checks of this pull request" (point 176, second part). A READ of the project's own repository through Ferretry's linked
  * account, by Pulls (`ciRuns`): one rate budget, no new poller, no `gh`, no key in the watch. The target is `owner/repo#12`.
  *
- *  - ANY REPOSITORY IS ALLOWED TO START: no start is refused for naming a repository outside the lead's project. Pulls resolves the repository through the lead's
- *    project, so a read of another one answers `unknown` and the watch reports a broken probe in the words of the check, not a refusal at the start.
+ *  - ONLY THE REPOSITORIES OF THE LEAD'S PROJECT: Pulls resolves the repository through that project and answers `unknown` for any other, so a start on another one
+ *    is refused in a sentence that says so (it would only ever say "probe failed"). One that could not be read right now may start.
  *  - WHAT THE PERSON CHOSE, READ EACH TIME: the "Read repositories" row of the GitHub table (`Pulls.lookSetting`): `on` reads, anything else does not.
  *  - "DONE" ONLY ON WHOLE EVIDENCE: `unknown` is an error and never a change; an EMPTY list is "not yet"; the head's short sha stands in the text, so a new push
  *    is another head and an old head's green is not the answer.
@@ -46,6 +46,9 @@ export const checksText = (
   };
 };
 
+/** What Pulls says when the project, repository or account of a read cannot be resolved (its `ciRuns` words). */
+const CANNOT_RESOLVE = 'cannot be resolved';
+
 export const githubReader = (deps: GithubReaderDeps): GithubReader => {
   const project = async (lead: FerretId): Promise<string | undefined> => {
     try {
@@ -82,14 +85,21 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
     },
     // What can NEVER be read is refused at the start in one sentence, and nobody is asked: a yes to it would never work.
     refusal: async (target, lead) => {
-      if (parseGithubTarget(target) === undefined) return 'a github target is owner/repo#12 (a pull request)';
+      const parsed = parseGithubTarget(target);
+      if (parsed === undefined) return 'a github target is owner/repo#12 (a pull request)';
       // The setting comes first: with reading OFF no read goes out at all, and nobody is asked about a look that can never happen.
       const setting = await deps.pulls()?.lookSetting?.();
       if (setting === 'off') return 'reading GitHub is off in the settings';
       // The Board alone answers this one (no word to GitHub), so nobody is asked about a watch that can never read.
       const id = await project(lead);
-      return id === undefined
-        ? 'this ferret has no project, so there is no repository to read: start the watch from a ferret that works in a project'
+      if (id === undefined)
+        return 'this ferret has no project, so there is no repository to read: start the watch from a ferret that works in a project';
+      // A repository Pulls can never find would start, say "probe failed" and be broken at the third check. One that only could not be read right now may start.
+      // With ASK nothing is read before the person's yes.
+      if (setting !== 'on') return undefined;
+      const runs = await deps.pulls()?.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
+      return runs?.kind === 'unknown' && runs.why.includes(CANNOT_RESOLVE)
+        ? `Ferretry reads the checks of the repositories of a project, and ${parsed.owner}/${parsed.name} is not one of this ferret's: start the watch from a ferret of that project`
         : undefined;
     },
   };

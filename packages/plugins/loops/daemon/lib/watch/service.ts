@@ -31,6 +31,7 @@ import type { WatchSpec } from '../../../contract/index.ts';
 import { isLook, type LeadMode, NewPages, RESTART_HINT } from './look.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
+import { wallsOfBoth } from './lead-state.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
@@ -151,10 +152,8 @@ export class WatchService {
       if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
       // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls, EXCEPT a look: a file in its own
       // folder without a secret, or a public page (five new addresses a day), as in the round before. A look at GitHub goes through Ferretry's account: no walls either.
-      const walls =
-        spec.probe.kind === 'github'
-          ? 'open'
-          : ((await this.deps.walled?.(lead.id).catch(() => 'unknown' as const)) ?? 'open');
+      // The walls of the starter count as those of the one it wakes: it typed the command.
+      const walls = spec.probe.kind === 'github' ? 'open' : await wallsOfBoth(this.deps.walled, lead.id, caller.ferret);
       const look =
         walls !== 'open' &&
         isLook(spec, folder) &&
@@ -162,6 +161,13 @@ export class WatchService {
       approvedBy = walls === 'open' || look ? 'self' : null;
     }
     const replaces = await this.replacedGeneration(asker, earlier);
+    // One that has to wait for a yes never takes the place of one that runs: nothing would watch the task until then.
+    if (replaces !== undefined && approvedBy === null && earlier !== undefined && this.runs(earlier))
+      throw new ApiError(
+        409,
+        `${task} is already watched, and the new watch would wait for the owner's yes: the one that runs stays. Stop it first if nothing has to watch meanwhile.`,
+        'exists',
+      );
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
       spec,
@@ -187,6 +193,11 @@ export class WatchService {
     this.deps.changed?.(task);
     const row = await this.read(task);
     return replaces === undefined ? row : { ...row, note: [REPLACED, row.note].filter(Boolean).join(' ') };
+  }
+
+  /** Whether this row is a watch with a yes for this very start. */
+  private runs(row: WatchRecord): boolean {
+    return row.state === 'active' && row.approvedDigest !== null && row.approvedDigest === this.digestOf(row);
   }
 
   /**

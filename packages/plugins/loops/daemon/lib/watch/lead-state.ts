@@ -88,6 +88,21 @@ export const leadWallsOf =
     }
   };
 
+/**
+ * The walls a watch runs behind: those of the ferret it wakes AND of the ferret that started it. The starter typed the command, so the check of the one it wakes
+ * never saw it: a starter with walls would else run outside them through a ferret below it.
+ */
+export const wallsOfBoth = async (
+  walled: ((ferret: FerretId) => Promise<Walls>) | undefined,
+  lead: FerretId,
+  starter: string,
+): Promise<Walls> => {
+  if (walled === undefined) return 'open';
+  const ferrets = starter === 'owner' || starter === lead ? [lead] : [lead, starter as FerretId];
+  const all = await Promise.all(ferrets.map(async each => await walled(each).catch(() => 'unknown' as const)));
+  return all.find(walls => walls === 'walls') ?? all.find(walls => walls === 'unknown') ?? 'open';
+};
+
 /** How many steps up the lineage of a ferret are followed: a chain longer than this is no lineage. */
 const MAX_LINEAGE_DEPTH = 16;
 

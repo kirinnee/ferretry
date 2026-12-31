@@ -73,13 +73,13 @@ describe('the checks of a pull request, read through Pulls', () => {
     expect((await read(rig({ setting: 'unknown' }), true)).ok).toBe(false);
   });
 
-  test('what can never be read is refused at the start with a sentence: not a target, no project; a repository of another project, or one that only could not be read right now, is not refused', async () => {
+  test('what can never be read is refused at the start with a sentence: not a target, no project, a repository of another project; one that only could not be read right now is not refused', async () => {
     const refusal = (r: ReturnType<typeof rig>, target = 'acme/oak#12') => r.reader.refusal?.(target, LEAD);
     expect(await refusal(rig(), 'oak')).toContain('owner/repo#12');
     expect(await refusal(rig({ project: 'unfiled' }))).toContain('no project');
     expect(
       await refusal(rig({ runs: { kind: 'unknown', why: 'that project, repository or account cannot be resolved' } })),
-    ).toBeUndefined();
+    ).toContain("acme/oak is not one of this ferret's");
     expect(await refusal(rig({ runs: { kind: 'unknown', why: 'the read did not answer' } }))).toBeUndefined();
     expect(await refusal(rig())).toBeUndefined();
   });

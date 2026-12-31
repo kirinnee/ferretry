@@ -1,6 +1,6 @@
 /**
- * NO COUNT SILENCES A WATCH. Every finding that is not the same thing again is a message, however many went before it in a day; equal findings that wait to be
- * sent together go out as one message.
+ * NO COUNT SILENCES A WATCH, AND NO WATCH FLOODS ITS LEAD. The same finding is one message a day, whatever else the probe prints; what is new is a message, but
+ * while the lead still works on the last one it is kept, and goes out as one.
  */
 import { describe, expect, test } from 'bun:test';
 import { quiet, spec, timerRig } from '../support/watch-rig.ts';
@@ -8,10 +8,10 @@ import { quiet, spec, timerRig } from '../support/watch-rig.ts';
 const HALF_MIN = 30_000;
 type Rig = Awaited<ReturnType<typeof timerRig>>;
 
-/** A watch every 30 seconds whose every check finds something else. */
+/** A watch every 30 seconds for what changed, and it changes at every check. */
 const everyCheckNew = async (): Promise<Rig> => {
   const r = await timerRig();
-  await r.start('F1', spec({ everySec: 30, rules: [{ kind: 'exit-nonzero' }] }), true);
+  await r.start('F1', spec({ everySec: 30, rules: [{ kind: 'changed' }] }), true);
   let n = 0;
   r.script(() => {
     n += 1;
@@ -32,12 +32,13 @@ const checks = async (r: Rig, count: number, after?: (at: number) => Promise<voi
 const heard = async (r: Rig, id: string) => await r.store.heard('fy-lead', id, (await r.store.get('F1'))!);
 
 describe('no count of messages silences a watch', () => {
-  test('findings that are each another one are each a message, however many there were before and however often the lead says "heard"', async () => {
+  test('what changed is a message each time to a lead that is done with the last one, however many there were before and however often it says "heard"', async () => {
     const r = await everyCheckNew();
-    await checks(r, 200, async i => {
-      if (i % 40 === 0) await heard(r, `heard-${String(i)}`);
+    await checks(r, 41, async i => {
+      if (i % 10 === 0) await heard(r, `heard-${String(i)}`);
     });
-    expect(r.woke).toHaveLength(200);
+    // The first check has nothing to compare with.
+    expect(r.woke).toHaveLength(40);
     // Nothing is kept back in the Log and nothing is owed.
     expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')).toEqual([{ n: 0 }]);
     const lines = await r.store.recent('F1', 20);
@@ -45,7 +46,7 @@ describe('no count of messages silences a watch', () => {
     expect(lines[0]?.reason).toEndWith('(told)');
   });
 
-  test('the tenth message, the eleventh and the two-hundredth are alike: each says that a cure is heard at once and none says that the rest waits', async () => {
+  test('the tenth message and the eleventh are alike: each says that a cure is heard at once and none says that the rest waits', async () => {
     const r = await everyCheckNew();
     await checks(r, 12);
     expect(r.woke).toHaveLength(12);
@@ -136,5 +137,68 @@ describe('no count of messages silences a watch', () => {
     await heard(r, 'heard-1');
     await checks(r, 5);
     expect(r.woke).toHaveLength(2);
+  });
+});
+
+describe('a watch that finds something at every check, once a minute for an hour', () => {
+  type Seen = { readonly exitCode?: number; readonly text: string } | 'error';
+  /** The messages of the hour; `turn` is how many minutes the lead works on each. */
+  const hour = async (rule: 'exit-nonzero' | 'changed', turn: number, each: (n: number) => Seen) => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 60, rules: [{ kind: rule }] }), true);
+    let n = 0;
+    r.script(() => {
+      n += 1;
+      const seen = each(n);
+      return {
+        startedAtMs: r.time.clock.nowMs(),
+        observation:
+          seen === 'error'
+            ? { at: r.time.clock.now(), status: 'error' }
+            : quiet(r.time.clock, { exitCode: seen.exitCode ?? 0, text: seen.text, fingerprint: seen.text }),
+      };
+    });
+    let doneAt = 0;
+    let before = 0;
+    r.setHearing(() => r.time.clock.nowMs() < doneAt);
+    for (let i = 0; i < 60; i += 1) {
+      await r.fire();
+      if (r.woke.length > before) doneAt = r.time.clock.nowMs() + turn * 60_000;
+      before = r.woke.length;
+      r.time.advance(60_000);
+    }
+    return r;
+  };
+
+  test('the same failure is one message, also when each run prints another time', async () => {
+    const same = await hour('exit-nonzero', 0, () => ({ exitCode: 1, text: '1 fail' }));
+    expect(same.woke).toHaveLength(1);
+    const timed = await hour('exit-nonzero', 0, n => ({
+      exitCode: 1,
+      text: `1 fail\nRan 8 tests in ${String(300 + n)}ms`,
+    }));
+    expect(timed.woke).toHaveLength(1);
+    // Another exit code is another thing.
+    const other = await hour('exit-nonzero', 0, n => ({ exitCode: n > 30 ? 2 : 1, text: 'fail' }));
+    expect(other.woke).toHaveLength(2);
+  });
+
+  test('what comes while the lead works on the last message is kept and told as one, never at each check', async () => {
+    const unsteady = await hour('exit-nonzero', 10, n => (n % 2 === 0 ? 'error' : { text: 'ok' }));
+    const changed = await hour('changed', 10, n => ({ text: String(n) }));
+    for (const { woke } of [unsteady, changed]) {
+      expect(woke.length).toBeGreaterThan(3);
+      expect(woke.length).toBeLessThanOrEqual(6);
+      expect(woke[1]?.message).toMatch(/\d+ earlier checks also found something/u);
+    }
+  });
+
+  test('a lead that never ends its turn hears what was kept after an hour, as one message', async () => {
+    const r = await hour('changed', 1_000, n => ({ text: String(n) }));
+    expect(r.woke).toHaveLength(1);
+    r.time.advance(5 * 60_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(2);
+    expect(r.woke[1]?.message).toMatch(/\d+ earlier checks also found something/u);
   });
 });

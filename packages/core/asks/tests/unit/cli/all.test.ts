@@ -1039,35 +1039,35 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('(set by the owner)  "answer in plain words"');
   });
 
-  test('a rule of 2,000 characters stands whole on the page, not cut at the old width', async () => {
+  const ruleOf = (id: string, words: string) => ({ id, words, at: AT, source: 'owner-message', writtenBy: 'owner' });
+
+  test('a long rule stands by its beginning, and the ferret is told to read it whole; short ones say nothing more', async () => {
     const { client } = world(SIX);
-    const words = `${'a'.repeat(1_999)}z`;
-    const page = await agendaAll(
-      withRules(client, [{ id: 'R1', words, at: AT, source: 'owner-message', writtenBy: 'owner' }]),
-      options(),
+    const long = await agendaAll(withRules(client, [ruleOf('R1', `${'a'.repeat(1_999)}z`)]), options());
+    expect(long).toContain(`"${'a'.repeat(200)}`);
+    expect(long).not.toContain('a'.repeat(300));
+    expect(long).toContain(
+      'NOT ALL OF YOUR RULES STAND HERE: 1 stands here only by the beginning. They hold too: run `fy agenda rules` and read them whole before you go on.',
     );
-    expect(page).toContain(`"${words}"`);
+    const short = await agendaAll(withRules(client, [ruleOf('R1', 'no plastic cups')]), options());
+    expect(short).not.toContain('NOT ALL OF YOUR RULES');
   });
 
-  test('twenty rules of 2,000 characters do not use up the page: the answered item and every rule stand there', async () => {
+  test('two hundred long rules never push out what was answered, and the page stays within 8 KB: the newest stand, the rest are counted', async () => {
     const answered = topicsWith([
       { id: 'A701', title: 'Rename it?', waiting: 'ferret', answer: { effect: 'choose', choice: 'keep' } },
     ]);
     const { client } = world(answered);
-    const rules = Array.from({ length: 20 }, (_each, at) => ({
-      id: `R${at + 1}`,
-      words: `${String(at).padStart(2, '0')}${'w'.repeat(1_998)}`,
-      at: AT,
-      source: 'owner-message',
-      writtenBy: 'owner',
-    }));
+    const rules = Array.from({ length: 200 }, (_each, at) => ruleOf(`R${at + 1}`, `${at + 1}-${'w'.repeat(1_990)}`));
     const page = await agendaAll(withRules(client, rules), options());
-    expect(page).toContain('A701');
     expect(page).toContain('his answer: choose "keep"');
     expect(page).not.toContain('Not shown');
-    for (const rule of rules) expect(page).toContain(`"${rule.words}"`);
-    // The rules are not counted into the page's bytes: the page is far over the 8 KB the rest of it keeps to.
-    expect(Buffer.byteLength(page)).toBeGreaterThan(ALL_MAX_BYTES);
+    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
+    expect(page).toContain('  R200  ');
+    expect(page).not.toContain('  R1  ');
+    const shown = [...page.matchAll(/^ {2}R\d+ {2}/gmu)].length;
+    expect(shown).toBeGreaterThan(5);
+    expect(page).toContain(`${200 - shown} of 200 are left out, ${shown} stand here only by the beginning`);
   });
 
   /** The same world, with the answer to the topic read changed by `change`. */

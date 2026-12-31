@@ -3,7 +3,7 @@ import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { topicReference } from '../../contract/snapshot/ask-reference.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
-import { type Rule, RULE_MAX_CHARACTERS, RulesReadSchema } from '../../contract/rules.ts';
+import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
 import { pacific } from './rules.ts';
 
 /**
@@ -31,8 +31,12 @@ import { pacific } from './rules.ts';
 /** A topic in a command to run: without the sign, which a shell would drop. */
 const typed = (id: string): string => topicReference(id).slice(1);
 
-/** The most the page may weigh (bytes of UTF-8), not counting the rules, which are printed whole. */
+/** The most the page may weigh (bytes of UTF-8), the rules among them: Claude Code hands a longer hook answer on as a file and not as text. */
 const ALL_MAX_BYTES = 8 * 1024;
+/** The most the rules may weigh of it, so that what the owner answered always has the larger part. */
+const RULES_MAX_BYTES = 3 * 1024;
+/** A longer rule stands on the page by its beginning. */
+const RULE_SHOWN = 260;
 /** The reads of one page, all of them: after this the page prints what it has. */
 export const ALL_BUDGET_MS = 2_500;
 /** After the deadline the page is given this long to print what it has; then the verb gives up on it. */
@@ -302,18 +306,30 @@ const plural = (count: number, one: string, many = `${one}s`): string => `${coun
 /** An error that says the daemon has no such route (an older one): the page is then as it was, with no line about rules. */
 const NO_RULES_ROUTE = /\b404\b|not[ _]found|no such route/iu;
 
-/** One rule as a line of the page: its words whole (a rule is at most {@link RULE_MAX_CHARACTERS} characters), never cut. */
+/** One rule as a line of the page: a long one by its beginning. */
 const ruleLine = (rule: Rule): string =>
-  `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, RULE_MAX_CHARACTERS).replaceAll('"', "'")}"`;
+  `  ${rule.id}  ${pacific(rule.at)}  ${rule.writtenBy === 'owner' ? '(set by the owner)  ' : ''}"${plain(rule.words, RULE_SHOWN).replaceAll('"', "'")}"`;
 
 /**
  * The rules as the page prints them. Words are data: one line, quoted. A rule stands under the first heading only when the daemon found its
  * words in a message the owner sent (`source: owner-message`) or the owner set it; every other one the ferret wrote stands under the second.
- * A rule never replaces an approval.
+ * A rule never replaces an approval. The page has little room, so what is not on it whole is counted, and the ferret is told to read it before it goes on.
  */
 function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; readonly unreadable: boolean }): string[] {
-  const ownersRules = rules.filter(rule => rule.writtenBy === 'owner' || rule.source === 'owner-message');
-  const ownNotes = rules.filter(rule => rule.writtenBy !== 'owner' && rule.source !== 'owner-message');
+  const owners = (rule: Rule): boolean => rule.writtenBy === 'owner' || rule.source === 'owner-message';
+  // The owner's before the ferret's own, the newest first: the first that does not fit ends the list, so none older stands there without a newer one.
+  const ordered = [...rules.filter(owners).toReversed(), ...rules.filter(rule => !owners(rule)).toReversed()];
+  const shown: Rule[] = [];
+  let bytes = 0;
+  for (const rule of ordered) {
+    bytes += Buffer.byteLength(`\n${ruleLine(rule)}`);
+    if (bytes > RULES_MAX_BYTES) break;
+    shown.push(rule);
+  }
+  const leftOut = rules.length - shown.length;
+  const cut = shown.filter(rule => rule.words.length > RULE_SHOWN).length;
+  const ownersRules = shown.filter(owners);
+  const ownNotes = shown.filter(rule => !owners(rule));
   return [
     ...(unreadable ? [RULES_UNREADABLE] : []),
     ...(rules.length === 0
@@ -324,13 +340,21 @@ function rulePage({ rules, unreadable }: { readonly rules: readonly Rule[]; read
             ? []
             : [
                 "Rules you wrote down from the owner's words, still in force (newest wins):",
-                ...ownersRules.toReversed().map(ruleLine),
+                ...ownersRules.map(ruleLine),
               ]),
           ...(ownNotes.length === 0
             ? []
             : [
                 'Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):',
-                ...ownNotes.toReversed().map(ruleLine),
+                ...ownNotes.map(ruleLine),
+              ]),
+          ...(leftOut + cut === 0
+            ? []
+            : [
+                `NOT ALL OF YOUR RULES STAND HERE: ${[
+                  ...(leftOut === 0 ? [] : [`${leftOut} of ${rules.length} are left out`]),
+                  ...(cut === 0 ? [] : [`${cut} ${cut === 1 ? 'stands' : 'stand'} here only by the beginning`]),
+                ].join(', ')}. They hold too: run \`fy agenda rules\` and read them whole before you go on.`,
               ]),
         ]),
   ];
@@ -679,8 +703,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
   const read = await Promise.race([asked, aborted.then(() => NO_QUESTIONS)]);
   const questions = read.questions.filter(question => !own.has(question.id) && question.tasks.length > 0);
-  const ruled = await ruleRows;
-  const ruleLines = rulePage(ruled);
+  const ruleLines = rulePage(await ruleRows);
   const lines: string[] = [
     head,
     ...ownList.mode,
@@ -688,9 +711,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     ...ruleLines,
     ...(signal.aborted ? [TIME_SENTENCE] : []),
   ];
-  // The rules never count into the page's bytes: they are the owner's standing words and are printed whole, so what the person answered is never pushed out by them.
-  const ruleBytes = ruled.rules.reduce((sum, rule) => sum + Buffer.byteLength(`\n${ruleLine(rule)}`), 0);
-  let used = Buffer.byteLength(lines.join('\n')) - ruleBytes + FOOTER_BYTES;
+  let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);
     if (used + size > ALL_MAX_BYTES) return false;
