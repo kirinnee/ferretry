@@ -21,7 +21,7 @@
 import { readConfigText } from '@ferretry/std/yaml';
 import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
-import { plainFences, writtenText } from '../../contract/durian-fences.ts';
+import { PART_LIMITS, plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
 import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
 
@@ -87,21 +87,16 @@ export function diagnosticText(text: string): string {
 const FY_RENDER_FENCE = 'fy-render';
 
 /**
- * The Durian parts the app does NOT draw (`app/hypermedia/held-fences.tsx`): a chart's formulas have no bound on their
- * work and the code walk's notes are set as HTML, so each is shown as the code it is. The guide never teaches them; an agent
- * that writes one anyway is told here. The two halves cannot share the list (a CLI half may not import an app half);
+ * The Durian part the app does NOT draw (`app/hypermedia/held-fences.tsx`): the code walk's notes are set as HTML, so it is shown as the
+ * code it is. The guide never teaches it; an agent that writes one anyway is told here. The two halves cannot share the list (a CLI half may not import an app half);
  * `tests/unit/cli/render-check.test.ts` pins the words to the app's own held fences.
  */
 const HELD_PART_FENCES: ReadonlyMap<string, string> = new Map([
-  ['chart', 'a chart is an fy-render block of type chart'],
   ['codewalk', 'show the code in a plain fence with the notes in prose'],
 ]);
 
 /** A fence line, wherever it sits: after quote marks and a list marker, a run of three or more backticks or tildes. */
 const FENCE_LINE = /^(?<prefix>[ \t>]*(?:[-*+]\s+|\d+[.)]\s+)?)(?<run>`{3,}|~{3,})(?<info>.*)$/u;
-
-/** In a file there is no `fy-render` chart to point at. */
-const HELD_CHART_IN_FILE = 'write the numbers as a table';
 
 let configured = false;
 /** Durian reads YAML through a parser the host gives it; ours is the repository's bounded reader. Set once. */
@@ -206,7 +201,7 @@ function scanFences(text: string, as: Checked): FenceScan {
       found.push({
         line: index + 1,
         level: 'warn',
-        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${as === 'file' && first === 'chart' ? HELD_CHART_IN_FILE : HELD_PART_FENCES.get(first as string)}`,
+        message: `a ${first} fence is not drawn by the app, so it is shown as plain code; ${HELD_PART_FENCES.get(first as string)}`,
       });
     } else if (info === FY_RENDER_FENCE && end < lines.length) {
       const prefix = open.prefix as string;
@@ -237,12 +232,13 @@ function scanFences(text: string, as: Checked): FenceScan {
  * of a mermaid diagram, which this file explains in its own words. And a references list is its own text for another agent, so the size
  * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references /u;
+const UNDRAWN_MARK =
+  /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
 const CITATION = /^references: /u;
 
 /**
  * The text Durian checks: a fence word that is a part to it and plain code to the app is renamed, as the app does, and so is mermaid, which
- * is a part of ours.
+ * is a part of ours. A `diff` with no `@@` line is a code block to both, and that is what most of them are: it is no problem of a message.
  */
 function asRead(text: string): { readonly text: string; readonly cited: boolean } {
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');
@@ -259,15 +255,13 @@ function asRead(text: string): { readonly text: string; readonly cited: boolean 
  */
 function durianFindings(text: string, as: Checked): Finding[] {
   configureYaml();
-  // `engine: 'old'`: an animation is checked by the rules it always was; the app draws none until it takes the new engine.
   const read = asRead(text);
   const options: ParseOptions = {
     // Durian's own rule for the ending: a `.dh.md` holds a part. A fixed name, never the path that was typed.
     ...(as === 'file' ? { path: 'page.dh.md' } : {}),
     frontMatter: false,
-    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
+    limits: { ...UNTRUSTED_LIMITS, ...PART_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: 'mermaid' }],
-    engine: 'old',
   };
   return check(read.text, options)
     .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))
@@ -289,7 +283,7 @@ export function checkMessage(read: string, as: Checked = 'message'): readonly Fi
   const text = read.startsWith(BYTE_ORDER_MARK) ? read.slice(BYTE_ORDER_MARK.length) : read;
   const { found, held } = scanFences(text, as);
   // A CLOSED held part is shown as code and the scan above already says so as a warning: Durian's own errors on its body
-  // (a chart with no series) are about a part the app never draws, so they are not the message's problems.
+  // are about a part the app never draws, so they are not the message's problems.
   const durian = durianFindings(text, as).filter(
     finding => finding.level !== 'error' || !held.some(span => finding.line >= span.from && finding.line <= span.to),
   );

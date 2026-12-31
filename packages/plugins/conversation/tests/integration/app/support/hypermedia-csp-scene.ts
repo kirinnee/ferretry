@@ -350,9 +350,9 @@ export function defineCspSuite(slice: CspSlice): void {
       if (/^(href|src|action|formaction|xlink:href)$/i.test(attr.name) && /^\\s*(javascript|vbscript|data|file|blob):/i.test(attr.value) && !(el.tagName === 'IMG' && /^data:image\\/(png|gif|jpeg|webp|svg\\+xml)[;,]/i.test(attr.value))) found.push(el.tagName + '[' + attr.name + '=' + attr.value.slice(0, 24) + ']');
     }
   }
-  // Durian's own svg (an animation stage, an icon in a callout or a control); anything else is author markup.
+  // Durian's own svg (an animation stage, a part's drawing, an icon in a callout or a control); anything else is author markup.
   for (const svg of doc.querySelectorAll('svg')) {
-    if (!svg.closest('.scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-render, [data-fy-render-type]')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
+    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-render, [data-fy-render-type]')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
   }
   return found;
 })()`;
@@ -507,6 +507,51 @@ export function defineCspSuite(slice: CspSlice): void {
           expect(link).toEqual({ target: '_blank', rel: 'noopener noreferrer' });
           expect(visit.page.url()).toBe(before);
           await expectClean(visit, 'references');
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    describe('a letter at rest (phone)', () => {
+      const FENCE = '`'.repeat(3);
+      const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;
+      const LETTERS: Readonly<Record<string, string>> = {
+        'three lines': 'The beds are wet.\\\nThe tap is closed.\\\nThe hose is rolled up.',
+        'a sentence and a chart': `The beds are wet.\n\n${CHART}`,
+        'a terminal first': `${FENCE}terminal\n$ water roses\nroses: 12 litres\nherbs: 4 litres\ndone\n${FENCE}\n\nThe beds are wet.`,
+      };
+      /** The height of the words of each letter, as it stands: received, sent, by file. */
+      const HEIGHTS = `['.fy-peer-text > .fy-peer-body', '.fy-sent-text > .fy-sent-body', '.fy-peer-text .fy-handoff-text'].map(words => Math.round(document.querySelector(words).getBoundingClientRect().height))`;
+
+      it('is two lines of words high, whatever part it holds, and opens whole', async () => {
+        const visit = await open('text=');
+        try {
+          const rest: Record<string, readonly number[]> = {};
+          const opened: Record<string, readonly number[]> = {};
+          for (const [name, text] of Object.entries(LETTERS)) {
+            await visit.page.evaluate(
+              said => (window as unknown as { fyLetters: (text: string) => void }).fyLetters(said),
+              text,
+            );
+            expect(await until(visit.page, "document.querySelectorAll('.dh-doc').length === 3", 20_000)).toBe(true);
+            await visit.page.waitForTimeout(500);
+            rest[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
+            for (const more of await visit.page.locator('.fy-peer-more').all())
+              if ((await more.getAttribute('aria-expanded')) === 'false')
+                await more.evaluate(button => (button as HTMLElement).click());
+            await visit.page.waitForTimeout(1_000);
+            opened[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
+            await visit.page.evaluate(() => (window as unknown as { fyStream: (text: string) => void }).fyStream(''));
+          }
+          const lines = rest['three lines'] ?? [];
+          expect(lines).toHaveLength(3);
+          for (const [name, heights] of Object.entries(rest))
+            for (const [at, height] of heights.entries()) {
+              expect({ name, at, height, flat: height > 24 && height < 60 }).toEqual({ name, at, height, flat: true });
+              expect({ name, at, more: (opened[name]?.[at] ?? 0) > height + 12 }).toEqual({ name, at, more: true });
+            }
+          await expectClean(visit, 'letters');
         } finally {
           await visit.close();
         }

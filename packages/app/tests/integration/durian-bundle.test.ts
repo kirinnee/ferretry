@@ -108,8 +108,13 @@ describe('one Vite build of the renderer entry', () => {
     expect(modules.some(path => path.includes('/durian-markdown/src/document.ts'))).toBe(true);
     const shipped = NEVER_SHIPPED.filter(name => modules.some(path => path.includes(`/node_modules/${name}/`)));
     expect(shipped).toEqual([]);
-    // Durian's own text diff (and its `diff` 9) is the diff part's; the older `diff` in the build is the code highlighter's, as always.
-    expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toEqual([]);
+    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and no part's drawing is beside it.
+    expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toHaveLength(1);
+    expect(
+      modules.filter(path =>
+        /\/durian-markdown\/src\/parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx$/u.test(path),
+      ),
+    ).toEqual([]);
   });
 
   it('holds the chunk with the pinned Durian VERSION', () => {
