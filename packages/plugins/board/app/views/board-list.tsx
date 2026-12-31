@@ -8,6 +8,7 @@
  * (a phone, and the ferret's side panel), by a container query.
  */
 
+import { plainWords } from '@ferretry/std';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type KeyboardEvent, type ReactElement, useSyncExternalStore } from 'react';
 
@@ -95,7 +96,7 @@ function ListLine({
         onNavigate={env.onNavigate}
         to={env.hrefFor(row.card)}
       >
-        <span className="fy-board-list__title">{task.title}</span>
+        <span className="fy-board-list__title">{plainWords(task.title)}</span>
         <ItemNumber
           facts={taskNumberFacts(task, row.laneName)}
           kind="task"

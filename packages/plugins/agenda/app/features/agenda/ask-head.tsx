@@ -4,6 +4,7 @@
  * the arrows beside the title. What else is to be said of the item stands in its text, which scrolls.
  */
 
+import { plainWords } from '@ferretry/std';
 import { X } from 'lucide-react';
 import { marqueeOf } from '@ferretry/app/ui';
 import { type CSSProperties, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
@@ -56,7 +57,8 @@ function SlidingWords({ title }: { readonly title: string }) {
 }
 
 export function AskHead({
-  title,
+  title: written,
+  asWritten = false,
   number,
   closeLabel,
   onClose,
@@ -75,9 +77,12 @@ export function AskHead({
   readonly onClose: () => void;
   /** The clock and "…", before the X. */
   readonly tools?: ReactNode;
+  /** The title of what somebody says yes to stands letter by letter: it may hold a branch, a path or a command. */
+  readonly asWritten?: boolean;
   /** Shown whole from the start: a part of the page was left out because the title says it. */
   readonly whole?: boolean;
 }) {
+  const title = asWritten ? written : plainWords(written);
   const deck = useContext(DeckHeadContext);
   const [pressed, setPressed] = useState<boolean | null>(null);
   const whole = pressed ?? shownWhole;

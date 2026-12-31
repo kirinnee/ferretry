@@ -5,6 +5,7 @@
  * open, and in the chat's small scrolling view the yes stands as on any card, with a line that leads to the whole text on the task's page. A choice takes the owner’s words with it; a risky yes carries its word itself, so a press is enough.
  * It holds no copy: the list reads again after an answer and the card goes with it.
  */
+import { plainWords } from '@ferretry/std';
 import { AddressesStay, ShownWhole, WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
@@ -114,7 +115,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
 
   const wordsBox = (
     <Textarea
-      aria-label={`Words that go with your answer to ${agenda.title}`}
+      aria-label={`Words that go with your answer to ${plainWords(agenda.title)}`}
       className="w-full"
       disabled={busy !== null}
       maxLength={2048}
@@ -139,7 +140,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           {since === '' ? null : <time dateTime={question.at}> · {since}</time>}
         </header>
         <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
-          {agenda.title}
+          {plainWords(agenda.title)}
         </h3>
         {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
         {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}

@@ -2,6 +2,7 @@
  * THE PARTS A COMPUTER'S FIRST PAGE IS DRAWN WITH (`home.css`). The page owns the places; the plugins own the facts and draw them
  * with these, so a login, a check and an update read as one page. Each part says one thing. None of them reads anything.
  */
+import { plainWords } from '@ferretry/std';
 import { type ReactNode, useLayoutEffect } from 'react';
 import { RouteLink } from '../ui/route-link.tsx';
 import { type NeedTone, useNeedLine } from './needs-board.tsx';
@@ -52,6 +53,9 @@ const opensOnly = (row: HTMLElement): boolean => {
   );
 };
 
+/** Words on one line hold no marks; what a caller drew stays as it is. */
+const oneLine = (said: ReactNode): ReactNode => (typeof said === 'string' ? plainWords(said) : said);
+
 /** One thing that needs the person: what, why in plain words, and its own button. */
 export function NeedLine({
   tone,
@@ -85,8 +89,8 @@ export function NeedLine({
         {icon}
       </span>
       <span className="fy-need__words">
-        <span className="fy-need__title">{title}</span>
-        {why === undefined ? null : <span className="fy-need__why">{why}</span>}
+        <span className="fy-need__title">{oneLine(title)}</span>
+        {why === undefined ? null : <span className="fy-need__why">{oneLine(why)}</span>}
       </span>
       {children === undefined ? null : <span className="fy-need__act">{children}</span>}
     </div>

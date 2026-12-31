@@ -32,7 +32,7 @@ import type {
   PackWaitOutcome,
 } from '../lib/pack-calls.ts';
 import { clockOfInstant, stateLabel, type TranscriptEntry } from '../lib/shell-ports.ts';
-import { Markdown, MessageFooter, PeerName, ToolGroup, useReferenceSurface } from '../ui.ts';
+import { MessageFooter, PeerName, ToolGroup, useReferenceSurface, WorkProse } from '../ui.ts';
 import { HelperStateLabel } from './helpers.tsx';
 
 // ── The live pack table ─────────────────────────────────────────────────────────────────────────
@@ -117,7 +117,6 @@ const firstLine = (text: string): string =>
 
 /** The brief a start was given, folded to its first line. */
 function Brief({ call }: { readonly call: PackStartCall }) {
-  const surface = useReferenceSurface();
   if (call.brief === null)
     return (
       <p className="fy-pack-muted fy-pack-line">
@@ -129,14 +128,13 @@ function Brief({ call }: { readonly call: PackStartCall }) {
   if (call.brief === '') return null;
   return (
     <Fold label="Brief" preview={firstLine(call.brief)}>
-      <Markdown text={call.brief} {...surface} />
+      <WorkProse illustrations text={call.brief} />
     </Fold>
   );
 }
 
 /** A wait's answer: the status it ended on and the result the helper reported. */
 function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
-  const surface = useReferenceSurface();
   return (
     <>
       <p className="fy-pack-line">
@@ -146,7 +144,7 @@ function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
       {outcome.summary === undefined ? (
         <p className="fy-pack-muted fy-pack-line">It reported no result.</p>
       ) : (
-        <Markdown className="fy-pack-result-body" text={outcome.summary} {...surface} />
+        <WorkProse className="fy-pack-result-body" illustrations text={outcome.summary} />
       )}
       {outcome.note === undefined ? null : <p className="fy-pack-muted fy-pack-line">{outcome.note}</p>}
     </>
@@ -330,11 +328,10 @@ const ordinal = (n: number): string => {
 
 /** The routing prompt in effect, folded to its first line, and where it came from. */
 function RoutingPrompt({ advice }: { readonly advice: PackAdvice }) {
-  const surface = useReferenceSurface();
   return (
     <Fold label="Routing prompt" preview={firstLine(advice.routing)}>
       {advice.source === undefined ? null : <p className="fy-pack-muted fy-pack-line">{advice.source}</p>}
-      <Markdown text={advice.routing} {...surface} />
+      <WorkProse illustrations text={advice.routing} />
     </Fold>
   );
 }

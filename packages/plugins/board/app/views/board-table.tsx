@@ -4,6 +4,7 @@
  * A row has no owner buttons (no Done, no Not good, no Reopen): the owner answers in the agenda.
  */
 
+import { plainWords } from '@ferretry/std';
 import { formatTaskRef } from '../../contract/index.ts';
 import { taskNumberFacts } from '../lib/number-facts.ts';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
@@ -89,7 +90,7 @@ function TableRow({ row, env }: RowProps) {
       <div className="fy-board-table__what">
         <div className="fy-board-table__line">
           <RouteLink className="fy-board-table__title" onNavigate={env.onNavigate} to={href}>
-            <span className="fy-board-table__title-text">{task.title}</span>{' '}
+            <span className="fy-board-table__title-text">{plainWords(task.title)}</span>{' '}
             <ItemNumber facts={taskNumberFacts(task)} kind="task" text={formatTaskRef({ id: task.id })} within />
           </RouteLink>
           {extras.length === 0 ? null : (

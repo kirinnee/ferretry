@@ -520,9 +520,13 @@ export function defineCspSuite(slice: CspSlice): void {
         'three lines': 'The beds are wet.\\\nThe tap is closed.\\\nThe hose is rolled up.',
         'a sentence and a chart': `The beds are wet.\n\n${CHART}`,
         'a terminal first': `${FENCE}terminal\n$ water roses\nroses: 12 litres\nherbs: 4 litres\ndone\n${FENCE}\n\nThe beds are wet.`,
+        'a heading first':
+          '# The beds\n\nThey are wet, and the herbs beside them are wet too, and the tap is closed for the night.\n\nThe hose is rolled up.',
       };
       /** The height of the words of each letter, as it stands: received, sent, by file. */
       const HEIGHTS = `['.fy-peer-text > .fy-peer-body', '.fy-sent-text > .fy-sent-body', '.fy-peer-text .fy-handoff-text'].map(words => Math.round(document.querySelector(words).getBoundingClientRect().height))`;
+      /** Whether the line under a heading is whole in the folded letter. */
+      const SECOND_LINE = `['.fy-peer-text > .fy-peer-body', '.fy-sent-text > .fy-sent-body', '.fy-peer-text .fy-handoff-text'].map(words => { const box = document.querySelector(words); const line = box.querySelector('p'); return line.getBoundingClientRect().top + parseFloat(getComputedStyle(line).lineHeight) <= box.getBoundingClientRect().bottom + 1; })`;
 
       it('is two lines of words high, whatever part it holds, and opens whole', async () => {
         const visit = await open('text=');
@@ -537,6 +541,7 @@ export function defineCspSuite(slice: CspSlice): void {
             expect(await until(visit.page, "document.querySelectorAll('.dh-doc').length === 3", 20_000)).toBe(true);
             await visit.page.waitForTimeout(500);
             rest[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
+            if (name === 'a heading first') expect(await visit.page.evaluate(SECOND_LINE)).toEqual([true, true, true]);
             for (const more of await visit.page.locator('.fy-peer-more').all())
               if ((await more.getAttribute('aria-expanded')) === 'false')
                 await more.evaluate(button => (button as HTMLElement).click());
