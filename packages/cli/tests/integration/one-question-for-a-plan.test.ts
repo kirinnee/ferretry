@@ -158,13 +158,11 @@ it('the ferret closes the item that shows a plan: the answer of that very comman
   expect([other.code, other.out.includes('has no yes yet')]).toEqual([0, false]);
 });
 
-it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
+it('an item that names no task while a plan waits alone is made, and the line to add stands under it', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Night lamp');
   await planned(shop, id);
-  const back = await add('A lamp for the night', gotIt());
-  expect(back.code).not.toBe(0);
-  expect(back.out + back.err).toContain(`links: {tasks: [${id}]}`);
-  expect((await fresh()).map(row => row.title)).toEqual([]);
-  expect((await add('A lamp for the night', gotIt())).code).toBe(0);
+  const [code, words] = await said(add('A lamp for the night', gotIt()));
+  expect([code, words]).toEqual([0, expect.stringContaining(`links: {tasks: [${id}]}`)]);
+  expect((await fresh()).map(row => row.title)).toEqual(['A lamp for the night']);
 });

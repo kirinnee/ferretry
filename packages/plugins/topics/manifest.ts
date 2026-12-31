@@ -154,8 +154,8 @@ export default definePlugin({
         args: [],
         options: [
           FILE,
-          { flag: '--new', help: 'it is a different topic from the near open one that refused it (needs --reason)' },
-          { flag: '--reason <why>', help: 'with --new: why it is a different topic' },
+          { flag: '--new', help: 'it is another topic than those you have: nothing is compared' },
+          { flag: '--reason <why>', help: 'with --new, if you want: why it is another topic' },
         ],
       }),
       verb('topic show <id>', {

@@ -28,10 +28,10 @@ Only what stands on the agenda is guaranteed to reach the owner. Every answer, r
   after: "Nothing more."
   E
   ```
-- There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Still true: `--still-true now`.
+- There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Then do what its answer says.
 - The file: every field above, `tabs: [{id, title, body}]` or `not-needed`, `after` (what follows their reply), and by its type:
   - `got-it`: nothing; it never asks ("shall I?"). `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
-  - `choice`: `options: [{label, detail}]` (2 or 3; label: 12 characters; `detail`: what it does), `recommended: <label>`, `why`.
+  - `choice`: `options: [{label, detail}]` (2 or 3; label: a word or two; `detail`: what it does), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
 - `overview`: up to 3 boxes, each `{label, text}`: "Context", "Where we are", "Decided before", "Still open", "Risk". 1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.
 - `now`, what they read first, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (its own box). No unexplained name or number.

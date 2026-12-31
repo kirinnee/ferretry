@@ -1214,11 +1214,14 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, `overview` (up
-  to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, up to 2,400 characters; its last paragraph says what they do, and an item
-  that asks has at least two), `tabs` (or the word `not-needed`), the parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. Every other part is
-  said every time. The parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are refused with one sentence that says where their words go now. The
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"` (or neither: it stands on no topic), `title`, `overview` (up
+  to three boxes `{label, text, more}`: a label up to 24 characters, a text up to 240 in whole sentences of the ferret's own, and `more` for a person's own words, up to 1,000, seen after a press; left out, the page makes the boxes from `now`), `now` (the first tab, about 80 words; its last paragraph says what they do), `tabs` (left out or `not-needed`: none),
+  the parts its type owns (`options` of 2 to 12, `steps` of 1 to 12, `fields`, `sections`) and `after`. The
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
+- **A file a little out of shape is put in shape, never sent back** (`tidyItem`, `packages/core/asks/contract/v2/item-tidy.ts`, asked by the command and the daemon). A box that does not fit
+  (a fourth one, a long one, a quote, a name used twice) stands whole in `now` before its last paragraph; the parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are read
+  into `now`; two equal steps get a number; a long form with no field is a Got it with its sections as tabs; a pick on anything but a choice stands in `now`. No word is lost, and the answer of the
+  write says what was done. A choice without `recommended` or `why` shows its options and no "My pick".
 - **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him
   `{id, from-request: A12}`, or something of a task
   `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last three are references: the words stay on the topic or the board and go stale nowhere; the
@@ -1289,7 +1292,7 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   "Open topic" ([topics.md](topics.md)).
 - **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
   refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
-  after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).
+  after a crash finds its own topic, and a NEW request (the CLI makes one each run) finds it by its name: a `newTopic` that has the name of an open topic of this ferret is that topic.
 - **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
   keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
   document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
@@ -1328,14 +1331,11 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 - **The etag is the read-before-write token** (`A<id>.v<version>`; the version moves on every change). A put against an item
   that moved since you read it is refused as _stale_, nothing is written: show it again, edit again, put again. A put that carries an
   `answer:` is checked against the etag first, so an old file cannot answer a question asked since.
-- **Whole writes only (a ferret's own put).** Compared: `why`, `context`, `recommendation`, `options` (as one), `fields` (as one) and each tab
-  by name; not the title, links or `after`. A field word for word what it was must be named (`stillTrue:` in the file, `--still-true premise,context` on the
-  command): an unnamed, unchanged field is refused with the names; naming a field that did change, or `all`, is refused. An
-  **empty** field is never "unchanged": it is never refused and never needs naming. A put that changes nothing and names nothing is a no-op. The owner's put, a
-  plugin's and the machine's are not checked.
+- **What a ferret left as it was is told after the write.** Compared: `why`, `context`, `recommendation`, `options` (as one), `fields` (as one) and each tab
+  by name; not the title, links or `after`. The write goes through, and its answer names the parts that are word for word as before in one line (`Left as before: overview. If that is not true any
+  more, write it again.`). `--still-true overview,now` (or `stillTrue:` in the file) says so beforehand, and a part named there is not told. Nothing is told when nothing changed.
 - **His question gets its answer in the same write.** `answer: <text>` in the file is stored as the ferret's message with the
-  rewrite, and the turn is the owner's again (waiting moves back to him). With nothing rewritten, it is accepted only when every compared
-  field is named as still true; then it writes the message and moves the version, no new version row.
+  rewrite, and the turn is the owner's again (waiting moves back to him). With nothing rewritten it writes the message and moves the version, no new version row.
 - **A no-op is not a version.** A file that says what the item already says writes nothing, adds no history row and prints
   `no change`. A real change adds one version row, read back by `history` and the app like any other change. Each version row also records the item's kind and fields, so the Log
   draws an old version as the question it was.
@@ -1346,31 +1346,30 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) do the same for an agenda object.
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.
 - **The owner's chat words** go on the item verbatim in a tab named `Conversation` the same way.
 
-### Near items are refused
+### The same question twice
 
 **Your agenda is yours: a ferret looks only for doubles of its own.** Two ferrets that ask the same thing are two items and two answers, each to its ferret: they have
 different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
 ferret opens one.
 
-A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items is refused with the command that rewrites it:
-`fy agenda put A12 --file f`. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written with it, and part of the request.
-`topic new` is checked the same way against the ferret's own open topics; an item file and `topic agenda new` against its own open ones, whatever topic they stand on. A saved
+A ferret that asks what it has open already, **word for word** (title and ask), asked it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), its words stand
+whole on a tab there, and the answer says which one it is. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
+one. `--new` (with `--reason "<why>"` when it wants to say why: the reason is the item's first message) says beforehand that it is another one: nothing is compared. A saved
 secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
 
 **What it asks already is shown once.** The same wish in other words is found by no rule, so a ferret that made an item reads under it which of its OWN questions still wait for the
 owner (at most 5, the likeliest first, and how many more), with the one command that joins two of them. The item stands. Nothing is said when it has no other question open, when
-the item only tells, or when `--new --reason` said already why it is another one (`daemon/lib/topics/own-open.ts`).
+the item only tells, or when `--new` said already that it is another one (`daemon/lib/topics/own-open.ts`).
 
 Notices, approvals, inputs, tasks,
-reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
-two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
-ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+reviews, a plugin's or the machine's raise and the owner are never compared. The check runs after a replay of the same request id and one
+ferret's raises go one at a time, so a lost response is replayed and two at once cannot both pass.
 
 **An item on another ferret's topic.** A lead ferret may put its OWN item on a topic of another ferret (`topic: T5`) when it chooses to, as long as the topic is open and a
 ferret of the same project made it; nothing tells it to. **Which project a ferret works in has one answer**, for this and for whose topics a lead tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
@@ -1381,20 +1380,19 @@ compared by their stems ("fences", "fencing"), light words ("new", "approve") le
 its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
 unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
 
-The refusal names **three at most**, the best ones: number, title, first line, and the one command that puts the words there. With
-`--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
+A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
 
 ### Headers are one short line
 
 A topic's `premise` is a **header**: one short line saying what the thing is, never the news or the
-answer. An item's lines over its tabs have their limit in the item's schema (90 characters, at most three). The program holds a header for a write a **ferret** sends: at most 160 characters
+answer. An item's lines over its tabs have their limit in the item's schema (90 characters, at most three). A header reads well up to 160 characters
 (`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line. A topic's `context` stands beside them, short as well but for somebody who knows nothing of it: 2 to 3
-sentences, at most 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over the limit,
-`POST|PUT /v1/topics` (premise, context) answer 400 `invalid` with ONE sentence
+sentences, up to 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over that,
+the answer of a ferret's `POST|PUT /v1/topics` carries ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
-put the rest on a page (tabs)`), before anything is stored.
+put the rest on a page (tabs)`). The topic is stored as it was written.
 
-It is never held for the owner, and never for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
+It is never said to the owner, and never to a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
 would read a refusal at night. A topic stored with a long header before the limit still reads and lists; a ferret that
 writes it back (`fy topic put`) is told to shorten it. An item stored with a long wish opens with its beginning over the tabs and the whole of it in Now.
 
@@ -1418,13 +1416,13 @@ the limit still opens whole and is answered. Only writing it back long is refuse
 what was decided ("You wanted", "My idea", "Context", "Premise", "Decided before") stays true through every rewrite and is never asked about.
 
 **An item that asks says what it is about** (the owner, 2026-12-26: "context should really give the person with NO CLUE what's happening what's happening
-here"). In `now` of a choice, a form, a long form or a to-do something stands above the last paragraph; without it the file is refused in one sentence. A Got it may be one paragraph.
+here"). In `now` of a choice, a form, a long form or a to-do something stands above the last paragraph; without it the ferret reads one line that says so, under the item it made. A Got it may be one paragraph.
 
-**A context that is too thin goes back once** (point 112: it must be readable by somebody with no clue). A plain program, no model and no cost
+**A context that is too thin is told** (point 112: it must be readable by somebody with no clue). A plain program, no model and no cost
 (`context-cold.ts`), judges what a ferret writes above the last paragraph of `now`: one short line, "as discussed" and "see above", only numbers and codes, short forms nobody told,
-a repeat of the question, or a first word "it" that names nothing. The ferret gets ONE sentence that says what is missing and the same item sent again
-goes through, so a wrong rule costs one more try, never a lost item. Never held at all: an item with urgency 2 or more, one that is about a sign-in, a
-password, a key or a code, a Got it and "Commit it". The memory of "sent back once" is the daemon's own and a restart forgets it.
+a repeat of the question, or a first word "it" that names nothing. The item stands, and the ferret gets ONE sentence that says what is missing.
+Never said at all: an item with urgency 2 or more, one that is about a sign-in, a
+password, a key or a code, a Got it and "Commit it". A write says one such line at most: the first of shape, length, context.
 What a good one is, is taught: in the start text in short, and with pages and tabs in `fy agenda guide`
 (`packages/core/asks/cli/lib/guide.ts`), which a ferret reads when it writes one and never at its start.
 
@@ -1446,8 +1444,8 @@ Words alone are a `words` reply, never an empty form: no field counts as answere
 `(The form is not filled in: these words are the whole answer.)`. On an item a part of the machine raised, and on a Request, `text` beside a form
 or a Got it is refused: that part reads its fields only, so the words would be dropped unseen.
 
-After the owner answered, a ferret's `put` whose `now` is word for word the one they read before is sent back with one sentence,
-unless `--still-true now` says that it still holds.
+After the owner answered, a ferret's `put` whose `now` is word for word the one they read before is written, and the ferret reads one line that asks for what
+their answer changed, unless `--still-true now` says that it still holds.
 
 ### Finished is a Got it
 
@@ -1456,8 +1454,8 @@ unless `--still-true now` says that it still holds.
 result; an update (a notice) says `Finished:`. The old words stay in the Log (each version with its own kind and fields) and his answer in the feed. It buzzes nothing and sends nothing to the ferret. The fact that it is finished is written into
 the newest version row's JSON (`finished: { answered }`) by the daemon only, never into the item's words; a later `put` writes a newer row without it and clears it. It is on no list row and no ask: Tidy reads it through the Asks port
 `finishedAmong` and keeps such an item (`fy tidy`: "it is finished and waits for the owner's Got it"). An item the owner already closed or acknowledged is never reopened, a finish twice is a no-op, and a bare `done` (a retry) or a stale Tidy withdraw
-never removes a finished item. A bare `done` on a question nobody answered is refused: say `--result` or `--reason`. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
-**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), an answer being applied, and a to-do he answered while steps are still open (the sentence names them). The same words again are one write. A topic is not finished this way.
+never removes a finished item. A bare `done` on a question nobody answered takes it back, and the ferret is told that the owner reads no word of why: `--result` or `--reason` says it. A ferret's `dismiss` with `askVersion` is refused `ask_changed` when the item moved since (an already-closed item is a replay and succeeds).
+**An agenda (an item with a page) is finished through the one door.** `done --result` by the ferret that raised it writes a Got it round holding the result, the way `put` does, under the etag just read. A round he has not answered is replaced in place and says `You did not answer this: <title>`; an answered round keeps his answer in the history and the Got it is the next round (`Finished: <result>`). A result longer than a line keeps every word in a page of the item (`What came out`). Refused with a sentence, nothing changed: a Request (an expiry, a default, a match), and an answer being applied. A to-do he answered while steps are still open is finished too, and says which were not done (`Not done: …`). The same words again are one write. A topic is not finished this way.
 
 **An answered item stays asleep until something NEW is asked** (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"). One rule for every write
 (`daemon/lib/topics/new-need.ts`), decided by the stored type of the round and never by what the ferret calls its write:
@@ -1469,8 +1467,8 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 - It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
-- A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, where to read what they said, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
-  ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
+- A SECOND item beside it that asks the very same is refused too (`askedAlready`, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, where to read what they said, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
+  ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are told by; `--new` passes. A result they pressed Got it on is over and never compared.
 - One the owner put away with **Not needed** in the last three days counts the same way, for the ferret that asked it, and also when the new title and first tab hold no word that was not there. It is told where to read what they said, and not to ask it
   again. Only what the owner put away BY ITSELF counts, read from the act that is kept: not what went with a ferret they stopped or with all of the agent ferrets (`closedWithOthers`), nor what a lead put away; nobody judged those.
 - **Any other that looks like one of its own that was answered or put away is MADE**, and its ferret reads one line under it (`likeSentence`): which one, when, that the answer was about that question alone, and how to take the new one back. The next step

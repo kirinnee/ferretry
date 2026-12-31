@@ -94,11 +94,9 @@ export class TopicsController {
 
   async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic new --file <path | ->');
-    if (distinct && (reason === undefined || reason.trim() === ''))
-      throw new Error('--new needs --reason "<why this is a different topic>"');
-    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const why = reason?.trim() ?? '';
     const wrapped: unknown = distinct
-      ? { ...(wrap(document, 'topic') as object), newItem: { reason: (reason as string).trim() } }
+      ? { ...(wrap(document, 'topic') as object), newItem: why === '' ? {} : { reason: why } }
       : wrap(document, 'topic');
     this.#made(await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
@@ -376,8 +374,15 @@ export class TopicsController {
     return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;
   }
 
-  #made(result: { readonly id?: string; readonly etag?: string }): void {
-    this.io.success(`topic ${result.id === undefined ? '' : topicReference(result.id)} created (${result.etag ?? ''})`);
+  #made(result: {
+    readonly id?: string;
+    readonly etag?: string;
+    readonly hint?: string;
+    readonly existing?: boolean;
+  }): void {
+    const named = result.id === undefined ? '' : topicReference(result.id);
+    if (result.existing !== true) this.io.success(`topic ${named} created (${result.etag ?? ''})`);
+    if (result.hint !== undefined) this.io.success(result.hint);
   }
 
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean; readonly hint?: string }): void {
