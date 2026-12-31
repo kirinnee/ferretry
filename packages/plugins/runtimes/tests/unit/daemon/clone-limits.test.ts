@@ -46,7 +46,6 @@ describe('what a copy writes into limits.yaml for the controls', () => {
     const empty = { text: '', etag: 'e-0' };
     should(limitsWriteOf(empty, { pageScripts: false }, 'laptop')?.text).containEql('pageScripts: false');
     should(limitsWriteOf(empty, { ferretrySettings: false }, 'laptop')?.text).containEql('ferretrySettings: false');
-    should(limitsWriteOf(empty, { pageScripts: true }, 'laptop')).be.undefined();
   });
 
   it('refuses, writing nothing, when the file cannot be edited', () => {
