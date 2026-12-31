@@ -30,17 +30,24 @@ export function ladderHasCase(state: Pick<WardenRuntimeState, 'recoveryEpisodes'
   return acted !== undefined && nowMs - acted < LADDER_BUSY_MS;
 }
 
+const REPORT = 'warden-lead-report.unanswered.';
+const OF_A_STOP = `${REPORT}stopped.`;
+/** The key of the owner's notice of one such ferret. It says whether the Warden's own stop (or restart) of it is the news. */
+export const hangRef = (id: string, ofStop: boolean): string => `${ofStop ? OF_A_STOP : REPORT}${id}`;
+export const refTellsOfStop = (sourceRef: string): boolean => sourceRef.includes(OF_A_STOP);
+
 /**
- * Whether a ferret that was told of as hanging still is: the ladder keeps its case, or the last sweep saw it frozen. One that does not run
- * hangs no more; only what became of the Warden's own stop or restart of it is still news.
+ * Whether what was told of a ferret still holds. One that hangs: the ladder keeps its case, or the last sweep saw it frozen; one that does
+ * not run hangs no more. The Warden's own stop of it (`ofStop`) is news until it runs again.
  */
 export const stillHangs = (
   state: Pick<WardenRuntimeState, 'recoveryEpisodes' | 'recoveryNotes' | 'lastAnomalies'>,
   ferret: string,
   runs: boolean,
+  ofStop: boolean,
 ): boolean =>
   runs
     ? state.recoveryEpisodes?.[ferret] !== undefined ||
       state.recoveryNotes?.[ferret] !== undefined ||
       (state.lastAnomalies ?? []).some(flag => flag.kind === 'agent_frozen' && flag.sessionId === ferret)
-    : !['pressed', 'intended', undefined].includes(state.recoveryEpisodes?.[ferret]?.phase);
+    : ofStop;

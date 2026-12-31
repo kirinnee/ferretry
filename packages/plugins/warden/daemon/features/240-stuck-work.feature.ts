@@ -59,7 +59,7 @@ export default {
       read: async () => await store.read(),
       write: async memory => await store.write(memory),
       // The gate's refusal (OfflineRefusedError, the internet is down) is read by the sweep: nothing is listed or counted for it.
-      nudge: async (ferret, message) => await remedies.nudge(ferret, message, 'lead'),
+      nudge: async (ferret, message) => await remedies.nudge(ferret, message, 'lead-only'),
       sync: async (item, announce) => await agenda.standingStuck(item, announce),
       now: () => isoFromMs(kernel.clock.nowMs()),
       clientName: BINARY,

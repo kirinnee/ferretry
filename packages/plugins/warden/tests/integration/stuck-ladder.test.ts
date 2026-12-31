@@ -70,7 +70,11 @@ function world(
   });
   const ferrets = new FakeFerrets();
   if (options.lead !== false)
-    ferrets.add({ id: ferretId('boss'), mode: options.chats === undefined ? 'auto' : 'interactive', state: 'working' });
+    ferrets.add({
+      id: ferretId('boss'),
+      mode: options.chats === undefined ? 'auto' : 'interactive',
+      state: options.chats === undefined && options.rests === undefined ? 'working' : 'idle',
+    });
   ferrets.add({
     id: ferretId('f1'),
     mode: 'auto',
@@ -115,13 +119,18 @@ function world(
   const conversation = fakeConversation();
   likeMailbox(conversation, ferrets);
   /** Whether the owner holds the lead's screen, or has words of theirs in its box. */
-  const atLead = { held: false, words: false };
+  const atLead = { held: false, words: false, busy: false };
   if (options.chats !== undefined) {
     const send = conversation.send.bind(conversation);
     conversation.send = async (ferret, caller, request) =>
-      ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
-        ? { ok: false, error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' } }
-        : await send(ferret, caller, request);
+      ferret === ferretId('boss') && atLead.busy
+        ? { ok: true, value: { ferret, disposition: 'queued', fate: 'accepted', waitReason: 'busy' } }
+        : ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
+          ? {
+              ok: false,
+              error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' },
+            }
+          : await send(ferret, caller, request);
   }
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [
@@ -303,6 +312,23 @@ function world(
           (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
         )
       ).filter(key => key.includes('warden-stops')),
+    /** The lead sends its ferret something. */
+    leadSends: async () => {
+      const sends = conversation.sends.bind(conversation);
+      const acceptedAt = new Date(fake.clock.nowMs()).toISOString() as never;
+      await conversation.send(
+        ferretId('f1'),
+        { kind: 'ferret', ferret: ferretId('boss') },
+        { message: 'take your time' },
+      );
+      // The real Mailbox writes who sent it and when (`from`, `acceptedAt`); the fake keeps neither.
+      conversation.sends = async (...asked) => ({
+        ...(await sends(...asked)),
+        sends: (await sends(...asked)).sends.map(send =>
+          send.message === 'take your time' ? { ...send, from: 'boss', acceptedAt } : send,
+        ),
+      });
+    },
     pressed,
     hold,
     atLead,
@@ -622,7 +648,7 @@ describe('one ferret that hangs is one case', () => {
 
   it('should be ONE item when that lead does not take it for thirty minutes and nobody is above, gone once the ferret works again', async () => {
     const w = world({ chats: 'deaf', config: quiet });
-    await watch(w, 45);
+    await watch(w, 35);
     should(await w.items()).eql([]);
     await watch(w, 25);
     const items = await w.items();
@@ -645,6 +671,26 @@ describe('one ferret that hangs is one case', () => {
     w.atLead.words = false;
     await watch(w, 15);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    should(await w.items()).eql([]);
+  });
+
+  it('should wait for a lead in the middle of a turn, and be no item when it hears at the end of it', async () => {
+    const w = world({ chats: true, config: quiet });
+    w.atLead.busy = true;
+    await watch(w, 65);
+    should(await w.items()).eql([]);
+    w.atLead.busy = false;
+    await watch(w, 15);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    should(await w.items()).eql([]);
+  });
+
+  it('should follow no further a ferret its lead sent something to', async () => {
+    const w = world({ chats: true, config: quiet });
+    await watch(w, 25);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    await w.leadSends();
+    await watch(w, 50);
     should(await w.items()).eql([]);
   });
 

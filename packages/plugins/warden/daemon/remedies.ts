@@ -105,10 +105,12 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   const say = async (
     ferret: string,
     message: string,
-    delivery?: 'live-lead' | 'lead',
+    delivery?: 'live-lead' | 'lead' | 'lead-only',
     sendId?: string,
   ): Promise<NudgeReceipt> => {
-    if (delivery !== undefined && (await host.chatLead?.({ lead: ferret, message, id: sendId })) === true)
+    // 'lead-only': these words have a way up of their own, so one that no lead takes is never the owner's notice.
+    const leadOnly = delivery === 'lead-only' ? true : undefined;
+    if (delivery !== undefined && (await host.chatLead?.({ lead: ferret, message, id: sendId, leadOnly })) === true)
       return { delivered: true };
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');

@@ -1,8 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { hangsNow } from '../../daemon/features/shared.ts';
 import {
   LADDER_BUSY_MS,
+  hangRef,
   ladderHasCase,
+  refTellsOfStop,
   saysItHangs,
   stillHangs,
   type LeadRequest,
@@ -44,15 +47,36 @@ describe('who has the case of a ferret that hangs', () => {
 
   it('should be over once the ladder let it go and the last sweep did not see it frozen', () => {
     const frozen = { ...flag('agent_frozen'), status: 'running', detail: '' } as WardenAnomaly;
-    should(stillHangs({}, 'child', true)).be.false();
-    should(stillHangs(episode({ told: true }), 'child', true)).be.true();
-    should(stillHangs({ recoveryNotes: { child: {} as never } }, 'child', true)).be.true();
-    should(stillHangs({ lastAnomalies: [frozen] }, 'child', true)).be.true();
-    should(stillHangs({ lastAnomalies: [frozen] }, 'other', true)).be.false();
+    should(stillHangs({}, 'child', true, false)).be.false();
+    should(stillHangs(episode({ told: true }), 'child', true, false)).be.true();
+    should(stillHangs({ recoveryNotes: { child: {} as never } }, 'child', true, false)).be.true();
+    should(stillHangs({ lastAnomalies: [frozen] }, 'child', true, false)).be.true();
+    should(stillHangs({ lastAnomalies: [frozen] }, 'other', true, false)).be.false();
     // Stopped: over, but for the Warden's own stop, which is news.
-    should(stillHangs({ ...episode({ told: true }), lastAnomalies: [frozen] }, 'child', false)).be.false();
-    for (const phase of ['stopped', 'restarting', 'resume-requested', 'stop-requested'] as const)
-      should(stillHangs(episode({ phase }), 'child', false)).be.true();
+    should(stillHangs({ ...episode({ told: true }), lastAnomalies: [frozen] }, 'child', false, false)).be.false();
+    should(stillHangs({}, 'child', false, true)).be.true();
+    should(stillHangs({}, 'child', true, true)).be.false();
+    should([hangRef('a1', true), hangRef('a1', false)].map(refTellsOfStop)).eql([true, false]);
+  });
+});
+
+describe('whether what was told of a ferret still holds', () => {
+  const ask = async (found: string | undefined, whole: boolean, ofStop = false): Promise<boolean> =>
+    await hangsNow({ read: async () => ({}) }, {
+      get: async () => (found === undefined ? undefined : { state: found }),
+      rosterComplete: async () => whole,
+    } as never)('child', hangRef('a1', ofStop));
+
+  it('should not take a ferret for gone while the records are still read', async () => {
+    await should(ask(undefined, false)).be.rejected();
+    should(await ask(undefined, true)).be.false();
+    should(await ask('working', false)).be.false();
+  });
+
+  it('should keep the news of the Warden’s own stop until it runs again', async () => {
+    should(await ask('stopped', true, true)).be.true();
+    should(await ask('stopped', true, false)).be.false();
+    should(await ask('working', true, true)).be.false();
   });
 });
 

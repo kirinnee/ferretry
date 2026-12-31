@@ -198,7 +198,7 @@ describe('who is told', () => {
     should(journalled(h, 'fleet.warden_lead_owner_noted')).have.length(1);
   });
 
-  it('should never type into an interactive ferret: its lead is the owner', async () => {
+  it('should tell a lead the owner chats with as any other, and never the owner beside it', async () => {
     // Arrange
     const h = harness([view({ id: 'child', parent: 'chat' }), view({ id: 'chat', mode: 'interactive' })]);
 
@@ -206,9 +206,9 @@ describe('who is told', () => {
     const outcome = await h.tell(request());
 
     // Assert
-    should(outcome).equal('owner');
-    should(h.nudges).have.length(0);
-    should(h.notes).have.length(1);
+    should(outcome).equal('lead');
+    should(h.nudges.map(each => each.lead)).eql(['chat']);
+    should(h.notes).have.length(0);
   });
 
   it('should tell a silent ferret as a plain notice that is not tracked to resolution, and carry no sender', async () => {
@@ -1309,7 +1309,7 @@ describe('a lead that never reads its notice', () => {
       await nudge(...told);
     };
     await h.tell(request({ cause: HANG }));
-    await h.tell(request());
+    await h.tell(request({ cause: { kind: 'finished', fact: 'its task is closed' }, causeKey: 'child@done' }));
     should(given).have.length(2);
     should(given[0]).match({
       sessionId: 'child',
@@ -1318,6 +1318,12 @@ describe('a lead that never reads its notice', () => {
     });
     should(given[1]).be.undefined();
     should(h.nudges[0]?.message).containEql('fy send child');
+    should(h.nudges[0]?.message).containEql('but an act is');
+
+    // The Warden's own stop is told in the same way; there is nothing left to do about a hang.
+    await h.tell(request({ cause: { kind: 'unanswered', stopped: true }, causeKey: 'child@stopped' }));
+    should((given[2] as { sourceRef: string }).sourceRef).startWith('warden-lead-report.unanswered.stopped.');
+    should(h.nudges[2]?.message).endWith('No reply is needed.');
   });
 
   it('should buzz for one that nobody leads, and for no other: a loop, one with a lead, one that died', async () => {
@@ -1329,7 +1335,7 @@ describe('a lead that never reads its notice', () => {
     };
     should(await pings([alone], HANG)).eql([true]);
     should(await pings([alone], { ...HANG, loop: true })).eql([undefined]);
-    should(await pings([alone], DEATH)).eql([undefined]);
+    should(await pings([view({ id: 'child', status: 'failed' })], DEATH)).eql([undefined]);
     should(await pings(HANGING(), HANG)).eql([undefined]);
   });
 

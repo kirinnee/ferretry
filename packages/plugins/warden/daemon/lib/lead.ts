@@ -35,6 +35,18 @@ export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessi
   return undefined;
 }
 
+/** Whether the line above a ferret ends at a record that was not read: who leads it is then not known. */
+export function lineIsCut(sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): boolean {
+  const seen = new Set<string>();
+  for (let next: string | undefined = sessionId; next !== undefined && !seen.has(next); ) {
+    seen.add(next);
+    const found = fleet.get(next);
+    if (found === undefined) return true;
+    next = found.config.parent;
+  }
+  return false;
+}
+
 /** Every live lead above a ferret, nearest first and each once: a loop in the records ends the walk. */
 export function leadsAbove(sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): readonly string[] {
   const found: string[] = [];

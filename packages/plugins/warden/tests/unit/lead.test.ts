@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { leadGoneFrom, leadNoticeMessage, leadOf, leadsAbove, type WardenSessionView } from '../../daemon/lib/index.ts';
+import {
+  leadGoneFrom,
+  leadNoticeMessage,
+  leadOf,
+  leadsAbove,
+  lineIsCut,
+  type WardenSessionView,
+} from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
 /** Who is told instead of the owner: the first live ancestor, one level at a time. */
@@ -83,6 +90,18 @@ describe('leadOf', () => {
     for (let index = 1; index <= 20; index += 1)
       specs.push({ id: `g${String(index)}`, parent: `g${String(index + 1)}`, status: 'stopped' });
     should(leadOf('g0', fleetOf(...specs))).be.undefined();
+  });
+});
+
+describe('lineIsCut', () => {
+  it('should say whether the line ends at a ferret nobody leads, or at a record that is not there', () => {
+    const fleet = fleetOf(
+      { id: 'child', parent: 'a' },
+      { id: 'a', parent: 'gone' },
+      { id: 'kid', parent: 'top' },
+      { id: 'top' },
+    );
+    should(['child', 'gone', 'kid', 'top'].map(id => lineIsCut(id, fleet))).eql([true, true, false, false]);
   });
 });
 

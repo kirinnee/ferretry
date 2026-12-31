@@ -74,6 +74,7 @@ function register({
     | 'monitorOn'
     | 'liveness'
     | 'stuckLadder'
+    | 'leadTeller'
     | 'spawner'
     | 'agents'
     | 'revive'

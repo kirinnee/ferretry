@@ -20,6 +20,7 @@
  *
  * Pure: the fleet, the memory and the clock arrive through the arguments.
  */
+import { leadOf } from './lead.ts';
 import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
@@ -80,7 +81,7 @@ export function coachCandidate(
   if (session.state.waiting !== undefined) return skip('declared_wait');
   if (session.state.working !== undefined) return skip('declared_work');
   // A ferret with a lead asks its lead, not the owner: a question it ends on is the lead's to hear.
-  if (session.config.parent !== undefined) return skip('has_lead');
+  if (leadOf(session.config.id, fleet) !== undefined || session.config.parent !== undefined) return skip('has_lead');
   const turnKey = session.state.turnStateAt;
   const endedAt = turnKey === undefined ? Number.NaN : Date.parse(turnKey);
   if (turnKey === undefined || !Number.isFinite(endedAt)) return skip('turn_unknown');

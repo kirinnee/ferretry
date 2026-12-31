@@ -263,6 +263,8 @@ export interface LeadReport {
   /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
   readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
+  /** The ferret still hangs, so the lead has to do something: having the notice is no answer. */
+  readonly needsAct?: true;
 }
 
 /** The CLI verbs the options name (`fy <verb>`); a test proves each is declared where the CLI declares verbs. */
@@ -616,6 +618,11 @@ const LEAVE_IT_RUNNING = (ferret: LeadFerret): LeadOption => {
   };
 };
 
+/** Whether the news is the Warden's own stop or restart of a ferret that hung, and not that it still hangs. */
+export const tellsOfStop = (cause: LeadCause): boolean =>
+  cause.kind === 'unanswered' &&
+  (cause.stopped || cause.stopUnknown === true || (cause.restart !== undefined && cause.restart !== 'refused'));
+
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
   if (cause.stopUnknown === true)
     return {
@@ -862,7 +869,7 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
     case 'cannot_move':
       return cannotMoveReport(ferret, cause);
     case 'unanswered':
-      return unansweredReport(ferret, cause);
+      return { ...unansweredReport(ferret, cause), ...(tellsOfStop(cause) ? {} : { needsAct: true as const }) };
     case 'finished':
       return finishedReport(ferret, cause);
     case 'moved':
@@ -898,7 +905,7 @@ export function leadMessage(report: LeadReport): string {
     'What you can do:',
     ...report.options.map((option, index) => optionLine(option, index + 1, 'lead')),
     `You lead this ferret. Respect any owner decision or approval above when choosing what to do. ${
-      report.kind === 'unanswered'
+      report.needsAct === true
         ? 'No reply is needed, but an act is: while it hangs and you have not stopped it, started it again or sent it anything in 30 minutes, the next lead above hears it.'
         : 'No reply is needed.'
     }`,

@@ -437,7 +437,7 @@ describe('the notice of a ferret that died ends when it runs again', () => {
     const unread = async () => Promise.reject(new Error('no memory'));
     should(await pass(agenda, { ferretRuns: async () => true })).equal(0);
     should(await pass(agenda, { stillHangs: unread })).equal(0);
-    should(await pass(agenda, { stillHangs: async () => false })).equal(1);
+    should(await pass(agenda, { stillHangs: async (_, key) => key.includes('.unanswered.abc123') === false })).equal(1);
     should(await openTitles(asks)).eql([]);
   });
 

@@ -30,7 +30,7 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
-import { stillHangs } from '../lib/hang-case.ts';
+import { refTellsOfStop, stillHangs } from '../lib/hang-case.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
@@ -174,15 +174,21 @@ export interface WardenBindings {
   driven: DrivenAssist;
 }
 
-/** Whether a ferret that was told of as hanging still does, from the Warden's memory and the ferret itself. Throws when either cannot be read. */
+/**
+ * Whether what a notice (`sourceRef`) told of a ferret that hangs still holds, from the Warden's memory and the ferret itself. Throws when
+ * either cannot be read: a ferret that is not found is gone only once every record was read (just after a start they are not).
+ */
 export const hangsNow =
-  (state: { read(): Promise<unknown> }, ferrets: Pick<WardenHost['ferrets'], 'get'>) =>
-  async (ferret: string): Promise<boolean> => {
+  (state: { read(): Promise<unknown> }, ferrets: Pick<WardenHost['ferrets'], 'get' | 'rosterComplete'>) =>
+  async (ferret: string, sourceRef: string): Promise<boolean> => {
     const found = await ferrets.get(ferret as FerretId);
+    if (found === undefined && (await ferrets.rosterComplete?.()) !== true)
+      throw new Error('not every ferret was read yet');
     return stillHangs(
       parseWardenRuntimeState(await state.read()),
       ferret,
       found !== undefined && found.state !== 'stopped',
+      refTellsOfStop(sourceRef),
     );
   };
 
@@ -191,7 +197,7 @@ export const leadSent =
   (conversation: Pick<WardenHost['conversation'], 'sends'>) =>
   async (lead: string, ferret: string, sinceMs: number): Promise<boolean> =>
     (await conversation.sends(ferret as FerretId)).sends.some(
-      send => send.senderSessionId === lead && Date.parse(send.acceptedAt) >= sinceMs,
+      send => send.from === lead && Date.parse(send.acceptedAt) >= sinceMs,
     );
 
 export function createWardenShared(host: WardenHost) {

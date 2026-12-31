@@ -15,6 +15,10 @@ const LOOK_MS = 10_000;
 /** Why a message waits in Mailbox's own queue because of the owner: a question or a dialog open to them, their words, their typing. */
 const HIS_WAITS: ReadonlySet<string> = new Set(['question', 'dialog', 'draft', 'typing']);
 
+/** The lead is in the middle of a turn, so it gets the message when that ends: it waits in Mailbox, or in the harness's own queue (no reason). */
+const WORK_WAITS: ReadonlySet<string> = new Set(['busy', 'compacting', '']);
+const ON_ITS_WAY: ReadonlySet<string> = new Set(['accepted', 'queued']);
+
 /** What the Warden tells a lead the owner chats with: one ordinary message for all that came within a minute (`lib/chat-leads.ts`). */
 export default {
   id: 'chat-leads',
@@ -34,6 +38,7 @@ export default {
       offline: async () => (await late.outage?.offlineNow().catch(() => false)) === true,
       wardenOn: async () => (await currentConfig()).enabled,
       fleet: fleetNow,
+      rosterWhole: async () => (await ferrets.rosterComplete?.()) === true,
       held: lead => host.accounts?.()?.ownerHold?.(lead),
       send: async (lead, message, sendId) => {
         if (late.outage?.offlineKnown() === true) return 'no';
@@ -44,7 +49,11 @@ export default {
           { message, sendId, label: 'action' },
         );
         if (sent.ok && sent.value.fate === 'delivered') return 'took';
-        if (sent.ok) return HIS_WAITS.has(sent.value.waitReason ?? '') ? 'his-kept' : 'no';
+        if (sent.ok) {
+          const why = sent.value.waitReason ?? '';
+          if (HIS_WAITS.has(why)) return 'his-kept';
+          return WORK_WAITS.has(why) && ON_ITS_WAY.has(sent.value.fate ?? '') ? 'busy' : 'no';
+        }
         if (sent.error.code === 'composer_occupied') return 'his';
         const asks = await ferrets.prompt?.(lead as FerretId).catch(() => undefined);
         return asks?.turnState === 'needs-input' ? 'his' : 'no';
@@ -73,12 +82,13 @@ export default {
     late.chatLeads = chatLeads;
     return {
       lifecycleOrder: 5,
-      arm: stopped => ({
-        stopTick: kernel.clock.every(milliseconds(LOOK_MS), () => {
+      arm: stopped => {
+        const chatLeadsTick = (): void => {
           if (stopped()) return;
           void chatLeads.look().catch(error => kernel.log.warn('warden.chat_leads_unread', { error: String(error) }));
-        }),
-      }),
+        };
+        return { stopTick: kernel.clock.every(milliseconds(LOOK_MS), chatLeadsTick) };
+      },
     };
   },
 } satisfies WardenFeature;

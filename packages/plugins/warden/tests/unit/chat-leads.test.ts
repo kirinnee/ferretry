@@ -32,6 +32,8 @@ function world(...specs: readonly Spec[]) {
   const w = {
     now: 1_000_000,
     fleet: specs.map(view),
+    /** Whether every record was read; not just after a start. */
+    whole: true,
     offline: false,
     on: true,
     held: new Set<string>(),
@@ -45,7 +47,8 @@ function world(...specs: readonly Spec[]) {
     /** The ferrets that hang, and the owner's notices of them. */
     hangs: new Set<string>(),
     hung: [] as string[],
-    acted: new Set<string>(),
+    /** `lead>ferret`: when it sent it something. */
+    acted: new Map<string, number>(),
     logged: [] as string[],
     stored: () => stored,
     damage: (lead: string, text: string) => {
@@ -56,6 +59,7 @@ function world(...specs: readonly Spec[]) {
     offline: async () => w.offline,
     wardenOn: async () => w.on,
     fleet: async () => w.fleet,
+    rosterWhole: async () => w.whole,
     held: lead => w.held.has(lead),
     send: async (lead, message, id) => {
       w.sent.push({ lead, message, id });
@@ -76,7 +80,7 @@ function world(...specs: readonly Spec[]) {
       return true;
     },
     stillHangs: async ferret => w.hangs.has(ferret),
-    leadSent: async (lead, ferret) => w.acted.has(`${lead}>${ferret}`),
+    leadSent: async (lead, ferret, since) => (w.acted.get(`${lead}>${ferret}`) ?? -1) >= since,
     mask: async text => text.replaceAll('hidden', '[masked]'),
     memory: {
       read: async () => stored,
@@ -397,12 +401,71 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, 10);
       should(w.sent).have.length(1);
       if (helped === 'works') w.hangs.clear();
-      else if (helped === 'sent') w.acted.add('chat>kid');
+      else if (helped === 'sent') w.acted.set('chat>kid', w.now);
       else
         w.fleet = [view(CHAT), ...(helped === 'gone' ? [] : [view({ id: 'kid', parent: 'chat', status: 'stopped' })])];
       await minutes(w, 60);
       should([w.sent.length, w.hung, w.owner]).eql([1, [], []]);
     }
+  });
+
+  it('should wait for a lead in the middle of a turn, thirty minutes from its end, two hours at most', async () => {
+    const untaken = async (busyFor: number, whole: number) => {
+      const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+      w.answer = 'busy';
+      await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
+      await minutes(w, busyFor);
+      const early = [w.passive.length, w.owner.length];
+      if (busyFor < whole) w.answer = 'no';
+      await minutes(w, whole - busyFor);
+      return [...early, w.passive.length, w.owner.length];
+    };
+    should(await untaken(40, 65)).eql([0, 0, 0, 0]);
+    should(await untaken(40, 75)).eql([0, 0, 1, 0]);
+    should(await untaken(125, 125)).eql([1, 0, 1, 0]);
+
+    // The usual end: it gets it when the turn is over, once, and nobody else hears.
+    const w = world(CHAT);
+    w.answer = 'busy';
+    await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
+    await minutes(w, 40);
+    w.answer = 'took';
+    await minutes(w, 60);
+    should(new Set(w.sent.map(each => each.id)).size).equal(1);
+    should([w.logged, w.owner]).eql([['warden.chat_lead_told'], []]);
+  });
+
+  it('should count an act of the lead from the first try, before it was known that it has the word', async () => {
+    const w = world(CHAT, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
+    w.answer = 'busy';
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    await minutes(w, 2);
+    w.acted.set('chat>kid', w.now);
+    w.answer = 'took';
+    await minutes(w, 60);
+    should([w.logged, w.hung]).eql([['warden.chat_lead_told'], []]);
+  });
+
+  it('should throw nothing away and go to nobody while the records are still read just after a start', async () => {
+    const w = world(CHAT, { id: 'kid', parent: 'chat' });
+    const { fleet } = w;
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    Object.assign(w, { fleet: [], whole: false });
+    await minutes(w, 45);
+    should([w.sent, w.hung, w.owner]).eql([[], [], []]);
+    Object.assign(w, { fleet, whole: true });
+    await minutes(w, 2);
+    should(w.sent).have.length(1);
+
+    // And when the lead has the word already.
+    Object.assign(w, { fleet: [], whole: false });
+    await minutes(w, 35);
+    should([w.sent.length, w.hung]).eql([1, []]);
+    Object.assign(w, { fleet, whole: true });
+    await minutes(w, 2);
+    should([w.sent.length, w.hung]).eql([1, ['kid hangs']]);
   });
 
   it('should leave a lead in the middle of a turn its time, two hours at most', async () => {

@@ -25,6 +25,7 @@ import {
   type LeadCause,
   NO_HELP_TAIL,
   NO_LEAD_TAIL,
+  tellsOfStop,
   UNREAD_TAIL,
   buildLeadReport,
   leadMessage,
@@ -36,6 +37,7 @@ import {
 import { clipAtWord } from './protocol.ts';
 import { leadGoneFrom, leadsAbove } from './lead.ts';
 import { instantMs, isoFromMs } from './time.ts';
+import { hangRef } from './hang-case.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** How long a lead may leave a passive notice unread before the next lead above it is told (the owner when none is left). */
@@ -537,7 +539,10 @@ export class WardenLeadTeller {
         message: await this.ports.mask(leadMessage(report)),
         subject: await this.ports.mask(notice.subject),
         why: await this.ports.mask(notice.why),
-        sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
+        sourceRef:
+          request.cause.kind === 'unanswered'
+            ? hangRef(wordOf(request.causeKey).slice(0, 40), tellsOfStop(request.cause))
+            : `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
         ...(request.leadOnly === true ? { leadOnly: true as const } : {}),
         ...(request.still === undefined ? {} : { still: request.still }),
