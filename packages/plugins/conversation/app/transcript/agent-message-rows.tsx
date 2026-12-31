@@ -191,6 +191,10 @@ export function PeerMessageRow({
 export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
   const framed = stripFraming(entry.text);
   const surface = useReferenceSurface();
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  // As for a notice that came through a file: the first paragraph is what a person reads, what follows a blank line is for the agent.
+  const { headline, details } = splitFerretryNotice(framed.body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -201,8 +205,24 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={framed.body} {...surface} />
+      <Markdown className="fy-system-text" text={details === null ? framed.body : headline} {...surface} />
+      {details === null ? null : (
+        <button
+          aria-controls={detailId}
+          aria-expanded={open}
+          className="fy-system-details"
+          onClick={() => setOpen(current => !current)}
+          type="button"
+        >
+          {open ? 'Hide' : 'Show'}
+        </button>
+      )}
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
+      {open && details !== null ? (
+        <div className="fy-system-detail" data-system-detail="" id={detailId}>
+          <p>{details}</p>
+        </div>
+      ) : null}
     </div>
   );
 }
