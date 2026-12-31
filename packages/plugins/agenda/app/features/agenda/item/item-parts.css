@@ -6,6 +6,80 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* FULL SCREEN for a document: the head, the cards and the tabs give way; one slim bar, the text, the answers and the message box stay. */
+.fy-item__full-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-sm);
+  min-height: 2rem;
+}
+.fy-item__full-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* A name too long for the bar slides sideways, never ends with dots. */
+  overflow-x: auto;
+  scrollbar-width: none;
+  text-overflow: clip;
+  white-space: nowrap;
+  font-weight: var(--weight-strong);
+}
+.fy-item__full-bar .fy-item__full-button {
+  flex: none;
+  gap: var(--gap-xs);
+  /* A finger's height and width to press, light or dark. */
+  height: 2.75rem;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+.fy-item[data-reading-full] > :not(.fy-item__panel) {
+  display: none;
+}
+.fy-item[data-reading-full] .fy-item__full-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  /* ONE slim line at the very top: a finger's height, and the phone's own safe area is the sheet's (nothing of ours above it). */
+  min-height: 2.75rem;
+  padding: 0 var(--gap-sm);
+  /* Back is a finger's width too. */
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+/* Nothing above the bar (the first card's own room is for a card), and the list of ferrets and the side column go too: only the document and the message box. */
+.fy-ask-sheet:has([data-reading-full]) > .fy-ask-parts {
+  padding-top: 0;
+}
+.fy-frame:has([data-reading-full]) .fy-drawer:not(.fy-drawer--overlay),
+.fy-frame:has([data-reading-full]) .fy-side,
+.fy-frame:has([data-reading-full]) :is(.fy-ferret-side, .fy-resize--ferret-side) {
+  display: none;
+}
+/* The head that went away leaves no room for a design's own row of pages (the board's sticky row reads this number): it sticks right under our bar. */
+.fy-ask-sheet:has([data-reading-full]) {
+  --fy-head-over: 44px !important;
+}
+/* The text stays no wider than is good to read, in the middle, with the answers and the message box under it. */
+.fy-item[data-reading-full] .fy-item__panel,
+.fy-ask-page:has([data-reading-full]) :is(.fy-ask-reply, .fy-ask-foot) {
+  width: 100%;
+  max-width: min(var(--ask-measure), 46rem);
+  margin-inline: auto;
+}
+/* A design with several pages keeps its list of pages beside the text: there the item's own measure, the whole screen, not the cap of one column. */
+.fy-item[data-reading-full] .fy-item__panel:has(.fy-work-doc[data-pages]) {
+  max-width: var(--ask-measure);
+}
+.fy-ask-sheet:has([data-reading-full]) > :is(.fy-ask-head, .fy-ask-state),
+.fy-ask-sheet:has([data-reading-full]) .fy-item[data-item-type],
+.fy-ask-sheet:has([data-reading-full]) [data-item-overview] {
+  display: none;
+}
+/* Everything beside the item in its page (the topic line over it, the words of a closed item, "What changed", the folds under the text) gives way too; only the two
+   alerts that must stand over a yes stay (a newer version of the plan, "could not read this ask again"). */
+.fy-ask-parts[data-full-inside] > :not(.fy-item[data-reading-full], [role='alert'], [role='status']) {
+  display: none;
+}
 .fy-item__line {
   margin: 0;
   color: var(--muted);
