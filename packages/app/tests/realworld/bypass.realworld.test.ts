@@ -9,7 +9,7 @@
  * Every word is made up. With FY_BYPASS_SHOTS_DIR set it saves pictures.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
@@ -193,4 +193,63 @@ test('No: nothing happens, and the ferret is told', async () => {
   await no.click();
   await until('the ferret is told', async () => (await heard()).includes('The owner said no'));
   expect(await listed('orchard')).toBe(true);
+});
+test('the chat after Allow: the row says it is done, the answer stands behind Show', async () => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await writeFile(join(world.daemon.home, '..', 'orchard', 'trees.md'), '# Trees\n\nThree apple trees and one pear tree. The pear tree bears every second year.\n');
+  const projects = (await admin('GET', '/v1/projects')) as readonly { id: string; name: string }[];
+  const orchard = projects.find(each => each.name === 'orchard');
+  const read = await fetch(new URL(`/v1/projects/${orchard?.id}/files/content?path=trees.md`, world.daemon.url), { headers: { authorization: `Bearer ${bearer}` } });
+  const said = await read.text();
+  const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(said)?.[1];
+  expect(code, said).toBeDefined();
+  expect((await fy(['bypass', code as string, '--why', 'To see which trees stand in the orchard.'])).exit).toBe(0);
+  const allow = page.locator('[data-right-question-answer="Allow"]').and(page.locator(':enabled'));
+  // The card just answered stands there until the next one is asked for.
+  await sleep(3_000);
+  const next = page.locator('[data-requests-next]');
+  if (await next.isVisible()) await next.click();
+  await shows(allow);
+  await sleep(700);
+  await allow.click();
+  // The letter as the daemon typed it, from its own queue: this stand-in takes every line break for Enter, a real Claude takes the letter whole.
+  let letter = '';
+  await until('the letter with the answer', async () => {
+    for (const entry of await readdir(world.daemon.home, { recursive: true, withFileTypes: true })) {
+      if (entry.name !== 'queue.jsonl') continue;
+      for (const line of (await readFile(join(entry.parentPath, entry.name), 'utf8')).split('\n')) {
+        if (!line.includes('read files content')) continue;
+        JSON.stringify(JSON.parse(line), (_, value: unknown) => {
+          if (typeof value === 'string' && value.includes('[ferretry] The owner allowed') && value.length > letter.length) letter = value;
+          return value;
+        });
+      }
+    }
+    return letter !== '';
+  });
+  process.stderr.write(`[row] letter: ${JSON.stringify(letter)}\n`);
+  await sleep(2_000);
+  const file = world.talk?.transcript.file() ?? '';
+  const last = JSON.parse((await heard()).trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>;
+  await appendFile(
+    file,
+    `${JSON.stringify({ ...last, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'text', text: letter }] } })}\n`,
+  );
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  const row = page.locator('.fy-message-system').filter({ hasText: 'The owner allowed' }).last();
+  await shows(row);
+  await row.scrollIntoViewIfNeeded();
+  await sleep(1_000);
+  await shot('4-chat');
+  process.stderr.write(`[row] ${JSON.stringify(await row.innerText())}\n`);
+  await row.getByRole('button', { name: 'Show' }).click();
+  await sleep(500);
+  await row.scrollIntoViewIfNeeded();
+  await shot('5-chat-open');
+  process.stderr.write(`[open] ${JSON.stringify(await row.innerText())}\n`);
+  const box = await row.evaluate(each => [each.scrollWidth, each.clientWidth, document.documentElement.scrollWidth]);
+  process.stderr.write(`[wide] ${JSON.stringify(box)}\n`);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await sleep(500);
+  await shot('6-chat-dark');
 });
