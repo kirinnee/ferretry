@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { defineState } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema } from './wire.ts';
-import { GH_ROWS, type GhRow, type GhRules } from './gh-acts.ts';
+import { GH_ROWS, START_RULES, type GhRow, type GhRules } from './gh-acts.ts';
 import { widenGhAsks } from './gh-asks.upgrade.ts';
 
 /** The rows a question can be asked for. Every other row at Ask me is refused with its sentence, as before. */
@@ -36,6 +36,15 @@ export const rulesOnceAsked = (rules: GhRules, asked: readonly GhRow[]): GhRules
     ? rules
     : { ...rules, rows: { ...rules.rows, ...Object.fromEntries(open.map(row => [row, 'on'])) } };
 };
+
+/**
+ * The start values with these rows open, a row that is Off too: the person let one refused command through and is the one who runs it
+ * (docs/bypass.md). Never for a ferret's own run.
+ */
+export const rulesLetThrough = (rows: readonly GhRow[]): GhRules => ({
+  ...START_RULES,
+  rows: { ...START_RULES.rows, ...Object.fromEntries(rows.map(row => [row, 'on'])) },
+});
 
 /** How long a question stays open, and how long an answer counts from the press. */
 export const GH_ASK_HOURS = 24;

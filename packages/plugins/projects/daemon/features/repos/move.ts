@@ -1,3 +1,4 @@
+import { isFerretCall } from '@ferretry/core-gate/contract';
 import { ApiError, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { join } from 'node:path';
 import {
@@ -57,6 +58,13 @@ export const moveRoute =
     const before = await registry.find(id);
     // ONE outside-home decision per call: the look before the move and the scan after it share it.
     let decided: Promise<void> | undefined;
+    // "Use my home folder anyway" is a person's word, never a ferret's: a ferret that sends it is refused, as when it adds a project.
+    if (body.confirmHome === true && isFerretCall(call))
+      throw new ApiError(
+        403,
+        'only a person can confirm using the home folder as a project',
+        'home_folder_person_only',
+      );
     const gate = (): Promise<void> => {
       decided ??= outsideHomeGate(call)();
       return decided;

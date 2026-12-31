@@ -748,6 +748,17 @@ describe('what is refused is answered with a sentence, audited as refused, and n
   });
 });
 
+test('a command the owner let through runs at its own door though its row is off, once, and the same command elsewhere stays refused', async () => {
+  const { root } = projectFolder();
+  const world = await boot({ projects: [linked(root)] });
+  const body = { cwd: root, argv: ['project', 'item-add', '1'] };
+  expect((await world.gh(body.argv, root)).json()).toHaveProperty('refused');
+  expect((await world.request('POST', '/v1/git-accounts/gh/let', body)).json()).toMatchObject({ exitCode: 0 });
+  expect(world.calls).toHaveLength(1);
+  expect((await world.gh(body.argv, root)).json()).toHaveProperty('refused');
+  expect(world.calls).toHaveLength(1);
+});
+
 describe('who may ask, and for which folder', () => {
   const { root } = projectFolder();
 

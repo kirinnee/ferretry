@@ -53,6 +53,16 @@ export const GIT_ACCOUNT_ROUTES = [
     audit: audit(GIT_ACCOUNT_AUDIT.mergeIntent),
     guard: { none: 'allowed, or a refusal sentence; no key or token' },
   }),
+  // The owner's yes to one refused push, given on the card a ferret asked for (docs/bypass.md): that push runs once in the ferret's own folder.
+  route('POST /v1/git-accounts/ssh/let', {
+    minimum: 'operator',
+    naturallyIdempotent: 'the same push let through twice leaves one pass',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.mergeIntent),
+    guard: { none: 'one fixed sentence; no key or token' },
+  }),
   route('POST /v1/git-accounts/:provider/device', {
     minimum: 'operator',
     caller: 'person',
@@ -335,6 +345,15 @@ export const GIT_ACCOUNT_ROUTES = [
     caller: 'any',
     capability: GIT_ACCOUNT_CAPS.list,
     consultsGrants: true,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
+    guard: GIT_ACCOUNT_GH_GUARD,
+  }),
+  // The owner's yes to one refused `gh` command, given on the card a ferret asked for (docs/bypass.md).
+  route('POST /v1/git-accounts/gh/let', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.configure,
     noStore: true,
     audit: GIT_ACCOUNT_AUDIT_SKIP.ghRun,
     guard: GIT_ACCOUNT_GH_GUARD,
