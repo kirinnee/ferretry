@@ -68,6 +68,8 @@ const tell = async (_ferret: string, text: string) => {
   told.push(text);
   return 'queued';
 };
+/** What the merge answers the person who let it through. */
+let merged: object = {};
 /** Whether the device's passkey stood a moment ago. */
 let proved = true;
 beforeAll(async () => {
@@ -132,6 +134,24 @@ beforeAll(async () => {
             }
             ran.push(`${request.path} ${await request.text()} ${String(request.headers.get('x-who'))}`);
             return jsonResponse({ ok: true });
+          },
+        },
+        {
+          method: 'POST',
+          path: '/v1/git-accounts/gh/run',
+          minimum: 'operator',
+          audit: { skip: 'test' },
+          guard: { none: 'test' },
+          owner: { plugin: 'git-accounts' as PluginId, title: 'Git accounts', serving: () => ({ kind: 'serving' }) },
+          // A door that answers `{refused}`, and says what a person's own run would do.
+          handle: async ({ wouldPass }) => {
+            wouldPass?.({
+              act: 'to merge pull request 3 of acme/app',
+              capability: { capability: 'secrets' as never, axis: 'configure' },
+              longest: 1_000,
+              run: async () => jsonResponse(merged),
+            });
+            return jsonResponse({ refused: 'This project never lets ferrets merge.' });
           },
         },
       ],
@@ -238,6 +258,29 @@ test('an answer in their own words runs nothing, is told as what it is, and clos
   expect(ran).toEqual([]);
   expect(await open()).toEqual([]);
   expect(told.at(-1)).toContain('in their own words, so nothing was run yet. Their words: “yes, but stop otis first”');
+});
+
+test('a merge that moved on closes its Request by itself, with the reason; one that GitHub did not answer stays and can be pressed again', async () => {
+  const asks = host.provided(AsksPortV2, kernel);
+  const { refused } = JSON.parse(
+    (await table.dispatch(callOf('/v1/git-accounts/gh/run', { argv: ['pr', 'merge', '3'] }, 'ferret'))).body,
+  ) as { refused: string };
+  const code = /fy bypass ([a-z0-9]{6})/u.exec(refused)?.[1];
+  await way.ask({ code, why: 'It is green.' }, FERRET, callOf('/v1/bypass', {}, 'ferret'));
+  const id = String((await open())[0]?.id);
+  merged = { refused: 'GitHub could not be read just now, so it was not merged. Try again.' };
+  expect(JSON.stringify((await answer(id, 'Allow')).body)).toContain('GitHub could not be read');
+  // Longer than a look: it still waits.
+  await Bun.sleep(1_000);
+  expect((await open()).map(row => String(row.id))).toEqual([id]);
+  const moved = 'It was at 1234567 and is at 89abcde now, so nothing was merged.';
+  merged = { refused: moved, gone: true };
+  expect(JSON.stringify((await answer(id, 'Allow')).body)).toContain('nothing was merged');
+  await Bun.sleep(1_000);
+  expect(await open()).toEqual([]);
+  expect(await asks.show(id as never)).toMatchObject({ closeReason: 'source-gone' });
+  const { rows } = await asks.child(id as never, 'messages');
+  expect(rows.at(-1)?.text).toBe(moved);
 });
 
 test('the key a Request is raised under is the key its yes is guarded by', () => {
