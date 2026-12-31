@@ -224,8 +224,22 @@ describe('project setup, one device walked from a fresh open to the first ferret
     if (relaunched === undefined)
       throw new Error('the earlier test of this journey failed: its relaunched page is missing');
     await pageSettled(relaunched);
+    relaunched.on('console', m => m.text().startsWith('NAV') && console.log('SAY', m.text().slice(0, 1800)));
+    await relaunched.evaluate(() => {
+      const zero = performance.now();
+      for (const name of ['pushState', 'replaceState'] as const) {
+        const was = history[name].bind(history);
+        history[name] = (data: unknown, title: string, url?: string | URL | null) => {
+          console.log('NAV', name, Math.round(performance.now() - zero), String(url), String(new Error().stack).split('\n').slice(2, 14).map(l => l.trim().replace(/http.*app.js/, '')).join(' < '));
+          was(data, title, url);
+        };
+      }
+      for (const kind of ['click', 'pointerdown', 'pointerup'])
+        window.addEventListener(kind, e => console.log('NAV event', kind, Math.round(performance.now() - zero), (e as MouseEvent).clientX, (e as MouseEvent).clientY, (e.target as HTMLElement)?.outerHTML?.slice(0, 200)), true);
+    });
     await relaunched.locator('[data-step-next]').click();
-    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
+    await new Promise(r => setTimeout(r, 2500));
+    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 3_000 });
     expect(
       await relaunched.locator('[data-flow-end]').count(),
       '(d) no end page between the step and the conversation',
