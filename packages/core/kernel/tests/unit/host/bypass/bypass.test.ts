@@ -342,6 +342,33 @@ describe('Allow', () => {
     expect(behind.join('\n\n')).toBe('The answer: {"id":"P7"}');
   });
 
+  test('what looks like a key in an answer is hidden, and the rest is told', async () => {
+    // What reading one file answers: its text, and a hash of it that no rule can tell from a key.
+    const version = new Bun.CryptoHasher('sha256').update('trees').digest('base64url');
+    const file = { path: 'trees.md', version, content: 'Three apple trees.', note: `use ${SECRET}` };
+    const w = await asked({ answer: () => jsonResponse(file) }, call('GET', '/v1/hosts'), 'GET /v1/hosts');
+    await w.press('A1', ALLOW);
+    const text = w.told[0]?.text ?? '';
+    expect(text).toEndWith(
+      'The answer: {"path":"trees.md","version":"•••• (hidden)","content":"Three apple trees.","note":"•••• (hidden)"}',
+    );
+    for (const kept of [version, SECRET, 'ghp_']) expect(text).not.toContain(kept);
+  });
+
+  test('an answer that can not be told says so; a door that answers with nothing is only done', async () => {
+    for (const [body, words] of [
+      ['<p>Three apple trees.</p>', '\n\nThe answer: (not repeated here: it is no plain text)'],
+      [`{"${SECRET}":1}`, '\n\nThe answer: (not repeated here: something in it looks like a key or a password)'],
+      ['', 'It is done.'],
+    ] as const) {
+      const answer = () => ({ ...jsonResponse({}), body });
+      const w = await asked({ answer }, call('GET', '/v1/hosts'), 'GET /v1/hosts');
+      await w.press('A1', ALLOW);
+      expect(w.told[0]?.text).toEndWith(words);
+      expect(w.told[0]?.text).not.toContain('ghp_');
+    }
+  });
+
   test('a long answer is cut and says so', async () => {
     const w = await asked(
       { answer: () => jsonResponse({ rows: 'word '.repeat(TOLD_MAX) }) },

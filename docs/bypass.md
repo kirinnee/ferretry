@@ -53,8 +53,8 @@ A text that holds a kept secret, a command this `gh` has for nobody and a questi
 
 ## What the ferret is told
 
-That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
-credential. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
+That it is done, and the door's answer only for a read or a piece of ordinary work. What looks like a credential in it reads `•••• (hidden)`, as on the
+card, and an answer that can not be told at all says so. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
 ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
 

@@ -178,18 +178,21 @@ function saidPlainly(answer: unknown): string | undefined {
   return `${end}${printed === '' ? 'It printed nothing.' : printed}`;
 }
 
-/** What of a door's answer a ferret may be told, or `undefined`: an answer that holds something like a credential is not repeated. */
+/**
+ * What of a door's answer a ferret is told, or `undefined` when the door answered with nothing. A value that looks like a credential reads
+ * hidden, as on the card, and the rest is told; an answer that can not be told at all says so, so a ferret never waits for words that do not come.
+ */
 export function answerTold(body: string): string | undefined {
   const whole = body.trim();
-  if (whole === '' || rawTextHoldsSecret(whole)) return undefined;
-  let text = whole;
+  if (whole === '') return undefined;
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(whole);
-    if (JSON.stringify(shown('', parsed)) !== JSON.stringify(parsed)) return undefined;
-    text = saidPlainly(parsed) ?? whole;
+    const parsed = shown('', JSON.parse(whole));
+    text = saidPlainly(parsed) ?? JSON.stringify(parsed);
   } catch {
-    return undefined;
+    return '(not repeated here: it is no plain text)';
   }
+  if (rawTextHoldsSecret(text)) return '(not repeated here: something in it looks like a key or a password)';
   return text.length <= TOLD_MAX
     ? text
     : `${text.slice(0, TOLD_MAX)} … (${String(text.length - TOLD_MAX)} more characters)`;

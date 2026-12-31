@@ -7,8 +7,8 @@
  * - WHAT RUNS is the call that was refused, held here; a ferret can not change it after the card stands. Another call is another card.
  * - ONLY IN MEMORY: a call can hold a value, so no file, no log and no card ever has it as it was. After a restart its card is taken away and
  *   the ferret is told to ask anew.
- * - WHAT A FERRET IS TOLD of the answer: that it is done, and the answer itself only for a read or a piece of ordinary work, never when it
- *   holds something like a credential.
+ * - WHAT A FERRET IS TOLD of the answer: that it is done, and the answer itself only for a read or a piece of ordinary work, with everything
+ *   in it that looks like a credential hidden.
  */
 import { BYPASS_KEY_PREFIX } from '../../contract/bypass.ts';
 import type { AgentControlReader } from '../../contract/bound.ts';
