@@ -17,7 +17,7 @@
  * body: a dialog inside the phone sheet would otherwise be boxed in by its transform, and one inside the shut menu hidden.
  */
 
-import { PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
+import { PanelSlot, useRulesEntry, useSlotHasUsablePanels } from '@ferretry/app';
 import { BottomSheet, FloatingHost, useDialogFocus, useLayoutMode, useScrimDismiss } from '@ferretry/app/ui';
 import { FERRET_MENU_SLOT } from '@ferretry/core-ferrets/contract';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
@@ -47,7 +47,8 @@ export function ModesMenu({
   const phone = useLayoutMode() === 'drawer';
   const hasFerretRows = useSlotHasUsablePanels(daemon, FERRET_MENU_SLOT);
   const hasModes = useSlotHasUsablePanels(daemon, CONVERSATION_MODES_SLOT);
-  const offered = hasFerretRows || hasModes;
+  const rules = useRulesEntry(ferret);
+  const offered = hasFerretRows || hasModes || rules !== undefined;
   const [asked, setOpen] = useState(false);
   const open = asked && !moved;
   // Mounted on the first opening and kept (see the file's note).
@@ -71,6 +72,22 @@ export function ModesMenu({
   const floating = typeof document === 'undefined' ? null : document.body;
   const body = opened ? (
     <FloatingHost dismiss={close} element={floating} open={open}>
+      {rules === undefined ? null : (
+        <section aria-label="Rules" className="fy-modes__section" data-modes-section="rules">
+          <button
+            className="kt-btn kt-btn--sm"
+            data-modes-rules=""
+            data-variant="ghost"
+            onClick={() => {
+              close();
+              rules.open();
+            }}
+            type="button"
+          >
+            {`Rules (${String(rules.count)})`}
+          </button>
+        </section>
+      )}
       {hasFerretRows ? (
         <section aria-label="This ferret" className="fy-modes__section" data-modes-section="ferret">
           <PanelSlot daemon={daemon} slot={FERRET_MENU_SLOT} subject={ferret} />

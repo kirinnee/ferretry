@@ -17,7 +17,7 @@
  *   ?asks=<n>               only n open items, all needing the owner (the agenda number under the box)
  *   ?agenda=off             the machine's Agenda plugin is off (the Inbox page without an Agenda); `window.__switchAgenda(on)` throws the switch while the page is open
  *   ?layout=<name>          a layout this device saved before (right-board: the column holds another screen on the right; held-nothing; phone-right: a phone
- *                           override that moves the column right; never: the menu's "Never"); absent = nothing saved
+ *                           override that moves the column right; never: "Never" for the column beside the page); absent = nothing saved
  *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).

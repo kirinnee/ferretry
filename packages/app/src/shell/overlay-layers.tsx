@@ -10,7 +10,7 @@
  *
  * The shell names no plugin: a plugin marks its own screens, and with that plugin off the address is the plain sentence it always was.
  */
-import { X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import {
   createContext,
   type CSSProperties,
@@ -30,6 +30,7 @@ import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
+import { drawerState } from './drawer-state.ts';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
@@ -140,6 +141,14 @@ export function useOwnOverlayHead(): void {
     return () => set?.(false);
   }, [set]);
 }
+
+/**
+ * THE MENU OF A PHONE'S SHEET: a function that opens the drawer, or `undefined` outside a sheet and on a wide screen (which has its drawer in
+ * sight). A sheet covers the page and its title bar, and the bar's Menu button with them; the screen that brings its own head (an item's
+ * "...", the Inbox's title line) offers it from there, and the frame's own head draws a button for a sheet with none.
+ */
+const SheetMenu = createContext<(() => void) | undefined>(undefined);
+export const useSheetMenu = (): (() => void) | undefined => useContext(SheetMenu);
 
 /** Closes the overlay it is drawn in (nothing outside one). */
 const CloseOverlay = createContext<(() => void) | undefined>(undefined);
@@ -305,8 +314,8 @@ export function OverlayFrame({
     const active = document.activeElement;
     if (element !== null && (active === null || active === document.body || !element.contains(active))) element.focus();
   }, [overKey]);
-  // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's message area (below the chat's head and tabs, as wide as the messages,
-  // down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
+  // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's column (from the top of the ferret's page, its head and tabs included, as wide
+  // as the messages, down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
   const frame = useRef<HTMLDivElement | null>(null);
   // THE SIDE COLUMN EXPANDED over the whole row hides the chat (no width); the item is part of the chat's column, so it goes out of sight WITH it:
   // still mounted (its unsent words and scroll place stay), hidden and inert, no scrim, nothing modal. "Back to size" shows both as they were.
@@ -402,8 +411,9 @@ export function OverlayFrame({
       }
       setColumnHidden(false);
       const next = {
-        // Too little height: the sheet takes the chat's head as well, and still ends above the box.
-        top: low ? 0 : Math.max(0, Math.round(box.top - columns.top)),
+        // The sheet covers the ferret's whole column from its top: the chat's head and tabs too (an open item is the item and the message box,
+        // nothing else), and ends above the box.
+        top: 0,
         left: Math.max(0, Math.round(box.left - columns.left)),
         width: Math.round(box.width),
         bottom: Math.max(0, Math.round(columns.bottom - (foot?.top ?? box.bottom))),
@@ -444,98 +454,117 @@ export function OverlayFrame({
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
   // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
-  const { runtime } = useShell();
+  const { runtime, viewport } = useShell();
   useRuntimeVersion(runtime);
   const stop = stopOf(runtime, over.daemon);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
+  // A PHONE'S SHEET COVERS THE PAGE AND ITS TITLE BAR, and the bar's Menu button with them: the sheet draws its own, so the drawer (the places
+  // and the ferret list) is one press away from every page, an Inbox that brings its own head included.
+  const openMenu = useMemo(() => (viewport === 'phone' ? () => drawerState.setOpen(true) : undefined), [viewport]);
+  const menu =
+    viewport === 'phone' ? (
+      <button
+        aria-haspopup="dialog"
+        aria-label="Menu"
+        className="fy-overlay__menu"
+        data-overlay-menu=""
+        onClick={() => drawerState.setOpen(true)}
+        type="button"
+      >
+        <Menu aria-hidden="true" size={18} />
+      </button>
+    ) : null;
   return (
     <OwnHead.Provider value={setOwnHead}>
-      <CloseOverlay.Provider value={closeAll}>
-        <OwnChat.Provider value={ownChat}>
-          <div
-            className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
-            data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
-            ref={frame}
-            inert={columnHidden}
-            style={
-              columnHidden
-                ? { visibility: 'hidden' }
-                : chatRect === null
-                  ? undefined
-                  : ({
-                      '--fy-chat-top': `${chatRect.top}px`,
-                      '--fy-chat-left': `${chatRect.left}px`,
-                      '--fy-chat-width': `${chatRect.width}px`,
-                      '--fy-chat-bottom': `${chatRect.bottom}px`,
-                    } as CSSProperties)
-            }
-          >
-            <button
-              aria-label="Close"
-              className="fy-overlay__scrim"
-              onClick={event => {
-                // Over a chat's column only: a button of the chat's head that says it works over an item (`data-over-item`: Stop, Resume, the side
-                // panel's own) takes the press, and the item stays; everywhere else the press closes, as before.
-                if (chatRect !== null) {
-                  const wanted = buttonOverItemAt(event.clientX, event.clientY);
-                  if (wanted !== undefined) {
-                    wanted.click();
-                    return;
-                  }
-                }
-                close();
-              }}
-              tabIndex={-1}
-              type="button"
-            />
+      <SheetMenu.Provider value={openMenu}>
+        <CloseOverlay.Provider value={closeAll}>
+          <OwnChat.Provider value={ownChat}>
             <div
-              aria-label={title}
-              aria-modal={modal ? 'true' : undefined}
-              className="fy-overlay__panel"
-              onKeyDown={onKeyDown}
-              ref={panel}
-              role="dialog"
-              tabIndex={-1}
+              className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
+              data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
+              ref={frame}
+              inert={columnHidden}
+              style={
+                columnHidden
+                  ? { visibility: 'hidden' }
+                  : chatRect === null
+                    ? undefined
+                    : ({
+                        '--fy-chat-top': `${chatRect.top}px`,
+                        '--fy-chat-left': `${chatRect.left}px`,
+                        '--fy-chat-width': `${chatRect.width}px`,
+                        '--fy-chat-bottom': `${chatRect.bottom}px`,
+                      } as CSSProperties)
+              }
             >
-              {ownHead ? null : (
-                <div className="fy-overlay__head">
-                  <h2 className="fy-overlay__title">{title}</h2>
-                  <button
-                    aria-label="Close"
-                    className="fy-overlay__close"
-                    data-overlay-close=""
-                    onClick={close}
-                    type="button"
-                  >
-                    <X aria-hidden="true" size={18} />
-                  </button>
-                </div>
-              )}
-              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
-              <PageStripPlace />
-              {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
-      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
-              {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
-                <DeadComputerBar daemon={over.daemon} />
-              ) : null}
-              <div className="fy-overlay__body" onScroll={remember} ref={body}>
-                {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
-                {stop === undefined ? (
-                  <HeldRoute entryKey={overKey} route={over}>
-                    <PageCovered.Provider value={false}>
-                      <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
-                    </PageCovered.Provider>
-                  </HeldRoute>
-                ) : (
-                  <MachineStopPage daemon={over.daemon} facts={stop} />
+              <button
+                aria-label="Close"
+                className="fy-overlay__scrim"
+                onClick={event => {
+                  // Over a chat's column only: a button of the chat's head that says it works over an item (`data-over-item`: Stop, Resume, the side
+                  // panel's own) takes the press, and the item stays; everywhere else the press closes, as before.
+                  if (chatRect !== null) {
+                    const wanted = buttonOverItemAt(event.clientX, event.clientY);
+                    if (wanted !== undefined) {
+                      wanted.click();
+                      return;
+                    }
+                  }
+                  close();
+                }}
+                tabIndex={-1}
+                type="button"
+              />
+              <div
+                aria-label={title}
+                aria-modal={modal ? 'true' : undefined}
+                className="fy-overlay__panel"
+                onKeyDown={onKeyDown}
+                ref={panel}
+                role="dialog"
+                tabIndex={-1}
+              >
+                {ownHead ? null : (
+                  <div className="fy-overlay__head">
+                    {menu}
+                    <h2 className="fy-overlay__title">{title}</h2>
+                    <button
+                      aria-label="Close"
+                      className="fy-overlay__close"
+                      data-overlay-close=""
+                      onClick={close}
+                      type="button"
+                    >
+                      <X aria-hidden="true" size={18} />
+                    </button>
+                  </div>
                 )}
+                {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
+                <PageStripPlace />
+                {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
+      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
+                {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
+                  <DeadComputerBar daemon={over.daemon} />
+                ) : null}
+                <div className="fy-overlay__body" onScroll={remember} ref={body}>
+                  {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
+                  {stop === undefined ? (
+                    <HeldRoute entryKey={overKey} route={over}>
+                      <PageCovered.Provider value={false}>
+                        <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                      </PageCovered.Provider>
+                    </HeldRoute>
+                  ) : (
+                    <MachineStopPage daemon={over.daemon} facts={stop} />
+                  )}
+                </div>
+                {children}
               </div>
-              {children}
             </div>
-          </div>
-        </OwnChat.Provider>
-      </CloseOverlay.Provider>
+          </OwnChat.Provider>
+        </CloseOverlay.Provider>
+      </SheetMenu.Provider>
     </OwnHead.Provider>
   );
 }
