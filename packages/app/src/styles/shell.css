@@ -899,8 +899,7 @@
 }
 
 /* ============================================================================
-   THE CHAT'S TOP CHROME IS ONE SLIM ROW (owner, 11-18: "the top bar (esp for the chat) needs to be as thin and as little as
-   possible so we can read and see as much of the chat as possible").
+   THE CHAT'S TOP CHROME IS ONE SLIM ROW (the room it takes is the chat's).
 
    On a ferret's own page (`data-chat-chrome`, set by the frame from the route, so it is true on the first paint and nothing moves
    when the page loads) the phone's title bar is put away (the wide frame has no top row at all), and ONE
@@ -966,8 +965,8 @@
   padding-inline: var(--chat-menu-w) var(--flow-1);
 }
 
-/* THE FERRET PAGE'S TAB BAR IS ONE THIN LINE (owner, 19 Dec: "tabs row: much less height; the tab × much smaller"; 20 Dec: "the bar can be
-   much thinner"). Every control in it (a tab, its ×, the tab grid, +) is exactly `--target-min` high (24px, the floor WCAG 2.5.8
+/* THE FERRET PAGE'S TAB BAR IS ONE THIN LINE (as thin as a control allows, each tab's × small). Every control in it (a tab, its ×, the tab grid, +) is exactly
+   `--target-min` high (24px, the floor WCAG 2.5.8
    sets and the one token every style honours), on a phone too, with no padding above or below: the bar IS its tabs. The × is a
    `--target-min`-wide slot, so a finger still has a 24px box. */
 [data-side-tab-row] .kt-tab {

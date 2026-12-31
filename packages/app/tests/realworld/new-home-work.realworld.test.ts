@@ -1,5 +1,5 @@
 /**
- * A NEW HOME SHOWS AGENDA, BOARD AND TOPICS (owner, 26 Dec 2026: "All three on"), proved in a real Chromium over a real daemon, at 390 and 1280.
+ * A NEW HOME SHOWS AGENDA, BOARD AND TOPICS, proved in a real Chromium over a real daemon, at 390 and 1280.
  *
  * The daemon is started on a home it MAKES (the rig's `workOn: false`: nothing turns Work on afterwards), one browser pairs with it, and the
  * app is opened on it. Settings, General, Plugins must show Agenda, Board and Topics switched on and Loops off, with no review of plugins.yaml and no Allow / Refuse. Nothing is switched.

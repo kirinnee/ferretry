@@ -1,7 +1,7 @@
 /**
- * ONE MESSAGE BOX for a ferret's page (Kirin, 2026-12-28: "the ferret and the agenda should SHARE composer"): the box of an item that stands over its own
+ * ONE MESSAGE BOX for a ferret's page: the box of an item that stands over its own
  * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, and nothing typed for one can go to the other.
- * ONE ARROW (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda"): no switch; closing the item is the way back.
+ * ONE ARROW: no switch, because the words typed while an item stands are its reply; closing the item is the way back.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope, writeMdComposePref } from '@ferretry/app';

@@ -1,6 +1,5 @@
 /**
- * ONE BUBBLE PER MESSAGE, AT EVERY FRAME, in a real browser on a phone (390, light) (owner: "the double text box (right after
- * sending) still exists"). The scene (`fixtures/send-handover-scene.tsx`) is the real `Transcript` over the real `placeLedgerRows`,
+ * ONE BUBBLE PER MESSAGE, AT EVERY FRAME, in a real browser on a phone (390, light). The scene (`fixtures/send-handover-scene.tsx`) is the real `Transcript` over the real `placeLedgerRows`,
  * fed a fake daemon whose transcript and ledger change on a timeline; it counts the reader-side bubbles that show the message after
  * every DOM mutation and on every animation frame. One direct send must show exactly one bubble the whole way, in the SAME element.
  */

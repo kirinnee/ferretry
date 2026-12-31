@@ -351,7 +351,7 @@ describe('an overlay screen', () => {
     expect(must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body again').scrollTop).toBe(120);
   });
 
-  test("an item over a chat, its own ferret's or another's, covers only that chat's column (the owner, 26 Dec 2026: \"the overlay should only overlay the chat segment, not the side panel too\"); a page with no chat under it keeps the whole sheet", async () => {
+  test("an item over a chat, its own ferret's or another's, covers only that chat's column; a page with no chat under it keeps the whole sheet", async () => {
     await boot('/d/d1/ferrets/f1/chat');
     await interact(() => must(q('open-own-item'), 'the link').click());
     await settle();

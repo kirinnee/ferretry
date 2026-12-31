@@ -1,6 +1,5 @@
 /**
- * THE ONE CARD OF A REQUEST, wherever it stands (owner, 28 Dec 2026: "all requests can be cards and be embeded in agenda and chat. the bottom
- * bottoms can be linked to the request directly"). A kind draws its card ONCE (`RequestCard.render`), with its own words, its own rules and its own
+ * THE ONE CARD OF A REQUEST, wherever it stands. A kind draws its card ONCE (`RequestCard.render`), with its own words, its own rules and its own
  * answer door; the window, the chat, an item and a list all draw that same card through this file. Nobody writes a second press.
  *
  * - BY ITS NUMBER, FROM THE MACHINE. {@link RequestHere} is given a machine and an ask id and finds the card in what the Requests window read

@@ -1,12 +1,12 @@
 // WAITING MESSAGES, HIDDEN FROM THE CHAT — EXCEPT THE ONES THIS DEVICE JUST SENT.
 //
 // A message that has not gone into the ferret yet — a send in the machine's queue, a ferret's note held to be
-// combined with others — is not part of the conversation, so the chat does not draw it at all (the owner's call,
-// 2026-11-04: "hide fully"). It lives on the Queue page, where each can be read, edited or taken back, and appears in
+// combined with others — is not part of the conversation, so the chat does not draw it at all: a waiting message is
+// hidden fully. It lives on the Queue page, where each can be read, edited or taken back, and appears in
 // the chat once it is delivered. A message that needs the person (failed, refused, unconfirmed, typed but not sent) is
 // NOT waiting and stays.
 //
-// The owner's own send is the exception (2026-12-04, "it should immediately show on the conversation itself"): while
+// The owner's own send is the exception (it is shown on the conversation at once): while
 // this device still holds it (sending, queued on this phone, sent) it is drawn, and it is handed off ONLY to a visible
 // replacement with the same id (`landedIdsShown`). Pure decisions: no clock, no network.
 

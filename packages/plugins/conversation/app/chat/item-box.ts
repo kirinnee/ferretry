@@ -1,7 +1,6 @@
 /**
  * ONE MESSAGE BOX for a ferret's page. An item that stands over its own ferret's chat brings no second box: the chat lends the place of its own,
- * at its own foot, and the item's sheet ends above it. ONE BOX, ONE ARROW (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is
- * automatically a reply to agenda"): while an item stands there the words are a reply to it; closing it is the way to write about something else.
+ * at its own foot, and the item's sheet ends above it. ONE BOX, ONE ARROW: while an item stands there the words are a reply to it; closing it is the way to write about something else.
  *
  * Each of the two keeps its own words, files, dictation and send, and the one out of sight lives on, out of reach. So what waits in the chat's box when an
  * item opens is never taken along by it, whatever happens to the item meanwhile.

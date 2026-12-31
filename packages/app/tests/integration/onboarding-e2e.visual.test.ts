@@ -279,7 +279,7 @@ const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> 
       };
     });
     expect(read.h, `${key}: ${read.label} is a 44px target`).toBeGreaterThanOrEqual(43.5);
-    // Q6: neither a phone's nor a desktop's two ways to start are full width (the owner: "dont make the button take the full width").
+    // Q6: neither a phone's nor a desktop's two ways to start are full width.
     expect(read.w, `${key}: ${read.label} fits the screen`).toBeLessThanOrEqual(variant.width);
     expect(read.w, `${key}: ${read.label} is not full width`).toBeLessThan(
       (variant.width >= 600 ? 0.5 : 0.8) * variant.width,

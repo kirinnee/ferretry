@@ -1,5 +1,5 @@
 /**
- * PAINT, THE PAPER keeps its promises (owner, 2026-12-22 "Strong"; the contract is the head of `paint/style.css`): the paper is four small
+ * PAINT, THE PAPER keeps its promises (the contract is the head of `paint/style.css`): the paper is four small
  * tiles served by the app itself, every rule belongs to Paint alone, nothing paints over the text with the global grain, and reduced
  * transparency / more contrast / forced colours get no tiles. Static: what the browser draws (contrast on real pixels, the speed table)
  * is the browser files' and the review's.

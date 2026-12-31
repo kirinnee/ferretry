@@ -1,5 +1,5 @@
 /**
- * EACH STYLE DECLARES ITS OWN OUTER ROOM (owner, 22 Dec 2026: "each theme needs to describe its own space"). A hard shadow, a blur
+ * EACH STYLE DECLARES ITS OWN OUTER ROOM. A hard shadow, a blur
  * and a focus ring paint beyond a box, and a box around it that cuts shaves them off. A style writes, beside its shadows, how far it
  * paints per side (`--room-control-*` for a button, chip or nav row; `--room-panel-*` for a card or bubble), and this test holds it to
  * what its OWN shadow and focus tokens draw (`tests/support/outer-room.ts` says how that is measured: soft shadows by half their blur).

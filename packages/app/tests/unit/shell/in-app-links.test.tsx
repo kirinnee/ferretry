@@ -18,8 +18,7 @@ import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
- * A PLAIN CLICK ON A LINK OF THE APP IS A ROUTER STEP, NEVER A PAGE LOAD (owner 2026-12-22: "open a new ferret or switch to
- * another convo without a reload, so the voice convo continues"). A reload tears the shell down, and the voice call host with
+ * A PLAIN CLICK ON A LINK OF THE APP IS A ROUTER STEP, NEVER A PAGE LOAD. A reload tears the shell down, and the voice call host with
  * it. Before this rule, a plain `<a href>` (the list's "+ New ferret" with one machine, a reference in chat, a markdown link)
  * loaded the page afresh.
  */

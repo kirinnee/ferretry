@@ -1085,7 +1085,7 @@ body {
     min-height: 0;
     min-width: 0;
   }
-  /* THE SIDE BAR'S DENSE CONTROLS (owner, 19 Dec: "I don't like that they use so much space"): the Mine / All / Agents
+  /* THE SIDE BAR'S DENSE CONTROLS: the Mine / All / Agents
      segments, their ⋯ button and the drawer's collapse toggle keep their style's own control height (28px, 24px for a
      segment) but are clamped to `--target-min` (24px) in both dimensions in EVERY style (Retro's small control is 22px) instead of the 44px floor, so the filter row is one slim line. The ferret rows
      under them keep the full floor. */

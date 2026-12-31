@@ -3,8 +3,7 @@
  * hands what it read to these functions; keeping the rules here means they are unit-tested (`tests/unit/theme-matrix.test.ts`)
  * without a browser, including the decisions that are easy to get wrong:
  *
- *  - a style marked `loud: true` in the catalogue DELIBERATELY fights readability (owner, 2026-11-19: "its ok some style
- *    fights readability rules"), so its contrast misses are WARNINGS; its focus ring, overflow and fonts stay hard failures;
+ *  - a style marked `loud: true` in the catalogue DELIBERATELY fights readability, so its contrast misses are WARNINGS; its focus ring, overflow and fonts stay hard failures;
  *  - a miss that exists today and is not this test's to fix is PINNED in a `Known` ledger by its exact identity (viewport,
  *    style, palette, mode, check, what) with NO wildcard, and the observed miss set is compared with the pinned set BOTH
  *    ways: a miss nobody pinned fails, and a pin whose miss is gone fails, so the ledger neither grows silently nor goes stale;
@@ -97,7 +96,7 @@ export interface Context {
 const DEFAULT_CONTEXT: Context = { style: '', highContrast: false, wide: true };
 
 /**
- * The only backgrounds a style may keep a gradient on (owner: "most of them should not have gradient background"): a Retro
+ * The only backgrounds a style may keep a gradient on: a Retro
  * panel's title bar and Glass's frost highlight (one element each). A `what` the row names exactly.
  */
 const GRADIENT_ALLOWED: Readonly<Record<string, readonly string[]>> = {

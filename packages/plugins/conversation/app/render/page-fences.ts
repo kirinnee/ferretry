@@ -1,6 +1,6 @@
 /**
- * THE DOOR A PAGE IS LENT: the same fence door as the chat's, narrower (owner, 2026-12-27: "Kirin wants to see things, not read
- * source"; version 4 drew diagrams in agenda tabs). A topic tab and an agenda tab draw an `fy-render` block, and a `mermaid` fence
+ * THE DOOR A PAGE IS LENT: the same fence door as the chat's, narrower: a page shows an illustration, never its source
+ * (version 4 drew diagrams in agenda tabs). A topic tab and an agenda tab draw an `fy-render` block, and a `mermaid` fence
  * (its slot goes through this door), by the same sandbox frame and the same `<img>` sink the chat uses: no second renderer, no
  * second cap.
  *

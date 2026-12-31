@@ -670,8 +670,8 @@ describe('a send past its deadline', () => {
   });
 
   it('calls a typed send whose session ended or whose pane is gone unconfirmed, never not delivered', async () => {
-    // A harness queue holding it at a restart delivers it all the same: the lead read tremaine's
-    // message on 2026-10-30, and the owner's phone said "not delivered".
+    // A harness queue holding it at a restart delivers it all the same: a lead can read the message while the
+    // owner's phone still says "not delivered".
     const ended = new World(record());
     ended.target = { id: ID, status: 'stopped', mode: 'auto', turn: 4 };
     await ended.checkAt(60_000);

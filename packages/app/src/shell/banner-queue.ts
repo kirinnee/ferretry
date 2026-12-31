@@ -5,8 +5,7 @@ import { localKey } from '../storage/names.ts';
  * THE ONE ARBITER FOR BANNERS, and for first-run setup holding the page.
  *
  * A machine can have several things to say at once: it is locked, this device has no passkey, a new device was paired,
- * notifications are off, the machine has no name, the daemon is behind. Said together they bury the page (the owner:
- * "this is just WAY too much"). So every banner asks THIS queue for its turn and draws only when it has it: at most ONE
+ * notifications are off, the machine has no name, the daemon is behind. Said together they bury the page. So every banner asks THIS queue for its turn and draws only when it has it: at most ONE
  * banner shows per machine, the most important first, and the rest wait and take their turn when the one in front is
  * handled or dismissed. No banner knows about another; each says only what it wants and how important it is.
  *

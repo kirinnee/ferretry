@@ -75,7 +75,8 @@ export type MotionPreference = 'system' | 'reduced';
 
 /**
  * Settings › Appearance › Background texture. `off` is the default for EVERY style: no style draws its grid, dots or lines behind a
- * reading surface (owner, 2026-12-20: "grid background kinda annoying"). `on` shows the style's own pattern, faintly, on empty chrome only.
+ * reading surface (a pattern under the words is a nuisance to read over). `on` shows the style's own pattern, faintly, on
+ * empty chrome only.
  */
 export type TexturePreference = 'off' | 'on';
 

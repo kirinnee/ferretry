@@ -124,7 +124,7 @@ describe('what the theme matrix calls a miss', () => {
   });
 });
 
-describe('what a miss costs (the owner: "its ok some style fights readability rules")', () => {
+describe('what a miss costs', () => {
   const text: Miss = { check: 'text', what: 'Body', got: '2.00:1', need: '>=4.5:1' };
   const edge: Miss = { check: 'edge', what: 'Name edge', got: '1.20:1', need: '>=3:1' };
   const noRing: Miss = { check: 'focus', what: 'Primary ring', got: 'none drawn', need: '>=2px' };

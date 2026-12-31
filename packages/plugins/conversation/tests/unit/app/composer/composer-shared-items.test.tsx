@@ -354,10 +354,10 @@ describe('useSharedComposerItems', () => {
     const { items, reported, changes, root } = mount({
       entries: [entry('l1', 'uploading')],
       uploads: [
-        { device: 'Kirin’s iPhone', name: 'photo.JPG' },
-        { device: 'Kirin’s iPhone', name: 'spec.pdf' },
-        { device: 'Kirin’s iPhone', name: 'notes' },
-        { device: 'Kirin’s iPhone', name: 'network-trace.png' },
+        { device: 'Mara’s iPhone', name: 'photo.JPG' },
+        { device: 'Mara’s iPhone', name: 'spec.pdf' },
+        { device: 'Mara’s iPhone', name: 'notes' },
+        { device: 'Mara’s iPhone', name: 'network-trace.png' },
       ],
     });
     await settle();
@@ -369,7 +369,7 @@ describe('useSharedComposerItems', () => {
         .map(each => each.file.type),
     ).toEqual(['image/jpeg', 'application/pdf', '', 'image/png']);
     const placeholder = items().entries.at(-1) as PendingAttachment;
-    expect(placeholder).toMatchObject({ status: 'uploading', note: 'uploading on Kirin’s iPhone', removable: false });
+    expect(placeholder).toMatchObject({ status: 'uploading', note: 'uploading on Mara’s iPhone', removable: false });
     run(() => items().remove(placeholder));
     expect(changes).toEqual([]);
     expect(reported).toEqual([['l1.png']]);

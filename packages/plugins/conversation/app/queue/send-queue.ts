@@ -338,7 +338,7 @@ const joinedRow = (
  * Joins the queue to the ledger by id.
  *
  *   * A ledger row whose id is a queue message wears the queue's view. A queue state of delivered or read
- *     WINS over any ledger fate (the owner's "not delivered" bug: the agent had it); a ledger that is
+ *     WINS over any ledger fate (a ledger row could say "not delivered" while the agent had it); a ledger that is
  *     already `delivered` is ahead of a queue that has not caught up and wins over queued/typing/
  *     cancelled/failed. Otherwise the ledger's own fate stands.
  *   * A queue message with no ledger row yet — waiting for a draft, a question, its turn — becomes a row of

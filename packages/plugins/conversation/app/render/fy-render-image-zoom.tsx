@@ -1,5 +1,5 @@
 /**
- * A PICTURE THAT OPENS FULL-SIZE. The owner's ask: "i need picture that can zoom — is that a low res image?"
+ * A PICTURE THAT OPENS FULL-SIZE: a shrunken copy does not show whether a picture is sharp.
  *
  * An image in a message is drawn at the column's width and at most 60% of the screen, so a large picture is
  * a shrunken copy of itself and a reader cannot tell whether it is sharp. This wraps that same `<img>` in a

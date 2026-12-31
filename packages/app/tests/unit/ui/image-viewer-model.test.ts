@@ -130,7 +130,7 @@ describe('restingSize', () => {
   });
 });
 
-describe('reaching 100% on a big picture (owner: "i need picture that can zoom")', () => {
+describe('reaching 100% on a big picture', () => {
   const cases = [
     {
       name: '3840x2160 on a 390x700 phone',

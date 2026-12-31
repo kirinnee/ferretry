@@ -1,6 +1,6 @@
 /**
  * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of three things, and this file owns all of them.
- * THE RULE (owner, 2026-12-22: "center the loader so it makes sense that each component is properly loading"):
+ * THE RULE:
  *  - the FIRST read of a part — a panel, section, tab or dialog with nothing to show yet — draws a loader in the MIDDLE of that part,
  *    both ways, with its few words ({@link Loading} `kind="panel"`);
  *  - a REFRESH behind content that stands there is the bar (`kind="bar"`): nothing jumps, nothing is drawn in place;

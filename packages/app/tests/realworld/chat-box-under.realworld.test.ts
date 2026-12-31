@@ -371,7 +371,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       expect(r.buttons.every(b => b.y + b.h > r.field.y && b.y < r.field.y + r.field.h)).toBe(true);
     }));
 
-  // THE ROW'S FINGER BANDS STAY WHERE THEIR KEY IS (pasquale, for the join with the rings): a band that slid up or left would put a press on the box's
+  // THE ROW'S FINGER BANDS STAY WHERE THEIR KEY IS: a band that slid up or left would put a press on the box's
   // lower edge, or on the chip beside it, into the readout. Under every ring (the rings and the single context ring, when the page draws them) a point
   // 6 px above the box's lower edge answers with the box, never with the ring; and the middle of every runtime chip answers with that chip.
   for (const width of [390, 344])
@@ -480,8 +480,7 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       await run.shot(page, 'size-large-1440');
     }));
 
-  // THE OVERLAY OVER THE CHAT'S COLUMN ONLY (the owner, 26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel
-  // too"). Real browser over the real app, 1280 wide, the side panel open beside the chat: the agenda list (and an item of it, when the scene has one)
+  // THE OVERLAY OVER THE CHAT'S COLUMN ONLY. Real browser over the real app, 1280 wide, the side panel open beside the chat: the agenda list (and an item of it, when the scene has one)
   // stands over the chat's column and nothing else; the side panel is in reach and in use while it is open; the column follows the panel; Escape typed in
   // the panel is the panel's own; a press on the chat's head closes; no aria-modal. The numbers are printed as `OVL ...`.
   it('an overlay stands over the chat column only: the side panel beside it stays in sight, in reach and in use', () =>

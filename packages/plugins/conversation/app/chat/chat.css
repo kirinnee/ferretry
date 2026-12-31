@@ -1684,7 +1684,7 @@ button.fy-receipt {
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
 }
-/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE OF A COMPACT ONE-LINE BOX (owner, batch 5: "stack up, else it takes too much of the box").
+/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE OF A COMPACT ONE-LINE BOX (else the keys take too much of the box).
    Idle, one row holds attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this
    ferret" (156px) is cut off. When the ROW's content is <= 340px (a container query reads the content box, which is the screen less the
    composer's 32px of padding: a 344px cover is 312, a 390px phone is 358) each side is a column instead — attach over the mic at the start,
@@ -1812,8 +1812,9 @@ button.fy-receipt {
 .fy-composer[data-composer-layout='phone'] .fy-live-editor [data-line] {
   min-height: 24px;
 }
-/* THE DOCK, FROM THE TOP, EVERYTHING TOUCHING (the owner: "i want MORE space for content"): the work line (24), the answers (an item's, 44 on a phone,
-   36 big), the box, the row (28 big, 32 phone). A place with nothing in it has no height, no margin and no line. */
+/* THE DOCK, FROM THE TOP, EVERYTHING TOUCHING: the work line (24), the answers (an item's, 44 on a phone,
+   36 big), the box, the row (28 big, 32 phone). A place with nothing in it has no height, no margin and no line, so the
+   room goes to the transcript. */
 .fy-chat-input [data-dock-place]:empty {
   display: none;
 }
@@ -1848,7 +1849,7 @@ button.fy-receipt {
   container-type: inline-size;
   display: flex;
   height: 24px;
-  /* 2px of air between the work line and the box's top edge (Kirin, 10:10 PM: "1 or 2 more px of space there"); nothing else moves. */
+  /* 2px of air between the work line and the box's top edge; nothing else moves. */
   margin-bottom: 2px;
   min-width: 0;
   overflow: hidden;

@@ -62,7 +62,7 @@ const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
 
 /**
  * THE CHAT THE PAGE UNDER IS (`computer/ferret`), whoever the overlay belongs to: an item of another ferret and the agenda list stand over this
- * chat's COLUMN as well (the owner, 2026-12-26: "the overlay should only overlay the chat segment, not the side panel too"). This is a fact about the
+ * chat's COLUMN as well. This is a fact about the
  * PLACE only; `ownChat` (whose chat the item is) stays what it was, for the rights and the box.
  */
 const chatUnder = (under: HeldPage): string | null => {

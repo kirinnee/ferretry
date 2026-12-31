@@ -1,5 +1,5 @@
 /**
- * THE PAINTED PAPER COSTS NO READABILITY, measured on the pixels the browser drew (owner, 2026-12-22 "Strong": grain on the page
+ * THE PAINTED PAPER COSTS NO READABILITY, measured on the pixels the browser drew (a strong grain, on the page
  * ground, the header, the ferret column and the hills; Paint is the look every device starts on). The real app over the invented
  * fake machine (`fixtures/mobile-scene.tsx`), Watercolour: the chat at a desk's width and the ferret list at a phone's, light and
  * dark (the composer's status line stands on the hills); then all 13 palettes on the phone's ferret list, one page per mode.

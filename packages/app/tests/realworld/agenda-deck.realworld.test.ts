@@ -257,7 +257,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
 
-  // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
+  // On a small phone the item is longer than the screen: its head and its
   // message box stay in sight, and a finger that goes up on the words brings its end above the box and the answers on it.
   await page.setViewportSize({ width: 320, height: 344 });
   await sleep(700);
@@ -699,7 +699,7 @@ const formAction = {
 /** What the ferret reads back of the round: the daemon's own text for the agenda. */
 const agendaText = async (key: string): Promise<string> => (await asTalk('GET', '/v1/agendas/' + ids[key])).text;
 
-/** The one Send of a form is the arrow of the message box under it (Kirin, 2026-12-26): the form itself has none. */
+/** The one Send of a form is the arrow of the message box under it: the form itself has none. */
 const ARROW = '[data-ask-page] [data-ask-reply] [data-composer-send]';
 
 const answerForm = async (): Promise<void> => {
@@ -1122,7 +1122,7 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   expect(after.applied, 'the answer reached the machine').toBe(1);
 });
 
-// THE OWNER'S CASE (26 Dec 2026, 5:32 PM: "the overlay should only overlay the chat segment, not the side panel too"): a ferret's own ITEM over its
+// THE WIDE CASE, THE SIDE PANEL OPEN: a ferret's own ITEM over its
 // chat, the side panel open beside it, at 1280. Unsent words in the item's box stay through "expand" (the item goes out of sight with the chat) and
 // "back to size"; the item's sheet stands over the chat column only, and a press in the panel leaves it open.
 test('An item over the chat stands over the chat column only; its unsent words survive expand and back to size', async () => {

@@ -1,5 +1,5 @@
 /**
- * EVERY PAGE LOOKS RIGHT AT A PHONE'S WIDTH (owner point 8, 2026-11-17: "make sure all the mobile layout looks nice too"), in a
+ * EVERY PAGE LOOKS RIGHT AT A PHONE'S WIDTH, in a
  * real browser over the REAL app: every shipped plugin's own app half and its own stylesheet (`fixtures/mobile-scene.tsx`),
  * on ONE fake machine (`fixtures/mobile-fake-daemon.ts`; no daemon, no network, every name and number made up). The scene is
  * served by the one bundle `build-scene.ts` makes (it expands the app's dynamic-import variables into literal imports).
@@ -138,7 +138,7 @@ check('follows the switch on -> off -> on with no reload: the page changes, the 
 );
 
 /**
- * THE INBOX OPENED OVER A PAGE AT A BIG SCREEN (the owner, 2026-12-26: "can you see how much space the additional Agenda takes up?"): ONE head line at the very
+ * THE INBOX OPENED OVER A PAGE AT A BIG SCREEN: ONE head line at the very
  * top of the panel and ONE X (the sheet draws no bar of its own above the line), the first row no lower than 72 px under the panel's top, and a row with
  * a one-line title no higher than 64 px with a mouse, whatever the look. Run as a step of the places case below, like the checks above.
  */

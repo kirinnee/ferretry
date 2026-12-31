@@ -14,8 +14,7 @@ import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { type AppSession, openApp } from '../two-release/session.ts';
 
 /**
- * "UPDATE NOW" ON A LOCKED BROWSER, in front of a computer whose build is older than the app (the owner, 2026-12-26: "the update process is
- * still pretty broken"). The daemon and its Gate are the real ones, and this device is paired and never unlocked, which is the same branch
+ * "UPDATE NOW" ON A LOCKED BROWSER, in front of a computer whose build is older than the app. The daemon and its Gate are the real ones, and this device is paired and never unlocked, which is the same branch
  * of the Gate as an unlock that ran out. Only the door's answer "there is a newer version and a press takes it" is written in, because a
  * source run follows no preview.
  *

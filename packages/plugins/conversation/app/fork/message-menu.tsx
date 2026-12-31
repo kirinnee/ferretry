@@ -1,7 +1,6 @@
 /**
  * THE ONE "⋯" MENU ON A MESSAGE THE PERSON SENT (the foot of a user row in the transcript). It replaces the lone Fork button
- * the row used to carry (owner, 10 Dec 2026: "the fork button doesn't need to be there — add a context menu or triple dot
- * for operations"): the row now shows one quiet "⋯", and the operations live behind it.
+ * the row used to carry: the row now shows one quiet "⋯", and the operations live behind it.
  *
  *   - Fork from here… opens the fork dialog on this message: the form lists what was said, opened on this one, and the
  *     fork keeps the conversation through the end of its turn. Offered only where this device may fork on the machine.

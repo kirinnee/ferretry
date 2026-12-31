@@ -12,9 +12,7 @@ import { useIsAwayForUpdate } from './update-away.ts';
 import './dead-computer.css';
 
 /**
- * A COMPUTER THAT DOES NOT ANSWER NEVER BLOCKS THE APP (owner, Dec 25: "the app should not be blocked when the only daemon
- * doesn't work. it should give us route to remove it (go to settings and remove it). it should allow us to see other daemon, or
- * pair other daemons"). Three ways on, the same on every page that says a computer is gone:
+ * A COMPUTER THAT DOES NOT ANSWER NEVER BLOCKS THE APP. Three ways on, the same on every page that says a computer is gone:
  *
  *  1. **Try again** - ask that computer once more;
  *  2. **Choose another computer** (a living one opens at once) or **Pair another computer**;

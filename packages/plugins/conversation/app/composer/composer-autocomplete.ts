@@ -50,11 +50,10 @@ import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 /**
  * `%` IS ITS OWN TRIGGER AND ALSO THE LAST RUNG OF THE `@` LADDER.
  *
- * The `@` run is repetition-as-selection. Until 2026-12-26 a surface was deliberately NOT a rung — it is a live thing inside THIS
- * ferret, not a fleet-wide record, and `@@@@@` would have been five keystrokes for what a reader reaches for while watching an
- * agent work. The owner then made topics, projects and surfaces official ladder steps ("they are official sigils now"), so
- * `@@@@@@@` is "Open here" (terminals, pages and phones in one list) and `%` stays the quick way to the same list. Loops stay off
- * the ladder: their own sign `~` only.
+ * The `@` run is repetition-as-selection. A surface is a live thing inside THIS ferret, not a fleet-wide record, and `@@@@@` would be
+ * five keystrokes for what a reader reaches for while watching an agent work: that is why `%` is its own trigger. Topics, projects and
+ * surfaces are official ladder steps, so `@@@@@@@` is "Open here" (terminals, pages and phones in one list) and `%` stays the quick way
+ * to the same list. Loops stay off the ladder: their own sign `~` only.
  *
  * The direct sigils come from the reference grammar itself, so this union has
  * exactly one owner for the seven of them: adding a family's sigil to
@@ -141,8 +140,8 @@ const ladderTiersOf = (
  * which is the same fact read from the other end.
  *
  * SEVEN RUNGS: @ files, @@ ferrets, @@@ agenda, @@@@ tasks, @@@@@ topics, @@@@@@ projects, @@@@@@@ "Open here" (terminals, pages and
- * phones in one list). Tasks were the fourth by the owner's call of 2026-10-30; topics, projects and surfaces joined by the owner's
- * decision of 2026-12-26 ("they are official sigils now"). LOOPS ARE NOT ON THE LADDER: they have their own sign `~` only.
+ * phones in one list). Tasks are the fourth rung; topics, projects and surfaces are official rungs of the same ladder.
+ * LOOPS ARE NOT ON THE LADDER: they have their own sign `~` only.
  *
  * There is no eighth rung, and a run of eight or more `@` is plain text. Pins were a tier once; they are a top link strip rather than a
  * reference family (handover #63), and readable composer text rather than a second grammar. Template libraries are not a tier

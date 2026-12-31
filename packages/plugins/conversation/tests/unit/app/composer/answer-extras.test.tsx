@@ -1,6 +1,7 @@
 /**
- * THE ARROW OVER AN ITEM (Kirin, 2026-12-26: "the send button of the composer covers it"): it sends the item's fields, the typed words and the files
+ * THE ARROW OVER AN ITEM: it sends the item's fields, the typed words and the files
  * in one press. Awake with one field filled and an empty box; asleep with nothing at all; Enter never sends a form nobody touched.
+ * The item shares the chat's box, so the arrow carries its fields too.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { composerQuoteTarget, useComposerDraft, writeMdComposePref } from '@ferretry/app';

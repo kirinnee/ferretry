@@ -12,7 +12,7 @@
  *   * RESTART CLI — behind a confirmation, because for a session with no proven transcript there is
  *     no conversation the daemon can name to resume: the agent comes back in a new one.
  *
- * ONE LINE (owner, 2026-12-20: "notices take too much space"): a short sentence, ⓘ and Check again on one row; what is and
+ * ONE LINE: a short sentence, ⓘ and Check again on one row; what is and
  * is not known, the restart and a failed read's own sentence sit behind the ⓘ tap, so the page loses a line, not a card.
  */
 

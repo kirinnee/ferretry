@@ -165,7 +165,7 @@
   --radius-sm: 6px;
   --radius-md: 9px;
   --radius-lg: 13px;
-  /* ROUND-SAFE GEOMETRY (owner, 2026-11-25: "for high rounded, we need to take that into consideration when writing").
+  /* ROUND-SAFE GEOMETRY.
      Every surface is written for the HIGHEST rounding. Two halves, both here, so a card, banner, toast, dialog, input
      or tile inherits them and nothing is patched per component:
        1. CAP. "Fully round" is `--radius-round`: half the 44px touch target. A single-line control (28-44px tall) is still

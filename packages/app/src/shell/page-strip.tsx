@@ -1,5 +1,5 @@
 /**
- * WHAT RUNS ON A COVERED PAGE STAYS IN SIGHT (the owner's side, 2026-12-26: "the microphone never runs unseen"). An overlay stands over a page
+ * WHAT RUNS ON A COVERED PAGE STAYS IN SIGHT (a microphone that is on must be seen to be on). An overlay stands over a page
  * that stays mounted under it, inert: nothing on it can be seen or pressed. A dictation that was begun there goes on, so its strip is drawn
  * HERE instead, over the overlay, with its own Stop. The overlay offers a place at its foot; what it draws may offer a better one
  * (an agenda item: right above its answers), and the place that was offered last is the one used.

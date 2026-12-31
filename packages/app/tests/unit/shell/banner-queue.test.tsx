@@ -25,7 +25,7 @@ import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
- * ONE BANNER AT A TIME, MOST IMPORTANT FIRST, AND SETUP HOLDS THE MACHINE'S PAGE (C58, the owner's "WAY too much").
+ * ONE BANNER AT A TIME, MOST IMPORTANT FIRST, AND SETUP HOLDS THE MACHINE'S PAGE (several banners on one page were far too much).
  *
  * The queue is the one arbiter every banner asks (`banner-queue.ts`). These rows prove its rules on plain values, on
  * components that ask it, and on the real machine home with a setup rail holding it.

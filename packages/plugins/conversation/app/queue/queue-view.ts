@@ -327,8 +327,7 @@ export const matchingRows = (rows: readonly QueueRow[], query: string): readonly
 };
 
 /**
- * THE QUEUE TAB'S TWO SECTIONS, and nothing else (owner, 5.0 preview: "the queue tab should really show the browser outbox
- * and the ferret inbox -- that's all. all send stuff should not be shown").
+ * THE QUEUE TAB'S TWO SECTIONS, and nothing else: what a send went through is history, and it belongs to the chat, not here.
  *
  * - **Outbox**: what THIS browser has written down and not yet handed to the daemon (the `saved` rows), oldest first.
  * - **Inbox**: what waits on the machine for this ferret and has not been typed yet (the `queued` rows), in the order the

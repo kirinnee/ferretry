@@ -237,7 +237,7 @@ export const isConversationReadingMark = (value: unknown): value is Conversation
 
 /**
  * `conversation.device-replies`: the owner's answers on agenda items that THIS DEVICE holds, as the messages they will be in the ferret's chat, from
- * the press on (Kirin, 2026-12-29: "why does it take time to show up on the chat as a reply?"). The half that keeps them (Agenda) provides it over
+ * the press on. The half that keeps them (Agenda) provides it over
  * its own outbox; the chat draws each under the id the machine will send it as, until the machine's own row is there. With no provider the chat
  * shows an answer when the machine does, as before.
  */

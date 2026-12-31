@@ -25,8 +25,7 @@ export interface StyleEntry {
   /** The palette picking this style brings (unless the device keeps its colours). A style is how things are drawn, not a colour. */
   readonly defaultPalette: PaletteId;
   /**
-   * A style that DELIBERATELY fights the readability rules (owner, 2026-11-19: "its ok some style fights readability
-   * rules"). The contrast matrix reports a contrast miss for it as a warning row, not a failure; the focus ring and the
+   * A style that DELIBERATELY fights the readability rules. The contrast matrix reports a contrast miss for it as a warning row, not a failure; the focus ring and the
    * no-overflow checks stay hard for every style. Absent means false.
    */
   readonly loud?: boolean;

@@ -1,5 +1,5 @@
 /**
- * THE OUTER-ROOM CHECK, GEOMETRIC, IN A REAL BROWSER (owner, 22 Dec 2026: "each theme needs to describe its own space"). For every painted
+ * THE OUTER-ROOM CHECK, GEOMETRIC, IN A REAL BROWSER. For every painted
  * control and panel under a root, the DRAWN extent (its border box plus what its shadows and outline paint beyond it) must lie inside
  * every ancestor that cuts it (`overflow` other than visible, `contain: paint`, `clip-path`), unless the element is simply scrolled out:
  * on an axis where its own border box is not wholly inside the cutter, the cutter is doing its job and that axis is not judged.

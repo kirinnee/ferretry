@@ -1,5 +1,5 @@
 /**
- * QUOTE, ON EVERY SURFACE (Kirin, 27 December 2026: "quote in composer should be allowed EVERYWHERE"). Mark words on a surface
+ * QUOTE, ON EVERY SURFACE. Mark words on a surface
  * and one small button stands at them; a press puts them, under the reference of the thing they were marked in (`^A12`, `#T12`,
  * `&F12`), into the message box in front of the reader. With no box in reach the button says "Copy quote" and copies the same text.
  *

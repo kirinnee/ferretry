@@ -121,8 +121,8 @@ body {
    Fixed and inert, and deliberately BELOW the app's modal/drawer layers
    (FolderSidebar drawer z-30, WardenVerdicts z-50) so it can never sit on top
    of a dialog's own scrim. */
-/* BACKGROUND TEXTURE (owner, 2026-12-20: "grid background kinda annoying"). No style draws its pattern behind a reading surface: the body's
-   first layer above is `none` in every style. The pattern is Settings › Appearance › Background texture, default OFF, and when ON it is
+/* BACKGROUND TEXTURE. No style draws its pattern behind a reading surface (a pattern under the words is a nuisance to read over): the
+   body's first layer above is `none` in every style. The pattern is Settings › Appearance › Background texture, default OFF, and when ON it is
    this one fixed layer UNDER the page (z-index -1: above the canvas colour, below every box that paints a background), at half the style's
    own ink, so it shows only where nothing paints over it — the page edges and empty states. The chat surface paints the page colour over it,
    so the conversation and the composer stay flat. */

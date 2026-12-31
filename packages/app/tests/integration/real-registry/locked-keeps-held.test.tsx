@@ -16,8 +16,7 @@ import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
 import { type AppSession, openApp, turnUnlockOffAtTheMachine } from '../two-release/session.ts';
 
 /**
- * A LOCKED DEVICE KEEPS WHAT IT HELD, READ-ONLY (owner ruling !A697: "dont erase -- allow keeping. what is risky are
- * operations (writes), not reads"), against the REAL Gate.
+ * A LOCKED DEVICE KEEPS WHAT IT HELD, READ-ONLY, against the REAL Gate. A read is not the risky act; a write is.
  *
  * A device whose unlock ended is a paired device the machine does not serve: `GET /v1/plugins` is `unlockExempt` and
  * answers it the ordinary list, but every other route (a plugin's own read, the grants read) answers `401 unlock_required`
