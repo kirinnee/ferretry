@@ -4,12 +4,16 @@
  * always in the row (`lib/fit-tabs.ts`). Where all the names fit without the space between them, they stand closer
  * together: a menu for the one page left over is a press for nothing. One page alone is no choice: then there is no row at all.
  *
+ * A row that scrolls sideways (`sideways`) is moved by the wheel, by a drag of the mouse and by an arrow at each end that is there only while more
+ * tabs wait beyond that end; the tab on show is always scrolled into sight, and no name is ever cut with dots.
+ *
  * Real tabs (WAI-ARIA): one of them is in the Tab order, the arrow keys, Home and End move along the ones in the row. The panel is the
  * caller's: `pageTabId` and `pagePanelId` name the pair.
  */
 
-import { ChevronDown } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { arrowScrollBy, scrollEdges, wheelScrollDelta } from '../shell/tab-row-scroll.ts';
 import { ContextMenu, type MenuAnchor } from './context-menu.tsx';
 import { fitTabs } from './lib/fit-tabs.ts';
 
@@ -66,8 +70,14 @@ const MoreWords = () => (
   </>
 );
 
+/** A drag shorter than this is still a press on a tab. */
+const DRAG_PX = 4;
+
 export function PageTabs({ base, label, tabs, current, onPick, marker, sideways = false }: PageTabsProps) {
   const row = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [beyond, setBeyond] = useState<{ readonly start: boolean; readonly end: boolean }>({ start: false, end: false });
+  const drag = useRef<{ readonly x: number; readonly left: number; moved: boolean } | null>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [size, setSize] = useState(UNMEASURED);
@@ -91,7 +101,72 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
     for (const each of [box, ...names.children]) observer.observe(each);
     return () => observer.disconnect();
   }, [tabs]);
+  // SIDEWAYS: which ends have more tabs beyond them (the arrows are drawn only then), the wheel moves the row, and the tab on show is in sight.
+  useEffect(() => {
+    const strip = list.current;
+    if (!sideways || strip === null) return undefined;
+    const look = (): void => {
+      const { start, end } = scrollEdges(strip);
+      setBeyond(held => (held.start === start && held.end === end ? held : { start, end }));
+    };
+    // The shell's own rule: a row with nothing to scroll, or already at the end the wheel pushes toward, leaves the wheel to the page.
+    const wheel = (event: WheelEvent): void => {
+      const by = wheelScrollDelta(event, strip);
+      if (by === null) return;
+      event.preventDefault();
+      strip.scrollLeft += by;
+    };
+    look();
+    strip.addEventListener('scroll', look, { passive: true });
+    strip.addEventListener('wheel', wheel, { passive: false });
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(look);
+    watch?.observe(strip);
+    return () => {
+      strip.removeEventListener('scroll', look);
+      strip.removeEventListener('wheel', wheel);
+      watch?.disconnect();
+    };
+  }, [sideways, tabs]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves when the tab on show changes
+  useEffect(() => {
+    if (!sideways) return;
+    // The row alone is moved (scrollIntoView would move every box around it, the sheet too).
+    const strip = list.current;
+    const element = document.getElementById(pageTabId(base, current));
+    if (strip === null || element === null) return;
+    const box = strip.getBoundingClientRect();
+    const at = element.getBoundingClientRect();
+    strip.scrollLeft += at.left < box.left ? at.left - box.left : at.right > box.right ? at.right - box.right : 0;
+  }, [sideways, base, current, tabs.length]);
   if (tabs.length < 2) return null;
+  const scrollBy = (direction: 1 | -1): void => {
+    const strip = list.current;
+    if (strip !== null) strip.scrollBy({ left: arrowScrollBy(direction, strip.clientWidth), behavior: 'smooth' });
+  };
+  const dragStart = (event: PointerEvent<HTMLDivElement>): void => {
+    const strip = list.current;
+    if (!sideways || strip === null || event.pointerType !== 'mouse' || event.button !== 0) return;
+    drag.current = { x: event.clientX, left: strip.scrollLeft, moved: false };
+  };
+  const dragMove = (event: PointerEvent<HTMLDivElement>): void => {
+    const [strip, held] = [list.current, drag.current];
+    if (strip === null || held === null) return;
+    // A button let go of OUTSIDE the row never says so here: a move with no button down ends the drag.
+    if (event.buttons === 0) {
+      drag.current = null;
+      return;
+    }
+    const by = event.clientX - held.x;
+    if (!held.moved && Math.abs(by) < DRAG_PX) return;
+    held.moved = true;
+    strip.scrollLeft = held.left - by;
+  };
+  const dragEnd = (): void => {
+    const held = drag.current;
+    // The press that ends a drag is no press on the tab under the mouse: it is let go of after the click that follows.
+    if (held?.moved) window.setTimeout(() => (drag.current = null), 0);
+    else drag.current = null;
+  };
   const fit = sideways ? { shown: tabs, hidden: [] } : fitTabs(tabs, size.widths, current, size);
   const names = [...size.widths.values()].reduce((sum, width) => sum + width, 0);
   const close = !sideways && fit.hidden.length > 0 && names <= size.room + size.gap + size.more;
@@ -115,7 +190,34 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
       data-sideways={sideways ? '' : undefined}
       ref={row}
     >
-      <div aria-label={label} className="kt-page-tabs__list" role="tablist">
+      {sideways && beyond.start ? (
+        <button
+          aria-label="Earlier tabs"
+          className="kt-page-tabs__arrow"
+          data-page-tabs-arrow="start"
+          onClick={() => scrollBy(-1)}
+          tabIndex={-1}
+          type="button"
+        >
+          <ChevronLeft aria-hidden="true" size={16} />
+        </button>
+      ) : null}
+      <div
+        aria-label={label}
+        className="kt-page-tabs__list"
+        onClickCapture={event => {
+          if (drag.current?.moved) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onPointerCancel={dragEnd}
+        onPointerDown={dragStart}
+        onPointerMove={dragMove}
+        onPointerUp={dragEnd}
+        ref={list}
+        role="tablist"
+      >
         {shown.map((tab, at) => (
           <button
             aria-controls={pagePanelId(base)}
@@ -137,6 +239,18 @@ export function PageTabs({ base, label, tabs, current, onPick, marker, sideways 
           </button>
         ))}
       </div>
+      {sideways && beyond.end ? (
+        <button
+          aria-label="Later tabs"
+          className="kt-page-tabs__arrow"
+          data-page-tabs-arrow="end"
+          onClick={() => scrollBy(1)}
+          tabIndex={-1}
+          type="button"
+        >
+          <ChevronRight aria-hidden="true" size={16} />
+        </button>
+      ) : null}
       {hidden.length === 0 ? null : (
         <button
           aria-expanded={menu !== undefined}
