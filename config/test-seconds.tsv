@@ -6493,7 +6493,6 @@ int	3.6	packages/app/tests/integration/durian-worker-dev.test.ts
 int	2.1	packages/app/tests/integration/early-arrival/early-arrival.test.ts
 int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
 int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
-int	15.0	packages/app/tests/integration/full-screen-answer.visual.test.ts
 int	24.0	packages/app/tests/integration/full-screen-other.visual.test.ts
 int	24.0	packages/app/tests/integration/full-screen.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
@@ -6529,6 +6528,7 @@ int	5.4	packages/app/tests/integration/settings-narrow.visual.test.ts
 int	15.0	packages/app/tests/integration/status-float-head.visual.test.ts
 int	10.0	packages/app/tests/integration/status-float-wide.visual.test.ts
 int	14.5	packages/app/tests/integration/status-float.visual.test.ts
+int	12.0	packages/app/tests/integration/tabs-row.visual.test.ts
 int	0.3	packages/app/tests/integration/two-release/two-release.test.tsx
 int	1.2	packages/app/tests/integration/unlock-over-sheet.visual.test.ts
 int	0.4	packages/app/tests/integration/vite-config-node-load.test.ts
