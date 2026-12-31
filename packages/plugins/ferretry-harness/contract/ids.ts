@@ -107,7 +107,7 @@ export const PROVIDER_PLAN_FILE = 'provider-plan.json';
 export const HarnessConfigSchema = z.strictObject({
   /** After a daemon restart cut a turn, send one fixed "continue from where you were cut off" prompt. */
   resumeCutTurn: z.enum(['auto', 'always', 'never']).default('auto'),
-  /** `allow-once` runs every tool without asking (free's default: Freehand has no permission layer); `ask` asks per the runtime. */
+  /** `allow-once` runs every tool without asking; `ask` asks per the runtime. `default` is `allow-once` for both modes: nobody is asked until they write `ask`. */
   permissions: z.enum(['default', 'ask', 'allow-once']).default('default'),
   /** Whether a tool result's MCP App is drawn in the chat (Settings › MCP: "Show interactive apps"). Off shows the text only. */
   showApps: z.boolean().default(true),
@@ -115,7 +115,7 @@ export const HarnessConfigSchema = z.strictObject({
 export type HarnessConfig = z.output<typeof HarnessConfigSchema>;
 
 const loosens: Loosens<HarnessConfig> = (before, after) => [
-  ...((before?.permissions ?? 'default') !== 'allow-once' && (after?.permissions ?? 'default') === 'allow-once'
+  ...(before?.permissions === 'ask' && after?.permissions !== 'ask'
     ? ['agents now run every tool without asking']
     : []),
 ];
