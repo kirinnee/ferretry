@@ -36,7 +36,6 @@ describe('settle: one finished check', () => {
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
-    told: 0,
     format: pacificTime,
     ...over,
   });
@@ -155,7 +154,6 @@ describe('settle: the filters’ verdicts (E13)', () => {
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
-    told: 0,
     format: pacificTime,
   };
 

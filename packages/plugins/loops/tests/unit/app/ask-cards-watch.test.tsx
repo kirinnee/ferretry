@@ -26,7 +26,7 @@ const draw = async (client: ReturnType<typeof fakeClient>['client'], digest = DI
 };
 
 describe('the watch card of ask:loops', () => {
-  test('draws the live watch whole: command, folder, how often, limit, its end, what wakes, who is woken', async () => {
+  test('draws the live watch whole: command, folder, how often, time limit, its end, what wakes, who is woken', async () => {
     const long = `./check-oak.sh ${'--flag-with-a-long-name '.repeat(20)}--last`;
     const { client, sent } = fakeClient({ [WATCH]: () => watchRow({}, long) });
     const root = await draw(client);
@@ -57,7 +57,7 @@ describe('the watch card of ask:loops', () => {
     expect(root.querySelector('[data-watch-target]')?.closest('details')).toBeNull();
     expect(root.querySelector('[data-watch-folder]')?.closest('details')).toBeNull();
     const labels = (at: ParentNode | null) => [...(at?.querySelectorAll('dt') ?? [])].map(each => each.textContent);
-    expect(labels(root.querySelector('dl'))).toEqual(['How often', 'Speaks when', 'Until', 'Messages']);
+    expect(labels(root.querySelector('dl'))).toEqual(['How often', 'Speaks when', 'Until']);
     expect(labels(more)).toEqual(['Time limit', 'Started', 'Woken (name written by the ferret)', 'Lead']);
     expect(root.querySelector('[data-watch-target] + [data-watch-folder]')?.textContent).toBe(
       'In folder: /work/pine-ridge',
@@ -73,7 +73,7 @@ describe('the watch card of ask:loops', () => {
     expect([...mounted.container.querySelectorAll('dt')].map(each => each.textContent)).not.toContain('Lead');
   });
 
-  test('says what to look at before a yes, for each kind of target, and how many messages it may send', async () => {
+  test('says what to look at before a yes, for each kind of target', async () => {
     const said: string[] = [];
     for (const [kind, target] of [
       ['command', './check-oak.sh'],
@@ -90,7 +90,7 @@ describe('the watch card of ask:loops', () => {
       const inSight = kind === 'command' || kind === 'file';
       expect(root.querySelector('[data-watch-folder]') !== null).toBe(inSight);
       expect(root.querySelector('[data-watch-more]')?.textContent?.includes('Folder')).toBe(!inSight);
-      expect(root.textContent).toContain('At most 10 a day.');
+      expect(root.textContent).not.toContain('a day.');
       expect(root.querySelector('[data-ask-reject]')?.textContent).toBe('Not needed');
       await mounted?.unmount();
       mounted = null;
@@ -101,8 +101,10 @@ describe('the watch card of ask:loops', () => {
       'It only reads this file.',
       'It only reads this on GitHub.',
     ]);
-    const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved', messagesToday: 10 }) });
-    expect((await draw(client)).textContent).toContain('10 of 10 messages today: what it finds next waits in the Log.');
+    const { client } = fakeClient({ [WATCH]: () => watchRow({ approval: 'approved' }) });
+    const card = (await draw(client)).textContent ?? '';
+    expect(card).not.toContain('messages today');
+    expect(card).not.toContain('a day.');
   });
 
   test('the line over the buttons says what a yes allows: a command runs here, a GitHub watch reads through the account', async () => {
@@ -198,10 +200,10 @@ describe('the watch card of ask:loops', () => {
     expect(sent(WATCH).length).toBe(2);
   });
 
-  test('an open card notices the other command by itself, says nothing of a limit its daemon does not have, and stops reading once settled', async () => {
+  test('an open card notices the other command by itself, says nothing of a count of messages, and stops reading once settled', async () => {
     const clock = installManualClock();
     try {
-      let now = watchRow({ messagesToday: undefined });
+      let now = watchRow({});
       const { client, sent } = fakeClient({ [WATCH]: () => now });
       const root = await draw(client);
       expect(root.textContent).not.toContain('a day.');
