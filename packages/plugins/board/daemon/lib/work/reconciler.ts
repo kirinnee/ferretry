@@ -17,6 +17,7 @@
  *   It is the only thing besides an intent's own undo that runs while the switch is off.
  * - A REFUSAL IS A FACT, written once as the closed intent's outcome and read by the planner as a wait that takes no place.
  */
+import { type BusyCause, busyCauseOf, noRoomWords, waitsForRoomWords } from '@ferretry/core-ferrets/contract';
 import { InstantSchema } from '@ferretry/std';
 import {
   CardSchema,
@@ -55,6 +56,9 @@ import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /** The most steps one intent takes in one tick (a start is launch → commit): a bug cannot spin. */
 const STEP_LIMIT = 4;
+
+/** A start the computer had no room for is made again after this long, for as long as it takes. */
+export const ROOM_WAIT_MS = 60_000;
 
 /** The most launched helpers one task's record keeps (the record only matters while a ferret lives). */
 const MAX_HELPERS = 16;
@@ -131,6 +135,8 @@ export interface ReconcilerPorts {
   ) => Promise<void>;
   /** One line for the task's lead, beside its next message: why nobody was started. It wakes nobody. */
   readonly waits?: (task: Task, why: string) => Promise<void>;
+  /** The same, once, when a start that had waited for room on the computer was made: `ferret` is on it now. */
+  readonly began?: (task: Task, ferret: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /**
@@ -211,6 +217,9 @@ class Tally {
 type Went = 'again' | 'stop';
 
 export class Reconciler {
+  /** The keys of the open starts whose lead has heard that they wait for room on the computer. */
+  readonly #room = new Set<string>();
+
   constructor(private readonly ports: ReconcilerPorts) {}
 
   /** One pass over every open intent, then the orphan sweep. Total: whatever one task or one port does is said in the report and never stops the others. */
@@ -527,9 +536,47 @@ export class Reconciler {
       await this.remember(task, intent, started.value);
       return 'again';
     }
+    const full = busyCauseOf(started.error);
+    if (full !== undefined) {
+      await this.waitForRoom(task, intent, full);
+      return 'stop';
+    }
     this.ports.diagnostics.warn(`no ferret was started for &${task.id}: ${started.error}`);
     await this.paced(task, intent);
     return 'stop';
+  }
+
+  /** Whether this start has waited for room before. A time with no try counted is written by {@link waitForRoom} alone, so it is known after a restart too. */
+  private waitedForRoom(intent: WorkIntent): boolean {
+    return this.#room.has(intent.key) || (intent.attempt === 0 && intent.nextAt !== undefined);
+  }
+
+  /**
+   * The computer has no room now: that is no failed start. No try is counted, however long it lasts, and it is made again a minute later. The task's story and
+   * its lead hear it once.
+   */
+  private async waitForRoom(task: WorkTask, intent: WorkIntent, cause: BusyCause): Promise<void> {
+    const now = this.ports.now();
+    const nextAt = new Date(Date.parse(now) + ROOM_WAIT_MS).toISOString();
+    const first = !this.waitedForRoom(intent);
+    const wrote = await this.write(task.id, current => {
+      const held = current.work.intent;
+      if (held === undefined || held.id !== intent.id || held.outcome !== undefined) return undefined;
+      const next = { ...current, work: { ...current.work, intent: { ...held, nextAt } } } as WorkTask;
+      return first
+        ? withEvent(next, { type: 'note', text: `it waits: ${noRoomWords(cause)}` }, { now, actor: SCHEDULER_ACTOR })
+        : next;
+    });
+    if (!wrote) return;
+    this.#room.add(intent.key);
+    if (first) await this.say(task, async () => await this.ports.waits?.(task, waitsForRoomWords(cause)));
+  }
+
+  /** One line for the lead: a line that cannot be kept is a warning, and never a try of the start it is about. */
+  private async say(task: WorkTask, line: () => Promise<void>): Promise<void> {
+    await line().catch((error: unknown) => {
+      this.ports.diagnostics.warn(`could not keep a line about &${task.id} for its lead: ${wordsOf(error)}`);
+    });
   }
 
   /**
@@ -578,8 +625,12 @@ export class Reconciler {
     });
     if (!wrote || result === undefined) return 'again';
     const assigned = result;
-    if (intent.kind === 'start') tally.started.push({ task: task.id, ferret });
-    else if (intent.kind === 'continue') tally.continued.push({ task: task.id, ferret });
+    if (intent.kind === 'start') {
+      tally.started.push({ task: task.id, ferret });
+      if (this.waitedForRoom(intent)) await this.say(task, async () => await this.ports.began?.(assigned, ferret));
+      this.#room.delete(intent.key);
+    }
+    if (intent.kind === 'continue') tally.continued.push({ task: task.id, ferret });
     if (intent.kind === 'lead' && previous !== ferret) {
       this.ports
         .told(ferret, leadHandOver(task), intent.key, { task: task.id, start: true })
@@ -793,6 +844,7 @@ export class Reconciler {
           } as WorkTask)
         : written;
     });
+    if (wrote) this.#room.delete(intent.key);
     if (wrote && outcome.kind !== 'done') {
       tally.closed.push({ task: task.id, outcome: outcome.kind, why: 'why' in outcome ? outcome.why : '' });
       tally.freed = true;

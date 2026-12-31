@@ -55,6 +55,7 @@ export * from './skill-home.ts';
 export * from './history-pool-home.ts';
 export * from './slots.ts';
 export * from './start-fingerprint.ts';
+export * from './start-room.ts';
 export * from './state.ts';
 export { type CompactAtParse, checkCompactAt, compactAtUnused, parseCompactAt } from './view/compact-at.ts';
 export * from './transfer.ts';

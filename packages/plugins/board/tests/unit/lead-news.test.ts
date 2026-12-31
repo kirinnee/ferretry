@@ -15,6 +15,7 @@ import {
   staysLine,
   toldLine,
   waitsLine,
+  beganLine,
 } from '../../daemon/lib/lead-news/words.ts';
 import { boardTask } from '../support/board.ts';
 
@@ -192,6 +193,8 @@ describe('what a line says', () => {
       '&F12 is still open after your done: it is parked (next: fy task stage F12 done).',
     );
     expect(waitsLine(f12, 'no yes')).toBe('&F12 waits: no yes.');
+    expect(waitsLine(f12, 'no room. You are told.')).toBe('&F12 waits: no room. You are told.');
+    expect(beganLine(f12, 'brisa')).toBe('brisa has started on &F12: it waits no longer.');
     expect(newsWords(['a.', 'b.'])).toBe('Since your last turn: a. b.');
   });
 });

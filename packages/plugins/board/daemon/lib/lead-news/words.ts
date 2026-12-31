@@ -56,7 +56,12 @@ export const partFreeLine = (task: Named): string =>
   `${formatTaskRef(task)} may begin now (next: ${move(task, 'work')}).`;
 
 /** The Board gives a task no ferret by itself; `why` is the reason in its story. */
-export const waitsLine = (task: Named, why: string): string => `${formatTaskRef(task)} waits: ${why}.`;
+export const waitsLine = (task: Named, why: string): string =>
+  `${formatTaskRef(task)} waits: ${why}${why.endsWith('.') ? '' : '.'}`;
+
+/** What waited for room on the computer goes on: the word that was promised with {@link waitsLine}. */
+export const beganLine = (task: Named, helper: string): string =>
+  `${helper} has started on ${formatTaskRef(task)}: it waits no longer.`;
 
 /** Everything new, in one line. */
 export const newsWords = (lines: readonly string[]): string => `Since your last turn: ${lines.join(' ')}`;
