@@ -4,6 +4,7 @@
  * the route. The client is scripted (the routes are `rule-routes.ts`); the shapes are `contract/rules.ts`.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { useRulesEntry } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
@@ -158,6 +159,63 @@ describe('Rules you gave', () => {
     expect(warned.textContent).toContain('1 rules this app cannot read');
     expect(must(warned.querySelector('[data-rules-entry]'), 'the entry').textContent).toBe('Rules (1)');
     expect(warned.querySelector('[data-rule]')).toBeNull();
+  });
+
+  it('two panels of one ferret (the chat’s and the one under an open item) each have an entry: one goes, the way in stays and opens', async () => {
+    const { client } = scripted(() => ({ inForce: [RULE_1, RULE_2] }));
+    let dropSecond = (): void => {};
+    const Both = () => {
+      const [second, setSecond] = useState(true);
+      dropSecond = () => setSecond(false);
+      return (
+        <>
+          <RulesPanel client={client} ferret="f1" />
+          {second ? <RulesPanel client={client} ferret="f1" /> : null}
+          <EntryButton />
+        </>
+      );
+    };
+    mounted = await mount(<Both />);
+    await settle();
+    const entry = () => document.body.querySelector<HTMLButtonElement>('[data-rules-entry]');
+    expect(entry()?.textContent).toBe('Rules (2)');
+    // The item closes: the second panel goes. Its clean-up takes away only its own entry.
+    await interact(async () => dropSecond());
+    await settle();
+    expect(entry()?.textContent, 'the entry of the panel that is left stands').toBe('Rules (2)');
+    await interact(() => entry()?.click());
+    await settle();
+    expect(document.body.querySelectorAll('[data-rule]'), 'and opens the lists').toHaveLength(2);
+  });
+
+  it('with the last rule gone the sheet is shut: the next rule, later, does not open it over the page unasked', async () => {
+    let rules: unknown[] = [RULE_2];
+    const { client, listeners } = scripted(() => ({ inForce: rules }));
+    const root = await show(client);
+    expect(root.querySelectorAll('[data-rule]')).toHaveLength(1);
+    rules = [];
+    await interact(async () => {
+      for (const listener of listeners) listener();
+    });
+    await settle();
+    expect(root.querySelector('[data-rules-entry]')).toBeNull();
+    rules = [RULE_2];
+    await interact(async () => {
+      for (const listener of listeners) listener();
+    });
+    await settle();
+    expect(root.querySelector('[data-rules-entry]')?.textContent).toBe('Rules (1)');
+    expect(root.querySelector('[data-rule]'), 'a new rule opens nothing').toBeNull();
+  });
+
+  it('a tap beside the sheet does not lose a rule that is being changed', async () => {
+    const { client } = scripted(() => ({ inForce: [RULE_2] }));
+    const root = await show(client);
+    await interact(() => must(actOf(root, 'R2', 'Change'), 'Change').click());
+    await settle();
+    await interact(() => must(root.querySelector<HTMLButtonElement>('[aria-label="Close the rules"]'), 'the scrim').click());
+    await settle();
+    expect(root.querySelector('textarea'), 'the box is still there').not.toBeNull();
   });
 
   it('gives no entry without rules: nothing to open', async () => {
