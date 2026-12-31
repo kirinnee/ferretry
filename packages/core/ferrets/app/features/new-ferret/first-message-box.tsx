@@ -52,6 +52,12 @@ export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
   const drawnTold = useRef(onDrawn);
   drawnTold.current = onDrawn;
   useEffect(() => drawnTold.current?.(drawn), [drawn]);
+  // A press while the box is still on its way (its code loads) is kept: the box takes the count it first sees as nothing pressed, so it is handed
+  // the newer one only once it stands, which is when it first tells its files.
+  const [stands, setStands] = useState(false);
+  if (stands && !drawn) setStands(false);
+  const handed = useRef(rest.sendFromHost);
+  if (stands) handed.current = rest.sendFromHost;
   if (!drawn) return fallback;
   // Exactly ONE panel of the slot: a second plugin must not draw a second box.
   const only = placed[0];
@@ -64,9 +70,12 @@ export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
     ...(rest.labelledBy === undefined ? {} : { labelledBy: rest.labelledBy }),
     ...(rest.blocked === undefined ? {} : { blocked: rest.blocked }),
     busy: rest.busy,
-    ...(rest.sendFromHost === undefined ? {} : { sendFromHost: rest.sendFromHost }),
+    ...(handed.current === undefined ? {} : { sendFromHost: handed.current }),
     files: FIRST_MESSAGE_FILES,
-    ...(rest.onFiles === undefined ? {} : { onFiles: rest.onFiles }),
+    onFiles: files => {
+      setStands(true);
+      rest.onFiles?.(files);
+    },
     onSend: rest.onSend,
     onPanelFailed: () => setFailed(true),
   };

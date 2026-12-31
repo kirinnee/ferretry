@@ -3,11 +3,16 @@
  * daemon's own words and ONE button that opens the Sign-ins page, and never a field to type into. A machine with no Agenda lists nothing.
  */
 import { describe, expect, it } from 'bun:test';
-import type { RequestCard } from '@ferretry/app';
-import { DaemonCallError } from '@ferretry/app';
+import type { RequestCard, RequestKind } from '@ferretry/app';
+import { DaemonCallError, useOptionalRouter, useRequestKinds } from '@ferretry/app';
+import { interact, mount, RouterProvider } from '@ferretry/app/testing';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { isValidElement, type ReactElement } from 'react';
-import { mcpRows, mcpSignInKind } from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
+import {
+  mcpRows,
+  mcpSignInKind,
+  McpSignInRequestSource,
+} from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
 
 const AT = '2026-12-28T20:00:00.000Z';
 const KEY = 'mcp.sign-in:abc:def:1';
@@ -37,7 +42,32 @@ const client = (rows: readonly object[], wholes: Record<string, object>, down = 
 const cards = async (c: ReturnType<typeof client>): Promise<readonly RequestCard[]> =>
   await mcpSignInKind(c as never, () => undefined).list();
 
+/** The kinds the window saw over one step to another page. */
+const kindsOverAStep = async (): Promise<ReadonlySet<RequestKind>> => {
+  const seen = new Set<RequestKind>();
+  let step: ((to: string) => void) | undefined;
+  const machine = client([], {}) as never;
+  function Window() {
+    step = useOptionalRouter()?.navigate;
+    const kinds = useRequestKinds('m');
+    for (const kind of kinds) seen.add(kind);
+    return <McpSignInRequestSource client={machine} daemon="m" />;
+  }
+  const mounted = await mount(
+    <RouterProvider>
+      <Window />
+    </RouterProvider>,
+  );
+  await interact(() => step?.('/d/m/board'));
+  await mounted.unmount();
+  return seen;
+};
+
 describe('MCP sign-in Requests in the window', () => {
+  it('stays the same kind when the person goes to another page: a new one makes the window read it again', async () => {
+    expect((await kindsOverAStep()).size).toBe(1);
+  });
+
   it('lists its own open Requests by key (sign in again AND sign in tonight, both marked Requests by the table); every other row stays on its page', async () => {
     const list = await cards(
       client(

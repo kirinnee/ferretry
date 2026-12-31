@@ -203,17 +203,16 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
 
 /** Mounted once per paired machine (`shell.background`): gives that machine's login Requests to the window. Draws nothing. */
 export function LoginSignInRequestSource({ daemon, client }: BackgroundViewProps) {
-  const router = useOptionalRouter();
+  // The function alone, not the router: that one is new at every step, and a new kind makes the window read it again.
+  const navigate = useOptionalRouter()?.navigate;
   const kind = useMemo(
     () =>
       loginSignInKind(client, login => {
         const page = daemonSettingsHref(daemon, 'logins', 'logins');
         const machine = encodeURIComponent(daemon);
-        router?.navigate(
-          login === undefined ? page : `${page}#machines/${machine}/sign-ins/${encodeURIComponent(login)}`,
-        );
+        navigate?.(login === undefined ? page : `${page}#machines/${machine}/sign-ins/${encodeURIComponent(login)}`);
       }),
-    [client, daemon, router],
+    [client, daemon, navigate],
   );
   useRegisterRequestKind(daemon, 'logins.sign-in', kind, 'POST /v1/logins/sign-in');
   return null;
