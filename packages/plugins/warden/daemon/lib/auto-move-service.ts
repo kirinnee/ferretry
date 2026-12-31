@@ -1265,6 +1265,8 @@ export class WardenAutoMoveService {
 
     let target: FleetRuntimeView;
     let reading: string | undefined;
+    /** Logins was asked for the target's number in this look (or within the hour of one that found none) and the number is still not there. */
+    let askedAnew = false;
     let facts: PackFleetFacts;
     if (endedKey !== undefined && wave !== undefined) {
       // A resting login's number is nearly always older than the rule: ask Logins for a fresh one of the marked targets first, as at a
@@ -1279,10 +1281,24 @@ export class WardenAutoMoveService {
         trigger: 'login_ended',
       });
       const readyEnded = rankedEnded.ready;
-      const askedEnded = await this.freshNumbers(subject, readyEnded, wave.facts, config, nowMs);
+      // The ask goes to every login that could take the ferret but for an OLD number: its ceiling under the floor must not keep it from being read anew.
+      const askedEnded = await this.freshNumbers(
+        subject,
+        rankMoveTargets({
+          source: subject,
+          facts: wave.facts,
+          targets: settings.targets,
+          minHeadroomPercent: 0,
+          trigger: 'login_ended',
+        }).ready,
+        wave.facts,
+        config,
+        nowMs,
+      );
       if (askedEnded.facts !== undefined) {
         wave.facts = askedEnded.facts;
         this.lookFacts = askedEnded.facts;
+        askedAnew = true;
       }
       // Only for a marked PAIR (this login too) whose target's number is old and no marked target has a number now: the minute is silent, the
       // hour parks the ferret as "no login could take it" with ONE line to its lead, and no question. An unmarked pair is the question as ever.
@@ -1310,20 +1326,23 @@ export class WardenAutoMoveService {
       // The facts of THIS look: the ones a ferret's ask already refreshed (every later ferret of the look sees them too, with or without a
       // wave), else the wave's, else one read.
       facts = this.lookFacts ?? wave?.facts ?? (await this.factsOfThisLook());
-      const rank = (known: PackFleetFacts) =>
+      const rank = (known: PackFleetFacts, floor = settings.minHeadroomPercent) =>
         rankMoveTargets({
           source: subject,
           facts: known,
           targets: settings.targets,
-          minHeadroomPercent: settings.minHeadroomPercent,
+          minHeadroomPercent: floor,
         });
       let ranked = rank(facts);
-      const asked = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
+      // A login whose OLD number shows at most a few percent left is not "full": it is unread. It is asked about like any other, so the floor is
+      // held against the number that comes back, never against the one that is too old to say.
+      const asked = await this.freshNumbers(subject, rank(facts, 0).ready, facts, config, nowMs);
       if (asked.facts !== undefined) {
         facts = asked.facts;
         ranked = rank(facts);
         this.lookFacts = asked.facts;
         if (wave !== undefined) wave.facts = asked.facts;
+        askedAnew = true;
       }
       const ready =
         subject.near === undefined
@@ -1420,17 +1439,10 @@ export class WardenAutoMoveService {
         noFreshReading(first, facts) !== undefined &&
         allowedMove(facts, subject.agent, first) !== undefined
       ) {
+        // The hour of a read that found no room: the login it could not read says nothing against it, so it takes the ferret (below).
         if (asked.paused === 'minute') return { memory, moved: false };
-        const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
-        const cause: LeadCause = {
-          kind: 'cannot_move',
-          from: subject.agent,
-          because,
-          why: { code: 'no_login', tried: triedLine(ranked.tried) },
-          ...resetFacts(subject, config, nowMs),
-        };
-        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, ranked.tried);
       }
+      askedAnew ||= asked.paused === 'hour';
       target = first;
       // A near-limit target was judged on its own 90 s rule above; the 30 s rule would turn a marked pair into a question.
       reading = subject.near === undefined ? noFreshReading(first, facts) : undefined;
@@ -1458,10 +1470,11 @@ export class WardenAutoMoveService {
       memory.loginNo?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))] !== undefined
     )
       return await this.waitsBehind(subject, config, target, memory, nowMs, because, 'no');
+    // A number that could not be had after the ask is no reason to ask the person: the login counts as usable until it says it is full.
+    const unread = reading !== undefined && !askedAnew;
     const allowed =
       yesTarget === target.wrapper ||
-      (!(proposedFrom(memory, subject) || reading !== undefined) &&
-        allowedMove(facts, subject.agent, target) !== undefined);
+      (!(proposedFrom(memory, subject) || unread) && allowedMove(facts, subject.agent, target) !== undefined);
     if (!allowed) {
       // A working ferret is never asked about: it works on, and the question is put when it rests or is cut.
       if (subject.working === true) return { memory, moved: false };
@@ -1473,7 +1486,18 @@ export class WardenAutoMoveService {
     // Between two marked logins, or on a Yes for the whole login: a page with the owner holds it, as any hold did, until it is given back.
     if (pageOnly && owner !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
-    const result = await this.carryOut(subject, config, memory, nowMs, target, because);
+    const result = await this.carryOut(
+      subject,
+      config,
+      memory,
+      nowMs,
+      target,
+      because,
+      undefined,
+      false,
+      undefined,
+      askedAnew,
+    );
     if (!result.moved) return result;
     // By LOGIN, never by runtime: an added login brings a runtime of its own name, and both fill the same windows.
     const login = target.credential.id;
@@ -2447,6 +2471,8 @@ export class WardenAutoMoveService {
     askId?: string,
     /** The owner's Yes was already taken and its ask is closed: it is checked as the one answered ask, not as an open one. */
     closedYes = false,
+    /** Logins was asked for the target's number just before and brought none: that is no reason to ask the person. */
+    unreadOk = false,
   ): Promise<FinalGate> {
     const facts = await this.ports.facts();
     const seen = await this.ports.approvals(subject.id, subject.agent, 0);
@@ -2535,7 +2561,7 @@ export class WardenAutoMoveService {
     const yes =
       subject.trigger === 'login_ended' &&
       memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, 0))]?.to === target.wrapper;
-    if (askId === undefined && !yes && (allowed === undefined || reading !== undefined)) {
+    if (askId === undefined && !yes && (allowed === undefined || (reading !== undefined && !unreadOk))) {
       const why = askedWhy(facts, subject.agent, target);
       return {
         kind: 'propose',
@@ -2562,6 +2588,8 @@ export class WardenAutoMoveService {
     approved = false,
     /** An owner's Yes: the proposal's episode, and (when it is carried on from its wait) the wait itself. */
     yes?: { readonly episode: string; readonly near?: boolean; readonly resume?: ApprovedWait },
+    /** The target's number was asked for just before and could not be had: the login counts as usable until it says it is full. */
+    unreadOk = false,
   ): Promise<Considered> {
     // A Yes carried on from its wait has no open question left: a hold it meets says the move goes by itself.
     const byItself = yes?.resume !== undefined;
@@ -2599,6 +2627,7 @@ export class WardenAutoMoveService {
         memory,
         askId,
         yes?.resume !== undefined,
+        unreadOk,
       ).catch(error => ({
         kind: 'hold' as const,
         why: `the live move checks could not be read (${failureMessage(error)}). The Warden will check again.`,

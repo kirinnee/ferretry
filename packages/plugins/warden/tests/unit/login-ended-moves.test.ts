@@ -445,16 +445,13 @@ describe('login_ended moves', () => {
     should(r.proposed).have.length(0);
   });
 
-  it('should tell the lead ONE line for a second ferret of the look while the hour holds the ask, ask the owner for the first only, and move it after the hour', async () => {
+  it('should move the first ferret with no question when the read brings no newer number, and ask nobody for the one that waits behind it', async () => {
     const names = ids(2);
     const base = world();
-    let at = NOW;
-    let fresh = false;
     const r = rig(base, onDead(names), {
       facts: () =>
         ({
           ...base,
-          now: new Date(at).toISOString(),
           credentials: base.credentials.map(each =>
             three.includes(each.id)
               ? {
@@ -462,36 +459,21 @@ describe('login_ended moves', () => {
                   allowAutoMove: true as const,
                   ...(each.id === 'claude-4-login'
                     ? {}
-                    : { usage: { ...measured(20).usage, at: new Date(fresh ? at : NOW - 5 * 60_000).toISOString() } }),
+                    : { usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
                 }
               : each,
           ),
         }) as ReturnType<typeof world>,
-      refresh: () => {
-        if (at > NOW) fresh = true;
-      },
+      refresh: () => undefined,
     });
     await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
-    should(r.moves).have.length(0);
-    // The first ferret is asked about (the read found nothing newer); the second is not: its lead hears one line, nobody is asked.
-    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
-    const parkedLines = () =>
-      r.leads.filter(lead => lead.causeKey.startsWith('login_ended|claude-4-wrapper|no_target'));
-    should(parkedLines()).have.length(1);
-    // The same look again, still inside the hour: the same one line (the lead's own dedupe holds the key), still nobody asked.
-    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
-    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
-    should(new Set(parkedLines().map(lead => lead.causeKey))).have.property('size', 1);
-    // The second ferret is PARKED where it is (found again when its login is signed in again), never silent without a trace.
-    should(
-      Object.values(ends(r))
-        .map(end => end.phase)
-        .sort(),
-    ).deepEqual(['parked', 'parked']);
-    // After the hour the first look asks again, the number is fresh, and the second ferret moves.
-    at = NOW + 61 * 60_000;
-    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: at });
-    should(r.moves.map(move => move.sessionId)).deepEqual(['f1']);
+    // The ask brought no newer number: a marked login that did not answer counts as usable until it says it is full.
+    should(r.proposed).have.length(0);
+    should(r.moves.map(move => move.sessionId)).deepEqual(['f0']);
+    // The one that finds the login taken in this look is parked, never asked about: nobody gets a question.
+    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: NOW + 70_000 });
+    should(r.proposed).have.length(0);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
   });
 
   it('should move three ferrets onto the marked login with a fresh number while the other marked login never answers, with no question', async () => {
@@ -671,7 +653,7 @@ describe('login_ended moves', () => {
     should(new Set(r.leads.map(lead => lead.causeKey))).have.property('size', 2);
   });
 
-  it('should leave a marked pair as the question, once, when the ask fails', async () => {
+  it('should move a marked pair by itself, and ask nobody, when the ask fails', async () => {
     const base = world();
     const r = rig(base, onDead(['f0']), {
       facts: () =>
@@ -695,8 +677,8 @@ describe('login_ended moves', () => {
     });
     await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
     await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW + 10_000 });
-    should(r.moves).have.length(0);
-    should(r.proposed).have.length(1);
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(1);
   });
 
   it('should move nothing while login_ended is not a trigger, and remember its stay for approval recovery', async () => {
