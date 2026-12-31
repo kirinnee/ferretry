@@ -37,6 +37,7 @@ import {
   nearNoRoomWords,
   nearTargets,
   pickMostRoomNear,
+  wordsIfCut,
 } from './auto-move-near.ts';
 import { BreakPassedError, WORKING_ROUND_EVERY_MS, workingMoveNote } from './auto-move-working.ts';
 import type { AgentJob, FleetRuntimeView, PackFleetFacts } from './foreign.ts';
@@ -2649,8 +2650,10 @@ export class WardenAutoMoveService {
     const waitStarted = waiting?.from === subject.agent ? instantMs(waiting.at) : undefined;
     // A job that ended by itself ends the wait: the move goes on at once, and a later job starts a wait of its own. While the ferret WORKS
     // (a message is tried on the full login), no job named is no job ended: the list holds only what is surely seen, and a try that is then
-    // refused would leave the wait to begin anew.
-    if (jobs.length === 0 && waiting !== undefined && subject.working !== true)
+    // refused would leave the wait to begin anew. One near its limit only may have begun to work since it was looked at: under a
+    // limit whose reset is known `settle` ends its wait.
+    const mayWork = subject.working === true || (subject.near !== undefined && waiting?.reset !== undefined);
+    if (jobs.length === 0 && waiting !== undefined && !mayWork)
       memory = withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
     const stopping = jobs.length > 0 && !approved ? await this.jobsStopped(config) : { from: undefined, never: '' };
     if (jobs.length > 0 && !approved) {
@@ -2801,14 +2804,17 @@ export class WardenAutoMoveService {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
-      // A resting ferret moved before the cut gets no note: its turn is over, and a first message would start one nobody asked for.
+      // A resting ferret moved before the cut gets no note: its turn is over, and a first message would start one nobody asked for. Whether
+      // it was over is read once more when the pane is gone: the cut can fall between the look and the move.
       await this.ports.move(subject.id, {
         agent: target.wrapper,
         from: subject.agent,
         ...(subject.near === undefined ? { note } : {}),
         ...(subject.working === true
           ? { note: workingMoveNote(subject.agent, target.wrapper, because), atBreak: true as const }
-          : {}),
+          : subject.near === undefined
+            ? {}
+            : { noteIfCut: wordsIfCut(subject, target.wrapper, because, nowMs) }),
         keep: gate.keep,
       });
     } catch (error) {
