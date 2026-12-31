@@ -624,12 +624,16 @@
 /* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
 .fy-page-drawing,
 .fy-page-picture {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--gap-xs);
   margin: var(--gap-md) 0;
+}
+.fy-page-drawing {
+  gap: 0;
 }
 .fy-page-drawing > :first-child {
   align-self: stretch;
@@ -661,19 +665,44 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-button.fy-page-source__name {
-  min-height: var(--control-h);
+/* On the upper edge of the drawing, half outside it: over nothing the drawing says, and with no line of its own. */
+.fy-page-source__sign {
+  position: absolute;
+  z-index: 1;
+  top: -12px;
+  right: var(--gap-sm);
+  display: grid;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 0;
   cursor: pointer;
 }
-@media (pointer: coarse) {
-  button.fy-page-source__name {
-    min-height: 44px;
+/* A finger needs more room than the sign shows. */
+.fy-page-source__sign::after {
+  position: absolute;
+  inset: -10px;
+  content: '';
+}
+:is(.fy-page-drawing, .fy-page-picture):is(:hover, :focus-within) .fy-page-source__sign,
+.fy-page-source__sign[aria-expanded='true'] {
+  opacity: 1;
+}
+/* Folded, it is the sign alone, so nothing under the drawing makes room for it. */
+.fy-page-source[data-source='folded'] {
+  display: contents;
+}
+.fy-page-source__text {
+  margin-top: var(--gap-xs);
+}
+/* Nothing hovers there: the sign is always in sight. */
+@media (hover: none) {
+  .fy-page-source__sign {
+    opacity: 1;
   }
 }

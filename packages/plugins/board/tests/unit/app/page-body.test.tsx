@@ -85,13 +85,22 @@ const fire = async (element: Element | null, type: string): Promise<void> => {
   });
 };
 
+it('draws slanted words slanted, and the yes still waits for every sign of the text', async () => {
+  const { root, told } = await show('The shed keeps the _old_ hose, *not* moss_green or __init__.');
+  expect([...root.querySelectorAll('em')].map(each => each.textContent)).toEqual(['old', 'not']);
+  expect(root.textContent).toContain('keeps the old hose, not moss_green or __init__.');
+  expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
+});
+
 describe('a drawing on a page of a design', () => {
   it('holds no yes back, and has its source a press away while the version waits too', async () => {
     const { root, told } = await show(`Before.\n\n${DRAWING}\n\nAfter.`);
     expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
     const source = root.querySelector('[data-source]') as HTMLElement;
     expect(source.dataset.source).toBe('folded');
-    expect(source.querySelector('.fy-page-source__name')?.tagName).toBe('BUTTON');
+    // One small sign in the corner of the drawing, and no line of its own.
+    expect(source.textContent).toBe('');
+    expect(source.querySelector('button.fy-page-source__sign svg')).not.toBeNull();
     expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
     await fire(source.querySelector('button'), 'click');
     // The word behind the block's mark is read there too.
@@ -101,8 +110,8 @@ describe('a drawing on a page of a design', () => {
 
   it('has its source a press away when nobody is asked for a yes', async () => {
     const { root, told } = await show(DRAWING, { waits: false });
-    const name = root.querySelector('.fy-page-source__name');
-    expect(name?.textContent).toBe('Source, 2 lines');
+    const name = root.querySelector('.fy-page-source__sign');
+    expect(name?.getAttribute('aria-label')).toBe('Source, 2 lines');
     expect(name?.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-source]')?.textContent).not.toContain('dry -> wet');
     expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });

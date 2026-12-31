@@ -262,7 +262,7 @@ test('forty pages and twenty pictures: the first page is there at once, the last
     .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
   expect(drawnWidths).toEqual([320]);
   // What a drawing was made of is a press away, and no yes waits for it.
-  await page.locator('[data-page-drawing] button.fy-page-source__name').click();
+  await page.locator('[data-page-drawing] button.fy-page-source__sign').click();
   expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
   expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
     'The bed stands north to south.',
