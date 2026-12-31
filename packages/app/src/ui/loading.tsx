@@ -36,7 +36,8 @@ export interface LoadingGate {
 }
 
 /**
- * HOLDS A LOADER STEADY. Returns whether the loader should be MOUNTED for a wait that is `active`; the stylesheet keeps a
+ * HOLDS THE LOADER OF A PRESS STEADY (a button that saves, a step that is marked busy), where a mark that came and went would blink and
+ * nothing waits behind it. NEVER for content: a page or a panel that has come is drawn, and its loader goes with the read. Returns whether the loader should be MOUNTED for a wait that is `active`; the stylesheet keeps a
  * freshly mounted loader invisible for the same delay, so the two together give:
  *  - a wait that ends inside `delay` mounts nothing that was ever seen (no flash);
  *  - a wait that outlasts it is held until `delay + fade + min` after it began (so it is fully shown for `min`), however soon the answer arrives (no blink);

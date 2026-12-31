@@ -35,6 +35,9 @@ import { indexSurfaces, type SurfaceEntry } from '../surfaces/registry.ts';
 import { hidesUi, withoutUi } from '../surfaces/simple-mode-ui.ts';
 import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
+import { KeptAnswers, noteClientKept } from '../kept/kept-answers.ts';
+import { dropAfterWrites } from '../kept/kept-client.ts';
+import { keptPlaceOf } from '../kept/kept-rule.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
 import { AppHookCache, appHookProviders } from '../surfaces/app-hooks.ts';
 import type { SettingBinding } from './setting-bindings.ts';
@@ -228,6 +231,8 @@ export class ShellRuntime {
   readonly #shape: ShapeMemory | undefined;
   readonly #held: HeldStores | undefined;
   readonly #drafts: DraftStores | null | undefined;
+  /** The last answers the screens of a machine show at the press (`kept/kept-answers.ts`), wiped with its held reads. */
+  readonly #kept = new Map<string, KeptAnswers>();
   readonly #syncPorts: SyncPorts | undefined;
   readonly #syncs = new Map<string, DeviceSync>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
@@ -1027,6 +1032,7 @@ export class ShellRuntime {
       if (!saidNothing(client.inventory) && live !== heldStandings) {
         heldStandings = live;
         // What a plugin was allowed to say may have narrowed: nothing it said before is drawn again. The whole store goes.
+        this.#kept.get(paired.daemon)?.forget();
         void this.#held?.for(paired.daemon).wipe();
       }
       if (live !== drawnStandings) {
@@ -1073,11 +1079,25 @@ export class ShellRuntime {
     await client.start();
   }
 
+  #keptOf(daemon: string): KeptAnswers {
+    let kept = this.#kept.get(daemon);
+    if (kept === undefined) {
+      kept = new KeptAnswers(route => {
+        const declared = this.#routes.get(route);
+        return declared === undefined ? 'never' : keptPlaceOf(route, declared.noStore === true);
+      }, this.#held?.for(daemon));
+      this.#kept.set(daemon, kept);
+    }
+    return kept;
+  }
+
   #clientFor(daemon: string, packageId: string, origin: ClientOrigin): ShellPluginClient | undefined {
     const connection = this.#connections.get(daemon);
     if (connection?.kind !== 'connected') return undefined;
-    const client = connection.client.forPackage(packageId, { origin });
+    const kept = this.#keptOf(daemon);
+    const client = dropAfterWrites(connection.client.forPackage(packageId, { origin }), kept);
     noteClientDaemon(client, daemon);
+    noteClientKept(client, kept);
     // Only Ferrets keeps drafts (of its own files): no other plugin is handed the door (a guard against mistakes, not a wall: plugins
     // share the page's origin, `docs/security/held-drafts.md`).
     if (this.#drafts !== undefined && packageId === 'ferrets')
@@ -1091,6 +1111,7 @@ export class ShellRuntime {
     held.transport.close?.();
     this.#connections.set(daemon, why === 'replaced' ? { kind: 'refused', replaced: true } : { kind: 'refused' });
     this.#shape?.clear(daemon);
+    this.#kept.get(daemon)?.forget();
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
     // Drafts go only when the daemon at the address is not the one paired. A `4403` is a cleartext word a relay can forge
@@ -1232,6 +1253,8 @@ export class ShellRuntime {
     this.#syncs.delete(daemon);
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
+    this.#kept.get(daemon)?.forget();
+    this.#kept.delete(daemon);
     void this.#held?.forget(daemon);
     void this.#drafts?.forget(daemon);
     this.#grants.drop(daemon);
