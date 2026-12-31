@@ -1326,6 +1326,25 @@ describe('a lead that never reads its notice', () => {
     should(h.nudges[2]?.message).endWith('No reply is needed.');
   });
 
+  it('should say that the owner’s notice of a hang stands only when it was written, so that it is tried again', async () => {
+    const h = harness(HANGING());
+    const notice = {
+      sessionId: 'child',
+      sourceRef: 'warden-hang',
+      subject: 'child does not answer',
+      why: 'Nobody helped.',
+    };
+    const stands = async (noteOwner: () => Promise<string>): Promise<boolean> => {
+      Object.assign(h.ports, { noteOwner });
+      return await h.teller.noteHang(notice);
+    };
+    should(await stands(async () => 'created')).be.true();
+    should(await stands(async () => 'unchanged')).be.true();
+    should(await stands(async () => 'rejected')).be.false();
+    should(await stands(async () => 'offline')).be.false();
+    should(await stands(async () => await Promise.reject(new Error('disk full')))).be.false();
+  });
+
   it('should buzz for one that nobody leads, and for no other: a loop, one with a lead, one that died', async () => {
     const alone = view({ id: 'child', status: 'running' });
     const pings = async (fleet: readonly WardenSessionView[], cause: LeadCause): Promise<unknown[]> => {
