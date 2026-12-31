@@ -44,7 +44,8 @@ export const createStatusPanel =
   ({ subject }) => {
     const { read, reload } = useFerret(client, subject);
     const compact = useLayoutMode() === 'drawer';
-    return read.kind === 'ready' ? (
+    // A state from before is never drawn as the state now.
+    return read.kind === 'ready' && read.kept !== true ? (
       <span className="fy-ferret-statusline">
         <FerretStatus compact={compact} ferret={read.ferret} />
         <FerretLifecycle client={client} compact={compact} ferret={read.ferret} reload={reload} />
