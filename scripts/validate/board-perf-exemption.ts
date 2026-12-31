@@ -19,6 +19,8 @@ const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-ends-real-asks.test.ts',
   // Which item tells the result of a task, over the REAL Asks: it files an item under its ferret and never under a task.
   'packages/plugins/board/tests/integration/board/told-once-real-asks.test.ts',
+  // One ferret asks once whether to commit, over the REAL Asks and a real git folder: the question is changed and taken off by the store's own compare.
+  'packages/plugins/board/tests/integration/board/one-commit-question.test.ts',
   // The made-up store of Asks and Board that every tidy-up proves "nothing of the owner's is lost" with: it writes Asks through its real routes and service.
   'packages/plugins/board/tests/support/owner-words/store.ts',
 ];

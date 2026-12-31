@@ -136,7 +136,7 @@ const rig = () => {
     },
     change: async () => world.change,
     outgrown: async () => world.outgrown,
-    sayNotCommitted: async each => {
+    sayNotCommitted: async (_task, each) => {
       world.asked.push(each.id);
       return world.takes;
     },

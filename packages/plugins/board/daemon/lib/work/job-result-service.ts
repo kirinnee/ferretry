@@ -19,7 +19,6 @@ import {
   isHisJob,
   isTiny,
   type OwnItem,
-  parseResultEntry,
   plainWords,
   resultEntry,
   resultWords,
@@ -65,6 +64,10 @@ export interface ResultPorts {
     known(entry: string): Promise<boolean>;
     /** Puts what the program knows on an item of the ferret; `false`: it takes nothing more. */
     addFact?(ferret: string, item: string, fact: ItemFact, key: string): Promise<boolean>;
+    /** Whether this ferret holds no other open task, as far as anybody knows; not known is no. */
+    onlyTask?(ferret: string, task: TaskId): Promise<boolean>;
+    /** Whether an older open item asks about the commit for this one too (`commit-question-service.ts`). */
+    shared?(item: OwnItem, holder: string, key: string): Promise<boolean>;
   };
   readonly road: {
     readonly look: (words: readonly RoadWord[]) => Promise<ReadonlyMap<string, RoadEnd>>;
@@ -234,7 +237,7 @@ export class ResultService {
     if (asked === undefined && this.ports.notCommitted !== undefined && since < LONG_ENOUGH_MS) return 'later';
     const notCommitted = asked === true;
     if (told.length > 0) {
-      if (notCommitted) await this.sayNotCommitted(told, ferret, entry);
+      if (notCommitted) await this.sayNotCommitted(task.id, told, ferret, entry);
       return 'told';
     }
     return {
@@ -323,10 +326,9 @@ export class ResultService {
   }
 
   /** The ferret told him, and git knows more: the item he still has open says it, else the newest. */
-  private async sayNotCommitted(told: readonly OwnItem[], ferret: string, entry: string): Promise<void> {
+  private async sayNotCommitted(id: TaskId, told: readonly OwnItem[], ferret: string, entry: string): Promise<void> {
     // The item that NAMES this job first, then the open one, then the newest: another small job of the same file is not this one.
-    const id = parseResultEntry(entry);
-    const names = (each: OwnItem): number => (id !== undefined && each.tasks.includes(id) ? 1 : 0);
+    const names = (each: OwnItem): number => (each.tasks.includes(id) ? 1 : 0);
     // When an item names this job, only those count: an item of another job of the same ferret that offers the commit does not answer for this one.
     const named = told.filter(each => names(each) === 1);
     const scope = named.length > 0 ? named : told;
@@ -334,15 +336,20 @@ export class ResultService {
       (one, other) => Number(other.open) - Number(one.open) || Date.parse(other.at) - Date.parse(one.at),
     );
     if (item === undefined || scope.some(each => each.offersCommit)) return;
-    await this.askCommit(item, ferret, `${entry}:${String(this.ports.now())}`);
+    await this.askCommit(id, item, ferret, `${entry}:${String(this.ports.now())}`);
   }
 
   /** Puts the fact and the question on one item of the ferret; `false`: it has them already, or takes nothing more. */
-  async askCommit(item: OwnItem, ferret: string, key: string): Promise<boolean> {
+  async askCommit(id: TaskId, item: OwnItem, ferret: string, key: string): Promise<boolean> {
     const fact = missingFact(item);
     if (fact === undefined) return false;
+    if ((await this.ports.items.shared?.(item, ferret, key)) === true) return true;
+    // An item that names no task gets this one, so the task says that it waits for the owner: only where it can be about no other.
+    const link =
+      item.tasks.length === 0 && ((await this.ports.items.onlyTask?.(ferret, id)) ?? false) ? { task: id } : {};
     // On the item of whoever raised it: the lead's, when a helper holds the task.
-    return (await this.ports.items.addFact?.(item.by ?? ferret, item.id, fact, `${key}:${item.id}`)) ?? false;
+    const asked = this.ports.items.addFact?.(item.by ?? ferret, item.id, { ...fact, ...link }, `${key}:${item.id}`);
+    return (await asked) ?? false;
   }
 
   /** He pressed Commit it on the Board's own item. */

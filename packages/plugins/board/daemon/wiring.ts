@@ -232,6 +232,8 @@ export interface BoardWorld {
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   readonly leadNews: LeadNewsWiring;
+  /** Beside a message to a ferret whose item asks about a commit: where another change goes. */
+  readonly commitWord: (ferret: string) => Promise<string | undefined>;
   readonly pulls: PullsWiring;
   readonly notices: Notices;
   /** What Loops has to say about a ferret's work. */
@@ -1151,6 +1153,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
     leadNews,
+    commitWord: async ferret => await builtFirst.commitWord(ferret),
     pulls,
     notices,
     othersWords: othersWords({ door, unread }),

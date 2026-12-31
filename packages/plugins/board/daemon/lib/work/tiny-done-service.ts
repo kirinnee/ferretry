@@ -25,7 +25,7 @@ export interface TinyDonePorts {
   /** Whether its lead was asked just now if it is still tiny (`outgrown.ts`), which is once. */
   readonly outgrown: (id: TaskId) => Promise<boolean>;
   /** Says on that item that the change is not committed and asks what to do; `false`: it says so already, or takes nothing more. */
-  readonly sayNotCommitted: (item: OwnItem, ferret: string, key: string) => Promise<boolean>;
+  readonly sayNotCommitted: (task: TaskId, item: OwnItem, ferret: string, key: string) => Promise<boolean>;
   /** The owner has the result and the task stands at work: a line in its story and one for its lead, once for each `round` at work. */
   readonly told: (task: Task, round: number) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -87,7 +87,7 @@ export class TinyDoneService {
     if (
       told.answered === undefined &&
       isNotCommitted(change) === true &&
-      (await this.ports.sayNotCommitted(told, ferret, `${id}:${String(this.ports.now())}`))
+      (await this.ports.sayNotCommitted(id, told, ferret, `${id}:${String(this.ports.now())}`))
     )
       return true;
     await this.ports.told(task, task.history.findLast(event => event.type === 'staged')?.seq ?? 0);

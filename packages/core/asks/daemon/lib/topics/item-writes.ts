@@ -3,6 +3,7 @@ import {
   type AgendaRoundWrite,
   type ItemCreate,
   type ItemFact,
+  type ItemFactChange,
   ItemCreateSchema,
   type ItemReplace,
   ItemReplaceSchema,
@@ -44,6 +45,7 @@ import { answeredLike, likeSentence, nearItems } from '../near.ts';
 import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
+  itemWithFactChanged,
   comparedOfItem,
   comparedOfStored,
   inItemWords,
@@ -769,16 +771,31 @@ export async function tickItem(
  * A fact the program knows goes on the item in which `by` told its result ({@link itemWithFact}), through the one door and under the etag just read:
  * a write in between is refused there, and the caller tries again.
  */
-export async function addFact(
+export const addFact = async (
   ctx: TopicsContext,
   ref: AskRef,
   fact: ItemFact,
   meta: RequestMeta & { readonly by: string },
+): Promise<boolean> => await writeFact(ctx, ref, meta, read => itemWithFact(read, fact));
+
+/** The same door for a fact that changes, or that is over ({@link itemWithFactChanged}). */
+export const changeFact = async (
+  ctx: TopicsContext,
+  ref: AskRef,
+  change: ItemFactChange,
+  meta: RequestMeta & { readonly by: string },
+): Promise<boolean> => await writeFact(ctx, ref, meta, read => itemWithFactChanged(read, change));
+
+async function writeFact(
+  ctx: TopicsContext,
+  ref: AskRef,
+  meta: RequestMeta & { readonly by: string },
+  written: (read: AgendaRead) => ReturnType<typeof itemWithFact>,
 ): Promise<boolean> {
   const read = await readAgenda(ctx, ref, { existing: false });
   // One that was joined is read on the other item, which is another ferret's: no fact is put on that one.
   if (read === undefined || read.lead !== meta.by || read.joinedInto !== undefined) return false;
-  const item = itemWithFact(read, fact);
+  const item = written(read);
   if (item === undefined) return false;
   return (await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false })).changed;
 }

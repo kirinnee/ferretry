@@ -25,7 +25,7 @@ gets one `type: got-it` item holding the answer (`now` = the answer, then one li
 open; their exact words in the `more` of its Context box; asked in the chat, the answer is written there first, then the item, and the chat ends "It also stands on ^A3.", the line with the question only when other messages lie between); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
 `--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
-The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`): that the change it reports is not committed ([Board](board.md)). What the ferret told stays whole; only its Got it sentence and its `after` give way to the question.
+The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`): that the change it reports is not committed ([Board](board.md)). What the ferret told stays whole; only its Got it sentence and its `after` give way to the question. It may change that fact or take it off again (`changeFact`), only while it stands there word for word and the item is open.
 
 ## The one Inbox
 

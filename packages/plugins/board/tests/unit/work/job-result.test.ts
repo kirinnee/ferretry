@@ -377,6 +377,9 @@ const rig = (task: Task | undefined = job()) => {
     facts: [] as { item: string; line: string | undefined; offer: boolean }[],
     /** In whose name each fact was put on an item. */
     factBy: [] as string[],
+    /** The task the program linked on an item, for each fact. */
+    links: [] as (string | undefined)[],
+    onlyTask: true,
   };
   const road = roadRig(world);
   const make = () => {
@@ -413,8 +416,10 @@ const rig = (task: Task | undefined = job()) => {
             .filter(item => item.tasks.includes(task) && (item.written ?? item.at) >= since);
         },
         known: async entry => world.before.includes(entry),
+        onlyTask: async () => world.onlyTask,
         addFact: async (ferret, item, fact) => {
           world.factBy.push(ferret);
+          world.links.push(fact.task);
           world.facts.push({ item, line: fact.line, offer: fact.offer !== undefined });
           return true;
         },
@@ -566,6 +571,18 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       world.ownOf = { nova: [], lumen: [itsItem({ by: 'lumen', ...times })] };
       await ended(world, service);
       should(sent).have.length(told);
+    }
+  });
+  it('should link the task on an item that names none, and guess nothing beside another open task', async () => {
+    for (const [tasks, onlyTask, linked] of [
+      [[], true, 'F1'],
+      [[], false, undefined],
+      [['F1'], true, undefined],
+    ] as const) {
+      const { world, service } = reachable();
+      Object.assign(world, { notCommitted: true, onlyTask, own: [itsItem({ tasks })] });
+      await ended(world, service);
+      should(world.links).eql([linked]);
     }
   });
   it('should take a Got it from before the work, when it was built by then, of the ferret itself and never of its lead', async () => {
