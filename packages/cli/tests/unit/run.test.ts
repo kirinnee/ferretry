@@ -297,7 +297,7 @@ describe('runFy', () => {
     should(second.io.stderr()).containEql('boom');
   });
 
-  it('S59 a person-only call from a pane is refused before any connection is opened', async () => {
+  it('S59 a person-only call from a pane goes to the daemon, whose refusal says how to ask', async () => {
     // Arrange
     const manifest = definePlugin({ ...boardManifest });
     let ran = false;
@@ -314,10 +314,15 @@ describe('runFy', () => {
         },
       }),
     });
-    const { world, io, connects, transport } = fakeWorld({
+    const { world, io, transport } = fakeWorld({
       registry: registryOf(entry(manifest, 'h-board', half)),
       inventory: inventoryOf({ id: 'board', contract: 'h-board' }),
       environment: { FY_SESSION_ID: 's1' },
+    });
+
+    transport.replies.push({
+      status: 403,
+      body: { error: 'only a person does this. To ask the owner: fy bypass a1b2c3', code: 'owner_only' },
     });
 
     // Act
@@ -326,9 +331,8 @@ describe('runFy', () => {
     // Assert
     should(ran).be.true();
     should(code).equal(1);
-    should(io.stderr()).containEql("this is the owner's command; a ferret's pane can't run it");
-    should(connects).deepEqual([]);
-    should(transport.sent).deepEqual([]);
+    should(io.stderr()).containEql('fy bypass a1b2c3');
+    should(transport.sent.map(each => each.path)).deepEqual(['/v1/cards/a/move']);
   });
 
   for (const argv of [
