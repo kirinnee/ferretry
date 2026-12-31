@@ -85,3 +85,41 @@ describe('the words a refused send gave back', () => {
     expect(carets.at(-1)).toEqual([25, 25]);
   });
 });
+
+describe('a key beside the words that come back', () => {
+  const key = (view: ReactTestRenderer, value: string): void => {
+    const at = { value, selectionStart: value.length, selectionEnd: value.length };
+    view.root.findByType('textarea').props.onChange({ currentTarget: at, target: at });
+  };
+
+  for (const drawn of [true, false])
+    test(`the box is ${drawn ? '' : 'NOT '}drawn between the two: no word is lost, in the box or in the saved draft`, async () => {
+      const { view, store, scope } = mount('and then');
+      if (drawn) {
+        run(() => {
+          giveWordsBack(store, scope, 'first words');
+        });
+        run(() => key(view, `${shown(view)}x`));
+      } else
+        run(() => {
+          giveWordsBack(store, scope, 'first words');
+          // The key arrives with the text the field still SHOWS, plus its letter.
+          key(view, 'and thenx');
+        });
+      expect(shown(view)).toBe('first words\nand thenx');
+      await new Promise(done => setTimeout(done, 1_500));
+      expect(shown(view)).toBe('first words\nand thenx');
+      expect(store.load(scope)).toBe('first words\nand thenx');
+    });
+
+  test('several keys before the box is drawn all land, in order, behind the shown text', () => {
+    const { view, store, scope, carets } = mount('and then');
+    run(() => {
+      giveWordsBack(store, scope, 'first words');
+      key(view, 'and thenx');
+      key(view, 'and thenxy');
+    });
+    expect(shown(view)).toBe('first words\nand thenxy');
+    expect(carets.at(-1)).toEqual([22, 22]);
+  });
+});
