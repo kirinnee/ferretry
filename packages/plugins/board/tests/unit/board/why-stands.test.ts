@@ -210,7 +210,7 @@ describe('why a task stands', () => {
 
   it('should be silent while its lead has its time, until that is over or something happens on it', () => {
     const told = (at: number, more: object = {}): LeadToldReader => ({
-      of: id => (id === 'F1' ? { at: ago(at), ...more } : undefined),
+      of: id => (id === 'F1' ? { to: 'lead', at: ago(at), ...more } : undefined),
     });
     const hasTime = { hasTime: true };
     should(read([task(9 * HOUR)], undefined, { told: told(HOUR, hasTime) })).eql(['idle', 'Its lead was told']);
@@ -299,9 +299,15 @@ describe('why a task stands', () => {
       should(read([story([25 * HOUR, 'child'])], WORKS)).eql(OVER);
       // Said anew it is still the same day, for nothing has happened on the task.
       should(read([story([25 * HOUR, 'child'], [HOUR, 'child'])], WORKS)).eql(OVER);
-      // Something has: the day counts from there.
-      const noted: Step = [2 * HOUR, 'child', { type: 'note', text: 'the first half is in' }];
-      should(read([story([25 * HOUR, 'child'], noted, [HOUR, 'child'])], WORKS)).eql(HAS);
+      // Something has: the day counts from there, and is over as any other, whether it says it again or not.
+      const noted = (age: number): Step => [age, 'child', { type: 'note', text: 'the first half is in' }];
+      should(read([story([25 * HOUR, 'child'], noted(2 * HOUR))], WORKS)).eql(HAS);
+      should(read([story([25 * HOUR, 'child'], noted(2 * HOUR), [HOUR, 'child'])], WORKS)).eql(HAS);
+      should(read([story([29 * HOUR, 'child'], noted(25 * HOUR))], WORKS)).eql(OVER);
+      should(read([story([29 * HOUR, 'child'], noted(25 * HOUR), [HOUR, 'child'])], WORKS)).eql(OVER);
+      // It ended the word: the day begins with the next one.
+      const blocked: Step = [25 * HOUR, 'lead', { type: 'blocked', reason: 'a key is missing' }];
+      should(read([story([29 * HOUR, 'child'], blocked, [HOUR, 'child'])], WORKS)).eql(HAS);
     });
 
     it('should count the day for the task: five ferrets that take turns have one between them', () => {
@@ -314,11 +320,16 @@ describe('why a task stands', () => {
       should(read([story(...turns(25 * HOUR))], WORKS)[1]).equal(undefined);
     });
 
-    it('should begin a new day for whoever says it after the lead was told that the day is over', () => {
-      const told: LeadToldReader = { of: () => ({ at: ago(2 * HOUR) }) };
+    it('should begin a new day for the lead that was told that the day is over, and for nobody else', () => {
+      const told: LeadToldReader = { of: () => ({ to: 'lead', at: ago(2 * HOUR) }) };
       const both = [liveSession('lead', { status: 'working' }), ...WORKS.slice(1)];
       should(read([story([27 * HOUR, 'child'], [HOUR, 'lead'])], both, { told })).eql(['idle', 'Lead has it']);
       should(read([story([20 * HOUR, 'child'], [HOUR, 'lead'])], both, { told })).eql(['idle', 'Lead has it']);
+      // Its own ferret says it again after that: the day stays over, and the lead keeps its ten minutes.
+      const again = story([27 * HOUR, 'child'], [HOUR, 'child']);
+      should(read([again], WORKS, { told })).eql(OVER);
+      const hasTime: LeadToldReader = { of: () => ({ to: 'lead', at: ago(2 * HOUR), hasTime: true }) };
+      should(read([again], WORKS, { told: hasTime })).eql(['idle', 'Its lead was told']);
       // Without that word nobody begins one.
       should(read([story([27 * HOUR, 'child'], [HOUR, 'lead'])], both)[1]).equal(undefined);
       should(read([story([27 * HOUR, 'child'])], WORKS, { told })[1]).equal(undefined);
@@ -350,7 +361,7 @@ describe('why a task stands', () => {
     should(read([task(23 * HOUR), other], busy)).eql(['idle', words]);
     should(read([task(25 * HOUR), other], busy)).eql(['stale', undefined]);
     // Its lead was told yesterday: the day counts from that word.
-    const told: LeadToldReader = { of: () => ({ at: ago(20 * HOUR) }) };
+    const told: LeadToldReader = { of: () => ({ to: 'lead', at: ago(20 * HOUR) }) };
     should(read([task(40 * HOUR), other], busy, { told })).eql(['idle', words]);
     // One that may rest for three days waits no turn: its own time is longer.
     should(read([task(HOUR, { laneId: 'new', assignee: null, owner: 'child' }), other], busy)).eql(['idle', undefined]);

@@ -261,9 +261,9 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     });
     const fleet = [session({ id: 'lead', status: 'running' }), session({ id: 'ended', status: 'stopped' })];
     should(leadsHeard(memory, fleet, at(10)).told).eql([
-      { task: 'F1', at: at(9), hasTime: true },
-      { task: 'F4', at: at(9) },
-      { task: 'F5', at: at(9) },
+      { task: 'F1', to: 'lead', at: at(9), hasTime: true },
+      { task: 'F4', to: 'ended', at: at(9) },
+      { task: 'F5', to: 'gone', at: at(9) },
     ]);
     should(leadsHeard(undefined, fleet, at(10)).told).eql([]);
   });
