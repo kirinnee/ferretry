@@ -453,7 +453,8 @@ describe('page Copy → secure clipboard → terminal, another page’s field an
   }, 60_000);
 
   it('should refuse every read, script, log and picture of the page the value was copied from, saying why and until when', async () => {
-    const expected = new Date(clock.ms).getFullYear().toString();
+    // The sentence says the END of the copy, an hour from now, in UTC: in the last hour of a year that is another year.
+    const expected = new Date(clock.ms + 3_600_000).getUTCFullYear().toString();
     for (const input of [
       { tool: 'browser.read', name: 'keys', mode: 'text' },
       { tool: 'browser.read', name: 'keys', mode: 'snapshot' },
