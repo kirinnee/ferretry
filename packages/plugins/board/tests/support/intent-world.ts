@@ -97,6 +97,8 @@ export interface World {
   >;
   /** Orders a taker executed, by key (a taker is idempotent by key). */
   readonly executed: Map<string, number>;
+  /** The lines kept for the leads, in turn. */
+  readonly heard: string[];
   /** What the dispatch said it could not do (the kernel's warnings). */
   readonly warnings: string[];
   readonly clock: { now: string };
@@ -218,6 +220,7 @@ export const buildWorld = (options: WorldOptions): World => {
     ends: new Map(),
     ledger: new Map(),
     executed: new Map(),
+    heard: [],
     warnings: [],
     clock: { now: START },
     knobs: {
@@ -591,6 +594,8 @@ export const buildWorld = (options: WorldOptions): World => {
     ferrets: ferrets as never,
     focus: async () => await port('focus', undefined, () => undefined),
     tell: async (ferret, _message, key) => await port('tell', { op: 'tell', ferret, key }, () => undefined),
+    waits: async (task, why) => void world.heard.push(`${task.id} waits: ${why}`),
+    began: async (task, ferret) => void world.heard.push(`${ferret} is on ${task.id}`),
     ...(world.knobs.noHandOver ? {} : { handOver }),
     takers: () => [taker],
     bin: 'fy',
