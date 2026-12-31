@@ -644,7 +644,7 @@ describe('one ferret that hangs is one case', () => {
   it('should be ONE item when the lead has the word, does nothing for ten minutes and nobody is above', async () => {
     for (const chats of [true, undefined] as const) {
       const w = world({ ...(chats === undefined ? { rests: true as const } : { chats }), config: quiet });
-      await watch(w, 75);
+      await watch(w, 45);
       should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
       should(await w.items()).have.length(1);
       should(await w.buzzes()).equal(0);

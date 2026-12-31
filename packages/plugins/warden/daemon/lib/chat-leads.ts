@@ -16,14 +16,16 @@
  * A LEAD IN THE MIDDLE OF A TURN gets it when that ends, so its ten minutes begin then, {@link CHAT_LEAD_HIS_MS} after the first try at most.
  *
  * A FERRET THAT HANGS (`hang`) is not over because its lead has the word: while it still hangs {@link CHAT_LEAD_UNREAD_MS} later and
- * the lead did not send it anything, the next lead above hears it, and so on; a turn of the lead counts for nothing here too. It keeps the notice of its
- * own for the end, one for each such ferret, and its word is dropped once it shows life again or is stopped. One the Warden stopped is
- * told in the same way, and is over once a lead has the word: it may leave it stopped.
+ * the lead did not send it anything, the next lead above hears it, and so on. That time begins anew ONCE, at the end of the first turn
+ * that ended since the lead has the word, for that turn may be about it; begun anew at every end it would never be over for a lead of many
+ * short turns. It never ends in the middle of a turn, but {@link CHAT_LEAD_HIS_MS} are the most. It keeps the notice of its own for the
+ * end, one for each such ferret, and its word is dropped once it shows life again or is stopped. One the Warden stopped is told in the
+ * same way, and is over once a lead has the word: it may leave it stopped.
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { STOP_STEP_MS } from '../../contract/stops.ts';
-import { leadsAbove, lineIsCut, ownTimeMs } from './lead.ts';
+import { leadsAbove, lineIsCut, turnEndedSince } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
@@ -65,8 +67,11 @@ const PostSchema = z.object({
     })
     .optional(),
   went: z.array(z.string()),
-  /** The words about a ferret that hangs which this lead has: since when, and the first try (it may have had them before we knew). */
-  told: z.array(WordSchema.extend({ at: z.number(), tried: z.number() })).default([]),
+  /**
+   * The words about a ferret that hangs which this lead has: since when, the first try (it may have had them before we knew), and the end
+   * of its first turn since then.
+   */
+  told: z.array(WordSchema.extend({ at: z.number(), tried: z.number(), turned: z.number().optional() })).default([]),
 });
 type Post = z.infer<typeof PostSchema>;
 type Word = z.infer<typeof WordSchema>;
@@ -297,7 +302,7 @@ export class ChatLeads {
   /** A lead HAS the word about a ferret that hangs. No act of it on that ferret after its time: the next lead above hears it, else the owner. */
   private async follow(
     lead: string,
-    { at, tried, ...word }: Told,
+    { at, tried, turned, ...word }: Told,
     over: boolean,
     fleet: ReadonlyMap<string, WardenSessionView>,
   ): Promise<void> {
@@ -305,10 +310,17 @@ export class ChatLeads {
     const ferret = fleet.get(id);
     const ended =
       over || (ferret === undefined ? await this.ports.rosterWhole() : isTerminalStatus(ferret.state.status));
-    const had = this.ports.nowMs() - at;
+    const now = this.ports.nowMs();
+    const had = now - at;
+    const first = turned ?? turnEndedSince(fleet.get(lead), at);
+    if (first !== turned)
+      await this.change(lead, kept => ({
+        ...kept,
+        told: kept.told.map(each => (each.id === word.id ? { ...each, turned: first } : each)),
+      }));
     // A turn of its own may be about it; one that never ends is no answer either.
-    const own = ownTimeMs(fleet.get(lead), at, at + had);
-    if (!ended && own < CHAT_LEAD_UNREAD_MS && had < CHAT_LEAD_HIS_MS) return;
+    const its = fleet.get(lead)?.state.turnState === 'working' || now - (first ?? at) < CHAT_LEAD_UNREAD_MS;
+    if (!ended && its && had < CHAT_LEAD_HIS_MS) return;
     const done = ended || (await this.ports.leadSent(lead, id, tried).catch(() => false));
     const ownerToo = had >= CHAT_LEAD_HIS_MS || (await this.lineKnown(lead, fleet));
     if (!done && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;

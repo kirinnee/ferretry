@@ -90,7 +90,7 @@ once, with the real reason and the commands it can run (`fy ferret move <id> -a 
 Reports are recorded in a durable outbox; a bounded drain runs after remedies. Delivery is a passive inbox receipt,
 read with the lead's next independently requested turn; it never starts one. A lead the owner chats with gets one ordinary message
 instead, and so does any lead whose ferret hangs: that word wakes it, and goes to the next lead above when nothing was done about it in
-10 minutes of the lead's own time (`packages/plugins/warden/daemon/lib/chat-leads.ts`). An owner's No is read from the committed
+10 minutes, counted from the end of the first turn it had with that word and never in the middle of one (`packages/plugins/warden/daemon/lib/chat-leads.ts`). An owner's No is read from the committed
 Asks answer feed, supersedes the proposal report, and excludes the rejected move from the advice. An unreachable lead gets a quiet owner fallback unless an
 existing item for that incident is verified; a lead finishing hands unresolved incidents to the next lead once.
 The rule, the dedupe and the other causes are in

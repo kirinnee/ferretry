@@ -488,6 +488,30 @@ describe('to the parent, then to the parent', () => {
     should(w.hung).eql(['kid hangs']);
   });
 
+  it('should go up from a lead of many short turns ten minutes after the first of them, and never in the middle of one', async () => {
+    const heardAt = async (work: number, rest: number): Promise<number> => {
+      const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+      const [chat, ...others] = w.fleet as [WardenSessionView, ...WardenSessionView[]];
+      const turn = (turnState: 'working' | 'your-turn'): void => {
+        const turnStateAt = new Date(w.now).toISOString();
+        w.fleet = [{ ...chat, state: { ...chat.state, turnState, turnStateAt } }, ...others];
+      };
+      w.hangs.add('kid');
+      await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+      await minutes(w, 1);
+      for (let minute = 0; minute < 150; minute += 1) {
+        if (w.logged.includes('warden.chat_lead_handed_on')) return minute;
+        if (minute % (work + rest) === 0) turn('working');
+        if (minute % (work + rest) === work) turn('your-turn');
+        await minutes(w, 1);
+      }
+      return Number.POSITIVE_INFINITY;
+    };
+    should(await heardAt(1, 5)).equal(11);
+    // Its ten minutes are over at minute 17, in the middle of the next turn, which ends at minute 19.
+    should(await heardAt(7, 5)).equal(20);
+  });
+
   it('should leave a lead in the middle of a turn its time, two hours at most', async () => {
     const w = world(CHAT, { id: 'kid', parent: 'chat' });
     const [chat, kid] = w.fleet as [WardenSessionView, WardenSessionView];
