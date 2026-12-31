@@ -78,6 +78,8 @@ interface World {
   topics: boolean;
   /** The commit the judge passed; `undefined`: none. The rule itself is `review-proof.test.ts`. */
   passed: string | undefined;
+  /** No rounds run on this machine: the proof says so, and the card says nothing of the review. */
+  loopsOff: boolean;
   /** The owner's topic now runs on its own; or no longer. */
   grant: () => Promise<void>;
   revoke: () => Promise<void>;
@@ -104,6 +106,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     overwrites: false as boolean | 'throws',
     topics: true,
     passed: HEAD as string | undefined,
+    loopsOff: false,
     asked: [] as unknown[],
   };
   const api = async (_account: unknown, call: GitApiCall): Promise<GitApiAnswer> => {
@@ -132,7 +135,11 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
       reviewProof: async request =>
         w.passed === request.headSha
           ? { passed: true }
-          : { passed: false, why: 'the rounds have not passed F1 on this commit' },
+          : {
+              passed: false,
+              why: 'the rounds have not passed F1 on this commit',
+              ...(w.loopsOff ? { loopsOff: true as const } : {}),
+            },
       topicGrant: async request => {
         w.asked.push(request);
         return w.granted
@@ -1820,5 +1827,8 @@ describe('what a card says of the review', () => {
     expect(await w.consent.reviewed(pull)).toBe(true);
     w.passed = undefined;
     expect(await w.consent.reviewed(pull)).toBe(false);
+    // Where no rounds run on this machine a head they have not passed is "not known", never "not reviewed".
+    w.loopsOff = true;
+    expect(await w.consent.reviewed(pull)).toBeUndefined();
   });
 });
