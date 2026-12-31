@@ -156,7 +156,7 @@ describe('a mermaid part is drawn by our renderer', () => {
 describe('only the strict entry of Durian reaches the app', () => {
   /**
    * `durian-markdown/react` (the full entry) brings every part Durian has, with the libraries each loads. The app imports the core, the
-   * strict entry, the stylesheet and the one list of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
+   * strict entry, the stylesheets and the lists of parts the builds cut down to ours (`partList` in `vite-durian.ts`), and nothing else:
    * a new import of any other entry is this test failing, and a review.
    */
   const ALLOWED = new Set([
@@ -164,6 +164,9 @@ describe('only the strict entry of Durian reaches the app', () => {
     'durian-markdown/react/parts',
     'durian-markdown/react/strict',
     'durian-markdown/styles.css',
+    // The drawings that come with a chunk of their own (`app/hypermedia/late-parts.tsx`): our builds cut this entry down to them.
+    'durian-markdown/react',
+    'durian-markdown/late-styles.css',
     // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
     'durian-markdown/diff',
     'durian-markdown/diff/view',
@@ -185,6 +188,16 @@ describe('only the strict entry of Durian reaches the app', () => {
           if (!ALLOWED.has(match[1] ?? '')) bad.push(`${path.split('/plugins/conversation/')[1]}: ${match[1]}`);
       }
     expect(bad).toEqual([]);
+  });
+
+  it('asks for the full entry in the one module that is loaded late', async () => {
+    const folder = roots[0] ?? '';
+    const asks = await Promise.all(
+      sourcesOf(folder).map(async path =>
+        (await Bun.file(path).text()).includes("from 'durian-markdown/react'") ? [path] : [],
+      ),
+    );
+    expect(asks.flat().map(path => path.slice(folder.length))).toEqual(['/hypermedia/late-parts.tsx']);
   });
 });
 

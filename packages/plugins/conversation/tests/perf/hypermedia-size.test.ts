@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { durianBuild } from '../../app/vite-durian.ts';
+import { DRAWN_PART_WORDS } from '../../contract/durian-fences.ts';
 import { type BundleSize, measureBundle } from './support/bundle-size.ts';
 
 /**
@@ -104,7 +105,7 @@ describe('the transcript bundle', () => {
       ...worker.lazy.flatMap(chunk => chunk.modules),
     ];
     const chart = everything.filter(path =>
-      /\/(core\/(chart|chart-llm|chart11|pagecharts)\.ts|engine\/charts\/.*|ui\/(chart|chart-config)\.tsx?|react\/chart\.tsx)$|\/node_modules\/chart\.js\//u.test(
+      /\/(core\/(chart|chart-llm|chart11|pagecharts)\.ts|engine\/charts\/(?!data-type\.ts$).*|ui\/(chart|chart-config)\.tsx?|react\/chart\.tsx)$|\/node_modules\/chart\.js\//u.test(
         path,
       ),
     );
@@ -113,11 +114,28 @@ describe('the transcript bundle', () => {
     expect(worker.firstModules.some(path => path.endsWith('hypermedia/durian-shims/held-engines.ts'))).toBe(true);
   });
 
+  test('the parts of folders of their own are read in the worker and drawn from ONE lazy chunk, with their sheet: a first load holds neither', () => {
+    const partsOf = (paths: readonly string[], file: string): readonly string[] =>
+      paths.flatMap(
+        path =>
+          new RegExp(`^src/parts/(?!references|glossary|kit)([\\w-]+)/${file}$`, 'u').exec(
+            durianModule(path) ?? '',
+          )?.[1] ?? [],
+      );
+    expect(partsOf(real.firstModules, '(?:part|view)\\.tsx?')).toEqual([]);
+    expect([...partsOf(worker.firstModules, 'part\\.ts')].sort()).toEqual([...DRAWN_PART_WORDS].sort());
+    const drawing = real.lazy.filter(chunk => partsOf(chunk.modules, 'view\\.tsx').length > 0);
+    expect(drawing.map(chunk => [...partsOf(chunk.modules, 'view\\.tsx')].sort())).toEqual([
+      [...DRAWN_PART_WORDS].sort(),
+    ]);
+    expect(real.firstStyles.map(style => style.text).join('')).not.toMatch(/--(?:compare|timeline|stats)-/u);
+  });
+
   test('NO scene compiler and NO 3D stage is in the page or in the parser worker: an animation is held as code', () => {
     // Since H11 nothing imports the 2D engine (an animation is held as code until H14), so the compiler is in no chunk at all. The page's
     // alignment grid imported it for one function through Durian's chip widths until `text-width.ts` stood in (r12 H13: +81 KB gzip).
     const heavy =
-      /^src\/(core\/(scene|scenes|story|camera|route|depth|data|still9|readable|edge10|diagrams|stage(?!-budget)[\w-]*)|ui\/(anim|anim3d|cam3d|geo3d|stage[\w-]*)|engine)[./]/u;
+      /^src\/(core\/(scene|scenes|story|camera|route|depth|data|still9|readable|edge10|diagrams|stage(?!-budget)[\w-]*)|ui\/(anim|anim3d|cam3d|geo3d|stage[\w-]*)|engine(?!\/charts\/data-type\.ts$))[./]/u;
     for (const size of [real, worker]) {
       const found = [...size.firstModules, ...size.lazy.flatMap(chunk => chunk.modules)]
         .map(durianModule)

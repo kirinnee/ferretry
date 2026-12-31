@@ -18,8 +18,11 @@ chart. `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change t
 every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
 An `animation` fence is shown as code too, its source as written, and the guide says so. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
-text is drawn (`held-fence-parse.ts`). **Every other fence word Durian made a
-part of since 0.6.2** (`diff`, `log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
+text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
+`sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that
+means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one alone. Their drawings and their stylesheet
+come in one chunk with the first text that holds one (`late-part.tsx`). **Every other fence word Durian made a
+part of since 0.6.2** (`log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
 messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
 (`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
 Durian's (`mermaid-parse.ts`, `mermaid-slot.tsx`), drawn through the `fy-render` door. A `references` fence is a list of sources **only when
@@ -115,7 +118,7 @@ Two shapes are deliberately absent from this section. An example fence of the `f
 
 ### overview
 
-A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `diff`, `sh`) is plain code — and so is a `chart` or `codewalk` fence, which the app does not draw: a chart is an `fy-render` block (below). For now an `animation` fence is shown as code too, its source as written: use it only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
+A message is Durian Markdown (`dh.md` and `dmd` mean the same): Markdown (GitHub flavour: headings, lists, tables, task lists, code, links) with rich parts. A part is a fence named for it: `terminal`, `filetree`, `editor`, `tierlist`, `alignment`, `mermaid`, `animation`. Prose parts are containers, a line `:::tabs` or `:::accordion` closed by a line `:::`. A line `:::human` closed by a line `:::` is text for people, and `:::llm` after a part is the text another agent reads. Any other fence (`ts`, `sh`, a `diff` with no `@@` line) is plain code — and so is a `chart` or `codewalk` fence, which the app does not draw: a chart is an `fy-render` block (below). For now an `animation` fence is shown as code too, its source as written: use it only where the source is the point. A message over the pre-parse limits is shown as plain text. A part with a mistake in it is shown as its source with the problem named, so check that it drew.
 
 Charts, pictures, media, maps, live tasks and static or interactive pages are a different fence: its info string is exactly `fy-render`, line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. Types: `chart`, `svg`, `html`, `map`, `image`, `video`, `audio`, `pdf`, `lottie`, `task`, `board`. A broken block renders as an ordinary code fence with no warning, so run `fy render check` on the message first.
 

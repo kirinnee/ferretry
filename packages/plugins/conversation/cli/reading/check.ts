@@ -237,12 +237,13 @@ function scanFences(text: string, as: Checked): FenceScan {
  * of a mermaid diagram, which this file explains in its own words. And a references list is its own text for another agent, so the size
  * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references /u;
+const UNDRAWN_MARK =
+  /^(?:math|spark): |^\[\[|\bmermaid takes no @step lines|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
 const CITATION = /^references: /u;
 
 /**
  * The text Durian checks: a fence word that is a part to it and plain code to the app is renamed, as the app does, and so is mermaid, which
- * is a part of ours.
+ * is a part of ours. A `diff` with no `@@` line is a code block to both, and that is what most of them are: it is no problem of a message.
  */
 function asRead(text: string): { readonly text: string; readonly cited: boolean } {
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');

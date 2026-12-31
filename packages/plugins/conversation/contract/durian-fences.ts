@@ -1,9 +1,10 @@
 /**
- * HOW DURIAN FINDS A FENCE, AND WHICH FENCE WORDS IT READS AS A PART THAT WE SHOW AS THE CODE IT IS. Both halves need it: the app
+ * HOW DURIAN FINDS A FENCE, WHICH OF ITS LATER PARTS ARE DRAWN, AND WHICH FENCE WORDS WE SHOW AS THE CODE THEY ARE. Both halves need it: the app
  * reads a message with it (`app/hypermedia/held-fence-parse.ts`) and `fy render check` checks the same reading (`cli/reading/check.ts`).
  *
  * Durian 0.12.0 made parts of many ordinary code words (`diff`, `log`, `http`, `class`, `map` …). A message written before that means a
- * code block by them, and none of those parts is drawn here, so {@link plainFences} renames the word before Durian reads the text: Durian
+ * code block by them. {@link DRAWN_PART_WORDS} are drawn where Durian reads the fence as the part with no mistake, and are the code block
+ * they are where it does not. The others are not drawn here, so {@link plainFences} renames the word before Durian reads the text: Durian
  * then sees a fence in a language it does not know, which is Markdown's own code block, and {@link writtenLanguage} gives the word back.
  */
 
@@ -41,13 +42,19 @@ export function durianFences(
 }
 
 /**
+ * The parts Durian keeps in folders of their own that this app draws (`app/hypermedia/late-parts.tsx`). An old message may mean code by the same
+ * word, and a part may be written wrong: one with a mistake in it is the code block it is, that one alone (`app/hypermedia/parse-message.ts`).
+ */
+export const DRAWN_PART_WORDS: ReadonlySet<string> = new Set(['compare', 'diff', 'sequence', 'stats', 'timeline']);
+
+/**
  * Every fence word Durian reads as a part since 0.6.2 and this app does not draw. `tests/unit/app/hypermedia/plain-fences.test.ts`
  * holds the list to the installed release's own part names, so a release that adds a part fails there until somebody decides about it.
  */
 export const PLAIN_FENCE_WORDS: ReadonlySet<string> = new Set([
-  ...['state', 'class', 'er', 'audio', 'calendar', 'chart-kinds', 'compare', 'compare-image', 'diff', 'downloads'],
+  ...['state', 'class', 'er', 'audio', 'calendar', 'chart-kinds', 'compare-image', 'downloads'],
   ...['explore', 'fishbone', 'flame', 'gallery', 'gantt', 'glossary', 'graph', 'http', 'log', 'lottie', 'map', 'math'],
-  ...['pdf', 'sankey', 'sequence', 'stacktrace', 'stats', 'timeline', 'trace', 'venn', 'video', 'wardley', 'weather'],
+  ...['pdf', 'sankey', 'stacktrace', 'trace', 'venn', 'video', 'wardley', 'weather'],
 ]);
 
 /** The words Durian refuses as a fence, in any case, with an error box above the code. */
@@ -76,6 +83,13 @@ export function plainFences(lines: string[], also: (open: number, word: string) 
     any = true;
   }
   return any;
+}
+
+/** `text` with the fences that open on `opens` (counted from 0) as plain code, whatever their word: {@link plainFences} for a part Durian could not read. */
+export function asCodeFences(text: string, opens: ReadonlySet<number>): string {
+  const lines = text.split('\n');
+  plainFences(lines, open => opens.has(open));
+  return lines.join('\n');
 }
 
 /** The language a code block was written with. */

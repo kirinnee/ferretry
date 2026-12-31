@@ -21,7 +21,7 @@ import type { BunPlugin } from 'bun';
  * PDF, video, 3D. A plain import of it is a parser of 708 KB and a renderer of 380 KB gzip. Three seams keep to what this app draws, and
  * `packages/app/tests/integration/durian-bundle.test.ts` and `tests/perf/hypermedia-size.test.ts` hold the bundle to them:
  *  - the parser's imports of the drawing engines go to stand-ins ({@link redirectedImport});
- *  - the package's three generated lists of parts name only ours ({@link partList});
+ *  - the package's lists of parts name only ours ({@link partList});
  *  - its stylesheet keeps only the sheets of what is drawn ({@link drawnStyles}).
  *
  * `codehike`, `github-slugger` and the libraries its vendored markdown-it imports (`entities`, `linkify-it`, `mdurl`, `punycode.js`,
@@ -56,6 +56,9 @@ const PACKAGE = 'durian-markdown';
 /** The generated stylesheet's import name and its virtual module id. */
 const STYLES = `${PACKAGE}/styles.css`;
 const STYLES_ID = `\0${STYLES}`;
+/** The same of the sheets of the parts that come with their own chunk (`app/hypermedia/late-parts.tsx`). */
+const LATE_STYLES = `${PACKAGE}/late-styles.css`;
+const LATE_STYLES_ID = `\0${LATE_STYLES}`;
 /** What Durian's own files are resolved from: a file of THIS package. */
 const OWNER = fileURLToPath(new URL('../package.json', import.meta.url));
 
@@ -140,17 +143,25 @@ export function redirectedImport(source: string, importer: string | undefined, r
 }
 
 /**
- * THE THREE LISTS DURIAN GENERATES OF ITS PARTS (`src/parts/generated/`), with only the parts of a message in them: the words of our word
- * list (`glossary`) and the list of references with its citations. The files are lists and nothing else, so each is given these lines in
- * its place, where every other part's code would be imported by its first line.
+ * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN THAT ARE DRAWN, by their fence word (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`). The
+ * parser holds the reading of every one of them; the page holds none until a text has one.
+ */
+export const LATE_PARTS: readonly string[] = ['compare', 'diff', 'sequence', 'stats', 'timeline'];
+
+/**
+ * DURIAN'S LISTS OF ITS PARTS, with only the parts of a message in them. The three it generates (`src/parts/generated/`) hold the words of our
+ * word list (`glossary`), the list of references with its citations and, for the parser, {@link LATE_PARTS}. The files are lists and nothing
+ * else, so each is given these lines in its place, where every other part's code would be imported by its first line. The fourth is the
+ * package's entry with every part of it (`durian-markdown/react`): the page asks it for {@link LATE_PARTS}, so it holds those and no other.
  */
 const PART_LISTS: Readonly<Record<string, string>> = {
   'registry.ts': `import references from '../references/part';
+${LATE_PARTS.map(name => `import ${name} from '../${name}/part';`).join('\n')}
 import glossaryInline from '../glossary/inline';
 import referencesInline from '../references/inline';
-export const FOLDER_PARTS = { references };
+export const FOLDER_PARTS = { references, ${LATE_PARTS.join(', ')} };
 export const FOLDER_PART_DEFS = FOLDER_PARTS;
-export const FOLDER_PART_NAMES = ['references'];
+export const FOLDER_PART_NAMES = ['references', ${LATE_PARTS.map(name => `'${name}'`).join(', ')}];
 export const INLINE_PARTS = [glossaryInline, referencesInline];
 export const INLINE_PART_NAMES = ['glossary', 'references'];
 `,
@@ -167,11 +178,21 @@ import References from '../references/view';
 export const ReferencesPart = partComponent('references', References);
 export const FOLDER_PART_COMPONENTS = { references: ReferencesPart };
 `,
+  'index.tsx': `import { partComponent } from '../parts/react';
+${LATE_PARTS.map(name => `import ${name} from '../parts/${name}/view';`).join('\n')}
+export const ALL_PARTS = {
+${LATE_PARTS.map(name => `  ${name}: partComponent('${name}', ${name}),`).join('\n')}
 };
-const PART_LIST = /[\\/]durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/](registry\.ts|inline\.tsx|react\.tsx)$/u;
+`,
+};
+const PART_LIST =
+  /[\\/]durian-markdown[\\/]src[\\/](?:parts[\\/]generated[\\/](registry\.ts|inline\.tsx|react\.tsx)|react[\\/](index\.tsx))$/u;
 
-/** What `file` holds in our builds when it is one of the three lists, else `null`. */
-export const partList = (file: string): string | null => PART_LISTS[PART_LIST.exec(file)?.[1] ?? ''] ?? null;
+/** What `file` holds in our builds when it is one of the lists, else `null`. */
+export function partList(file: string): string | null {
+  const [, generated, entry] = PART_LIST.exec(file) ?? [];
+  return PART_LISTS[generated ?? entry ?? ''] ?? null;
+}
 
 /**
  * THE SHEETS OF WHAT IS DRAWN. Durian's one stylesheet is 85 KB gzip, most of it for parts that are not drawn here. It marks each sheet it
@@ -198,23 +219,28 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
   ].map((name): [string, boolean] => [name, true]),
 );
 const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
+/** The sheets of the parts that come late, in a stylesheet of their own. */
+const LATE_SHEETS: ReadonlyMap<string, boolean> = new Map(
+  LATE_PARTS.map((name): [string, boolean] => [`parts/${name}/style.css (scoped)`, true]),
+);
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
 const LEFT_OUT =
   /^(?:(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
-export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys()];
-export function drawnStyles(css: string): string {
+export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys(), ...LATE_SHEETS.keys()];
+export function drawnStyles(css: string, sheets: 'first' | 'late' = 'first'): string {
+  const kept = sheets === 'first' ? SHEETS : LATE_SHEETS;
   const marks = [...css.matchAll(SHEET_MARK)];
   const names = marks.map(mark => mark[1] ?? '');
   const unknown = names.filter(name => !SHEETS.has(name) && !LEFT_OUT.test(name));
-  const gone = [...SHEETS.keys()].filter(name => !names.includes(name));
+  const gone = [...kept.keys()].filter(name => !names.includes(name));
   if (unknown.length > 0 || gone.length > 0)
     throw new Error(
       `Durian's stylesheet changed: new sheets [${unknown.join(', ')}], missing sheets [${gone.join(', ')}]. Decide about each in app/vite-durian.ts.`,
     );
   return marks
-    .flatMap((mark, at) => (SHEETS.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
+    .flatMap((mark, at) => (kept.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
     .join('')
     .replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
 }
@@ -276,6 +302,7 @@ const plugin = {
     importer?: string,
   ): Promise<string | { id: string; moduleSideEffects?: boolean } | null> {
     if (source === STYLES) return STYLES_ID;
+    if (source === LATE_STYLES) return LATE_STYLES_ID;
     if (STYLES_MODULE.test(source)) {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
@@ -283,7 +310,8 @@ const plugin = {
     return durianModule(source, importer);
   },
   load(id: string): string | null {
-    return id === STYLES_ID ? drawnStyles(buildStyles(installedPackage().root)) : partList(id);
+    if (id === STYLES_ID) return drawnStyles(buildStyles(installedPackage().root));
+    return id === LATE_STYLES_ID ? drawnStyles(buildStyles(installedPackage().root), 'late') : partList(id);
   },
 };
 
@@ -326,7 +354,8 @@ const workerPlugin = {
 export const durianBuild = { plugin, workerPlugin, devWorkerUrlPlugin, pin: DURIAN_PIN } as const;
 
 /** What a file of the package's lists holds, for a Bun build ({@link partList}). A release that moves one fails the build. */
-const GENERATED_LISTS = /durian-markdown[\\/]src[\\/]parts[\\/]generated[\\/](?:registry\.ts|inline\.tsx|react\.tsx)$/u;
+const GENERATED_LISTS =
+  /durian-markdown[\\/]src[\\/](?:parts[\\/]generated[\\/](?:registry\.ts|inline\.tsx|react\.tsx)|react[\\/]index\.tsx)$/u;
 const bunPartLists: BunPlugin = {
   name: 'fy-durian-parts',
   setup(build) {
@@ -348,7 +377,7 @@ export const durianBun = {
     name: 'fy-durian-source',
     setup(build) {
       build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
-        const file = path === STYLES ? null : durianModule(path, importer);
+        const file = path === STYLES || path === LATE_STYLES ? null : durianModule(path, importer);
         return file === null ? undefined : { path: file };
       });
       bunPartLists.setup(build);

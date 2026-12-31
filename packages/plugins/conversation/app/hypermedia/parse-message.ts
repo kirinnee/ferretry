@@ -1,5 +1,5 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
-import { holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
+import { asCodeFences, DRAWN_PART_WORDS, holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -87,18 +87,47 @@ export function readMessage(
   return null;
 }
 
-/** How often one text is read again because Durian refused it for one container; past it the refusal stands. */
-const REFUSED_CONTAINERS = 16;
+/** How often one text is read again because of a container or a part Durian could not read; past it what it answered stands. */
+const READ_AGAIN = 16;
 
-/** `text` with the one container Durian refused the whole text for as the words it is; `null` when it refused nothing, or something else. */
-function withoutRefused(text: string, doc: Document): string | null {
+/** What a block may hold that this file looks into: the blocks inside a container, and what a part of {@link DRAWN_PART_WORDS} read. */
+interface Read {
+  readonly type: string;
+  readonly line: number;
+  readonly part?: string | null;
+  readonly body?: unknown;
+  readonly items?: readonly { readonly body: readonly Read[] }[];
+  readonly data?: { readonly errors?: readonly unknown[]; readonly plain?: boolean };
+}
+
+/** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk). */
+function misreadParts(blocks: readonly Read[]): readonly number[] {
+  return blocks.flatMap(block => {
+    if (block.type === 'human') return misreadParts(block.body as readonly Read[]);
+    if (block.type === 'tabs' || block.type === 'accordion')
+      return (block.items ?? []).flatMap(item => misreadParts(item.body));
+    const refused = block.type === 'error' && DRAWN_PART_WORDS.has(block.part ?? '');
+    const { errors = [], plain = false } = DRAWN_PART_WORDS.has(block.type) ? (block.data ?? {}) : {};
+    return refused || errors.length > 0 || plain ? [block.line - 1] : [];
+  });
+}
+
+/**
+ * `text` without what Durian could not read, for one more reading: the one container it refused the whole text for as the words it is, or every
+ * part with a mistake in it as the code it is. `null` when there is nothing to change. ONE BAD PART NEVER COSTS THE TEXT AROUND IT.
+ */
+function withoutMisread(text: string, doc: Document): string | null {
   const [first] = doc.blocks;
-  return first?.type === 'error' && first.part === null ? wordContainer(text, first.line) : null;
+  if (first?.type === 'error' && first.part === null) return wordContainer(text, first.line);
+  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[]);
+  if (misread.length === 0) return null;
+  const again = asCodeFences(text, new Set(misread));
+  return again === text ? null : again;
 }
 
 /**
  * The text `holdFences` made, read by Durian: a chart (unbounded formulas), a code walk, an animation and a container Durian cannot read
- * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words ({@link withoutRefused}). `null` when it is over the parser's budget or one of Durian's caps.
+ * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget or one of Durian's caps.
  */
 function readDocument(
   text: string,
@@ -107,7 +136,7 @@ function readDocument(
   idPrefix: string,
   parser: typeof parse,
   file: boolean,
-  again = REFUSED_CONTAINERS,
+  again = READ_AGAIN,
 ): Document | null {
   if (exceedsParserBudget(text)) return null;
   const doc = parser(text, {
@@ -124,7 +153,7 @@ function readDocument(
   });
   // OVER ONE OF DURIAN'S SIX SIZE CAPS (`over-caps.ts`): its error block is not drawn, the message is shown as the text it is.
   if (hasCapErrorBlock(doc.blocks)) return null;
-  const less = again > 0 ? withoutRefused(text, doc) : null;
+  const less = again > 0 ? withoutMisread(text, doc) : null;
   if (less !== null) return readDocument(less, words, settled, idPrefix, parser, file, again - 1);
   return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);
 }

@@ -1,4 +1,5 @@
-import type { Block } from 'durian-markdown';
+import type { Block, DrawnPart } from 'durian-markdown';
+import type { FunctionComponent } from 'react';
 import {
   AccordionPart,
   AlignmentPart,
@@ -15,6 +16,7 @@ import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
+import { LatePart } from './late-part.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
@@ -39,6 +41,8 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   animation                                         Held as code before parsing, like chart and codewalk.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
+ *   compare, diff, sequence, stats, timeline          Durian's own, each with a chunk they share (`late-part.tsx`), where the fence reads as
+ *                                                     the part with no mistake; else the code block it is.
  *   every other part Durian has                       NOT drawn: its fence is the plain code block it was before Durian made a part of
  *                                                     the word (`contract/durian-fences.ts`), so none of them reaches this map.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
@@ -55,6 +59,9 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  */
 type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
+/** One component for every part that comes late: what it draws is the block's own type. */
+const lateDrawing = withLlmText(LatePart) as FunctionComponent<{ readonly block: DrawnPart }>;
+
 export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
   filetree: withLlmText(FileTreePart),
@@ -67,6 +74,11 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   chart: UndrawnPart,
   animation: UndrawnPart,
   references: withLlmText(ReferencesPart),
+  compare: lateDrawing,
+  diff: lateDrawing,
+  sequence: lateDrawing,
+  stats: lateDrawing,
+  timeline: lateDrawing,
   codewalk: UndrawnPart,
 };
 
