@@ -4015,7 +4015,7 @@ the dispatched command from the checked repository, PR number, method and full S
 project's setting is `always` or says nothing (an absent setting reads as `always`), no topic of the pull request carries the
 owner's word "Ask me first", and every task that links it can be read (no task, or no board, is nothing written). The merge goes out
 as the same immediate, head-checked REST merge as a topic grant: never `--auto`, never a queue, and a head named with
-`--match-head-commit` is a precondition. A direct push to the default branch is decided the same way. The topic's word is read only
+`--match-head-commit` is a precondition. A direct push to the default branch is decided the same way, except that **deleting it, or a push that overwrites what it holds, is deleting for good and asks the owner always**: a push overwrites when its old commit is no ancestor of the new one, read with one git call in the ferret's folder (`merge-base --is-ancestor`), and a commit the folder does not know, or a failed read, counts as overwriting. The topic's word is read only
 while Topics is on for the ferret. **GAP, going live:** no setting says that merging here makes something go live, so none is read and
 nothing is guessed; `ask` on the project or the topic is how the owner keeps such a merge for himself.
 
@@ -4063,7 +4063,7 @@ detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` Graph
 
 **GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
 suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
-several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A lead that may attach its own task to a granted topic has that topic’s grant for it (the topic’s word is read, not who put the task there). A push straight to the default branch has no pull request, so no topic covers it: it asks him only where the project says `ask`, and the helper asks only once Git has finished listing what the push changes.
+several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A lead that may attach its own task to a granted topic has that topic’s grant for it (the topic’s word is read, not who put the task there). A push straight to the default branch has no pull request, so no topic covers it: it asks him where the project says `ask` and for a deletion or an overwrite, and the helper asks only once Git has finished listing what the push changes.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
 

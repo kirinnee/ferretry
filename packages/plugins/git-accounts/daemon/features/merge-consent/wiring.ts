@@ -33,7 +33,7 @@ import { midnightAfter } from '../gh-ask/leave.ts';
 import { ghLeaveRoutes } from '../gh-ask/leave-routes.ts';
 import type { AskPasses } from '../gh-ask/passes.ts';
 import { OwnerQuestions } from '../owner-question/owner-question.ts';
-import { MERGE_QUESTION, MergeConsent } from './resolver.ts';
+import { MERGE_QUESTION, MergeConsent, type MergeConsentDeps } from './resolver.ts';
 
 /** How long one merge command waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
 export const MERGE_WAIT_MS = 20_000;
@@ -58,6 +58,8 @@ export interface MergeWiringPorts {
   readonly audit: (draft: AuditDraft) => Promise<void>;
   /** The passes the account service knows: a yes at Ask me is one of them. */
   readonly passes: AskPasses;
+  /** Whether a push overwrites what the branch holds; absent: every push to the default branch counts as overwriting. */
+  readonly overwrites?: MergeConsentDeps['overwrites'];
   /** The plugin list, read at each refusal: while the Topics plugin is off no refusal speaks of a topic or its grant. Absent: on. */
   readonly plugins?: { inventory(): readonly { readonly id: string; readonly on: boolean }[] };
 }
@@ -134,6 +136,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
     reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
     topicAsks: async request => await topicAsks(facts, request),
+    ...(ports.overwrites === undefined ? {} : { overwrites: ports.overwrites }),
     topicsLive,
     claim: async (identity, ask) => await claims.claim(identity, ask),
     claimed: async (identity, ask) => await claims.claimed(identity, ask),

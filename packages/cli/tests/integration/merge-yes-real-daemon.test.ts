@@ -145,13 +145,13 @@ const sayYesWithoutTheApp = async (id: string): Promise<void> => {
 };
 
 describe('the owner’s press on a merge question', () => {
-  it('with nothing written the lead decides: it merges and pushes with no question, and the log names the lead', async () => {
+  it('with nothing written the lead decides: it merges with no question and the log names the lead; a push it cannot tell from an overwrite asks', async () => {
     await merge();
     expect(await open()).toEqual([]);
-    expect(await push('5'.repeat(40))).toEqual({ allowed: true });
-    expect(await open()).toEqual([]);
-    // The merge and the push each wrote one line naming the lead (any other line of the log is not about them).
-    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead', 'lead']);
+    // A push of commits the checkout does not know cannot be told from an overwrite: it asks, as a forced push does.
+    expect((await push('5'.repeat(40))).refused).toContain('Still waiting');
+    await press(await asked(), 'No');
+    expect((await consents()).filter(each => each === 'lead')).toEqual(['lead']);
     // The owner writes "Ask me first" on the topic: the rows below are about what is asked of him then.
     await askFirst(daemon, topic);
   });

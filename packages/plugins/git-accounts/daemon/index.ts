@@ -40,6 +40,7 @@ import { repositoryService } from './features/repositories/wire.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
+import { pushOverwrites } from './adapters/ancestry.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { bootGitAccounts } from './lib/boot.ts';
 import { machinePorts, mergeWiring } from './features/merge-consent/wiring.ts';
@@ -252,6 +253,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant, else the owner's yes. The judge's pass is no condition.
       const merge = mergeWiring({
         ...machinePorts(kernel, needs.gate, access),
+        overwrites: pushOverwrites(kernel.spawn, git, folderDeps.workFolder),
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
         asks: () => asks.current(),
