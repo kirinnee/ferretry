@@ -67,6 +67,35 @@
 .kt-page-tabs[data-sideways] .kt-page-tabs__list::-webkit-scrollbar {
   display: none;
 }
+/* No name is cut with dots in a row that scrolls: the row moves, the word stays whole. */
+.kt-page-tabs[data-sideways] .kt-page-tab {
+  max-width: none;
+}
+.kt-page-tabs[data-sideways] .kt-page-tab__name {
+  overflow: visible;
+  text-overflow: clip;
+}
+.kt-page-tabs[data-sideways] .kt-page-tabs__list {
+  cursor: grab;
+  user-select: none;
+}
+/* An arrow at an end of the row, drawn only while more tabs wait beyond that end. */
+.kt-page-tabs__arrow {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.kt-page-tabs__arrow:hover {
+  color: var(--fg);
+}
 
 /* THE SMALL LIST UNDER A GROUP'S TAB: under the tab, never over the page; rows of 44px; ticks the open page; scrolls in itself past eight rows. */
 .kt-page-group__beside {
