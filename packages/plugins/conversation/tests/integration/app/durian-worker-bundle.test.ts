@@ -91,11 +91,9 @@ describe('the Durian worker chunk', () => {
     expect(has(/decode-named-character-reference\/index\.js$/u).length).toBe(1);
   });
 
-  test('holds neither the chart evaluator nor the scene compiler (a chart and an animation are held as code in a message)', () => {
-    expect(
-      has(
-        /durian-markdown\/src\/(?:core\/(?:chart|chart-llm|chart11|diagrams|scene|stage(?!-budget)[\w-]*)|engine\/.*)\.ts$/u,
-      ),
-    ).toEqual([]);
+  test('holds no scene compiler (an animation is held as code in a message)', () => {
+    expect(has(/durian-markdown\/src\/(?:core\/(?:diagrams|scene|stage(?!-budget)[\w-]*)|engine\/.*)\.ts$/u)).toEqual(
+      [],
+    );
   });
 });

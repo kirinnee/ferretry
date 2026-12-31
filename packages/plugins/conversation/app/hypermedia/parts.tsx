@@ -1,4 +1,5 @@
-import type { Block } from 'durian-markdown';
+import type { Block, DrawnPart } from 'durian-markdown';
+import type { FunctionComponent } from 'react';
 import {
   AccordionPart,
   AlignmentPart,
@@ -15,6 +16,7 @@ import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
+import { LateAnimation, LateChart, LatePart } from './late-part.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
@@ -28,21 +30,20 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *   tabs, accordion                                   Durian's own containers over the SAME renderer (`Blocks`), not
  *                                                     the legacy `Tabs` of `ui/parts`, which writes author HTML.
  *   human                                             ours (`llm-text.tsx`): the body is drawn whatever `llm=` says.
- *   chart                                             NOT drawn by Durian (r12 H4 review R1): its formulas have no bound on
- *                                                     their work, so a ```chart fence is held as code before Durian parses
- *                                                     it (`held-fences.tsx`) and this component is `UndrawnPart`, never
- *                                                     reached, until upstream bounds the evaluator. Durian's chart renderer
- *                                                     is NOT imported here (r12 H8: it and the evaluator were ~9 KB of every
- *                                                     first load), and the build resolves the parser's own chart reader to a
- *                                                     stub (`durian-shims/held-engines.ts`). Our `fy-render` chart is the chart
- *                                                     that draws.
- *   animation                                         Held as code before parsing, like chart and codewalk.
+ *   chart                                             Durian's own, in a chunk of its own (`late-chart.tsx`): its formulas are read in the
+ *                                                     worker, and a chart past `chart-limits.ts`, or one that does not read as a
+ *                                                     chart, is the code it is.
+ *   animation                                         Durian's own, in a chunk of its own (`late-animation.tsx`), drawn near the screen and
+ *                                                     while the page has time for it (`animation-room.ts`); one its engine refuses is
+ *                                                     the code it is.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
+ *   compare, diff, sequence, stats, timeline          Durian's own, each with a chunk they share (`late-part.tsx`), where the fence reads as
+ *                                                     the part with no mistake; else the code block it is.
  *   every other part Durian has                       NOT drawn: its fence is the plain code block it was before Durian made a part of
  *                                                     the word (`contract/durian-fences.ts`), so none of them reaches this map.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
- *                                                     Trusted Types page refuses. Held as code like `chart`
+ *                                                     Trusted Types page refuses. Held as code
  *                                                     (`held-fences.tsx`): its source and notes are drawn, and its `:::llm`
  *                                                     text is the disclosure beside them. `UndrawnPart` is the type's
  *                                                     required component and is not reached.
@@ -55,6 +56,9 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  */
 type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
+/** One component for every part that comes late: what it draws is the block's own type. */
+const lateDrawing = withLlmText(LatePart) as FunctionComponent<{ readonly block: DrawnPart }>;
+
 export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
   filetree: withLlmText(FileTreePart),
@@ -64,9 +68,14 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   tabs: withLlmText(TabsPart),
   accordion: withLlmText(AccordionPart),
   human: HumanSegment,
-  chart: UndrawnPart,
-  animation: UndrawnPart,
+  chart: withLlmText(LateChart),
+  animation: withLlmText(LateAnimation),
   references: withLlmText(ReferencesPart),
+  compare: lateDrawing,
+  diff: lateDrawing,
+  sequence: lateDrawing,
+  stats: lateDrawing,
+  timeline: lateDrawing,
   codewalk: UndrawnPart,
 };
 

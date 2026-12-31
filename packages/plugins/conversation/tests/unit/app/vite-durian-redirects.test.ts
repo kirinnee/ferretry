@@ -14,7 +14,8 @@ import * as heldEngines from '../../../app/hypermedia/durian-shims/held-engines.
 import * as pageMarkdown from '../../../app/hypermedia/durian-shims/page-markdown.ts';
 import * as textWidth from '../../../app/hypermedia/durian-shims/text-width.ts';
 import * as undrawnParts from '../../../app/hypermedia/durian-shims/undrawn-parts.ts';
-import { drawnStyles, partList, redirectedImport } from '../../../app/vite-durian.ts';
+import { DRAWN_PART_WORDS } from '../../../contract/durian-fences.ts';
+import { drawnStyles, LATE_PARTS, partList, redirectedImport } from '../../../app/vite-durian.ts';
 
 const root = dirname(
   createRequire(join(import.meta.dir, '../../../package.json')).resolve('durian-markdown/package.json'),
@@ -69,13 +70,15 @@ function graph(entries: readonly string[]) {
   return { files: [...seen].map(file => relative(src, file)), used };
 }
 
-const ENGINE =
-  /^(?:engine\/|core\/(?:chart|chart-llm|chart11|diagrams|scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
-/** The parts of the package a build may hold, by their folder: the two we draw, and the plain limits every one of them states. */
-const otherParts = (files: readonly string[]): string[] =>
-  files.filter(
-    file => /^parts\/(?!glossary\/|references\/|kit\/|generated\/)[\w-]+\//u.test(file) && !/\/limits\.ts$/u.test(file),
-  );
+const ENGINE = /^(?:engine\/|core\/(?:diagrams|scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
+const FIRST = ['glossary', 'references'];
+const LATE = LATE_PARTS;
+/** The parts of the package `files` hold beside `drawn`, by their folder; not the plain limits every one of them states. */
+const otherParts = (files: readonly string[], drawn: readonly string[]): string[] =>
+  files.filter(file => {
+    const folder = /^parts\/([\w-]+)\//u.exec(file)?.[1];
+    return folder !== undefined && !['kit', 'generated', ...drawn].includes(folder) && !file.endsWith('/limits.ts');
+  });
 
 describe('the parser the worker holds', () => {
   const { files, used } = graph(['index.ts']);
@@ -87,18 +90,20 @@ describe('the parser the worker holds', () => {
       'core/dh-lib.ts',
       'parts/references/part.ts',
       'parts/glossary/inline.ts',
+      ...LATE.map(name => `parts/${name}/part.ts`),
     ])
       expect(files).toContain(file);
   });
 
   it('holds no drawing engine, and no part that is not drawn', () => {
     expect(files.filter(file => ENGINE.test(file))).toEqual([]);
-    expect(otherParts(files)).toEqual([]);
+    expect(otherParts(files, [...FIRST, ...LATE])).toEqual([]);
+    expect(files.filter(file => /\/view\.tsx$/u.test(file))).toEqual([]);
   });
 
   it('finds in the stand-in every name it imports from an engine', () => {
     const names = [...(used.get(shim('held-engines.ts')) ?? [])];
-    expect(names.length).toBeGreaterThan(20);
+    expect(names.length).toBeGreaterThan(10);
     expect(names.filter(name => !(name in heldEngines))).toEqual([]);
   });
 });
@@ -109,7 +114,7 @@ describe('the renderer the page holds', () => {
   it('holds no Markdown reader, no engine and no part that is not drawn', () => {
     expect(files).toContain('react/markdown.tsx');
     expect(files.filter(file => file === 'markdown.ts' || file.startsWith('vendor/') || ENGINE.test(file))).toEqual([]);
-    expect(otherParts(files)).toEqual([]);
+    expect(otherParts(files, FIRST)).toEqual([]);
   });
 
   it('finds in the stand-ins every name it imports', () => {
@@ -128,6 +133,19 @@ describe('the renderer the page holds', () => {
     expect(used.has(shim('frame-box.ts'))).toBe(true);
     expect(frameBox.roomOf().framed).toBe(false);
     expect(frameBox.docRoomJob()()).toBeUndefined();
+  });
+});
+
+describe('the drawings that come late', () => {
+  const { files } = graph(['react/index.tsx']);
+
+  it('are the ones the contract names, and hold no other part and no Markdown reader', () => {
+    expect([...LATE].sort()).toEqual([...DRAWN_PART_WORDS].sort());
+    for (const name of LATE) expect(files).toContain(`parts/${name}/view.tsx`);
+    expect(otherParts(files, LATE)).toEqual([]);
+    expect(files.filter(file => file === 'markdown.ts' || file.startsWith('vendor/'))).toEqual([]);
+    // One engine file, and it draws nothing: how wide a figure is in the face numbers are set in.
+    expect(files.filter(file => ENGINE.test(file))).toEqual(['engine/charts/data-type.ts']);
   });
 });
 
@@ -154,9 +172,14 @@ describe('redirectedImport', () => {
 });
 
 describe('partList', () => {
-  it('replaces the three generated lists, and each still has the names Durian reads from it', () => {
-    for (const name of ['registry.ts', 'inline.tsx', 'react.tsx']) {
-      const file = join(src, 'parts/generated', name);
+  it('replaces the lists, and each still has the names Durian, or our page, reads from it', () => {
+    for (const name of [
+      'parts/generated/registry.ts',
+      'parts/generated/inline.tsx',
+      'parts/generated/react.tsx',
+      'react/index.tsx',
+    ]) {
+      const file = join(src, name);
       const ours = partList(file) ?? '';
       const theirs = readFileSync(file, 'utf8');
       const exported = [...ours.matchAll(/^export const (\w+)/gmu)].map(match => match[1] ?? '');
@@ -198,6 +221,16 @@ describe('drawnStyles', () => {
     expect(drawn).not.toContain('.stage');
     expect(drawn).not.toContain('@font-face');
     expect(drawn.match(/\.x\{/gu)).toHaveLength(all.length);
+  });
+
+  it('makes the stylesheet that comes late of the sheets of those parts alone', () => {
+    const late = LATE.map(name => `parts/${name}/style.css (scoped)`);
+    const css = `${sheet(all)}\n${sheet(late)}\n${mark('parts/gantt/style.css (scoped)')}\n.gantt{a:b}`;
+    const drawn = drawnStyles(css, 'late');
+    expect(drawn.match(/\.x\{/gu)).toHaveLength(late.length);
+    expect(drawn).not.toContain('gantt');
+    expect(drawnStyles(css).match(/\.x\{/gu)).toHaveLength(all.length);
+    expect(() => drawnStyles(sheet(all), 'late')).toThrow('missing sheets [parts/compare/style.css (scoped)');
   });
 
   it('refuses a sheet it was never told about, and one that is gone', () => {

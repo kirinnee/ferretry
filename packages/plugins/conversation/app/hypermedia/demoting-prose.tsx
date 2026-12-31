@@ -1,6 +1,6 @@
 import type { ProseProps } from '@ferretry/app';
 import { DemoteHeadings } from './demoted-heading.tsx';
-import { ProvidedProse } from './hypermedia-prose.tsx';
+import { ProvidedProse } from './provided-prose.tsx';
 
 /**
  * What Conversation hands the shell as `shell.prose`: the provided view ({@link ProvidedProse}) for a surface that is not the
