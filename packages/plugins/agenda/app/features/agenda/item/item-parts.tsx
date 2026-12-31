@@ -26,6 +26,7 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import {
   Fragment,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -35,6 +36,7 @@ import {
   useState,
 } from 'react';
 import { AskStepsContext } from '../ask-steps.tsx';
+import { pushFullEntry, standsOnFullEntry } from './full-entry.ts';
 import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
@@ -432,42 +434,93 @@ export function ItemAsk({
 }
 
 /**
- * Full screen for a document: on or off, with the three ways back (the bar's button, Esc, the phone's back). Going in pushes one history entry (the
- * address does not change), so the phone's back goes out of full screen and not out of the item; the button and Esc go back by it, so Forward and the
- * stack stay as they were. A tab that is no document ends it.
+ * Full screen for a document: on or off, with the three ways back (the bar's button, Esc, the phone's back). Going in pushes one MARKED history entry
+ * (`full-entry.ts`; the address does not change), so the phone's back goes out of full screen and not out of the item; the button and Esc go back by it,
+ * so Forward and the stack stay as they were. A tab that is no document ends it. The place in the text is kept both ways: the head, cards and tabs that
+ * go away above it must not move the line that was on top.
  */
-function useFullScreen(readable: boolean, item: string): { readonly on: boolean; readonly toggle: () => void } {
+function useFullScreen(
+  readable: boolean,
+  panel: RefObject<HTMLDivElement | null>,
+): { readonly on: boolean; readonly toggle: () => void } {
   const [on, setOn] = useState(false);
   const pushed = useRef(false);
-  // ANOTHER ITEM (a step to the next one, a link, a notification) never opens full by itself: the state ends with its item. Not by history.back():
-  // the next item has its own address, and going back would undo the step.
-  const [was, setWas] = useState(item);
-  if (was !== item) {
-    setWas(item);
-    setOn(false);
-    pushed.current = false;
-  }
+  // The LINE that stands on top of the text (the first block still in sight under the bar) and how far below the sheet's top it stands.
+  const kept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
+  // The same, kept for a moment longer: the router answers the popstate of a way back a little later and may move the sheet once more.
+  const lastKept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
+  const holdLine = useCallback((): void => {
+    const was = lastKept.current;
+    if (was === null || !was.line.isConnected) return;
+    const now = was.line.getBoundingClientRect().top - was.scroller.getBoundingClientRect().top;
+    if (Math.abs(now - was.at) > 1) was.scroller.scrollTop += now - was.at;
+  }, []);
+  const flip = useCallback(
+    (next: boolean): void => {
+      const box = panel.current;
+      const scroller = box === null ? null : box.closest<HTMLElement>('.fy-ask-sheet');
+      kept.current = null;
+      if (box !== null && scroller !== null) {
+        const top = scroller.getBoundingClientRect().top;
+        const line = [...box.querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, table, img')].find(
+          each => each.getBoundingClientRect().bottom > top + 48,
+        );
+        if (line !== undefined) kept.current = { scroller, line, at: line.getBoundingClientRect().top - top };
+      }
+      lastKept.current = kept.current;
+      setOn(next);
+    },
+    [panel],
+  );
+  useLayoutEffect(() => {
+    const was = kept.current;
+    kept.current = null;
+    if (was === null || !was.line.isConnected) return;
+    // What went away (or came back) above the text moved it: scroll by the difference, so the same line stands where it stood. (Chrome's own scroll
+    // anchoring may have done part of it already; the difference is measured after it.)
+    const now = was.line.getBoundingClientRect().top - was.scroller.getBoundingClientRect().top;
+    was.scroller.scrollTop += now - was.at;
+  }, [on]);
   const leave = useCallback((): void => {
-    setOn(false);
+    flip(false);
     if (pushed.current) {
       pushed.current = false;
+      // The line is held again once the router has answered the step back (idempotent: it moves the sheet only by what is still off).
+      window.addEventListener(
+        'popstate',
+        () => {
+          requestAnimationFrame(() => requestAnimationFrame(holdLine));
+          window.setTimeout(holdLine, 150);
+        },
+        { once: true },
+      );
       window.history.back();
     }
-  }, []);
+  }, [flip, holdLine]);
   useEffect(() => {
     if (!on) return undefined;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      // A menu, a window or a suggestion list that is open takes the Escape first.
-      if (document.querySelector('[role="menu"], [role="listbox"], [aria-modal="true"]') !== null) return;
+      // The keyboard's own: a word being composed, or a Escape that leaves a typing mode, is not ours.
+      if (event.key !== 'Escape' || event.isComposing) return;
+      // A menu, a window or a suggestion list that is open takes the Escape first, unless it is one that HOLDS the item (the sheet of an item over a page is a
+      // modal window itself).
+      const item = panel.current?.closest('.fy-item') ?? null;
+      const above = [...document.querySelectorAll('[role="menu"], [role="listbox"], [aria-modal="true"]')];
+      if (above.some(each => item === null || !each.contains(item))) return;
       // First of all (capture): the one layer that is open is full screen, so the sheet under it and the message box stay as they are.
       event.preventDefault();
       event.stopPropagation();
       leave();
     };
     const onPop = (): void => {
+      // Our step still stands: another layer's own step was taken (a list of pages that adds an entry where the browser has no close watcher).
+      if (standsOnFullEntry()) return;
+      // Our own way back (the button, Esc) took its step already and is done; only the phone's back ends it here.
+      if (!pushed.current) return;
       pushed.current = false;
-      setOn(false);
+      flip(false);
+      requestAnimationFrame(() => requestAnimationFrame(holdLine));
+      window.setTimeout(holdLine, 150);
     };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('popstate', onPop);
@@ -475,7 +528,14 @@ function useFullScreen(readable: boolean, item: string): { readonly on: boolean;
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('popstate', onPop);
     };
-  }, [on, leave]);
+  }, [on, leave, flip, holdLine, panel]);
+  // The page ends with our step still standing (an answer in Answer quickly, a link): take it back, but only while it is the one the page stands on.
+  useEffect(
+    () => () => {
+      if (pushed.current && standsOnFullEntry()) window.history.back();
+    },
+    [],
+  );
   // The tab changed to something that is no document: full screen has nothing to show.
   useEffect(() => {
     if (on && !readable) leave();
@@ -485,10 +545,10 @@ function useFullScreen(readable: boolean, item: string): { readonly on: boolean;
       leave();
       return;
     }
-    window.history.pushState(window.history.state, '');
+    pushFullEntry();
     pushed.current = true;
-    setOn(true);
-  }, [on, leave]);
+    flip(true);
+  }, [on, leave, flip]);
   return { on, toggle };
 }
 
@@ -726,7 +786,7 @@ export function ItemParts({
   const readable =
     tab !== undefined &&
     (tab.kind === 'own' || tab.kind === 'work' || (byPanel !== undefined && tab.id === byPanel.id));
-  const full = useFullScreen(readable, base);
+  const full = useFullScreen(readable, panel);
   const steps = useContext(AskStepsContext);
   const asksBoard =
     boardHere && task !== undefined ? (
@@ -780,7 +840,7 @@ export function ItemParts({
             {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
             {full.on && steps !== undefined ? (
               <span className="fy-item__full-place" data-item-full-place="">
-                {`${String(steps.at)} of ${String(steps.of)}${steps.more ? '+' : ''}`}
+                {`Item ${String(steps.at)} of ${String(steps.of)}${steps.more ? '+' : ''}`}
               </span>
             ) : null}
             <Button
