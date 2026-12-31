@@ -37,8 +37,8 @@ describe('what agents may control, saved and read back through the real daemon',
       terminals: true,
       browsers: true,
       files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+      ferretrySettings: true,
+      pageScripts: true,
     });
   });
 
@@ -63,6 +63,9 @@ describe('what agents may control, saved and read back through the real daemon',
   });
 
   it('the owner at the machine widening a switch is put into effect', async () => {
+    const off = await daemon.fy('owner', ['machine', 'set', 'agent-control', 'scripts', 'off']);
+    expect(off.code, off.err + off.out).toBe(0);
+    should((await control()).pageScripts).equal(false);
     const ran = await daemon.fy('owner', ['machine', 'set', 'agent-control', 'scripts', 'on']);
     expect(ran.code, ran.err + ran.out).toBe(0);
     should((await control()).pageScripts).equal(true);
