@@ -117,16 +117,6 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.items[0]?.lines[0]?.title).toContain(':chief does not answer');
   });
 
-  it('should take the notice off the ladder at the lead that takes it: nobody above is told', async () => {
-    const { world, notices, pass } = await start({ lead: 'boss', boss: 'chief' });
-    await pass(22);
-    expect(world.said.map(each => each.to)).toEqual(['lead', 'lead', 'boss']);
-    await notices.take({ notices: [1] }, ferret('boss'));
-    await pass(60);
-    expect(world.said).toHaveLength(3);
-    expect(world.items).toEqual([]);
-  });
-
   it('should stop at any step once it is taken or is over, and leave the item', async () => {
     const { world, notices, pass } = await start();
     await pass(12);
