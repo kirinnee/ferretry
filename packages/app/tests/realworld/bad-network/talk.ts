@@ -50,7 +50,7 @@ const workFolder = (home: string): string => join(home, '..', 'work-talk');
  * the GitHub-accounts, pulls and shells plugins are turned OFF, because a ferret launch with the first of them on is refused
  * when no GitHub client exists in the sandbox.
  */
-export const plantTalk = async (home: string): Promise<void> => {
+export const plantTalk = async (home: string, others: readonly string[] = []): Promise<void> => {
   const put = async (relative: string, text: string): Promise<void> => {
     const file = join(home, relative);
     await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
@@ -58,23 +58,24 @@ export const plantTalk = async (home: string): Promise<void> => {
   };
   const work = workFolder(home);
   await mkdir(work, { recursive: true, mode: 0o700 });
-  await put(
-    `state/ferrets/${TALK_FERRET}/ferret.json`,
-    `${JSON.stringify({
-      format: 1,
-      id: TALK_FERRET,
-      name: 'Tal',
-      role: 'lead',
-      mode: 'interactive',
-      harness: 'claude-code',
-      runner: 'tmux',
-      runtime: 'claude-default',
-      folder: work,
-      state: 'stopped',
-      createdAt: AT,
-      stateAt: AT,
-    })}\n`,
-  );
+  for (const [at, id] of [TALK_FERRET, ...others].entries())
+    await put(
+      `state/ferrets/${id}/ferret.json`,
+      `${JSON.stringify({
+        format: 1,
+        id,
+        name: at === 0 ? 'Tal' : `Writer${String(at)}`,
+        role: 'lead',
+        mode: 'interactive',
+        harness: 'claude-code',
+        runner: 'tmux',
+        runtime: 'claude-default',
+        folder: work,
+        state: 'stopped',
+        createdAt: AT,
+        stateAt: AT,
+      })}\n`,
+    );
   await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
   await put(
     'config/plugins.yaml',
@@ -184,12 +185,15 @@ export class TalkTranscript {
   #serial = 0;
   #last: string | null = null;
   #file: string | undefined;
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly ferret: string = TALK_FERRET,
+  ) {}
 
   /** The transcript file: `<agent home>/projects/<encoded cwd>/<conversation>.jsonl`, once the ferret has a conversation. */
   file(): string {
     if (this.#file !== undefined) return this.#file;
-    const agentHome = join(this.home, 'state', 'claude-code', 'agent-homes', TALK_FERRET);
+    const agentHome = join(this.home, 'state', 'claude-code', 'agent-homes', this.ferret);
     const identity = JSON.parse(readFileSync(join(agentHome, 'conversation.json'), 'utf8')) as {
       id: string;
       cwd: string;
