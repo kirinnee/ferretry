@@ -5,6 +5,7 @@ import {
   addedIn,
   approvalInputOf,
   newDecisionsIn,
+  sectionHeadings,
   undecidedIn,
   withAdded,
 } from '../../../contract/index.ts';
@@ -47,7 +48,10 @@ describe('what other plugins add to a plan', () => {
     const stays = (plan: string): string => {
       const once = withAdded(plan, [STAYS, REACHES]);
       const twice = withAdded(once, [STAYS, REACHES]);
-      should(twice.split(`## ${ADDED_SECTION}`)).have.length(2);
+      // One heading of ours: a copy of it inside a block is code, and a text that shows one is not counted.
+      should(
+        sectionHeadings(twice).filter(heading => twice.split('\n')[heading.index] === `## ${ADDED_SECTION}`),
+      ).have.length(1);
       should(addedIn(twice)).eql([STAYS, REACHES]);
       should(newDecisionsIn(twice)).have.length(1);
       should(withAdded(twice, [])).equal(plan);

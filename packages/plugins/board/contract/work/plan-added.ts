@@ -64,8 +64,10 @@ export function withAdded(markdown: string, lines: readonly PlacePlanLine[]): st
   const headings = sectionHeadings(bare);
   const goal = headings.find(heading => all[heading.index]?.trimEnd() === `## ${GOAL_SECTION}`);
   const next = goal === undefined ? undefined : headings.find(heading => heading.index > goal.index);
-  const before = (index: number): string =>
-    [all.slice(0, index).join('\n').trimEnd(), '', ...section, all.slice(index).join('\n')].join('\n');
+  const before = (index: number): string => {
+    const head = all.slice(0, index).join('\n').trimEnd();
+    return [...(head === '' ? [] : [head, '']), ...section, all.slice(index).join('\n')].join('\n');
+  };
   if (next !== undefined) return before(next.index);
   const atEnd = [bare.trimEnd(), '', ...section].join('\n');
   // A plan with no goal, or a goal written last, takes the section at its end, unless a block or a remark left open in its last part swallows it:
