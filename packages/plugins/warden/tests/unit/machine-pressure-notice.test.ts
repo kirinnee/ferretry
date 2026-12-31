@@ -588,3 +588,38 @@ describe('over the real Asks', () => {
     expect(await world.open()).toHaveLength(0);
   });
 });
+
+describe('who waits for the room', () => {
+  test('one notice for an hour says how many wait and who uses the most, changes in place, and goes away by itself', async () => {
+    const world = rig();
+    const notice = world.boot();
+    const lowMemory: MachineHold = { ...held, reason: 'memory' };
+    const most = { name: 'Nova', bytes: 6.2 * GIB };
+    for (let minute = 0; minute <= 60; minute += 1) {
+      await notice.sync(lowMemory, { memory: 0.04 }, { waiting: minute < 30 ? 3 : 1, most });
+      world.advance(MIN);
+    }
+    expect(new Set(world.raised.map(({ ref }) => ref)).size).toBe(1);
+    expect(world.raised.map(({ request }) => request.why)).toEqual([
+      'Ferretry is holding new automatic ferret starts: 3 wait. Free some room to get them going.',
+      'Ferretry is holding new automatic ferret starts: 1 waits. Free some room to get them going.',
+    ]);
+    expect(world.raised[0]?.request.subject).toContain('Nova uses the most: 6.2 GiB.');
+    await notice.sync(healthy, {}, { waiting: 0 });
+    world.advance(MACHINE_PRESSURE_END_AFTER_MS);
+    await notice.sync(healthy, {}, { waiting: 0 });
+    expect(world.resolved).toHaveLength(1);
+  });
+
+  test('with nobody waiting, and with nothing read, it says nothing of either', async () => {
+    const world = rig();
+    const notice = world.boot();
+    await notice.sync(held, fullDisk, { waiting: 0 });
+    world.advance(MACHINE_PRESSURE_START_AFTER_MS);
+    await notice.sync(held, fullDisk);
+    expect(world.raised[0]?.request.why).toBe(
+      'Ferretry is holding new automatic ferret starts. Free some room to get them going.',
+    );
+    expect(world.raised[0]?.request.subject).not.toContain('uses the most');
+  });
+});
