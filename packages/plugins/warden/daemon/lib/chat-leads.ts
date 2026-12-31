@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { LEAD_HAS_MOST_MS, LEAD_HAS_MS, leadsAbove, leadTime, lineIsCut } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
+import { isoFromMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long the first word waits for others to go with it: the same minute a ferret's message waits. */
@@ -179,6 +180,15 @@ export class ChatLeads {
       },
     ]);
     return true;
+  }
+
+  /** The ferrets that hang and whose lead has the word: which lead, and since when. */
+  async hangs(): Promise<readonly { readonly ferret: string; readonly to: string; readonly at: string }[]> {
+    return Object.entries(await this.ports.memory.read()).flatMap(([to, stored]) =>
+      readPost(stored).told.flatMap(({ at, hang }) =>
+        hang === undefined ? [] : [{ ferret: hang.sessionId, to, at: isoFromMs(at) }],
+      ),
+    );
   }
 
   /** One look at every lead that has words waiting. */

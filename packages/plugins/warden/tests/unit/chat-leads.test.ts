@@ -395,9 +395,11 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, 10);
       const heard = () => w.sent.map(each => each.lead);
       should(heard()).eql(['chat']);
+      should((await w.leads.hangs()).map(({ ferret, to }) => [ferret, to])).eql([['kid', 'chat']]);
       await minutes(w, 4);
       should(heard()).eql(['chat', 'boss']);
       should(w.hung).eql([]);
+      should((await w.leads.hangs()).map(({ ferret, to }) => [ferret, to])).eql([['kid', 'boss']]);
       await minutes(w, 12);
       should(w.hung).eql(['kid hangs']);
       await minutes(w, 120);

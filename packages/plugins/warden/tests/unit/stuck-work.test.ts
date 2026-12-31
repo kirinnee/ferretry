@@ -47,6 +47,7 @@ const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
     tasks: [],
     held: [],
     items: [],
+    letters: [],
     fleet: [withParent('lead'), lead],
     memory: undefined,
     now: at(over.minutes),

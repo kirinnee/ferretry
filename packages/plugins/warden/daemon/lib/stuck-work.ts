@@ -47,6 +47,7 @@ import {
   workLaneStaleAfterMs,
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import type { FerretLetter } from './ferret-letters.ts';
 import { asleepAt, stillNeeded } from './stuck-awake.ts';
 import { leadOf, leadTime } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
@@ -150,6 +151,8 @@ export interface StuckPlanInput {
   readonly held: readonly TaskView[];
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
+  /** What leads were told of a ferret itself, that it rests or hangs: they are not told of its tasks beside that. */
+  readonly letters: readonly FerretLetter[];
   /** Every session this daemon holds, live and finished. */
   readonly fleet: readonly WardenSessionView[];
   readonly memory: StuckMemory | undefined;
@@ -442,6 +445,45 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
   };
+  /**
+   * The next to hear of a thing is `lead`. One that was told of the ferret itself, that it rests or hangs, and nothing has happened on the
+   * task since, HAS its message: it has its time for that one, and then the one above it is next. A word that was handed on up stands with the
+   * last lead that got it, and whoever is below that one heard it before. With nobody left it is a row.
+   */
+  const goTo = (
+    lead: string | undefined,
+    entry: { thing: Stuck; seen: StuckSeen; ended: boolean },
+    passed: readonly string[] = [],
+  ): void => {
+    const { thing, seen, ended } = entry;
+    const letter = input.letters.findLast(
+      each =>
+        each.ferret === thing.ferret &&
+        lead !== undefined &&
+        (each.to === lead || standsAbove(each.to, lead)) &&
+        !passed.includes(each.to) &&
+        (instantMs(each.at) ?? 0) > thing.lastEventMs &&
+        thing.takeAfter(each.at) === undefined,
+    );
+    if (lead !== undefined && (thing.kind !== 'task' || letter === undefined)) {
+      due.set(lead, [...(due.get(lead) ?? []), entry]);
+      return;
+    }
+    if (lead === undefined || letter === undefined) {
+      list.push(rowOf(thing, seen, fleet, ended));
+      return;
+    }
+    const { turned, has } = timeOf({ lead: letter.at }, fleet.get(letter.to), stoodMs);
+    const { turned: _ofAnother, ...rest } = seen;
+    const told = {
+      ...rest,
+      lead: letter.at,
+      told: letter.to,
+      ...(turned === undefined ? {} : { turned: isoFromMs(turned) }),
+    };
+    things[thing.key] = told;
+    if (!has) goTo(leadFor(letter.to), { thing, seen: told, ended }, [...passed, letter.to]);
+  };
   /** Whether a step is due for a thing that has waited since `fromMs`. */
   const isDue = (fromMs: number, usualMs: number): boolean => stoodMs(fromMs) >= usualMs;
   for (const thing of [
@@ -480,9 +522,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     if (thing.held) continue;
     const take = thing.takeAfter(seen.lead);
     if (take !== undefined && input.mayNudge) {
-      const next = take.by === thing.ferret ? firstLead(thing) : leadFor(take.by);
-      if (next === undefined) list.push(rowOf(thing, seen, fleet, ended));
-      else due.set(next, [...(due.get(next) ?? []), { thing, seen, ended }]);
+      goTo(take.by === thing.ferret ? firstLead(thing) : leadFor(take.by), { thing, seen, ended });
       continue;
     }
     if (seen.lead === undefined) {
@@ -493,7 +533,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       // Its live lead; none when the line ends at the owner (a top-level ferret with a task of its own).
       const lead = firstLead(thing);
       if (lead !== undefined) {
-        due.set(lead, [...(due.get(lead) ?? []), { thing, seen, ended }]);
+        goTo(lead, { thing, seen, ended });
         continue;
       }
       // Nobody leads it: it hears of its own task itself, while it lives.
@@ -518,8 +558,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // The next one above the one that was told, while there is one: the owner is the last to hear of it.
     const above =
       seen.told === undefined ? undefined : seen.told === thing.ferret ? firstLead(thing) : leadFor(seen.told);
-    if (above === undefined) list.push(rowOf(thing, seen, fleet, ended));
-    else due.set(above, [...(due.get(above) ?? []), { thing, seen, ended }]);
+    goTo(above, { thing, seen, ended });
   }
   const tell: StuckMessage[] = [];
   const messageOf = (

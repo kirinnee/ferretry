@@ -605,6 +605,7 @@ const RuntimeStateSchema = z.object({
         pushFailedAt: Instant.optional(),
         closedAt: Instant.optional(),
         wayUpAt: Instant.optional(),
+        wayUpTo: z.string().min(1).optional(),
         wayUpFailedAt: Instant.optional(),
       }),
     )

@@ -1,5 +1,8 @@
 import { milliseconds, minutes } from '@ferretry/std';
+import { StateWardenStateStore } from '../adapters/index.ts';
 import { StateStuckWork } from '../adapters/stuck-work.ts';
+import { ferretLetters } from '../lib/ferret-letters.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { StuckWorkSweep } from '../lib/stuck-sweep.ts';
 import { cardUnmoved, pastItsTime, waitsNow } from '../lib/stuck-unmoved.ts';
@@ -20,12 +23,15 @@ export default {
   id: 'stuck-work',
   register: ({ host, kernel, agenda, remedies, fleetNow, late, currentConfig }) => {
     const store = new StateStuckWork(kernel.state);
+    const state = new StateWardenStateStore(kernel.state);
     /** The open cards as the look's one read saw them, by key. */
     let open: ReadonlyMap<string, TaskView> = new Map();
     /** Why each of them that stands for a reason stands, by id. */
     let stands: ReadonlyMap<string, StandsWhy> = new Map();
     const sweep = new StuckWorkSweep({
-      leadsTold: ({ told, asleep }) => host.board()?.leadsTold?.('stuck-work', told, { asleep }),
+      leadsTold: ({ told, ...looks }) => host.board()?.leadsTold?.('stuck-work', told, looks),
+      letters: async fleet =>
+        ferretLetters(parseWardenRuntimeState(await state.read()).idleAlone ?? {}, await late.chatLeads.hangs(), fleet),
       // ONE read of every open card per look: the stale ones are the first list, and the remembered ones are asked of the
       // same snapshot (`unmoved`), so no card is read one by one.
       staleTasks: async () => {

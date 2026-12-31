@@ -15,6 +15,7 @@ import {
   type OrphanMemory,
   planOrphanEscalations,
 } from '../../daemon/lib/orphans.ts';
+import type { FerretLetter } from '../../daemon/lib/ferret-letters.ts';
 import { StuckWorkSweep } from '../../daemon/lib/stuck-sweep.ts';
 import { cardUnmoved, pastItsTime, waitsNow } from '../../daemon/lib/stuck-unmoved.ts';
 import type { StuckMemory } from '../../daemon/lib/stuck-work.ts';
@@ -35,6 +36,8 @@ interface World {
   ferrets: Readonly<Record<string, Ferret>>;
   tasks: readonly Task[];
   asks?: ReadonlyMap<string, TaskAsks>;
+  /** What leads were told of a ferret itself, that it rests or hangs. */
+  letters?: readonly FerretLetter[];
 }
 
 const story = (minutes: number): Task['history'] =>
@@ -87,7 +90,8 @@ const walk = (at: (minutes: number) => World) => {
   };
   const sweeper = () =>
     new StuckWorkSweep({
-      leadsTold: heard => told.tell('stuck-work', heard.told, { asleep: heard.asleep }),
+      leadsTold: ({ told: tasks, ...looks }) => told.tell('stuck-work', tasks, looks),
+      letters: async () => at(now).letters ?? [],
       staleTasks: async () => judged().views.filter(view => view.activity === 'stale'),
       unmoved: async asked => {
         const { views, stands } = judged();
@@ -387,6 +391,55 @@ describe('is somebody on it, over hours', () => {
     should(world.heard).eql([]);
     await world.until(DAY + HOUR + 10);
     should(names(world.heard)).eql(['boss: F1']);
+  });
+
+  it('should count the word that its ferret rests or hangs as the one message about every task of that ferret', async () => {
+    const at = 4 * HOUR;
+    const letters = (now: number): readonly FerretLetter[] =>
+      now < at ? [] : [{ ferret: 'nova', to: 'boss', at: iso(at) }];
+    const world = walk(now => ({ ferrets: led(), tasks: [task('F1'), task('F2')], letters: letters(now) }));
+    await world.until(TOLD);
+    // Boss had its ten minutes since that word: the next one above is told, once, of both.
+    should(names(world.heard)).eql(['top: F1 F2']);
+    await world.until(DAY);
+    should(names(world.heard)).eql(['top: F1 F2']);
+    should(world.rows.size).equal(1);
+  });
+
+  it('should tell nobody a second time who heard of the ferret before the word was handed on to the next lead', async () => {
+    const world = walk(now => ({
+      ferrets: led(),
+      tasks: [task('F1')],
+      letters: now < 4 * HOUR ? [] : [{ ferret: 'nova', to: 'top', at: iso(4 * HOUR) }],
+    }));
+    await world.until(DAY);
+    should(world.heard).eql([]);
+    should(world.rows.size).equal(1);
+  });
+
+  it('should tell its lead of a task on which something happened after the word that its ferret rests', async () => {
+    const letters: readonly FerretLetter[] = [{ ferret: 'nova', to: 'boss', at: iso(HOUR) }];
+    const world = walk(now => ({
+      ferrets: led(),
+      tasks: [saidOf(now, [[2 * HOUR, 'boss', 'nova']])],
+      letters: now < HOUR ? [] : letters,
+    }));
+    await world.until(9 * HOUR);
+    should(names(world.heard)).eql(['boss: F1', 'top: F1']);
+  });
+
+  it('should end the word of a ferret when its lead hears that it hangs, and tell that lead no second time', async () => {
+    const at = 3 * HOUR;
+    const world = walk(now => ({
+      ferrets: led({ nova: works('F2') }),
+      tasks: [saidOf(now, [[HOUR, 'nova']])],
+      letters: now < at ? [] : [{ ferret: 'nova', to: 'boss', at: iso(at) }],
+    }));
+    await world.until(at - 5);
+    should(world.line('F1')).equal('Nova has it');
+    await world.until(at + 5);
+    should(world.line('F1')).not.equal('Nova has it');
+    should(world.heard).eql([]);
   });
 
   it('should not pass over a lead in the middle of a turn, and go on ten minutes after it', async () => {
