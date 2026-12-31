@@ -13,6 +13,7 @@ panels:
     [
       topic,
       ferret-agenda,
+      rules,
       queue,
       cards-of-ferret,
       project-side,

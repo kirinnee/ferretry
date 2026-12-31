@@ -1,0 +1,76 @@
+/**
+ * RULES, A TAB LIKE EVERY OTHER, in a real browser over the REAL app: "+" lists it, it opens beside the chat (or in the chat's place on a phone), twenty
+ * rules and one of 240 characters scroll in it with nothing sideways, Change opens its field where it can be pressed, and a damaged file marks the
+ * tab without anybody opening it. Nothing of the rules stands in the ferret's Options.
+ */
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { settled, visualScene } from '../support/browser/index.ts';
+
+setDefaultTimeout(120_000);
+
+const scene = visualScene({
+  entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
+  shots: 'MENU_LIST',
+});
+
+describe('the Rules tab', () => {
+  it('opens at "+", holds twenty rules at 390 and 1280, and is marked when the file is damaged', async () => {
+    for (const cell of [
+      { width: 390, height: 844, mode: 'light', theme: 'studio-light' },
+      { width: 1280, height: 800, mode: 'dark', theme: 'studio-dark' },
+    ] as const) {
+      const where = String(cell.width);
+      await scene.open({ width: cell.width, height: cell.height, mode: cell.mode }, async (page, run) => {
+        await run.goto(`/d/ws/ferrets/zoe/chat?rules=20&theme=${cell.theme}`);
+        if (cell.width > 768) await page.locator('[data-side-toggle]').first().click();
+        await page.getByRole('button', { name: 'New tab' }).first().click();
+        await page.getByRole('menuitem', { name: 'Rules', exact: true }).click();
+        await page.waitForSelector('[data-ferret-rules] [data-rule]');
+        await settled(page, { within: 30_000 });
+        const read = await page.evaluate(() => {
+          const tab = document.querySelector<HTMLElement>('[data-ferret-rules]');
+          let scroller: HTMLElement | null = tab;
+          while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight + 1)
+            scroller = scroller.parentElement;
+          const cards = [...document.querySelectorAll<HTMLElement>('[data-rule]')];
+          return {
+            cards: cards.length,
+            sideways: cards.some(card => card.scrollWidth > card.clientWidth + 1),
+            page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            rolls: scroller !== null && ['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY),
+            sheet: document.querySelector('[data-bottom-sheet]:not([aria-hidden])') !== null,
+            small: [...document.querySelectorAll<HTMLElement>('[data-rule-acts] button')].filter(
+              button => button.getBoundingClientRect().height < 44,
+            ).length,
+          };
+        });
+        expect(read, `${where}: the tab`).toEqual({
+          cards: 20,
+          sideways: false,
+          page: 0,
+          rolls: true,
+          sheet: false,
+          small: 0,
+        });
+        await run.shot(page, `rules-tab-${where}`);
+        const last = page.locator('[data-rule="R20"]');
+        await last.getByRole('button', { name: 'Change' }).click();
+        await last.locator('textarea').waitFor({ state: 'visible' });
+        await run.shot(page, `rules-tab-${where}-change`);
+      });
+    }
+    await scene.open({ width: 390, height: 844, mode: 'light' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?rules=damaged&theme=studio-light');
+      await page.waitForSelector('[data-tab-status="error"]');
+      const tab = page.getByRole('tab', { name: 'Rules' });
+      expect(await tab.count(), 'the tab stands there by itself').toBe(1);
+      await run.shot(page, 'rules-tab-390-damaged-shut');
+      await tab.click();
+      await page.waitForSelector('[data-rules-damaged]');
+      expect(await page.locator('[data-tab-status="error"]').count(), 'opening it is no answer: the mark stays').toBe(
+        1,
+      );
+      await run.shot(page, 'rules-tab-390-damaged');
+    });
+  });
+});

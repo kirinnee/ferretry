@@ -118,7 +118,6 @@ export {
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
-export { publishRulesEntry, type RulesEntry, useRulesEntry } from './shell/rules-entry.ts';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -287,7 +286,11 @@ export {
 } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
-export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export {
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+  useWorkspaceTabMark,
+} from './shell/workspace-instances-context.tsx';
 export { useVisitState } from './shell/visit-memory.ts';
 export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */

@@ -24,6 +24,7 @@ ensureDom();
 const OWNER: Readonly<Record<string, string>> = {
   topic: 'topics',
   'ferret-agenda': 'agenda',
+  rules: 'asks',
   queue: 'conversation',
   'cards-of-ferret': 'board',
   'project-side': 'pulls',
@@ -251,7 +252,7 @@ describe('the side column files its tabs under named groups', () => {
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
-      ['Work', ['Topics', 'Agenda', 'Tasks', 'Project', 'Loops', 'Queue', 'Pack']],
+      ['Work', ['Topics', 'Agenda', 'Rules', 'Tasks', 'Project', 'Loops', 'Queue', 'Pack']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
       ['Stats', ['Usage', 'Context', 'Time', 'Insights']],
     ]);
