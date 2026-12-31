@@ -1,5 +1,6 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
 import { asCodeFences, DRAWN_PART_WORDS, holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
+import { CHART_LIMITS, undrawnCharts } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -14,7 +15,6 @@ import {
   READ_LIMITS,
 } from './limits.ts';
 import { mermaidParseBlock } from './mermaid-parse.ts';
-import { hasCapErrorBlock } from './over-caps.ts';
 import { type GlossaryWord, WORD_LIMITS } from './prose-words.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { withReferences } from './with-references.ts';
@@ -46,7 +46,7 @@ export interface ReadMessage {
  * one (the rest of that line may turn it into content), so that fence stays open and inert until the line ends. A final
  * message is read as written.
  *
- * `null` MEANS "SHOW THE TEXT": the message went over one of Durian's six size caps (`over-caps.ts`: the document has its error block), is over a pre-parse limit (`exceedsPreParseLimits`, shown with a note: see
+ * `null` MEANS "SHOW THE TEXT": the message is over a pre-parse limit (`exceedsPreParseLimits`, shown with a note: see
  * `plain-fallback.tsx`), or over the author's cap (`exceedsMessageCap`, counted on the bytes written), or
  * the text Durian would be given is over the parser's fixed budget (`exceedsParserBudget`: normalising line endings and NULs
  * and holding fences all change the size). Either way the message is shown as the text it is, never answered with Durian's
@@ -100,15 +100,18 @@ interface Read {
   readonly data?: { readonly errors?: readonly unknown[]; readonly plain?: boolean };
 }
 
-/** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk). */
-function misreadParts(blocks: readonly Read[]): readonly number[] {
+/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS} and the chart. */
+const mayBeMisread = (word: string): boolean => word === 'chart' || DRAWN_PART_WORDS.has(word);
+
+/** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
+function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
   return blocks.flatMap(block => {
-    if (block.type === 'human') return misreadParts(block.body as readonly Read[]);
+    if (block.type === 'human') return misreadParts(block.body as readonly Read[], undrawn);
     if (block.type === 'tabs' || block.type === 'accordion')
-      return (block.items ?? []).flatMap(item => misreadParts(item.body));
-    const refused = block.type === 'error' && DRAWN_PART_WORDS.has(block.part ?? '');
+      return (block.items ?? []).flatMap(item => misreadParts(item.body, undrawn));
+    const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const { errors = [], plain = false } = DRAWN_PART_WORDS.has(block.type) ? (block.data ?? {}) : {};
-    return refused || errors.length > 0 || plain ? [block.line - 1] : [];
+    return refused || errors.length > 0 || plain || undrawn(block as Block) ? [block.line - 1] : [];
   });
 }
 
@@ -119,15 +122,15 @@ function misreadParts(blocks: readonly Read[]): readonly number[] {
 function withoutMisread(text: string, doc: Document): string | null {
   const [first] = doc.blocks;
   if (first?.type === 'error' && first.part === null) return wordContainer(text, first.line);
-  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[]);
+  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[], undrawnCharts());
   if (misread.length === 0) return null;
   const again = asCodeFences(text, new Set(misread));
   return again === text ? null : again;
 }
 
 /**
- * The text `holdFences` made, read by Durian: a chart (unbounded formulas), a code walk, an animation and a container Durian cannot read
- * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget or one of Durian's caps.
+ * The text `holdFences` made, read by Durian: a code walk, an animation and a container Durian cannot read
+ * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget.
  */
 function readDocument(
   text: string,
@@ -145,14 +148,12 @@ function readDocument(
     idPrefix,
     // A MESSAGE IS TEXT NOBODY REVIEWED: Durian's `UNTRUSTED_LIMITS` (smaller YAML and animation caps), never its default `LIMITS`,
     // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
-    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...WORD_LIMITS },
+    limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...CHART_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,
     ...(words.length === 0 ? {} : { glossary: words }),
   });
-  // OVER ONE OF DURIAN'S SIX SIZE CAPS (`over-caps.ts`): its error block is not drawn, the message is shown as the text it is.
-  if (hasCapErrorBlock(doc.blocks)) return null;
   const less = again > 0 ? withoutMisread(text, doc) : null;
   if (less !== null) return readDocument(less, words, settled, idPrefix, parser, file, again - 1);
   return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);

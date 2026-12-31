@@ -11,17 +11,18 @@ write the markup (`fy render guide`, `fy render check`). A message is Markdown w
 `:::tabs` and `:::accordion`, and `:::human` and `:::llm` text); charts, pictures, media, maps and
 live tasks are the `fy-render` fence, whose grammar, caps, sinks and declared
 gaps are owned by [docs/fy-render.md](fy-render.md). **The teaching names only what the app draws today**: the
-prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. Two Durian
-parts are deliberately NOT taught: a Durian `chart` fence and the `codewalk` are held as plain code (r12 H4 review: a
-chart's formulas have no bound on their work, and the code walk's notes are set as HTML), so a chart is the `fy-render`
-chart. `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
+prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. One Durian
+part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw, or be one it names as shown as code.
 An `animation` fence is shown as code too, its source as written, and the guide says so. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
 `sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that
 means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one alone. Their drawings and their stylesheet
-come in one chunk with the first text that holds one (`late-part.tsx`). **Every other fence word Durian made a
+come in one chunk with the first text that holds one (`late-part.tsx`). **A `chart` fence is drawn by Durian
+too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, never on the page, and
+`chart-limits.ts` bounds what is drawn: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. One that does not read as a chart, or
+is past that, is the code it is, that one alone. **Every other fence word Durian made a
 part of since 0.6.2** (`log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
 messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
 (`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not

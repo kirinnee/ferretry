@@ -33,6 +33,12 @@
         "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-react-parts.d.ts"
       ],
       "durian-markdown/react": ["./packages/plugins/conversation/app/hypermedia/types/durian-markdown-react.d.ts"],
+      "durian-markdown/react/chart": [
+        "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-react-chart.d.ts"
+      ],
+      "durian-markdown/chart-styles.css": [
+        "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-chart-styles.css"
+      ],
       "durian-markdown/late-styles.css": [
         "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-late-styles.css"
       ],

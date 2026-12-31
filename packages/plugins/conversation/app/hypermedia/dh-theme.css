@@ -152,6 +152,63 @@
   --c6-ink: color-mix(in srgb, var(--viz-6) 55%, var(--fg));
   --c7-ink: color-mix(in srgb, var(--viz-7) 55%, var(--fg));
   --c8-ink: color-mix(in srgb, var(--viz-8) 55%, var(--fg));
+  /* A chart's marks: Durian sets them apart from the family (Chart.js's own colours in light mode). Here a mark is the palette's colour in both modes,
+     its line the same, and the words on a full slice the page's. */
+  --c1-mark: var(--viz-1);
+  --c1-mark-edge: var(--viz-1);
+  --c1-plane: var(--c1-soft);
+  --c1-bar: var(--viz-1);
+  --c1-on: var(--fyhm-surface);
+  --c2-mark: var(--viz-2);
+  --c2-mark-edge: var(--viz-2);
+  --c2-plane: var(--c2-soft);
+  --c2-bar: var(--viz-2);
+  --c2-on: var(--fyhm-surface);
+  --c3-mark: var(--viz-3);
+  --c3-mark-edge: var(--viz-3);
+  --c3-plane: var(--c3-soft);
+  --c3-bar: var(--viz-3);
+  --c3-on: var(--fyhm-surface);
+  --c4-mark: var(--viz-4);
+  --c4-mark-edge: var(--viz-4);
+  --c4-plane: var(--c4-soft);
+  --c4-bar: var(--viz-4);
+  --c4-on: var(--fyhm-surface);
+  --c5-mark: var(--viz-5);
+  --c5-mark-edge: var(--viz-5);
+  --c5-plane: var(--c5-soft);
+  --c5-bar: var(--viz-5);
+  --c5-on: var(--fyhm-surface);
+  --c6-mark: var(--viz-6);
+  --c6-mark-edge: var(--viz-6);
+  --c6-plane: var(--c6-soft);
+  --c6-bar: var(--viz-6);
+  --c6-on: var(--fyhm-surface);
+  --c7-mark: var(--viz-7);
+  --c7-mark-edge: var(--viz-7);
+  --c7-plane: var(--c7-soft);
+  --c7-bar: var(--viz-7);
+  --c7-on: var(--fyhm-surface);
+  --c8-mark: var(--viz-8);
+  --c8-mark-edge: var(--viz-8);
+  --c8-plane: var(--c8-soft);
+  --c8-bar: var(--viz-8);
+  --c8-on: var(--fyhm-surface);
+  --c0: var(--fyhm-muted);
+  --c0-fill: var(--fyhm-surface);
+  --heat-lo: color-mix(in srgb, var(--viz-1) 10%, var(--surface));
+  --heat-mid: color-mix(in srgb, var(--viz-1) 30%, var(--surface));
+  --heat-hi: var(--viz-1);
+  --heat-num-top: var(--fyhm-surface);
+  --heat-neg: var(--err);
+  --scn-edge: var(--border-strong, var(--border));
+  --scn-frame-edge: var(--border-strong, var(--border));
+  --scn-band-edge: var(--border-strong, var(--border));
+  --scn-acc-edge: var(--accent);
+  --scn-good-edge: var(--ok);
+  --scn-hot-edge: var(--err);
+  --scn-warn-edge: var(--fyhm-warn);
+  --scn-muted-edge: var(--border-strong, var(--border));
   --series-1: var(--viz-1);
   --series-2: var(--viz-2);
   --series-3: var(--viz-3);
@@ -400,29 +457,13 @@
 /* ---- the style's stroke, on every box a part draws ---- */
 .fy-hm
   .dh-doc
-  :is(
-    .term,
-    .code-block,
-    .callout,
-    .banner,
-    .table-wrap,
-    .cw,
-    .ide,
-    .fx,
-    .chart,
-    .scn,
-    .dg,
-    .tl,
-    .al,
-    .acc-item,
-    .tabs
-  ) {
+  :is(.term, .code-block, .callout, .banner, .table-wrap, .cw, .ide, .fx, .chart, .scn, .dg, .tl, .al, .acc-item) {
   border-width: var(--hm-stroke, 1px);
 }
 
 /* A frosted style (Glass) blurs what is behind its tinted nodes; every other style says `none`. The code and terminal grounds
    stay opaque: their text is measured against the code ground. */
-.fy-hm .dh-doc :is(.callout, .banner, .table-wrap, .acc-item, .tabs) {
+.fy-hm .dh-doc :is(.callout, .banner, .table-wrap, .acc-item) {
   backdrop-filter: var(--surface-blur);
 }
 
@@ -571,23 +612,7 @@
    (hairlines, no shadows); `ink` and `block` are ours. ---- */
 .fy-hm
   .dh-doc[data-dh-variant='ink']
-  :is(
-    .term,
-    .cw,
-    .ide,
-    .fx,
-    .chart,
-    .scn,
-    .dg,
-    .tl,
-    .al,
-    .code-block,
-    .table-wrap,
-    .callout,
-    .banner,
-    .acc-item,
-    .tabs
-  ) {
+  :is(.term, .cw, .ide, .fx, .chart, .scn, .dg, .tl, .al, .code-block, .table-wrap, .callout, .banner, .acc-item) {
   background: transparent;
   border-color: var(--fg);
   box-shadow: none;
@@ -599,23 +624,7 @@
 
 .fy-hm
   .dh-doc[data-dh-variant='block']
-  :is(
-    .term,
-    .cw,
-    .ide,
-    .fx,
-    .chart,
-    .scn,
-    .dg,
-    .tl,
-    .al,
-    .code-block,
-    .table-wrap,
-    .callout,
-    .banner,
-    .acc-item,
-    .tabs
-  ) {
+  :is(.term, .cw, .ide, .fx, .chart, .scn, .dg, .tl, .al, .code-block, .table-wrap, .callout, .banner, .acc-item) {
   border-color: var(--fg);
   box-shadow: var(--shadow-md);
 }

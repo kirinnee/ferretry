@@ -139,11 +139,13 @@ describe('answer', () => {
     expect(answer(request('hi', { id: 9 }), throws)).toEqual({ kind: 'failed', id: 9 });
   });
 
-  it('reads with no front matter and the chart held, which is the Durian rule', () => {
-    const message = answer(request(['---', 'title: x', '---', '', `${FENCE}chart`, 'type: line', FENCE].join('\n')));
+  it('reads with no front matter and an animation held, which is the Durian rule', () => {
+    const message = answer(
+      request(['---', 'title: x', '---', '', `${FENCE}animation`, 'array a: 1 2', FENCE].join('\n')),
+    );
     if (message.kind !== 'read') throw new Error('the message was not read');
     const types = message.doc.blocks.map(block => block.type);
-    expect(types).not.toContain('chart');
+    expect(types).not.toContain('animation');
     expect(types).toContain('host');
   });
 });

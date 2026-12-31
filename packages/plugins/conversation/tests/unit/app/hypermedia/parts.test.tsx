@@ -84,7 +84,7 @@ describe('an author’s :::llm text is the disclosure beside a part, never the p
     ['filetree', fence('filetree', 'app/', '  main.ts')],
     ['tierlist', fence('tierlist', 'S: [a]')],
     ['tabs', [':::tabs', '#### A', 'one', '#### B', 'two', ':::'].join('\n')],
-    ['chart', fence('chart', 'type: bar', 'x: [a, b]', 'series:', '  - name: s', '    data: [1, 2]')],
+    ['chart', fence('chart', 'kind: bar', 'x: [a, b]', 'series:', '  - name: s', '    data: [1, 2]')],
     ['codewalk', fence('codewalk', '- file: src/api.ts', '  note: entry')],
   ] as const)
     it(`${name}: shown collapsed as "LLM-only text", and not poured into a fallback box`, async () => {
@@ -167,6 +167,8 @@ describe('only the strict entry of Durian reaches the app', () => {
     // The drawings that come with a chunk of their own (`app/hypermedia/late-parts.tsx`): our builds cut this entry down to them.
     'durian-markdown/react',
     'durian-markdown/late-styles.css',
+    'durian-markdown/react/chart',
+    'durian-markdown/chart-styles.css',
     // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
     'durian-markdown/diff',
     'durian-markdown/diff/view',
@@ -216,7 +218,7 @@ describe('a surface with no door draws no diagram, chart, picture or HTML', () =
     await unmount();
   });
 
-  it('shows an fy-render chart, a chart fence and an animation fence as code', async () => {
+  it('shows an fy-render chart, a chart fence that is no chart and an animation fence as code', async () => {
     const text = [
       fence('fy-render', 'type: chart', 'alt: costs', '---', '{kind: bar}'),
       fence('chart', 'kind: bar'),

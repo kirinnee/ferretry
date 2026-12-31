@@ -2,7 +2,7 @@
  * THE TEACHING AND THE APP AGREE (r12 H4 follow-up). Every example the agent guide shows is a message an agent will copy,
  * so each one must (a) pass `fy render check` with no finding at all and (b) really draw in the app as the part it teaches,
  * with no error box and no source fallback. And the guide teaches exactly the parts the app draws: a part held as code
- * (Durian's `chart`, the `codewalk`) is never taught.
+ * (the `codewalk`) is never taught.
  *
  * The guide is read the way the binary ships it (`RENDER_GUIDE_SECTION`); `guide-drift.test.ts` pins that to the doc.
  * Drawn for real in happy-dom over the fake reference surface. Held animation examples retain their source fallback.

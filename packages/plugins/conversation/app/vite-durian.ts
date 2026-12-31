@@ -59,6 +59,9 @@ const STYLES_ID = `\0${STYLES}`;
 /** The same of the sheets of the parts that come with their own chunk (`app/hypermedia/late-parts.tsx`). */
 const LATE_STYLES = `${PACKAGE}/late-styles.css`;
 const LATE_STYLES_ID = `\0${LATE_STYLES}`;
+/** And of the chart's (`app/hypermedia/late-chart.tsx`). */
+const CHART_STYLES = `${PACKAGE}/chart-styles.css`;
+const CHART_STYLES_ID = `\0${CHART_STYLES}`;
 /** What Durian's own files are resolved from: a file of THIS package. */
 const OWNER = fileURLToPath(new URL('../package.json', import.meta.url));
 
@@ -97,6 +100,7 @@ function installedPackage(): Installed {
 const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
 
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
+const CHART_GLIDE = fileURLToPath(new URL('./hypermedia/durian-shims/chart-glide.ts', import.meta.url));
 const FRAME_BOX = fileURLToPath(new URL('./hypermedia/durian-shims/frame-box.ts', import.meta.url));
 const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
 const PAGE_MARKDOWN = fileURLToPath(new URL('./hypermedia/durian-shims/page-markdown.ts', import.meta.url));
@@ -105,10 +109,7 @@ const UNDRAWN_PARTS = fileURLToPath(new URL('./hypermedia/durian-shims/undrawn-p
 
 /** The files of the parser, and the drawing engines they import: every one of those parts is held as code before the parser reads it. */
 const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];
-const ENGINES = [
-  ...['core/chart', 'core/chart-llm', 'core/chart11', 'core/scene', 'core/diagrams', 'core/stage', 'core/stage-part'],
-  ...['engine/page', 'engine/bridge'],
-];
+const ENGINES = [...['core/scene', 'core/diagrams', 'core/stage', 'core/stage-part', 'engine/page', 'engine/bridge']];
 
 /** Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. */
 const REDIRECTS: readonly (readonly [importers: readonly string[], targets: readonly string[], standIn: string])[] = [
@@ -116,7 +117,9 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
   // The page of an interactive part (it parses author HTML in a frame of its own) belongs to a reference nobody resolves here.
   [['refs.ts'], ['core/interactive'], HELD_ENGINES],
   // The alignment grid's chip widths import the scene compiler for ONE function (+81 KB gzip of every first load without this).
-  [['core/chipw.ts'], ['core/scene'], TEXT_WIDTH],
+  [['core/chipw.ts', 'core/stage-core.ts'], ['core/scene'], TEXT_WIDTH],
+  // The chart takes one function of the stage renderer, which holds the whole animation engine.
+  [['engine/charts/paint.tsx'], ['engine/render/svg'], CHART_GLIDE],
   // The renderer runs on the page and the reader in the worker: this one import put markdown-it on the page as well.
   [['react/markdown.tsx'], ['markdown', 'parts/gallery/open-image'], PAGE_MARKDOWN],
   // The room inside a bordered box, measured and written again for every message: it styled each one twice (header of the stand-in).
@@ -223,17 +226,32 @@ const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
 const LATE_SHEETS: ReadonlyMap<string, boolean> = new Map(
   LATE_PARTS.map((name): [string, boolean] => [`parts/${name}/style.css (scoped)`, true]),
 );
+/**
+ * The sheets of the chart, in a stylesheet of their own. The data type layer is in it once more: Durian keeps it last, so no sheet of a part
+ * out-ranks it, and this sheet is loaded after the first one.
+ */
+const CHART_SHEETS: ReadonlyMap<string, boolean> = new Map(
+  [
+    ...['chartprims.css (scoped)', 'charts11.css (scoped)', 'pagecharts.css (scoped)', 'colours.css (scoped)'],
+    ...['engine/render/engine.css and its imports (scoped)', 'engine/render/atoms.ts (scoped)'],
+    ...['styles/data-type.css (the data type layer, scoped)'],
+  ].map((name): [string, boolean] => [name, true]),
+);
+/** Which of the sheets each stylesheet of ours holds. */
+const STYLESHEETS = { first: SHEETS, late: LATE_SHEETS, chart: CHART_SHEETS } as const;
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
 const LEFT_OUT =
-  /^(?:(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
+  /^(?:(?:codewalk|diagrams|inline-marks|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
-export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys(), ...LATE_SHEETS.keys()];
-export function drawnStyles(css: string, sheets: 'first' | 'late' = 'first'): string {
-  const kept = sheets === 'first' ? SHEETS : LATE_SHEETS;
+export const DRAWN_SHEETS: readonly string[] = [
+  ...new Set(Object.values(STYLESHEETS).flatMap(sheets => [...sheets.keys()])),
+];
+export function drawnStyles(css: string, sheets: keyof typeof STYLESHEETS = 'first'): string {
+  const kept = STYLESHEETS[sheets];
   const marks = [...css.matchAll(SHEET_MARK)];
   const names = marks.map(mark => mark[1] ?? '');
-  const unknown = names.filter(name => !SHEETS.has(name) && !LEFT_OUT.test(name));
+  const unknown = names.filter(name => !DRAWN_SHEETS.includes(name) && !LEFT_OUT.test(name));
   const gone = [...kept.keys()].filter(name => !names.includes(name));
   if (unknown.length > 0 || gone.length > 0)
     throw new Error(
@@ -303,6 +321,7 @@ const plugin = {
   ): Promise<string | { id: string; moduleSideEffects?: boolean } | null> {
     if (source === STYLES) return STYLES_ID;
     if (source === LATE_STYLES) return LATE_STYLES_ID;
+    if (source === CHART_STYLES) return CHART_STYLES_ID;
     if (STYLES_MODULE.test(source)) {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
@@ -311,6 +330,7 @@ const plugin = {
   },
   load(id: string): string | null {
     if (id === STYLES_ID) return drawnStyles(buildStyles(installedPackage().root));
+    if (id === CHART_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'chart');
     return id === LATE_STYLES_ID ? drawnStyles(buildStyles(installedPackage().root), 'late') : partList(id);
   },
 };
@@ -377,7 +397,7 @@ export const durianBun = {
     name: 'fy-durian-source',
     setup(build) {
       build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
-        const file = path === STYLES || path === LATE_STYLES ? null : durianModule(path, importer);
+        const file = [STYLES, LATE_STYLES, CHART_STYLES].includes(path) ? null : durianModule(path, importer);
         return file === null ? undefined : { path: file };
       });
       bunPartLists.setup(build);

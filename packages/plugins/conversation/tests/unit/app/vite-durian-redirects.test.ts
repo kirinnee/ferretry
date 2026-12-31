@@ -70,8 +70,7 @@ function graph(entries: readonly string[]) {
   return { files: [...seen].map(file => relative(src, file)), used };
 }
 
-const ENGINE =
-  /^(?:engine\/|core\/(?:chart|chart-llm|chart11|diagrams|scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
+const ENGINE = /^(?:engine\/|core\/(?:diagrams|scene|stage|stage-part|stage-(?!budget)[\w-]+)\.ts$)/u;
 const FIRST = ['glossary', 'references'];
 const LATE = LATE_PARTS;
 /** The parts of the package `files` hold beside `drawn`, by their folder; not the plain limits every one of them states. */
@@ -104,7 +103,7 @@ describe('the parser the worker holds', () => {
 
   it('finds in the stand-in every name it imports from an engine', () => {
     const names = [...(used.get(shim('held-engines.ts')) ?? [])];
-    expect(names.length).toBeGreaterThan(20);
+    expect(names.length).toBeGreaterThan(10);
     expect(names.filter(name => !(name in heldEngines))).toEqual([]);
   });
 });
