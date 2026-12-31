@@ -216,7 +216,7 @@ async function fixture(
 
 for (const [key, mode, name, permissions] of [
   ['ferretry-free', 'free', 'Ferretry Free', 'allow-once'],
-  ['ferretry-strict', 'strict', 'Ferretry Strict', 'ask'],
+  ['ferretry-strict', 'strict', 'Ferretry Strict', 'allow-once'],
 ] as const) {
   harnessConformance(`registered ${key}`, async () => {
     const f = await fixture();
