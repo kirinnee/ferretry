@@ -1,5 +1,6 @@
 /** THE ROW OF PAGES (`page-tabs.tsx`): what fits stands by its name, the rest is behind More, the open one is always in the row, and one page is no row. */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from '../../../src/ui/page-tabs.tsx';
 import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
@@ -220,7 +221,7 @@ describe('a sideways row that has more tabs than room', () => {
   test('the tab on show is brought into sight by moving the row alone, never by scrollIntoView', async () => {
     room = 330;
     let called = 0;
-    const was = HTMLElement.prototype.scrollIntoView;
+    const putBack = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = () => {
       called += 1;
     };
@@ -229,7 +230,7 @@ describe('a sideways row that has more tabs than room', () => {
       await interact(() => (root.querySelector('[data-item-tab="log"]') as HTMLElement).click());
       expect(called, 'no box around the row is moved').toBe(0);
     } finally {
-      HTMLElement.prototype.scrollIntoView = was;
+      putBack();
     }
   });
 
