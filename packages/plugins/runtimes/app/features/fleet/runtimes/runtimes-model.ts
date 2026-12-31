@@ -28,6 +28,7 @@ import {
   type LoginEnvironmentVariable,
   type LoginStatusWord,
   type LoginView,
+  halfOfHarness,
   OWN_KEY_VARIABLES,
   type ToolLoginView,
 } from '@ferretry/plugin-logins/contract';
@@ -115,7 +116,6 @@ export const sharedAccountWords = (names: readonly string[]): string => {
 
 /** A one-year Claude token is kept like a key, but the person's plan pays, not a key. */
 const PLAN_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN';
-const CLIS: readonly string[] = ['claude-code', 'codex'];
 
 /**
  * The variables of a login that a launch gives `harness`, by the rule Logins launches with: Claude Code and Codex get the shared ones and
@@ -133,7 +133,7 @@ const givenTo = (
   const given = variables.filter(
     ({ name, tool, harness: part }) =>
       tool === undefined &&
-      (part === undefined || part === harness || !CLIS.includes(harness)) &&
+      (part === undefined || part === harness || !isSupportedHarnessKey(harness)) &&
       (ownKey === undefined ? !others.includes(name) : name === ownKey),
   );
   // The shared ones stand first in a login's list, so the later one of a name is the part's.
@@ -147,12 +147,11 @@ const givenTo = (
 export const paysWithKey = (login: LoginView | undefined, harness: string): string | undefined => {
   const held = login?.store === 'environment' ? login.environment : undefined;
   const variables = held?.variables ?? [];
-  const rests: readonly string[] = (held?.restingParts ?? []).map(({ half }) =>
-    half === 'claude' ? 'claude-code' : half,
-  );
+  const rests = (held?.restingParts ?? []).map(part => part.half);
+  const half = halfOfHarness(harness);
   // A tool that borrows the CLI parts may or may not be given the one that rests: not known, so not said.
-  const borrows = !CLIS.includes(harness) && !variables.some(variable => variable.tool === harness);
-  if (rests.includes(harness) || (borrows && rests.length > 0)) return undefined;
+  const borrows = !isSupportedHarnessKey(harness) && !variables.some(variable => variable.tool === harness);
+  if (rests.length > 0 && (borrows || (half !== undefined && rests.includes(half)))) return undefined;
   const given = givenTo(variables, harness);
   if (given.some(variable => variable.name === PLAN_TOKEN)) return undefined;
   const [first, ...more] = new Set(given.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
