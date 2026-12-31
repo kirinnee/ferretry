@@ -234,16 +234,16 @@ describe('configuration parity (F-0166 F-0372)', () => {
       terminals: true,
       browsers: false,
       files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+      ferretrySettings: true,
+      pageScripts: true,
     });
-    h.setConfig('limits.yaml', { agentControl: { ferretrySettings: true } });
+    h.setConfig('limits.yaml', { agentControl: { ferretrySettings: false } });
     expect(await h.provided(FerretsPort).agentControl(wren)).toEqual({
       terminals: true,
       browsers: true,
       files: true,
-      ferretrySettings: true,
-      pageScripts: false,
+      ferretrySettings: false,
+      pageScripts: true,
     });
     expect(LimitsConfigFile.file).toBe('limits.yaml');
     expect(manifest.data.config.map(file => (file as { file?: string }).file)).toContain('limits.yaml');

@@ -736,7 +736,9 @@ describe('the Agents tab', () => {
       routes: {
         // The daemon's file follows the save: nothing waits afterwards (the note says what was taken out).
         [FILE]: (call: Call) => ({
-          ...(harnessFiles({ [LIMITS]: kept ? '' : 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          ...(harnessFiles({ [LIMITS]: kept ? '' : 'agentControl:\n  ferretrySettings: true\n  pageScripts: false\n' })(
+            call,
+          ) as object),
           state: kept ? 'ok' : 'pending',
         }),
         [SAVE]: () => {

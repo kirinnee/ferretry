@@ -66,7 +66,7 @@ describe('what the field-save route says it did', () => {
         before: HELD(['agents may now control Ferretry settings']),
         after: OK,
         outcome: WRITTEN,
-        value: {},
+        value: { agentControl: { ferretrySettings: false } },
         valueAfter: { agentControl: { ferretrySettings: true } },
       }),
       { ferretrySettings: true },

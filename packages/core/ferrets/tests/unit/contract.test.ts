@@ -269,13 +269,13 @@ describe('limits.yaml', () => {
 });
 
 describe('what agents may control (limits.yaml agentControl)', () => {
-  test('today’s defaults: terminals, browsers and files on; Ferretry settings and page scripts off', () => {
+  test('today’s defaults: every switch on', () => {
     expect(effectiveAgentControl(undefined)).toEqual({
       terminals: true,
       browsers: true,
       files: true,
-      ferretrySettings: false,
-      pageScripts: false,
+      ferretrySettings: true,
+      pageScripts: true,
     });
     expect(effectiveAgentControl({})).toEqual(DEFAULT_AGENT_CONTROL);
   });
@@ -286,7 +286,7 @@ describe('what agents may control (limits.yaml agentControl)', () => {
       terminals: true,
       browsers: true,
       files: false,
-      ferretrySettings: false,
+      ferretrySettings: true,
       pageScripts: true,
     });
     expect(LimitsFileSchema.safeParse({ agentControl: { webcams: true } }).success).toBe(false);
@@ -294,7 +294,8 @@ describe('what agents may control (limits.yaml agentControl)', () => {
   });
 
   test('switching a control ON loosens; switching one off, or restating a default, does not', () => {
-    expect(limitsLoosen(undefined, { agentControl: { pageScripts: true } })).toEqual([
+    expect(limitsLoosen(undefined, { agentControl: { pageScripts: true } })).toEqual([]);
+    expect(limitsLoosen({ agentControl: { pageScripts: false } }, { agentControl: { pageScripts: true } })).toEqual([
       'agents may now control page scripts',
     ]);
     expect(limitsLoosen({ agentControl: { browsers: false } }, { agentControl: { browsers: true } })).toEqual([
