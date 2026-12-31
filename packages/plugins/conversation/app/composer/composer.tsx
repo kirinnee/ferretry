@@ -650,8 +650,10 @@ export function Composer({
   const setDraftTyped = useCallback((text: string) => setDraftState({ key: daemonFerretKey(scope), text }), [scope]);
   const setDraft = useCallback(
     (text: string) => {
+      // SET OR TAKEN AWAY at every write: a write that the field already shows, or one that undoes an earlier write before it was drawn, leaves no note,
+      // so a key much later can never bring words back that were taken out.
       const shown = shownNow.current();
-      if (shown !== undefined && shown !== text) unpainted.current = { key: daemonFerretKey(scope), text, shown };
+      unpainted.current = shown === undefined || shown === text ? null : { key: daemonFerretKey(scope), text, shown };
       setDraftTyped(text);
     },
     [scope, setDraftTyped],
@@ -1127,6 +1129,12 @@ export function Composer({
   };
 
   const submit = async (interrupt = false, byKey = false) => {
+    // Words were written into the box from outside and it has not drawn them yet: a send from the draft of the last drawing would send the old
+    // text and empty the box over the written words. The press waits for the draw and is made again on the draft that holds both.
+    if (unpainted.current !== null && unpainted.current.text !== draft) {
+      setResubmit({ interrupt });
+      return;
+    }
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
     const leaves = formLeaves?.(draft, interrupt);
@@ -1623,6 +1631,26 @@ export function Composer({
    */
   const onFieldKeyDown = (event: ComposerKeyEvent): void => {
     if (composing.current || event.nativeEvent.isComposing) return;
+    // Words written into the box from outside are not drawn yet (see `unpainted`). A plain letter is put in by `onChange`, a press that sends waits for
+    // the draw (`submit`); every other key that edits the draft (Vim, a format shortcut, the list going on, the last message recalled) would work on the
+    // draft of the last drawing and throw the written words away, so it is not taken and is pressed again.
+    if (unpainted.current !== null && unpainted.current.text !== draft) {
+      const withModifier = event.metaKey || event.ctrlKey;
+      if (event.key === 'Enter' && (withModifier || sendsOnEnter(event))) {
+        event.preventDefault();
+        void submit(withModifier && event.shiftKey, true);
+        return;
+      }
+      if (
+        vimMode ||
+        withModifier ||
+        event.key === 'ArrowUp' ||
+        (event.key === 'Enter' && formatting && !event.shiftKey)
+      ) {
+        event.preventDefault();
+        return;
+      }
+    }
     const completionKey = event.key === 'Enter' || event.key === 'Tab';
     const hasAcceptableCompletion = autocomplete.open && autocomplete.activeIndex >= 0;
     if (completionKey) {
@@ -1688,7 +1716,9 @@ export function Composer({
       // Words written into the box from outside that it has not drawn yet: this key goes INTO them (see `unpainted`).
       const behind = unpainted.current;
       const rebased =
-        behind !== null && behind.key === scopeKey ? rebaseTyped(behind.shown, input.value, behind.text) : undefined;
+        behind !== null && behind.key === scopeKey
+          ? rebaseTyped(behind.shown, input.value, behind.text, input.selectionStart)
+          : undefined;
       if (rebased !== undefined) {
         beganBy(rebased.text);
         pendingSelection.current = { value: rebased.text, start: rebased.caret, end: rebased.caret };

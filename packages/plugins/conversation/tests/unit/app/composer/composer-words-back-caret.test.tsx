@@ -1,20 +1,20 @@
 /**
- * THE WORDS A REFUSED SEND GIVES BACK STAND WITH THE CARET BEHIND THEM (the quote-bar walk, Dec 31: a refused send put the words back with the
- * caret in FRONT, so what was typed next landed before the person's own: "# a big heading> a quoted line"). Behind the last letter, as for every
- * other programmatic edit; words typed meanwhile stay, and the caret goes behind them all.
+ * THE WORDS A REFUSED SEND GIVES BACK, AND WORDS WRITTEN INTO THE BOX FROM OUTSIDE, MEET THE NEXT KEY (the quote-bar walk, Dec 31). The caret stands
+ * behind them (it stood in front, so the next words landed before the person's own: "# a big heading> a quoted line"). A key typed before the box has
+ * drawn them lands with them and never over them (it threw them away, from the box and from the saved draft). Send, Vim and the other keys that edit
+ * from the draft of the last drawing never work on a draft that is about to change under them.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ReactTestRenderer } from 'react-test-renderer';
-import { Composer } from '../../../../app/composer/composer.tsx';
-import { composerQuoteTarget } from '@ferretry/app';
+import { Composer, type ComposerProps } from '../../../../app/composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { giveWordsBack } from '../../../../app/composer/instant-send.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
-import { writeMdComposePref } from '@ferretry/app';
+import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
 import { ensureDom } from '@ferretry/app/testing';
 ensureDom();
-import { render, run } from '@ferretry/app/testing';
+import { render, run, runAsync } from '@ferretry/app/testing';
 
 beforeEach(() => writeMdComposePref('off'));
 afterEach(() => writeMdComposePref('on'));
@@ -37,10 +37,9 @@ class MemoryStorage implements DraftStorage {
 }
 
 const daemon = daemonConnection('calm');
-const api = { send: async () => ({}) as never };
 
 /** A textarea that mirrors the controlled value and records every caret placement. */
-const mount = (stored: string) => {
+const mount = (stored: string, props: Partial<ComposerProps> = {}) => {
   const store = new DaemonDraftStore(new MemoryStorage());
   const scope = daemonFerretScope(daemon, 'back');
   if (stored !== '') store.save(scope, stored);
@@ -58,14 +57,27 @@ const mount = (stored: string) => {
       carets.push([start, end]);
     },
   };
-  view = render(<Composer api={api} connectionLive daemon={daemon} draftStore={store} ferretId="back" />, {
-    createNodeMock: node => (node.type === 'textarea' ? element : null),
-  });
+  view = render(
+    <Composer
+      api={{ send: async () => ({}) as never }}
+      connectionLive
+      daemon={daemon}
+      draftStore={store}
+      ferretId="back"
+      {...props}
+    />,
+    { createNodeMock: node => (node.type === 'textarea' ? element : null) },
+  );
   renderers.push(view);
   return { view, store, scope, carets };
 };
 
 const shown = (view: ReactTestRenderer): string => String(view.root.findByType('textarea').props.value);
+/** A key: the field arrives with the text it still shows plus the letter. */
+const key = (view: ReactTestRenderer, value: string): void => {
+  const at = { value, selectionStart: value.length, selectionEnd: value.length };
+  view.root.findByType('textarea').props.onChange({ currentTarget: at, target: at });
+};
 
 describe('the words a refused send gave back', () => {
   test('come back into an empty box with the caret behind them', () => {
@@ -88,13 +100,8 @@ describe('the words a refused send gave back', () => {
 });
 
 describe('a key beside the words that come back', () => {
-  const key = (view: ReactTestRenderer, value: string): void => {
-    const at = { value, selectionStart: value.length, selectionEnd: value.length };
-    view.root.findByType('textarea').props.onChange({ currentTarget: at, target: at });
-  };
-
   for (const drawn of [true, false])
-    test(`the box is ${drawn ? '' : 'NOT '}drawn between the two: no word is lost, in the box or in the saved draft`, async () => {
+    test(`the box is ${drawn ? '' : 'NOT '}drawn between the two: no word is lost, in the box or in the saved draft`, () => {
       const { view, store, scope } = mount('and then');
       if (drawn) {
         run(() => {
@@ -108,8 +115,8 @@ describe('a key beside the words that come back', () => {
           key(view, 'and thenx');
         });
       expect(shown(view)).toBe('first words\nand thenx');
-      await new Promise(done => setTimeout(done, 1_500));
-      expect(shown(view)).toBe('first words\nand thenx');
+      // The saved draft follows the box: read as the box leaves, so no clock is waited for.
+      run(() => view.unmount());
       expect(store.load(scope)).toBe('first words\nand thenx');
     });
 
@@ -123,14 +130,34 @@ describe('a key beside the words that come back', () => {
     expect(shown(view)).toBe('first words\nand thenxy');
     expect(carets.at(-1)).toEqual([22, 22]);
   });
+
+  for (const [stored, words, typed, wanted] of [
+    ['c', 'please check', 'ch', 'please check\nch'],
+    ['t', 'then go home', 'th', 'then go home\nth'],
+    ['a', 'what a day', 'an', 'what a day\nan'],
+    ['go', 'go on, then go home', 'go n', 'go on, then go home\ngo n'],
+  ] as const)
+    test(`a short text in the box ("${stored}") does not take the key into the words (${words})`, () => {
+      const { view, store, scope } = mount(stored);
+      run(() => {
+        giveWordsBack(store, scope, words);
+        key(view, typed);
+      });
+      expect(shown(view)).toBe(wanted);
+    });
+
+  test('a write taken back before it is drawn leaves no note: a key much later does not bring its words back', () => {
+    const { view, store, scope } = mount('');
+    run(() => {
+      giveWordsBack(store, scope, 'first words');
+      composerQuoteTarget(scope)?.replaceDraft('');
+    });
+    run(() => key(view, 'x'));
+    expect(shown(view)).toBe('x');
+  });
 });
 
 describe('words that replace the box, or empty it, before a key', () => {
-  const key = (view: ReactTestRenderer, value: string): void => {
-    const at = { value, selectionStart: value.length, selectionEnd: value.length };
-    view.root.findByType('textarea').props.onChange({ currentTarget: at, target: at });
-  };
-
   test('a recalled message that replaces a half-typed box stays, and the key goes behind it', () => {
     const { view, scope } = mount('half typed');
     run(() => {
@@ -156,5 +183,48 @@ describe('words that replace the box, or empty it, before a key', () => {
       key(view, 'and the ');
     });
     expect(shown(view)).toBe('first words\nand the ');
+  });
+});
+
+describe('the other presses in that moment', () => {
+  test('Send sends BOTH texts once the box has the words back: nothing is lost', async () => {
+    const sent: string[] = [];
+    const { view, store, scope } = mount('and then', {
+      api: {
+        send: async (...args: unknown[]) => {
+          sent.push(JSON.stringify(args));
+          return {} as never;
+        },
+      } as never,
+    });
+    await runAsync(async () => {
+      giveWordsBack(store, scope, 'first words');
+      view.root.findByType('form').props.onSubmit({ preventDefault() {} });
+    });
+    await runAsync(async () => undefined);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('first words');
+    expect(sent[0]).toContain('and then');
+  });
+
+  test('a Vim key is not taken on the draft of the last drawing: the written words stay', () => {
+    const { view, store, scope } = mount('and then', { vimMode: true });
+    const el = { value: 'and then', selectionStart: 8, selectionEnd: 8, setSelectionRange() {}, focus() {} };
+    const event = (name: string) => ({
+      key: name,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      nativeEvent: { isComposing: false },
+      currentTarget: el,
+      preventDefault() {},
+    });
+    run(() => view.root.findByType('textarea').props.onKeyDown(event('Escape')));
+    run(() => {
+      giveWordsBack(store, scope, 'first words');
+      view.root.findByType('textarea').props.onKeyDown(event('x'));
+    });
+    expect(shown(view)).toBe('first words\nand then');
   });
 });
