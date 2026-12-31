@@ -18,6 +18,7 @@ import type {
   MemberRouteDescriptor,
   MemberCallContext,
   MemberRouteHandler,
+  PersonWouldPass,
   RouteDescriptor,
   RouteHandler,
   ScopedRoute,
@@ -413,13 +414,21 @@ export class Dispatcher {
       );
     }
     request.onRoute?.(`${found.route.method} ${found.route.path}`);
-    const response = await this.matched(request, found, door);
-    if (bypass === undefined || response.status !== 403) return response;
+    let yes: PersonWouldPass | undefined;
+    const response = await this.matched(request, found, door, given => {
+      yes = given;
+    });
+    if (bypass === undefined || (response.status !== 403 && yes === undefined)) return response;
     const ferret = this.ferretOf(request);
     if (ferret === undefined) return response;
     try {
       return await bypass.offer(
-        { request, key: `${found.route.method} ${found.route.path}`, owner: found.route.owner.title },
+        {
+          request,
+          key: `${found.route.method} ${found.route.path}`,
+          owner: found.route.owner.title,
+          ...(yes === undefined ? {} : { yes }),
+        },
         ferret,
         response,
       );
@@ -448,6 +457,7 @@ export class Dispatcher {
     request: ApiRequest,
     found: { readonly route: MountedRoute; readonly params: RouteParameters },
     door: boolean,
+    wouldPass: (yes: PersonWouldPass) => void,
   ): Promise<ApiResponse> {
     if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
       return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
@@ -462,7 +472,7 @@ export class Dispatcher {
           : (refusal ?? skeletonResponse(found.route.owner.title)),
         this.bindings.version,
       );
-    const call = { request, params: found.params, ...decision.standing } as CallContext;
+    const call = { request, params: found.params, ...decision.standing, wouldPass } as CallContext;
     let executed = false;
     // The receipt sits OUTSIDE the slice timing: a replay, a refusal or a waiter never reaches `effect`, so it runs no
     // handler and logs no slice; only the first call is timed as a route slice.
