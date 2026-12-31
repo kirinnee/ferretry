@@ -224,6 +224,10 @@ waits twice. So the component that holds the loader asks for an ordinary draw in
 (`useDrawWhenLoaded` in `packages/app/src/shell/draw-when-loaded.ts`): every lazy view says through `loading()` in its `app/lazy.ts`
 what it still waits for. Code that comes late still stands under its loader. The guard is `packages/app/tests/unit/shell/draw-when-loaded.test.tsx`.
 
+The wait before it, for the machine to say what it offers, ends the same way: the page is drawn in the turn the answer comes. A loader that
+stands for a least time (`useHeldLoading`) is for the button that was pressed, never for a page: an answer after 350 ms once stood 410 ms
+behind its loader, and what the page itself reads began as late.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item
