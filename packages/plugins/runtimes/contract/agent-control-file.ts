@@ -6,6 +6,7 @@
  * TEXT so the owner's comments and key order stay. These two functions are the one reading and the one edit of it.
  */
 
+import { DEFAULT_AGENT_CONTROL } from '@ferretry/core-ferrets/contract';
 import { readConfigText, setConfigKey } from '@ferretry/std/yaml';
 import type { AgentControl } from './wire/catalog.ts';
 
@@ -13,14 +14,8 @@ export const LIMITS_FILE = 'limits.yaml';
 /** The plugin that declares `limits.yaml`, as the kernel's config-changed frame names it. */
 export const LIMITS_PLUGIN = 'ferrets';
 
-/** What every switch reads as when the file does not state it (Ferrets' `DEFAULT_AGENT_CONTROL`). */
-const DEFAULTS: AgentControl = {
-  terminals: true,
-  browsers: true,
-  files: true,
-  ferretrySettings: false,
-  pageScripts: false,
-};
+/** What every switch reads as when the file does not state it: Ferrets' own table, so the two can never part. */
+const DEFAULTS: AgentControl = DEFAULT_AGENT_CONTROL;
 const KINDS = Object.keys(DEFAULTS) as readonly (keyof AgentControl)[];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

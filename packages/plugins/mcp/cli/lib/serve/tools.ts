@@ -767,7 +767,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'browser_eval',
     description:
-      'Run your own JavaScript function in a page, in an isolated world (its DOM, none of its scripts); returns the value as JSON. Refused unless the owner turned on Page scripts.',
+      'Run your own JavaScript function in a page, in an isolated world (its DOM, none of its scripts); returns the value as JSON. Refused where the owner turned Page scripts off.',
     inputSchema: object(
       {
         name: NAME,
@@ -875,7 +875,7 @@ const CONFIG_TEXT = {
 
 /**
  * The `config.*` tools (docs/config-files.md): this machine's configuration files, read, checked and
- * written. Refused unless the owner turned on "What agents may control › Ferretry settings"; even then a
+ * written. Refused where the owner turned "What agents may control › Ferretry settings" off; even when on, a
  * write that loosens what the machine allows waits for the owner's confirmation.
  */
 const CONFIG_TOOLS: readonly McpToolDefinition[] = [
