@@ -22,7 +22,19 @@ import {
   pageToOpen,
   saysHeavy,
 } from '@ferretry/core-asks/contract/v2';
-import { Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { AskStepsContext } from '../ask-steps.tsx';
 import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
@@ -43,6 +55,7 @@ import {
   type WorkShown,
 } from '../../../lib/item-page.ts';
 import {
+  Button,
   GroupArrow,
   PageGroupList,
   PageTabs,
@@ -419,6 +432,67 @@ export function ItemAsk({
 }
 
 /**
+ * Full screen for a document: on or off, with the three ways back (the bar's button, Esc, the phone's back). Going in pushes one history entry (the
+ * address does not change), so the phone's back goes out of full screen and not out of the item; the button and Esc go back by it, so Forward and the
+ * stack stay as they were. A tab that is no document ends it.
+ */
+function useFullScreen(readable: boolean, item: string): { readonly on: boolean; readonly toggle: () => void } {
+  const [on, setOn] = useState(false);
+  const pushed = useRef(false);
+  // ANOTHER ITEM (a step to the next one, a link, a notification) never opens full by itself: the state ends with its item. Not by history.back():
+  // the next item has its own address, and going back would undo the step.
+  const [was, setWas] = useState(item);
+  if (was !== item) {
+    setWas(item);
+    setOn(false);
+    pushed.current = false;
+  }
+  const leave = useCallback((): void => {
+    setOn(false);
+    if (pushed.current) {
+      pushed.current = false;
+      window.history.back();
+    }
+  }, []);
+  useEffect(() => {
+    if (!on) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      // A menu, a window or a suggestion list that is open takes the Escape first.
+      if (document.querySelector('[role="menu"], [role="listbox"], [aria-modal="true"]') !== null) return;
+      // First of all (capture): the one layer that is open is full screen, so the sheet under it and the message box stay as they are.
+      event.preventDefault();
+      event.stopPropagation();
+      leave();
+    };
+    const onPop = (): void => {
+      pushed.current = false;
+      setOn(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('popstate', onPop);
+    };
+  }, [on, leave]);
+  // The tab changed to something that is no document: full screen has nothing to show.
+  useEffect(() => {
+    if (on && !readable) leave();
+  }, [on, readable, leave]);
+  const toggle = useCallback((): void => {
+    if (on) {
+      leave();
+      return;
+    }
+    window.history.pushState(window.history.state, '');
+    pushed.current = true;
+    setOn(true);
+  }, [on, leave]);
+  return { on, toggle };
+}
+
+/**
  * The tabs of an item: Now, To do, its own tabs, the pages of its topic. Now stands open first, but the document a yes is for
  * comes before it: that item opens on what is approved. Now and To do stay mounted behind another tab, so nothing half filled is lost.
  */
@@ -647,6 +721,13 @@ export function ItemParts({
     [planAt, planOpen, onPlanTab],
   );
   const count = tabs.length + parts.length;
+  // FULL SCREEN for a document to read (a design, a spec, a plan): the item's head, cards and tabs give way, and what stays is one slim bar, the text,
+  // the answers and the message box. Back is the bar's button, Esc and the phone's back; nothing is unmounted, so what was typed and the place read stay.
+  const readable =
+    tab !== undefined &&
+    (tab.kind === 'own' || tab.kind === 'work' || (byPanel !== undefined && tab.id === byPanel.id));
+  const full = useFullScreen(readable, base);
+  const steps = useContext(AskStepsContext);
   const asksBoard =
     boardHere && task !== undefined ? (
       <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
@@ -654,7 +735,11 @@ export function ItemParts({
   // One shape, with tabs or without: a tab that comes later moves nothing that stands above it.
   if (count === 0 && !topicComing) return asksBoard;
   return (
-    <div className="fy-item" data-item-looked-up={tabs.length === 0 && !topicComing ? undefined : ''}>
+    <div
+      className="fy-item"
+      data-item-looked-up={tabs.length === 0 && !topicComing ? undefined : ''}
+      data-reading-full={full.on ? '' : undefined}
+    >
       {asksBoard}
       {topicComing && count < 2 ? (
         <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
@@ -690,6 +775,30 @@ export function ItemParts({
         ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
+        {readable ? (
+          <div className="fy-item__full-bar" data-item-full-bar="">
+            {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
+            {full.on && steps !== undefined ? (
+              <span className="fy-item__full-place" data-item-full-place="">
+                {`${String(steps.at)} of ${String(steps.of)}${steps.more ? '+' : ''}`}
+              </span>
+            ) : null}
+            <Button
+              aria-label={full.on ? 'Back to the item' : 'Full screen'}
+              aria-pressed={full.on}
+              className="fy-item__full-button"
+              data-item-full={full.on ? 'on' : 'off'}
+              onClick={full.toggle}
+              size="sm"
+              title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
+              type="button"
+              variant="quiet"
+            >
+              {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
+              <span>{full.on ? 'Back' : 'Full screen'}</span>
+            </Button>
+          </div>
+        ) : null}
         {parts.map(each => (
           <div className="fy-item__part" data-item-pane={each.id} hidden={each.id !== selected} key={each.id}>
             {each.node}
