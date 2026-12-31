@@ -1,6 +1,7 @@
 /**
  * ONE READER, EVERY PLACE: whoever draws a text draws all of Durian Markdown, and no place has a rule of its own. This reads every view of the app and lists
- * who draws a text and with which reader, so a new place with another reader, or a switch for what a place may draw, is red here.
+ * who draws a text and with which reader, so a new place with another reader, or a switch for what a place may draw, is red here. (Seen red both ways:
+ * with a second reader put into one view of the board, and with a switch handed to `WorkProse`.)
  */
 import { describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';

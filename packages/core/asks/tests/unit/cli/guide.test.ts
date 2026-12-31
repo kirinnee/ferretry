@@ -74,19 +74,24 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
 
   test('teaches the parts a page draws, and the ones it shows as plain text', () => {
     for (const drawn of [
-      '`mermaid`',
+      '`graph`',
+      '`sequence`',
+      '`state`',
       '`chart`',
       '`filetree`',
       '`terminal`',
       '`tierlist`',
       '`alignment`',
       '`editor`',
-      '`svg`',
+      '`animation`',
+      '`:::tabs`',
+      '`![what it shows](media:bed.png)`',
     ])
       expect(WRITING_GUIDE).toContain(drawn);
-    expect(WRITING_GUIDE).toContain('A page draws those');
+    expect(WRITING_GUIDE).toContain('A page draws every part of Durian Markdown, as the chat does');
+    expect(WRITING_GUIDE).not.toContain('mermaid');
     expect(WRITING_GUIDE).toContain(
-      'It does not draw a picture or video named by `src:`, a `map`, `html` with script, a `task` pointer, `animation`, `:::tabs`, a Markdown image or raw HTML: they show as plain text.',
+      'It does not draw an `fy-render` block, raw HTML or a picture from the web: they show as plain text.',
     );
   });
 });

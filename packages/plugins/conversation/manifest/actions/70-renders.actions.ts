@@ -17,7 +17,7 @@ export default fragment({
       args: [
         {
           name: 'topic',
-          help: 'terminal, human, chart, mermaid, references, files, svg, html, map, image, video, audio, pdf, lottie, task, board',
+          help: 'terminal, human, chart, graph, sequence, state, references, files, image, video, audio, pdf, map, svg, html, lottie, task, board',
           optional: true,
         },
       ],
