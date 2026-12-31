@@ -32,7 +32,7 @@ const PINNED_VERSION = durianBuild.pin.tag.slice(1);
 const PINNED_INTEGRITY =
   'sha512-BMtgD2IvJnFf43YkZXqnBgzlFzqgCjzyfnRM5bRzyeEgZ1yItUEItq4d9fyFNbkPe7+Shz+uY6wX/xyVwvy65w==';
 
-/** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is ours to ship. */
+/** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is in the chat's build (the diff viewer's own copy of the package has its engines: `packages/app/scripts/vite-durian-diff.ts`). */
 const NEVER_SHIPPED = [
   ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'katex', 'd3-sankey', 'three'],
   ...['chart.js', 'dompurify', 'mermaid', 'leaflet', 'maplibre-gl', 'kokoro-js', '@googlemaps/js-api-loader'],

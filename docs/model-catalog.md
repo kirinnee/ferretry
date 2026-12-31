@@ -652,7 +652,8 @@ drawn:
 2. **New from <provider>**: ids the list has that no curated model names, in id order, marked **not reviewed**, offered and
    never adopted. A context suffix (`[1m]`) on a curated id and a dated snapshot (`-20261101`) on a live one are ignored when
    matching, so a snapshot of a curated model is neither new nor missing;
-3. **Custom id…** last, where the provider takes any id.
+3. **Custom id…** last, where the provider takes any id. A form may word that last option itself (`customLabel`): the Move page
+   says **Another model…**, and its first option **The login's usual model**; the box it opens is the same.
 
 A line under the field says when the list was read, and **List out of date: read 3 days ago** when it is a day old or more
 (the provider could not be asked again; the old list stands). **Refresh list** (`…/model-list/force`, `fleet.configure`) is

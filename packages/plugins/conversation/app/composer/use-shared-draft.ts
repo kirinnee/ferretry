@@ -208,6 +208,8 @@ export interface SharedDraft {
   readonly sent: (mark: SharedDraftSendMark, requestId?: string) => string | null;
   /** The marked send did not go: forget the mark. */
   readonly abandonSend: (mark: SharedDraftSendMark) => void;
+  /** The words go on in another box as this one leaves: the machine is told that they are gone from here. */
+  readonly leaveEmpty: () => void;
   /** Whether a stream is open right now. */
   readonly live: boolean;
   /**
@@ -359,6 +361,12 @@ export function useSharedDraft({
   const clearing = useRef(new Map<SharedDraftSendMark, (() => void)[]>());
   /** The box the tap emptied while its clear was still being worked out: not an edit of the person's, so never published as one. */
   const emptiedByTap = useRef<string | null>(null);
+
+  /** See `leaveEmpty`. */
+  const leavesEmpty = useRef(false);
+  const leaveEmpty = useCallback((): void => {
+    leavesEmpty.current = true;
+  }, []);
 
   /** The edit that takes the sent words out, while a tap has emptied the box and their clear is still being worked out. */
   const unsent = useCallback((): TextOp | undefined => {
@@ -615,7 +623,15 @@ export function useSharedDraft({
       // Only a send that has emptied the box already: one that still holds its words here keeps them until it has landed.
       const emptied = marked.current === null ? [] : (clearing.current.get(marked.current.mark) ?? []);
       const send = emptied.length > 0 ? marked.current : null;
-      if (stream !== null && send?.op !== undefined && textOpBaseLength(send.op) === state.current.text.length) {
+      const goes = leavesEmpty.current ? diffToTextOp(state.current.text, '') : undefined;
+      leavesEmpty.current = false;
+      if (goes !== undefined) {
+        marked.current = null;
+        if (stream !== null) leaveAfterSend(stream, goes, []);
+        // No stream to tell it on: the copy takes the words out, and says so when this box is drawn again.
+        else if (state.current.position !== undefined)
+          leftCopies.set(copyKey, applyDisconnect(applyLocalText(state.current, '', ids).state));
+      } else if (stream !== null && send?.op !== undefined && textOpBaseLength(send.op) === state.current.text.length) {
         marked.current = null;
         leaveAfterSend(stream, send.op, send.itemIds);
       } else stream?.close();
@@ -832,6 +848,7 @@ export function useSharedDraft({
     sendClear,
     sent,
     abandonSend,
+    leaveEmpty,
     live,
     contact,
     items,

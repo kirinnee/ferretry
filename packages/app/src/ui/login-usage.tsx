@@ -24,14 +24,30 @@ export const usageTone = (left: number): UsageTone => {
   return whole <= 10 ? 'err' : whole <= 25 ? 'warn' : 'ok';
 };
 
+/**
+ * The track of one bar: what is LEFT, filled. No `left` means nothing is known: the track is empty with a dashed edge, never 0 and never 100.
+ * `label` makes it a picture with a name (a bar that stands alone); without it the words beside it say the same.
+ */
+export function UsageTrack({ left, label }: { readonly left?: number; readonly label?: string }) {
+  return (
+    <div
+      className="fy-usage-bar__track"
+      data-unknown={left === undefined ? '' : undefined}
+      {...(label === undefined ? {} : { 'aria-label': label, role: 'img' })}
+    >
+      {left === undefined ? null : (
+        <span className="fy-usage-bar__fill" style={{ width: `${String(wholeLeft(left))}%` }} />
+      )}
+    </div>
+  );
+}
+
 /** One bar of what is left, with its words under it. `name` is the window as it is said ("5 h", "Week"). */
 export function UsageBar({ name, left, resets }: UsageWindow & { readonly name: string }) {
   const whole = wholeLeft(left);
   return (
     <div className="fy-usage-bar" data-tone={usageTone(left)}>
-      <div aria-label={`${name}: ${String(whole)}% left`} className="fy-usage-bar__track" role="img">
-        <span className="fy-usage-bar__fill" style={{ width: `${String(whole)}%` }} />
-      </div>
+      <UsageTrack label={`${name}: ${String(whole)}% left`} left={left} />
       <div className="fy-usage-bar__words">
         <span>
           {name} <b>{whole}% left</b>
@@ -91,9 +107,7 @@ export function LoginUsage({ name, detail, state, fiveHour, week, tightest, mone
       {detail === undefined ? null : <div className="fy-login-usage__detail">{detail}</div>}
       {one === undefined ? null : (
         <div aria-hidden="true" className="fy-login-usage__one fy-usage-bar" data-tone={usageTone(one.left)}>
-          <div className="fy-usage-bar__track">
-            <span className="fy-usage-bar__fill" style={{ width: `${String(wholeLeft(one.left))}%` }} />
-          </div>
+          <UsageTrack left={one.left} />
         </div>
       )}
       {tightest === true || (fiveHour === undefined && week === undefined) ? null : (

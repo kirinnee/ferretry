@@ -708,6 +708,8 @@ function consentDetail(source: MergeConsentSource): { consent: string; consentRe
   switch (source.kind) {
     case 'topic-grant':
       return { consent: 'topic-grant', consentRef: source.tasks[0] as string };
+    case 'lead':
+      return { consent: 'lead' };
     case 'owner-yes':
       return { consent: 'owner-yes', consentRef: source.ask };
   }

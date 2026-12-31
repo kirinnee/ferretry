@@ -1592,7 +1592,7 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
   it('should NOT propose the other login when the listed one has no headroom: it stays, and the owner is told once', async () => {
     // Arrange: personal-a is 95% used, under the 20% floor; claude-office is nearly empty.
     const { recorded, sweep } = subject({ facts: async () => withWork(95) });
-    const listed = config({ targets: ['personal-a'] });
+    const listed = config({ targets: ['personal-a'], minHeadroomPercent: 20 });
 
     // Act
     const first = await sweep(NOW, listed);

@@ -231,7 +231,8 @@ test('R-0419 PUT /v1/config/file through the host: a ferret is refused (person o
     const ferret = await host.dispatch(put('limit: 5\n', 'host', 'wren'));
     expect(ferret.status).toBe(403);
     expect(json(ferret).code).toBe('person_only');
-    expect(asked.at(-1)).toEqual({
+    // After the refusal admission is asked once more, only for whose call it was (the way past a no).
+    expect(asked.at(-2)).toEqual({
       path: 'PUT /v1/config/file',
       minimum: 'operator',
       caller: 'person',
@@ -339,7 +340,7 @@ test('R-0274 POST /v1/config/confirm through the host: a ferret is refused (pers
     const ferret = await host.dispatch(confirm(etag, 'host', 'wren'));
     expect(ferret.status).toBe(403);
     expect(json(ferret).code).toBe('person_only');
-    expect(asked.at(-1)).toEqual({
+    expect(asked.at(-2)).toEqual({
       path: 'POST /v1/config/confirm',
       minimum: 'operator',
       caller: 'person',
