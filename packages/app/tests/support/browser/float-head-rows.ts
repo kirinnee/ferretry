@@ -64,6 +64,13 @@ export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
           });
           if (cell.oneLine) expect(bar.height, 'one line').toBeLessThanOrEqual(48);
           expect(bar.height).toBeGreaterThan(20);
+          const parts = await page.evaluate(() => {
+            const x = document.querySelector('[data-test-bar] [data-dead-dismiss]')?.getBoundingClientRect();
+            const more = document.querySelector('[data-test-bar] [data-dead-more]')?.getBoundingClientRect();
+            return { x: Math.min(x?.width ?? 0, x?.height ?? 0), more: (more?.height ?? 0) > 0 };
+          });
+          expect(parts.x, 'the X has a size of its own, with a mouse too').toBeGreaterThanOrEqual(28);
+          expect(parts.more, '"More" is only for the one line of a phone').toBe(cell.oneLine);
           const reached = await page.evaluate(
             (names: readonly string[]) =>
               Object.fromEntries(

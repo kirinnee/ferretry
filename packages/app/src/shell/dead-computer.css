@@ -119,15 +119,17 @@
   inset-inline-end: 0;
   display: grid;
   place-items: center;
-  width: var(--target-floor, 44px);
-  height: var(--target-floor, 44px);
+  /* The floor is 0 where the pointer is a mouse, so the X keeps a size of its own. */
+  width: max(28px, var(--target-floor, 44px));
+  height: max(28px, var(--target-floor, 44px));
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--fg-soft);
   cursor: pointer;
 }
-.fy-dead__more {
+/* Two classes: the button's own rule draws it otherwise. */
+.fy-dead__bar .fy-dead__more {
   display: none;
 }
 .fy-dead__short {
@@ -182,7 +184,7 @@
     flex: none;
     min-height: var(--target-floor, 44px);
   }
-  .fy-dead__more {
+  .fy-dead__bar .fy-dead__more {
     display: inline-flex;
     flex: none;
     align-items: center;
