@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
@@ -193,21 +194,45 @@ export function DeadWays({
 
 /**
  * THE THIN BAR over a page that still shows what it had (an open chat, a remembered home): the one line, since when, and the
- * three ways on. It takes no space from the page and never replaces it, so what was loaded stays on screen. Drawn by the frame for
- * the computer of the route once it has been silent past the grace; gone the moment it answers.
+ * three ways on. It hangs over the page (`.fy-status-float`) and takes no height, so what was loaded stays where it was. Drawn by the
+ * frame for the computer of the route once it has been silent past the grace; gone the moment it answers. An X puts it away until the
+ * next silence; on a phone it is one line of 44 px (the other ways behind "More"), below the head of what is open.
  */
 export function DeadComputerBar({ daemon }: { readonly daemon: string }) {
   const { runtime } = useShell();
   useRuntimeVersion(runtime);
+  // The X puts the bar away until the NEXT silence (a computer that answers and goes quiet again has a new `since`).
+  const [hidden, setHidden] = useState<number | undefined>(undefined);
+  const [more, setMore] = useState(false);
   const paired = runtime.daemons.get(daemon);
   const state = paired === undefined ? undefined : computerStateOf(runtime, daemon);
   const isUpdating = useIsAwayForUpdate(daemon);
   if (isUpdating || paired === undefined || state === undefined || state.kind !== 'silent') return null;
+  if (hidden === state.since) return null;
   const machine = distinctDaemonName(paired, runtime.daemons.snapshot().daemons);
   return (
-    <div className="fy-dead__bar" role="status" data-dead-bar="">
+    <div className="fy-dead__bar" role="status" data-dead-bar="" data-more={more ? '' : undefined}>
       <p className="fy-dead__line">{silentLine(machine, state.since, Date.now())}</p>
       <DeadWays daemon={daemon} machine={machine} again={() => runtime.tryAgain(daemon)} />
+      {/* On a phone the bar is ONE line: the sentence, Try again, this button for the other ways, and the X. */}
+      <button
+        aria-expanded={more}
+        className="kt-btn fy-dead__more"
+        data-dead-more=""
+        onClick={() => setMore(held => !held)}
+        type="button"
+      >
+        {more ? 'Less' : 'More'}
+      </button>
+      <button
+        aria-label="Hide this until the computer goes quiet again"
+        className="fy-dead__x"
+        data-dead-dismiss=""
+        onClick={() => setHidden(state.since)}
+        type="button"
+      >
+        <X aria-hidden="true" size={18} />
+      </button>
     </div>
   );
 }
