@@ -16,7 +16,8 @@ import {
 } from '../../daemon/lib/auto-move.ts';
 import { sweepIntervalMs } from '../../daemon/lib/config.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import { type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
+import { type LoginChoice, type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
+import type { AskedWhy } from '../../daemon/lib/auto-move-allowed.ts';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { wardenAsks } from '../support/asks.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
@@ -30,6 +31,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** The proposals a sweep at `NOW` raises carry this episode (a limit that shows no reset time: the hour it was seen). */
 const EPISODE = `h${String(Math.floor(NOW / HOUR))}`;
+/** The question for a pair that is not allowed (a switch is off) is marked soft: it is looked at again and goes when the pair is allowed. */
+const SOFT_EPISODE = `${EPISODE}-soft`;
 
 const config = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig => ({
   ...DEFAULT_WARDEN_CONFIG,
@@ -157,6 +160,11 @@ interface Recorded {
   readonly journal: string[];
   /** The "how many stand there" number each question was asked with. */
   readonly standings: (number | undefined)[];
+  /** The logins each card was drawn with, and why it was asked although a login could be moved to (the switch, the address, the hour). */
+  readonly logins: (readonly LoginChoice[] | undefined)[];
+  readonly whys: (AskedWhy | undefined)[];
+  /** The questions taken back because what they asked about passed by itself. */
+  readonly withdrawn: { readonly sessionId: string; readonly from: string; readonly askId: string | undefined }[];
   /** The ledger as the mover last wrote it. */
   ledger: unknown;
   /** The login each ferret is on now: a move changes it, as the real move restamps the session. */
@@ -200,6 +208,8 @@ function subject(
       reading?: string,
       standing?: number,
     ) => Promise<'raised'> | 'raised' | { readonly refused: string };
+    /** The Asks port can take a question back (a switch put on, a number that came): the question is gone from the owner's list. */
+    readonly withdraws?: boolean;
     readonly readLedger?: () => unknown;
     /** The time (epoch ms) of an owner No, once there is one: the approvals read it as a closed rejected ask. */
     readonly rejectedAt?: () => number | undefined;
@@ -260,6 +270,9 @@ function subject(
     keeps: [],
     proposed: [],
     standings: [],
+    logins: [],
+    whys: [],
+    withdrawn: [],
     resumed: [],
     resumeNotes: [],
     said: [],
@@ -332,7 +345,18 @@ function subject(
             },
           },
         }),
-    propose: async (proposal, because, reading, standing, ranOut) => {
+    ...(options.withdraws === true
+      ? {
+          withdraw: async (sessionId: string, from: string, askId?: string) => {
+            recorded.withdrawn.push({ sessionId, from, askId });
+            const at = raised.findIndex(row => row.from === from);
+            if (at >= 0) raised.splice(at, 1);
+          },
+        }
+      : {}),
+    propose: async (proposal, because, reading, standing, ranOut, why, logins) => {
+      recorded.logins.push(logins);
+      recorded.whys.push(why);
       recorded.ranOut.push(ranOut);
       recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
       recorded.standings.push(standing);
@@ -535,7 +559,7 @@ describe('WardenAutoMoveService.run', () => {
         from: 'claude-a-wrapper',
         to: 'claude-b-wrapper',
         trigger: 'rate_limited',
-        episode: EPISODE,
+        episode: SOFT_EPISODE,
         because: 'claude-a-wrapper hit its usage limit',
       },
     ]);
@@ -2436,7 +2460,8 @@ describe('WardenAutoMoveService.run between logins the owner allowed', () => {
     const result = await sweep();
 
     // Assert
-    should(reads).equal(2);
+    // The sweep, the move, and the one read the card is drawn from.
+    should(reads).equal(3);
     should(recorded.moves).deepEqual([]);
     should(recorded.proposed.map(proposal => [proposal.from, proposal.to])).deepEqual([
       ['claude-a-wrapper', 'claude-b-wrapper'],
@@ -5148,7 +5173,7 @@ describe('the No to a question at a full login is kept for the login and its lim
     await later.sweep(NOW + 3 * HOUR, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper', NOW + 8 * HOUR)]);
 
     // Assert
-    should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}`);
+    should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}-soft`);
   });
 
   it('should NOT hold a later limit of the same login behind a No that was given for an earlier one, while the ferret that was asked still stands there', async () => {
@@ -5170,7 +5195,7 @@ describe('the No to a question at a full login is kept for the login and its lim
 
     // Assert: f2 is asked about the new limit; no No was written for it
     should(later.recorded.proposed.map(each => `${each.sessionId}:${each.episode}`)).containEql(
-      `f2:r${String(NOW + 8 * HOUR)}`,
+      `f2:r${String(NOW + 8 * HOUR)}-soft`,
     );
     should(Object.keys((later.recorded.ledger as AutoMoveMemory).loginNo ?? {})).not.containEql(
       `claude-a-wrapper|r${String(NOW + 8 * HOUR)}`,
@@ -6839,5 +6864,56 @@ describe('a login whose number is old is read anew before the Warden asks anybod
     should(asked).have.length(1);
     should(movedTo(rig)).deepEqual(['claude-b-wrapper', 'claude-b-wrapper']);
     should(rig.recorded.proposed).deepEqual([]);
+  });
+});
+
+describe('WardenAutoMoveService: the question is a card with the logins in it, and goes when it need not be asked', () => {
+  const marks = (...marked: readonly string[]) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+        credential(id, {
+          ...(marked.includes(id) ? { allowAutoMove: true } : {}),
+          ...(id === 'claude-a-login'
+            ? {}
+            : { usage: { fiveHour: { usedPercent: id === 'claude-b-login' ? 10 : 40 }, weekly: {} } }),
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+
+  it('should draw the card from every login that could take the ferret, the best first, a login the owner took out marked, and give the switch as the reason', async () => {
+    // Arrange: only the ferret's own login is allowed; the two others are not.
+    const { recorded, sweep } = subject({ facts: async () => marks('claude-a-login') });
+
+    // Act
+    await sweep();
+
+    // Assert
+    should(recorded.whys).deepEqual([{ code: 'off' }]);
+    const logins = recorded.logins[0] ?? [];
+    should(logins.map(login => login.wrapper)).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+    should(logins[0]?.best).equal(true);
+    should(logins.every(login => login.mark === 'taken out of automatic moves')).equal(true);
+    should(logins.map(login => login.room)).deepEqual(['90% left', '60% left']);
+  });
+
+  it('should take the question back, and move by itself, once the switch it was asked about is put on', async () => {
+    // Arrange: asked because the target is not allowed; then the owner allows it.
+    let allowed = false;
+    const first = subject({
+      withdraws: true,
+      facts: async () => (allowed ? marks('claude-a-login', 'claude-b-login') : marks('claude-a-login')),
+    });
+    await first.sweep();
+    allowed = true;
+
+    // Act
+    await first.sweep(NOW + MINUTE);
+
+    // Assert: the question is withdrawn once, and the move is made by the Warden itself.
+    should(first.recorded.proposed).have.length(1);
+    should(first.recorded.withdrawn.map(each => [each.sessionId, each.from])).deepEqual([['s1', 'claude-a-wrapper']]);
+    should(first.recorded.moves).have.length(1);
   });
 });
