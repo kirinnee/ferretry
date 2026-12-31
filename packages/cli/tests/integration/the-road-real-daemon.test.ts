@@ -2,7 +2,15 @@ import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvedTask, checkoutOf, connectedProject, LEAD, ran, recordThePass } from './support/merge-world.ts';
+import {
+  approvedTask,
+  askFirst,
+  checkoutOf,
+  connectedProject,
+  LEAD,
+  ran,
+  recordThePass,
+} from './support/merge-world.ts';
 import { type PairedDevice, pairedDevice } from './support/paired-device.ts';
 import { bootRealDaemon, FY_COMMAND, type RanFy, type RealDaemon } from './support/real-daemon.ts';
 import { CI_LOG, GIT_WHO, REPO, StandInGithub } from './support/stand-in-github.ts';
@@ -29,7 +37,7 @@ beforeAll(async () => {
     { ...app.seed, 'stand-in-github.txt': github.url },
     {
       preload: join(import.meta.dir, 'support/stand-in-road-preload.ts'),
-      // A ferret merges only what the judge of Loops passed: without Loops nobody could.
+      // Loops is on, for the merge card's review line and the rounds a lead may run.
       workOn: 'work: on\nplugins:\n  rounds: on\n',
       background: true,
       programs: {
@@ -46,7 +54,10 @@ beforeAll(async () => {
   await git('add', '.');
   await git('commit', '-q', '-m', 'Plant the apples');
   await git('push', '-q', join(hub, `${REPO}.git`), 'main');
-  ({ task } = await approvedTask(daemon, { '## Done when': 'merged green', '## Built check': 'merged green' }));
+  let topic: string;
+  ({ task, topic } = await approvedTask(daemon, { '## Done when': 'merged green', '## Built check': 'merged green' }));
+  // The owner's yes to the merge is part of this road: the topic says "Ask me first".
+  await askFirst(daemon, topic);
 });
 afterAll(async () => {
   await daemon?.dispose();

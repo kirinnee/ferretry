@@ -41,10 +41,10 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
       const id = AskIdSchema.safeParse(topic);
       return id.success ? (await sources.asks()?.topicFields?.(id.data))?.autonomy : undefined;
     },
-    // An Asks with no such switch (nothing to read) is on; one that cannot be read is off: nothing is granted on a guess.
+    // An Asks with no such switch (nothing to read) is on; one that cannot be read REJECTS, so the grant is no grant and a "nothing written" is not one.
     topicsOn: async ferret => {
       const asks = sources.asks();
-      return asks?.topicsOnFor === undefined ? true : await asks.topicsOnFor(ferret).catch(() => false);
+      return asks?.topicsOnFor === undefined ? true : await asks.topicsOnFor(ferret);
     },
     judgePassed: async (task, head) => (await sources.loops()?.judgePassed?.(task, head)) === true,
     loopsOff: () => sources.loops() === undefined,
