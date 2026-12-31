@@ -193,6 +193,7 @@ export default provideToShell(half, {
         return answers.outbox.wipe(daemon);
       }),
       import('./hooks/use-kept.ts').then(({ forgetKeptFor }) => forgetKeptFor(daemon)),
+      import('./lib/closed-items.ts').then(({ closedItems }) => closedItems.forgetMachine(daemon)),
     ]).then(([wiped]) => wiped),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {

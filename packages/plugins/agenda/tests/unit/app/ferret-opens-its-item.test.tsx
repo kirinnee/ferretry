@@ -10,6 +10,7 @@ import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { useSeenPage } from '../../../app/hooks/use-seen-notices.ts';
 import { forgetOpenedByItself, markOpenedByItself, openedByItself, resetSpoken } from '../../../app/lib/first-item.ts';
+import { closedItems } from '../../../app/lib/closed-items.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonHomeHref } from '../../../app/shell.ts';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
@@ -25,6 +26,7 @@ let mounted: Mounted | null = null;
 beforeEach(() => {
   forgetDeviceBusy();
   resetSpoken();
+  globalThis.localStorage.clear();
   goTo(CHAT);
 });
 /** The chat's page goes. */
@@ -158,7 +160,7 @@ describe('opening a ferret', () => {
     expect(here()).toBe(CHAT);
   });
 
-  it('opens again every time the ferret is opened anew, and not again after its X shows the chat', async () => {
+  it('opens an item nobody has seen open every time the ferret is opened anew, and not again after its X shows the chat', async () => {
     await draw([mine(1)]);
     expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
     // The X: the chat, and it stays the chat although the item still needs the person.
@@ -174,6 +176,25 @@ describe('opening a ferret', () => {
     goTo('/');
     await takeDown();
     goTo(CHAT);
+    await draw([mine(1)]);
+    expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
+  });
+
+  it('opens no item that was closed on this device, but the next one; and it again once it rested, for then it is a new one', async () => {
+    closedItems.note(DAEMON, mine(1), 'what it asked');
+    await draw([mine(1)]);
+    expect(here(), 'the chat, over a reload too').toBe(CHAT);
+    expect(mounted?.container.querySelector('[data-agenda-line]'), 'the number stays').not.toBeNull();
+    resetSpoken();
+    await takeDown();
+    await draw([mine(1), mine(2, { at: '2026-12-09T11:00:00.000Z' })]);
+    expect(here()).toMatch(/\/agenda\/ferret-1\/A2(\?|$)/u);
+    resetSpoken();
+    goTo(CHAT);
+    await takeDown();
+    await draw([mine(1, { type: 'agenda', waiting: 'ferret' })]);
+    await takeDown();
+    resetSpoken();
     await draw([mine(1)]);
     expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
   });
