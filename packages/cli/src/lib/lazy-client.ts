@@ -18,9 +18,8 @@ import { buildRequest } from './request.ts';
 
 /**
  * A `PluginClient` that builds the guarded client on its first call, for plugin verbs and shell verbs alike. The
- * route's own descriptor and the pane's standing are judged FIRST (S59): a person-only call from a ferret's pane is
- * refused before the daemon is probed, started or sent anything, as today's `refuseOwnerCommandInPane` refuses before
- * the gateway.
+ * route's own descriptor is judged FIRST, and for a tool or a socket the pane's standing too (S59): what is refused
+ * here is refused before the daemon is probed, started or sent anything.
  */
 export function lazyClient(
   deps: () => Promise<ClientDeps>,

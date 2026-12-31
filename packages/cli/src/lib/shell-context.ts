@@ -13,8 +13,8 @@ export interface ShellContext {
   readonly graph: PluginGraph;
   /**
    * The guarded client of this invocation, speaking as `caller`, the same one a plugin verb gets: it opens lazily, and a
-   * route call is judged (declared, and not person-only from a ferret's pane) BEFORE it opens, so a refusal never
-   * probes, starts or sends anything to a daemon (S59). Every route call a shell verb makes goes through it.
+   * route call is judged (declared) BEFORE it opens, so that refusal never probes, starts or sends anything to a
+   * daemon (S59). Every route call a shell verb makes goes through it.
    */
   client(caller: Manifest['id']): FollowingClient;
   /**

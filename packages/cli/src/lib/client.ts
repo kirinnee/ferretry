@@ -1,7 +1,8 @@
 /**
  * The one generated-style client every `fy` verb and agent tool talks through (§9.6). Per plugin it:
  *
- * 1. refuses a person-only route from a ferret's pane BEFORE any contact with the daemon (S59, S61);
+ * 1. refuses a route nobody declares, and a person-only tool or socket from a ferret's pane, BEFORE any contact with the daemon (S59, S61); a
+ *    person-only route goes to the daemon, whose refusal says how to ask the owner (docs/bypass.md);
  * 2. reads the plugin inventory (the safe bootstrap read) and blocks the call, unsent, unless every core package and
  *    the owning plugin are present, on and carry this fy's contract hashes. A block re-reads once, so a daemon that
  *    restarted on a new build is not judged by its old inventory. The held inventory is dropped when the daemon
