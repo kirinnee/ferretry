@@ -7,7 +7,7 @@
   letter-spacing: 0;
   text-transform: none;
 }
-/* THE CARDS OF NEW FERRET'S RUNTIMES: three lines on every card, at the same places, and every card one height. The BOX decides the columns, not the
+/* THE CARDS OF NEW FERRET'S RUNTIMES: three lines on every card, at the same places, and the cards of one ROW one height (each row as high as its own tallest; in one column each card is just its own height). The BOX decides the columns, not the
    window (a side panel is narrow on a wide screen): one column under 560 px, two under 840, then three. Words wrap, nothing is cut with dots. */
 .fy-rt-box {
   container-type: inline-size;
@@ -16,7 +16,7 @@
 .fy-rt-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: 1fr;
+  grid-auto-rows: auto;
   gap: 8px;
 }
 @container (min-width: 560px) {

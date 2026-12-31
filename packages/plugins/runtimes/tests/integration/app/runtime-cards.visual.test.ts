@@ -1,6 +1,6 @@
 /**
  * THE RUNTIME CARDS OF NEW FERRET, in a real browser over fake data with made-up names (`fixtures/runtime-cards-scene.tsx`): the same three lines
- * at the same places on every card, every card one height, the columns decided by the room of the BOX (not the window), nothing cut with dots and
+ * at the same places on every card, the cards of a row one height, the columns decided by the room of the BOX (not the window), nothing cut with dots and
  * no two texts on top of each other, at 390, 768, 1280 and in a side panel of 360 on a wide screen, light and dark. Measured by boxes.
  * With `FY_PICTURES=<dir>` each case also leaves a picture there for a person to look at.
  */
@@ -164,9 +164,17 @@ for (const theme of ['light', 'dark'] as const)
         // The columns the box asks for.
         const columns = new Set(seen.cards.map(card => Math.round(card.box.left))).size;
         expect(columns, `${size.name}: columns by the box`).toBe(size.columns);
-        // Every card one height.
-        const heights = new Set(seen.cards.map(card => Math.round(card.box.height)));
-        expect([...heights], 'one height for every card').toHaveLength(1);
+        // The cards of one row are one height; a row is as high as its own tallest, and one long name does not make every card tall.
+        const byRow = new Map<number, number[]>();
+        for (const card of seen.cards)
+          byRow.set(Math.round(card.box.top), [
+            ...(byRow.get(Math.round(card.box.top)) ?? []),
+            Math.round(card.box.height),
+          ]);
+        for (const [, heights] of byRow) expect(new Set(heights).size, 'one height in a row').toBe(1);
+        const rowHeights = [...byRow.values()].map(heights => heights[0] ?? 0);
+        if (size.columns === 1 || size.name === '768')
+          expect(new Set(rowHeights).size, 'a long name makes only its own row tall').toBeGreaterThan(1);
         for (const card of seen.cards) {
           expect(card.overlaps, `${card.wrapper}: texts on top of each other`).toEqual([]);
           expect(card.cut, `${card.wrapper}: a part is cut`).toBe(0);
