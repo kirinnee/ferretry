@@ -24,11 +24,38 @@ export const plantFerrets = async (home: string): Promise<void> => {
   await plantFerret(home, ANSWER_FERRET, 'Bea');
 };
 
-const plantFerret = async (home: string, id: string, name: string): Promise<void> => {
+/** A crowd of stopped ferrets, as a machine in daily use holds: the list a page reads whole is then as long as a real one. */
+export const plantCrowd = async (home: string, count: number): Promise<void> => {
+  // No two alike in id, name, folder or time, as on a real machine: a list of them is not smaller than it would be there.
+  const next = stream(count);
+  const letters = (length: number): string =>
+    Array.from({ length }, () => Math.floor(next() * 36).toString(36)).join('');
+  const ferrets = Array.from({ length: count }, () => ({
+    id: `mw${letters(6)}-${letters(8).replaceAll(/[^0-9a-f]/gu, '7')}`,
+    name: `${letters(1).toUpperCase()}${letters(4 + Math.floor(next() * 5))}`,
+    folder: join(home, 'work', letters(7)),
+    at: new Date(Date.parse(AT) - Math.floor(next() * 9e9)).toISOString(),
+  }));
+  for (const each of ferrets) await plantFerret(home, each.id, each.name, each.folder, each.at);
+  // Each was started once, so Lessons holds a record of it.
+  await mkdir(join(home, 'state', 'lessons'), { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(home, 'state', 'lessons', 'state.json'),
+    `${JSON.stringify({ format: 1, ferrets: ferrets.map(({ id, name, at }) => ({ ferretId: id, name, passive: false, since: at, setBy: 'default' })) })}\n`,
+    { mode: 0o600 },
+  );
+};
+
+const plantFerret = async (
+  home: string,
+  id: string,
+  name: string,
+  // The ferret's working folder: an empty one inside the sandbox home, so no panel lists anything of the machine's.
+  workFolder: string = join(home, 'work'),
+  at: string = AT,
+): Promise<void> => {
   const folder = join(home, 'state', 'ferrets', id);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  // The ferret's working folder: an empty one inside the sandbox home, so no panel lists anything of the machine's.
-  const workFolder = join(home, 'work');
   await mkdir(workFolder, { recursive: true, mode: 0o700 });
   const record = {
     format: 1,
@@ -40,8 +67,8 @@ const plantFerret = async (home: string, id: string, name: string): Promise<void
     runtime: 'claude-default',
     folder: workFolder,
     state: 'stopped',
-    createdAt: AT,
-    stateAt: AT,
+    createdAt: at,
+    stateAt: at,
   };
   await writeFile(join(folder, 'ferret.json'), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 };

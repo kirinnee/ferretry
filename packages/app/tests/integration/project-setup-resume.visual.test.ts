@@ -224,8 +224,26 @@ describe('project setup, one device walked from a fresh open to the first ferret
     if (relaunched === undefined)
       throw new Error('the earlier test of this journey failed: its relaunched page is missing');
     await pageSettled(relaunched);
+    relaunched.on('console', m => console.log('CONSOLE', m.type(), m.text().slice(0, 300)));
+    relaunched.on('pageerror', e => console.log('PAGEERROR', String(e).slice(0, 400)));
+    const say = async (when: string): Promise<void> => console.log('SAY', when, JSON.stringify(await relaunched.evaluate(() => ({
+      url: location.pathname + location.search,
+      next: [...document.querySelectorAll('[data-step-next]')].map(b => (b as HTMLElement).outerHTML.slice(0, 400)),
+      job: document.querySelector('[data-first-ferret-job]')?.innerHTML.slice(0, 1500),
+      editor: document.querySelectorAll('[data-live-editor]').length,
+      alerts: [...document.querySelectorAll('[role=alert],[data-first-ferret-refused],[data-first-ferret-lost-files]')].map(a => a.textContent),
+      loads: [...document.querySelectorAll('[role=status],[aria-busy=true]')].map(a => a.textContent?.slice(0, 80)),
+      muts: (window as any).__fake?.mutations?.(),
+    }))));
+    await say('before');
     await relaunched.locator('[data-step-next]').click();
-    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 30_000 });
+    await say('after');
+    await new Promise(r => setTimeout(r, 1500));
+    await say('later');
+    await relaunched.locator('[data-step-next]').click({ timeout: 3000 }).catch(e => console.log('second press', String(e).slice(0, 200)));
+    await new Promise(r => setTimeout(r, 1500));
+    await say('second');
+    await relaunched.waitForURL(/\/ferrets\/ferret-1\/chat/u, { timeout: 3_000 });
     expect(
       await relaunched.locator('[data-flow-end]').count(),
       '(d) no end page between the step and the conversation',
