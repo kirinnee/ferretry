@@ -111,12 +111,14 @@ export {
   useOverlayOwnChat,
   useOverlayRoute,
   useOwnOverlayHead,
+  useSheetMenu,
   PageCoveredProvider,
   useHeadCovered,
   useNothingHere,
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
+export { publishRulesEntry, type RulesEntry, useRulesEntry } from './shell/rules-entry.ts';
 export {
   type OpenedBy,
   type TabMenuGesture,

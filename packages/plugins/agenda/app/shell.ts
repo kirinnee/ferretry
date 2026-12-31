@@ -101,6 +101,8 @@ export {
   usePageCovered,
   useOverlayOwnChat,
   useOwnOverlayHead,
+  useSheetMenu,
+  useRulesEntry,
   useOptionalRouter,
   usePluginOff,
   useNeedsAnswers,
