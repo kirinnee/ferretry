@@ -412,7 +412,7 @@ describe('a message over a pre-parse limit (r12 H11a)', () => {
   it('is plain text at once, with its own reason, and no worker is started for it', async () => {
     const { reader, spawns } = rig();
     const slot = reader.slot();
-    const over = '['.repeat(60);
+    const over = '['.repeat(5_001);
     expect(reader.snapshot(slot, over, false)).toEqual({ kind: 'plain', reason: 'limit' });
     reader.want(slot, over, false);
     await settle();
@@ -431,7 +431,7 @@ describe('a file read (owner ask 15, review of PR 4301)', () => {
   it('is not held to the pre-parse limits (the worker budget and the cap decide), and the worker is told it is a file', async () => {
     const { reader, up, spawns } = rig();
     const slot = reader.slot();
-    const over = '['.repeat(60);
+    const over = '['.repeat(5_001);
     expect(reader.snapshot(slot, over, false, FILE)).toEqual({ kind: 'pending' });
     reader.want(slot, over, false, FILE);
     const worker = await up();
@@ -748,7 +748,7 @@ describe('two slots sharing a parse never draw a reading the slot did not last a
 });
 
 describe('a rewrite answered as plain text never draws an older reading (E20 round 7, #2)', () => {
-  const over = (): string => `# Plan\n${'\`[x]\` '.repeat(51)}`;
+  const over = (): string => `# Plan\n${'\`[x]\` '.repeat(5_001)}`;
   const drawnSource = (slot: { drawn: Reading | undefined }): string =>
     slot.drawn?.kind === 'rich' ? slot.drawn.source : '';
 
@@ -759,7 +759,7 @@ describe('a rewrite answered as plain text never draws an older reading (E20 rou
     const worker = await up();
     worker.answer(1);
     expect(drawnSource(slot)).toBe('Deploy to staging.');
-    // The reviewer's input: a heading and 51 code spans is refused before the worker, and is plain text.
+    // The reviewer's input: a heading and code spans over the limit is refused before the worker, and is plain text.
     expect(reader.snapshot(slot, over(), false)).toEqual({ kind: 'plain', reason: 'limit' });
     reader.want(slot, over(), false);
     expect(slot.drawn).toBeUndefined();
