@@ -5,7 +5,7 @@ A **context** is a part of a project with a meaning and a border of its own: Ord
 does the work. It is told, it is **not a lock** on files.
 
 **It is on** until the owner switches it off (`fy plugin off ddd`, or its switch in Settings › Plugins; a switch written by hand stays off, over an update too). Off, no file
-is read, no tag is drawn and no ferret is told a word. Where a project has no `CONTEXTS.yaml` a plan, a page and a ferret's start look as they did before, and the ferret hears one line about it, once.
+is read, no tag is drawn and no ferret is told a word. Where a project has no `CONTEXTS.yaml` a plan and a page look as they did before. A ferret's start does not: with the plugin on, every ferret's start text holds the short section about a review in a project with parts (`instructions/borders.md`), and a lead's the section about the parts of a project too (`instructions/ddd.md`), about 830 letters together, with a contexts file or without one. The ferret that triages a task in such a project also hears one line about it, once for each line while the daemon runs: after a restart it comes again.
 
 ## The contexts file
 
