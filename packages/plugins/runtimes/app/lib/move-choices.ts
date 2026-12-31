@@ -17,7 +17,7 @@ export const NO_OTHER_READY = 'No other login is ready to take it.';
 /** What the page says when some login could take it but nothing says which has room (Usage off, a failed or a missing reading). */
 export const NOT_KNOWN_YET = 'Choose a login. What is left on them is not known yet.';
 /** What the page says when a login has room and the box is empty: the person has to choose. */
-export const CHOOSE_A_LOGIN = 'Choose a login.';
+const CHOOSE_A_LOGIN = 'Choose a login.';
 
 const needsPerson = (option: AccountPickerOption, now: number): boolean =>
   cardWords(option, now, false).problem !== undefined;

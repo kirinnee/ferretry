@@ -125,6 +125,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
   const currentModel = (summary.model ?? '').trim();
   const [agent, setAgent] = useState(currentAgent);
   const [model, setModel] = useState(currentModel);
+  const [suggestedModelTakes, setSuggestedModelTakes] = useState(0);
   const [chosenAccount, setChosenAccount] = useState<ChosenFerretAccount | null>(null);
   const [phase, setPhase] = useState<MovePhase>('form');
   const [failure, setFailure] = useState<MoveFailure | null>(null);
@@ -271,7 +272,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
             Model
           </label>
           <ModelSelect
-            key={`${summary.id}:${live?.wrapper ?? ''}`}
+            key={`${summary.id}:${live?.wrapper ?? ''}:${suggestedModelTakes}`}
             customIds
             customLabel="Another model…"
             defaultLabel="The login’s usual model"
@@ -430,7 +431,11 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
               </p>
               <Button
                 className="mt-3 min-h-[44px] w-full justify-center"
-                onClick={() => editModel(failure.suggestedModel ?? oneMillionVariant(model || currentModel))}
+                onClick={() => {
+                  editModel(failure.suggestedModel ?? oneMillionVariant(model || currentModel));
+                  // The form stayed mounted while the question was asked: its Model box is drawn again for the model that was put in it.
+                  setSuggestedModelTakes(count => count + 1);
+                }}
                 type="button"
                 variant="primary"
               >
