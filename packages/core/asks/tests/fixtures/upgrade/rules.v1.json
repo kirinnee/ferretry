@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "last": 2,
+  "rules": [
+    {
+      "id": "R1",
+      "words": "stop asking me before small fixes",
+      "at": "2026-12-24T20:00:00.000Z",
+      "source": "owner-message",
+      "writtenBy": "ferret",
+      "endedAt": "2026-12-24T21:00:00.000Z",
+      "endedBy": "ferret",
+      "replacedBy": "R2"
+    },
+    {
+      "id": "R2",
+      "words": "stop asking me before small fixes, and tell me in one line what you changed",
+      "at": "2026-12-24T21:00:00.000Z",
+      "source": "owner-message",
+      "writtenBy": "ferret"
+    }
+  ]
+}
