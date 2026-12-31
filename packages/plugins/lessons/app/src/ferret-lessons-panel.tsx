@@ -12,8 +12,8 @@ import { GraduationCap, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
 import { ActionButton, Button, pageLines } from '@ferretry/app/ui';
 import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
-import type { LessonsFerret, LessonsScanScope } from '../../contract/index.ts';
-import type { LessonsConnection } from './api.ts';
+import type { LessonsScanScope } from '../../contract/index.ts';
+import { type LessonsConnection, useLessonsFerrets } from './api.ts';
 import { usePassiveLessons } from './passive.tsx';
 import { ScanDialog } from './scan-dialog.tsx';
 import { useLessonsScan } from './use-scan.ts';
@@ -22,7 +22,6 @@ export interface FerretLessonsPanelProps {
   readonly connection: LessonsConnection;
   /** The ferret the toolbar is for. */
   readonly ferretId: string;
-  readonly ferrets: readonly LessonsFerret[] | null;
   /** "View in Lessons" after a scan: the host takes the reader to the screen. */
   readonly onViewLessons?: () => void;
   /** Test seam: how often an open scan dialog re-reads a running scan. */
@@ -32,7 +31,6 @@ export interface FerretLessonsPanelProps {
 export function FerretLessonsPanel({
   connection,
   ferretId,
-  ferrets,
   onViewLessons,
   scanPollMs,
 }: FerretLessonsPanelProps) {
@@ -96,7 +94,6 @@ export function FerretLessonsPanel({
             setScanScope(null);
             onViewLessons?.();
           }}
-          ferrets={ferrets}
           passive={lessons.passive}
           pollMs={scanPollMs}
         />
@@ -105,13 +102,15 @@ export function FerretLessonsPanel({
   );
 }
 
-/** Mounted only while the dialog is open, so a ferret's toolbar does not read scans it never shows. */
+/**
+ * Mounted only while the dialog is open, so a ferret's toolbar reads neither scans it never shows nor the directory of ferrets, which on a
+ * machine with thousands of them is the longest answer by far and held up every other line of the options.
+ */
 function FerretScanHost({
   connection,
   scope,
   onClose,
   onView,
-  ferrets,
   passive,
   pollMs,
 }: {
@@ -119,11 +118,11 @@ function FerretScanHost({
   readonly scope: LessonsScanScope;
   readonly onClose: () => void;
   readonly onView: () => void;
-  readonly ferrets: readonly LessonsFerret[] | null;
   readonly passive: ReadonlySet<string>;
   readonly pollMs: number | undefined;
 }) {
   const control = useLessonsScan(connection, pollMs);
+  const ferrets = useLessonsFerrets(connection);
   return (
     <ScanDialog
       connection={connection}
