@@ -24,6 +24,8 @@ export interface QuestionDrawerProps {
   readonly variant?: 'question' | 'unavailable';
   /** A choice was pressed in the chat's card: each new value opens the drawer (never folds it). */
   readonly openSignal?: number | undefined;
+  /** Told whether the form is open: the message box under it answers only while it is. */
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 /** The words the one line names the question by: its first header, else its first question's text. */
@@ -41,8 +43,13 @@ export function QuestionDrawer({
   children,
   variant = 'question',
   openSignal,
+  onOpenChange,
 }: QuestionDrawerProps) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    onOpenChange?.(open);
+    return () => onOpenChange?.(false);
+  }, [open, onOpenChange]);
   const seenSignal = useRef(openSignal);
   useEffect(() => {
     if (openSignal !== undefined && openSignal !== seenSignal.current) setOpen(true);

@@ -12,6 +12,8 @@ export interface QuestionPickRequest {
   readonly toolUseId: string;
   readonly index: number;
   readonly label: string;
+  /** The press may ANSWER (the choice had stood still for half a second on a card that answers at once); otherwise it only picks. */
+  readonly answers?: boolean;
 }
 
 /**
@@ -26,8 +28,10 @@ export interface QuestionPickValue {
   readonly cardId: string | undefined;
   /** Whether the one-line Answer drawer really stands below the transcript (it does not when the form is the page's own). */
   readonly answerBelow: boolean;
-  /** Picks the form's own label of question `questionIndex` in the pending form. */
-  readonly pick: (questionIndex: number, label: string) => void;
+  /** Whether a press on a choice answers the question at once: one question, one choice, the message box answering (never a form of several). */
+  readonly answersAtOnce: boolean;
+  /** Picks the form's own label of question `questionIndex` in the pending form; `answers`: it may also answer (see `answersAtOnce`). */
+  readonly pick: (questionIndex: number, label: string, answers?: boolean) => void;
 }
 
 export const QuestionPickContext = createContext<QuestionPickValue | undefined>(undefined);

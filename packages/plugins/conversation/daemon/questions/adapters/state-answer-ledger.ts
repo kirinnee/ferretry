@@ -67,6 +67,15 @@ function parseRecord(value: unknown): AnswerOperationRecord | undefined {
       : known !== undefined
         ? undefined
         : `the answer ledger contains the unrecognized outcome ${JSON.stringify(record.outcome)}; it was quarantined rather than treated as permission to drive`;
+  const owed = record.words as Record<string, unknown> | undefined;
+  const words =
+    typeof owed === 'object' &&
+    owed !== null &&
+    typeof owed.by === 'string' &&
+    typeof owed.text === 'string' &&
+    typeof owed.sendId === 'string'
+      ? { by: owed.by, text: owed.text, sendId: owed.sendId }
+      : undefined;
   return {
     requestId: record.requestId,
     toolUseId: record.toolUseId,
@@ -74,5 +83,6 @@ function parseRecord(value: unknown): AnswerOperationRecord | undefined {
     acceptedAt: record.acceptedAt,
     outcome,
     ...(reason === undefined ? {} : { reason }),
+    ...(words === undefined ? {} : { words }),
   };
 }

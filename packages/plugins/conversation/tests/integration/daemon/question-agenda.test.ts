@@ -1,8 +1,11 @@
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { describe, expect, test } from 'bun:test';
-import { type ApplyingAnswer, type AskId } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, AskId } from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
-import { CONVERSATION_STATE } from '../../../contract/index.ts';
+import { formWords } from '@ferretry/core-asks/contract';
+import type { Question } from '../../../contract/index.ts';
+import { agendaAnswers } from '../../../daemon/questions/lib/agenda-answer.ts';
+import { ANSWERS_STATE, CONVERSATION_STATE } from '../../../contract/index.ts';
 import { fakeAsks } from '../../support/asks-v2.ts';
 import { memoryStatePort } from '../../support/state.ts';
 import type { HarnessGate } from '@ferretry/core-mailbox/contract';
@@ -44,12 +47,16 @@ function daemon(options: {
   conversation?: { current: string | undefined };
   /** Another Ferrets (a live form to type into, more than one ferret): the default has one Codex ferret. */
   ferrets?: unknown;
+  /** The Mailbox the daemon sends an ordinary message through (the default one refuses every send). */
+  mailbox?: FakeMailbox;
+  /** The ferret's state folders (the answer ledger lives there): shared by two boots of one machine, a restart keeps them. */
+  ports?: ReturnType<typeof memoryStatePort>;
 }) {
   const { files, asks } = options;
   const key = (file: { path: string }, name?: string) => file.path.replace('*', name ?? '');
   const state = {
     // The answer ledger's lines and the rest of the state port are the real in-memory ones; the files are this map.
-    ...memoryStatePort(CONVERSATION_STATE),
+    ...(options.ports ?? memoryStatePort(CONVERSATION_STATE)),
     read: async (file: { path: string }, name?: string) => ({ ok: true, value: files.get(key(file, name)) }),
     write: async (file: { path: string }, value: unknown, name?: string) => void files.set(key(file, name), value),
     remove: async (file: { path: string }, name?: string) => void files.delete(key(file, name)),
@@ -65,6 +72,11 @@ function daemon(options: {
       sleep: async () => undefined,
       every: () => () => undefined,
       after: (ms: number, run: () => void) => {
+        // The words owed beside a pick go on the next turn of the loop, outside the apply that owes them.
+        if (ms === 0) {
+          setTimeout(run, 0);
+          return () => undefined;
+        }
         // Only the question watch's own cadence: the send tracker and others keep their timers to themselves.
         if (ms !== QUESTION_WATCH_MS) return () => undefined;
         timers.push(run);
@@ -76,7 +88,7 @@ function daemon(options: {
     log: { info: () => undefined, warn: (line: string) => void warned.push(line) },
   } as never;
   const half = buildConversationA({
-    mailbox: new FakeMailbox(),
+    mailbox: options.mailbox ?? new FakeMailbox(),
     kernel,
     ferrets: (options.ferrets ?? {
       get: async () => ({ id: 'cody', state: 'working' }),
@@ -105,7 +117,8 @@ const world = () => {
   const asks = fakeAsks();
   const events = { current: [] as readonly TranscriptEvent[] };
   const conversation = { current: 'conv-a' as string | undefined };
-  return { files, asks, events, conversation, boot: () => daemon({ files, asks, events, conversation }) };
+  const ports = memoryStatePort(CONVERSATION_STATE);
+  return { files, asks, events, conversation, ports, boot: () => daemon({ files, asks, events, conversation, ports }) };
 };
 
 describe('a stored question reaches the Agenda as one Asks obligation', () => {
@@ -146,6 +159,25 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
           options: [{ label: 'Fast' }, { label: 'Slow' }],
         },
       ],
+    });
+  });
+
+  test("the numbered lines the card's own fields make are read back by the answer reader, whatever the question's names", async () => {
+    const w = world();
+    const d = w.boot();
+    w.events.current = [callEvent('call_1')];
+    await d.tick();
+    const card = w.asks.inputOf('cody:call_1') as { fields: Parameters<typeof formWords>[0] };
+    const stored = d.stored() as Question;
+    const words = formWords(card.fields, [{ id: '1', picked: 'Slow' }]);
+    expect(agendaAnswers(stored, { text: words })).toEqual({
+      ok: true,
+      answers: [{ kind: 'selection', labels: ['Slow'] }],
+    });
+    expect(agendaAnswers(stored, { text: `${words}\n\nbut a calmer one` })).toEqual({
+      ok: true,
+      answers: [{ kind: 'selection', labels: ['Slow'] }],
+      followedBy: 'but a calmer one',
     });
   });
 
@@ -459,6 +491,417 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     expect(d.stored()).toBeUndefined();
     // The drive did not close the card: the Agenda records the answer and resolves it.
     expect(w.asks.open()).toHaveLength(1);
+  });
+
+  /** A Mailbox that records each send and answers it as the test says: a refusal, or taken. */
+  const recordingMailbox = (answers: ('refused' | 'taken')[], gate?: Promise<void>) => {
+    const sends: { ferret: string; caller: unknown; request: { message: string; sendId?: string } }[] = [];
+    const mailbox = Object.assign(new FakeMailbox(), {
+      send: async (ferret: string, caller: unknown, request: { message: string; sendId?: string }) => {
+        await gate;
+        sends.push({ ferret, caller, request });
+        const next = answers.length > 1 ? answers.shift() : answers[0];
+        return next === 'refused'
+          ? { ok: false, error: { code: 'unavailable', message: 'the queue is busy' } }
+          : { ok: true, value: { ferret, disposition: 'queued' } };
+      },
+    }) as unknown as FakeMailbox;
+    return { mailbox, sends };
+  };
+  const wordsText = () =>
+    `${formWords([{ id: '1', type: 'text', label: 'Deploy?' }] as never, [{ id: '1', picked: 'No' }])}\n\nbut only on the inside`;
+  const wordsAnswer = (by = 'host') => {
+    const text = wordsText();
+    return { ...answerOn('cody:t1', {}, text), by, answer: { effect: 'clarify' as const, text } };
+  };
+  const sleep = async () => await Bun.sleep(15);
+
+  test('a pick with words: the pick goes through the form, the words go after the apply, once, under an id made from the answer', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The send waits until the apply has returned: a send awaited INSIDE the apply (the board is mid-mutation there) would never finish.
+    const { mailbox, sends } = recordingMailbox(['taken'], gate);
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }), mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+
+    expect(await d.half.applyQuestionAnswer(answer)).toBe('applied');
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(pane.pastes).toEqual([]);
+    expect(sends).toHaveLength(0);
+    release();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.request).toEqual({ message: 'but only on the inside', sendId: `agenda-words:${answer.answerId}` });
+    expect(sends[0]?.ferret).toBe('cody');
+    // Taken: the next looks send nothing more.
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+  });
+
+  /** The ferret's answer ledger as the file holds it: one receipt per line, the last line of a request id counts. */
+  const ledger = async (w: ReturnType<typeof world>) => {
+    const latest = new Map<string, { outcome: string; words?: { text: string; sendId: string } }>();
+    for await (const line of w.ports.lines<unknown>(ANSWERS_STATE, 'cody')) {
+      const record = line as { requestId: string; outcome: string; words?: { text: string; sendId: string } };
+      latest.set(record.requestId, record);
+    }
+    return latest;
+  };
+  const owe = async (w: ReturnType<typeof world>, outcome: string, extra: Record<string, unknown> = {}, by = 'host') =>
+    await w.ports.append<unknown>(
+      ANSWERS_STATE,
+      {
+        requestId: 'agenda:a9',
+        toolUseId: 't1',
+        fingerprint: 'f',
+        acceptedAt: ASKED,
+        outcome,
+        ...extra,
+        words: { by, text: 'but only on the inside', sendId: 'agenda-words:a9' },
+      } as never,
+      'cody',
+    );
+
+  test('words owed over a restart: the send was refused, a new daemon over the same home sends them once, then the end mark stands', async () => {
+    const refusing = recordingMailbox(['refused']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: refusing.mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+    expect(await first.half.applyQuestionAnswer(answer)).toBe('applied');
+    await sleep();
+    expect(refusing.sends).toHaveLength(1);
+    // The pick's own receipt holds the words, confirmed: this is what a restart finds.
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toMatchObject([
+      { outcome: 'confirmed' },
+    ]);
+
+    // The daemon restarts (an update): nothing in memory, the same home.
+    const taking = recordingMailbox(['taken']);
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+    expect(taking.sends[0]?.request).toEqual({
+      message: 'but only on the inside',
+      sendId: `agenda-words:${answer.answerId}`,
+    });
+    expect(refusing.sends[0]?.request.sendId).toBe(taking.sends[0]?.request.sendId);
+    // The end mark: the same receipt without the words. A third boot, and the looks after, send nothing.
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+    const third = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    await third.tick();
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+  });
+
+  test('the same answer replayed after a restart (the pick landed, the store did not write): the words arrive once', async () => {
+    const refusing = recordingMailbox(['refused']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: refusing.mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+    expect(await first.half.applyQuestionAnswer(answer)).toBe('applied');
+
+    const taking = recordingMailbox(['taken']);
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    // The question is gone from the form; the receipt says the answer landed: applied, and the words are the receipt's to send.
+    expect(await second.half.applyQuestionAnswer(answer)).toBe('applied');
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+  });
+
+  test('a pick that was refused sends no words, and the receipt is closed at the next look', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    w.files.set('cody/question.json', FORM);
+    // The ledger holds a pick that was refused before any key: its words are never sent.
+    await owe(w, 'withdrawn');
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await second.tick();
+    await first.tick();
+    await sleep();
+    expect(sends).toHaveLength(0);
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+  });
+
+  test('ten looks with nothing owed read the receipts of each ferret once, not at every look', async () => {
+    const { mailbox } = recordingMailbox(['taken']);
+    const w = world();
+    let reads = 0;
+    const lines = w.ports.lines.bind(w.ports);
+    w.ports.lines = ((file: { name: string }, name?: string) => {
+      if (file.name === ANSWERS_STATE.name) reads += 1;
+      return lines(file as never, name);
+    }) as never;
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    for (let i = 0; i < 10; i += 1) await d.tick();
+    expect(reads).toBe(1);
+  });
+
+  test('a read that failed after boot is tried again, a read that worked is not', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'confirmed');
+    let fail = true;
+    let reads = 0;
+    const lines = w.ports.lines.bind(w.ports);
+    w.ports.lines = ((file: { name: string }, name?: string) => {
+      if (file.name === ANSWERS_STATE.name) {
+        reads += 1;
+        if (fail) throw new Error('the disk said no');
+      }
+      return lines(file as never, name);
+    }) as never;
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await sleep();
+    // A failed read is not an empty one: nothing was sent, and nothing is lost.
+    expect(sends).toHaveLength(0);
+    fail = false;
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    const after = reads;
+    for (let i = 0; i < 5; i += 1) await d.tick();
+    expect(reads).toBe(after);
+  });
+
+  test('the notice could not be raised: the words stay on the receipt and the next look makes it, once, then they are closed', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'accepted', { resolution: 'quarantined' });
+    w.asks.fail.refuse = { message: 'the board is starting', code: 'invalid' };
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await sleep();
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(0);
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toHaveLength(1);
+    w.asks.fail.refuse = undefined;
+    await d.tick();
+    await d.tick();
+    await sleep();
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(1);
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+    expect(sends).toHaveLength(0);
+  });
+
+  test('a pick that nobody can say landed says so in its notice; one that went in and lost its words says that', async () => {
+    const whys: string[] = [];
+    for (const resolution of ['quarantined', 'acknowledged']) {
+      const { mailbox } = recordingMailbox(['taken']);
+      const w = world();
+      await owe(w, 'accepted', { resolution });
+      const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+      await d.tick();
+      await sleep();
+      whys.push(JSON.stringify(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))[0]?.full));
+    }
+    for (const why of whys) {
+      expect(why).toContain('Nobody can say whether your answer arrived');
+      expect(why).not.toContain('Your answer went in');
+    }
+  });
+
+  test('the end mark is written inside the ferret’s queue and only over what was seen: a pick given again under the same id is not taken back', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'withdrawn');
+    let reads = 0;
+    const lines = w.ports.lines.bind(w.ports);
+    w.ports.lines = ((file: { name: string }, name?: string) => {
+      if (file.name === ANSWERS_STATE.name) {
+        reads += 1;
+        // The third read is the end mark's own look: the same id has just been accepted anew, with its words.
+        if (reads === 3) void owe(w, 'accepted');
+      }
+      return lines(file as never, name);
+    }) as never;
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await sleep();
+    const latest = [...(await ledger(w)).values()];
+    expect(latest).toMatchObject([{ outcome: 'accepted', words: { sendId: 'agenda-words:a9' } }]);
+    expect(sends).toHaveLength(0);
+    // The pick given again goes through: its receipt reads confirmed, and the next look sends the words, once.
+    await owe(w, 'confirmed');
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+  });
+
+  test('a registry that is not whole at the first look is asked again: the words of a ferret that came later arrive once', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'confirmed');
+    let whole = false;
+    const roster = {
+      ...ferretsOf({ cody: new Pane() }),
+      list: async () => (whole ? [{ id: 'cody', harness: 'claude-code', state: 'idle' }] : []),
+      rosterComplete: async () => whole,
+    };
+    const d = daemon({ ...w, ferrets: roster, mailbox });
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(0);
+    whole = true;
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+  });
+
+  test('a pick that is not settled yet waits with its words, and they go once it is confirmed', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'accepted');
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(0);
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(0);
+    await owe(w, 'confirmed');
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+  });
+
+  test('nobody knows whether the pick landed (quarantined, or cleared by a person): nothing is sent, the owner is told once for his own words, a lead’s go to the log', async () => {
+    for (const [by, notices, resolution] of [
+      ['host', 1, 'quarantined'],
+      ['rex', 0, 'quarantined'],
+      ['host', 1, 'acknowledged'],
+      ['rex', 0, 'acknowledged'],
+    ] as const) {
+      const { mailbox, sends } = recordingMailbox(['taken']);
+      const w = world();
+      await owe(w, 'accepted', { resolution }, by);
+      const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+      await d.tick();
+      await d.tick();
+      await sleep();
+      expect(sends).toHaveLength(0);
+      expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(notices);
+      expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+    }
+  });
+
+  test('whose words: the owner and a device send as the owner, a lead sends under its own name', async () => {
+    for (const [by, caller] of [
+      ['host', { kind: 'owner', feature: 'questions' }],
+      ['device:phone', { kind: 'owner', feature: 'questions' }],
+      ['rex', { kind: 'ferret', ferret: 'rex' }],
+    ] as const) {
+      const { mailbox, sends } = recordingMailbox(['taken']);
+      const w = world();
+      const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+      w.files.set('cody/question.json', FORM);
+      expect(await d.half.applyQuestionAnswer(wordsAnswer(by))).toBe('applied');
+      await sleep();
+      expect(sends.map(each => each.caller)).toEqual([caller]);
+    }
+  });
+
+  test('a refused send is tried again at the next looks with the same id, until the queue takes it', async () => {
+    const { mailbox, sends } = recordingMailbox(['refused', 'refused', 'taken']);
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+
+    expect(await d.half.applyQuestionAnswer(answer)).toBe('applied');
+    await sleep();
+    expect(sends).toHaveLength(1);
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(2);
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(3);
+    expect(new Set(sends.map(each => each.request.sendId))).toEqual(new Set([`agenda-words:${answer.answerId}`]));
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(3);
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(0);
+  });
+
+  test('words a lead wrote that can never be sent are not said to the owner: they are not his, the log is enough', async () => {
+    const { mailbox } = recordingMailbox(['refused']);
+    const w = world();
+    const live = ferretsOf({ cody: new Pane() });
+    let gone = false;
+    const d = daemon({
+      ...w,
+      ferrets: { ...live, get: async (id: string) => (gone ? undefined : await live.get(id)) },
+      mailbox,
+    });
+    w.files.set('cody/question.json', FORM);
+
+    expect(await d.half.applyQuestionAnswer(wordsAnswer('rex'))).toBe('applied');
+    gone = true;
+    await sleep();
+    await d.tick();
+    await sleep();
+    await d.tick();
+    await sleep();
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(0);
+  });
+
+  test('words whose ferret is gone are said on the Agenda, in sight where they were written, once', async () => {
+    const { mailbox, sends } = recordingMailbox(['refused']);
+    const w = world();
+    const live = ferretsOf({ cody: new Pane() });
+    let gone = false;
+    const d = daemon({
+      ...w,
+      ferrets: { ...live, get: async (id: string) => (gone ? undefined : await live.get(id)) },
+      mailbox,
+    });
+    w.files.set('cody/question.json', FORM);
+
+    expect(await d.half.applyQuestionAnswer(wordsAnswer())).toBe('applied');
+    gone = true;
+    await sleep();
+    await d.tick();
+    await sleep();
+    await d.tick();
+    await sleep();
+    const said = w.asks.open().filter(item => item.key.startsWith('conversation.words:'));
+    expect(said).toHaveLength(1);
+    expect(said[0]?.full).toMatchObject({ title: expect.stringContaining('Your words did not reach') });
+    expect(sends.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('words beside a pick are not sent when the form did not go: neither goes and the card keeps both', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: undefined }), mailbox });
+    w.files.set('cody/question.json', FORM);
+
+    const applied = await d.half.applyQuestionAnswer(wordsAnswer());
+    await sleep();
+
+    expect(applied).toEqual({ refused: expect.stringContaining('the question stays open') });
+    expect(sends).toEqual([]);
+    expect(d.stored()).toBeDefined();
   });
 
   test('a pick-many answer that arrives as a list is typed as its picks joined, at this edge only', async () => {

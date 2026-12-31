@@ -134,12 +134,15 @@ function Answers({
   onStand,
   onWaits,
   alone,
+  lent,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
   readonly row: AskRow;
   /** It is known to be the only one that waits. */
   readonly alone: boolean;
+  /** The chat's box is lent to the items: while it is not (the program's own question has it), nothing typed there is for an item. */
+  readonly lent: boolean;
   /** Tells what a reply to it would be, each time that changes, and that it is gone. */
   readonly onWaits: (id: string, waits: Waits | undefined) => void;
   readonly onOpen: (row: AskRow) => void;
@@ -318,9 +321,10 @@ function Answers({
       ...(itemPageOf(ready)?.steps ?? []).map(step => step.text),
     ].some(titleSaysHeavy);
   useEffect(() => {
-    if (!alone || asked === undefined) cameAt.delete(awayKey);
+    // Words begun while the box was not lent were written for something else: the item comes to stand here anew when it is lent again.
+    if (!alone || !lent || asked === undefined) cameAt.delete(awayKey);
     else if (cameAt.get(awayKey)?.asked !== asked) cameAt.set(awayKey, { asked, at: performance.now() });
-  }, [alone, asked, awayKey]);
+  }, [alone, lent, asked, awayKey]);
   /** Asked at the press: few enough for an answer, and begun under the question that stands there now. */
   const isAnswer = useRef((_words: string): boolean => false);
   isAnswer.current = words => {
@@ -520,6 +524,7 @@ export function ChatAnswers({
           alone={alone || row.id === busy?.id}
           ferret={ferret}
           key={row.id}
+          lent={itemAtBox !== undefined}
           onBusy={on => onBusy(row, on)}
           onOpen={onOpen}
           onRefused={setRefused}
