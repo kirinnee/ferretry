@@ -16,7 +16,7 @@ import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardRuntimeOf } from '../../../app/views/runtime.ts';
-import { boardTask, flush, laptop } from './board-support.ts';
+import { boardTask, flush, laptop, PROJECT } from './board-support.ts';
 
 ensureDom();
 const SINCE = '2026-08-01T10:00:00.000Z';
@@ -74,6 +74,8 @@ const open = async (
     readonly authority?: object;
     readonly act?: () => unknown;
     readonly now?: number;
+    /** What is left of the task once it was read. */
+    readonly after?: object;
   } = {},
 ) => {
   let now: Record<string, unknown> = { ...(given.task ?? unread('It is finished.')) };
@@ -84,11 +86,12 @@ const open = async (
       if (route !== ACT) throw Object.assign(new Error('no such route'), { status: 404 });
       sent.push(init?.body);
       await given.act?.();
-      now = { title: 'Bean tips' };
+      now = { title: 'Bean tips', ...given.after };
       return { task: boardTask('F1', now) };
     },
     subscribe: () => () => undefined,
   } as unknown as PluginClient;
+  const { store } = boardRuntimeOf(client);
   const place = {
     ...{ daemon: 'laptop', machine: 'Laptop', online: true, authorityOf: () => given.authority ?? { kind: 'open' } },
     press: async (act: () => Promise<unknown>) => await act(),
@@ -102,7 +105,7 @@ const open = async (
         onClose={() => undefined}
         onNavigate={() => undefined}
         projectName={() => 'Garden'}
-        store={boardRuntimeOf(client).store}
+        store={store}
         taskId="F1"
       />
     </WithViewPlace>,
@@ -116,7 +119,13 @@ const open = async (
     });
     await settle();
   };
-  return { sent, end, shown: () => root.querySelector('[data-section="unread"]')?.textContent ?? undefined };
+  /** The task is another one now, and the machine says so: an answer, wherever it was given. */
+  const becomes = async (task: object): Promise<void> => {
+    now = { title: 'Bean tips', ...task };
+    await interact(() => store.noteEvent(laptop.daemonId, { projectId: PROJECT, taskIds: ['F1'] }));
+    await settle();
+  };
+  return { sent, end, becomes, shown: () => root.querySelector('[data-section="unread"]')?.textContent ?? undefined };
 };
 
 describe('what the owner has not read, on the page of its task', () => {
@@ -178,5 +187,95 @@ describe('what the owner has not read, on the page of its task', () => {
     const { sent, end } = await open({ task: unread() });
     await end(true);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('the line that a plan or a design waits for a yes, on the open page', () => {
+  const at = (minute: number): string => `2026-08-01T10:${String(minute).padStart(2, '0')}:00.000Z`;
+  const entry = (of: string, minute: number, freedAt?: string) => ({
+    ...{ kind: 'decision', on: null, freedBy: `${of}-approval`, since: at(minute), note: `the yes to the ${of}` },
+    ...(freedAt === undefined ? {} : { freedAt }),
+  });
+  const line = (of: string, minute: number, ...texts: readonly string[]) => ({
+    worldBlocks: [
+      entry(of, minute),
+      { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: at(minute), note: `A ${of} waits for your yes.` },
+    ],
+    history: [
+      { type: 'created', seq: 1, at: SINCE, actor: { kind: 'daemon' }, laneId: 'new' },
+      ...texts.map((text, index) => ({
+        ...{ type: 'note', seq: index + 2, at: at(minute), actor: { kind: 'daemon' } },
+        text: `${TO_READ_PREFIX}${text}`,
+      })),
+    ],
+  });
+  const waiting = (of: string, minute: number) => ({ worldBlocks: [entry(of, minute)] });
+  const readOnPage = async (of: string, ...texts: readonly string[]) => {
+    const page = await open({ task: { title: 'Bean tips', ...line(of, 1, ...texts) }, after: waiting(of, 1) });
+    await page.end(true);
+    expect(page.sent).toHaveLength(1);
+    return page;
+  };
+
+  it('stands after it was read and not answered, also when something else of the task moved', async () => {
+    for (const of of ['spec', 'design']) {
+      const { shown, becomes } = await readOnPage(of, 'It is on this page.');
+      expect(shown()).toContain(`A ${of} waits for your yes.`);
+      await becomes({ ...waiting(of, 1), summary: 'Tips for beans' });
+      expect(shown()).toContain(`A ${of} waits for your yes.`);
+      await view?.unmount();
+    }
+  });
+
+  it('goes at once with the yes, a change or a not now, and does not come back', async () => {
+    for (const of of ['spec', 'design'])
+      // Freed; gone from the task; and asked again for the same version, as after a change of a plan.
+      for (const after of [{ worldBlocks: [entry(of, 1, at(3))] }, {}, waiting(of, 3)]) {
+        const { shown, becomes } = await readOnPage(of, 'It is on this page.');
+        await becomes(after);
+        expect(shown()).toBeUndefined();
+        await becomes(waiting(of, 1));
+        expect(shown()).toBeUndefined();
+        await view?.unmount();
+      }
+  });
+
+  it('goes with the answer to a plan whose yes is the one of its lead', async () => {
+    const work = (approved?: object) => ({
+      work: {
+        ...{ kind: 'make', stage: 'spec' },
+        spec: { version: 2, bytes: 10, ...(approved === undefined ? {} : { approved }) },
+      },
+    });
+    const { worldBlocks, history } = line('spec', 1, 'It is on this page.');
+    const { shown, end, becomes } = await open({
+      task: { title: 'Bean tips', history, worldBlocks: worldBlocks.slice(1), ...work() },
+      after: work(),
+    });
+    await end(true);
+    expect(shown()).toContain('A spec waits for your yes.');
+    await becomes(work({ via: 'owner', at: at(3), by: 'owner' }));
+    expect(shown()).toBeUndefined();
+  });
+
+  it('gives its place to the line of a new version alone, which is read anew', async () => {
+    const { sent, end, shown, becomes } = await readOnPage('spec', 'Version one is on this page.');
+    await becomes(line('spec', 5, 'Version two is on this page.'));
+    expect(shown()).toContain('Version two');
+    expect(shown()).not.toContain('Version one');
+    await end(true);
+    expect(sent).toHaveLength(2);
+    expect(shown()).toContain('Version two');
+  });
+
+  it('leaves a result there that was read, whatever is answered later, also one that came together with the line', async () => {
+    const plain = await open({ after: waiting('design', 4) });
+    await plain.end(true);
+    await plain.becomes({ worldBlocks: [entry('design', 4, at(6))] });
+    expect(plain.shown()).toContain('It is finished.');
+    await view?.unmount();
+    const both = await readOnPage('design', 'It is on this page.', 'The tips are written.');
+    await both.becomes({ worldBlocks: [entry('design', 1, at(6))] });
+    expect(both.shown()).toContain('The tips are written.');
   });
 });
