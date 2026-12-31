@@ -48,6 +48,14 @@ describe('fy bypass', () => {
     should(err).containEql('older than this fy: update it, then ask again');
   });
 
+  it('should pass on every other no of the daemon in its own words', async () => {
+    const no = { error: 'Nothing of yours was refused.', code: 'nothing_refused' };
+    const { exit, err } = await run(['a1b2c3', '--why', 'x'], no, 409);
+    should(exit).equal(1);
+    should(err).containEql('Nothing of yours was refused.');
+    should(err).not.containEql('older than this fy');
+  });
+
   it('should fail on an answer it can not read', async () => {
     should((await run(['a1b2c3', '--why', 'x'], { other: 1 })).exit).equal(1);
   });
