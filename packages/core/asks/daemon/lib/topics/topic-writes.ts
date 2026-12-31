@@ -17,9 +17,10 @@ import {
   requireOwnerOrRaiser,
   topicReference,
   closedWithOthers,
+  etagOf,
   requestAnswerId,
 } from '../../../contract/v2/index.ts';
-import { type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
+import { type NearCandidate, likeOpen, oneLine, openTwin } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import { projectionOfTopic, isExisting, keepingGoal } from './existing.ts';
 import { type ObjectWrite, projectionOf } from './statements.ts';
@@ -35,7 +36,7 @@ export async function createTopic(
   raiseKey?: string,
   /** A ferret's own topic is compared with its own open ones: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
   options: { readonly near?: boolean } = {},
-): Promise<{ readonly id: AskId; readonly etag: string }> {
+): Promise<{ readonly id: AskId; readonly etag: string; readonly hint?: string }> {
   const parsed = TopicCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'raise');
@@ -53,39 +54,33 @@ export async function createTopic(
   };
   fitsOrRefuse(ctx, write);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by) && raiseKey === undefined;
-  return await createdOf(ctx, by, requestId, digestOf('topic.create', parsed), write, who, {
-    raiseKey,
-    ...(near
-      ? {
-          near: {
-            reason: parsed.newItem?.reason,
-            sentence: async () =>
-              topicRefusal(
-                nearItems({ title: write.title, ask: write.premise, card: undefined }, await nearTopics(ctx, by)),
-              ),
-          },
-        }
-      : {}),
+  const make = async () =>
+    await createdOf(ctx, by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
+  if (!near || parsed.newItem !== undefined) return await make();
+  // One at a time per ferret: two equal ones at once make one topic, not two.
+  return await ctx.creates.run(`ferret:${by}`, async () => {
+    const asked = { title: write.title, ask: write.premise };
+    const others = (await ctx.deps.store.seen(by, requestId)) === undefined ? await nearTopics(ctx, by) : [];
+    const same = openTwin(asked, others);
+    const row = same === undefined ? undefined : await ctx.deps.store.ask(numberOf(same.id as AskId));
+    if (row !== undefined) {
+      const id = idText(row.id);
+      const named = topicReference(id);
+      return {
+        id,
+        etag: etagOf(id, row.version),
+        hint: `${named} is this topic already, word for word, so no second one was made. What is new goes on it: fy topic show ${id} --yaml > f; edit f; fy topic put ${id} --file f`,
+      };
+    }
+    const like = likeOpen(asked, others);
+    const made = await make();
+    return like === undefined ? made : { ...made, hint: likeTopic(like) };
   });
 }
 
-/** The refusal that names open topics, as `fy` takes one: `T12`. */
-export const topicRefusal = (verdicts: readonly NearVerdict[], door: 'item' | 'old' = 'old'): string | undefined =>
-  nearRefusal(
-    verdicts,
-    item => topicReference(item.id as AskId),
-    () => 'topic',
-    door,
-  );
-
-/** The refusal that names open items (and agendas in the old words, which keep their own verbs). */
-export const itemRefusal = (verdicts: readonly NearVerdict[], door: 'item' | 'old' = 'old'): string | undefined =>
-  nearRefusal(
-    verdicts,
-    item => `^${item.id}`,
-    item => (item.page === true ? 'item' : 'agenda'),
-    door,
-  );
+/** The line under a new topic that looks like one the ferret has open. */
+export const likeTopic = (like: NearCandidate): string =>
+  `${topicReference(like.id as AskId)} «${oneLine(like.title)}» of yours looks like it. If they are one thing, put the items on one of them.`;
 
 const TOPICS_READ = 'SELECT id, title, why, raiser FROM asks WHERE';
 const OPEN_TOPICS = "kind = 'topic' AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL";
@@ -106,7 +101,6 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
     id: idText(row.id),
     title: row.title,
     ask: row.why,
-    card: undefined,
   }));
 }
 
@@ -126,16 +120,11 @@ const putAwayItself = (id: number, act: string | null | undefined): boolean => {
  * owner answered in the last {@link ANSWERED_FOR_MS}: what came of an answer, and what is asked anew, go on that same item. So do those they put away as
  * not needed in that time: asked again, they would have to say no twice ({@link putAwayItself}). A Got it they pressed or put away is over, so it is not one of them.
  */
-export async function nearOpen(
-  ctx: TopicsContext,
-  by: string,
-  topic: string | undefined,
-): Promise<readonly NearCandidate[]> {
+export async function nearOpen(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {
   type Row = {
     id: number;
     title: string;
     why: string;
-    topic_id: number | null;
     has_page: number | null;
     answered: number;
     state?: string;
@@ -146,7 +135,7 @@ export async function nearOpen(
   const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
   // The open ones come first, so what is over never takes the place of one that is open.
   const sql =
-    "SELECT a.id, a.title, a.why, a.state, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, CASE WHEN a.state = 'dismissed' THEN (SELECT json_object('by', d.by, 'id', d.answer_id) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect = 'dismiss' ORDER BY d.seq DESC LIMIT 1) END AS put_away, coalesce(a.closed_at, (SELECT max(d.at) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect <> 'dismiss')) AS answered_at FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed')))) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
+    "SELECT a.id, a.title, a.why, a.state, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, CASE WHEN a.state = 'dismissed' THEN (SELECT json_object('by', d.by, 'id', d.answer_id) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect = 'dismiss' ORDER BY d.seq DESC LIMIT 1) END AS put_away, coalesce(a.closed_at, (SELECT max(d.at) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect <> 'dismiss')) AS answered_at FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed')))) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
   const rows = await ctx.deps.store.rows<Row>({ sql, params: [since, by] });
   return rows
     .filter(row => row.state !== 'dismissed' || putAwayItself(row.id, row.put_away))
@@ -154,8 +143,6 @@ export async function nearOpen(
       id: idText(row.id),
       title: row.title,
       ask: row.why,
-      // An item on no topic stands under its own number (`no-topic.ts`), so it is never on this one. Only a row from before that has none at all.
-      card: row.topic_id === null ? topic : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
       ...(row.state === 'dismissed' ? { putAway: true } : {}),
