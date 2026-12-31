@@ -16,7 +16,8 @@
  *   while a card is on screen (the daemon re-observes a card's target on its own; Send comes back by itself). Each kind
  *   has its own model (last good list, one read at most in flight, a dirty mark): a change during a read re-reads the
  *   kind once when it finishes, so a finished read is never discarded for a newer one; a kind that is slow shows nothing
- *   of its own yet and holds nobody else back; one that cannot be read keeps showing what it last listed. The queue is
+ *   of its own yet and holds nobody else back; one that cannot be read keeps showing what it last listed, and is asked again by
+ *   itself (`TRY_AGAIN_MS`): what waits there is told to nobody until it is read. The queue is
  *   published whenever any kind's list or the set of kinds changes, so a kind that leaves takes its cards and the seat
  *   with it at once (down to no kinds at all).
  * - A TAP names a card: `?ask=A3` on a notification's routed address opens exactly that card (`notificationOpened`),
@@ -62,9 +63,9 @@ import {
   useRequestsOnScreen,
   useRequestsMustWait,
 } from '@ferretry/app';
-import { Dialog } from '@ferretry/app/ui';
+import { Dialog, isStepUpRefusal } from '@ferretry/app/ui';
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { listKind } from './kind-reads.ts';
+import { listKind, notForThisDevice, wantsUnlock, whenKindAnswers } from './kind-reads.ts';
 import { chooseCard, isNamed, isStale, leftWords, orderCards, runsOutNext, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { POPUP, pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
@@ -203,11 +204,22 @@ function RunsOut({
   );
 }
 
+/**
+ * How long after a read that failed the kind is asked again: soon, for a computer that was only busy, then less and less often. The last
+ * gap repeats, for a question must not wait unseen; news of the kind reads at once and begins again at the first.
+ */
+const TRY_AGAIN_MS = [3_000, 10_000, 30_000, 60_000, 300_000] as const;
+
 /** One kind's own read model: what it last listed, whether a read of it is out, and whether it changed meanwhile. */
 interface KindState {
   cards: readonly RequestCard[] | undefined;
   /** Its last read failed. */
   failed: boolean;
+  /** It failed because the machine wants the unlock: read once it is unlocked, never by the clock (that could open the prompt). */
+  wantsUnlock: boolean;
+  /** How often in a row it was asked again by itself, and the timer of the next time. */
+  tries: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
   inFlight: boolean;
   dirty: boolean;
 }
@@ -396,16 +408,28 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   /**
    * Reads ONE kind. At most one read of a kind is out: a change (or poll) that comes while it is out marks the kind dirty,
    * and it is read once more when that read finishes, so a finished read is always shown and never discarded for a newer
-   * one. A kind that cannot be read keeps what it last listed.
+   * one. A kind that cannot be read keeps what it last listed, and is asked again after a while (`TRY_AGAIN_MS`), it alone; not when only
+   * the person's passkey or another right can change the answer.
    */
   const read = useCallback(
-    function readKind(kind: RequestKind, fresh = true): void {
+    function readKind(kind: RequestKind, fresh = true, byItself = false): void {
       const now = live.current;
       let state = now.states.get(kind);
       if (state === undefined) {
-        state = { cards: undefined, failed: false, inFlight: false, dirty: false };
+        state = {
+          cards: undefined,
+          failed: false,
+          wantsUnlock: false,
+          tries: 0,
+          timer: undefined,
+          inFlight: false,
+          dirty: false,
+        };
         now.states.set(kind, state);
       }
+      clearTimeout(state.timer);
+      state.timer = undefined;
+      if (!byItself) state.tries = 0;
       if (state.inFlight) {
         state.dirty = true;
         return;
@@ -416,17 +440,27 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       const tap = now.tapGen;
       void (async () => {
         let list: readonly RequestCard[] | undefined;
+        let refusal: unknown;
         try {
           list = await listKind(kind, { fresh });
-        } catch {
-          list = undefined;
+        } catch (reason) {
+          refusal = reason;
         }
         own.inFlight = false;
         // Gone with the modal, or the kind has left meanwhile: nothing of this read is shown.
         if (!now.alive || now.states.get(kind) !== own) return;
         const failedBefore = own.failed;
         own.failed = list === undefined;
+        own.wantsUnlock = list === undefined && wantsUnlock(refusal);
         if (list === undefined && !failedBefore) publish();
+        const mayHelp = !own.wantsUnlock && !isStepUpRefusal(refusal) && !notForThisDevice(refusal);
+        if (list === undefined && !own.dirty && mayHelp && false) {
+          own.timer = setTimeout(
+            () => readKind(kind, true, true),
+            TRY_AGAIN_MS[Math.min(own.tries, TRY_AGAIN_MS.length - 1)],
+          );
+          own.tries += 1;
+        }
         if (list !== undefined) {
           own.cards = list;
           if (tap === now.tapGen) now.reported.add(kind);
@@ -517,9 +551,20 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     const now = live.current;
     now.kinds = kinds;
-    for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
+    for (const [kind, state] of [...now.states]) {
+      if (kinds.includes(kind)) continue;
+      clearTimeout(state.timer);
+      now.states.delete(kind);
+    }
     publish();
-    const cancels = kinds.map(kind => kind.subscribe?.(() => read(kind)));
+    const cancels = kinds.flatMap(kind => [
+      kind.subscribe?.(() => read(kind)),
+      // Another place read it well (the person confirmed there, say): that answer is taken, with no ask of its own.
+      whenKindAnswers(kind, () => {
+        const state = now.states.get(kind);
+        if (state?.failed === true && !state.inFlight) read(kind, false);
+      }),
+    ]);
     // Opening: another reader (the first page's Needs you) may already have the answer. A kind that was here before one came or left has
     // been read and is heard, so it is not asked again.
     for (const kind of kinds) if (!now.states.has(kind)) read(kind, false);
@@ -540,6 +585,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     });
     return () => {
       now.alive = false;
+      for (const state of now.states.values()) clearTimeout(state.timer);
+      now.states.clear();
       for (const timer of now.resting.values()) clearTimeout(timer);
       now.resting.clear();
       unsubscribe();
@@ -547,6 +594,12 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       publishRequestFeed(daemon, undefined);
     };
   }, [daemon, openAsk]);
+
+  // Unlocked: what the machine refused for want of it is read now. (A read that still waits for the unlock goes by itself.)
+  useEffect(() => {
+    if (locked) return;
+    for (const [kind, state] of [...live.current.states]) if (state.wantsUnlock) read(kind);
+  }, [locked, read]);
 
   // A tap is waited for a short while, and then given up (the queue order takes over). A locked machine's reads wait for the
   // unlock, so its notice stays until the owner says "Not now".

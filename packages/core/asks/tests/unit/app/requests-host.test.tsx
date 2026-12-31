@@ -31,6 +31,7 @@ import {
 } from '@ferretry/app/testing';
 import { isPageInUse } from '@ferretry/app/testing/shell';
 import { useState } from 'react';
+import { listKind } from '../../../app/features/requests/kind-reads.ts';
 import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
 import { RequestsHost } from '../../../app/features/requests/requests-host.tsx';
@@ -55,6 +56,9 @@ ensureDom();
 const NOW = Date.parse('2026-11-24T12:00:00.000Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
 const STALE_MS = 60_000;
+/** The machines that want the unlock, as one list each: the shell gives the same list until it changes. */
+const LOCKED: readonly string[] = ['m'];
+const NOT_LOCKED: readonly string[] = [];
 
 /** A card whose drawing has one button that finishes it, and one that asks for a re-read. */
 const card = (key: string, patch: Partial<RequestCard> = {}): RequestCard => ({
@@ -85,12 +89,13 @@ const code = (key: string, patch: Partial<RequestCard> = {}): RequestCard =>
 function rig(initial: readonly RequestCard[]) {
   let open = [...initial];
   let changed: (() => void) | undefined;
-  const state = { lists: 0, active: 0, maxActive: 0, delay: 0, fail: false, hang: false };
+  const state = { lists: 0, active: 0, maxActive: 0, delay: 0, fail: false as boolean | Error, hang: false };
   const kind: RequestKind = {
     list: () => {
       state.lists += 1;
       if (state.hang) return new Promise(() => undefined);
-      if (state.fail) return Promise.reject(new Error('could not reach this machine'));
+      if (state.fail !== false)
+        return Promise.reject(state.fail === true ? new Error('could not reach this machine') : state.fail);
       if (state.delay === 0) return Promise.resolve(open);
       // A slow read answers with what the machine held when the read BEGAN.
       const answer = open;
@@ -2431,6 +2436,157 @@ describe('the read model, kind by kind (round 2)', () => {
         await new Promise(resolve => setImmediate(resolve));
       }
     });
+
+  describe('a read that failed', () => {
+    /** The clock moves on by this much, once, and what was asked for then is answered. */
+    const pass = async (ms: number): Promise<void> => {
+      await interact(() => clock.advance(ms));
+      await settle();
+    };
+    const refusal = (status: number, code: string): Error => Object.assign(new Error('refused'), { status, code });
+    const SECONDS = 1_000;
+
+    it('is asked again after some seconds, that kind alone, and the card comes with no step and no news', async () => {
+      const busy = rig([card('a')]);
+      const other = rig([]);
+      busy.state.fail = true;
+      const mounted = await mount(
+        <>
+          <Machine daemon="m" kind={busy.kind} />
+          <Registrar daemon="m" id="other" kind={other.kind} />
+        </>,
+      );
+      try {
+        await settle();
+        const opening = [busy.state.lists, other.state.lists];
+        busy.state.fail = false;
+        await pass(3 * SECONDS);
+        expect(opening).toEqual([1, 1]);
+        expect(bar()?.textContent).toContain('Card a');
+        // It went well: nothing more is asked.
+        await pass(600 * SECONDS);
+        expect([busy.state.lists, other.state.lists]).toEqual([2, 1]);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('is asked again when it was the read of news that failed: the old card stays, and the new one comes', async () => {
+      const world = rig([card('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        world.state.fail = true;
+        await interact(() => world.raise(card('b')));
+        await settle();
+        const meanwhile = bar()?.textContent;
+        world.state.fail = false;
+        await pass(3 * SECONDS);
+        expect(meanwhile).toContain('Card a');
+        expect(bar()?.textContent).toContain('2');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('is asked less and less often while it goes on, and news begins the gaps anew', async () => {
+      const world = rig([]);
+      world.state.fail = true;
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        const asked: number[] = [];
+        for (const seconds of [3, 9, 1, 30, 60, 299, 1, 300]) {
+          await pass(seconds * SECONDS);
+          asked.push(world.state.lists);
+        }
+        expect(asked).toEqual([2, 2, 3, 4, 5, 5, 6, 7]);
+        await interact(() => world.raise(card('a')));
+        await settle();
+        await pass(3 * SECONDS);
+        expect(world.state.lists).toBe(9);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('is not asked again once the kind has left, nor once the window has gone', async () => {
+      const left = rig([]);
+      const gone = rig([]);
+      left.state.fail = true;
+      gone.state.fail = true;
+      const Page = ({ both }: { readonly both: boolean }) => (
+        <>
+          <Machine daemon="m" kind={gone.kind} />
+          {both ? <Registrar daemon="m" id="left" kind={left.kind} /> : null}
+        </>
+      );
+      const mounted = await mount(<Page both />);
+      await settle();
+      await mounted.render(<Page both={false} />);
+      await pass(3 * SECONDS);
+      const afterLeaving = [gone.state.lists, left.state.lists];
+      await mounted.unmount();
+      await pass(600 * SECONDS);
+      expect(afterLeaving).toEqual([2, 1]);
+      expect([gone.state.lists, left.state.lists]).toEqual([2, 1]);
+    });
+
+    it.each([
+      ['a device without the right', refusal(403, 'grant_device_not_granted')],
+      ['a computer without the right', refusal(403, 'grant_not_granted')],
+      ['a machine that wants the passkey for it', refusal(403, 'grant_step_up_required')],
+      ['a machine that wants the unlock', refusal(401, 'unlock_required')],
+    ])('is not asked again by the clock for %s', async (_name, reason) => {
+      const world = rig([card('a')]);
+      world.state.fail = reason;
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await pass(600 * SECONDS);
+        expect(world.state.lists).toBe(1);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('is asked once more when the machine that wanted the unlock is unlocked', async () => {
+      const world = rig([card('a')]);
+      world.state.fail = refusal(401, 'unlock_required');
+      const shell = (locked: readonly string[]) =>
+        ({ runtime: { lockedDaemons: () => locked, subscribe: () => () => undefined } }) as never;
+      const Page = ({ locked }: { readonly locked: readonly string[] }) => (
+        <ShellContext.Provider value={shell(locked)}>
+          <Machine daemon="m" kind={world.kind} />
+        </ShellContext.Provider>
+      );
+      const mounted = await mount(<Page locked={LOCKED} />);
+      try {
+        await settle();
+        world.state.fail = false;
+        await mounted.render(<Page locked={NOT_LOCKED} />);
+        await settle();
+        expect([world.state.lists, bar()?.textContent?.includes('Card a')]).toEqual([2, true]);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('takes the answer another place got (the person confirmed there), with no ask of its own', async () => {
+      const world = rig([card('a')]);
+      world.state.fail = refusal(403, 'grant_step_up_required');
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        world.state.fail = false;
+        await interact(async () => void (await listKind(world.kind, { fresh: true })));
+        await settle();
+        expect([world.state.lists, bar()?.textContent?.includes('Card a')]).toEqual([2, true]);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+  });
 
   it('keeps a cold tap pinned while unrelated kinds register and list other cards, then opens the tapped one', async () => {
     window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
