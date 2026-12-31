@@ -69,6 +69,8 @@ function world(
     start: '2026-12-18T18:00:00.000Z',
   });
   const ferrets = new FakeFerrets();
+  // As the real service says once every record was read; without it no old notice is ever closed.
+  Object.assign(ferrets, { rosterComplete: async () => true });
   if (options.lead !== false)
     ferrets.add({
       id: ferretId('boss'),
