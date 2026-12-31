@@ -71,15 +71,15 @@ describe('merge consent, wired', () => {
     expect(await sentence('stranger')).toContain('could not tell');
   });
 
-  test('with no board there is no proof the judge passed: refused, and nobody is asked', async () => {
+  test('with no board nothing refuses for lack of a judge: no topic grant, so the owner is asked', async () => {
     const world = boot();
     const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
-    expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
     expect(verdict).toMatchObject({ sentence: expect.stringContaining('there is no board here') });
-    expect(world.store.asks.size).toBe(0);
+    expect(world.store.asks.size).toBe(1);
   });
 
-  test('with Loops off every refusal stands, sends the lead to the owner, and says no word of rounds or a judge', async () => {
+  test('with Loops off, or a board that cannot be read, no refusal speaks of rounds or a judge: the owner is asked', async () => {
     const card = {
       id: 'F1',
       work: { kind: 'make', stage: 'work' },
@@ -94,7 +94,7 @@ describe('merge consent, wired', () => {
       throw new Error('disk');
     };
     const boards = {
-      'only the owner merges on this machine': { card: async () => card, mergeGate: gate },
+      'F1 is on no topic': { card: async () => card, mergeGate: gate },
       'could not be read': { card: async () => card, mergeGate: failing },
       'there is no board here': undefined,
     };
@@ -102,11 +102,11 @@ describe('merge consent, wired', () => {
       const world = boot({ board: () => board as never });
       const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
       const sentence = verdict.allowed ? '' : verdict.sentence;
-      expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
+      expect(verdict).toMatchObject({ allowed: false });
+      expect(sentence).toContain('Still waiting');
       expect(sentence).toContain(why);
-      expect(sentence).toContain('Ask the owner to merge it on GitHub.');
       expect(sentence).not.toMatch(/loop|round|judge/iu);
-      expect(world.store.asks.size).toBe(0);
+      expect(world.store.asks.size).toBe(1);
     }
   });
 

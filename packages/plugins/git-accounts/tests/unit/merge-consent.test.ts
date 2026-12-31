@@ -649,8 +649,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
     await owner(w).answer(ask!.full.id, YES, { requestId: 'y1', by: 'device:phone' });
-    // The judge passed the new head too: the old yes is still not for it.
-    w.passed = 'b'.repeat(40);
+    // The old yes is not for the new head, whatever the rounds say of it.
     const moved = await w.consent.decide(target({ headSha: 'b'.repeat(40) }));
     expect(moved).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
     expect(w.store.asks.size).toBe(2);
@@ -703,8 +702,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
   });
 });
 
-describe('the judge’s pass on the current head gates every ferret merge, whoever says yes (D18)', () => {
-  const NO_PASS = { allowed: false, reason: 'unreviewed', sentence: expect.stringContaining('judge has not passed') };
+describe('the judge’s pass is no condition of a ferret merge: the lead decides whether anybody reviews', () => {
   const answeredYes = async (w: World) => {
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
@@ -714,40 +712,37 @@ describe('the judge’s pass on the current head gates every ferret merge, whoev
     return yes.source;
   };
 
-  test('with no judge evidence nobody is asked, under a grant or without one', async () => {
-    for (const granted of [false, true]) {
-      const w = world();
-      w.passed = undefined;
-      w.granted = granted;
-      expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
-      expect(w.store.asks.size).toBe(0);
-    }
+  test('with no judge evidence a topic grant merges, and without a grant the owner is asked as for any merge', async () => {
+    const granted = world();
+    granted.passed = undefined;
+    granted.granted = true;
+    expect(await granted.consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'topic-grant' } });
+    const asked = world();
+    asked.passed = undefined;
+    expect(await asked.consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(asked.store.asks.size).toBe(1);
   });
 
-  test('the owner’s yes never replaces it: evidence gone after the yes refuses at dispatch and at the last look', async () => {
+  test('the owner’s yes stands whatever the rounds did: dispatch and the last look let it through', async () => {
     const w = world();
-    const source = await answeredYes(w);
     w.passed = undefined;
-    expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
-    expect(await w.consent.dispatch(target(), source)).toMatchObject(NO_PASS);
-    expect(await w.consent.verify(target(), source)).toMatchObject(NO_PASS);
-  });
-
-  test('the owner’s yes and a pass on this head merge', async () => {
-    const w = world();
     const source = await answeredYes(w);
     expect(await w.consent.dispatch(target(), source)).toEqual({ allowed: true, source });
     expect(await w.consent.verify(target(), source)).toEqual({ allowed: true, source });
   });
 
-  test('a pass on an older head is no pass for this one', async () => {
+  test('a pass on an older head changes nothing for this one', async () => {
     const w = world();
     w.passed = 'b'.repeat(40);
-    expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
-    expect(await w.consent.decide(target(), { standingOnly: true })).toMatchObject(NO_PASS);
+    w.granted = true;
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: true });
+    expect(await w.consent.decide(target(), { standingOnly: true })).toMatchObject({ allowed: true });
   });
 
-  test('evidence gone while the audit is pending: nothing is sent, under a grant or the owner’s yes', async () => {
+  test('evidence gone while the audit is pending: the merge still goes out, under a grant or the owner’s yes', async () => {
     for (const granted of [false, true]) {
       const w = world();
       w.granted = granted;
@@ -757,10 +752,8 @@ describe('the judge’s pass on the current head gates every ferret merge, whoev
           w.passed = undefined;
         },
       });
-      expect(await gh.ferret(['pr', 'merge', '12'])).toMatchObject({
-        refused: expect.stringContaining('judge has not passed'),
-      });
-      expect(gh.ran).toEqual([]);
+      expect(await gh.ferret(['pr', 'merge', '12'])).toMatchObject({ exitCode: 0 });
+      expect(gh.ran.length).toBe(1);
     }
   });
 });

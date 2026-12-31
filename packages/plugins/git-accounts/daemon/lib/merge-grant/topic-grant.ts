@@ -2,7 +2,7 @@
  * THE OWNER'S MERGE GRANT, PER TOPIC (D18, his words: "its pre-agenda/topic, let the LLM in charge decide the nuance"). "Keep
  * experimenting, running specs and merging on its own" on a topic (`autonomy: own`) IS the grant; inside it the lead decides
  * when to merge. Who may ask at all (a lead, in a project that does not say never) is the caller's rule and comes first, and
- * the judge's pass on the head is proof the caller also needs (`review-proof.ts`): neither is part of this consent.
+ * is no part of this consent. The judge's pass on the head is not asked for at all.
  *
  * It covers a pull request only when ALL of this holds, else the owner is asked as for any other merge:
  * - every task on this machine can be read, and at least one open task links the pull request;

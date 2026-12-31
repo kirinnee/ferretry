@@ -29,7 +29,7 @@ beforeAll(async () => {
     { ...app.seed, 'stand-in-github.txt': github.url },
     {
       preload: join(import.meta.dir, 'support/stand-in-road-preload.ts'),
-      // A ferret merges only what the judge of Loops passed: without Loops nobody could.
+      // Loops is on, for the merge card's review line and the rounds a lead may run.
       workOn: 'work: on\nplugins:\n  rounds: on\n',
       background: true,
       programs: {

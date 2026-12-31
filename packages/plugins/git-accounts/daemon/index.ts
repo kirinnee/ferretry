@@ -249,7 +249,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         workFolder: async (ferret: string) => (await ferrets.current()?.workFolder(ferret as never))?.folder,
       };
       const closedPushes = closedPushSettings(shimFolder, async () => projects.current()?.list(), kernel, git);
-      // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant once the judge passed, else the owner's yes.
+      // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant, else the owner's yes. The judge's pass is no condition.
       const merge = mergeWiring({
         ...machinePorts(kernel, needs.gate, access),
         ferrets: () => ferrets.current(),
