@@ -47,8 +47,10 @@ describe('the message box in Markdown style keeps the signs and draws the look (
             baseSize: body === null || body === undefined ? 0 : Number.parseFloat(getComputedStyle(body).fontSize),
             headSign: head?.textContent?.startsWith('#') ?? false,
             text: editor?.innerText ?? '',
+            html: editor?.innerHTML.slice(0, 900) ?? '',
           };
         });
+        process.stdout.write(`QUOTEBAR ${cell.name}: ${JSON.stringify(seen)}\n`);
         expect(Number.parseFloat(seen.bar ?? '0'), 'the quote has its bar').toBeGreaterThan(0);
         expect(seen.sign, 'the ">" is still written').toContain('>');
         expect(seen.signShown, 'the ">" is still shown').toBe(true);
