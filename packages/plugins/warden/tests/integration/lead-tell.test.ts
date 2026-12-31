@@ -136,7 +136,8 @@ function world(
   });
   disarms.push(subsystem.arm());
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
+    // Turns of the event loop, not timers of 2 ms: one `pass` of half an hour is hundreds of ticks (as in `ladder-world.ts`).
+    for (let turn = 0; turn < 4; turn += 1) await Bun.sleep(0);
   };
   return {
     ...fake,
