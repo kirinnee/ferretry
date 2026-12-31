@@ -14,7 +14,7 @@ import {
   SettingsCopyRequestSchema,
   SettingsProposalSchema,
 } from '../../../contract/index.ts';
-import { actorOf, auditText } from '../../lib/audit.ts';
+import { actorOf, auditText, byFerret } from '../../lib/audit.ts';
 import { parseBody } from '../../lib/body.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import type { SettingsProposals } from './service.ts';
@@ -40,7 +40,14 @@ async function audit(
 ): Promise<void> {
   const record = deps.record();
   if (record === undefined) return;
-  await record({ event, actor: actorOf(call), subject: auditText(id), outcome: 'succeeded' }).catch(error =>
+  const detail = byFerret(call);
+  await record({
+    event,
+    actor: actorOf(call),
+    subject: auditText(id),
+    outcome: 'succeeded',
+    ...(detail === undefined ? {} : { detail }),
+  }).catch(error =>
     deps.log.error('project settings changed hands and the audit line could not be written', { error }),
   );
 }

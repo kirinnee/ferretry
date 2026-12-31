@@ -5,4 +5,7 @@ export const unusedAsking: GhRunnerDeps['asking'] = {
   decide: async () => ({ refused: 'unused' }),
   spend: async () => ({ refused: 'unused' }),
   own: async () => 'unused',
+  letThrough: () => {
+    throw new Error('unused');
+  },
 };

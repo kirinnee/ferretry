@@ -167,7 +167,22 @@ export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
 export interface CallStanding {}
 
 /** The handler's context: the request, its raw params, and Gate's standing (today's `RouteContext`, §7.1). */
+/**
+ * A no that is a plain answer (`{refused: "…"}` with a 200) and that a person's own call would not get. The door says so with
+ * {@link CallContext.wouldPass}, and a ferret is offered the way to ask, as for a 403 (docs/bypass.md).
+ */
+export interface PersonWouldPass {
+  /** The act as the end of "wren asks …": `to run “gh label delete old”`. */
+  readonly act: string;
+  /** What a yes means, in one sentence. */
+  readonly words?: string;
+  /** The person-only call a yes sends in place of this one: for an act that only the ferret itself can carry out (a push from its own folder). */
+  readonly instead?: { readonly method: string; readonly path: string; readonly body: object };
+}
+
 export type CallContext<Standing extends object = CallStanding> = {
+  /** Said by a door that answers `{refused}`: the same call by a person would go through. Nothing else changes. */
+  readonly wouldPass?: (yes: PersonWouldPass) => void;
   readonly request: ApiRequest;
   /** Path parameters, RAW. Decode with `decodeParameter`. */
   readonly params: RouteParameters;

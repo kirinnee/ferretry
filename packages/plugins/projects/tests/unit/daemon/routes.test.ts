@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
+import { moveRoute } from '../../../daemon/features/repos/move.ts';
 import { listRoute, registerRoute, renameRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
@@ -322,6 +323,19 @@ describe('POST /v1/projects at the home folder', () => {
       })(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
     );
     expect(done.status).toBe(200);
+  });
+
+  test('a ferret that moves a project and sends the confirmation is refused before anything is looked at', async () => {
+    const { registry } = over(home);
+    const call = withStanding({ folder: '/home/owner', confirmHome: true }, asFerret);
+    const refused = await failure(() =>
+      moveRoute(
+        registry,
+        {} as never,
+        {} as never,
+      )({ ...call, params: new Map([['id', crypto.randomUUID()]]) } as never),
+    );
+    expect([refused.status, refused.code]).toEqual([403, 'home_folder_person_only']);
   });
 
   test('a ferret that sends the confirmation is refused outright, and nothing is registered or audited', async () => {
