@@ -1,8 +1,8 @@
 /**
- * A WATCH SIMPLY STARTS (owner, 29 Dec 2026: "a watch tasks should be start-able without an approval -- else the user is too invovled"). Nobody is asked: a ferret
- * starts one that wakes and runs as itself, on its own task or a task of a ferret below it, whatever runtime it has, however long it runs, however many it
- * holds, and whatever the words of the command say. What stays is not a yes: a stranger's task is refused, the one it wakes is the starter, a person's stop is a
- * stop, the lead's folder can be read, and a look through the person's GitHub account is only on the project's own repository while the person's setting allows it.
+ * A WATCH SIMPLY STARTS. Nobody is asked: a ferret starts one that wakes itself or a ferret below it and runs as the ferret it wakes, on its own task or a task of a ferret
+ * below it (a lead, a ferret that no other started, on any task of its project), whatever runtime it has, however long it runs, however many it holds, and whatever
+ * the words of the command say. What stays is not a yes: a task of nobody the ferret answers for is refused (a helper is told to ask its lead), a person's stop is a
+ * stop, the lead's folder can be read, and a look through the person's GitHub account waits for the person's setting. A second start on a watched task replaces the watch.
  */
 import { describe, expect, test } from 'bun:test';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
@@ -30,25 +30,40 @@ async function rig(
     wrap?: (store: WatchStore) => WatchStore;
     github?: GithubReader;
     walled?: boolean;
+    /** The ferrets that no other ferret started; by default none. */
+    leads?: readonly string[];
+    /** `[above, below]` pairs: the first started the second, however far down. */
+    above?: readonly (readonly [string, string])[];
+    /** The ferret every start wakes (the one the name resolves to); `fy-lead` by default. */
+    wakes?: string;
+    /** The tasks of the starter's project, owned or not. */
+    inProject?: (task: string) => boolean;
   } = {},
 ) {
   const r = await timerRig();
   const changed: string[] = [];
+  const aborted: string[] = [];
   const service = new WatchService({
     store: options.wrap?.(r.store) ?? r.store,
     clock: r.time.clock,
     github: options.github,
-    resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
+    resolveFerret: async () => ({ kind: 'ferret', id: (options.wakes ?? 'fy-lead') as never }),
     folderOf: r.folderOf,
     leadMode: r.leadMode,
     taskIsOwnedBy: async task => (await options.owned?.(task)) ?? true,
-    abort: () => undefined,
+    taskInProjectOf: async task => options.inProject?.(task) ?? false,
+    lineage: {
+      isLead: async ferret => options.leads?.includes(ferret) ?? false,
+      below: async (ancestor, ferret) =>
+        options.above?.some(([from, to]) => from === ancestor && to === ferret) ?? false,
+    },
+    abort: task => void aborted.push(task),
     started: () => undefined,
     walled: async () => (options.walled === true ? ('walls' as const) : ('open' as const)),
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,
   });
-  return { ...r, service, changed };
+  return { ...r, service, changed, aborted };
 }
 
 const standing = async (r: Awaited<ReturnType<typeof rig>>, task: string) => {
@@ -78,15 +93,35 @@ describe('a watch simply starts: a ferret that starts its own is never asked', (
     expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
   });
 
-  test('ANOTHER ferret starting a watch that wakes the lead is refused: a watch runs as the ferret it wakes', async () => {
+  test('a helper that wakes another ferret is refused in a sentence that tells it to ask its lead, and nothing is stored', async () => {
     const r = await rig();
-    await expect(r.service.start(OTHER, 'q1', 'F1', { spec: within() })).rejects.toThrow('runs as the ferret it wakes');
+    const error = await r.service.start(OTHER, 'q1', 'F1', { spec: within() }).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain('runs as the ferret it wakes');
+    expect((error as Error).message).toContain('ask your lead');
     expect(await r.store.get('F1')).toBeUndefined();
   });
 
-  test('a stranger’s task is refused in a sentence, and nothing is stored', async () => {
+  test('a lead that wakes a ferret that is not below it is told to ask the owner, and nothing is stored', async () => {
+    const r = await rig({ leads: ['fy-other'] });
+    const error = await r.service.start(OTHER, 'q1', 'F1', { spec: within() }).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain('runs as the ferret it wakes');
+    expect((error as Error).message).toContain('ask the owner');
+    expect(await r.store.get('F1')).toBeUndefined();
+  });
+
+  test('a ferret may wake one that it started, however far down: the watch runs as that one', async () => {
+    const r = await rig({ above: [['fy-other', 'fy-lead']] });
+    const row = await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    expect(row.lead).toBe('fy-lead');
+    expect(row.creator).toBe('fy-other');
+  });
+
+  test('a stranger’s task is refused in a sentence that tells a helper to ask its lead, and nothing is stored', async () => {
     const r = await rig({ owned: () => false });
-    await expect(r.service.start(FERRET, 'q1', 'F1', { spec: within() })).rejects.toThrow('cannot start a watch on it');
+    await expect(r.service.start(FERRET, 'q1', 'F1', { spec: within() })).rejects.toThrow(
+      'ask your lead to start a watch on it',
+    );
     expect(await r.store.get('F1')).toBeUndefined();
   });
 
@@ -94,7 +129,29 @@ describe('a watch simply starts: a ferret that starts its own is never asked', (
     const r = await rig({ owned: task => task === 'F2' });
     await r.service.start(FERRET, 'q1', 'F2', { spec: within() });
     expect(await standing(r, 'F2')).toEqual({ approved: true, by: 'self' });
-    await expect(r.service.start(FERRET, 'q2', 'F3', { spec: within() })).rejects.toThrow('cannot start a watch on it');
+    await expect(r.service.start(FERRET, 'q2', 'F3', { spec: within() })).rejects.toThrow(
+      'ask your lead to start a watch on it',
+    );
+  });
+
+  test('a lead starts a watch on any task of its project, owned by it or not', async () => {
+    const r = await rig({ owned: () => false, leads: ['fy-lead'], inProject: task => task === 'F4' });
+    await r.service.start(FERRET, 'q1', 'F4', { spec: within() });
+    expect(await standing(r, 'F4')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('a lead is refused a task of another project, in a sentence that names the project and not its lead', async () => {
+    const r = await rig({ owned: () => false, leads: ['fy-lead'], inProject: () => false });
+    const error = await r.service.start(FERRET, 'q1', 'F5', { spec: within() }).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain('not a task of your project');
+    expect((error as Error).message).not.toContain('ask your lead');
+    expect(await r.store.get('F5')).toBeUndefined();
+  });
+
+  test('a helper is refused a task of its project that is not its own: it is told to ask its lead', async () => {
+    const r = await rig({ owned: () => false, inProject: () => true });
+    await expect(r.service.start(FERRET, 'q1', 'F4', { spec: within() })).rejects.toThrow('ask your lead');
+    expect(await r.store.get('F4')).toBeUndefined();
   });
 
   test('a runtime that asks before each command (Auto, read-only, unknown) changes nothing here: its own runtime asked when it typed fy watch start', async () => {
@@ -201,10 +258,67 @@ describe('an older watch that waits is left alone, and the ferret that needs it 
     expect(r.ran).toEqual(['F1']);
   });
 
-  test('a watch that already runs is not started over, as ever', async () => {
+  test('a watch that already runs is replaced by a second start, which says so in one line', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
-    await expect(r.service.start(FERRET, 'q2', 'F1', { spec: within() })).rejects.toThrow('already watched');
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { text: 'ERROR boom', fingerprint: 'e1' }),
+    }));
+    await r.fire();
+    const before = (await r.store.get('F1'))!;
+    expect(await r.store.recent('F1', 5)).toHaveLength(1);
+    const row = await r.service.start(FERRET, 'q2', 'F1', { spec: within(3) });
+    const after = (await r.store.get('F1'))!;
+    expect(after.generation).toBe(before.generation + 1);
+    expect(after.state).toBe('active');
+    expect(after.approvedBy).toBe('self');
+    expect(await r.store.recent('F1', 5)).toEqual([]);
+    expect(r.aborted).toEqual(['F1']);
+    expect(row.note).toContain('replaced by this one');
+    expect(row.note?.split('\n')).toHaveLength(1);
+    expect(await r.store.countActive()).toBe(1);
+  });
+
+  test('a first start says nothing of a replacement', async () => {
+    const r = await rig();
+    const row = await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    expect(row.note).toBeUndefined();
+    expect(r.aborted).toEqual([]);
+  });
+
+  test('the person replaces a watch of a ferret, and the ferret that wakes it replaces one a person started', async () => {
+    const r = await rig();
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    await r.service.start(OWNER, 'q2', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'owner' });
+    await r.service.start(FERRET, 'q3', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('a ferret that has nothing to do with the watch on a task does not take its place: the old sentence stands', async () => {
+    const r = await rig({ wakes: 'fy-other' });
+    // A person started it for fy-lead; fy-other wakes itself, started none of it and stands above nobody.
+    await r.start('F1', within(), true, 0, 'self');
+    await expect(r.service.start(OTHER, 'q2', 'F1', { spec: within() })).rejects.toThrow('already watched');
+    expect((await r.store.get('F1'))?.creator).toBe('fy-lead');
+    expect(r.aborted).toEqual([]);
+  });
+
+  test('a ferret above the one a watch wakes takes its place', async () => {
+    const r = await rig({ above: [['fy-other', 'fy-lead']] });
+    await r.start('F1', within(), true, 0, 'self');
+    await r.service.start(OTHER, 'q2', 'F1', { spec: within() });
+    expect((await r.store.get('F1'))?.creator).toBe('fy-other');
+  });
+
+  test('a start on a task that is watched adds none to the count of watches', async () => {
+    const r = await rig();
+    for (let n = 1; n <= 200; n += 1) await r.start(`T${String(n)}`, within(), true, 0, 'self');
+    await r.service.start(FERRET, 'q1', 'T7', { spec: within() });
+    await expect(r.service.start(FERRET, 'q2', 'T201', { spec: within() })).rejects.toThrow(
+      'already holds 200 watches',
+    );
   });
 
   test('a person who turned the question away bars it: the ferret’s start is refused', async () => {
@@ -324,8 +438,8 @@ describe('the watch is looked at again before every check', () => {
   });
 });
 
-describe('ten messages a day are the ferret’s, and a new start does not clear them', () => {
-  test('told, stopped by the ferret, started again: the day’s count stays', async () => {
+describe('a new start leaves no count behind', () => {
+  test('told, stopped by the ferret, started again: the first finding of the new watch is a message', async () => {
     const r = await rig();
     await r.start('F1', within(), true, 0, 'self');
     r.script(() => ({
@@ -334,41 +448,47 @@ describe('ten messages a day are the ferret’s, and a new start does not clear 
     }));
     await r.fire();
     expect(r.woke).toHaveLength(1);
-    expect(await r.store.toldBySelf('fy-lead', T0 - DAY)).toBe(1);
     await r.service.stop(FERRET.caller, 'F1');
     await r.service.start(FERRET, 'q2', 'F1', { spec: within() });
-    expect(await r.store.toldBySelf('fy-lead', T0 - DAY)).toBe(1);
+    await r.fire();
+    expect(r.woke).toHaveLength(2);
   });
 });
 
 const PR = { kind: 'github', target: 'acme/oak#12', timeoutSec: 10 };
-const reader = (own: boolean, refuse = false): GithubReader => ({
+const reader = (refuse = false): GithubReader => ({
   read: async () => ({ ok: true, value: { text: 'state: passed' } }),
-  own: async () => own,
-  refusal: async () => (refuse ? 'only the project’s own repository can be watched' : undefined),
+  refusal: async () => (refuse ? 'reading GitHub is off in the settings' : undefined),
 });
 
 const look = () =>
   spec({ probe: PR, rules: [{ kind: 'contains', text: 'state: passed' }], window: { until: until(2) } });
 
-describe('the checks of a pull request of the project start at once, while the person allows the look', () => {
-  test('a github watch on the project’s own repository begins at once', async () => {
-    const r = await rig({ github: reader(true) });
+describe('the checks of a pull request start at once, while the person allows the look', () => {
+  test('a github watch begins at once', async () => {
+    const r = await rig({ github: reader() });
     r.setMode('free');
     await r.service.start(FERRET, 'q1', 'F1', { spec: look() });
     expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
   });
 
-  test('another repository is refused in a sentence, nothing stored', async () => {
-    const r = await rig({ github: reader(false) });
-    await expect(r.service.start(FERRET, 'q1', 'F1', { spec: look() })).rejects.toThrow(
-      'only on a repository of this project',
-    );
-    expect(await r.store.get('F1')).toBeUndefined();
+  test('a repository of another project is not refused: the start is made and the person’s setting is the only question', async () => {
+    const r = await rig({
+      github: reader(),
+    });
+    r.setMode('free');
+    await r.service.start(FERRET, 'q1', 'F1', {
+      spec: spec({
+        probe: { kind: 'github', target: 'acme/other-project#3', timeoutSec: 10 },
+        rules: [{ kind: 'contains', text: 'state: passed' }],
+        window: { until: until(2) },
+      }),
+    });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
   });
 
   test('a setting that does not say On is refused in a sentence, nothing stored', async () => {
-    const r = await rig({ github: reader(true) });
+    const r = await rig({ github: reader() });
     for (const mode of ['ask', 'unknown'] as const) {
       r.setMode(mode);
       await expect(r.service.start(FERRET, 'q1', 'F1', { spec: look() })).rejects.toThrow('setting for reading GitHub');
@@ -377,7 +497,7 @@ describe('the checks of a pull request of the project start at once, while the p
   });
 
   test('a look that the setting stops later ENDS: stopped, and its ferret is told once why, with the command that starts it anew', async () => {
-    const r = await rig({ github: reader(true) });
+    const r = await rig({ github: reader() });
     await r.start('F1', look(), true, 0, 'self');
     r.setMode('ask');
     await r.fire();
@@ -392,7 +512,7 @@ describe('the checks of a pull request of the project start at once, while the p
   });
 
   test('a setting that cannot be read just now ends nothing: no check this time, and it goes on when it can be read', async () => {
-    const r = await rig({ github: reader(true) });
+    const r = await rig({ github: reader() });
     await r.start('F1', look(), true, 0, 'self');
     r.setMode('unknown');
     await r.fire();
@@ -403,8 +523,8 @@ describe('the checks of a pull request of the project start at once, while the p
 });
 
 describe('a github watch that can never be read is refused at the start, and nobody is asked', () => {
-  test('another repository: a sentence, nothing stored', async () => {
-    const r = await rig({ github: reader(false, true) });
+  test('reading switched off: a sentence, nothing stored', async () => {
+    const r = await rig({ github: reader(true) });
     let said = '';
     try {
       await r.service.start(FERRET, 'q1', 'F1', {
@@ -413,7 +533,7 @@ describe('a github watch that can never be read is refused at the start, and nob
     } catch (error) {
       said = (error as Error).message;
     }
-    expect(said).toContain('only the project');
+    expect(said).toContain('reading GitHub is off');
     expect(await r.store.get('F1')).toBeUndefined();
   });
 });

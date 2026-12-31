@@ -53,10 +53,8 @@ export interface GithubReader {
     /** A person said yes to this watch: with the setting at "ask" it reads too. A watch its ferret started alone reads only at "on". */
     asOwner?: boolean,
   ): Promise<Result<{ readonly text: string; readonly value?: number }, string>>;
-  /** A sentence when the target can NEVER be read (not owner/repo#12, no project, another repository): the start is refused with it and nobody is asked. */
+  /** A sentence when the target can NEVER be read (not owner/repo#12, reading switched off, no project): the start is refused with it and nobody is asked. */
   refusal?(target: string, lead: FerretId): Promise<string | undefined>;
-  /** Whether a watch on this target may begin without a yes: the person's setting lets it read and the repository is the lead's project's own. Absent: never. */
-  own?(target: string, lead: FerretId): Promise<boolean>;
 }
 
 export interface ProbeDeps {
