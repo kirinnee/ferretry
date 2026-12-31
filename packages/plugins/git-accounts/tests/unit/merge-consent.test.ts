@@ -1628,13 +1628,10 @@ describe('a direct push to the default branch asks the owner about that push (D1
     await w.store.view('agenda').answer(ask!.full.id, said, { requestId: `push-${ask!.full.id}`, by: 'device:phone' });
   };
 
-  test("a push to the default branch is the lead's own decision where the project says always, and asked where it says ask", async () => {
+  test('a push to the default branch asks the owner whatever the project says; never and a helper still refuse', async () => {
     const w = world();
     w.setting = 'always';
-    expect(await w.consent.decidePush(push())).toEqual({ allowed: true, source: { kind: 'lead' } });
-    expect(w.store.asks.size).toBe(0);
-    // Deleting the default branch is deleting for good: it asks whatever the project says.
-    expect(await w.consent.decidePush(push({ newSha: '0'.repeat(40) }))).toMatchObject({
+    expect(await w.consent.decidePush(push())).toMatchObject({
       allowed: false,
       sentence: expect.stringContaining('Still waiting'),
     });

@@ -14,8 +14,7 @@
  * for the merge card whether they passed (`lib/merge-grant/review-proof.ts`).
  *
  * A push straight to the default branch is a merge with no pull request: no task and no topic, so
- * it is 1, 2, then the lead's own decision unless the project says "Ask me first", and then the owner's yes to THAT push (bound to
- * the branch and the two commits).
+ * it is 1, 2 and then the owner's yes to THAT push (bound to the branch and the two commits).
  *
  * A project with nothing written, or `consent.merge: always`, leaves the decision to the lead; `ask` is "Ask me first". A "may merge"
  * line in CLAUDE.md or AGENTS.md ON THE DEFAULT BRANCH (never a file in a ferret's folder, which the ferret can edit) is shown to the
@@ -273,11 +272,7 @@ export class MergeConsent {
   async decidePush(push: PushTarget): Promise<MergeVerdict> {
     const refused = await this.refusal({ ferret: push.ferret, project: push.project });
     if (refused !== undefined) return refused;
-    // Nothing written asks for the owner's yes: the lead decides, as for a merge. Deleting the branch is deleting for good, so it asks
-    // always. (A forced overwrite cannot be told from the two commits alone: GitHub's own protection of the branch holds it. A declared gap.)
-    const deleting = /^0+$/u.test(push.newSha);
-    if (!deleting && (await this.deps.setting(push.project)) !== 'ask')
-      return { allowed: true, source: { kind: 'lead' } };
+    // A push to the default branch always asks the owner, whatever the project says: unlike a merge it has no pull request to be read from.
     const branch = push.ref.replace(/^refs\/heads\//u, '');
     const where = `a direct push to ${branch} of ${push.repo}`;
     const identity = pushIdentity(push);
