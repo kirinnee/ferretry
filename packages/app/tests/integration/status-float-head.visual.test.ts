@@ -18,4 +18,13 @@ floatHeadRows([
     controls: ['.fy-ask-head [data-ask-close]', '.fy-ask-head [data-ask-more]', '.fy-item .kt-page-tab'],
     oneLine: true,
   },
+  {
+    // The Inbox has its own line (Menu, filters, search, X): the bar hangs below it.
+    name: 'inbox',
+    width: 390,
+    height: 844,
+    path: '/d/ws/agenda?asks=1&theme=studio-light',
+    controls: ['.fy-inbox-head [data-overlay-menu]', '.fy-inbox-head [data-overlay-close]'],
+    oneLine: true,
+  },
 ]);

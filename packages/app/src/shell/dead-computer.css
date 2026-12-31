@@ -130,6 +130,9 @@
 .fy-dead__more {
   display: none;
 }
+.fy-dead__short {
+  display: none;
+}
 /* ON A PHONE the bar is ONE line of 44 px: the sentence (one line), Try again, "More" and the X. The other ways wait behind "More" (a longer bar
    only when asked for), so the bar never grows into a block over the page's own controls. */
 @media (max-width: 479.98px) {
@@ -146,8 +149,19 @@
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The short words on the one line (nothing cut off with dots: a name too long for the line is clipped, never ended with "…"), the whole sentence
+     under "More". */
+  .fy-dead__bar:not([data-more]) .fy-dead__short {
+    display: inline;
+  }
+  .fy-dead__bar:not([data-more]) .fy-dead__full {
+    display: none;
+  }
+  .fy-dead__bar[data-more] .fy-dead__line {
+    flex: 1 1 100%;
+    white-space: normal;
   }
   .fy-dead__bar .fy-dead__ways,
   .fy-dead__bar .fy-dead__row {

@@ -6523,7 +6523,7 @@ int	12.0	packages/app/tests/integration/rules-entry.visual.test.ts
 int	0.2	packages/app/tests/integration/select-box.visual.test.ts
 int	7.2	packages/app/tests/integration/settings-forms.visual.test.ts
 int	5.4	packages/app/tests/integration/settings-narrow.visual.test.ts
-int	10.0	packages/app/tests/integration/status-float-head.visual.test.ts
+int	15.0	packages/app/tests/integration/status-float-head.visual.test.ts
 int	10.0	packages/app/tests/integration/status-float-wide.visual.test.ts
 int	14.5	packages/app/tests/integration/status-float.visual.test.ts
 int	0.3	packages/app/tests/integration/two-release/two-release.test.tsx

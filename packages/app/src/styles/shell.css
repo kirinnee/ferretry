@@ -590,22 +590,24 @@
   display: none;
 }
 /* WHERE THEY HANG, at every width: below the head of what is open. A chat's row (the Menu button and the ferret, `--chat-head-h`) and its tabs are twice that; an
-   item over a chat adds its own title row (3rem) and, where it has one, its row of pages (2.75rem); a panel with the shell's own head (`.fy-overlay__head`) adds
+   item over a chat adds its own title row (3.25rem: the Inbox's own line, 49 px, is the tallest head) and, where it has one, its row of pages (2.75rem); a panel with the shell's own head (`.fy-overlay__head`) adds
    that. A phone's sheet covers the chat's head and tabs, so there only the sheet's own head counts. */
 .fy-frame {
-  --fy-float-top: calc(var(--fy-float-chat, 0px) + var(--fy-float-head, 0px) + var(--fy-float-pages, 0px));
+  /* The GREATER of the two, not their sum: a sheet that begins at the top of the columns already covers the chat's head and tabs, so an item over its chat is
+     counted once. A chat's row and tabs still count where the page under the lines is the chat's (the side panel's tabs beside an item with no tabs). */
+  --fy-float-top: max(var(--fy-float-chat, 0px), calc(var(--fy-float-head, 0px) + var(--fy-float-pages, 0px)));
 }
 .fy-frame[data-chat-chrome] {
   --fy-float-chat: calc(var(--chat-head-h) * 2);
 }
-.fy-frame:has(.fy-ask-head, .fy-overlay__head) {
-  --fy-float-head: 3rem;
+.fy-frame:has(.fy-ask-head, .fy-overlay__head, .fy-inbox-head, [data-requests-line]) {
+  --fy-float-head: 3.25rem;
 }
 .fy-frame:has(.fy-ask-head .kt-page-tabs, .fy-item .kt-page-tabs) {
   --fy-float-pages: 2.75rem;
 }
 @media (max-width: 767.98px) {
-  .fy-frame:has(.fy-ask-head, .fy-overlay__head) {
+  .fy-frame:has(.fy-ask-head, .fy-overlay__head, .fy-inbox-head, [data-requests-line]) {
     --fy-float-chat: 0px;
   }
 }
@@ -618,7 +620,8 @@
   border-bottom: var(--border-width) solid var(--border);
   pointer-events: none;
 }
-.fy-status-float > .fy-dead__bar ~ [data-stale-mark] {
+.fy-status-float:has(> .fy-dead__bar) > [data-stale-mark],
+.fy-status-float > [data-stale-mark] ~ [data-stale-mark] {
   display: none;
 }
 .fy-status-float > * {
