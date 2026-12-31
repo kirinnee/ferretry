@@ -174,6 +174,8 @@ export interface Told {
   readonly says?: string;
   /** What stands behind it, for the ferret. */
   readonly answer?: string;
+  /** It holds what a command printed: the letter is then pointed at as an answer, never as a task. */
+  readonly printed?: true;
 }
 
 const tooLong = (text: string): string => `(${String(text.length - TOLD_MAX)} more characters)`;
@@ -215,7 +217,7 @@ function programTold(answer: unknown): Told | undefined {
         ...ended,
         answer: 'What it printed is not repeated here: it holds something that looks like a key or a password.',
       }
-    : { ...ended, answer: printedWords(printed) };
+    : { ...ended, answer: printedWords(printed), printed: true };
 }
 
 /** What of a door's answer a ferret may be told; an answer that holds something like a credential is not repeated. */
