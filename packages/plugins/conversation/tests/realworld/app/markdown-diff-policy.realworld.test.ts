@@ -1,8 +1,8 @@
 /**
  * THE DIFF VIEWER DRAWS A STRANGER'S FILE UNDER THE APP'S REAL POLICY. The viewer is Durian's own, with every part it has
- * (`plugins/conversation/app/hypermedia/md-diff.tsx`), and a file of a pull request is written by anybody: so each of the package's own fixtures
+ * (`app/hypermedia/md-diff.tsx`), and a file of a pull request is written by anybody: so each of the package's own fixtures
  * (92 of its format, 21 hostile, 68 of its parts) is a changed file here, in real Chromium, under the exact `Content-Security-Policy` of
- * `public/_headers`, Trusted Types included. In each one every button of every part is pressed once, and then:
+ * `packages/app/public/_headers`, Trusted Types included. In each one every button of every part is pressed once, and then:
  *   - no violation of the policy, no uncaught error, and NOTHING asked of another host;
  *   - nothing the author wrote is a live element: no script, no frame but our own, no `on*` attribute, no form that sends, no `javascript:` link;
  *   - a link names its address and is ours to open, and no other page was opened.
@@ -14,12 +14,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
-import { visualScene } from '../support/browser/index.ts';
+import { visualScene } from '@ferretry/app/testing/browser';
 
-const owner = resolve(import.meta.dir, '../../../plugins/conversation/package.json');
+const owner = resolve(import.meta.dir, '../../../package.json');
 const durian = dirname(createRequire(owner).resolve('durian-markdown/package.json'));
 const POLICY =
-  readFileSync(resolve(import.meta.dir, '../../public/_headers'), 'utf8')
+  readFileSync(resolve(import.meta.dir, '../../../../../app/public/_headers'), 'utf8')
     .split('\n')
     .find(line => line.trim().startsWith('Content-Security-Policy:'))
     ?.trim()
@@ -43,6 +43,8 @@ const FIXTURES = [
 const PAGES = 8;
 
 const COLLECT = `(() => {
+  // As the app's first module says it (\`security/zod-jitless.ts\`): without it zod's own probe is one refused \`new Function\`.
+  globalThis.__zod_globalConfig = { jitless: true };
   const seen = (window.fySeen = { policy: [], errors: [] });
   document.addEventListener('securitypolicyviolation', e => seen.policy.push(e.effectiveDirective + ' ' + e.blockedURI + ' ' + (e.sample || '').slice(0, 80)));
   // A browser's notice that a box was measured again in the next frame: no fault, and nothing threw.
@@ -102,7 +104,7 @@ interface Seen {
   readonly errors: readonly string[];
 }
 
-const scene = visualScene({ entry: '../integration/fixtures/markdown-diff-scene.tsx', from: import.meta.dir });
+const scene = visualScene({ entry: '../../integration/app/fixtures/markdown-diff-scene.tsx', from: import.meta.dir });
 
 describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
   it('has the real policy and every fixture of the pinned version', () => {
