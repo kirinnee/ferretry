@@ -165,6 +165,23 @@ describe('why a task stands', () => {
     should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(-HOUR) }))], [])[0]).equal('idle');
   });
 
+  it('should believe its ferret that it waits or works on purpose, until the hour it named and a day at most', () => {
+    const says = (word: object, more: Partial<FerretLiveness> = {}) =>
+      read([task(3 * DAY)], [liveSession('child', { word: { does: 'waits', since: ago(HOUR), ...word } as never, ...more })]);
+    const until = new Date(NOW_MS + HOUR).toISOString();
+    should(says({ until })[1]).match(/^Its ferret waits until \w{3} \d+, \d+:\d\d [AP]M P[DS]T$/u);
+    should(says({ until, does: 'works' })[1]).startWith('Its ferret works until ');
+    should(says({ forWhom: 'mara' })).eql(['idle', 'Its ferret waits for Mara']);
+    should(says({ forWhat: 'the shop\n to open' })).eql(['idle', 'Its ferret waits for: the shop to open']);
+    should(says({ forWhat: 'x'.repeat(400) })[1]?.length).be.below(250);
+    should(says({})).eql(['idle', 'Its ferret waits on purpose']);
+    should(says({ forWhat: 'the end of a1b2c3d4-0e1f2a3b' })).eql(['idle', 'Its ferret waits on purpose']);
+    // The hour has come, or a day is over: also for one that named an hour further away, or none.
+    should(says({ until: ago(60_000) })).eql(['stale', undefined]);
+    should(says({ since: ago(25 * HOUR), until })).eql(['stale', undefined]);
+    should(says({ since: ago(25 * HOUR) })).eql(['stale', undefined]);
+  });
+
   it('should be silent while its lead has its time, until that is over or something happens on it', () => {
     const told = (at: number, more: object = {}): LeadToldReader => ({
       of: id => (id === 'F1' ? { at: ago(at), ...more } : undefined),

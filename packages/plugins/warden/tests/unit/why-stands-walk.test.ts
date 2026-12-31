@@ -16,7 +16,7 @@ import {
   planOrphanEscalations,
 } from '../../daemon/lib/orphans.ts';
 import { StuckWorkSweep } from '../../daemon/lib/stuck-sweep.ts';
-import { cardUnmoved, pastItsTime } from '../../daemon/lib/stuck-unmoved.ts';
+import { cardUnmoved, pastItsTime, waitsNow } from '../../daemon/lib/stuck-unmoved.ts';
 import type { StuckMemory } from '../../daemon/lib/stuck-work.ts';
 import { taskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
@@ -90,7 +90,14 @@ const walk = (at: (minutes: number) => World) => {
       leadsTold: all => told.tell('stuck-work', all),
       staleTasks: async () => judged().views.filter(view => view.activity === 'stale'),
       unmoved: async asked =>
-        judged().views.filter(view => asked.some(each => each.key === `task:${view.id}` && cardUnmoved(view, each))),
+        {
+        const { views, stands } = judged();
+        return views.filter(
+          view =>
+            !waitsNow(stands.get(view.id)) &&
+            asked.some(each => each.key === `task:${view.id}` && cardUnmoved(view, each)),
+        );
+      },
       waitTheirTurn: async () => {
         const { views, stands } = judged();
         return views.filter(view => stands.get(view.id) === 'busy' && pastItsTime(view, T0 + now * 60_000));
@@ -209,6 +216,26 @@ describe('is somebody on it, over hours', () => {
     await world.until(4 * DAY + HOUR);
     should(world.heard).eql([]);
     should([...world.rows]).eql([]);
+  });
+
+  it('should say nothing while its ferret waits by its own word, take its row away, and count anew when the hour has come', async () => {
+    const word = { does: 'waits' as const, since: iso(20 * HOUR), until: iso(24 * HOUR) };
+    const world = walk(now => ({
+      ferrets: { boss, nova: { ...rests(), ...(now >= 20 * HOUR ? { word } : {}) } },
+      tasks: [task('F1')],
+    }));
+    await world.until(20 * HOUR - 5);
+    const before = [...world.heard];
+    should(before).have.length(1);
+    should(world.rows.size).be.above(0);
+    world.rows.clear();
+    await world.until(24 * HOUR - 10);
+    should(world.line('F1')).equal('Its ferret waits until Jul 31, 5:00 PM PDT');
+    should([...world.rows]).eql([]);
+    await world.until(27 * HOUR);
+    should(world.heard).eql(before);
+    await world.until(29 * HOUR);
+    should(world.heard).have.length(2);
   });
 
   it('should tell the lead of a task with none of the reasons once, and nothing anew after a restart', async () => {

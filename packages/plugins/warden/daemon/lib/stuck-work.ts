@@ -12,10 +12,9 @@
  * 3. a period after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
  *    design buzzes the phone for owner-only things alone. A row leaves it when the thing moves, and the item closes when it is empty.
  *
- * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look. While a ferret waits by its own word
- * (`fy signal waiting`, or `working --for`) its tasks stand still on purpose: nobody is told and nothing is listed until that time is over.
- * Every other reason to stay silent is the BOARD's (its `why-stands.ts`): it never calls a task stale that waits for something, that
- * waits its turn while its ferret works on another one, or whose lead was told and has its time. The Warden names it what it told
+ * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look.
+ * Every reason to stay silent is the BOARD's (its `why-stands.ts`): it never calls a task stale that waits for something, that
+ * waits its turn while its ferret works on another one, whose ferret said that it waits, or whose lead was told and has its time. The Warden names it what it told
  * ({@link leadsHeard}) before each look, and judges none of that again. A task that waits its turn is remembered from the start
  * ({@link StuckPlanInput.held}), so that it is told at once when the board's day for that is over.
  *
@@ -44,7 +43,6 @@ import {
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { type Asleep, asleepAt, awakeMs, stillNeeded } from './stuck-awake.ts';
-import { declaredWaitDeadlineMs } from './detect.ts';
 import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
@@ -392,13 +390,6 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
   };
-  /** It said that it waits, or that it works for long, and that time is not over. */
-  const standsOnPurpose = (id: string): boolean => {
-    const state = fleet.get(id)?.state;
-    return [state?.waiting, state?.working].some(
-      said => said !== undefined && (declaredWaitDeadlineMs(said) ?? 0) > nowMs,
-    );
-  };
   /** Whether a step is due for a thing that has waited since `fromMs`. */
   const isDue = (fromMs: number, usualMs: number): boolean => stoodMs(fromMs) >= usualMs;
   for (const thing of [
@@ -417,7 +408,6 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // Off: what was listed is not any more (the item is closed), so it is news again when the Warden is switched on.
     things[thing.key] = input.enabled ? seen : withoutListed(seen);
     if (!input.enabled || quiet) continue;
-    if (thing.kind === 'task' && standsOnPurpose(thing.ferret)) continue;
     const ended = !alive(thing.ferret);
     // Listed already: it stays a row while it stays stuck.
     if (seen.listed !== undefined) {

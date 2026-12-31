@@ -620,7 +620,6 @@ export const liveSession = (id: string, overrides: Partial<FerretLiveness> = {})
   status: 'idle',
   turnState: 'your-turn',
   focusCard: null,
-  declaredWait: false,
   configRead: true,
   ...overrides,
 });

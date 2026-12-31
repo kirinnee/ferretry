@@ -52,6 +52,15 @@ const isTerminalStatus = (status: FerretStatus): boolean => status === 'stopped'
 /** A strong signal this recent makes its task `active` even between turns. */
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
 
+/** A ferret's own word that nobody has to look after it, since when, and until when and for whom or what if it said so. */
+export interface FerretWord {
+  readonly does: 'waits' | 'works';
+  readonly since: string;
+  readonly until?: string;
+  readonly forWhom?: string;
+  readonly forWhat?: string;
+}
+
 /** One session as the board reads it. Every instant is the later of its documents and the Warden's ledger. */
 export interface FerretLiveness {
   readonly id: string;
@@ -59,8 +68,8 @@ export interface FerretLiveness {
   readonly turnState?: FerretTurnState;
   /** The task its activity is attributed to (`config.focusCard`). */
   readonly focusCard: TaskRef | null;
-  /** It declared a wait (`fy signal waiting`): it is parked on purpose and must not be nudged. */
-  readonly declaredWait: boolean;
+  /** What it said of itself: that it waits on purpose (`fy signal waiting`), or that it works for long (`working --for`). */
+  readonly word?: FerretWord;
   /** What it says it waits for, in words; of one that starts, its place in the line of starts. */
   readonly waitsFor?: string;
   /** The session that started it (`config.parent`); absent for a root. */
