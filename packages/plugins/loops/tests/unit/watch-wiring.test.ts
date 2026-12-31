@@ -252,10 +252,22 @@ describe('who may start a watch on a task: the ferret it wakes, or one above the
     expect(row.task).toBe('F2');
   });
 
-  test('a task of a ferret that is not below it is refused in a sentence', async () => {
+  test('a lead is refused a task that is not one of its project or of a ferret below it, in a sentence', async () => {
     const w = await wired(() => undefined, { ferrets: lineage, board: { card: card('fy-stranger') } });
     await expect(
       w.watches.service.start(asker, 'q-stranger', 'F2', { spec: spec({ wake: 'fy-lead' }) }),
-    ).rejects.toThrow('is not a task of yours');
+    ).rejects.toThrow('is not a task of your project');
+  });
+
+  test('a helper is refused a task of a ferret that is not below it, and told to ask its lead', async () => {
+    const helper = { ...asker, caller: { kind: 'ferret', ferret: 'fy-child' } } as never;
+    const w = await wired(() => undefined, {
+      ferrets: { ...lineage, resolve: async () => ({ kind: 'ferret', id: 'fy-child' }) },
+      board: { card: card('fy-stranger') },
+    });
+    await expect(
+      w.watches.service.start(helper, 'q-helper', 'F2', { spec: spec({ wake: 'fy-child' }) }),
+    ).rejects.toThrow('ask your lead to start a watch on it');
+    expect(await w.watches.active()).toEqual([]);
   });
 });
