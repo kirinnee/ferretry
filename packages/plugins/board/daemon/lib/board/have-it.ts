@@ -53,8 +53,8 @@ export interface TakeNow {
   readonly takerOf: (ferret: string) => Taker;
   /** When something last happened on the task itself, of what is not in its story: its ferret was at work on it. */
   readonly workedAtMs: number;
-  /** When the lead of the task was told last. */
-  readonly toldAt?: string;
+  /** The lead of the task that was told last, and when. */
+  readonly told?: { readonly to: string; readonly at: string };
   readonly asleep: readonly Asleep[];
   readonly nowMs: number;
 }
@@ -62,21 +62,21 @@ export interface TakeNow {
 const ms = (at: string | undefined): number => (at === undefined ? Number.NEGATIVE_INFINITY : Date.parse(at));
 
 /**
- * From when the day of the task counts: the first take after something last happened on it. A take and a hand-over are nothing that
- * happened, or five ferrets in turn would have it for five days. Once the day is over and a lead was told, a take after that is a new one.
+ * From when the day of the task counts: when something last happened on it while a ferret had it, else the first take after that. A take and a hand-over are nothing that
+ * happened, or five ferrets in turn would have it for five days. Once the day is over and a lead was told, a take of THAT lead begins a new
+ * one. Said again by anybody else it changes nothing, or a ferret that never works on the task would keep it from every lead further up.
  */
-const dayFromMs = ({ task, workedAtMs, toldAt, asleep }: TakeNow): number => {
+const dayFromMs = ({ task, workedAtMs, told, asleep }: TakeNow): number => {
   const happened = Math.max(
     workedAtMs,
     ...task.history.filter(event => !isTake(event) && event.type !== 'assigned').map(event => ms(event.at)),
   );
-  const takes = takesOf(task.history).map(take => ms(take.at));
-  const first = Math.min(...takes.filter(at => at > happened));
-  const told = ms(toldAt);
-  const anew = takes.filter(at => at > told);
-  return anew.length > 0 && Number.isFinite(told) && awakeMs(first, told, asleep) >= TAKE_DAY_MS
-    ? Math.min(...anew)
-    : first;
+  const takes = takesOf(task.history);
+  const hadThen = standingTake(task.history.filter(event => ms(event.at) <= happened)) !== undefined;
+  const first = hadThen ? happened : Math.min(...takes.map(take => ms(take.at)).filter(at => at > happened));
+  if (told === undefined || awakeMs(first, ms(told.at), asleep) < TAKE_DAY_MS) return first;
+  const anew = takes.filter(take => take.by === told.to && ms(take.at) > ms(told.at)).map(take => ms(take.at));
+  return anew.length > 0 ? Math.min(...anew) : first;
 };
 
 /** Ferrets had it for a day in all, and nothing happened on it: then none of them keeps it silent any longer, whatever it works on. */
