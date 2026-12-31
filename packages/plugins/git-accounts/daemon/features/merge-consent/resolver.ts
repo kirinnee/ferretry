@@ -5,13 +5,13 @@
  * In this order, and each refusal ends it:
  * 1. the project's setting `consent.merge` is `never`: refused;
  * 2. the ferret has a lead (it is a helper): refused, and told to hand the pull request to that lead;
- * 3. the judge has not passed this exact head: refused, whoever would say yes (`lib/merge-grant/review-proof.ts`);
- * 4. the owner let the pull request's TOPIC run on its own (source `topic-grant`; `lib/merge-grant/topic-grant.ts`);
- * 5. else the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (`owner-yes`).
+ * 3. the owner let the pull request's TOPIC run on its own (source `topic-grant`; `lib/merge-grant/topic-grant.ts`);
+ * 4. else the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (`owner-yes`).
  *
- * 3 is proof and 4 and 5 are consent: consent says WHO may allow a merge, and never stands in for the proof.
+ * The judge's pass on the head is NOT a condition of any of it: the rounds are a tool a lead may use, and `reviewed` only says
+ * for the merge card whether they passed (`lib/merge-grant/review-proof.ts`).
  *
- * A push straight to the default branch is a merge with no pull request: no task, no topic and no rounds to have passed, so
+ * A push straight to the default branch is a merge with no pull request: no task and no topic, so
  * it is 1, 2 and then the owner's yes to THAT push (bound to the branch and the two commits).
  *
  * `consent.merge: always` and a "may merge" line in CLAUDE.md or AGENTS.md ON THE DEFAULT BRANCH (never a file in a
@@ -74,7 +74,7 @@ export interface MergeConsentDeps {
   readonly lineage: (ferret: string) => Promise<Lineage>;
   /** The ferret's callsign for the owner's question ("Willow wants to merge …"); none: the question says "A ferret". Never rejects. */
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
-  /** Whether the judge passed what is being merged on this head (D18). Never rejects. */
+  /** Whether the judge passed this head, for the merge card to say so; it gates nothing. Never rejects. */
   readonly reviewProof: (request: GrantRequest) => Promise<ReviewProof>;
   /** Whether the owner's word on the pull request's topic covers this merge now (D18). Never rejects. */
   readonly topicGrant: (request: GrantRequest) => Promise<TopicGrant>;
@@ -125,7 +125,7 @@ interface Question {
 }
 
 /** Why a merge was refused, in one word for the audit line (`helper` is the point-21 rule). */
-export type MergeRefusal = 'never' | 'helper' | 'unreviewed' | 'no-grant' | 'owner' | 'consent' | 'merged';
+export type MergeRefusal = 'never' | 'helper' | 'no-grant' | 'owner' | 'consent' | 'merged';
 
 export type MergeVerdict =
   | { readonly allowed: true; readonly source: MergeConsentSource }
@@ -216,9 +216,6 @@ export class MergeConsent {
       where: `${target.repo}#${target.number}`,
     });
     if (refused !== undefined) return refused;
-    // Before anyone is asked: the owner is never asked about a commit his yes could not merge.
-    const unreviewed = await this.#unreviewed(target);
-    if (unreviewed !== undefined) return unreviewed;
     const grant = await this.deps.topicGrant(target);
     if (grant.granted)
       return { allowed: true, source: { kind: 'topic-grant', tasks: [...grant.tasks], topics: [...grant.topics] } };
@@ -314,7 +311,7 @@ export class MergeConsent {
     return undefined;
   }
 
-  /** Whether the judge passed this head, for a card that says so; `undefined` where no review is asked for (no rounds here, no task holds it) or none could be read. */
+  /** Whether the judge passed this head, for a card that says so; `undefined` where no rounds run here, no task holds it or none could be read. */
   async reviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined> {
     const proof = await this.deps.reviewProof({ ...pull, ferret: '' }).catch(() => undefined);
     if (proof === undefined || proof.passed) return proof?.passed;
@@ -366,15 +363,13 @@ export class MergeConsent {
   }
 
   /**
-   * The LAST look before a send: lineage, the judge's pass, the topic grant and then the project setting, all as they are
+   * The LAST look before a send: lineage, the topic grant and then the project setting, all as they are
    * now. The setting is read last and nothing is awaited after it, so the caller sends in the very next step.
    */
   async verify(target: MergeTarget, source: MergeConsentSource): Promise<MergeVerdict> {
     const lineage = await this.deps.lineage(target.ferret).catch((): Lineage => ({ kind: 'unknown' }));
     if (lineage.kind !== 'lead')
       return { allowed: false, reason: 'helper', sentence: 'This ferret is not a lead, so it does not merge.' };
-    const unreviewed = await this.#unreviewed(target);
-    if (unreviewed !== undefined) return unreviewed;
     if (source.kind === 'topic-grant' && !(await this.deps.topicGrant(target)).granted)
       return {
         allowed: false,
@@ -384,20 +379,6 @@ export class MergeConsent {
     if ((await this.deps.setting(target.project)) === 'never')
       return { allowed: false, reason: 'never', sentence: 'This project is now set to never let ferrets merge.' };
     return { allowed: true, source };
-  }
-
-  /** The refusal when the judge has not passed this head, or `undefined` when it has. */
-  async #unreviewed(target: MergeTarget): Promise<MergeVerdict | undefined> {
-    const proof = await this.deps.reviewProof(target);
-    if (proof.passed) return undefined;
-    return {
-      allowed: false,
-      reason: 'unreviewed',
-      sentence:
-        proof.loopsOff === true
-          ? `No ferret merges this pull request: ${proof.why}. Ask the owner to merge it on GitHub.`
-          : `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
-    };
   }
 
   /** Revalidate and durably spend one approval BEFORE sending, including uncertain delivery. */

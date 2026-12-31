@@ -1855,8 +1855,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
 
 **The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its
-pull request. The judge's pass on that head is needed for every ferret merge, grant or not, so a task that never ran rounds is
-merged by the owner. Git accounts reads the topic's word from here
+pull request. The judge's pass on the head is no condition of a ferret's merge, grant or not: the rounds are a tool the lead may use, never a gate.
+Git accounts reads the topic's word from here
 (the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
 consent".
 
