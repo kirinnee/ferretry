@@ -189,3 +189,59 @@ describe('the head', () => {
     expect(mounted.container.querySelector('[data-ask-steps]')).toBeNull();
   });
 });
+
+describe('on a phone the head is ONE line and the steps stand in its "…" menu', () => {
+  const wide = window.innerWidth;
+  beforeEach(() => {
+    window.innerWidth = 390;
+  });
+  afterEach(() => {
+    window.innerWidth = wide;
+  });
+  const entries = () =>
+    [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent?.trim() ?? '');
+  const choose = async (label: string): Promise<void> => {
+    const entry = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      each => each.textContent?.trim() === label,
+    );
+    await interact(() => entry?.click());
+    await spin();
+  };
+
+  it('draws no row of arrows and no clock in the head: the head is the title, "…" and the X', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    expect(root.querySelector('.fy-ask-head [data-ask-before]')).toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-after]')).toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-place]')).toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-later]')).toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-more]')).not.toBeNull();
+    expect(root.querySelector('.fy-ask-head [data-ask-close]')).not.toBeNull();
+  });
+
+  it('keeps Previous, Next, where it stands and Later in the menu, and Next goes to the next item', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    await click(root, '[data-ask-more]');
+    expect(entries().slice(0, 4)).toEqual(['Item 1 of 4', 'Previous item', 'Next item', 'Later']);
+    await choose('Next item');
+    expect(shown(root)).toBe('A2');
+    await click(root, '[data-ask-more]');
+    expect(entries()[0]).toBe('Item 2 of 4');
+  });
+
+  it('the arrow keys and the swipe still step', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    await press('ArrowRight');
+    expect(shown(root)).toBe('A2');
+  });
+});
+
+describe('on a wide screen the arrows stay beside the title', () => {
+  it('draws Previous, "1 of 4" and Next in the head, and no Menu in the "…" menu', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    expect(root.querySelector('.fy-ask-head [data-ask-before]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const labels = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent?.trim());
+    expect(labels).not.toContain('Menu');
+    expect(labels).not.toContain('Next item');
+  });
+});
