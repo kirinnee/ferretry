@@ -3,7 +3,8 @@
  * said only while those rows are older than ten seconds and nothing live has landed; a young held body, and a live one,
  * say nothing.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { staleMarkGrace } from '@ferretry/app/ui';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import { RouterProvider } from '@ferretry/app/testing';
 import type { ScreenRef } from '@ferretry/app';
@@ -17,6 +18,14 @@ const SCREENS: readonly ScreenRef[] = [
 ];
 
 let mounted: Mounted | undefined;
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
+
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;

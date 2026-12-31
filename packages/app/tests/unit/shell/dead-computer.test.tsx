@@ -405,7 +405,7 @@ describe('an overlay of a computer that does not answer', () => {
     expect(document.querySelector('[data-overlay-screen]')).not.toBeNull();
     const bars = document.querySelectorAll('[data-dead-bar]');
     expect(bars.length).toBe(1);
-    expect(bars[0]?.closest('[data-slot="status"]')).not.toBeNull();
+    expect(bars[0]?.closest('[data-slot="status-float"]')).not.toBeNull();
     expect(document.querySelector('.fy-overlay__body [data-dead-bar]')).toBeNull();
     await view.unmount();
   });
