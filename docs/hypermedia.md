@@ -508,6 +508,9 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
 - **The chat's door is never lent.** A `mermaid` or `fy-render` fence is a block of ours and no part of Durian Markdown: outside the chat it is the code it is.
   `WorkProse` sets its OWN reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer
   too, where a React portal carries the chat's context into the Board.
+- **A file is read from the ferret that WROTE the words** (`WrittenBy`, `ReferenceSurface.mediaOf`). Two ferrets of one repository have the same path in two folders, so
+  a letter in a chat shows the sender's file, a message in the queue the sender's too, and the result of a helper the helper's; a letter this ferret sent and a brief it wrote show
+  its own. Where nobody is known to have written the words (a line of the program's, an old letter with no id) no file is read, and the reason stands in its place.
 - **A changed Markdown file, Rendered, is Durian's own diff viewer, as it is.** In a pull request's files and in a ferret's own changes, `Rendered` on a
   `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
   part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,

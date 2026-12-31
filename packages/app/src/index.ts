@@ -602,6 +602,7 @@ export {
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   useReferenceSurface,
+  WrittenBy,
 } from './references/reference-surface.tsx';
 export {
   type BrowserStatus,

@@ -21,6 +21,7 @@ export {
   useReferenceSurface,
   useScreenHref,
   WorkProse,
+  WrittenBy,
 } from '@ferretry/app';
 export {
   ActionButton,

@@ -24,12 +24,12 @@
  * fy-render blocks draw through Conversation's own fences — only where `HypermediaProse`
  * reads this surface's `fences`; Markdown never draws one, though this surface is spread into every Markdown in the chat — and a `card` block asks this
  * daemon's board; a media block's `src: @path` is read through the same client and the same grants an `@file` is proved
- * with, and so is a picture, a sound, a film or a PDF a text shows (`media`, Ferrets’ one reader). Every destination is in this daemon, so a reference cannot open another daemon's anything.
+ * with, and so is a picture, a sound, a film or a PDF a text shows (`media`, Ferrets’ one reader; `mediaOf` for the words of another ferret). Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
 import { createSurfaceReferenceResolver, type ReferenceProofs, type ReferenceSurface } from '@ferretry/app';
 import {
-  ferretMedia,
+  heldFerretMedia,
   type FerretsFileOpen,
   openReferencedFile,
   provedAgentReference,
@@ -102,7 +102,12 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
       : async (path, signal, folder) => await readFerretFile(client, ferretId, path, cwd, signal, folder);
   return {
     fences: fyRenderFences({ cardEmbed: { daemon: daemonId }, readWorkspaceMedia: readMedia }),
-    ...(readMedia === undefined ? {} : { media: ferretMedia(readMedia) }),
+    ...(client === undefined
+      ? {}
+      : {
+          media: heldFerretMedia(client, ferretId, cwd),
+          mediaOf: ferret => heldFerretMedia(client, ferret, fleet?.folders.get(ferret)),
+        }),
     surfaceReferenceResolver: createSurfaceReferenceResolver({ daemonId, sessionId: ferretId }, undefined, undefined),
     ...(fleet === undefined
       ? {}

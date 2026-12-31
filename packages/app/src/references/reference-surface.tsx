@@ -19,7 +19,7 @@
  * contracts, which the shell does not import.
  */
 
-import { createContext, type ReactNode, useContext } from 'react';
+import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import type { MarkdownAstFenceNode, MarkdownProps } from '../prose/markdown.tsx';
 
 /**
@@ -65,6 +65,8 @@ export interface PageLink {
 export type ReferenceSurface = Omit<MarkdownProps, 'text' | 'className' | 'copyable'> & {
   readonly fences?: ReferenceFences;
   readonly media?: ReferenceMedia;
+  /** The same door for the files of ANOTHER ferret of this machine, by its id: its words stand in this one's chat, and name its own files ({@link WrittenBy}). */
+  readonly mediaOf?: (ferret: string) => ReferenceMedia;
   /**
    * Lent only by a document of several pages, round the text of the page it shows: what a relative link written there (`rain.md#why`)
    * stands for, or `null` when it is no page of this document (it is then its words). It names no file, no address and no other
@@ -89,4 +91,19 @@ export function ReferenceSurfaceProvider({
   readonly children: ReactNode;
 }) {
   return <ReferenceSurfaceContext.Provider value={surface}>{children}</ReferenceSurfaceContext.Provider>;
+}
+
+/**
+ * WORDS OF ANOTHER FERRET, standing in this one's chat (a letter it sent, the result of a helper). Two ferrets of one repository have the same paths in
+ * two folders, so a file these words show is read from the ferret that WROTE them; with nobody known to have written them (`ferret` is
+ * `undefined`: the program's own words, an old letter with no id) from nobody, and the reason stands in the file's place.
+ */
+export function WrittenBy({ ferret, children }: { readonly ferret: string | undefined; readonly children: ReactNode }) {
+  const surface = useReferenceSurface();
+  const theirs = useMemo((): ReferenceSurface => {
+    const { media: _own, ...rest } = surface;
+    const media = ferret === undefined ? undefined : surface.mediaOf?.(ferret);
+    return media === undefined ? rest : { ...rest, media };
+  }, [surface, ferret]);
+  return <ReferenceSurfaceProvider surface={theirs}>{children}</ReferenceSurfaceProvider>;
 }

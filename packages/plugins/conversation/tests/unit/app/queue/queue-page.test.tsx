@@ -596,3 +596,9 @@ for (const fail of [false, true]) {
     if (fail) expect(text(row())).toContain('Cancel refused');
   });
 }
+
+test('a waiting message names the ferret that wrote it by its id; a person’s and the program’s name none', () => {
+  expect(queued('q1', 'queued', { sender: 'agent', from: 'f-torrey', fromName: 'torrey' }).senderId).toBe('f-torrey');
+  expect(queued('q2', 'queued').senderId).toBeUndefined();
+  expect(queued('q3', 'queued', { sender: 'daemon', from: 'f-torrey' }).senderId).toBeUndefined();
+});

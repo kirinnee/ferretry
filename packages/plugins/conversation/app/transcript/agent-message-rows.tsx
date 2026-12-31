@@ -26,7 +26,7 @@ import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { Markdown } from '@ferretry/app';
-import { type ReferenceSurface, useReferenceSurface } from '@ferretry/app';
+import { type ReferenceSurface, useReferenceSurface, WrittenBy } from '@ferretry/app';
 import { MessageFooter } from '../chat/send-receipt.tsx';
 
 /**
@@ -160,15 +160,17 @@ export function PeerMessageRow({
         <MessageFooter clock={clockOfInstant(entry.at)} record={entry.send} side="other" />
       </header>
       <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
-        {body ??
-          (files === null ? (
-            <LetterWords className="fy-peer-body" text={framed} />
-          ) : (
-            <>
-              {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
-              <HandoffFiles attachments={files.attachments} source={filesSource} />
-            </>
-          ))}
+        <WrittenBy ferret={peer.sessionId}>
+          {body ??
+            (files === null ? (
+              <LetterWords className="fy-peer-body" text={framed} />
+            ) : (
+              <>
+                {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
+                <HandoffFiles attachments={files.attachments} source={filesSource} />
+              </>
+            ))}
+        </WrittenBy>
       </PeerBody>
       <button
         aria-controls={detailId}
@@ -196,7 +198,9 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <LetterWords className="fy-system-text" text={framed.body} />
+      <WrittenBy ferret={undefined}>
+        <LetterWords className="fy-system-text" text={framed.body} />
+      </WrittenBy>
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
     </div>
   );
@@ -335,7 +339,9 @@ export function BoardNudgeRow({
       <span className="fy-system-label" data-sender-chip>
         Board
       </span>
-      <LetterWords className="fy-system-text" text={linkNudgePullRequests(stripFraming(text).body, tasks)} />
+      <WrittenBy ferret={undefined}>
+        <LetterWords className="fy-system-text" text={linkNudgePullRequests(stripFraming(text).body, tasks)} />
+      </WrittenBy>
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
     </div>
   );

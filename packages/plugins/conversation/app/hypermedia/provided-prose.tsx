@@ -19,9 +19,11 @@ export function ProvidedProse({
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
   // The door for a drawing of another kind than Durian's is the chat's alone, whatever this stands in.
-  const { fences: _door, ...lent } = useReferenceSurface();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: what the surface lends, one by one: `lent` itself is a new object each time
-  const surface = useMemo(() => lent, Object.values(lent));
+  const around = useReferenceSurface();
+  const surface = useMemo(() => {
+    const { fences: _door, ...lent } = around;
+    return lent;
+  }, [around]);
   return (
     <ReferenceSurfaceProvider surface={surface}>
       {/* Asked FIRST: a stranger's `<voice>`, and one a person typed, is the text it is: nothing is cut out of it as a spoken line, and no plugin is handed it. */}
