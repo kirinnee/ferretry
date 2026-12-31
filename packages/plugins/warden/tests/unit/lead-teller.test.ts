@@ -1314,7 +1314,7 @@ describe('a lead that never reads its notice', () => {
     should(given[0]).match({
       sessionId: 'child',
       subject: /does not answer$/,
-      why: /no lead has helped it in 30 minutes/,
+      why: /no lead has helped it in 10 minutes/,
     });
     should(given[1]).be.undefined();
     should(h.nudges[0]?.message).containEql('fy send child');

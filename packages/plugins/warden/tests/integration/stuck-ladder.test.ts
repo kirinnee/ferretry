@@ -633,15 +633,15 @@ describe('one ferret that hangs is one case', () => {
     }
   };
 
-  it('should be one ordinary message to the lead the owner chats with, and nothing on the agenda for thirty minutes', async () => {
+  it('should be one ordinary message to the lead the owner chats with, and nothing on the agenda for ten minutes', async () => {
     const w = world({ chats: true, config: quiet });
-    await watch(w, 45);
+    await watch(w, 30);
     should(w.pressed).eql(['f1']);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     should(await w.items()).eql([]);
   });
 
-  it('should be ONE item when the lead has the word, does nothing for thirty minutes and nobody is above', async () => {
+  it('should be ONE item when the lead has the word, does nothing for ten minutes and nobody is above', async () => {
     for (const chats of [true, undefined] as const) {
       const w = world({ ...(chats === undefined ? { rests: true as const } : { chats }), config: quiet });
       await watch(w, 75);
@@ -651,9 +651,9 @@ describe('one ferret that hangs is one case', () => {
     }
   });
 
-  it('should be ONE item when that lead does not take it for thirty minutes and nobody is above, gone once the ferret works again', async () => {
+  it('should be ONE item when that lead does not take it for ten minutes and nobody is above, gone once the ferret works again', async () => {
     const w = world({ chats: 'deaf', config: quiet });
-    await watch(w, 35);
+    await watch(w, 30);
     should(await w.items()).eql([]);
     await watch(w, 25);
     const items = await w.items();
@@ -674,7 +674,7 @@ describe('one ferret that hangs is one case', () => {
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
     should(await w.items()).eql([]);
     w.atLead.words = false;
-    await watch(w, 15);
+    await watch(w, 5);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     should(await w.items()).eql([]);
   });
@@ -685,7 +685,7 @@ describe('one ferret that hangs is one case', () => {
     await watch(w, 65);
     should(await w.items()).eql([]);
     w.atLead.busy = false;
-    await watch(w, 15);
+    await watch(w, 5);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
     should(await w.items()).eql([]);
   });
@@ -711,7 +711,7 @@ describe('one ferret that hangs is one case', () => {
   it('should go to the lead first also where the Warden may not nudge, and be one item for a ferret nobody leads', async () => {
     const mayNot = { ...quiet, mayActAlone: { kill: false, nudge: false } };
     const led = world({ chats: true, config: mayNot });
-    await watch(led, 40);
+    await watch(led, 25);
     should((await led.typedTo('boss')).filter(text => text.includes('The Warden did nothing to it'))).have.length(1);
     should(await led.items()).eql([]);
     for (const config of [quiet, mayNot]) {

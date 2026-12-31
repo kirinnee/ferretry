@@ -194,7 +194,7 @@ describe('a word for a lead the owner chats with', () => {
 });
 
 describe('to the parent, then to the parent', () => {
-  it('should go to the next lead above after thirty minutes, and never to the owner while one is there', async () => {
+  it('should go to the next lead above after ten minutes, and never to the owner while one is there', async () => {
     const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' });
     w.held.add('chat');
     await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
@@ -286,12 +286,12 @@ describe('to the parent, then to the parent', () => {
     for (let at = 0; at < count; at += 1) await w.later(MIN);
   };
 
-  it('should go to the lead above after thirty minutes also while the owner is at the first one', async () => {
+  it('should go to the lead above after ten minutes also while the owner is at the first one', async () => {
     for (const set of Object.values(atIt)) {
       const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' });
       set(w, true);
       await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
-      await minutes(w, 30);
+      await minutes(w, 10);
       should(w.passive).eql([]);
       await minutes(w, 1);
       should(w.passive).eql([{ lead: 'boss', message: 'alpha stopped' }]);
@@ -327,14 +327,14 @@ describe('to the parent, then to the parent', () => {
     }
   });
 
-  it('should give the lead its half hour again after the owner let go, before they hear it', async () => {
+  it('should give the lead its ten minutes again after the owner let go, before they hear it', async () => {
     const w = world(CHAT);
     w.held.add('chat');
     await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
     await minutes(w, 60);
     w.held.clear();
     w.answer = 'no';
-    await minutes(w, 29);
+    await minutes(w, 9);
     should(w.owner).eql([]);
     await minutes(w, 2);
     should(w.owner).have.length(1);
@@ -379,13 +379,13 @@ describe('to the parent, then to the parent', () => {
       const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss', mode }, { id: 'kid', parent: 'chat' });
       w.hangs.add('kid');
       await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
-      await minutes(w, 30);
+      await minutes(w, 10);
       const heard = () => w.sent.map(each => each.lead);
       should(heard()).eql(['chat']);
       await minutes(w, 4);
       should(heard()).eql(['chat', 'boss']);
       should(w.hung).eql([]);
-      await minutes(w, 32);
+      await minutes(w, 12);
       should(w.hung).eql(['kid hangs']);
       await minutes(w, 120);
       should([heard(), w.hung, w.owner, w.passive]).eql([['chat', 'boss'], ['kid hangs'], [], []]);
@@ -409,7 +409,7 @@ describe('to the parent, then to the parent', () => {
     }
   });
 
-  it('should wait for a lead in the middle of a turn, thirty minutes from its end, two hours at most', async () => {
+  it('should wait for a lead in the middle of a turn, ten minutes from its end, two hours at most', async () => {
     const untaken = async (busyFor: number, whole: number) => {
       const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
       w.answer = 'busy';
@@ -420,8 +420,8 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, whole - busyFor);
       return [...early, w.passive.length, w.owner.length];
     };
-    should(await untaken(40, 65)).eql([0, 0, 0, 0]);
-    should(await untaken(40, 75)).eql([0, 0, 1, 0]);
+    should(await untaken(40, 45)).eql([0, 0, 0, 0]);
+    should(await untaken(40, 55)).eql([0, 0, 1, 0]);
     should(await untaken(125, 125)).eql([1, 0, 1, 0]);
 
     // The usual end: it gets it when the turn is over, once, and nobody else hears.
@@ -466,6 +466,26 @@ describe('to the parent, then to the parent', () => {
     Object.assign(w, { fleet, whole: true });
     await minutes(w, 2);
     should([w.sent.length, w.hung]).eql([1, ['kid hangs']]);
+  });
+
+  it('should count only the lead’s own time once it has the word: ten minutes from the end of its turn', async () => {
+    should(CHAT_LEAD_UNREAD_MS).equal(10 * MIN);
+    const w = world(CHAT, { id: 'kid', parent: 'chat' });
+    const [chat, kid] = w.fleet as [WardenSessionView, WardenSessionView];
+    const turn = (turnState: 'working' | 'your-turn'): void => {
+      const turnStateAt = new Date(w.now).toISOString();
+      w.fleet = [{ ...chat, state: { ...chat.state, turnState, turnStateAt } }, kid];
+    };
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    await minutes(w, 1);
+    turn('working');
+    await minutes(w, 14);
+    turn('your-turn');
+    await minutes(w, 9);
+    should(w.hung).eql([]);
+    await minutes(w, 1);
+    should(w.hung).eql(['kid hangs']);
   });
 
   it('should leave a lead in the middle of a turn its time, two hours at most', async () => {

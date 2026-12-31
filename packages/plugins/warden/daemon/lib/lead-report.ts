@@ -18,6 +18,7 @@
  * Pure: no IO, no clock, no globals.
  */
 
+import { STOP_STEP_MS, stopMinutes } from '../../contract/stops.ts';
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
 import { instantMs, pacificOf } from './time.ts';
@@ -906,7 +907,7 @@ export function leadMessage(report: LeadReport): string {
     ...report.options.map((option, index) => optionLine(option, index + 1, 'lead')),
     `You lead this ferret. Respect any owner decision or approval above when choosing what to do. ${
       report.needsAct === true
-        ? 'No reply is needed, but an act is: while it hangs and you have not stopped it, started it again or sent it anything in 30 minutes, the next lead above hears it.'
+        ? `No reply is needed, but an act is: while it hangs and you have not stopped it, started it again or sent it anything in ${stopMinutes(STOP_STEP_MS)}, the next lead above hears it.`
         : 'No reply is needed.'
     }`,
   ].join('\n');
@@ -919,7 +920,7 @@ export const UNREAD_TAIL =
   'Nothing to answer: the lead did not read its notice in 30 minutes, so the Warden is telling you.';
 
 /** The same for a ferret that hangs, whether a lead had the word and could not help or none could be given it. */
-export const NO_HELP_TAIL = 'Nothing to answer: no lead has helped it in 30 minutes, so the Warden is telling you.';
+export const NO_HELP_TAIL = `Nothing to answer: no lead has helped it in ${stopMinutes(STOP_STEP_MS)}, so the Warden is telling you.`;
 
 /** What went wrong, as a title predicate after the ferret's name (at most 27 characters, so the title fits in 50). */
 const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend_cap'>, string>> = {

@@ -10,6 +10,7 @@
  *
  * Pure: the fleet arrives through the argument.
  */
+import { instantMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** More generations than a real lineage has: a loop in the records ends here, never spins. */
@@ -33,6 +34,16 @@ export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessi
     current = lead;
   }
   return undefined;
+}
+
+/**
+ * How much of its OWN time a lead has had since an instant: the middle of a turn counts for nothing, and a turn that ended since then
+ * begins it anew. A lead whose turn is not known has had all of it.
+ */
+export function ownTimeMs(lead: WardenSessionView | undefined, sinceMs: number, nowMs: number): number {
+  const { turnState, turnStateAt } = lead?.state ?? {};
+  if (turnState === 'working') return 0;
+  return nowMs - Math.max(sinceMs, turnState === 'your-turn' ? (instantMs(turnStateAt) ?? 0) : 0);
 }
 
 /** Whether the line above a ferret ends at a record that was not read: who leads it is then not known. */

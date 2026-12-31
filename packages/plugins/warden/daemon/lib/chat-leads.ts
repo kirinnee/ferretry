@@ -10,26 +10,27 @@
  * above it, and so do those of a lead that ended. The owner hears only when no lead is left, in one quiet notice.
  *
  * WHILE THE OWNER IS AT THE LEAD (their hold, their words in its box, a question open to them) the next lead above still hears it after
- * those thirty minutes. Where none is above, the owner does not: the lead gets it when they let go, or they hear it after
+ * those ten minutes. Where none is above, the owner does not: the lead gets it when they let go, or they hear it after
  * {@link CHAT_LEAD_HIS_MS}, so half a sentence left in a box hides nothing for long.
  *
- * A LEAD IN THE MIDDLE OF A TURN gets it when that ends, so its half hour begins then, {@link CHAT_LEAD_HIS_MS} after the first try at most.
+ * A LEAD IN THE MIDDLE OF A TURN gets it when that ends, so its ten minutes begin then, {@link CHAT_LEAD_HIS_MS} after the first try at most.
  *
  * A FERRET THAT HANGS (`hang`) is not over because its lead has the word: while it still hangs {@link CHAT_LEAD_UNREAD_MS} later and
- * the lead neither sent it anything nor is in the middle of a turn, the next lead above hears it, and so on. It keeps the notice of its
+ * the lead did not send it anything, the next lead above hears it, and so on; a turn of the lead counts for nothing here too. It keeps the notice of its
  * own for the end, one for each such ferret, and its word is dropped once it shows life again or is stopped. One the Warden stopped is
  * told in the same way, and is over once a lead has the word: it may leave it stopped.
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { leadsAbove, lineIsCut } from './lead.ts';
+import { STOP_STEP_MS } from '../../contract/stops.ts';
+import { leadsAbove, lineIsCut, ownTimeMs } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long the first word waits for others to go with it: the same minute a ferret's message waits. */
 export const CHAT_LEAD_WINDOW_MS = 60_000;
-/** How long a lead may leave its words untaken before the next one above it is told. */
-export const CHAT_LEAD_UNREAD_MS = 30 * 60_000;
+/** How long a lead has before the next one above it is told: the same ten minutes as for a stop that waits for its answer. */
+export const CHAT_LEAD_UNREAD_MS = STOP_STEP_MS;
 /** With no lead above: how long the owner's own hold or words at the lead keep its words from being their notice. */
 export const CHAT_LEAD_HIS_MS = 2 * 60 * 60_000;
 /** How long the lead is left alone once the owner was found there. */
@@ -285,7 +286,7 @@ export class ChatLeads {
     const waited = now - sending.tried;
     const untaken = now - Math.max(sending.tried, busy ?? 0);
     if (words.length > 0 && !ended && untaken < CHAT_LEAD_UNREAD_MS && waited < CHAT_LEAD_HIS_MS) return;
-    // Once the owner let go the lead has its half hour again before they hear it.
+    // Once the owner let go the lead has its ten minutes again before they hear it.
     const free = ended || his === undefined || now - his >= CHAT_LEAD_UNREAD_MS;
     const ownerToo = waited >= CHAT_LEAD_HIS_MS || (free && (await this.lineKnown(lead, fleet)));
     const stand = words.filter(word => !over.has(word.id));
@@ -305,9 +306,9 @@ export class ChatLeads {
     const ended =
       over || (ferret === undefined ? await this.ports.rosterWhole() : isTerminalStatus(ferret.state.status));
     const had = this.ports.nowMs() - at;
-    // A turn of its own that still runs may be about it; one that never ends is no answer either.
-    const busy = fleet.get(lead)?.state.turnState === 'working' && had < CHAT_LEAD_HIS_MS;
-    if (!ended && (had < CHAT_LEAD_UNREAD_MS || busy)) return;
+    // A turn of its own may be about it; one that never ends is no answer either.
+    const own = ownTimeMs(fleet.get(lead), at, at + had);
+    if (!ended && own < CHAT_LEAD_UNREAD_MS && had < CHAT_LEAD_HIS_MS) return;
     const done = ended || (await this.ports.leadSent(lead, id, tried).catch(() => false));
     const ownerToo = had >= CHAT_LEAD_HIS_MS || (await this.lineKnown(lead, fleet));
     if (!done && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;
