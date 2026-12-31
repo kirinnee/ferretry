@@ -38,6 +38,8 @@ function fixture(files: Map<string, QueuedStart>) {
     above: undefined as string | undefined,
     refuse: false,
     now: Date.parse('2026-12-22T10:06:00.000Z'),
+    /** The waiting ferret whose request cannot be read. */
+    damaged: undefined as string | undefined,
     release: undefined as (() => Promise<void>) | undefined,
     failure: undefined as StartFailure | undefined,
   };
@@ -48,7 +50,10 @@ function fixture(files: Map<string, QueuedStart>) {
     save: async (ferret, document) => {
       files.set(ferret, document);
     },
-    read: async ferret => files.get(ferret),
+    read: async ferret => {
+      if (state.damaged === ferret) throw new Error('damaged');
+      return files.get(ferret);
+    },
     remove: async ferret => {
       files.delete(ferret);
     },
@@ -177,6 +182,20 @@ describe('one look at the line', () => {
     f.state.refuse = false;
     await f.tick.run(signal);
     expect(f.line.ofLead(ferretId('top'))).toHaveLength(2);
+  });
+
+  test('a helper whose request cannot be read when its lead ends is stopped, and the others go to the next lead', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.leads.set('lead', 'ended');
+    f.state.leads.set('top', 'alive');
+    f.state.above = 'top';
+    f.state.damaged = 'a';
+    await f.tick.run(signal);
+    f.state.now += LEAD_ENDED_GRACE_MS;
+    await f.tick.run(signal);
+    expect(f.stopped).toEqual([{ ferret: 'a', reason: 'its waiting request could not be read' }]);
+    expect(f.line.ofLead(ferretId('top')).map(String)).toEqual(['b']);
   });
 
   test('a lead that went down like a crash is waited for (minutes), and a helper is never released while its lead is down', async () => {

@@ -1270,7 +1270,7 @@ the Warden's stuck work and its "nobody working on it" stay silent too, and its 
 
 | It stands because                                | The line                                                         | Until                                                                                                      |
 | ------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| its project has no free place                    | `Waits for a free place in its project`                          | there is one: it goes on by itself                                                                         |
+| its project has no free place                    | `Waits for a free place in its project`                          | there is one: it goes on by itself. One whose start was refused waits for no place, until somebody moves it                                                                         |
 | its ferret stands in the line of starts          | `Waits for the computer, 2 ahead of it`                          | that ferret starts; its usual time begins then                                                             |
 | the Board tries again to start one               | `Waits for the computer, and starts by itself`                   | there is room. When it has not tried for an hour, it is no reason                                          |
 | another task has to be finished first            | `Waits for another task`                                         | that one is finished. A wait that can never end is no such reason                                          |
@@ -1278,8 +1278,8 @@ the Warden's stuck work and its "nobody working on it" stay silent too, and its 
 | a question about it is open                      | `Waits for an answer`                                            | it is answered. With no question open and no ferret left to ask one, it is no reason                       |
 | it was put off                                   | `Put off until a date`                                           | the date has come                                                                                          |
 | it waits for something else                      | `Waits for something outside the board`                          | that is freed, and only while a ferret of it lives                                                         |
-| its ferret said that it waits, or works for long | `Its ferret waits until Mar 4, 4:00 PM PST`, or for whom or what | that hour, and a day at most                                                                               |
-| its lead was told                                | `Its lead was told`                                              | something changes on the task, or the lead's time is over (one `staleAfter`; of an orphaned task: it ends) |
+| its ferret said that it waits, or works for long | `Its ferret waits until Mar 4, 4:00 PM PST`, or for whom or what | that hour, and a day at most after the last touch of the task, also when the word is said again                                                                               |
+| its lead was told                                | `Its lead was told`                                              | something changes on the task, that lead ends, or its time is over (one `staleAfter`; an orphaned task has no such time) |
 | its ferret is at work on something else          | `Its ferret works on something else first`                       | that ferret rests, and at most a day after the last touch, or after the word to its lead                   |
 
 Only a task that may rest for less than a day waits its turn behind another one of its ferret. When that ferret comes to rest, the task's usual time begins

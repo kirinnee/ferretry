@@ -247,15 +247,18 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(told).eql([2 * PERIOD]);
   });
 
-  it('should name to the board every task whose lead was told, and no item and no task nobody was told about', () => {
+  it('should name to the board every task whose lead was told and lives, and no item and no task nobody was told about', () => {
     const memory = memoryOf({
       'task:F1': { since: at(0), lead: at(9), told: 'lead' },
       'task:F2': { since: at(0), lead: at(9) },
       'task:F3': { since: at(0) },
+      'task:F4': { since: at(0), lead: at(9), told: 'ended' },
+      'task:F5': { since: at(0), lead: at(9), told: 'gone' },
       'item:A1': { since: at(0), lead: at(9), told: 'lead' },
     });
-    should(leadsHeard(memory)).eql([{ task: 'F1', at: at(9) }]);
-    should(leadsHeard(undefined)).eql([]);
+    const fleet = [session({ id: 'lead', status: 'running' }), session({ id: 'ended', status: 'stopped' })];
+    should(leadsHeard(memory, fleet)).eql([{ task: 'F1', at: at(9) }]);
+    should(leadsHeard(undefined, fleet)).eql([]);
   });
 
   it('should list the task of a ferret nobody leads one period after that ferret was told, and say so', () => {

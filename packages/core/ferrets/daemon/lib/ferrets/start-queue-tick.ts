@@ -35,6 +35,9 @@ export const CPU_ONLY_AFTER_MS = 5 * 60_000;
 /** After such a start the next one waits this long, so a busy machine gets one helper at a time (and a restart is no burst). */
 export const CPU_ONLY_EVERY_MS = 2 * 60_000;
 
+/** Why a waiting start is stopped that nothing can start any more. */
+const UNREADABLE = 'its waiting request could not be read';
+
 /** What the tick stands on, each through its one owner. */
 export interface StartQueueTickPorts {
   readonly line: StartLine;
@@ -105,7 +108,7 @@ export class StartQueueTick {
       const { unreadable } = await this.ports.line.rebuild(this.ports.candidates());
       this.rebuilt = true;
       for (const id of unreadable)
-        await this.ports.stop(id, 'its waiting request could not be read').catch(() => undefined);
+        await this.ports.stop(id, UNREADABLE).catch(() => undefined);
       this.spaceCpuOnly();
       return;
     }
@@ -155,6 +158,20 @@ export class StartQueueTick {
     return this.cpuOnlyLooks >= 12 && this.lastCpuOnlyAt !== undefined && now - this.lastCpuOnlyAt >= CPU_ONLY_EVERY_MS;
   }
 
+  /**
+   * One waiting start goes to the next lead above. When that could not be written now it is tried again at the next look: nothing is lost,
+   * it waits. One that still stands in the line with its old lead, though nothing failed, has a request that cannot be read: nothing can
+   * ever start it, so it is stopped.
+   */
+  private async giveTo(id: FerretId, from: FerretId, above: FerretId): Promise<void> {
+    const given = await this.ports.leadBy(id, above).catch((): undefined => {
+      this.ports.log.warn('a waiting start could not be given to the next lead', { ferret: id });
+      return undefined;
+    });
+    if (given === false && this.ports.line.ofLead(from).includes(id))
+      await this.ports.stop(id, UNREADABLE).catch(() => undefined);
+  }
+
   /** The waiting helpers of a lead that is not up go to the next one above, or are cancelled, once its end has stood long enough for what it was. */
   private async passOn(signal: AbortSignal): Promise<void> {
     const now = this.ports.nowMs();
@@ -173,11 +190,7 @@ export class StartQueueTick {
       const above = this.ports.leadAbove(lead);
       for (const id of this.ports.line.ofLead(lead))
         if (above === undefined) await this.ports.stop(id, 'its lead is gone').catch(() => undefined);
-        // One that could not be passed on now is tried again at the next look: nothing is lost, it waits.
-        else
-          await this.ports.leadBy(id, above).catch(() => {
-            this.ports.log.warn('a waiting start could not be given to the next lead', { ferret: id });
-          });
+        else await this.giveTo(id, lead, above);
     }
   }
 }

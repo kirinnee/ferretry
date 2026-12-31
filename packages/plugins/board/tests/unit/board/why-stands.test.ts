@@ -77,6 +77,21 @@ describe('why a task stands', () => {
     should(read([full])).eql(['idle', 'Waits for a free place in its project']);
   });
 
+  it('should not wait for a place when its start was refused, until somebody moves it', () => {
+    const refused = (after: number) =>
+      task(20 * DAY, {
+        work: {
+          kind: 'act',
+          stage: 'stalled',
+          resumeTo: 'work',
+          intent: { id: 1, key: 'k', outcome: { kind: 'refused', code: 'start-refused', why: 'five tries', after } },
+        } as never,
+      });
+    should(read([refused(1)])).eql(['stale', undefined]);
+    // Its one event came after the refusal: somebody moved it, and it is planned again.
+    should(read([refused(0)])).eql(['idle', 'Waits for a free place in its project']);
+  });
+
   it('should wait for the computer while its ferret stands in the line of starts, and say how many are ahead', () => {
     should(read([task(5 * HOUR)], [starting(LINE)])).eql(['idle', 'Waits for the computer, 2 ahead of it']);
     should(read([task(5 * HOUR)], [starting('waits for disk space, it is next, starts by itself')])).eql([
@@ -166,11 +181,8 @@ describe('why a task stands', () => {
   });
 
   it('should believe its ferret that it waits or works on purpose, until the hour it named and a day at most', () => {
-    const says = (word: object, more: Partial<FerretLiveness> = {}) =>
-      read(
-        [task(3 * DAY)],
-        [liveSession('child', { word: { does: 'waits', since: ago(HOUR), ...word } as never, ...more })],
-      );
+    const says = (word: object, age = 5 * HOUR) =>
+      read([task(age)], [liveSession('child', { word: { does: 'waits', since: ago(HOUR), ...word } as never })]);
     const until = new Date(NOW_MS + HOUR).toISOString();
     should(says({ until })[1]).match(/^Its ferret waits until \w{3} \d+, \d+:\d\d [AP]M P[DS]T$/u);
     should(says({ until, does: 'works' })[1]).startWith('Its ferret works until ');
@@ -183,6 +195,10 @@ describe('why a task stands', () => {
     should(says({ until: ago(60_000) })).eql(['stale', undefined]);
     should(says({ since: ago(25 * HOUR), until })).eql(['stale', undefined]);
     should(says({ since: ago(25 * HOUR) })).eql(['stale', undefined]);
+    // A word said again an hour ago begins no new day: nothing has happened on the task for longer than one.
+    should(says({ until }, 23 * HOUR)[0]).equal('idle');
+    should(says({ until }, 25 * HOUR)).eql(['stale', undefined]);
+    should(says({}, 25 * HOUR)).eql(['stale', undefined]);
   });
 
   it('should be silent while its lead has its time, until that is over or something happens on it', () => {
