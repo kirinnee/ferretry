@@ -78,23 +78,21 @@ describe('the judge’s pass covers a merge only when it is on this head for eve
     });
   });
 
-  test('where no rounds run here the proof says so and names the same reasons as anywhere else', async () => {
-    const off = (base: MergeGrantFacts): MergeGrantFacts => ({ ...base, loopsOff: () => true });
-    expect(await reviewProof(off(facts([task('F1')], [])), REQUEST)).toEqual({
-      passed: false,
-      why: 'the rounds have not passed F1 on this commit',
-      loopsOff: true,
-    });
-    const broken: MergeGrantFacts = {
-      ...off(facts([task('F1')], ['F1'])),
-      judgePassed: async () => {
-        throw new Error('loops down');
+  test('where no rounds run here the proof says so and the board is not read', async () => {
+    const reads: string[] = [];
+    const off: MergeGrantFacts = {
+      ...facts([task('F1')], []),
+      loopsOff: () => true,
+      gate: async () => {
+        reads.push('gate');
+        return undefined;
       },
     };
-    expect(await reviewProof(broken, REQUEST)).toEqual({
+    expect(await reviewProof(off, REQUEST)).toEqual({
       passed: false,
-      why: 'the board or the topic could not be read',
+      why: 'the rounds are off on this machine',
       loopsOff: true,
     });
+    expect(reads).toEqual([]);
   });
 });
