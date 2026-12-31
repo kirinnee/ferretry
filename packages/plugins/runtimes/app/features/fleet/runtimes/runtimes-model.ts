@@ -119,13 +119,11 @@ export const paysWithKey = (login: LoginView | undefined, harness: string): stri
   if (held?.restingParts?.some(part => (part.half === 'claude' ? 'claude-code' : part.half) === harness) === true)
     return undefined;
   const keys = (held?.variables ?? []).flatMap(variable =>
-    variable.kind === 'secret' &&
-    variable.name !== PLAN_TOKEN &&
-    (variable.harness ?? variable.tool ?? harness) === harness
-      ? variable.secrets
-      : [],
+    variable.kind === 'secret' && variable.name !== PLAN_TOKEN ? [variable] : [],
   );
-  const [first, ...more] = new Set(keys);
+  const own = keys.filter(key => (key.harness ?? key.tool ?? harness) === harness);
+  // A tool without a part of its own is given another one's: Kiro's key may stand under `codex:`, and OpenCode borrows a part.
+  const [first, ...more] = new Set((own.length > 0 ? own : keys).flatMap(key => key.secrets));
   if (first === undefined) return undefined;
   return more.length === 0
     ? `This runtime pays with the key ${first}.`

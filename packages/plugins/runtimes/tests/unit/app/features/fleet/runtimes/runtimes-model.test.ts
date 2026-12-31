@@ -733,6 +733,10 @@ describe('paysWithKey', () => {
     ]);
     expect(paysWithKey(halves, 'codex')).toBe('This runtime pays with the key B_KEY.');
     expect(paysWithKey(halves, 'opencode')).toBe('This runtime pays with the key C_KEY.');
+    // Kiro has no part of its own: its key stands under the tool its file is written for.
+    expect(paysWithKey(keyed([secret('KIRO_API_KEY', { harness: 'codex' })]), 'kiro')).toBe(
+      'This runtime pays with the key KIRO_API_KEY.',
+    );
     const resting = (half: string) => keyed([secret('A_KEY')], { restingParts: [{ half }] });
     expect(paysWithKey(resting('codex'), 'codex')).toBeUndefined();
     expect(paysWithKey(resting('claude'), 'claude-code')).toBeUndefined();
