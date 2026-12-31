@@ -227,7 +227,7 @@ it('a card is chosen by the keyboard: one Tab stop, the arrows move the choice a
       outline: getComputedStyle(document.activeElement as Element).outlineStyle,
     }));
     expect(next.checked).not.toBe(first);
-    expect(next.focused).toBe(next.checked);
+    expect(next.focused).toBe(next.checked ?? undefined);
     expect(next.outline, 'the focus ring is drawn').not.toBe('none');
     if (pictures !== undefined)
       await tab.screenshot({ path: join(pictures, 'cards-keyboard-768-light.png'), fullPage: true });

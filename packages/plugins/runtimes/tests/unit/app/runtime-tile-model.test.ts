@@ -325,7 +325,7 @@ describe('cardWords: the three lines of a card', () => {
 
   it('says the name, the window that runs out first as one number, the model and the harness, and when it refills', () => {
     const card = cardWords(
-      optionOf({ fiveHourPercent: 40, weeklyPercent: 13, weeklyResetAt: NOW + 3 * 24 * HOUR }, claude),
+      optionOf({ fiveHourPercent: 5, weeklyPercent: 13, weeklyResetAt: NOW + 3 * 24 * HOUR }, claude),
       NOW,
       false,
     );

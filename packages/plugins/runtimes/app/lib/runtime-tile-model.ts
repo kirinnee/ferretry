@@ -143,7 +143,11 @@ export const tileOrder = (
   usable: (option: AccountPickerOption) => boolean,
   held: readonly string[],
   now: number,
+  /** A login whose reading is too old to trust ranks as one nobody read. */
+  unread: (option: AccountPickerOption) => boolean = () => false,
 ): readonly string[] => {
+  const rankOf = (option: AccountPickerOption): number =>
+    unread(option) ? leftRank(null, now) : leftRank(option.quota, now);
   const present = new Set(options.map(option => option.wrapper));
   const kept = held.filter(wrapper => present.has(wrapper));
   const fresh = options.filter(option => !kept.includes(option.wrapper));
@@ -151,7 +155,7 @@ export const tileOrder = (
     ...kept,
     ...fresh
       .filter(usable)
-      .toSorted((left, right) => leftRank(right.quota, now) - leftRank(left.quota, now))
+      .toSorted((left, right) => rankOf(right) - rankOf(left))
       .map(option => option.wrapper),
     ...fresh.filter(option => !usable(option)).map(option => option.wrapper),
   ];

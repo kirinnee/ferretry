@@ -21,7 +21,6 @@ const box = params.get('box') ?? 'full';
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
-const model = (id: string, label: string) => ({ id, label, available: true, efforts: [] });
 
 const LOGINS = [
   loginView('login-claude-studio', 'ready', { email: 'studio@example.test' }),
@@ -37,7 +36,17 @@ const LOGINS = [
 ];
 
 const sets = (id: string, label: string) => ({
-  modelSet: { source: 'model-set' as const, default: id, models: [model(id, label)] },
+  models: {
+    catalog: {
+      id: 'made-up',
+      label: 'Made up',
+      origin: 'built-in' as const,
+      customIds: false,
+      docs: 'docs/model-catalog.md',
+    },
+    default: id,
+    choices: [{ id, label, available: true, efforts: [] }],
+  },
 });
 const RUNTIMES = [
   runtimeView({ wrapper: 'claude-studio', ...sets('opus-5-6', 'Opus 5.6') }),

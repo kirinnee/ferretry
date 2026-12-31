@@ -6,6 +6,7 @@ import { fullAgain, leftRank, loginLeft } from '../../../app/lib/login-left.ts';
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const row = (fields: Partial<UsageAccountView>): UsageAccountView => ({ agent: 'login-a', ...fields });
 

@@ -366,8 +366,8 @@ describe('the runtime tiles', () => {
 
   it('put the runtime with the most left first, and keep the daemon’s order among equals and unmeasured ones', async () => {
     const { view } = await draw(storeOf(...ROSTER), USED);
-    // Codex C: the tighter window leaves 80; Claude D has no reading (49); Claude A has 10 left.
-    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['codex-c', 'claude-d', 'claude-a']);
+    // Codex C: the tighter window leaves 80; Claude A has 10 left; Claude D has no reading and comes after every one that was read.
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual(['codex-c', 'claude-a', 'claude-d']);
   });
 
   it('fill in the tile drawn first, the one with the most left, when nothing else says which', async () => {
