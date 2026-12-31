@@ -539,7 +539,7 @@ export class Reconciler {
     }
     const full = busyCauseOf(started.error);
     if (full !== undefined) {
-      await this.waitForRoom(task, intent, full);
+      await this.keepForRoom(task, intent, full);
       return 'stop';
     }
     this.ports.diagnostics.warn(`no ferret was started for &${task.id}: ${started.error}`);
@@ -556,7 +556,7 @@ export class Reconciler {
    * The computer has no room now: that is no failed start. No try is counted, however long it lasts, and it is made again a minute later. The task's story and
    * its lead hear it once.
    */
-  private async waitForRoom(task: WorkTask, intent: WorkIntent, cause: BusyCause): Promise<void> {
+  private async keepForRoom(task: WorkTask, intent: WorkIntent, cause: BusyCause): Promise<void> {
     const now = this.ports.now();
     const nextAt = new Date(Date.parse(now) + ROOM_WAIT_MS).toISOString();
     const first = !this.waitedForRoom(intent);
