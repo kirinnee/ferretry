@@ -292,8 +292,9 @@ export default implementDaemon(manifest, {
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
     ] as const)
       kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
-    // A question that stands with another's: what its ferret did not hear is told, and it is open again when the other closed without an answer. One
-    // indexed read when nothing stands.
+    // What an older build joined between ferrets that are not one above the other opens again at its own ferret, once (`reopen-pass.ts`); what the owner said
+    // on the other and its ferret did not hear is handed over. One indexed read when nothing is joined.
+    const resting = { quiet: false };
     for (const [id, schedule] of [
       ['asks-standing', { onceAfterStart: true }],
       ['asks-standing-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
@@ -301,7 +302,7 @@ export default implementDaemon(manifest, {
       kernel.jobs.add({
         id,
         schedule,
-        run: async () => void (await topics.standingPass(warn)),
+        run: async () => void (await topics.reopenPass(warn, undefined, resting)),
       });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
@@ -401,6 +402,7 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            closeItem: async (ref, by, input) => await topics.closeItem(by, ref, input),
             joinedItem: {
               sentence: async ref => await topics.joinedItemSentence(ref),
               say: async (ref, words, meta) => await topics.addWords('asks', ref, words, meta),
@@ -416,7 +418,6 @@ export default implementDaemon(manifest, {
             row: ref => v2.row(ref),
             snooze: (ref, input, meta) => v2.snooze('asks', ref, input, meta),
             close: (ref, input, meta) => v2.close('asks', ref, input, meta),
-            showButton: (ref, meta) => v2.showButton('asks', ref, meta),
           },
           context.reach,
         ),

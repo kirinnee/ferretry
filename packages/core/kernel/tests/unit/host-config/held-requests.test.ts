@@ -213,6 +213,13 @@ describe('the Request for one held edit', () => {
     expect(unknown).toContain("outside Ferretry's agent door");
   });
 
+  test('names the ferret that made it as the one that waits, and nobody where the maker is not known', () => {
+    expect(heldRequestOf(edit('v.yaml', 'e'), { ferret: 'f-wren' }).waiting).toBe('f-wren');
+    expect(heldRequestOf(edit('v.yaml', 'e'), { ferret: 'f-wren', withOwnSave: true }).waiting).toBe('f-wren');
+    expect(heldRequestOf(edit('v.yaml', 'e'), { withOwnSave: true }).waiting).toBeUndefined();
+    expect('waiting' in heldRequestOf(edit('v.yaml', 'e'))).toBe(false);
+  });
+
   test('says a removal is a removal', () => {
     const input = heldRequestOf({ ...edit('voice.yaml', 'e'), removal: true }, undefined);
     expect(input.context.startsWith('The removal of `voice.yaml`')).toBe(true);

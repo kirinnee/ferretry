@@ -114,7 +114,7 @@ export const judgeFits = (lines: readonly FitsLine[], context: FitsContext): rea
     }
     if ((line.kind === 'replaces' || line.kind === 'joins') && !context.ownerSaysYes)
       faults.push(
-        `\`${line.kind} ${ref}\` needs the owner's yes and this plan has none: write \`waits for ${ref}\`, or get the owner’s yes to the plan first (he is asked by itself)`,
+        `\`${line.kind} ${ref}\` needs a yes to the plan, yours or the owner's, and this plan has none: write \`waits for ${ref}\`, or get its yes first`,
       );
   }
   return faults;

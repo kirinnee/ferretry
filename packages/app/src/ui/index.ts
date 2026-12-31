@@ -115,7 +115,6 @@ export { forgetFoldStores } from './fold-store.ts';
 export { useButtonSettle } from '../compose/use-press-settle.ts';
 export { HELD_DECIDE_WORDS, HeldDecideLine } from './held-decide-line.tsx';
 export { WaitsForYourOk } from './waits-for-your-ok.tsx';
-export { ReadToEnd } from './read-to-end.tsx';
 export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
 export {
   lateWords,

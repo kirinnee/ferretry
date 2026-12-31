@@ -4,7 +4,7 @@ import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import type { PrLink, Task } from '../../../contract/index.ts';
 import { targetEvents } from '../../../daemon/lib/board/graph.ts';
-import { UnreviewedAsks } from '../../../daemon/adapters/unreviewed-asks.ts';
+import { raiseOld } from '../../support/old-item.ts';
 import { ACCEPT, LEAVE_OPEN } from '../../../daemon/lib/work/no-review-service.ts';
 import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
@@ -86,19 +86,15 @@ const world = async (work: Record<string, unknown> = {}, title = 'Change the pai
 /** The question an older Board asked about such a task. */
 const old = async (w: Awaited<ReturnType<typeof world>>): Promise<void> => {
   const task = (await w.store.get(w.id as never)) as Task;
-  await new UnreviewedAsks(withAgendas(w.asks.view('board'))).raise(`no-review:${w.id}:v1:unseen:unread`, {
+  await raiseOld(withAgendas(w.asks.view('board')), `no-review:${w.id}:v1:unseen:unread`, {
     task,
-    topic: undefined,
-    about: 'Needs your look',
+    title: 'Needs your look: the badge',
     premise: 'Nobody else has looked at this yet.',
     context: '- It is about money.',
-    whereWeAre: 'It waits at work until you accept it.',
     presses: [
-      { id: ACCEPT, label: 'Accept it', detail: 'It moves to Built on your word.' },
       { id: LEAVE_OPEN, label: 'Leave it open', detail: 'Nothing moves.' },
+      { id: ACCEPT, label: 'Accept it', detail: 'It moves to Built on your word.' },
     ],
-    recommended: LEAVE_OPEN,
-    why: 'Only the ferret that did it has seen it.',
     after: 'Accept moves the task to Built.',
   });
 };
@@ -123,12 +119,12 @@ describe('a lead moves its task, whatever is missing', () => {
     const w = await world({ stage: 'spec', spec: plan });
     const done = await w.move('done');
     expect(done.status).toBe(200);
-    expect(done.body).toContain('Moved without the owner’s yes to its plan');
+    expect(done.body).toContain('Moved without a yes to its plan');
     const task = await w.store.get(w.id as never);
     expect(task?.work.stage).toBe('done');
     expect(task?.work.spec?.approved).toBeUndefined();
     expect(targetEvents(task as Task).approved).toBe(false);
-    expect(await story(w)).toContain('moved without the owner’s yes to its plan');
+    expect(await story(w)).toContain('moved without a yes to its plan');
     await w.host.stop();
   });
 
@@ -176,7 +172,7 @@ describe('a lead moves its task, whatever is missing', () => {
       headers: as('ferret:f1'),
     });
     expect(moved.status).toBe(200);
-    for (const word of ['a triage', 'a reason', 'a plan the owner said yes to']) expect(moved.body).toContain(word);
+    for (const word of ['a triage', 'a reason', 'a plan with a yes']) expect(moved.body).toContain(word);
     expect(await w.stage()).toBe('done');
     await w.host.stop();
   });

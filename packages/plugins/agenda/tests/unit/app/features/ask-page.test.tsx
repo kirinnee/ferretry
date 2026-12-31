@@ -735,14 +735,15 @@ it('Ferrets’ item of what is due to be deleted, which names no ferret, has its
   }
 });
 
-describe('Loops’ cards on the page', () => {
+describe('Loops’ card on the page', () => {
+  const WATCH_KEY = `loops.watch:F12:${'a'.repeat(64)}`;
   const loopsAsk = (over: Record<string, unknown> = {}) =>
     full(1, {
       type: 'task',
       raiser: 'loops',
       from: undefined,
       about: { kind: 'task', ref: 'F12' },
-      raiseKey: 'loops.held:F12:g1:3',
+      raiseKey: WATCH_KEY,
       ...over,
     } as never);
 
@@ -765,11 +766,11 @@ describe('Loops’ cards on the page', () => {
   it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
     const { root, drawn } = await drawLoops(loopsAsk());
     expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
-    expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
+    expect(drawn.at(-1)).toMatchObject({ raiseKey: WATCH_KEY, ferret: '' });
   });
 
   it('can be put off on its page, and has no second Not needed beside the card’s own', async () => {
-    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: `loops.watch:F12:${'a'.repeat(64)}` }));
+    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: WATCH_KEY }));
     await click(root, '[aria-label="More"]');
     await spin();
     expect(document.body.textContent).toContain('Copy link');
@@ -780,7 +781,7 @@ describe('Loops’ cards on the page', () => {
     expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
   });
 
-  it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
+  it('says what a watch is for BEFORE what is asked, whole, and a closed item its place', async () => {
     const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
     const watch = {
       raiseKey: `loops.watch:F12:${'a'.repeat(64)}`,
@@ -798,9 +799,6 @@ describe('Loops’ cards on the page', () => {
       ['about', false],
     ]);
     expect(open.root.querySelector('[data-ask-more-words]')).toBeNull();
-    await mounted?.unmount();
-    const held = await drawLoops(loopsAsk({ why: watch.why, context: words }));
-    expect(parts(held.root).map(([part]) => part)).toEqual(['about']);
   });
 
   it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
@@ -1507,7 +1505,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
-  describe('a risky yes that needs a typed word', () => {
+  describe('a risky yes', () => {
     const RISKY = {
       ...SPEC_ROUND,
       action: {
@@ -1521,29 +1519,15 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       },
       request: { yes: ['allow'], match: { yes: 'allow', text: 'garden-plan' } },
     };
-    const field = (root: ParentNode) =>
-      root.querySelector<HTMLInputElement>('[data-ask-confirm-word]') as HTMLInputElement;
     const button = (root: ParentNode, key: string) =>
       root.querySelector<HTMLButtonElement>(`[data-answer="${key}"]`) as HTMLButtonElement;
 
-    it('shows the word and its field right above that option; the button is off until the word is typed in full', async () => {
+    it('is one press: no field, no word to type, and an older computer gets its word by itself', async () => {
       const table = setup(RISKY);
       const root = await open(table, 'A9');
-      expect(root.querySelectorAll('[data-ask-confirm]')).toHaveLength(1);
-      expect(root.querySelector('[data-ask-confirm]')?.textContent).toBe('To pick “Overwrite”, type: garden-plan');
-      expect(root.querySelector('[data-ask-confirm]')?.nextElementSibling).toBe(button(root, 'allow'));
-      expect(button(root, 'allow').disabled).toBe(true);
-      expect(button(root, 'deny').disabled).toBe(false);
-      for (const wrong of ['garden', 'Garden-plan', 'garden-plan now']) {
-        await typeInto(field(root), wrong);
-        expect([wrong, button(root, 'allow').disabled]).toEqual([wrong, true]);
-      }
-      await click(root, '[data-answer="allow"]');
-      expect(answers(table)).toHaveLength(0);
-
-      // A phone's keyboard adds a space after a word it completes.
-      await typeInto(field(root), 'garden-plan ');
-      expect(button(root, 'allow').disabled).toBe(false);
+      expect(root.querySelector('.fy-ask-sheet input')).toBeNull();
+      expect(root.textContent).not.toContain('garden-plan');
+      expect([button(root, 'allow').disabled, button(root, 'deny').disabled]).toEqual([false, false]);
       await click(root, '[data-answer="allow"]');
       expect(answers(table).map(each => each.body)).toEqual([
         { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
@@ -1554,30 +1538,10 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     it('leaves the other options free, and never sends the word with them', async () => {
       const table = setup(RISKY);
       const root = await open(table, 'A9');
-      await typeInto(field(root), 'garden-plan');
       await click(root, '[data-answer="deny"]');
       expect(answers(table).map(each => each.body)).toEqual([
         { etag: 'etag-1', reply: { type: 'choice', choice: 'deny' } },
       ]);
-    });
-
-    it('forgets the word when the round was rewritten: it is typed again for what is on screen now', async () => {
-      const table = setup(RISKY);
-      table.world.daemon.answer = { status: 409, code: 'stale', message: 'That round was rewritten.' };
-      const root = await open(table, 'A9');
-      await typeInto(field(root), 'garden-plan');
-      table.world.daemon.agendas.A9 = { ...RISKY, etag: 'etag-2' };
-      await click(root, '[data-answer="allow"]');
-      await spin();
-      expect(field(root).value).toBe('');
-      expect(button(root, 'allow').disabled).toBe(true);
-    });
-
-    it('draws no field where no option needs a word, or the word guards an option that is not offered', async () => {
-      expect((await open(setup(), 'A9')).querySelector('[data-ask-confirm]')).toBeNull();
-      const other = await open(setup({ ...RISKY, request: { match: { yes: 'gone', text: 'x' } } }), 'A9');
-      expect(other.querySelector('[data-ask-confirm]')).toBeNull();
-      expect(button(other, 'allow').disabled).toBe(false);
     });
   });
 

@@ -210,9 +210,16 @@ describe('near items: the same thing in other words', () => {
     should(nearItems(made('Paint for the shed'), [fence('A1')])).eql([]);
   });
 
-  it('one the owner answered is told only when it is the very same question', () => {
-    should(nearItems(wood, [fence('A1', { answered: true })])).eql([]);
+  it('one the owner answered is told only when it is the very same question; one put away also when the new one says nothing new', () => {
+    const title = 'Garden fence posts for spring';
+    const posts = made('Garden fence posts');
+    should(nearItems(posts, [fence('A1', { answered: true, title })])).eql([]);
+    const away = { answered: true, putAway: true, title } as const;
+    should(nearItems(posts, [fence('A1', away)])).have.length(1);
+    should(nearItems(made('Garden fence posts again'), [fence('A1', away)])).eql([]);
+    should(nearItems(made('Garden fence posts', { ask: 'Now?' }), [fence('A1', away)])).eql([]);
     should(nearItems(made('Garden fence posts?'), [fence('A1', { answered: true })])).have.length(1);
+    should(nearItems({ ...made(title), tells: true }, [fence('A1', away)])).eql([]);
   });
 
   it('names three at most: a repeat first, then the best score', () => {
@@ -268,12 +275,23 @@ describe('near items: the refusal', () => {
         '1. ^A12 «Fence posts» (yours, open): Which wood do we buy?',
         '   put it there: fy agenda show A12 --yaml > f; edit f; fy agenda put A12 --file f',
         '2. ^A9 «Fence height» (yours, answered by the owner)',
-        '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
+        '   what they said: fy agenda show A9; what came of it goes on it: fy agenda done A9 --result "<what came out>"',
         '3. ^A20 «Fence wood» (yours, open)',
         '   put it there: fy agenda show A20 --yaml > f; edit f; fy agenda put A20 --file f',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',
       ].join('\n'),
     );
+  });
+
+  it('several, one of them put away: where to read what the owner said, and no way to write on it', () => {
+    const text = said([
+      verdict('A12', 'Fence posts', { ask: 'Which wood do we buy?' }),
+      verdict('A9', 'Fence height', { answered: true, putAway: true }),
+    ]);
+    should(text).containEql(
+      '2. ^A9 «Fence height» (yours, put away by the owner as not needed)\n   what they said: fy agenda show A9; do not ask it again\n',
+    );
+    should(text).not.containEql('agenda done A9');
   });
 
   it('topics: an item file is put on the own one, a topic file is written into it', () => {

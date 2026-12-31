@@ -90,7 +90,7 @@ describe('a lead says done', () => {
     await focus(w, id);
     await w.done('f1', 'the water comes at six');
     expect((await w.flow(id)).stage).toBe('done');
-    expect(await story(w, id)).toContain('moved without a plan the owner said yes to');
+    expect(await story(w, id)).toContain('moved without a plan with a yes');
     await w.host.stop();
   });
 
@@ -137,14 +137,16 @@ describe('a lead says done', () => {
     await w.done('f1', 'not worth it');
     expect((await w.flow(id)).stage).toBe('done');
     expect((await w.flow(id)).spec?.approved).toBeUndefined();
-    expect(await story(w, id)).toContain('moved without the owner’s yes to its plan');
+    expect(await story(w, id)).toContain('moved without a yes to its plan');
     await w.host.stop();
   });
 
-  test('a plan the owner answered "not now" stays parked, and the lead reads the command that ends it', async () => {
+  test('a plan the owner answered "not now" is put aside by its lead, stays there, and the lead reads the command that ends it', async () => {
     const w = await world();
     const id = await askedAbout(w);
     await answered(w, id, 'not-now');
+    expect((await w.flow(id)).stage).toBe('spec');
+    okay(await w.stage(id, 'parked'));
     await w.done('f1', 'the plan is written');
     expect((await w.flow(id)).stage).toBe('parked');
     expect(await story(w, id)).toContain('its done moved nothing: it is parked');

@@ -1,5 +1,5 @@
 /** A waiting `gh pr merge` on the agenda: Merge is pressed on its card, "No" stays, and Yes comes back wherever the card cannot speak. */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import {
   ensureDom,
@@ -18,7 +18,6 @@ import {
   YES_SETTLE_MS,
 } from '../../../../app/features/agenda/merge-question.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
-import { boxSizes } from '../../../support/app/box-sizes.ts';
 import { type Drawn, MERGE_KEY as KEY, MERGE_WHY as WHY, shellWithCard } from '../../../support/app/merge-box.tsx';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -28,13 +27,7 @@ parkLongWaits();
 
 let mounted: Mounted | null = null;
 let clock: ManualClock | undefined;
-let restoreSizes: (() => void) | undefined;
-/** The question's text fits the page here, so its end is in sight at once. */
-beforeEach(() => {
-  restoreSizes = boxSizes(100);
-});
 afterEach(async () => {
-  restoreSizes?.();
   await mounted?.unmount();
   mounted = null;
   clock?.restore();
@@ -111,9 +104,9 @@ describe('the question of a waiting merge', () => {
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
     await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
     expect(facts()?.firstElementChild?.textContent).not.toContain('It then merges');
-    // What a yes lets through is never folded away: it is read to its end before the yes.
+    // What a yes lets through is never folded away.
     for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1'])
-      expect(facts()?.querySelector('[data-read-to-end]')?.textContent).toContain(line);
+      expect(facts()?.querySelector('[data-right-question-text]')?.textContent).toContain(line);
     expect(labels(root)).toEqual(expect.arrayContaining(['Yes', 'No']));
     // The card cannot read GitHub any more: nothing else shows what a yes lets through, so the page says all of it again.
     await interact(() => drawn.at(-1)?.onStands(false, false));

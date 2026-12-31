@@ -5,7 +5,8 @@ import { designItemWords } from '../lib/work/design-item.ts';
 import type { DesignAsks, DesignClose, DesignItem } from '../lib/work/design-ports.ts';
 import { designEntry } from '../lib/work/design-rules.ts';
 import type { SeenNow } from '../lib/work/seen-words.ts';
-import { boardKeyOf, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
+import type { BoardDoor } from '../board-door.ts';
+import { boardKeyOf, seenNow } from './asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './spec-asks.ts';
 
 /** The same act is the same request id, so a retry is a replay and never a second item. */
@@ -24,32 +25,33 @@ const TITLE_TASK = 30;
  */
 export class AsksDesignAsks implements DesignAsks {
   constructor(
-    private readonly asks: Pick<
-      AsksApiV2,
-      'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'
-    >,
-    private readonly above?: LeadsAbove,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>,
+    private readonly door: Pick<BoardDoor, 'raise'>,
     /** Whether a ferret can have an item now: the Agenda is on. */
     private readonly items?: () => boolean,
+    /** Told that the question about a task's design is over, also when its item could not be closed. Never rejects. */
+    private readonly over?: (task: TaskId) => Promise<void>,
   ) {}
 
   async raise(item: DesignItem): Promise<void> {
-    if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
     const rows = await this.rows(item.task.id, item.version, ['open', 'answered', 'dismissed', 'archived']);
     if (rows.some(row => row.state === 'open')) return;
     const last = rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))[0];
-    if (last !== undefined && (await this.asks.show(last.id))?.closeReason !== 'superseded') return;
+    if (last !== undefined) {
+      const ended = (await this.asks.show(last.id))?.closeReason;
+      if (ended !== 'superseded' && !(item.again === true && ended === 'withdrawn')) return;
+    }
     const entry = designEntry(item.task.id, item.version);
-    const key = boardKeyOf(last === undefined ? entry : `${entry}${AFTER}${last.id}`);
     const { premise, context, whereWeAre, tabs } = designItemWords(item);
     const later = item.inForce !== undefined;
     const after =
       item.task.work.kind === 'find-out'
         ? 'The task is done: the design is its result.'
-        : 'Its ferret writes the spec from it, and shows you that before work starts.';
-    const ferret = leadOf(item.task);
-    await this.asks.raiseAgenda(
-      {
+        : 'Its ferret writes the spec from it.';
+    await this.door.raise('design', {
+      entry: last === undefined ? entry : `${entry}${AFTER}${last.id}`,
+      ferret: item.task.owner,
+      item: {
         agenda: {
           title: `Approve the design: ${clipAtWord(item.task.title, TITLE_TASK)}`,
           ...(item.topic === undefined ? {} : { topic: AskIdSchema.parse(item.topic.id) }),
@@ -81,9 +83,7 @@ export class AsksDesignAsks implements DesignAsks {
         urgency: 1,
         tabs,
       },
-      { requestId: requestIdOf('design', key), raiseKey: key, ...(await seenOnItemOf(ferret, this.above, this.items)) },
-      ferret,
-    );
+    });
   }
 
   async open(task: TaskId, version: number): Promise<string | undefined> {
@@ -91,13 +91,19 @@ export class AsksDesignAsks implements DesignAsks {
   }
 
   async seen(task: TaskId, version: number): Promise<SeenNow | undefined> {
+    // With the Agenda off no ferret has an item to show it on: the task's page has it.
+    if (this.items?.() === false) return undefined;
     const question = await this.open(task, version);
     return question === undefined ? undefined : await seenNow(this.asks, question);
   }
 
   async close(task: TaskId, version: number, reason: DesignClose): Promise<void> {
-    for (const row of await this.rows(task, version, ['open', 'answered']))
-      await this.asks.close(row.id, { reason }, { requestId: requestIdOf('design-close', row.id, reason) });
+    try {
+      for (const row of await this.rows(task, version, ['open', 'answered']))
+        await this.asks.close(row.id, { reason }, { requestId: requestIdOf('design-close', row.id, reason) });
+    } finally {
+      await this.over?.(task);
+    }
   }
 
   async takeBack(task: TaskId, version: number, note: string): Promise<'taken' | 'busy' | 'none'> {

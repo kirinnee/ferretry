@@ -8,7 +8,7 @@ import { z } from 'zod';
  * The Board imports no plugin that adds. Asks DECLARES the one hook (`places`), because it is core and always there; a plugin contributes one
  * {@link PlaceSource} and answers only the methods it has something for:
  *
- * 1. `planLines`: its lines in a task's plan. A line may be a DECISION, so that the owner's yes covers it.
+ * 1. `planLines`: its lines in a task's plan. A line may be a DECISION, so that the yes to the plan covers it.
  * 2. `border`: a part of the text a ferret starts with when it works on the thing, or reviews it.
  * 3. `says`: a sentence after the answer of a verb (`triage`, `spec`, `built`, `done`), and after the owner's yes (`approved`).
  *

@@ -350,85 +350,51 @@ check('an old address of the Topics or the Log is the Inbox', () =>
   }),
 );
 
-/**
- * THE TYPED YES: the word field and the button it wakes share ONE warning edge and no fill, locked and awake, and the awake words read at 4.5:1.
- * With `FY_INBOX_SHOTS_DIR` set it photographs both states at 390 and 1280.
- */
+/** A RISKY YES is one press: it stands awake from the start, no field and no word beside it, and its words read at 4.5:1. */
 for (const width of [390, 1280]) {
   for (const [look, mode, query] of [
     ['paint', 'dark', 'theme=watercolour-dark&style=paint'],
     ['paint', 'light', 'theme=watercolour-light&style=paint'],
     ['studio', 'dark', 'theme=studio-dark'],
   ] as const)
-    check(`the typed yes has one warning edge and no fill, locked and awake, at ${width} ${look} ${mode}`, () =>
+    check(`a risky yes can be pressed from the start, at ${width} ${look} ${mode}`, () =>
       scene.open({ width, height: 844, scheme: mode }, async (page, run) => {
         await run.goto(`/?${query}&item=2`);
-        await page.waitForSelector('[data-ask-confirm-word]');
+        await page.waitForSelector('[data-answer="allow"]:enabled');
         await settled(page);
-        const look1 = () =>
-          page.evaluate(() => {
-            const rgb = (value: string): [number, number, number, number] => {
-              const found = value.match(/[\d.]+/gu)?.map(Number) ?? [0, 0, 0, 1];
-              // A colour that was mixed is computed as `color(srgb 0.5 0.4 0.1)`: channels from 0 to 1, not to 255.
-              const scale = value.startsWith('color(srgb') ? 255 : 1;
-              return [(found[0] ?? 0) * scale, (found[1] ?? 0) * scale, (found[2] ?? 0) * scale, found[3] ?? 1];
+        const stands = await page.evaluate(() => {
+          const rgb = (value: string): [number, number, number, number] => {
+            const found = value.match(/[\d.]+/gu)?.map(Number) ?? [0, 0, 0, 1];
+            // A colour that was mixed is computed as `color(srgb 0.5 0.4 0.1)`: channels from 0 to 1, not to 255.
+            const scale = value.startsWith('color(srgb') ? 255 : 1;
+            return [(found[0] ?? 0) * scale, (found[1] ?? 0) * scale, (found[2] ?? 0) * scale, found[3] ?? 1];
+          };
+          const light = ([r, g, b]: number[]): number => {
+            const f = (c: number): number => {
+              const x = c / 255;
+              return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
             };
-            const light = ([r, g, b]: number[]): number => {
-              const f = (c: number): number => {
-                const x = c / 255;
-                return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-              };
-              return 0.2126 * f(r ?? 0) + 0.7152 * f(g ?? 0) + 0.0722 * f(b ?? 0);
-            };
-            const ground = (node: Element | null): [number, number, number, number] => {
-              for (let at = node; at !== null; at = at.parentElement) {
-                const color = rgb(getComputedStyle(at).backgroundColor);
-                if (color[3] > 0.5) return color;
-              }
-              return [255, 255, 255, 1];
-            };
-            const button = document.querySelector<HTMLElement>('[data-answer="allow"]');
-            const field = document.querySelector<HTMLElement>('[data-ask-confirm-word]');
-            const words = button?.querySelector<HTMLElement>('.fy-ask-choice__label') ?? button;
-            const words1 = getComputedStyle(words as Element).color;
-            const [a, b] = [light(rgb(getComputedStyle(words as Element).color)), light(ground(button))];
-            return {
-              words: words1,
-              fill: button === null ? '' : getComputedStyle(button).backgroundColor,
-              edge: [button, field].map(each => (each === null ? '' : getComputedStyle(each).borderTopColor)),
-              ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-              disabled: (button as HTMLButtonElement | null)?.disabled === true,
-            };
-          });
-        const locked = await look1();
-        expect(locked.disabled).toBe(true);
-        expect(locked.fill, 'no fill').toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/u);
-        await page.evaluate(() => document.querySelector('[data-answer="deny"]')?.scrollIntoView({ block: 'end' }));
-        await run.shot(page, `typed-yes-locked-${look}-${mode}-${width}`);
-        await page.type('[data-ask-confirm-word]', 'garden-plan');
-        await settled(page);
-        const awake = await look1();
-        expect(awake.disabled).toBe(false);
-        expect(awake.edge[0], 'awake: the button and the field share one amber edge').toBe(awake.edge[1]);
-        expect(
-          awake.words,
-          'the words of the button turn when the word is right: locked is not the colour awake',
-        ).not.toBe(locked.words);
-        expect(awake.edge[0]).not.toBe(locked.edge[0]);
-        expect(awake.fill, 'no fill').toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/u);
-        expect(awake.ratio, `the awake words read at 4.5:1 (${awake.ratio.toFixed(2)})`).toBeGreaterThanOrEqual(4.5);
-        await page.evaluate(() => document.querySelector('[data-answer="deny"]')?.scrollIntoView({ block: 'end' }));
-        await run.shot(page, `typed-yes-awake-${look}-${mode}-${width}`);
-        // The field's edge must not hang on which style file comes later: put every stylesheet in the opposite order and look again.
-        await page.evaluate(() => {
-          const sheets = [...document.querySelectorAll('style, link[rel="stylesheet"]')];
-          for (const sheet of sheets.reverse()) sheet.parentElement?.appendChild(sheet);
+            return 0.2126 * f(r ?? 0) + 0.7152 * f(g ?? 0) + 0.0722 * f(b ?? 0);
+          };
+          const ground = (node: Element | null): [number, number, number, number] => {
+            for (let at = node; at !== null; at = at.parentElement) {
+              const color = rgb(getComputedStyle(at).backgroundColor);
+              if (color[3] > 0.5) return color;
+            }
+            return [255, 255, 255, 1];
+          };
+          const button = document.querySelector<HTMLElement>('[data-answer="allow"]');
+          const words = button?.querySelector<HTMLElement>('.fy-ask-choice__label, .fy-dock-answer__label') ?? button;
+          const [a, b] = [light(rgb(getComputedStyle(words as Element).color)), light(ground(button))];
+          return {
+            ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+            fields: document.querySelectorAll('.fy-ask-sheet input').length,
+            says: document.body.innerText.includes('garden-plan'),
+          };
         });
-        await settled(page);
-        const reversed = await look1();
-        expect(reversed.edge[1], 'the word field keeps its amber edge with the style files in the other order').toBe(
-          awake.edge[1],
-        );
+        expect([stands.fields, stands.says]).toEqual([0, false]);
+        expect(stands.ratio, `its words read at 4.5:1 (${stands.ratio.toFixed(2)})`).toBeGreaterThanOrEqual(4.5);
+        await run.shot(page, `risky-yes-${look}-${mode}-${width}`);
         expect(run.errors).toEqual([]);
       }),
     );

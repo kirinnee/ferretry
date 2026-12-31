@@ -14,8 +14,12 @@ export interface ComposerDraftBinding {
   readonly selectionRef?: {
     readonly current: { readonly selectionStart: number; readonly selectionEnd: number } | null;
   };
-  /** Receives the COMPLETE next draft and where the caret should sit. */
-  readonly onDraftChange: (result: { readonly text: string; readonly caret: number }) => void;
+  /** Receives the COMPLETE next draft and where the caret should sit; `begunAt` (`performance.now()`): when the person began to say it, where the tool knows. */
+  readonly onDraftChange: (result: {
+    readonly text: string;
+    readonly caret: number;
+    readonly begunAt?: number;
+  }) => void;
   /** The conversation this page already shows, oldest first. */
   readonly readConversation?: () => readonly string[];
   /** The ferret whose composer this is. */

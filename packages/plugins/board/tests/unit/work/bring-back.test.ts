@@ -34,7 +34,6 @@ const dropped = (
 const index = (...tasks: readonly Task[]) => new BoardIndex(tasks, MACHINE);
 const back = (task: Task, others: readonly Task[] = [], reason?: string) =>
   broughtBack(task, reason, index(task, ...others));
-const HOLD = { ask: 'loops.trip:F1:g1:2', at: NOW } as never;
 const SPEC = { version: 1, markdown: '# Spec' } as never;
 
 describe('a dropped task stands again where it was', () => {
@@ -47,8 +46,7 @@ describe('a dropped task stands again where it was', () => {
     ['parked, and nobody wrote from where', dropped([['spec'], ['parked']]), 'parked', 'spec'],
     ['failed', dropped([['work'], ['failed']]), 'failed', undefined],
     ['waiting for a slot', dropped([['work'], ['stalled', 'waiting for a slot: 3 of 3']]), 'stalled', 'work'],
-    ['stopped, with its question', dropped([['work'], ['stalled', 'x']], { ownerHold: HOLD }), 'stalled', 'work'],
-    ['stopped, and the question is answered', dropped([['work'], ['stalled', 'x']]), 'parked', 'work'],
+    ['stopped for another reason', dropped([['work'], ['stalled', 'x']]), 'parked', 'work'],
     ['dropped a second time', dropped([['spec'], ['dropped']]), 'spec', undefined],
     ['a story nobody kept, with a plan', dropped([], { spec: SPEC }, {}, true), 'spec', undefined],
     ['a story nobody kept, without one', dropped([], {}, {}, true), 'triage', undefined],

@@ -27,7 +27,7 @@ function actOf(row: HeldDb): HungAct | undefined {
   const thing = hungThingOf({ raiser: row.raiser, raiseKey: row.raise_key });
   if (thing === undefined) return undefined;
   const base = { id: idText(row.id), ...thing, asked: row.version, title: row.title };
-  if (row.state === 'open') return { ...base, state: row.rests === 1 ? 'resting' : 'open' };
+  if (row.state === 'open') return { ...base, state: 'open' };
   const answer = row.answer_json === null ? undefined : (JSON.parse(row.answer_json) as AnswerInput);
   // What a person types beside a setting may be the value it holds: only the label is told again.
   const typed = thing.kind === 'setting' ? undefined : answer?.text;
@@ -105,14 +105,12 @@ export function withActTabs<P extends { readonly tabs?: ItemPage['tabs']; readon
 export function actsRead(
   held: readonly HeldDb[],
   on: readonly { readonly id: number }[],
-  rests: boolean,
-): { readonly hung?: readonly HungAct[]; readonly hungMore?: true; readonly on?: AskId; readonly rests?: true } {
+): { readonly hung?: readonly HungAct[]; readonly hungMore?: true; readonly on?: AskId } {
   const acts = held.slice(0, HUNG_ACTS_READ).flatMap(row => actOf(row) ?? []);
   return {
     ...(acts.length === 0 ? {} : { hung: acts }),
     ...(held.length > HUNG_ACTS_READ ? { hungMore: true as const } : {}),
     ...(on[0] === undefined ? {} : { on: idText(on[0].id) }),
-    ...(rests ? { rests: true as const } : {}),
   };
 }
 

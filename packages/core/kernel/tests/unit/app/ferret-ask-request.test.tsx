@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { type RequestKind, useRequestKinds } from '@ferretry/app';
-import { interact, mount, must, unseenFoot } from '@ferretry/app/testing';
+import { footButtons, interact, mount, must } from '@ferretry/app/testing';
 import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { NOT_CONFIRMED } from '../../../app/config-files/held-change-request.tsx';
 import {
@@ -90,10 +90,12 @@ describe('the card of a plugin a ferret asks for', () => {
     expect(ferretAskTitle({ ...two, phase: 'restart' })).toBe('Restart to stop MCP and Skills?');
   });
 
-  it('is not allowed unseen: at the foot of the window only No stands until the end was in sight', async () => {
+  it('draws both answers at the foot of the window from the start: nothing waits for the end of the card', async () => {
     const recorded = recordingClient(() => ({ asks: [ASK] }));
     const [listed] = await ferretAskKind(recorded.client).list();
-    expect(await unseenFoot(must(listed, 'a card'))).toEqual({ look: true, atOnce: ['No'], other: [] });
+    const buttons = await footButtons(must(listed, 'a card'));
+    expect(buttons).toHaveLength(2);
+    expect(buttons.at(-1)).toBe('No');
   });
 
   it('yes: tried first, then the passkey once, then the very same yes', async () => {
@@ -157,7 +159,15 @@ describe('the card of a plugin a ferret asks for', () => {
   it('allowed: the same card offers the restart, says what it does to the ferrets, and nothing restarts by itself', async () => {
     const restart: FerretAskView = { ...ASK, phase: 'restart' };
     const w = await drawn(() => ({}), restart);
-    expect(w.text()).toContain(RESTART_AND_FERRETS);
+    // One short line in sight; which ferrets, on which computer, is one press away.
+    const which = w.view.container.querySelector('details[data-ferret-ask-which]');
+    expect(which?.previousElementSibling?.textContent).toBe(
+      'A restart takes a moment. Some ferrets can lose the turn they are in.',
+    );
+    expect([(which as HTMLDetailsElement).open, which?.querySelector('p')?.textContent]).toEqual([
+      false,
+      RESTART_AND_FERRETS,
+    ]);
     expect(w.calls).toEqual([]);
     await press(w.view.container, '[data-ferret-ask-restart]');
     expect(w.calls.map(call => call.route)).toEqual(['POST /v1/daemon/restart']);

@@ -17,7 +17,7 @@ import {
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { FitsGate } from '../../../daemon/lib/work/fits-gate.ts';
 import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
-import { boardTask } from '../../support/board.ts';
+import { boardTask, DIRECTORY } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -153,8 +153,42 @@ describe('a make plan and the open work', () => {
       topics: { A7: { autonomy: 'own', pinned: [] } },
     });
     const said = await refusalOf(free.spec.write(F1, { markdown: plan(record, ['- replaces &F4: older']) }, LEAD));
-    should(said).containEql("needs the owner's yes and this plan has none");
+    should(said).containEql("needs a yes to the plan, yours or the owner's, and this plan has none");
     should(said).containEql('waits for &F4');
+  });
+
+  it('takes the lead’s yes to a plan that joins or replaces its own tasks alone: another lead’s needs that one, or the owner', async () => {
+    const record = triage();
+    const NOT_SAID = { topics: { A7: { autonomy: undefined, pinned: [] } } } as const;
+    const theirs = { owner: 'stranger', assignee: 'stranger' };
+    for (const line of ['- joins &F3: same screen', '- replaces &F3: older try']) {
+      const written = async (over: Partial<Task>) => {
+        const world = workWorld([atSpec(record), other('F3', {}, over)], { helpers: DIRECTORY, ...NOT_SAID });
+        await world.spec.write(F1, { markdown: plan(record, [line]) }, LEAD);
+        return world;
+      };
+      const world = await written(theirs);
+      const said = await refusalOf(world.spec.approve(F1, {}, LEAD));
+      should(said).startWith('the spec of &F1 joins or replaces &F3, which is not yours');
+      should(said).containEql('fy send stranger');
+      should(await world.asked('spec:F1:v1')).equal('A1');
+      should(world.store.cards.get(F1)?.work.stage).equal('spec');
+      await world.spec.approve(F1, {}, { kind: 'owner' });
+      should(world.store.cards.get(F1)?.work.spec?.approved?.via).equal('owner');
+
+      // Its own: one it made, and one the owner made and gave to it.
+      for (const owner of ['lead', 'device:phone']) {
+        const own = await written({ owner, assignee: 'lead' });
+        await own.spec.approve(F1, {}, LEAD);
+        should(own.store.cards.get(F1)?.work.spec?.approved?.via).equal('lead');
+      }
+    }
+    // One that is finished meanwhile is nobody's to agree about.
+    const ended = workWorld([atSpec(record), other('F3', {}, theirs)], { helpers: DIRECTORY, ...NOT_SAID });
+    await ended.spec.write(F1, { markdown: plan(record, ['- replaces &F3: older try']) }, LEAD);
+    ended.store.cards.set('F3' as TaskId, other('F3', { stage: 'done' }, theirs));
+    await ended.spec.approve(F1, {}, LEAD);
+    should(ended.store.cards.get(F1)?.work.spec?.approved?.via).equal('lead');
   });
 });
 

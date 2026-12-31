@@ -204,7 +204,7 @@ const stateWords = (state: WorkSpecState | null, spec: NonNullable<WorkBlock['sp
     case 'waiting-owner':
       return 'waiting for your yes';
     case 'waiting-lead':
-      return 'waiting for the lead’s yes';
+      return 'waiting for a yes: its ferret decides, and you can say it too';
     case 'none':
       return spec.approved === undefined ? `no yes is awaited (the task is at ${stage})` : 'approved';
   }

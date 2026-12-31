@@ -12,6 +12,7 @@ import {
 } from '../../../contract/index.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask } from '../../support/board.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -75,8 +76,8 @@ const rig = (given: readonly PlacePlanLine[], sentences: readonly string[] = [])
       reviews: world.reviews,
     } as never,
     host: world.board,
+    door: doorTo({ raiseAgenda: async input => (raised.push(input as never), 'A9') as never }),
     asks: {
-      raiseAgenda: async input => (raised.push(input as never), 'A9') as never,
       find: async () => ({ rows: [] }) as never,
       show: async () => undefined,
       close: async () => undefined,

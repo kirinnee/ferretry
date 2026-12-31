@@ -104,6 +104,8 @@ export async function timerRig(
   let alive: 'alive' | 'ended' | 'waiting' | 'unknown' = 'alive';
   /** What the lead's own mode runs unasked: `free` (any command) or `ask`. */
   let mode: LeadMode = 'free';
+  /** The walls of the lead's runtime: `open` (none) unless a test says otherwise. */
+  let walls: 'walls' | 'open' | 'unknown' = 'open';
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
@@ -126,6 +128,7 @@ export async function timerRig(
     leadStanding: async () => standing,
     leadAlive: async () => alive,
     leadMode: async () => mode,
+    walled: async () => walls,
     taskEnd: async task => {
       boardAsked.push(task);
       if (board === 'throws') throw new Error('the Board is not running');
@@ -173,6 +176,10 @@ export async function timerRig(
       mode = next;
     },
     leadMode: async () => mode,
+    setWalls: (next: 'walls' | 'open' | 'unknown') => {
+      walls = next;
+    },
+    walled: async () => walls,
     /** What the Board says of a task, as the service and the timer ask it. */
     taskEnd: deps.taskEnd,
     /** A daemon restart: a new timer on the same rows and the same ports. */

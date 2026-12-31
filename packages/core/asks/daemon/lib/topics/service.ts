@@ -21,7 +21,8 @@ import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as joining from './joining.ts';
 import * as items from './joining-items.ts';
-import * as standing from './standing-pass.ts';
+import * as reopening from './reopen-pass.ts';
+import * as closingItems from './closing-items.ts';
 import * as ending from './end-standing.ts';
 import * as deleting from './deleting.ts';
 import * as tidy from './tidy.ts';
@@ -270,8 +271,15 @@ export class TopicsService {
   endStanding(...args: Rest<typeof ending.endStanding>) {
     return ending.endStanding(this.#ctx, ...args);
   }
-  unjoinItem(...args: Rest<typeof items.unjoinItem>) {
-    return items.unjoinItem(this.#ctx, ...args);
+
+  /** Takes back the close of an item, or the join of one (one address, `fy agenda merge --undo`). */
+  unjoinItem(...args: Rest<typeof closingItems.takeBack>) {
+    return closingItems.takeBack(this.#ctx, ...args);
+  }
+
+  /** A lead (or the owner) closes an item of a ferret by itself, with a why, a line and an Undo. */
+  closeItem(...args: Rest<typeof closingItems.closeItem>) {
+    return closingItems.closeItem(this.#ctx, ...args);
   }
 
   /** What a ferret reads that acts on an item that was joined; `undefined`: it was not. */
@@ -297,9 +305,9 @@ export class TopicsService {
     return lifecycle.dueTopics(this.#ctx, ...args);
   }
 
-  /** What is due for the questions that stand with another's: told, or open again. */
-  standingPass(...args: Rest<typeof standing.standingPass>) {
-    return standing.standingPass(this.#ctx, ...args);
+  /** What is joined already between ferrets that are not one above the other is open again at its own ferret, once. */
+  reopenPass(...args: Rest<typeof reopening.reopenPass>) {
+    return reopening.reopenPass(this.#ctx, ...args);
   }
 
   reconcileArchivedTopics(...args: Rest<typeof lifecycle.reconcileArchivedTopics>) {

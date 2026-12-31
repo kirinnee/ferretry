@@ -290,7 +290,7 @@ const planFirst = ({ card, route, made, grew }: WorkMoveResponse, binary: string
     card.work.stage === 'spec'
       ? ''
       : `\`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then `;
-  const now = `Write the plan now, in this same turn: ${move}\`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
+  const now = `Write the plan now, in this same turn: ${move}\`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. The answer to the last command says what comes next: approved means go on with it now; if it needs the owner's yes, it says how to show it to them on your item.`;
   const first =
     grew === true
       ? 'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.'
@@ -312,10 +312,10 @@ const withNextCommand = (error: unknown, id: string, binary: string): never => {
     : undefined;
   const at = /a task at (new|triage|discovery|spec) cannot move to done/u.exec(words)?.[1] ?? unplanned;
   if (!(error instanceof Error) || at === undefined) throw error;
-  // A task already at spec has no stage to go to, and a plan that is written waits for the owner's yes: it is not written twice.
+  // A task already at spec has no stage to go to, and a plan that is written needs its yes: it is not written twice.
   if (at === 'spec')
     return refuse(
-      `${error.message}\nIts plan has no yes yet. No plan written: \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Plan written: it waits for the owner's yes; do not write it again, end your turn.`,
+      `${error.message}\nIts plan has no yes yet. No plan written: \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Plan written: do not write it again. Is the yes yours to say: \`${binary} task approve ${id}\`. Is it the owner's: end your turn.`,
     );
   return refuse(
     `${error.message}\nA task is done after its plan. Write it now: \`${binary} task stage ${id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Work that is already done goes in the plan, as what was built.`,
