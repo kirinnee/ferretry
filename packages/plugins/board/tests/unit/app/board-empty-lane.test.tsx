@@ -2,7 +2,7 @@
  * An empty lane on the REAL `BoardPage`. A phone reads the one lane under its strip; when that lane holds nothing the projects, their
  * strips and their numbers stay, also when the page is opened again with the lane in the address.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { TaskView } from '../../../contract/index.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
@@ -20,6 +20,14 @@ import {
   OTHER_PROJECT,
   PROJECT,
 } from './board-support.ts';
+import { staleMarkGrace } from '@ferretry/app/ui';
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
 
 let view: Mounted | null = null;
 afterEach(async () => {
