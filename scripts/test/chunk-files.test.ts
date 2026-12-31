@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const script = resolve(import.meta.dir, 'chunk-files.ts');
@@ -66,6 +67,25 @@ describe('chunk-files: fresh processes of at most N files, packages kept whole',
   it('counts each daemon/ferrets/ file as 5, because each keeps a daemon in the heap: a chunk holds N/5 of them', () => {
     const { chunks } = chunk('20', many('./packages/core/ferrets/tests/integration/daemon/ferrets', 10));
     expect(chunks.map(files => files.length)).toEqual([4, 4, 2]);
+  });
+
+  it('splits packages/plugins/board into three units, daemon/ with the files of board/ that its adapters need', () => {
+    const t = './packages/plugins/board/tests/integration';
+    const withDaemon = [
+      ...['design-asks', 'family-gone', 'own-voice', 'spec-adapters'],
+      ...['spec-real-asks', 'task-join-store', 'topic-tree-rows'],
+    ].map(name => `${t}/board/${name}.test.ts`);
+    const daemon = [...many(`${t}/daemon`, 73), ...withDaemon];
+    const board = many(`${t}/board`, 38);
+    const rest = [...many(`${t}/cli`, 8), ...many(`${t}/projects`, 2), `${t}/notices/a.test.ts`, `${t}/a.test.ts`];
+    const files = [...daemon, ...board, ...rest];
+    const { chunks } = chunk('40', files);
+    expect(chunks.map(one => one.toSorted())).toEqual(
+      expect.arrayContaining([daemon.toSorted(), board.toSorted(), rest.toSorted()]),
+    );
+    expect(chunks).toHaveLength(3);
+    // Each name in the list is a file that is there: one that moved would leave its adapter short without a word here.
+    for (const file of withDaemon) expect(existsSync(resolve(import.meta.dir, '../..', file))).toBe(true);
   });
 
   it('gives every file exactly one chunk, the same on every run', () => {

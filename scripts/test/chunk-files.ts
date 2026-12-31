@@ -11,8 +11,8 @@
  *
  * A PACKAGE STAYS WHOLE, for the reason `partition-files.ts` gives: coverage-ledger.sh passes a source only when ONE run
  * covers it to 100%, and a package's adapters are covered by that package's own tests. So a chunk may exceed
- * `<max-files>` when one package alone does. `packages/core/ferrets` is split inside (`ferretsUnitOf` says how and why),
- * and `packages/app` is the exception: it has no `adapters/` (the only sources
+ * `<max-files>` when one package alone does. `packages/core/ferrets` and `packages/plugins/board` are split inside
+ * (`ferretsUnitOf` and `boardUnitOf` say how and why), and `packages/app` is the exception: it has no `adapters/` (the only sources
  * the integration ledger judges) and its files already span every group, so each of its files is a unit of its own.
  *
  * Units are taken in path order and packed into the current chunk while it stays within `<max-files>`, so the split is
@@ -57,12 +57,46 @@ const ferretsUnitOf = (path: string): string | undefined => {
   return 'packages/core/ferrets/tests/integration/daemon/adapters';
 };
 
+const boardTests = 'packages/plugins/board/tests/integration/';
+
+/** The files under `board/` that cover lines of an adapter which only the files under `daemon/` cover to the end. */
+const boardWithDaemon: ReadonlySet<string> = new Set(
+  [
+    'design-asks',
+    'family-gone',
+    'own-voice',
+    'spec-adapters',
+    'spec-real-asks',
+    'task-join-store',
+    'topic-tree-rows',
+  ].map(name => `${boardTests}board/${name}.test.ts`),
+);
+
+/**
+ * `packages/plugins/board` is split inside too: its 131 files in ONE process stood at 11 GB on a 16 GB runner, and the kernel
+ * killed it (exit 137). Measured file by file with coverage, each adapter is covered to 100% inside one of these three units:
+ *  - `daemon/` with the seven files of `board/` named above: eight adapters (the task store, the messages, the asks for a plan
+ *    and a design, the merge records, ...) reach 100% only with both;
+ *  - the other files of `board/`;
+ *  - cli, projects, notices, app and the files at the root.
+ * A new file that alone covers the last line of an adapter in another unit makes the ledger red, and names the adapter: put it
+ * into that adapter's folder, or name it above.
+ */
+const boardUnitOf = (path: string): string | undefined => {
+  if (!path.startsWith(boardTests)) return undefined;
+  const folder = path.slice(boardTests.length).split('/')[0];
+  if (folder === 'daemon' || boardWithDaemon.has(path)) return `${boardTests}daemon`;
+  return folder === 'board' ? `${boardTests}board` : `${boardTests}rest`;
+};
+
 /** The unit a chunk keeps whole: `packages/<core|plugins>/<name>`, `packages/<name>`, or the file itself for the app. */
 const unitOf = (file: string): string => {
   const path = file.replace(/^\.\//u, '');
   if (path.startsWith('packages/app/')) return path;
   const ferrets = ferretsUnitOf(path);
   if (ferrets !== undefined) return ferrets;
+  const board = boardUnitOf(path);
+  if (board !== undefined) return board;
   return /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(path)?.[1] ?? path;
 };
 
