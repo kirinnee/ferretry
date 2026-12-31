@@ -12,6 +12,7 @@ import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { HeldStores } from '../../../src/storage/held-store.ts';
 import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
+import { keptOfClient } from '../../../src/kept/kept-answers.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
@@ -141,6 +142,42 @@ describe('the device wipes what a machine said', () => {
     await settle();
     expect(await r.holds('d1')).toBe(false);
     expect(await r.holds('other')).toBe(true);
+  });
+
+  test('the last answers shown at the press go with them: on unpair, on a re-pair and when a standing changes, that machine only', async () => {
+    const PROJECTS = 'GET /v1/board/projects';
+    for (const wipe of ['unpair', 're-pair', 'standing'] as const) {
+      let off = false;
+      const r = rig(request =>
+        request.path === '/v1/plugins'
+          ? json(inventoryOf(surfaces, off ? { board: { on: false } } : {}))
+          : json({ protocol: 1, version: '5.0.0' }),
+      );
+      r.daemons.add({ daemon: 'other', machine: 'desk', deviceId: 'dev', address: 'http://127.0.0.1:40246' });
+      const keptOf = async (daemon: string) => {
+        const connection = r.runtime.connection(daemon);
+        await settle();
+        const kept = keptOfClient(r.runtime.client(daemon, 'board') ?? {});
+        if (kept === undefined || connection.kind === 'refused') throw new Error('no kept answers');
+        await kept.keep(PROJECTS, {}, { rows: [daemon] }, kept.generation);
+        return kept;
+      };
+      const [kept, other] = [await keptOf('d1'), await keptOf('other')];
+      expect(await kept.read(PROJECTS, {})).toEqual({ body: { rows: ['d1'] } });
+      if (wipe === 'unpair') r.daemons.remove('d1');
+      else if (wipe === 're-pair')
+        r.daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40245' });
+      else {
+        off = true;
+        const connection = r.runtime.connection('d1');
+        if (connection.kind !== 'connected') throw new Error('not connected');
+        await connection.client.refresh();
+      }
+      await settle();
+      expect([wipe, await kept.read(PROJECTS, {})]).toEqual([wipe, undefined]);
+      expect(await other.read(PROJECTS, {})).toEqual({ body: { rows: ['other'] } });
+      for (const daemon of ['d1', 'other']) r.daemons.remove(daemon);
+    }
   });
 
   test('a re-read that says the same wipes nothing', async () => {

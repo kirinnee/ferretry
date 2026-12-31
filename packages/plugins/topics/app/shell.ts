@@ -21,6 +21,7 @@ export {
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,
+  useKeptRead,
   useOpenBeside,
   useReferenceProofs,
   showTopicHere,
