@@ -120,7 +120,7 @@ interface Kept {
 type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
 
 type Outcome =
-  | { readonly kind: 'done'; readonly told: string }
+  | { readonly kind: 'done'; readonly answer?: string }
   | { readonly kind: 'passkey'; readonly error: ApiError }
   | { readonly kind: 'no'; readonly says: string };
 
@@ -330,7 +330,7 @@ export function bypass(sources: BypassSources): Bypass {
     if (response.status < 400) {
       const tells = row.method === 'GET' || row.kind === 'work';
       const answer = tells ? answerTold(response.body) : undefined;
-      return { kind: 'done', told: answer === undefined ? 'It is done.' : `It is done. The answer: ${answer}` };
+      return answer === undefined ? { kind: 'done' } : { kind: 'done', answer };
     }
     const { error, code, ...rest } = said;
     const says = typeof error === 'string' ? error : `the call was answered with ${String(response.status)}`;
@@ -357,7 +357,13 @@ export function bypass(sources: BypassSources): Bypass {
     const act = `“${actWordsOf(row)}”`;
     if (outcome.kind === 'done') {
       over(row);
-      await tell(row.ferret, `The owner allowed ${act}. ${outcome.told}${words(answer)}`, `${String(row.item)}:done`);
+      // The first paragraph is what the chat shows; the answer stands after a blank line, which the chat keeps behind its "Show" control.
+      const first = `The owner allowed ${act}. It is done.${words(answer)}`;
+      await tell(
+        row.ferret,
+        outcome.answer === undefined ? first : `${first}\n\nThe answer: ${outcome.answer}`,
+        `${String(row.item)}:done`,
+      );
       return;
     }
     if (row.left === true) over(row);

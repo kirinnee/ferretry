@@ -332,6 +332,16 @@ describe('Allow', () => {
     expect(asks.told[0]?.text).not.toContain('P7');
   });
 
+  test('the answer stands after a blank line, so the first paragraph the chat shows holds none of it', async () => {
+    const w = await asked({ answer: () => jsonResponse({ id: 'P7' }) }, call('GET', '/v1/hosts'), 'GET /v1/hosts');
+    await w.press('A1', { ...ALLOW, text: 'thanks' });
+    const text = w.told[0]?.text ?? '';
+    const [shown, ...behind] = text.split('\n\n');
+    expect(shown).toMatch(/^\[ferretry\] The owner allowed “[^”]+”\. It is done\. Their words: “thanks”$/u);
+    expect(shown).not.toContain('P7');
+    expect(behind.join('\n\n')).toBe('The answer: {"id":"P7"}');
+  });
+
   test('a long answer is cut and says so', async () => {
     const w = await asked(
       { answer: () => jsonResponse({ rows: 'word '.repeat(TOLD_MAX) }) },
@@ -345,7 +355,7 @@ describe('Allow', () => {
   test('their words go along', async () => {
     const w = await asked();
     await w.press('A1', { ...ALLOW, text: 'but tell me\nafterwards' });
-    expect(w.told[0]?.text).toEndWith('Their words: “but tell me afterwards”');
+    expect(w.told[0]?.text.split('\n\n')[0]).toEndWith('Their words: “but tell me afterwards”');
   });
 
   test('a ferret that ended meanwhile: the call runs, and nothing starts it again', async () => {
