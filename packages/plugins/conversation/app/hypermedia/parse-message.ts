@@ -1,11 +1,13 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
 import {
   asCodeFences,
+  DIAGRAM_WORDS,
   DRAWN_PART_WORDS,
   holdsRenamed,
   PART_LIMITS,
   writtenBack,
 } from '../../contract/durian-fences.ts';
+import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 import { undrawnCharts } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
@@ -103,11 +105,37 @@ interface Read {
   readonly part?: string | null;
   readonly body?: unknown;
   readonly items?: readonly { readonly body: readonly Read[] }[];
-  readonly data?: { readonly errors?: readonly unknown[]; readonly plain?: boolean };
+  readonly data?: PartRead;
+  /** What a state, class or ER diagram cannot be drawn for. */
+  readonly refused?: readonly unknown[];
 }
 
-/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the chart and the animation. */
-const mayBeMisread = (word: string): boolean => word === 'chart' || word === 'animation' || DRAWN_PART_WORDS.has(word);
+/** Where the parts say what is wrong in them: each has one or two of these. */
+interface PartRead {
+  readonly errors?: readonly unknown[];
+  /** Read as no such part: a `diff` with no hunk, an `http` text that is no message. */
+  readonly plain?: boolean;
+  /** Settings after the word that the part does not have (`venn`, `wardley`). */
+  readonly attrs?: readonly unknown[];
+  /** A formula nobody can read (`math`). */
+  readonly problem?: string;
+  /** The mistakes and the warnings of a `stacktrace`. */
+  readonly issues?: readonly { readonly level?: string }[];
+  /** The author's own question to the data, which cannot be answered (`explore`). */
+  readonly queryError?: string | null;
+}
+
+const readWrong = ({ errors = [], plain = false, attrs = [], problem, issues = [], queryError }: PartRead): boolean =>
+  errors.length > 0 ||
+  plain ||
+  attrs.length > 0 ||
+  problem !== undefined ||
+  (queryError ?? null) !== null ||
+  issues.some(each => each.level !== 'warn');
+
+/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the diagrams, the chart and the animation. */
+const mayBeMisread = (word: string): boolean =>
+  word === 'chart' || word === 'animation' || DIAGRAM_WORDS.has(word) || DRAWN_PART_WORDS.has(word);
 
 /** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
 function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolean): readonly number[] {
@@ -116,8 +144,10 @@ function misreadParts(blocks: readonly Read[], undrawn: (block: Block) => boolea
     if (block.type === 'tabs' || block.type === 'accordion')
       return (block.items ?? []).flatMap(item => misreadParts(item.body, undrawn));
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
-    const { errors = [], plain = false } = DRAWN_PART_WORDS.has(block.type) ? (block.data ?? {}) : {};
-    return refused || errors.length > 0 || plain || undrawn(block as Block) ? [block.line - 1] : [];
+    const wrong =
+      (DRAWN_PART_WORDS.has(block.type) && readWrong(block.data ?? {})) ||
+      (DIAGRAM_WORDS.has(block.type) && (block.refused ?? []).length > 0);
+    return refused || wrong || undrawn(block as Block) ? [block.line - 1] : [];
   });
 }
 
@@ -156,6 +186,8 @@ function readDocument(
     // which is sized for authored pages. Our fixed input budget and the caps of what only we can hand it are laid over them.
     limits: { ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...PART_LIMITS, ...WORD_LIMITS },
     urlPolicy: file ? fileUrlPolicy : hypermediaUrlPolicy,
+    // A file of the ferret's keeps its address, and only the surface's own reader is ever asked for it (`use-media.ts`).
+    mediaPrefixes: MEDIA_PREFIXES,
     // Offered only to a message that can hold such a span: every other message is read by Durian's own lexer.
     inlines: mayHoldLiteralCode(text) ? LITERAL_CODE_PARSE_INLINES : undefined,
     ...(words.length === 0 ? {} : { glossary: words }),

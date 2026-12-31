@@ -19,16 +19,22 @@ own thread, so it is drawn only near the screen, one at a time, and only while t
 filled again at a tenth of the time that passes. One that finds none left keeps its place and is drawn by itself when there is
 time again; where that is more than a second it has a button meanwhile, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
-text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
-`sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that
-means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one alone. Their drawings and their stylesheet
-come in one chunk with the first text that holds one (`late-part.tsx`). **A `chart` fence is drawn by Durian
+text is drawn (`held-fence-parse.ts`). **Every part Durian has is drawn** where its fence reads as the part with no
+mistake in it: `compare`, `diff`, `sequence`, `stats`, `timeline`, `gantt`, `graph`, `math`, `sankey`, `calendar`, `fishbone`, `flame`, `trace`, `http`,
+`log`, `stacktrace`, `venn`, `wardley`, `weather`, `explore`, `chart-kinds`, `glossary`, `map`, `gallery`, `compare-image`, `audio`, `video`, `pdf`, `lottie` and
+`downloads`. One that does not (an old message that means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one
+alone. Their drawings and their stylesheet come in one chunk with the first text that holds one (`late-part.tsx`). **A `state`, `class` or `er` diagram** is drawn from
+a chunk of its own (`late-diagram.tsx`), near the screen and in its turn like an animation; only its engine finds some mistakes, and then it is the code it is.
+A `map` is drawn from shapes the app has: it asks no server for tiles.
+**A picture, film, sound, PDF or Lottie file of a part** is named by `media:<file>` or `@<path>` (`contract/media-addresses.ts`) and read through the ferret whose
+text it is (`ReferenceSurface.media`, `use-media.ts`). A surface that lends no reader, and a text by a stranger, says that the file is not shown and asks for nothing; an
+address of the web is never fetched. A picture that is an SVG file is refused by Durian. **A `chart` fence is drawn by Durian
 too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
 the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
 chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
-is past that, is the code it is, that one alone. **Every other fence word Durian made a
-part of since 0.6.2** (`log`, `http`, `class`, `state`, `graph`, `map`, `math`, `svg` …) **is the code block it always was**, because
-messages written before mean code by them; a formula in dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
+is past that, is the code it is, that one alone. An `svg` and an
+`interactive` fence, which Durian refuses as a fence, and a `codewalk`, which reads the files of a repository, are the code they are; a formula in
+dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
 (`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
 Durian's (`mermaid-parse.ts`, `mermaid-slot.tsx`), drawn through the `fy-render` door. A `references` fence is a list of sources **only when
 the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the

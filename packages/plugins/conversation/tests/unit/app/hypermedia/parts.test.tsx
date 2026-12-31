@@ -172,6 +172,10 @@ describe('only the strict entry of Durian reaches the app', () => {
     // The animation's lazy chunk (`app/hypermedia/late-animation.tsx`), with the sheets of its stage.
     'durian-markdown/react/animation',
     'durian-markdown/animation-styles.css',
+    // The diagrams' lazy chunk (`app/hypermedia/late-diagram.tsx`): two files the package names no entry for, and their sheet.
+    'durian-markdown/react/diagram',
+    'durian-markdown/scene',
+    'durian-markdown/diagram-styles.css',
     // The diff viewer's lazy chunk (`app/hypermedia/md-diff.tsx`): the model, the view, and its own sheet.
     'durian-markdown/diff',
     'durian-markdown/diff/view',

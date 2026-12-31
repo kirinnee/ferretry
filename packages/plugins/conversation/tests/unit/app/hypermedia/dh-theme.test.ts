@@ -83,17 +83,22 @@ describe('dh-theme.css names every colour Durian defines', () => {
   });
 
   it('finds the package tokens it is checking', () => {
-    expect(sheets).toHaveLength(23);
+    expect(sheets).toHaveLength(48);
     expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');
     expect(tokens).toContain('--tip-shadow');
   });
 
-  // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing is exempt.
+  /** The same in every theme, light and dark, so they stay the package's: a picture and a film's words stand on a dark ground, and what is written on a PDF stands on white paper. */
+  const FIXED = [
+    ...['--gallery-lightbox-bg', '--video-cue-bg', '--pdf-focus', '--pdf-tick'],
+    ...['--pdf-note-ink', '--pdf-note-focus', '--pdf-acc', '--pdf-danger'],
+  ];
+  // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing else is exempt.
   const missing = tokens.filter(token => !new RegExp(`${token}\\s*:`, 'u').test(theme));
-  it('sets every one of them', () => {
-    expect(missing).toEqual([]);
+  it('sets every one of them but those that are the same in every theme', () => {
+    expect([...missing].sort()).toEqual([...FIXED].sort());
   });
 });
 

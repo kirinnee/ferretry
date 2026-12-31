@@ -597,6 +597,8 @@ export {
 export {
   type PageLink,
   type ReferenceFences,
+  type ReferenceMedia,
+  type ReferenceMediaFile,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   useReferenceSurface,

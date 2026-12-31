@@ -17,16 +17,16 @@ import type { BunPlugin } from 'bun';
  * run. The `bun` condition is applied to this ONE package: a global `resolve.conditions` entry would also change which
  * build of every other dependency the bundle picks.
  *
- * ONLY WHAT A MESSAGE USES. Durian is a whole publishing system since 0.7.0: 31 more parts, two chart engines, an animation engine, maps,
- * PDF, video, 3D. A plain import of it is a parser of 708 KB and a renderer of 380 KB gzip. Three seams keep to what this app draws, and
+ * ONLY WHAT A MESSAGE USES, AND ONLY WHEN IT DOES. Durian is a whole publishing system since 0.7.0: 31 more parts, two chart engines, an animation
+ * engine, maps, PDF, video, 3D. A plain import of it is a parser of 708 KB and a renderer of 380 KB gzip. Every part is drawn here, and three seams keep each one's weight out of the first load;
  * `packages/app/tests/integration/durian-bundle.test.ts` and `tests/perf/hypermedia-size.test.ts` hold the bundle to them:
  *  - the parser's imports of the drawing engines go to stand-ins ({@link redirectedImport});
- *  - the package's lists of parts name only ours ({@link partList});
+ *  - the package's lists of parts name only what this app asks them for ({@link partList});
  *  - its stylesheet keeps only the sheets of what is drawn ({@link drawnStyles}).
  *
  * `codehike`, `github-slugger` and the libraries its vendored markdown-it imports (`entities`, `linkify-it`, `mdurl`, `punycode.js`,
- * `uc.micro`) are Durian's alone and resolve from its install. What only its other parts use (cytoscape, katex, pdfjs-dist, hls.js,
- * lottie-web, d3-sankey, three …) is installed and in no bundle. The strict React entry (`durian-markdown/react/strict`) is the one to
+ * `uc.micro`) are Durian's alone and resolve from its install. What only one part uses (cytoscape, katex, pdfjs-dist, hls.js, lottie-web, three …)
+ * comes with that part, or by an import of its own when one is on the screen. The strict React entry (`durian-markdown/react/strict`) is the one to
  * import: no module it reaches sets an HTML string.
  *
  * THE PIN IS A DECISION, NOT A RANGE (owner choice C8): a newer Durian comes in by a PR that reads its CHANGELOG and
@@ -42,7 +42,7 @@ import type { BunPlugin } from 'bun';
  *      on every developer machine and CI runner;
  *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved;
  *   5. a NEW PART is a new fence word, and old messages use such words for code: `tests/unit/app/hypermedia/plain-fences.test.ts` fails
- *      until the word is in `contract/durian-fences.ts` (shown as code, as before) or the part is drawn on purpose.
+ *      until the word is in `contract/durian-fences.ts` and the part in the lists below.
  */
 
 /** The reviewed release: tag `v0.13.5` (signed), the tag object and the commit it points at. MIT. */
@@ -65,6 +65,9 @@ const CHART_STYLES_ID = `\0${CHART_STYLES}`;
 /** And of the animation's (`app/hypermedia/late-animation.tsx`), which takes the chart's beside it. */
 const ANIMATION_STYLES = `${PACKAGE}/animation-styles.css`;
 const ANIMATION_STYLES_ID = `\0${ANIMATION_STYLES}`;
+/** And of a state, class or ER diagram's (`app/hypermedia/late-diagram.tsx`). */
+const DIAGRAM_STYLES = `${PACKAGE}/diagram-styles.css`;
+const DIAGRAM_STYLES_ID = `\0${DIAGRAM_STYLES}`;
 /** What Durian's own files are resolved from: a file of THIS package. */
 const OWNER = fileURLToPath(new URL('../package.json', import.meta.url));
 
@@ -104,27 +107,27 @@ const insideDurian = (importer: string, root: string): boolean => importer.start
 
 /** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
 const CHART_GLIDE = fileURLToPath(new URL('./hypermedia/durian-shims/chart-glide.ts', import.meta.url));
+const DIAGRAM_SCENE = fileURLToPath(new URL('./hypermedia/durian-shims/diagram-scene.ts', import.meta.url));
 const FRAME_BOX = fileURLToPath(new URL('./hypermedia/durian-shims/frame-box.ts', import.meta.url));
 const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
-const PAGE_MARKDOWN = fileURLToPath(new URL('./hypermedia/durian-shims/page-markdown.ts', import.meta.url));
 const TEXT_WIDTH = fileURLToPath(new URL('./hypermedia/durian-shims/text-width.ts', import.meta.url));
 const UNDRAWN_PARTS = fileURLToPath(new URL('./hypermedia/durian-shims/undrawn-parts.ts', import.meta.url));
 
-/** The files of the parser, and the drawing engines they import: every one of those parts is held as code before the parser reads it. */
+/** The files of the parser, and the drawing engines they import. */
 const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];
-const ENGINES = [...['core/scene', 'core/diagrams', 'core/stage', 'core/stage-part', 'engine/page', 'engine/bridge']];
+const ENGINES = ['core/scene', 'core/stage', 'core/stage-part', 'engine/page', 'engine/bridge'];
 
 /** Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. */
 const REDIRECTS: readonly (readonly [importers: readonly string[], targets: readonly string[], standIn: string])[] = [
   [PARSER_FILES, ENGINES, HELD_ENGINES],
+  // A state, class or ER diagram is read here and laid out on the page (header of the stand-in).
+  [['core/diagram.ts'], ['core/scene'], DIAGRAM_SCENE],
   // The page of an interactive part (it parses author HTML in a frame of its own) belongs to a reference nobody resolves here.
   [['refs.ts'], ['core/interactive'], HELD_ENGINES],
   // The alignment grid's chip widths import the scene compiler for ONE function (+81 KB gzip of every first load without this).
   [['core/chipw.ts', 'core/stage-core.ts'], ['core/scene'], TEXT_WIDTH],
   // The chart takes one function of the stage renderer, which holds the whole animation engine.
   [['engine/charts/paint.tsx'], ['engine/render/svg'], CHART_GLIDE],
-  // The renderer runs on the page and the reader in the worker: this one import put markdown-it on the page as well.
-  [['react/markdown.tsx'], ['markdown', 'parts/gallery/open-image'], PAGE_MARKDOWN],
   // The room inside a bordered box, measured and written again for every message: it styled each one twice (header of the stand-in).
   [['react/table-more.ts'], ['ui/frame-box'], FRAME_BOX],
   // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.
@@ -135,6 +138,8 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
   ],
   // The animation is drawn by the one engine; the two before it are named beside it and never chosen.
   [['react/animation.tsx'], ['ui/anim', 'ui/stage'], UNDRAWN_PARTS],
+  // The first of those two draws the diagrams, which have no 3D view: its 3D stage is asked for by nothing.
+  [['ui/anim.tsx'], ['ui/anim3d'], UNDRAWN_PARTS],
 ];
 
 /**
@@ -154,7 +159,40 @@ export function redirectedImport(source: string, importer: string | undefined, r
  * THE PARTS DURIAN KEEPS IN FOLDERS OF THEIR OWN THAT ARE DRAWN, by their fence word (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`). The
  * parser holds the reading of every one of them; the page holds none until a text has one.
  */
-export const LATE_PARTS: readonly string[] = ['compare', 'diff', 'sequence', 'stats', 'timeline'];
+export const LATE_PARTS: readonly string[] = [
+  'audio',
+  'calendar',
+  'chart-kinds',
+  'compare',
+  'compare-image',
+  'diff',
+  'downloads',
+  'explore',
+  'fishbone',
+  'flame',
+  'gallery',
+  'gantt',
+  'glossary',
+  'graph',
+  'http',
+  'log',
+  'lottie',
+  'map',
+  'math',
+  'pdf',
+  'sankey',
+  'sequence',
+  'stacktrace',
+  'stats',
+  'timeline',
+  'trace',
+  'venn',
+  'video',
+  'wardley',
+  'weather',
+];
+/** The name a part has in the lists below: its folder's may hold a dash. */
+const named = (part: string): string => part.replace(/-(\w)/gu, (_, letter: string) => letter.toUpperCase());
 
 /**
  * DURIAN'S LISTS OF ITS PARTS, with only the parts of a message in them. The three it generates (`src/parts/generated/`) hold the words of our
@@ -164,10 +202,10 @@ export const LATE_PARTS: readonly string[] = ['compare', 'diff', 'sequence', 'st
  */
 const PART_LISTS: Readonly<Record<string, string>> = {
   'registry.ts': `import references from '../references/part';
-${LATE_PARTS.map(name => `import ${name} from '../${name}/part';`).join('\n')}
+${LATE_PARTS.map(name => `import ${named(name)} from '../${name}/part';`).join('\n')}
 import glossaryInline from '../glossary/inline';
 import referencesInline from '../references/inline';
-export const FOLDER_PARTS = { references, ${LATE_PARTS.join(', ')} };
+export const FOLDER_PARTS = { references, ${LATE_PARTS.map(name => `'${name}': ${named(name)}`).join(', ')} };
 export const FOLDER_PART_DEFS = FOLDER_PARTS;
 export const FOLDER_PART_NAMES = ['references', ${LATE_PARTS.map(name => `'${name}'`).join(', ')}];
 export const INLINE_PARTS = [glossaryInline, referencesInline];
@@ -187,9 +225,9 @@ export const ReferencesPart = partComponent('references', References);
 export const FOLDER_PART_COMPONENTS = { references: ReferencesPart };
 `,
   'index.tsx': `import { partComponent } from '../parts/react';
-${LATE_PARTS.map(name => `import ${name} from '../parts/${name}/view';`).join('\n')}
+${LATE_PARTS.map(name => `import ${named(name)} from '../parts/${name}/view';`).join('\n')}
 export const ALL_PARTS = {
-${LATE_PARTS.map(name => `  ${name}: partComponent('${name}', ${name}),`).join('\n')}
+${LATE_PARTS.map(name => `  '${name}': partComponent('${name}', ${named(name)}),`).join('\n')}
 };
 `,
 };
@@ -218,6 +256,8 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
       'hold.css (scoped)',
     ],
     ...['parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)'],
+    // The full-screen view of a picture in a sentence is the gallery's.
+    'parts/gallery/style.css (scoped)',
     ...["dh.css (the package's own rules)"],
     ...[
       "motion: the reader's setting, or a host style that turns motion off",
@@ -227,9 +267,11 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
   ].map((name): [string, boolean] => [name, true]),
 );
 const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
-/** The sheets of the parts that come late, in a stylesheet of their own. */
+/** The sheets of the parts that come late, in a stylesheet of their own; not those a text needs from the start. */
 const LATE_SHEETS: ReadonlyMap<string, boolean> = new Map(
-  LATE_PARTS.map((name): [string, boolean] => [`parts/${name}/style.css (scoped)`, true]),
+  LATE_PARTS.map((name): [string, boolean] => [`parts/${name}/style.css (scoped)`, true]).filter(
+    ([name]) => !SHEETS.has(name),
+  ),
 );
 /**
  * The sheets of the chart, in a stylesheet of their own. The data type layer is in it once more: Durian keeps it last, so no sheet of a part
@@ -246,10 +288,20 @@ const ANIMATION_SHEETS: ReadonlyMap<string, boolean> = new Map([
   ['stage.css (scoped)', true],
   ['inline-marks.css (scoped)', true],
 ]);
+const DIAGRAM_SHEETS: ReadonlyMap<string, boolean> = new Map([
+  ['diagrams.css (scoped)', true],
+  ['inline-marks.css (scoped)', true],
+]);
 /** Which of the sheets each stylesheet of ours holds. */
-const STYLESHEETS = { first: SHEETS, late: LATE_SHEETS, chart: CHART_SHEETS, animation: ANIMATION_SHEETS } as const;
+const STYLESHEETS = {
+  first: SHEETS,
+  late: LATE_SHEETS,
+  chart: CHART_SHEETS,
+  animation: ANIMATION_SHEETS,
+  diagram: DIAGRAM_SHEETS,
+} as const;
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
-const LEFT_OUT = /^(?:(?:codewalk|diagrams|refs)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
+const LEFT_OUT = /^(?:(?:codewalk|refs)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css) /u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
 export const DRAWN_SHEETS: readonly string[] = [
@@ -299,12 +351,20 @@ function buildStyles(root: string): string {
   return styles;
 }
 
+/** What draws a state, class or ER diagram, and what lays one out: its `exports` map names no entry for them, so they are these files (a release that moves one fails the build). */
+const UNNAMED: Readonly<Record<string, string>> = {
+  [`${PACKAGE}/react/diagram`]: 'src/react/diagram.tsx',
+  [`${PACKAGE}/scene`]: 'src/core/scene.ts',
+};
+
 /** The file an import of the package, or one of its own that is redirected, is read from; `null` for every other import. */
 function durianModule(source: string, importer: string | undefined): string | null {
   const { root, exports } = installedPackage();
   const redirected = redirectedImport(source, importer, root);
   if (redirected !== null) return redirected;
   if (source !== PACKAGE && !source.startsWith(`${PACKAGE}/`)) return null;
+  const unnamed = UNNAMED[source];
+  if (unnamed !== undefined) return join(root, unnamed);
   const entry = exports[source === PACKAGE ? '.' : `.${source.slice(PACKAGE.length)}`];
   return typeof entry !== 'object' || entry.bun === undefined ? null : join(root, entry.bun);
 }
@@ -331,6 +391,7 @@ const plugin = {
     if (source === LATE_STYLES) return LATE_STYLES_ID;
     if (source === CHART_STYLES) return CHART_STYLES_ID;
     if (source === ANIMATION_STYLES) return ANIMATION_STYLES_ID;
+    if (source === DIAGRAM_STYLES) return DIAGRAM_STYLES_ID;
     if (STYLES_MODULE.test(source)) {
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved === null ? null : { id: resolved.id, moduleSideEffects: true };
@@ -341,6 +402,7 @@ const plugin = {
     if (id === STYLES_ID) return drawnStyles(buildStyles(installedPackage().root));
     if (id === CHART_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'chart');
     if (id === ANIMATION_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'animation');
+    if (id === DIAGRAM_STYLES_ID) return drawnStyles(buildStyles(installedPackage().root), 'diagram');
     return id === LATE_STYLES_ID ? drawnStyles(buildStyles(installedPackage().root), 'late') : partList(id);
   },
 };
@@ -407,7 +469,7 @@ export const durianBun = {
     name: 'fy-durian-source',
     setup(build) {
       build.onResolve({ filter: /^(?:\.\.?\/|durian-markdown(?:\/|$))/u }, ({ path, importer }) => {
-        const file = [STYLES, LATE_STYLES, CHART_STYLES, ANIMATION_STYLES].includes(path)
+        const file = [STYLES, LATE_STYLES, CHART_STYLES, ANIMATION_STYLES, DIAGRAM_STYLES].includes(path)
           ? null
           : durianModule(path, importer);
         return file === null ? undefined : { path: file };

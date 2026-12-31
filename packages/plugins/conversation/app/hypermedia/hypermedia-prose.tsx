@@ -1,6 +1,7 @@
 import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-markdown/react/strict';
 import { memo, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
@@ -12,6 +13,7 @@ import { proseWords } from './prose-words.ts';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useFileLinks } from './use-file-links.ts';
+import { useMedia } from './use-media.ts';
 import { useDurianReading } from './use-durian-reading.ts';
 import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
@@ -31,8 +33,10 @@ import { withIdPrefix } from './with-id-prefix.ts';
  *  - ONE ID PER MESSAGE. Heading ids carry a prefix made for this message, so two messages with the same heading never
  *    share a DOM id (and a `#anchor` link in a message reaches its own heading).
  *  - A PART DRAWN ONLY IF WE NAME IT. Only the parts in `HYPERMEDIA_PARTS` (`parts.tsx`) have a component here, each
- *    under our policy (a mermaid diagram goes to our sandbox renderer, a `codewalk` and an animation are held as the code they are), so a part we have not reviewed
+ *    under our policy (a mermaid diagram goes to our sandbox renderer, a `codewalk` is held as the code it is), so a part we have not reviewed
  *    shows its content and runs nothing.
+ *  - A FILE OF THE FERRET'S (`media:` or `@path`, in a picture or a part) is read by the surface's own reader and by nothing else (`use-media.ts`);
+ *    a picture of the outside web is never asked for.
  *  - AUTHOR TEXT STAYS VISIBLE. A `:::llm` text is always shown, collapsed under "LLM-only text" beside the part it
  *    belongs to, and a `:::human` segment draws its body even with `llm=none` (`llm-text.tsx`, decision C7).
  *  - LINKS go through our URL policy (never an image, an app route or a reference envelope) and open through the
@@ -134,6 +138,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   // The reading of a link inside a file comes only for a file's text, a moment after the file is drawn.
   const fileLinks = useFileLinks(fileKey !== undefined);
   const onPartLink = usePartLinks();
+  const loadMedia = useMedia(strangers !== undefined);
   return (
     <ReferenceProofProvider text={text} fileBase={fileLinks?.fileKeyPath(fileKey) ?? null} fileLinks={fileLinks}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it only hears the clicks of real links inside it */}
@@ -155,6 +160,8 @@ export const HypermediaDocument = memo(function HypermediaDocument({
               doc={rich.doc}
               history={false}
               inlines={INLINES}
+              loadMedia={loadMedia}
+              mediaPrefixes={MEDIA_PREFIXES}
               slots={HYPERMEDIA_PART_SLOTS}
               theme={mode}
               urlPolicy={fileKey === undefined ? hypermediaUrlPolicy : fileUrlPolicy}

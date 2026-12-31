@@ -34,6 +34,24 @@ export interface ReferenceFences {
   }) => ReactNode | null;
 }
 
+/** A file of the ferret's own, as a picture or a part of a text names it: in its media folder, or by a path in its folder. */
+export interface ReferenceMediaFile {
+  readonly folder: 'media' | 'workspace';
+  readonly path: string;
+}
+
+/**
+ * The door a surface lends for the files a text shows (a picture, a sound, a film, a PDF): the file's bytes, read as the reader and by the reader's own
+ * rights, or why not, in one short sentence. A path goes in; no client, address or token comes out. Without it such a file is said not to be
+ * shown, and nothing is asked. The object must be stable between renders.
+ */
+export interface ReferenceMedia {
+  readonly read: (
+    file: ReferenceMediaFile,
+    signal: AbortSignal,
+  ) => Promise<{ readonly bytes: Uint8Array<ArrayBuffer> } | { readonly refused: string }>;
+}
+
 /** A link from one page of a document to another page of the SAME document, proved by the document that holds both. */
 export interface PageLink {
   /** The page's own name, for the reader who asks where the link goes. */
@@ -46,6 +64,7 @@ export interface PageLink {
 /** Everything a Markdown reader needs to prove and to open a reference. */
 export type ReferenceSurface = Omit<MarkdownProps, 'text' | 'className' | 'copyable'> & {
   readonly fences?: ReferenceFences;
+  readonly media?: ReferenceMedia;
   /**
    * Lent only by a document of several pages, round the text of the page it shows: what a relative link written there (`rain.md#why`)
    * stands for, or `null` when it is no page of this document (it is then its words). It names no file, no address and no other

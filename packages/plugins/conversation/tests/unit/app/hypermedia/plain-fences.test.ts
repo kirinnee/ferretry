@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { PART_NAMES } from 'durian-markdown';
-import { DRAWN_PART_WORDS, PLAIN_FENCE_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
+import { DIAGRAM_WORDS, DRAWN_PART_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
 
@@ -25,25 +25,34 @@ const mdOf = (text: string): readonly Md[] =>
 const wordsOf = (nodes: readonly Md[]): string =>
   nodes.map(node => node.v ?? node.text ?? wordsOf(node.c ?? [])).join('');
 
-/** The parts of the release this app draws or holds, each decided about on its own. */
+/** Every part this app draws, and the one it holds as code (`codewalk`, which reads files of a repository no message has). */
 const DECIDED = new Set([
   ...['toc', 'terminal', 'filetree', 'editor', 'tierlist', 'alignment', 'human', 'llm'],
   ...['chart', 'codewalk', 'animation', 'tabs', 'accordion', 'columns'],
   'references',
+  ...DIAGRAM_WORDS,
   ...DRAWN_PART_WORDS,
 ]);
 
-describe('every part of the installed release is decided about', () => {
-  it('is drawn, held, or plain code: a new one fails here until somebody says which', () => {
-    const undecided = PART_NAMES.filter(name => !DECIDED.has(name) && !PLAIN_FENCE_WORDS.has(name));
-    expect(undecided).toEqual([]);
-    expect([...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
-    expect([...DRAWN_PART_WORDS].filter(name => PLAIN_FENCE_WORDS.has(name))).toEqual([]);
+describe('every part of the installed release', () => {
+  it('is drawn: a new one fails here until it is', () => {
+    expect(PART_NAMES.filter(name => !DECIDED.has(name))).toEqual([]);
+    expect([...DIAGRAM_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
   });
 });
 
+/** Parts that read any text: every line is a line of a log, and a formula may hold any letters. */
+const READS_ANYTHING: ReadonlySet<string> = new Set(['log', 'math']);
+
 describe('a fence of a word Durian made a part since', () => {
-  for (const word of [...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS, 'svg', 'SVG', 'interactive', 'references'])
+  for (const word of [
+    ...DIAGRAM_WORDS,
+    ...[...DRAWN_PART_WORDS].filter(each => !READS_ANYTHING.has(each)),
+    'svg',
+    'SVG',
+    'interactive',
+    'references',
+  ])
     it(`${word} is the code it was, with its language and text`, () => {
       const body = ['first: [1, 2]', '- second', '+ third'];
       const blocks = blocksOf(`Before.\n\n${fence(word, ...body)}\n\nAfter.`);
@@ -56,17 +65,18 @@ describe('a fence of a word Durian made a part since', () => {
       expect(mustRead(fence(word, ...body), 'p-').doc.problems).toEqual([]);
     });
 
-  it('json explore is code too, and plain json is untouched', () => {
-    expect(mdOf(fence('json explore', '{}'))).toMatchObject([{ t: 'code', lang: 'json' }]);
+  it('json explore is code too where it is no JSON, and plain json is untouched', () => {
+    expect(mdOf(fence('json explore', '{ bed'))).toMatchObject([{ t: 'code', lang: 'json' }]);
+    expect(blocksOf(fence('json explore', '{ "bed": 1 }')).map(block => block.type)).toEqual(['explore']);
     expect(holdFences(fence('json', '{}'))).toBe(fence('json', '{}'));
   });
 
   it('is code inside a list, a quote and a :::human segment, and keeps what follows the word', () => {
     const quoted = ['> ' + FENCE + 'diff', '> - a', '> ' + FENCE].join('\n');
-    const listed = ['- item', '', `  ${FENCE}log title=x`, '  line', `  ${FENCE}`].join('\n');
-    const human = [':::human', fence('http', 'GET /'), ':::'].join('\n');
+    const listed = ['- item', '', `  ${FENCE}class title=x`, '  line', `  ${FENCE}`].join('\n');
+    const human = [':::human', fence('er', 'GET /'), ':::'].join('\n');
     const drawn = JSON.stringify(blocksOf([quoted, listed, human].join('\n\n')));
-    for (const lang of ['diff', 'log', 'http']) expect(drawn).toContain(`"lang":"${lang}"`);
+    for (const lang of ['diff', 'class', 'er']) expect(drawn).toContain(`"lang":"${lang}"`);
     expect(drawn).not.toContain('fy-as-code-');
     expect(drawn).not.toContain('"type":"error"');
   });
