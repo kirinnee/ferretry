@@ -41,6 +41,7 @@
  * unreadable head is never "unchanged", an unreadable check is never "green"; it waits and says what it waits on.
  */
 import { createHash } from 'node:crypto';
+import { busyCauseOf } from '@ferretry/core-ferrets/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   type MakeSpecChecks,
@@ -56,7 +57,7 @@ import {
   readMakeSpec,
   smallNotesOf,
 } from '../../../contract/index.ts';
-import { busyCauseOf, busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
+import { busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,

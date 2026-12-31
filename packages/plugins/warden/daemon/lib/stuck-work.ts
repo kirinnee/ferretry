@@ -19,7 +19,8 @@
  * ({@link leadsHeard}) before each look, and judges none of that again. A task that waits its turn is remembered from the start
  * ({@link StuckPlanInput.held}), so that it is told at once when the board's day for that is over.
  *
- * WHEN. Time is counted from this module's own first look. A task's period is its lane's threshold (the board's
+ * WHEN. Time is counted from this module's own first look, and only time in which looks were taken: a night asleep makes nothing
+ * older (`stuck-awake.ts`). A task's period is its lane's threshold (the board's
  * `STALE_AFTER_MINUTES`), so the first one told hears two thresholds past the first look; an item that rests on its
  * ferret gets its third nudge about 3.5 h after it began, so after {@link ITEM_PERIOD_MS} twice over it has had them all.
  * Counting begins with the first look of this build, and NOTHING is told or listed in the first {@link FIRST_LOOK_GRACE_MS}:
@@ -42,6 +43,7 @@ import {
   workLaneStaleAfterMs,
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { type Asleep, asleepAt, awakeMs, stillNeeded } from './stuck-awake.ts';
 import { declaredWaitDeadlineMs } from './detect.ts';
 import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
@@ -96,6 +98,9 @@ interface StuckSeen {
 export interface StuckMemory {
   readonly firstLook: string;
   readonly things: Readonly<Record<string, StuckSeen>>;
+  /** When the last look was taken, and the times without one that still matter (`stuck-awake.ts`). */
+  readonly lastLook?: string;
+  readonly asleep?: readonly Asleep[];
 }
 
 /** One row of the machine item "Stuck work". */
@@ -350,7 +355,10 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   const nowMs = instantMs(input.now) ?? 0;
   const fleet = new Map(input.fleet.map(session => [session.config.id, session]));
   const firstLook = input.memory?.firstLook ?? input.now;
-  const quiet = nowMs - (instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
+  const asleep = asleepAt(input.memory?.asleep ?? [], input.memory?.lastLook, input.now);
+  /** How long something has stood since `fromMs`, in time that was looked at. */
+  const stoodMs = (fromMs: number): number => awakeMs(fromMs, nowMs, asleep);
+  const quiet = stoodMs(instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
   const things: Record<string, StuckSeen> = {};
   const list: StuckRow[] = [];
   /** Per lead, in the order met: what is due now (a message is made from it once every thing is read). */
@@ -392,7 +400,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     );
   };
   /** Whether a step is due for a thing that has waited since `fromMs`. */
-  const isDue = (fromMs: number, usualMs: number): boolean => nowMs - fromMs >= usualMs;
+  const isDue = (fromMs: number, usualMs: number): boolean => stoodMs(fromMs) >= usualMs;
   for (const thing of [
     ...stuckTasks(input.tasks, false),
     ...stuckTasks(input.held, true),
@@ -477,6 +485,11 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   return {
     tell,
     list: list.sort((left, right) => left.since.localeCompare(right.since) || left.key.localeCompare(right.key)),
-    memory: { firstLook, things },
+    memory: {
+      firstLook,
+      things,
+      lastLook: input.now,
+      asleep: stillNeeded(asleep, [...(quiet ? [firstLook] : []), ...Object.values(things).map(seen => seen.since)]),
+    },
   };
 }

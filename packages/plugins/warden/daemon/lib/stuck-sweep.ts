@@ -109,7 +109,7 @@ export class StuckWorkSweep {
     for (const tell of plan.tell)
       for (const key of tell.keys)
         things[key] = { ...(things[key] ?? { since: now }), lead: now, told: tell.sessionId };
-    await ports.write({ firstLook: plan.memory.firstLook, things });
+    await ports.write({ ...plan.memory, things });
     let unsent = false;
     const type = async (sessionId: string, message: string) =>
       await ports.nudge(sessionId, message).then(
@@ -131,8 +131,8 @@ export class StuckWorkSweep {
       }
       unsent = true;
     }
-    if (unsent) await ports.write({ firstLook: plan.memory.firstLook, things });
-    ports.leadsTold(leadsHeard({ firstLook: plan.memory.firstLook, things }));
+    if (unsent) await ports.write({ ...plan.memory, things });
+    ports.leadsTold(leadsHeard({ ...plan.memory, things }));
     // Rows that were not on the item at the last look are news: an item the owner closed is raised again for them alone.
     const joined = rows.filter(row => before[row.key]?.listed === undefined);
     const reason = await ports.sync(stuckItem(rows), joined.length > 0).then(
@@ -145,6 +145,6 @@ export class StuckWorkSweep {
     }
     if (reason !== undefined || joined.length === 0) return;
     for (const row of joined) things[row.key] = { ...(things[row.key] ?? { since: now }), listed: now };
-    await ports.write({ firstLook: plan.memory.firstLook, things });
+    await ports.write({ ...plan.memory, things });
   }
 }

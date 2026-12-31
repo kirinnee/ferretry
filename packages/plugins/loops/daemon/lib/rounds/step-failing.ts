@@ -10,6 +10,7 @@
  * one of these lines is ever replaced: a reason another wait wrote (the limits) is never overwritten, and a line left by an earlier daemon is
  * cleared by the first step that works.
  */
+import { type BusyCause, waitsForRoomWords } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { RoundRunRow } from '../../../contract/index.ts';
 import { pacificTime } from '../watch/wake.ts';
@@ -20,22 +21,6 @@ export const STEP_FAILING_AFTER_MS = 5 * 60_000;
 export const STUCK_ITEM_AFTER_MS = 45 * 60_000;
 
 type Run = Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'startedAt' | 'reason'>;
-
-/** Why a start was refused for lack of room: the four sentences of the machine's own hold (`machine-start-hold.ts`). */
-export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
-
-/** The computer's own refusal, read back by its four known openings: anything else (a login that ended, a runtime that is gone) is not a busy computer. */
-export const busyCauseOf = (refusal: string): BusyCause | undefined =>
-  // This one goes on with what is free and what it waits for.
-  /^The disk is nearly full[;:]/u.test(refusal)
-    ? 'disk'
-    : refusal.startsWith('Memory is low;')
-      ? 'memory'
-      : refusal.startsWith('Ferretry itself is using a lot of memory;')
-        ? 'daemon-memory'
-        : refusal.startsWith('The machine is overloaded;')
-          ? 'load'
-          : undefined;
 
 type Standstill =
   | { readonly kind: 'step' }
@@ -64,15 +49,8 @@ export const standstillLine = (sinceMs: number, what: Standstill): string => {
 const OWN_LINE = /^(?:Stuck|Waiting) since /u;
 
 /** What the lead is told ONCE when a start waits for room; it is told once more when it starts (`startedToLead`). */
-export const busyToLead = (round: number, role: string, cause: BusyCause): string => {
-  const why: Record<BusyCause, string> = {
-    load: 'this computer is too busy',
-    memory: 'the computer is short of memory',
-    'daemon-memory': 'Ferretry is using a lot of memory',
-    disk: 'the disk is nearly full: free some space',
-  };
-  return `Round ${String(round)}: the ${role} waits: ${why[cause]}. It starts by itself, and you are told.`;
-};
+export const busyToLead = (round: number, role: string, cause: BusyCause): string =>
+  `Round ${String(round)}: the ${role} waits: ${waitsForRoomWords(cause)}`;
 
 export const startedToLead = (round: number, role: string): string =>
   `Round ${String(round)}: the ${role} has started.`;
