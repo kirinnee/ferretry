@@ -42,6 +42,13 @@ describe('what a copy writes into limits.yaml for the controls', () => {
     should(limitsWriteOf(limits, { terminals: false }, 'laptop')).be.undefined();
   });
 
+  it('writes a copied "off" of the two switches that start on, on a file that says nothing', () => {
+    const empty = { text: '', etag: 'e-0' };
+    should(limitsWriteOf(empty, { pageScripts: false }, 'laptop')?.text).containEql('pageScripts: false');
+    should(limitsWriteOf(empty, { ferretrySettings: false }, 'laptop')?.text).containEql('ferretrySettings: false');
+    should(limitsWriteOf(empty, { pageScripts: true }, 'laptop')).be.undefined();
+  });
+
   it('refuses, writing nothing, when the file cannot be edited', () => {
     should(() => limitsWriteOf({ text: 'agentControl: nope\n', etag: 'e-1' }, { files: false }, 'laptop')).throw(
       FleetCatalogRefusal,

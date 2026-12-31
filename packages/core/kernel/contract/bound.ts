@@ -387,8 +387,7 @@ export const WorkFoldersPort = defineBoundPort<WorkFolders>('work-folders', 'fer
 
 /**
  * The five things "What agents may control" switches independently (today's `AgentControlKind`, copied):
- * `terminal`, `browser`, `files`, `settings` (the `config.*` tools: this machine's configuration files, off by
- * default) and `scripts` (`browser.eval`, off by default). A closed list: a kind not named here cannot be asked.
+ * `terminal`, `browser`, `files`, `settings` (the `config.*` tools: this machine's configuration files) and `scripts` (`browser.eval`); both start on. A closed list: a kind not named here cannot be asked.
  */
 export const AGENT_CONTROL_KINDS = ['terminal', 'browser', 'files', 'settings', 'scripts'] as const;
 export type AgentControlKind = (typeof AGENT_CONTROL_KINDS)[number];

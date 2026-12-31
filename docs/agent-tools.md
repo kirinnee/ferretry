@@ -162,7 +162,7 @@ worker parses the action again with the same schema).
   `… highlight app e2` / `--clear`. `fill_form` is on the wire and in MCP only.
 - An MCP client that sends `clear: false` is read as having left it out; `checked: false` is kept.
 
-## Page scripts (owner-gated)
+## Page scripts
 
 `browser.eval` runs an agent's **own JavaScript function** in a page it drives: `() => …`, or `(element) => …`
 with a ref or selector, at most 4 KiB, stopped after `timeoutMs` (5 s by default, 10 s at most). The answer is

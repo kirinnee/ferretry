@@ -48,7 +48,8 @@ const FILE = 'limits.yaml';
 const ROUTE = 'PATCH /v1/ferrets/agent-control';
 
 /** In effect: nothing stated. A ferret then wrote `files: true` beside it (a switch that is ON by default needs a different one: see below). */
-const IN_EFFECT = 'enabled: true\n';
+// The two switches that are off by choice of the person: a ferret's raise of either is a loosening and is held.
+const IN_EFFECT = 'enabled: true\nagentControl:\n  ferretrySettings: false\n  pageScripts: false\n';
 const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
 
 type Who = 'host-admin' | 'unlocked-phone' | 'fresh-phone' | 'limited-device' | 'no-grant-device' | 'ferret' | 'warden';

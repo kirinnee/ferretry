@@ -74,7 +74,7 @@ export const AgentControlSchema = z.strictObject({
   files: z.boolean(),
   /**
    * Whether an agent may read and edit this machine's configuration files through the `config.*`
-   * tools (docs/config-files.md). ON by default, like the three above (the owner's word: a lead may do what a person may). Even on, an agent's
+   * tools (docs/config-files.md). ON by default, like the three above. Even on, an agent's
    * edit that loosens spend or authority is held until the owner confirms it — this switch is a kill switch, the confirmation is the guard.
    */
   ferretrySettings: z.boolean(),
