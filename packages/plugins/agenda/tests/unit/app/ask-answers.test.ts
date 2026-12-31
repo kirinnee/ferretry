@@ -10,6 +10,7 @@ import { AgendaAnswers, TOO_OLD, TOO_OLD_FOR_LATER } from '../../../app/lib/ask-
 import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
+import { closedItems } from '../../../app/lib/closed-items.ts';
 import { daemonId } from '../../../app/lib/machine.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 import { flush, stored } from '../../support/app/outbox-harness.ts';
@@ -326,6 +327,37 @@ describe('an answer whose screen goes on at once', () => {
     await t.answers.post(D, row(1), { route: 'act', body: { action: 'unsnooze', id: 'A1' } });
     expect(t.ids()).toEqual(['A1']);
     expect(t.answers.onItsWay(D, 'A1')).toBe(false);
+  });
+});
+
+describe('an item whose answer did not count', () => {
+  const CHANGED = { status: 409, code: 'ask_changed', message: 'It changed.' };
+  const act = { route: 'act', body: { action: 'dismiss', id: 'A1' } } as const;
+
+  test('is not a closed one, also when its page was read anew while it went away', async () => {
+    const t = await setup();
+    closedItems.note(D, row(1), 'q');
+    t.world.daemon.answer = CHANGED;
+    const posted = await t.answers.post(D, row(1), act);
+    closedItems.note(D, row(1), 'q');
+    await expect(posted.outcome).rejects.toMatchObject({ code: 'ask_changed' });
+    expect([closedItems.stands(D, row(1)), t.ids()]).toEqual([false, ['A1', 'A2']]);
+  });
+
+  test('nor when the machine says no only after a reload', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const before = await setup([row(1)], backend);
+    before.world.daemon.answer = { status: 503 };
+    await before.answers.post(D, row(1), act);
+    await flush();
+    before.answers.outbox.stop();
+    closedItems.note(D, row(1), 'q');
+    const after = await setup([row(1)], backend);
+    after.world.daemon.answer = CHANGED;
+    await after.answers.start();
+    await flush();
+    expect(after.answers.refusalOf(D, 'A1')).toBeDefined();
+    expect(closedItems.stands(D, row(1))).toBe(false);
   });
 });
 

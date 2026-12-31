@@ -378,8 +378,8 @@ export function SessionChatPage({
   const headCovered = useHeadCovered();
   const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const answerForm = ask?.answerForm;
-  // ONE BOX, ONE ARROW (the owner, 2026-12-29): with an item in sight, over the chat or as its answers right above this box, what is typed is a
-  // reply to it; with none it is a plain message. Closing the item is the way to write about something else.
+  // ONE BOX, ONE ARROW: with an item IN SIGHT, over the chat or as its question right above this box, what is typed is a reply to it. With none in
+  // sight it is a plain message, however many wait: closing the item is the way to write about something else.
   const [atBox, setAtBox] = useState<ConversationItemAtBox>();
   const besideBox = askId === undefined ? atBox : undefined;
   // As it stands at the press: read then, so the box keeps one way of sending while the item is read anew.
