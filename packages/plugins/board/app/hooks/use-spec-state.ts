@@ -4,7 +4,7 @@
  * never flickers; a failed read is `null` and the section says the state has not been read. Nothing is guessed from the history.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TaskView, WorkSpecState } from '../../contract/index.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
@@ -23,6 +23,8 @@ export const useSpecState = (
   const [state, setState] = useState<WorkSpecState | null>(null);
   const hasSpec = task.work?.spec !== undefined;
   const stamp = taskStamp(task);
+  /** It was asked before: this time something changed. */
+  const asked = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is what moves when the task does
   useEffect(() => {
     if (!hasSpec) {
@@ -30,7 +32,9 @@ export const useSpecState = (
       return;
     }
     let live = true;
-    store.specState(machine, task.id).then(
+    const anew = asked.current;
+    asked.current = true;
+    store.specState(machine, task.id, anew).then(
       answer => {
         if (live) setState(answer);
       },

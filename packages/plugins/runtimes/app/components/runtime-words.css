@@ -7,17 +7,96 @@
   letter-spacing: 0;
   text-transform: none;
 }
-.fy-runtime-facts .fy-login-usage__head {
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
+/* THE CARDS OF NEW FERRET'S RUNTIMES: three lines on every card, at the same places, and the cards of one ROW one height (each row as high as its own tallest; in one column each card is just its own height). The BOX decides the columns, not the
+   window (a side panel is narrow on a wide screen): one column under 560 px, two under 840, then three. Words wrap, nothing is cut with dots. */
+.fy-rt-box {
+  container-type: inline-size;
+  min-width: 0;
 }
-.fy-runtime-facts .fy-login-usage__name {
-  flex: 0 1 auto;
-  white-space: normal;
+.fy-rt-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: auto;
+  gap: 8px;
+}
+@container (min-width: 560px) {
+  .fy-rt-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+}
+@container (min-width: 840px) {
+  .fy-rt-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.fy-rt-card {
+  display: flex;
+  align-self: stretch;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.fy-rt-card__first {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fy-rt-card__name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+}
+.fy-rt-card__left {
+  flex: none;
+  white-space: nowrap;
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+}
+.fy-rt-card__left[data-tone='warn'] {
+  color: var(--warn);
+}
+.fy-rt-card__left[data-tone='err'] {
+  color: var(--err);
+}
+.fy-rt-card__left[data-state='unread'] {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+.fy-rt-card__second {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.fy-runtime-facts .fy-login-usage__money {
-  order: 1;
-  margin-left: auto;
+.fy-rt-card__third {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.fy-rt-card__bar {
+  flex: 1 1 56px;
+  min-width: 56px;
+}
+.fy-rt-card__refill {
+  flex: none;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  white-space: nowrap;
+}
+.fy-rt-card__problem {
+  flex: none;
+  color: var(--err);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
 }

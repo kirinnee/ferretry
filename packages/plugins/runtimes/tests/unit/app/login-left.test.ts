@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
-import { fullAgain, leftRank, loginLeft, tightestLeft } from '../../../app/lib/login-left.ts';
+import { fullAgain, leftRank, loginLeft } from '../../../app/lib/login-left.ts';
 
 /** A fixed instant: the clock is always handed in, never read. */
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
@@ -107,40 +107,10 @@ describe('leftRank: the one with the most left comes first', () => {
     expect(leftRank(row({ balance: { amount: 0, currency: 'USD' } }), NOW)).toBe(0);
   });
 
-  it('puts a login nobody measured just under a half-used window, never above a fresh one', () => {
-    expect(leftRank(null, NOW)).toBe(49);
-    expect(leftRank(row({}), NOW)).toBe(49);
-    expect(leftRank(null, NOW)).toBeLessThan(leftRank(row({ fiveHourPercent: 0 }), NOW));
-    expect(leftRank(null, NOW)).toBeGreaterThan(leftRank(row({ fiveHourPercent: 80 }), NOW));
-  });
-});
-
-describe('tightestLeft: what is left as ONE number', () => {
-  it('is the tighter window, and the week when the two are level', () => {
-    expect(tightestLeft(row({ fiveHourPercent: 10, weeklyPercent: 70 }), NOW)).toEqual({ week: { left: 30 } });
-    expect(tightestLeft(row({ fiveHourPercent: 40, weeklyPercent: 10 }), NOW)).toEqual({ fiveHour: { left: 60 } });
-    expect(tightestLeft(row({ fiveHourPercent: 20, weeklyPercent: 20 }), NOW)).toEqual({ week: { left: 80 } });
-    expect(tightestLeft(row({ fiveHourPercent: 20 }), NOW), 'one window measured is the one said').toEqual({
-      fiveHour: { left: 80 },
-    });
-  });
-
-  it('says when it is full again only once a quarter or less is left', () => {
-    const resets = NOW + 2 * HOUR;
-    expect(tightestLeft(row({ fiveHourPercent: 75, fiveHourResetAt: resets }), NOW)).toEqual({
-      fiveHour: { left: 25, resets: 'refills in 2 h' },
-    });
-    expect(tightestLeft(row({ fiveHourPercent: 74, fiveHourResetAt: resets }), NOW)).toEqual({
-      fiveHour: { left: 26 },
-    });
-    expect(tightestLeft(row({ weeklyPercent: 95, weeklyResetAt: NOW + 3 * DAY }), NOW).week?.resets).toMatch(
-      /^refills /u,
-    );
-  });
-
-  it('falls back to the money, and says nothing when nothing was measured', () => {
-    expect(tightestLeft(row({ balance: { amount: 5, currency: 'USD' } }), NOW)).toEqual({ money: '$5.00 left' });
-    expect(tightestLeft(row({ spendUsd: 3 }), NOW), 'no "no usage data" on a row').toEqual({});
-    expect(tightestLeft(null, NOW)).toEqual({});
+  it('puts a login nobody read after every one that was read, money that is gone and a spent window included', () => {
+    expect(leftRank(null, NOW)).toBeLessThan(0);
+    expect(leftRank(row({}), NOW)).toBeLessThan(0);
+    expect(leftRank(null, NOW)).toBeLessThan(leftRank(row({ fiveHourPercent: 100 }), NOW));
+    expect(leftRank(null, NOW)).toBeLessThan(leftRank(row({ balance: { amount: 0, currency: 'USD' } }), NOW));
   });
 });

@@ -60,6 +60,7 @@ const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toIS
  */
 const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone = false) => {
   let rows = [...start];
+  let refusal: { readonly status: number; readonly code: string; readonly message: string } | undefined;
   const world = askWorld();
   world.daemon.pagesFor = query => {
     const named = query.in?.startsWith('ferret:') ? query.in.slice('ferret:'.length) : undefined;
@@ -81,6 +82,7 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone =
   know(rows);
   world.daemon.routes = {
     'POST /v1/ferrets/:ferretId/agenda': init => {
+      if (refusal !== undefined) throw Object.assign(new Error(refusal.message), refusal);
       const body = (init as { body?: { id?: string; action?: string; until?: string; snoozeUntil?: string } }).body;
       const until = body?.until ?? body?.snoozeUntil;
       rows =
@@ -136,6 +138,10 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone =
   return {
     root,
     table,
+    /** From now on the machine takes no answer. */
+    refuse: () => {
+      refusal = { status: 409, code: 'ask_changed', message: 'It changed.' };
+    },
     /** He goes to another page, as the list of ferrets leads there. */
     go: async (to: string) => {
       await interact(() => {
@@ -260,7 +266,21 @@ describe('the end of one ferret’s items', () => {
     await spin();
     expect(root.querySelector('[data-chat-answers]')).toBeNull();
     expect(end(root)).toBeNull();
-    // Away to another ferret and back: it opens by itself like any that waits.
+    // Away to another ferret and back: he closed it here, so it stays closed. The number stays.
+    await go(chatOf('ferret-2'));
+    await go(chatOf('ferret-1'));
+    expect(shown(root)).toBeUndefined();
+    expect(root.querySelector('[data-chat-answers]')).toBeNull();
+    expect(root.querySelector('[data-agenda-badge]')?.textContent).toBe('1');
+  });
+
+  it('an answer the machine did not take closes nothing: the question stands over the box again, and it opens by itself at the next visit', async () => {
+    const { root, go, refuse } = await open([mine(1)]);
+    refuse();
+    await answer(root);
+    await spin();
+    expect([shown(root), here()]).toEqual([undefined, chatOf('ferret-1')]);
+    expect(root.querySelector('[data-chat-answers]')?.getAttribute('data-chat-answers')).toBe('A1');
     await go(chatOf('ferret-2'));
     await go(chatOf('ferret-1'));
     expect(shown(root)).toBe('A1');

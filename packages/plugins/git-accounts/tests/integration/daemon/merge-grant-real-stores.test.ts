@@ -293,7 +293,7 @@ async function stack() {
 }
 
 describe('a ferret’s merge, decided over the real Board, Asks, Loops and state stores', () => {
-  test('the judge’s pass, then the topic’s word or the owner’s yes; a helper, an old grant and a moved head never', async () => {
+  test('the topic’s word or the owner’s yes, with or without the judge’s pass; a helper and an old grant never', async () => {
     const made = await stack();
     const loops = await roundsRig(CONFIG, fakes => {
       fakes.board = boardAdapter(() => made.api);
@@ -345,9 +345,12 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           .find({ state: ['open'], limit: 100, search: 'wants to merge' })
       ).rows;
 
-    // Before the rounds pass: refused for the lead, and the owner is not asked.
-    expect(await consent.decide(target())).toMatchObject({ allowed: false, reason: 'unreviewed' });
-    expect(await mergeQuestions()).toEqual([]);
+    // Before any round ran nothing refuses for lack of a judge: a topic with no word sends the lead to the owner's question.
+    expect(await consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(await mergeQuestions()).toHaveLength(1);
 
     const reviewer = await toReviewing(loops, HEAD_A);
     await review(loops, reviewer, 1, HEAD_A, 'ready');
@@ -397,10 +400,10 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     // A helper never merges, grant or not.
     expect(await consent.decide(target({ ferret: HELPER }))).toMatchObject({ allowed: false, reason: 'helper' });
 
-    // A head the judge has not passed: the grant does not carry over.
+    // A head the judge has not passed is merged all the same: the pass is no condition.
     expect(await consent.decide(target({ headSha: HEAD_B }))).toMatchObject({
-      allowed: false,
-      reason: 'unreviewed',
+      allowed: true,
+      source: { kind: 'topic-grant' },
     });
 
     // A task riding this one that only links the pull request under a replaced spec is history, not a second gate.

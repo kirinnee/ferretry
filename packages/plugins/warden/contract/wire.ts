@@ -147,7 +147,7 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   forceStopBackground: true,
   waitMinutes: 5,
   maxMovesPerHour: 3,
-  minHeadroomPercent: 20,
+  minHeadroomPercent: 3,
   nearLimitPercent: 95,
   nearLimitWorkingPercent: 98,
 } as const;

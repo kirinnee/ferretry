@@ -210,6 +210,11 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    */
   readonly replaceDraft: (next: string, options?: ReplaceDraftOptions) => void;
   /**
+   * The page of this box is closing, and what the person began goes on in the box of `scope`: the words leave this one on every device and stand there behind
+   * what that box holds. A box that holds a file or a place, or whose words go with an answer, keeps everything. Asked only as the box leaves.
+   */
+  readonly goOnIn?: (scope: DaemonFerretScope) => void;
+  /**
    * Puts files into the box the way a paste does: as tiles the person can take out, under the box's own limits, sent by nobody but the
    * person. Absent: this box takes no files.
    */

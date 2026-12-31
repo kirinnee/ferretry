@@ -1,6 +1,6 @@
 /**
- * DID THE JUDGE PASS WHAT IS BEING MERGED (D18: "the judge's pass on the current head still gates every merge"). This is
- * PROOF, not consent: it is asked of every ferret merge, whoever says yes, and no yes replaces it. It holds only when:
+ * DID THE JUDGE PASS WHAT IS BEING MERGED. A fact for the merge card to show the person: it gates no merge (the lead decides
+ * when a pull request is merged and whether anybody reviews it). It holds only when:
  * - every task on this machine can be read, and at least one open task links the pull request (under the spec that stands);
  * - the judge passed EVERY one of those tasks on exactly the head being merged.
  */
@@ -25,7 +25,7 @@ type Linked =
   | { readonly tasks: readonly GrantTask[]; readonly why?: undefined }
   | { readonly why: string; readonly nobody?: true; readonly tasks?: undefined };
 
-export const UNREAD = 'the board, the topic or the judge could not be read';
+export const UNREAD = 'the board or the topic could not be read';
 
 export const prUrlOf = (repo: string, number: number): string => `https://github.com/${repo}/pull/${String(number)}`;
 
