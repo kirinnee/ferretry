@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const script = resolve(import.meta.dir, 'chunk-files.ts');
@@ -69,23 +69,23 @@ describe('chunk-files: fresh processes of at most N files, packages kept whole',
     expect(chunks.map(files => files.length)).toEqual([4, 4, 2]);
   });
 
-  it('splits packages/plugins/board into three units, daemon/ with the files of board/ that its adapters need', () => {
+  it('keeps board/ of the board with the daemon/ files its adapters need, and cuts the heavy rest of daemon/ in portions of 8', () => {
     const t = './packages/plugins/board/tests/integration';
-    const withDaemon = [
-      ...['design-asks', 'family-gone', 'own-voice', 'spec-adapters'],
-      ...['spec-real-asks', 'task-join-store', 'topic-tree-rows'],
-    ].map(name => `${t}/board/${name}.test.ts`);
-    const daemon = [...many(`${t}/daemon`, 73), ...withDaemon];
-    const board = many(`${t}/board`, 38);
+    // The real folder, so that a named file which moved or got another name is red here and not only in the ledger.
+    const daemon = readdirSync(resolve(import.meta.dir, '../..', t, 'daemon'))
+      .filter(name => name.endsWith('.test.ts'))
+      .map(name => `${t}/daemon/${name}`);
+    const board = many(`${t}/board`, 45);
     const rest = [...many(`${t}/cli`, 8), ...many(`${t}/projects`, 2), `${t}/notices/a.test.ts`, `${t}/a.test.ts`];
-    const files = [...daemon, ...board, ...rest];
-    const { chunks } = chunk('40', files);
-    expect(chunks.map(one => one.toSorted())).toEqual(
-      expect.arrayContaining([daemon.toSorted(), board.toSorted(), rest.toSorted()]),
-    );
-    expect(chunks).toHaveLength(3);
-    // Each name in the list is a file that is there: one that moved would leave its adapter short without a word here.
-    for (const file of withDaemon) expect(existsSync(resolve(import.meta.dir, '../..', file))).toBe(true);
+    const { chunks } = chunk('40', [...daemon, ...board, ...rest]);
+    expect(chunks.flat().toSorted()).toEqual([...daemon, ...board, ...rest].toSorted());
+    const whole = chunks.filter(files => files.some(file => file.includes('/board/tests/integration/board/')));
+    expect(whole).toHaveLength(1);
+    expect(whole[0]?.filter(file => file.startsWith(`${t}/daemon/`))).toHaveLength(19);
+    expect(whole[0]).toHaveLength(board.length + 19);
+    for (const files of chunks.filter(files => files !== whole[0]))
+      expect(files.filter(file => file.startsWith(`${t}/daemon/`)).length).toBeLessThanOrEqual(8);
+    expect(new Set(rest.map(file => chunks.findIndex(files => files.includes(file)))).size).toBe(1);
   });
 
   it('gives every file exactly one chunk, the same on every run', () => {
