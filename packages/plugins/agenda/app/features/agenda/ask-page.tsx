@@ -146,6 +146,7 @@ import {
 } from './agenda-round.tsx';
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
+import { tookWords } from '../../lib/item-acts.ts';
 import { useWordsStood } from '../../hooks/use-words-stood.ts';
 import { bottomAct } from './item/item-acts.tsx';
 import {
@@ -687,12 +688,26 @@ export function AskPage({
     holds: () => boxHolds(composer()) ?? (composer()?.messageWith === undefined ? tooLong(words()) : undefined),
     // The program keeps the words of a yes and opens no file: with a file in the box all of it follows as a message.
     take: inAnswer => goingAlong(inAnswer && composer()?.holdsMore?.() !== true),
-    went: said => {
-      if (text.trim() === said) setText(() => '');
+    taken: said => {
+      // What stood there was true of an item that still waited.
+      setHint(null);
+      if (said !== '' && text.trim() === said) setText(() => '');
       else emptyBoxOf(composer(), true, said);
     },
   });
   const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
+  /**
+   * A page that was left right at the press never emptied its box. The words that an answered act took are no draft any more: they leave the box as the item is
+   * opened again. Words begun on this page are new ones, also when they read the same.
+   */
+  useEffect(() => {
+    const box = composer();
+    const draft = box?.draft().trim() ?? '';
+    if (box === null || draft === '' || heard === '' || box.holdsMore?.() === true || box.begunAt?.() !== undefined)
+      return;
+    const hung = round.kind === 'ready' ? round.round.hung : undefined;
+    if (tookWords(hung, draft)) box.replaceDraft('', { focus: false });
+  }, [composer, heard, round]);
   /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, whatever tab is open. */
   const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
   useReadWhenOver(daemon, requests.each, readAgain);
