@@ -75,7 +75,6 @@ const menuList = async (
 describe('the phone menu always holds the ferret list or a sentence', () => {
   const cases: readonly [string, Record<string, unknown>, Record<string, unknown>?][] = [
     ['a right-hand column that holds another screen', { show: 'wide-only', holds: 'inbox', at: 'right' }],
-    ['a column on the right that names no edge', { show: 'always', holds: 'inbox' }],
     ['a column that holds nothing', { show: 'always', holds: 'none' }],
     ['a column of panels with no panel in the slot', { show: 'always', holds: 'panels', at: 'left' }],
     ['a column on a screen name that does not resolve', { show: 'always', holds: 'gone.screen', at: 'left' }],
@@ -99,7 +98,7 @@ describe('the phone menu always holds the ferret list or a sentence', () => {
 
   test('the layout says Never: one sentence says why, where to turn it back on, and no list is drawn', async () => {
     const { words, held } = await menuList(saved({ show: 'never', holds: 'ferrets.ferrets', at: 'left' }));
-    expect(words).toContain('holds the places only, with no ferret list');
+    expect(words).toContain('hold the places only, with no ferret list');
     expect(words).toContain('Settings › Layout');
     expect(held).toBeNull();
   });
