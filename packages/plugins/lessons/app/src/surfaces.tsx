@@ -1,11 +1,10 @@
 /**
  * The three surfaces Lessons contributes (§2.3): the Lessons screen, a ferret's toolbar panel and the Settings tab.
- * Each reads the ferret directory through Lessons' own client, since a half talks only to its own plugin.
  */
 
 import { daemonHomeHref, useOptionalRouter } from '@ferretry/app';
 import { useMemo } from 'react';
-import { type LessonsConnection, useLessonsFerrets } from './api.ts';
+import type { LessonsConnection } from './api.ts';
 import { FerretLessonsPanel } from './ferret-lessons-panel.tsx';
 import { LessonsPage } from './lessons-page.tsx';
 import { LessonsSettingsSurface } from './lessons-settings.tsx';
@@ -21,7 +20,6 @@ export const lessonsHref = (route: object): string => {
 
 export function lessonsSurfaces(connection: LessonsConnection) {
   function LessonsScreen() {
-    const ferrets = useLessonsFerrets(connection);
     const router = useOptionalRouter();
     const navigate = useMemo(() => (router === null ? undefined : router.navigate), [router]);
     const daemon =
@@ -31,7 +29,6 @@ export function lessonsSurfaces(connection: LessonsConnection) {
     return (
       <LessonsPage
         connection={connection}
-        ferrets={ferrets}
         {...(daemon === undefined ? {} : { daemon })}
         {...(navigate === undefined ? {} : { onNavigate: to => navigate(to) })}
       />
@@ -51,8 +48,7 @@ export function lessonsSurfaces(connection: LessonsConnection) {
   }
 
   function LessonsSettings() {
-    const ferrets = useLessonsFerrets(connection);
-    return <LessonsSettingsSurface connection={connection} ferrets={ferrets} />;
+    return <LessonsSettingsSurface connection={connection} />;
   }
 
   return { LessonsScreen, FerretLessons, LessonsSettings };

@@ -55,6 +55,9 @@ describe('Lessons in a ferret’s toolbar', () => {
     const root = mounted.container;
     await waitFor(() => !passiveSwitch(root).disabled, 'the switch to enable');
     expect(asked()).toBe(0);
+    expect(daemon.calls.filter(call => call.route === 'GET /v1/lessons/ferrets').map(call => call.query)).toEqual([
+      { ferret: 'ferret-hadi' },
+    ]);
     await openScan(root);
     await waitFor(() => asked() === 1, 'the directory for the dialog');
   });
