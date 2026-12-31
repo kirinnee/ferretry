@@ -61,6 +61,7 @@ const personal = login({
   usage: {
     fiveHour: { usedPercent: 38, resetsAt: '2026-10-13T10:00:00.000Z' },
     weekly: { usedPercent: 83, resetsAt: '2026-10-16T08:00:00.000Z' },
+    at: '2026-10-13T07:30:00.000Z',
   },
 });
 const work = login({
@@ -285,8 +286,8 @@ describe('the Sign-ins list', () => {
     expect(row.textContent).toContain('Ready · Used by 3 runtimes');
     const bars = Array.from(row.querySelectorAll('[role="img"]'));
     expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual([
-      '5h: 38% used · resets in 2h',
-      'Week: 83% used · resets in 3d',
+      '5h: 38% used, read 30 min ago · resets in 2h',
+      'Week: 83% used, read 30 min ago · resets in 3d',
     ]);
     expect(bars[0]?.querySelector('span')?.className).toContain('bg-accent');
     expect(bars[1]?.querySelector('span')?.className).toContain('bg-warn');

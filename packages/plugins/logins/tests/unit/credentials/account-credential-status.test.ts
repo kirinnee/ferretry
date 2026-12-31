@@ -611,6 +611,8 @@ interface Harness {
   /** Every local read of the store the service asked for, `fresh` or not. Active reads are `calls.active`. */
   readonly reads: { fresh: boolean }[];
   set(state: Partial<State>): void;
+  /** Moves the clock on by `ms`: a login asked about less than half a minute ago is not asked again. */
+  advance(ms: number): void;
 }
 
 interface State {

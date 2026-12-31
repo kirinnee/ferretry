@@ -304,7 +304,13 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
       activeUsage: async resolution => {
         asked.push(`free:${'storageDirectory' in resolution ? resolution.storageDirectory : '?'}`);
         return {
-          result: { usageBased: true, ok: true, credentialSignal: 'ok', usage: reading(77) },
+          // A real number (a short window that still runs): a read that brought none is asked again at once, and this one is not.
+          result: {
+            usageBased: true,
+            ok: true,
+            credentialSignal: 'ok',
+            shortWindow: { usedPercent: 77, resetAt: NOW + 3_600_000 },
+          },
           local: localCredentialFacts('claude', { outcome: 'absent' }, undefined),
         } as never;
       },

@@ -31,6 +31,7 @@ describe('the files Logins stores', () => {
       'notices',
       'passive-assignments',
       'quota-history',
+      'record',
     ]);
   });
 });

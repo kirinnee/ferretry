@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import { quotaMeaning, quotaWords, readAge } from '../../../contract/quota-meaning.ts';
 
 /** One stored number, one meaning: the four cases of the one function, and the case that gave five answers before. */
 const NOW = Date.parse('2026-12-30T17:00:00.000Z');
 const HOUR = 3_600_000;
-const iso = (ms: number) => new Date(ms).toISOString();
+const iso = (ms: number) => instantFromEpochMs(ms);
 
 describe('how old a reading is', () => {
   it('is always said, in the unit that fits', () => {
