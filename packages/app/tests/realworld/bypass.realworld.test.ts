@@ -9,7 +9,7 @@
  * Every word is made up. With FY_BYPASS_SHOTS_DIR set it saves pictures.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
@@ -193,4 +193,46 @@ test('No: nothing happens, and the ferret is told', async () => {
   await no.click();
   await until('the ferret is told', async () => (await heard()).includes('The owner said no'));
   expect(await listed('orchard')).toBe(true);
+});
+test('the chat after Allow: the row says it is done, the answer stands behind Show', async () => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await writeFile(join(world.daemon.home, '..', 'orchard', 'trees.md'), '# Trees\n\nThree apple trees and one pear tree. The pear tree bears every second year.\n');
+  const projects = (await admin('GET', '/v1/projects')) as readonly { id: string; name: string }[];
+  const orchard = projects.find(each => each.name === 'orchard');
+  const read = await fetch(new URL(`/v1/projects/${orchard?.id}/files/content?path=trees.md`, world.daemon.url), { headers: { authorization: `Bearer ${bearer}` } });
+  const said = await read.text();
+  const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(said)?.[1];
+  expect(code, said).toBeDefined();
+  expect((await fy(['bypass', code as string, '--why', 'To see which trees stand in the orchard.'])).exit).toBe(0);
+  const allow = page.locator('[data-right-question-answer="Allow"]').and(page.locator(':enabled'));
+  // The card just answered stands there until the next one is asked for.
+  await sleep(3_000);
+  const next = page.locator('[data-requests-next]');
+  if (await next.isVisible()) await next.click();
+  await shows(allow);
+  await sleep(700);
+  await allow.click();
+  await until('the ferret is told the answer', async () => (await heard()).includes('The answer:')).catch(async error => {
+    await shot('0-no-answer');
+    for (const line of (await heard()).trim().split('\n').slice(-2))
+      process.stderr.write(`[row] heard: ${JSON.stringify((JSON.parse(line) as { message?: unknown }).message)}\n`);
+    throw error;
+  });
+  await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
+  const row = page.locator('.fy-message-system').filter({ hasText: 'The owner allowed' }).last();
+  await shows(row);
+  await row.scrollIntoViewIfNeeded();
+  await sleep(1_000);
+  await shot('4-chat');
+  process.stderr.write(`[row] ${JSON.stringify(await row.innerText())}\n`);
+  await row.getByRole('button', { name: 'Show' }).click();
+  await sleep(500);
+  await row.scrollIntoViewIfNeeded();
+  await shot('5-chat-open');
+  process.stderr.write(`[open] ${JSON.stringify(await row.innerText())}\n`);
+  const box = await row.evaluate(each => [each.scrollWidth, each.clientWidth, document.documentElement.scrollWidth]);
+  process.stderr.write(`[wide] ${JSON.stringify(box)}\n`);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await sleep(500);
+  await shot('6-chat-dark');
 });
