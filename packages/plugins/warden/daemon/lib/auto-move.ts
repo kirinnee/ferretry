@@ -803,3 +803,13 @@ export function parseAutoMoveMemory(value: unknown): AutoMoveMemory | undefined 
   const parsed = AutoMoveMemorySchema.safeParse(value);
   return parsed.success ? (parsed.data as AutoMoveMemory) : undefined;
 }
+
+/** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
+export function roomWords(runtime: FleetRuntimeView, facts: PackFleetFacts): string {
+  const quota = quotaOfRuntime(runtime, facts);
+  if (quota.state === 'unknown') {
+    const read = /last read ([^)]+)/u.exec(quota.summary)?.[1];
+    return read === undefined ? 'no number yet' : `no fresh number, last read ${read}`;
+  }
+  return quota.leftPercent === undefined ? quota.summary : `${String(quota.leftPercent)}% left`;
+}
