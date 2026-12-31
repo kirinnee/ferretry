@@ -39,8 +39,10 @@ import {
   type Asleep,
   awakeMs,
   formatTaskRef,
+  isOwnerBlock,
   isUnbegun,
   type LeadTold,
+  openNonCardBlocks,
   type Take,
   type TaskView,
   workLaneName,
@@ -184,6 +186,8 @@ interface Stuck {
   /** A task: when the board last saw it touched, and the lane it stands in (both empty for an item). */
   readonly idleSince: string;
   readonly laneName: string;
+  /** It says that it waits for the owner. The board calls such a task stale only while no question about it is open. */
+  readonly nobodyAsked: boolean;
   /** A remembered task the board no longer calls stale whose card has not moved: nothing NEW is said about it. */
   readonly held: boolean;
   /** When the newest event of the card's own history happened (an item has none). */
@@ -242,6 +246,7 @@ const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[]
       {
         key: `${TASK_KEY}${view.id}`,
         held,
+        nobodyAsked: openNonCardBlocks(view).some(isOwnerBlock),
         lastEventMs: latestEventMs(view),
         takeAfter: (since: string | undefined) => takeSince(view, since),
         kind: 'task' as const,
@@ -260,6 +265,7 @@ const stuckItems = (items: readonly RestingItem[]): readonly Stuck[] =>
   items.map(item => ({
     key: `item:${item.id}`,
     held: false,
+    nobodyAsked: false,
     lastEventMs: Number.NEGATIVE_INFINITY,
     takeAfter: () => undefined,
     kind: 'item' as const,
@@ -340,6 +346,10 @@ const rowOf = (
   };
 };
 
+/** Said to whoever can still ask. */
+const askedWords = ({ nobodyAsked }: Stuck): string =>
+  nobodyAsked ? ' It waits for the owner, but no question is open, so nobody was asked.' : '';
+
 /** One line of the message to a lead: the thing, its ferret (id for the commands; `own`: it stands below that lead) and what stands. */
 const leadLine = (
   thing: Stuck,
@@ -358,12 +368,16 @@ const leadLine = (
       : ended
         ? `${who} has ended, and the owner’s answer waits for it.`
         : `${who} has not gone on with it since at least ${when(seen.since)}, and reminders did not help.`;
-  return lineOf(thing.ref, thing.title, `: ${facts}${toldWords(thing, seen, fleet)}`);
+  return lineOf(thing.ref, thing.title, `: ${facts}${askedWords(thing)}${toldWords(thing, seen, fleet)}`);
 };
 
 /** One line of the message to the ferret that has the task. */
 const ownLine = (thing: Stuck, seen: StuckSeen): string =>
-  lineOf(thing.ref, thing.title, `: it has not moved ${taskSince(thing, seen)} (in ${thing.laneName}).`);
+  lineOf(
+    thing.ref,
+    thing.title,
+    `: it has not moved ${taskSince(thing, seen)} (in ${thing.laneName}).${askedWords(thing)}`,
+  );
 
 /** What a message is made of: a line for each thing, how many more there are, the command, and the ids of the tasks among them. */
 type Wording = (lines: readonly string[], hidden: number, cli: string, tasks: readonly string[]) => string;

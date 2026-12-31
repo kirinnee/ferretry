@@ -306,6 +306,22 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell[0]?.fallbacks.map(row => row.key)).eql(['task:F1']);
   });
 
+  it('should say to the lead that nobody was asked, when the task waits for the owner and no question is open', () => {
+    const waits = (kind: string) => ({ kind, on: null, freedBy: 'owner', since: at(0), note: 'the key' });
+    const look = (kind: string) =>
+      plan({
+        minutes: 2 * PERIOD,
+        tasks: [stale('F1', { worldBlocks: [waits(kind)] as never })],
+        memory: memoryOf({ 'task:F1': { since: at(0) } }),
+      });
+    const words = ' It waits for the owner, but no question is open, so nobody was asked.';
+
+    should(look('decision').tell.map(each => each.sessionId)).eql(['lead']);
+    should(look('decision').tell[0]?.message).containEql(words);
+    should(look('decision').list).be.empty();
+    should(look('access').tell[0]?.message).not.containEql(words);
+  });
+
   it('should not tell the lead again once it was told, and list the task when it had its ten minutes', () => {
     // Arrange
     const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'lead' } });

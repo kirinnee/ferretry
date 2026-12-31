@@ -103,7 +103,7 @@ const walk = (at: (minutes: number) => World) => {
       },
       takeTheirTurn: async () => {
         const { views, stands } = judged();
-        return views.filter(view => stands.get(view.id) === 'busy' && pastItsTime(view, T0 + now * 60_000));
+        return views.filter(view => pastItsTime(view, stands.get(view.id), T0 + now * 60_000));
       },
       resting: async () => [],
       fleet: async () => fleet(),
@@ -440,6 +440,42 @@ describe('is somebody on it, over hours', () => {
     await world.until(at + 5);
     should(world.line('F1')).not.equal('Nova has it');
     should(world.heard).eql([]);
+  });
+
+  /** nova writes at zero hours what the task waits for. */
+  const waitsFor = (kind: string): Task =>
+    task('F1', { worldBlocks: [{ kind, on: null, freedBy: 'owner', since: iso(0), note: 'the key' }] as never });
+
+  it('should tell each lead once, after a day, of a task that waits for the owner with no question open, or for something outside', async () => {
+    for (const kind of ['decision', 'access']) {
+      const world = walk(() => ({ ferrets: led(), tasks: [waitsFor(kind)] }));
+      await world.until(DAY - 5);
+      should(world.heard).eql([]);
+      should([...world.rows]).eql([]);
+      await world.until(DAY + 5);
+      should(names(world.heard)).eql(['boss: F1']);
+      should([...world.rows]).eql([]);
+      await world.until(3 * DAY);
+      should(names(world.heard)).eql(['boss: F1', 'top: F1']);
+      should(world.rows.size).equal(1);
+    }
+  });
+
+  it('should be silent for as long as the question is open, and for another day when its lead has it', async () => {
+    const asks = new Map([['F1', { open: [{ ferret: 'nova', id: 'A9' }] }]]) as never;
+    const asked = walk(() => ({ ferrets: led(), tasks: [waitsFor('decision')], asks }));
+    await asked.until(3 * DAY);
+    should([asked.heard, [...asked.rows]]).eql([[], []]);
+
+    const at = DAY + 5;
+    const mine = walk(now => ({
+      ferrets: led({ boss: now < at ? {} : { status: 'working', lastActivityAt: iso(at) } }),
+      tasks: [{ ...waitsFor('decision'), history: saidOf(now, [[at, 'boss']]).history }],
+    }));
+    await mine.until(at + DAY - 10);
+    should(names(mine.heard)).eql(['boss: F1']);
+    await mine.until(at + DAY + 5);
+    should(names(mine.heard)).eql(['boss: F1', 'top: F1']);
   });
 
   it('should not pass over a lead in the middle of a turn, and go on ten minutes after it', async () => {

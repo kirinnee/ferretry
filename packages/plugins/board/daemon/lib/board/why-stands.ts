@@ -100,22 +100,33 @@ const waitsForTest = ({ task, nowMs }: StandsQuestion): StandsFor | undefined =>
     ? reason('test', 'Waits for the tests at GitHub')
     : undefined;
 
-/**
- * A question about it is open: with the owner, put off by them, or resting with a lead. A task that only says it waits for the owner is
- * believed while a ferret lives that can ask: with none left the owner would never hear of it.
- */
-const waitsForAnswer = ({ task, inputs, nobodyLives }: StandsQuestion): StandsFor | undefined =>
-  inputs.asks.get(task.id) !== undefined || (!nobodyLives && openNonCardBlocks(task).some(isOwnerBlock))
-    ? reason('answer', 'Waits for an answer')
+/** A question about it is open: with the owner, put off by them, or resting with a lead. */
+const waitsForAnswer = ({ task, inputs }: StandsQuestion): StandsFor | undefined =>
+  inputs.asks.get(task.id) === undefined ? undefined : reason('answer', 'Waits for an answer');
+
+/** Somebody lives who can ask, or notice that what it waits for has come; and a day at most after the last touch, for one may forget it. */
+const isLookedAfter = ({ nobodyLives, nowMs, touchedAtMs }: StandsQuestion): boolean =>
+  !nobodyLives && nowMs - touchedAtMs < BUSY_LIMIT_MS;
+
+/** It only says that it waits for the owner, and no question is open: nobody has asked yet. */
+const waitsForOwner = (question: StandsQuestion): StandsFor | undefined =>
+  isLookedAfter(question) && openNonCardBlocks(question.task).some(isOwnerBlock)
+    ? reason('owner', 'Waits for an answer')
     : undefined;
 
-/** It was put off, or waits for something outside, which a ferret has to live for to notice. A time that has come holds nothing. */
-const waitsForWorld = ({ task, nowMs, nobodyLives }: StandsQuestion): StandsFor | undefined => {
+/** It was put off, for as long as that says, or waits for something outside. A time that has come holds nothing. */
+const waitsForWorld = (question: StandsQuestion): StandsFor | undefined => {
+  const { task, nowMs, nobodyLives } = question;
   if (!heldByWorld(task, nowMs)) return undefined;
   const blocks = openNonCardBlocks(task);
+  const putOff = blocks.filter(
+    block => block.kind === SNOOZED_KIND && (block.nudgeAt === undefined || ms(block.nudgeAt) > nowMs),
+  );
   if (blocks.length > 0 && blocks.every(block => block.kind === SNOOZED_KIND))
     return reason('date', 'Put off until a date');
-  return nobodyLives ? undefined : reason('world', 'Waits for something outside the board');
+  return isLookedAfter(question) || (!nobodyLives && putOff.length > 0)
+    ? reason('world', 'Waits for something outside the board')
+    : undefined;
 };
 
 /** An instant as the owner reads it: Pacific. */
@@ -206,6 +217,7 @@ const REASONS: readonly ((question: StandsQuestion) => StandsFor | undefined)[] 
   waitsForTask,
   waitsForTest,
   waitsForAnswer,
+  waitsForOwner,
   waitsForWorld,
   byItsWord,
   leadWasTold,

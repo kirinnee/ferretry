@@ -163,10 +163,12 @@ describe('why a task stands', () => {
       should(read([task(5 * HOUR, pull(over))])).eql(['stale', undefined]);
   });
 
-  it('should wait for an answer: an open question about it, or a block that names the owner', () => {
+  it('should wait for an answer: an open question about it, or for a day a block that names the owner', () => {
     const asks = new Map([['F1', { open: [{ ferret: 'lead', id: 'A9' }] }]]);
     should(read([task(5 * DAY)], undefined, { asks })).eql(['idle', 'Waits for an answer']);
-    should(read([task(5 * DAY, world('decision'))])).eql(['idle', 'Waits for an answer']);
+    should(read([task(23 * HOUR, world('decision'))])).eql(['idle', 'Waits for an answer']);
+    should(read([task(25 * HOUR, world('decision'))])).eql(['stale', undefined]);
+    should(read([task(25 * HOUR, world('decision'))], undefined, { asks })).eql(['idle', 'Waits for an answer']);
     // Nobody lives who could ask, and no question is open: the owner would never hear of it.
     should(read([task(5 * DAY, world('decision'))], [])).eql(['orphaned', undefined]);
     should(read([task(5 * DAY)], [], { asks })).eql(['idle', 'Waits for an answer']);
@@ -175,7 +177,12 @@ describe('why a task stands', () => {
   it('should be silent until the date it was put off to, and while something else holds it', () => {
     should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(-HOUR) }))])).eql(['idle', 'Put off until a date']);
     should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(HOUR) }))])).eql(['stale', undefined]);
-    should(read([task(5 * DAY, world('access'))])).eql(['idle', 'Waits for something outside the board']);
+    should(read([task(23 * HOUR, world('access'))])).eql(['idle', 'Waits for something outside the board']);
+    should(read([task(25 * HOUR, world('access'))])).eql(['stale', undefined]);
+    // Put off as well: that date holds it, also when it waits for more than that.
+    const later = world('snoozed', { nudgeAt: ago(-HOUR) }).worldBlocks ?? [];
+    for (const kind of ['access', 'decision'])
+      should(read([task(5 * DAY, { worldBlocks: [...later, ...(world(kind).worldBlocks ?? [])] })])[0]).equal('idle');
     should(read([task(5 * DAY, world('access'))], [])).eql(['orphaned', undefined]);
     should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(-HOUR) }))], [])[0]).equal('idle');
   });

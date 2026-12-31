@@ -61,7 +61,7 @@ export default {
           return card !== undefined && cardUnmoved(card, task) && !waitsNow(stands.get(card.id)) ? [card] : [];
         }),
       takeTheirTurn: async () =>
-        [...open.values()].filter(card => stands.get(card.id) === 'busy' && pastItsTime(card, kernel.clock.nowMs())),
+        [...open.values()].filter(card => pastItsTime(card, stands.get(card.id), kernel.clock.nowMs())),
       resting: async () => await agenda.restingItems(),
       fleet: fleetNow,
       extra: async () => await stuckRowSourcesOf(kernel).rows(),

@@ -13,6 +13,7 @@ export type StandsWhy =
   | 'other-task'
   | 'test'
   | 'answer'
+  | 'owner'
   | 'date'
   | 'world'
   | 'on-purpose'

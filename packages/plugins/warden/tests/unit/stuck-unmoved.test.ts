@@ -29,9 +29,9 @@ describe('a remembered card that has not moved', () => {
     should(cardUnmoved(card({ lane: 'done' as never }), { since: SINCE })).be.false();
   });
 
-  it('should have moved when it is blocked', () => {
+  it('should have moved when it waits for another task, but not for a block from before it was first seen stuck', () => {
     should(cardUnmoved(card({ blockedBy: [{ id: 'F9' }] as never }), { since: SINCE })).be.false();
-    should(cardUnmoved(card({ blocked: { reason: 'waits' } as never }), { since: SINCE })).be.false();
+    should(cardUnmoved(card({ blocked: { reason: 'waits' } as never }), { since: SINCE })).be.true();
   });
 
   it('should have moved when an event of its own came after the Warden first saw it stuck', () => {
