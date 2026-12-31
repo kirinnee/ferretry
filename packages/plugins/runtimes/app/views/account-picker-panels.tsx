@@ -97,6 +97,7 @@ function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
   const now = useNow();
   const { rows, at, error, settled: usageSettled } = useUsageRows(client);
   const move = moving && isMoveAccountSlotProps(slot) ? slot : null;
+  const [ownRuntime] = useState(slot.value);
   const preferred = 'preferred' in slot ? slot.preferred : undefined;
   // RuntimeSelect proposes the choice from an effect keyed on this callback. A page keeps the proposal in state and draws the
   // slot again with fresh props, so a callback rebuilt on every render made the effect re-propose on every render: each
@@ -151,7 +152,15 @@ function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
         value={slot.value}
         tiles={!moving}
         {...(preferred === undefined ? {} : { preferred })}
-        {...(move === null ? {} : { harness: move.harness, offerHealthCheck: true })}
+        {...(move === null
+          ? {}
+          : {
+              harness: move.harness,
+              // The Move page starts on the ferret's own runtime, so the first value it hands over IS that runtime: the box offers it
+              // last and opens on another login, and has no health check (the cards say what each login has left). A page that
+              // starts on nothing keeps the check it always had.
+              ...(ownRuntime === '' ? { offerHealthCheck: true } : { current: ownRuntime }),
+            })}
         {...(move === null && slot.harness !== undefined ? { harness: slot.harness } : {})}
       />
       {leftOut === undefined ? null : (

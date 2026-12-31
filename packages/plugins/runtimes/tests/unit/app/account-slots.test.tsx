@@ -15,6 +15,7 @@ import { UsageFeedViewSchema } from '@ferretry/plugin-usage/contract';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { openBox, optionsOpen } from '../support/select-box.ts';
+import { NO_OTHER_READY } from '../../../app/lib/move-choices.ts';
 
 /** New ferret draws its runtimes as tiles: every one at once, a radio group. */
 const tilesOf = (container: HTMLElement): HTMLElement[] => [
@@ -445,6 +446,72 @@ describe('the move account slot', () => {
     await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
+  });
+});
+
+describe('the move account slot opens on another login', () => {
+  const claude = (name: string) => runtimeView({ wrapper: name });
+  const feed = {
+    stale: false,
+    accounts: [
+      { agent: 'login-claude-a', fiveHourPercent: 42, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+      { agent: 'login-claude-b', fiveHourPercent: 10, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+      { agent: 'login-claude-c', fiveHourPercent: 1, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+    ],
+  };
+  const routes = (third: 'ready' | 'needs_sign_in', secondReady = true) => ({
+    'GET /v1/runtimes': runtimeCatalog(claude('claude-a'), claude('claude-b'), claude('claude-c')),
+    'GET /v1/logins': loginList(
+      loginView('login-claude-a'),
+      loginView('login-claude-b', secondReady ? 'ready' : 'needs_sign_in'),
+      loginView('login-claude-c', third),
+    ),
+    'GET /v1/usage': feed,
+  });
+
+  it('chooses the ready login with the most room, says what is left in one line and offers no health check', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    expect(page.value).toBe('claude-c');
+    expect(view.container.querySelector('[data-runtime-left]')?.textContent).toMatch(/^\d+% left/u);
+    expect(view.container.querySelector('[data-picker-health]')).toBeNull();
+    expect(view.container.textContent).not.toMatch(/Check now|inference quota|sign-in on this machine/u);
+  });
+
+  it('never chooses a login that needs a person: with none ready nothing is chosen and one line says so', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('needs_sign_in', false)), page, {
+      harness: 'claude-code',
+    });
+    expect(page.value).not.toBe('claude-b');
+    expect(page.value).not.toBe('claude-c');
+    expect(view.container.querySelector('[data-runtime-none-ready]')?.textContent).toBe(NO_OTHER_READY);
+  });
+
+  it('lists the login with the most room first and the ferret’s own last, marked "now"', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const rows = optionsOpen().map(option => option.textContent ?? '');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain('claude-c');
+    expect(rows[2]).toContain('claude-a');
+    expect(rows[2]).toContain('now');
+  });
+
+  it('keeps the login the person picked when the page draws again', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const other = must(
+      optionsOpen().find(option => option.textContent?.includes('claude-b')),
+      'the second login',
+    );
+    await interact(() => (other as HTMLElement).click());
+    await settle();
+    expect(page.value).toBe('claude-b');
+    await settle();
+    expect(page.value).toBe('claude-b');
   });
 });
 

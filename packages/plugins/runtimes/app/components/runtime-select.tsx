@@ -34,6 +34,7 @@ import { useAccountPickerSlice } from '../hooks/use-account-picker.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
+import { bestOtherLogin, leftLine, moveListOrder, moveRowHint, NO_OTHER_READY } from '../lib/move-choices.ts';
 import { quotaParts } from '../lib/quota-text.ts';
 import {
   blockedReason,
@@ -109,6 +110,11 @@ export interface RuntimeSelectProps {
   readonly preferred?: string;
   /** Narrow the offer to one harness (a move stays within its harness). */
   readonly harness?: PickerAccount['kind'];
+  /**
+   * The Move page: the runtime the ferret is on now. It is drawn last and marked "now", the list says what is left of each login in
+   * the words of the cards, and the box opens on ANOTHER login (see `bestOtherLogin`) until the person chooses one.
+   */
+  readonly current?: string;
   /** Offer "Check now", the one place the host is asked to check each login again. Never done on mount. */
   readonly offerHealthCheck?: boolean;
   /** The id the box (or the typed fallback input) takes, so the page's own label keeps pointing at it. */
@@ -260,6 +266,7 @@ export function RuntimeSelect({
   noAccounts,
   preferred,
   harness,
+  current,
   offerHealthCheck = false,
   fallbackId,
   labelId,
@@ -296,7 +303,11 @@ export function RuntimeSelect({
   }, [tiles, rostered, held]);
   const order = useRef<readonly string[]>([]);
   const shown = useRef(new Set<string>());
-  const ready = !tiles || usageSettled;
+  // A move chooses by what is left, so it waits for the first reading as tiles do: a number that arrives later must never move the choice.
+  const ready = (!tiles && current === undefined) || usageSettled;
+  const moving = current !== undefined;
+  /** The Move page opens on another login ONCE; after that, and after any choice of the person's, the box is theirs. */
+  const opened = useRef<string | null>(null);
   // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
   // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
   // A draft that opens on the very runtime it prefers was chosen before (a kept form after a reload): it is the person's too.
@@ -341,12 +352,28 @@ export function RuntimeSelect({
         return;
       } else if (value === '') return;
     }
+    if (moving) {
+      // The ferret's own login is where the draft starts. Until the person chooses, the box opens once on the ready login with the
+      // most room; with none ready it is emptied and the page says so.
+      if (opened.current !== (current ?? null)) {
+        // Another ferret on the same panel is a new page: its login is the starting point again.
+        if (opened.current !== null) person.current = null;
+        opened.current = current ?? null;
+        if (person.current === null && (value === '' || value === current)) {
+          const other = bestOtherLogin(offered, current ?? '', now);
+          const next = other?.wrapper ?? '';
+          if (next !== value) onValueChange(next);
+          return;
+        }
+      }
+      if (selected !== null || value === '') return;
+    }
     if (selected !== null) return;
     const next = suggested?.wrapper ?? '';
     // A runtime a Launch button named is the person's own choice from the moment it is filled in.
     if (tiles && next !== '' && hintedAccountOption(offered, preferred)?.wrapper === next) person.current = next;
     if (next !== value) onValueChange(next);
-  }, [offered, ready, tiles, selected, suggested, preferred, value, onValueChange]);
+  }, [offered, ready, tiles, selected, suggested, preferred, value, onValueChange, moving, current, now]);
 
   useEffect(() => {
     onChosen(selected === null ? null : { account: selected });
@@ -449,14 +476,33 @@ export function RuntimeSelect({
             className={cn('w-full', WRAPPING_SELECT)}
             id={fallbackId}
             label={label}
-            onChange={onValueChange}
-            options={harnessGroups(offered).flatMap(group =>
-              group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
-            )}
-            placeholder="Choose a runtime"
+            onChange={choose}
+            options={
+              current === undefined
+                ? harnessGroups(offered).flatMap(group =>
+                    group.options.map(account => ({ ...optionOf(account, now), group: group.label })),
+                  )
+                : moveListOrder(offered, current, now).map(account => ({
+                    ...optionOf(account, now),
+                    hint: moveRowHint(account, current, now),
+                  }))
+            }
+            placeholder={current === undefined ? 'Choose a runtime' : 'Choose a login'}
             value={selected?.wrapper ?? ''}
           />
-          {selected === null ? null : <ChosenReadout account={selected} now={now} />}
+          {current === undefined ? (
+            selected === null ? null : (
+              <ChosenReadout account={selected} now={now} />
+            )
+          ) : selected === null ? (
+            <p className="m-0 text-meta leading-base text-muted" data-runtime-none-ready="">
+              {NO_OTHER_READY}
+            </p>
+          ) : (
+            <p className="m-0 text-meta leading-base text-muted" data-runtime-left="">
+              {leftLine(selected, now)}
+            </p>
+          )}
           <BlockedNote blocked={offered.filter(option => !option.available)} />
         </div>
       )}
