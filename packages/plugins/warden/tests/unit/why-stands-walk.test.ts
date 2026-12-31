@@ -97,7 +97,7 @@ const walk = (at: (minutes: number) => World) => {
             asked.some(each => each.key === `task:${view.id}` && cardUnmoved(view, each)),
         );
       },
-      waitTheirTurn: async () => {
+      takeTheirTurn: async () => {
         const { views, stands } = judged();
         return views.filter(view => stands.get(view.id) === 'busy' && pastItsTime(view, T0 + now * 60_000));
       },

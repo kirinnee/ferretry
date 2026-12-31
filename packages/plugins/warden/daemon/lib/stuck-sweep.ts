@@ -22,7 +22,7 @@ export interface StuckSweepPorts {
    */
   readonly unmoved: (remembered: readonly RememberedTask[]) => Promise<readonly TaskView[]>;
   /** The open tasks past their time that wait their turn: their ferret works on another one. Throws when the board cannot be read. */
-  readonly waitTheirTurn: () => Promise<readonly TaskView[]>;
+  readonly takeTheirTurn: () => Promise<readonly TaskView[]>;
   /** Every open agenda item that rests on its ferret. Throws when Asks cannot be read. */
   readonly resting: () => Promise<readonly RestingItem[]>;
   readonly fleet: () => Promise<readonly WardenSessionView[]>;
@@ -85,7 +85,7 @@ export class StuckWorkSweep {
     );
     const unmoved = asked.length === 0 ? [] : await ports.unmoved(asked);
     const kept = new Set(unmoved.map(card => card.id));
-    const keptAll = [...unmoved, ...(await ports.waitTheirTurn()).filter(card => !kept.has(card.id))];
+    const keptAll = [...unmoved, ...(await ports.takeTheirTurn()).filter(card => !kept.has(card.id))];
     // A card the board calls orphaned (its ferret ended) belongs to the older item "nobody working on it": not taken up here, and forgotten.
     const held = keptAll.filter(card => card.activity !== 'orphaned');
     const plan = planStuckWork({

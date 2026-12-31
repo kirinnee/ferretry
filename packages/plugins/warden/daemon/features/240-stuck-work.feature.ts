@@ -54,7 +54,7 @@ export default {
           const card = open.get(task.key);
           return card !== undefined && cardUnmoved(card, task) && !waitsNow(stands.get(card.id)) ? [card] : [];
         }),
-      waitTheirTurn: async () =>
+      takeTheirTurn: async () =>
         [...open.values()].filter(card => stands.get(card.id) === 'busy' && pastItsTime(card, kernel.clock.nowMs())),
       resting: async () => await agenda.restingItems(),
       fleet: fleetNow,

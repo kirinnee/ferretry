@@ -62,6 +62,19 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Whether a task stands for a reason is the Board's one answer, and the Warden's words follow from it over hours: with a stand-in for the
+  // Board the walk would prove a copy of the rule. Only this one test may, through the Board's own barrel and its test support.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    inside(edge) === 'tests/unit/why-stands-walk.test.ts' &&
+    toPkg.name === '@ferretry/plugin-board' &&
+    [
+      ['daemon/lib/board/index.ts', 'daemon'],
+      ['tests/support/board.ts', 'tests'],
+    ].some(
+      ([target, area]) => to === area && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
+    ),
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>

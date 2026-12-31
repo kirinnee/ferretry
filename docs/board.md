@@ -1266,7 +1266,7 @@ ferrets run at once, or what a day may cost), a task at work waits for a free sl
 
 Before anybody is told that nothing happens on a task, one question is asked, in one place (`packages/plugins/board/daemon/lib/board/why-stands.ts`): is
 somebody on it, or does it wait for something? The first reason that is true is the answer. A task with a reason is never `stale` and never `orphaned`, so
-the Warden's stuck work and its "nobody working on it" stay silent too, and its card and page say the reason in one plain line.
+the Warden's stuck work and its "nobody working on it" stay silent too, and its row and page say the reason in one plain line.
 
 | It stands because                                | The line                                                         | Until                                                                                                      |
 | ------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
