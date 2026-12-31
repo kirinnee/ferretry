@@ -2,6 +2,7 @@
  * THE LIST OF A DOCUMENT'S PAGES: a search field, the pages under their groups with what is new or changed, and in place of them, while
  * something is searched, the places it stands in. One list for both widths: the column at the left and the panel behind the menu button.
  */
+import { plainWords } from '@ferretry/std';
 import { SidePaneSearch } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
 import { groupPages, MOST_HITS, type PageHit, searchPages } from '../../lib/doc-pages.ts';
@@ -53,7 +54,7 @@ export function PageList({
                 onClick={() => onOpen(page.id)}
                 type="button"
               >
-                {page.title}
+                {plainWords(page.title)}
                 {page.mark === undefined ? null : <span className="fy-work-doc__mark">{page.mark}</span>}
               </button>
             ))}
@@ -74,7 +75,7 @@ export function PageList({
               type="button"
             >
               <span className="fy-doc-hit__where">
-                {hit.title}
+                {plainWords(hit.title)}
                 {hit.heading === undefined ? null : <span className="fy-doc-hit__heading">{hit.heading.id}</span>}
               </span>
               {hit.line === undefined ? null : (

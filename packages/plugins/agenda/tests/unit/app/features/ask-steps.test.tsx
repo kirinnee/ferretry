@@ -193,6 +193,13 @@ describe('the head', () => {
     mounted = await mountShell(<AskHead closeLabel="Close" onClose={() => undefined} title="A title" />);
     expect(mounted.container.querySelector('[data-ask-steps]')).toBeNull();
   });
+
+  it('shows the words of a title, not their marks', async () => {
+    mounted = await mountShell(
+      <AskHead closeLabel="Close" onClose={() => undefined} title="**Ship** the `relay` from [the plan](plan.md)" />,
+    );
+    expect(mounted.container.querySelector('.fy-ask-head__words')?.textContent).toBe('Ship the relay from the plan');
+  });
 });
 
 describe('on a phone the head is ONE line and the steps stand in its "…" menu', () => {

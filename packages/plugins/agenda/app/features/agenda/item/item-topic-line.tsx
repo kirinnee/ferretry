@@ -4,6 +4,7 @@
  * line is quiet; it never says that a topic ended where it did not. The tidy line is read only for an ARCHIVED topic (an empty key asks nobody), and a
  * read that fails is no line. Topics' own page holds the press that takes it back; this page only says.
  */
+import { plainWords } from '@ferretry/std';
 import {
   AsksChangedV2,
   type TidyLineView,
@@ -58,11 +59,11 @@ export function ItemTopicLine({
   const target = useLiveRead(runtime.client, archived && end !== undefined ? end : '', titleOf, AsksChangedV2).state;
   if (view === undefined) return null;
   const line = tidy.kind === 'ready' ? tidy.value : undefined;
-  const on = `On the topic ${view.topic.title} ${topicReference(id)}.`;
+  const on = `On the topic ${plainWords(view.topic.title)} ${topicReference(id)}.`;
   const became = !archived
     ? undefined
     : end !== undefined
-      ? `It was joined into ${target.kind === 'ready' && target.value !== undefined ? `${target.value} ` : ''}${topicReference(end)}${line === undefined ? '.' : ` — ${doneWords(line)}`}`
+      ? `It was joined into ${target.kind === 'ready' && target.value !== undefined ? `${plainWords(target.value)} ` : ''}${topicReference(end)}${line === undefined ? '.' : ` — ${doneWords(line)}`}`
       : line === undefined
         ? 'It is closed.'
         : doneWords(line);

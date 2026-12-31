@@ -4,6 +4,7 @@
  * kind (agendas and topics, or tasks), open or closed, and one topic.
  */
 
+import { plainWords } from '@ferretry/std';
 import { SelectBox } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { usePlacesSearch } from '../../hooks/use-places.ts';
@@ -185,10 +186,10 @@ function Results({
             key={`${hit.kind}:${hit.ferret ?? ''}:${hit.id}`}
           >
             <button className="fy-ask-row__open" onClick={() => onOpen(openOf(hit))} type="button">
-              <span className="fy-ask-row__title">{hit.title}</span>
+              <span className="fy-ask-row__title">{plainWords(hit.title)}</span>
               {hit.match.line.trim() === '' ||
               hit.match.line.trim().toLowerCase() === hit.title.trim().toLowerCase() ? null : (
-                <span className="fy-ask-row__summary">{hit.match.line}</span>
+                <span className="fy-ask-row__summary">{plainWords(hit.match.line)}</span>
               )}
               <span className="fy-ask-row__meta">
                 <span className="fy-ask-row__kind">

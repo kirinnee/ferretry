@@ -23,7 +23,7 @@ import {
   WorkProse,
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
-import { everySignSeen } from '@ferretry/std';
+import { everySignSeen, plainWords } from '@ferretry/std';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import {
   type ReactNode,
@@ -316,7 +316,7 @@ export function WorkDocument({
         <span className="fy-work-doc__step-word">
           <Arrow aria-hidden="true" size={14} /> {words}
         </span>
-        <span className="fy-work-doc__step-name">{to.title}</span>
+        <span className="fy-work-doc__step-name">{plainWords(to.title)}</span>
       </button>
     );
   return (
@@ -332,7 +332,7 @@ export function WorkDocument({
       <div className="fy-work-doc__grid">
         {version === null ? null : (
           <div className="fy-work-doc__head">
-            {typeof title === 'string' ? <h2 className="fy-work-doc__title">{title}</h2> : null}
+            {typeof title === 'string' ? <h2 className="fy-work-doc__title">{plainWords(title)}</h2> : null}
             <p className="fy-work-state" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
               <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
                 version {version}
@@ -360,7 +360,7 @@ export function WorkDocument({
                 <Menu aria-hidden="true" size={20} />
               </button>
               <span className="fy-work-doc__here">
-                {shown?.title}
+                {plainWords(shown?.title ?? '')}
                 {shown?.mark === undefined ? null : <span className="fy-work-doc__mark">{shown.mark}</span>}
               </span>
               {shown?.aside === true ? null : (
@@ -390,7 +390,7 @@ export function WorkDocument({
               {before === undefined ? null : (
                 <button className="fy-work-doc__back" onClick={goBack} type="button">
                   <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
-                  {(pages.find(each => each.id === before.page) ?? start)?.title}
+                  {plainWords((pages.find(each => each.id === before.page) ?? start)?.title ?? '')}
                 </button>
               )}
               {tools}
@@ -402,7 +402,7 @@ export function WorkDocument({
               : (shown.body ??
                 (written === undefined ? (
                   <p className="fy-board-detail__quiet" role="status">
-                    Reading {shown.title}…
+                    Reading {plainWords(shown.title)}…
                   </p>
                 ) : pageHref === undefined && !inParts ? (
                   <Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />

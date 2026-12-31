@@ -2034,6 +2034,7 @@ export function AskPage({
           closeLabel={closeLabel}
           number={number}
           onClose={onBack}
+          asWritten={subject.type === 'permission' || subject.type === 'input'}
           title={title}
           tools={tools}
           whole={once.inTitle || top?.inTitle === true}

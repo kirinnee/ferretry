@@ -20,6 +20,7 @@ export {
   useOptionalRouter,
   useReferenceSurface,
   useScreenHref,
+  WorkProse,
 } from '@ferretry/app';
 export {
   ActionButton,

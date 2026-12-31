@@ -9,6 +9,7 @@
  * question (or, when the question was taken out, at the end) with Copy until the round is answered, also after another tab or a reload.
  */
 
+import { plainWords } from '@ferretry/std';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
 import { LeftBlock, useUndo } from '../left-words.tsx';
@@ -342,7 +343,7 @@ function SectionsBody({
             key={section.id}
           >
             <h3 className="fy-item__sectionTitle" id={`${base}-${section.id}`}>
-              {section.title}
+              {plainWords(section.title)}
             </h3>
             {section.body === '' ? null : (
               <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} {...cards} />

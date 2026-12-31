@@ -44,6 +44,19 @@ const BUSY: readonly Line[] = [
   ['i', 'quiet'],
 ];
 
+describe('a line of "Needs you"', () => {
+  test('shows the words of its title and its reason, not their marks', async () => {
+    const view = await mount(
+      <NeedLine icon={null} title="**Ship** the `relay`" tone="accent" why="It is _ready_">
+        <span />
+      </NeedLine>,
+    );
+    expect(view.container.querySelector('.fy-need__title')?.textContent).toBe('Ship the relay');
+    expect(view.container.querySelector('.fy-need__why')?.textContent).toBe('It is ready');
+    await view.unmount();
+  });
+});
+
 describe('a busy "Needs you"', () => {
   test('keeps the loudest lines in the page’s order, and never folds one that must stay', async () => {
     const view = await mount(page(BUSY));

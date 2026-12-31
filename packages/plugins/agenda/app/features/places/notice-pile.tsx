@@ -5,6 +5,7 @@
  * that were drawn; they are gone in the same frame, and one the machine did not take is back at once with the reason.
  */
 
+import { plainWords } from '@ferretry/std';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
@@ -84,7 +85,7 @@ export function NoticePile({
             onClick={() => setChosen(!open)}
             type="button"
           >
-            <span className="fy-ask-row__title">{title}</span>
+            <span className="fy-ask-row__title">{plainWords(title)}</span>
           </button>
         </div>
         {pressOnRow && all !== null ? <span className="fy-inbox-row__slot">{all}</span> : null}
