@@ -4,7 +4,6 @@
  */
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { AskRefusedError } from '../../../../contract/v2/index.ts';
 import { planObject, type ObjectDb } from '../../../../daemon/lib/topics/statements.ts';
 import { FrozenAgendaBodySchema } from '../../../support/frozen/agenda-body-0cea98bb65.ts';
 import { agentIn, human } from '../routes/support.ts';
@@ -171,49 +170,36 @@ describe('a new item while topics are off', () => {
     );
   });
 
-  test('a ferret\u2019s second item of the same words is refused with the first, unless it says why it is another; another ferret\u2019s is made', async () => {
+  test('a ferret\u2019s second item of the same words goes onto its first, unless it says it is another; another ferret\u2019s is made', async () => {
     // These routes are made without the near check: the service is asked as the daemon's own routes ask it.
-    const make = (by: string, over: object = {}) =>
-      r.topics.createItem('asks', { item: item(), ...over } as never, { requestId: rid(), by }, { near: true });
-    const [first, second] = await Promise.allSettled([make(LEAD), make(LEAD)]);
-    expect([first?.status, second?.status].sort()).toEqual(['fulfilled', 'rejected']);
-    const made = (first as PromiseFulfilledResult<Made>).value;
-    expect(String((second as PromiseRejectedResult).reason)).toContain(`This looks like ^${made.id}`);
-    expect((await make(LEAD, { newItem: { reason: 'the other shed' } })).id).not.toBe(made.id);
-    expect((await make('f-other')).id).not.toBe(made.id);
-    await expect(
-      r.topics.createAgenda('asks', { agenda: plain(), urgency: 1 } as never, { requestId: rid(), by: LEAD }),
-    ).resolves.toBeDefined();
-    await expect(
-      r.topics.createAgenda('asks', { agenda: plain(), urgency: 1 } as never, { requestId: rid(), by: LEAD }),
-    ).rejects.toThrow('This looks like');
+    const make = async (by: string, over: object = {}) =>
+      await r.topics.createItem('asks', { item: item(), ...over } as never, { requestId: rid(), by }, { near: true });
+    const [first, second] = await Promise.all([make(LEAD), make(LEAD)]);
+    expect(second.id).toBe(first.id);
+    expect((await make(LEAD, { newItem: { reason: 'the other shed' } })).id).not.toBe(first.id);
+    expect((await make('f-other')).id).not.toBe(first.id);
+    const asked = { agenda: plain({ rounds: [CHOICE] }), urgency: 1 } as never;
+    const old = async () =>
+      await r.topics.createAgenda('asks', asked, { requestId: rid(), by: LEAD }, undefined, undefined, { near: true });
+    expect((await old()).id).toBe((await old()).id);
+    expect(await topicCount()).toBe(0);
   });
 });
 
-describe('while topics are on a new item still names one', () => {
+describe('while topics are on a new item may name none', () => {
   beforeEach(() => {
     on = true;
   });
-  test('an item, a plain agenda and a ferret\u2019s Request are refused with the sentence that says how; nothing is made', async () => {
-    expect(why(await post('/v1/agendas', { item: item() }))).toContain('or make one with it: `newTopic:');
-    expect(why(await post('/v1/agendas', { item: item() }, human))).toContain('name the topic');
-    expect(why(await post('/v1/agendas', { agenda: plain() }))).toContain('name the topic this agenda is on');
+  test('an item and a plain agenda that name none are made on none, a ferret\u2019s and the owner\u2019s', async () => {
+    for (const [body, who] of [
+      [{ item: item() }, lead],
+      [{ item: item() }, human],
+      [{ agenda: plain() }, lead],
+    ] as const) {
+      const made = good(await post('/v1/agendas', body, who)) as Made;
+      expect((await read(made.id)).topic).toBe(made.id);
+    }
     expect(await topicCount()).toBe(0);
-  });
-  test('a ferret\u2019s Request with none does not join an open one either', async () => {
-    const shed = await makeTopic();
-    const request = {
-      place: 'inbox',
-      expiresAt: r.iso(minutes(10)),
-      default: 'deny',
-      problemKey: 'npm',
-      yes: ['allow'],
-    };
-    const asked = plain({ rounds: [CHOICE] });
-    good(await post('/v1/agendas', { agenda: { ...asked, topic: shed.id }, request }));
-    expect(why(await post('/v1/agendas', { agenda: asked, request }))).toContain('name the topic this agenda is on');
-    on = false;
-    expect(good(await post('/v1/agendas', { agenda: asked, request }))).toMatchObject({ joined: true });
   });
 });
 
@@ -258,32 +244,37 @@ describe('rewriting', () => {
     ]);
   });
 
-  test('it never moves onto a topic', async () => {
+  test('it never moves onto a topic: one it names is refused, a new one is left out', async () => {
     const shed = await makeTopic();
     const made = await add();
     expect(why(await put(made.id, { etag: made.etag, item: item({ topic: shed.id }) }))).toContain('cannot change');
     on = true;
-    expect(why(await put(made.id, { etag: made.etag, item: item({ newTopic: 'Another' }) }))).toContain(
-      'never moves to another',
-    );
+    const before = await topicCount();
+    good(await put(made.id, { etag: made.etag, item: item({ newTopic: 'Another', where: 'Wet.' }) }));
+    expect([(await read(made.id)).topic, await topicCount()]).toEqual([made.id, before]);
   });
 
-  test('an item on a topic: off, the file may leave the topic out and it stays; on, it names it as before', async () => {
+  test('an item on a topic: the file may leave the topic out and it stays, topics on or off', async () => {
     const shed = await makeTopic();
     on = true;
     const made = await add({ topic: shed.id });
     const agenda = good(await post('/v1/agendas', { agenda: plain({ topic: shed.id }) })) as Made;
-    expect(why(await put(made.id, { etag: made.etag, item: item() }))).toContain('names the topic it is on');
-    expect(why(await put(agenda.id, { etag: agenda.etag, agenda: plain() }))).toContain('name the topic');
-    on = false;
-    expect(
-      good(await put(made.id, { etag: made.etag, item: item({ newTopic: 'Garden shed', where: 'Wet.' }) })),
-    ).toMatchObject({ changed: true });
-    expect(good(await put(agenda.id, { etag: agenda.etag, agenda: plain({ whereWeAre: 'Wet.' }) }))).toMatchObject({
-      changed: true,
-    });
-    expect([(await read(made.id)).topic, (await read(agenda.id)).topic]).toEqual([shed.id, shed.id]);
-    expect(why(await put(made.id, { etag: made.etag, item: item({ topic: agenda.id }) }))).toContain('cannot change');
+    for (const [live, where] of [
+      [true, 'Wet.'],
+      [false, 'Dry again.'],
+    ] as const) {
+      on = live;
+      const etags = [(await read(made.id)).etag, (await read(agenda.id)).etag];
+      expect(
+        good(await put(made.id, { etag: etags[0], item: item({ newTopic: 'Garden shed', where }) })),
+      ).toMatchObject({ changed: true });
+      expect(good(await put(agenda.id, { etag: etags[1], agenda: plain({ whereWeAre: where }) }))).toMatchObject({
+        changed: true,
+      });
+      expect([(await read(made.id)).topic, (await read(agenda.id)).topic]).toEqual([shed.id, shed.id]);
+    }
+    const { etag } = await read(made.id);
+    expect(why(await put(made.id, { etag, item: item({ topic: agenda.id }) }))).toContain('cannot change');
   });
 
   test('after his answer the next round opens it again, and a result finishes it', async () => {
@@ -437,13 +428,13 @@ describe('a one-off and a plugin\u2019s question', () => {
     const second = await ask('plan:2');
     expect((await read(second)).topic).toBe(second);
   });
-  test('but one a plugin raises in a ferret\u2019s name is a ferret\u2019s: refused while they are on', async () => {
+  test('one a plugin raises in a ferret\u2019s name needs none either', async () => {
     on = true;
-    const asked = r.topics.raiseAgenda('asks', { agenda: plain() } as never, {
+    const id = await r.topics.raiseAgenda('asks', { agenda: plain() } as never, {
       requestId: rid(),
       raiseKey: 'x',
       by: LEAD,
     });
-    await expect(asked).rejects.toBeInstanceOf(AskRefusedError);
+    expect((await read(id)).topic).toBe(id);
   });
 });

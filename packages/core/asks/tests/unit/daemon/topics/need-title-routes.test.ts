@@ -76,17 +76,19 @@ describe('a part that may be left out may be null', () => {
     expect(read?.agenda.rounds.at(-1)?.after).toBe('Nothing follows.');
   });
 
-  test('what an item always says is never null: the lines over its tabs and its text; a part of before is named', async () => {
+  test('the text of an item is never null; no line over the tabs is fine, and a part of before stands in the text', async () => {
     const title = 'The fence is painted';
-    for (const [over, says] of [
-      [{ now: null }, 'now'],
-      [{ overview: null }, 'overview'],
-      [{ need: 'Pick one.' }, 'need is gone'],
-      [{ about: null, where: null }, 'about, where are gone'],
+    const refused = await add({ ...choice(title, 'x'), now: null });
+    expect([refused.status, String(refused.body)]).toEqual([400, expect.stringContaining('now is missing')]);
+    for (const [at, over, inText] of [
+      [1, { overview: null }, ''],
+      [2, { need: 'Only one of them.' }, 'Only one of them.'],
+      [3, { about: null, where: null }, ''],
     ] as const) {
-      const refused = await add({ ...choice(title, 'x'), ...over });
-      expect([says, refused.status]).toEqual([says, 400]);
-      expect(String((jsonBody(refused) as { error?: string }).error)).toContain(says);
+      const made = await add({ ...choice(`${title} ${String(at)}`, 'x'), ...over });
+      expect([at, made.status, made.status === 200 ? '' : made.body]).toEqual([at, 200, '']);
+      const read = await topics.readAgenda((jsonBody(made) as { id: string }).id as never, { existing: false });
+      expect(read?.agenda.whereWeAre).toContain(inText);
     }
   });
 });

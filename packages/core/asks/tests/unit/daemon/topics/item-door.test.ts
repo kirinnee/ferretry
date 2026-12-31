@@ -6,6 +6,7 @@ import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AgendaBodySchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { MAX_OPEN_PER_FERRET } from '../../../../daemon/lib/store/statements.ts';
 import { itemTopicRequestId } from '../../../../daemon/lib/topics/item.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -50,6 +51,10 @@ const send = async (
   });
 // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
 const read = async (id: string) => jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as any;
+
+/** What a write says under what it did. */
+const hintOf = (response: Awaited<ReturnType<typeof send>>): string =>
+  String((jsonBody(response) as { hint?: string }).hint ?? '');
 
 const TOPIC = {
   title: 'Garden shed',
@@ -173,7 +178,7 @@ describe('an item is written whole and read in both versions', () => {
     expect(topic.agendas).toHaveLength(1);
   });
 
-  test('a stop between the topic and the item: the same request finishes it, a new request is told which topic to use', async () => {
+  test('a stop between the topic and the item: the same request finishes it, a new request goes onto the topic that is there', async () => {
     const item = todo('A1', { topic: undefined, newTopic: 'Half made shed' });
     // the first write of the request happened (the topic), the second did not
     const half = await topics.createTopic(
@@ -184,22 +189,22 @@ describe('an item is written whole and read in both versions', () => {
     const finished = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-half' });
     expect(finished.status).toBe(200);
     expect(jsonBody(finished)).toMatchObject({ topic: half.id });
-    // a different half-made topic, then a NEW request id (the CLI makes one each run): the refusal names the topic
+    // a different half-made topic, then a NEW request id (the CLI makes one each run): the item is on that topic, and the answer says so
     const second = await topics.createTopic(
       'asks',
       { topic: { title: 'Lonely shed topic', premise: 'Lonely.', context: '', tabs: [] }, urgency: 1 },
       { requestId: 'something-else', by: LEAD },
     );
-    const repeat = await send(
-      'POST',
-      '/v1/agendas',
-      agentIn(LEAD),
-      { item: todo('A1', { topic: undefined, newTopic: 'Lonely shed topic' }) },
-      { id: 'a-new-request', strict: true },
-    );
-    expect(repeat.status).toBe(400);
-    expect(repeat.body).toContain(`topic: T${second.id.slice(1)}`);
-    expect(repeat.body).toContain('no item on it');
+    const lonely = todo('A1', {
+      topic: undefined,
+      newTopic: 'Lonely shed topic',
+      title: 'The lonely shed has no door',
+    });
+    const repeat = await send('POST', '/v1/agendas', agentIn(LEAD), { item: lonely }, { id: 'new-one', strict: true });
+    expect([repeat.status, jsonBody(repeat)]).toMatchObject([200, { topic: second.id }]);
+    expect(hintOf(repeat)).toContain(`#T${second.id.slice(1)} has this very name and is open`);
+    const rows = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
+    expect(rows.rows.filter(row => row.title === 'Lonely shed topic')).toHaveLength(1);
   });
 });
 
@@ -586,75 +591,63 @@ describe('what the ferret is told when he answers a to-do', () => {
 });
 
 describe('the checks a ferret meets (checks on)', () => {
-  test('an item put names what it left word for word as it was; still-true lets it stand; the owner is never checked', async () => {
+  test('an item put is written whatever it left as it was, and the ferret is told what that is; named as still true, nothing is said', async () => {
     const topic = await makeTopic('Still true shed');
     const made = await makeItem(topic.id);
-    const current = await read(made.id);
     // only a line over the tabs changes: `now` is said again word for word, and the wish may stay as it was
-    const next = {
-      ...todo(topic.id),
-      overview: [
-        { label: 'You wanted', text: 'The frame needs three jobs.' },
-        { label: 'Now', text: 'One is done' },
-      ],
-    };
-    const refused = await send(
-      'PUT',
-      `/v1/agendas/${made.id}`,
-      agentIn(LEAD),
-      { etag: current.etag, item: next },
-      { strict: true },
-    );
-    expect(refused.status).toBe(400);
-    expect(jsonBody(refused).error).toContain('now');
-    expect(jsonBody(refused).error).not.toMatch(/premise|whereWeAre/u);
-    // the sentence says the names to write: writing exactly those lets it stand
-    const named = /--still-true ([\w,:-]+)/u.exec(String(jsonBody(refused).error))?.[1]?.split(',') ?? [];
-    expect(named).toEqual(['now', 'steps']);
-    const allowed = await send(
-      'PUT',
-      `/v1/agendas/${made.id}`,
-      agentIn(LEAD),
-      { etag: current.etag, item: next, stillTrue: named },
-      { strict: true },
-    );
-    expect(allowed.status).toBe(200);
+    const put = async (text: string, stillTrue?: readonly string[]) =>
+      await send(
+        'PUT',
+        `/v1/agendas/${made.id}`,
+        agentIn(LEAD),
+        {
+          etag: (await read(made.id)).etag,
+          item: {
+            ...todo(topic.id),
+            overview: [
+              { label: 'You wanted', text: 'The frame needs three jobs.' },
+              { label: 'Now', text },
+            ],
+          },
+          ...(stillTrue && { stillTrue }),
+        },
+        { strict: true },
+      );
+    const first = await put('One is done');
+    expect([first.status, jsonBody(first)]).toMatchObject([200, { changed: true }]);
+    expect(hintOf(first)).toContain('Left as before: now, steps. If that is not true any more, write it again.');
+    expect((await read(made.id)).page.overview[1]).toEqual({ label: 'Now', text: 'One is done' });
+    const second = await put('Two are done', ['now', 'steps']);
+    expect([second.status, jsonBody(second)]).toMatchObject([200, { changed: true }]);
+    expect(hintOf(second)).not.toContain('Left as before');
   });
 
-  test('after the owner answered, an item that still says word for word what they read is sent back with one sentence', async () => {
+  test('after the owner answered, an item that still says word for word what they read is written, and its ferret is told in one sentence', async () => {
     const topic = await makeTopic('Heard shed');
     const asked = todo(topic.id, {
       type: 'form',
       steps: undefined,
       fields: [{ id: 'colour', type: 'text', label: 'Which colour?' }],
     });
-    const made = await makeItem(topic.id, asked);
-    const before = await read(made.id);
-    const said = { type: 'words', text: 'Neither, tell me more about the paint.' };
-    expect(
-      (await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: before.etag, reply: said })).status,
-    ).toBe(200);
-    const { etag } = await read(made.id);
-    const put = async (over: Record<string, unknown>, stillTrue?: readonly string[]) =>
-      await send(
-        'PUT',
-        `/v1/agendas/${made.id}`,
-        agentIn(LEAD),
-        { etag, item: { ...asked, type: 'got-it', fields: undefined, ...over }, ...(stillTrue && { stillTrue }) },
-        { strict: true },
-      );
+    const put = async (over: Record<string, unknown>, stillTrue?: readonly string[]) => {
+      const made = await makeItem(topic.id, asked);
+      const before = await read(made.id);
+      const said = { type: 'words', text: 'Neither, tell me more about the paint.' };
+      expect(
+        (await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: before.etag, reply: said })).status,
+      ).toBe(200);
+      const { etag } = await read(made.id);
+      const item = { ...asked, type: 'got-it', fields: undefined, ...over };
+      const body = { etag, item, ...(stillTrue && { stillTrue }) };
+      const written = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), body, { strict: true });
+      expect([written.status, jsonBody(written)]).toMatchObject([200, { changed: true }]);
+      return hintOf(written);
+    };
     const line = { overview: [{ label: 'Now', text: 'About the paint' }] };
-    for (const over of [{}, line, { title: 'About the paint' }]) {
-      const refused = await put(over);
-      expect(refused.status).toBe(400);
-      const { error } = jsonBody(refused) as { error: string };
-      expect(error).toContain('the owner answered this, and now says word for word what they read before');
-    }
-    // the sentence names what to write: exactly that lets it stand
-    const { error } = jsonBody(await put({})) as { error: string };
-    const named = /--still-true ([\w,:-]+)/u.exec(error)?.[1]?.split(',') ?? [];
-    expect(named).toEqual(['now']);
-    expect((await put({}, named)).status).toBe(200);
+    for (const over of [{}, line, { title: 'About the paint' }])
+      expect(await put(over)).toContain('The owner answered this, and `now` says word for word what they read before');
+    expect(await put({}, ['now'])).not.toContain('The owner answered this');
+    expect(await put({ now: 'The paint is oil paint.' })).not.toContain('The owner answered this');
   });
 
   test('a choice that ends with the line "You asked:" is the same question after he answered it: the same words again are sent back', async () => {
@@ -715,13 +708,18 @@ describe('the checks a ferret meets (checks on)', () => {
     expect(done.agenda.whereWeAre).toBe('You did not answer this: Three jobs on the frame. The frame is done.');
   });
 
-  test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
+  test('the same question again goes onto the open one, its new words on a tab there; --new makes another, and its reason stands on it', async () => {
     const topic = await makeTopic('Near shed');
-    await makeItem(topic.id);
-    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
-    expect(near.status).toBe(400);
-    expect(jsonBody(near).error).toContain('fy agenda show');
-    expect(jsonBody(near).error).not.toContain('fy agenda doc');
+    const first = await makeItem(topic.id);
+    const again = todo(topic.id, { where: 'The base is wet since the rain.' });
+    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: again }, { strict: true });
+    expect([near.status, jsonBody(near)]).toMatchObject([200, { id: first.id, existing: true, topic: topic.id }]);
+    expect(hintOf(near)).toContain(`^${first.id} asks this already, word for word`);
+    expect(hintOf(near)).toContain(`fy agenda show ${first.id}`);
+    for (const old of ['fy agenda doc', 'topic new']) expect(hintOf(near)).not.toContain(old);
+    const kept = await read(first.id);
+    expect(kept.etag).toBe((jsonBody(near) as { etag: string }).etag);
+    expect(JSON.stringify(kept.page.tabs)).toContain('The base is wet since the rain.');
     const passed = await send(
       'POST',
       '/v1/agendas',
@@ -731,10 +729,19 @@ describe('the checks a ferret meets (checks on)', () => {
     );
     expect(passed.status).toBe(200);
     const created = jsonBody(passed) as { id: string };
+    expect(created.id).not.toBe(first.id);
     const messages = await rig
       .db()
       .read<{ text: string }>(`SELECT text FROM ask_messages WHERE ask_id = ${Number(created.id.slice(1))} LIMIT 5`);
     expect(messages.ok && messages.value.map(row => row.text).join(' ')).toContain('a different job entirely');
+    const bare = await send(
+      'POST',
+      '/v1/agendas',
+      agentIn(LEAD),
+      { item: todo(topic.id), newItem: {} },
+      { strict: true },
+    );
+    expect([first.id, created.id]).not.toContain((jsonBody(bare) as { id: string }).id);
   });
 
   test('two equal adds at once with a new topic make ONE topic and ONE item', async () => {
@@ -743,20 +750,21 @@ describe('the checks a ferret meets (checks on)', () => {
         'POST',
         '/v1/agendas',
         agentIn(LEAD),
-        { item: todo('A1', { topic: undefined, newTopic: 'Race shed topic' }) },
+        { item: todo('A1', { topic: undefined, newTopic: 'Race shed topic', title: 'The race for the shed' }) },
         { strict: true, id },
       );
     const [one, two] = await Promise.all([make('race-1'), make('race-2')]);
-    expect([one.status, two.status].sort()).toEqual([200, 400]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    const [first, second] = [jsonBody(one), jsonBody(two)] as [{ id: string }, { id: string }];
+    expect(second.id).toBe(first.id);
     const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
     expect(topics.rows.filter(row => row.title === 'Race shed topic')).toHaveLength(1);
   });
 
-  test('at the limit of 20 open asks a new topic is never made', async () => {
-    for (let n = 0; n < 20; n += 1) {
-      const topic = await makeTopic(`Cap topic ${n}`);
+  test('at the most open asks a ferret may have a new topic is never made', async () => {
+    const topic = await makeTopic('Cap topic');
+    for (let n = 0; n < MAX_OPEN_PER_FERRET; n += 1)
       await makeItem(topic.id, todo(topic.id, { title: `Cap item ${n}`, about: `About ${n} is its own thing.` }));
-    }
     const before = (jsonBody(await send('GET', '/v1/topics', human)) as { rows: unknown[] }).rows.length;
     const full = await send('POST', '/v1/agendas', agentIn(LEAD), {
       item: todo('A1', { topic: undefined, newTopic: 'One more topic' }),
@@ -764,7 +772,7 @@ describe('the checks a ferret meets (checks on)', () => {
     expect(full.status).toBe(409);
     expect(jsonBody(full).code).toBe('full');
     expect((jsonBody(await send('GET', '/v1/topics', human)) as { rows: unknown[] }).rows.length).toBe(before);
-  });
+  }, 60_000);
 });
 
 describe('what his answer itself says counts as done: the message and the next round (read 3)', () => {
@@ -819,17 +827,7 @@ describe('what his answer itself says counts as done: the message and the next r
   });
 });
 
-describe('the sentences follow the door that was used (read 3)', () => {
-  test('an item near an open one of the same ferret is told to add the item file again, never "topic new"', async () => {
-    const topic = await makeTopic('Door words shed');
-    await makeItem(topic.id);
-    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
-    expect(near.status).toBe(400);
-    expect(jsonBody(near).error).toContain('add the item file again');
-    expect(jsonBody(near).error).not.toContain('topic new');
-    expect(jsonBody(near).error).not.toContain('agenda doc new');
-  });
-});
+describe('the sentences follow the door that was used (read 3)', () => {});
 
 describe('read 3, the two parts meeting', () => {
   const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) =>
@@ -874,9 +872,9 @@ describe('read 3, the two parts meeting', () => {
     expect([other.status, other.status === 200 ? '' : other.body]).toEqual([200, '']);
   });
 
-  test('the same question under a NEW topic title is refused; --new with its reason passes', async () => {
+  test('the same question under a NEW topic title goes to where it stands, and no topic is made; --new makes both', async () => {
     const fence = await makeTopic('Fence topic');
-    await makeItem(
+    const first = await makeItem(
       fence.id,
       todo(fence.id, { title: 'Order the fence boards', about: 'The fence boards are needed.' }),
     );
@@ -889,22 +887,17 @@ describe('read 3, the two parts meeting', () => {
       }),
       ...over,
     });
-    const refused = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
-    expect(refused.status).toBe(400);
-    expect(jsonBody(refused).error).toContain('This looks like');
-    // an item with a page is shown and put with the item verbs, never `fy agenda doc`
-    expect(jsonBody(refused).error).toContain('fy agenda show');
-    expect(jsonBody(refused).error).not.toContain('fy agenda doc');
-    const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
-    expect(topics.rows.filter(row => row.title === 'Quarry gates')).toHaveLength(0);
-    const passed = await send(
-      'POST',
-      '/v1/agendas',
-      agentIn(LEAD),
-      again({ newItem: { reason: 'a different fence entirely' } }),
-      { strict: true },
-    );
+    const quarries = async () =>
+      (jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] }).rows.filter(
+        row => row.title === 'Quarry gates',
+      );
+    const joined = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
+    expect([joined.status, jsonBody(joined)]).toMatchObject([200, { id: first.id, existing: true, topic: fence.id }]);
+    expect(await quarries()).toHaveLength(0);
+    const reason = 'a different fence entirely';
+    const passed = await send('POST', '/v1/agendas', agentIn(LEAD), again({ newItem: { reason } }), { strict: true });
     expect(passed.status).toBe(200);
+    expect(await quarries()).toHaveLength(1);
   });
 });
 
