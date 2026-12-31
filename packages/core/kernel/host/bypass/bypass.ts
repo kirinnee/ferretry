@@ -44,10 +44,10 @@ const CALL_TAB = 'What Allow runs';
 /** Where the names of projects stand (a door every ferret may read). */
 const PROJECTS = '/v1/projects';
 
-/** Cut at a word where there is one near the end. */
 /** One question of the owner for one call: a ferret that made an item beside its Request asked them twice. */
 const ASKED_ONCE =
   'It stands on their agenda: make no item of yours for it, and go on with other work. You are told what came of it.';
+/** Cut at a word where there is one near the end. */
 const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).replace(/(?<=.{12})\s\S*$/u, '')}…`;
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
