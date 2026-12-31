@@ -163,7 +163,7 @@ describe('the card', () => {
     [
       'POST /v1/pulls/:project/:number/merge',
       '/v1/pulls/alpha/12/merge',
-      'Wren asks to merge the pull request 12 of the…',
+      'Wren asks to merge the pull request 12 of the project garden',
       'project garden.',
     ],
     [
@@ -177,8 +177,8 @@ describe('the card', () => {
     const { raised, says } = await asked({}, call(key.slice(0, key.indexOf(' ')), path, {}), key);
     expect(raised[0]?.title).toBe(title);
     expect(says).toContain(words);
-    // The sentence stands on the card only when its title does not say all of it.
-    expect(raised[0]?.why.includes(' asks ')).toBe(title.endsWith('…'));
+    // The title says all of it, so the card does not say it again.
+    expect(raised[0]?.why).not.toContain(' asks ');
   });
 
   test('asked twice it is one card; with no code it is the last call that was refused', async () => {

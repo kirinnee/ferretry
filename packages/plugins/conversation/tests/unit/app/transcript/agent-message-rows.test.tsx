@@ -361,6 +361,22 @@ describe('a Ferretry message from any part of Ferretry', () => {
     );
   });
 
+  test.each([
+    'The owner allowed “read files content on the project with the longest name of all the projects of this computer”. It is done. Their words: “go on, and then plant the pear tree”',
+    'The owner said no to “delete the project with the longest name of all the projects that stand on this computer”. Their words: “it is still in use, ask me next year”',
+  ])('what the owner said to a request is never cut, and only the answer stands behind Show: %s', said => {
+    const drawn = (text: string) => render(<TranscriptRow entry={entryFor('Agenda', `[ferretry] ${text}`)} />);
+    const view = drawn(`${said}\n\nThe answer: {"id":"P7"}`);
+    expect(view.root.findByProps({ className: 'fy-system-line' }).children.join('')).toBe(said);
+    // The mark is what puts a note on one line that is cut with dots.
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBeUndefined();
+    expect(textOf(view)).not.toContain('P7');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
+    expect(detail.findByType('p').children.join('')).toBe('The answer: {"id":"P7"}');
+    expect(drawn(said).root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+  });
+
   test('a note that is only its headline has no Show and nothing hidden', () => {
     const view = render(<TranscriptRow entry={entryFor('Agenda', 'Still with us?')} />);
     expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);

@@ -35,8 +35,8 @@ export const LOOK_MS = 30_000;
 /** The button that runs it. */
 const YES = 'Allow';
 const NO = 'No';
-/** The longest title a phone shows whole. */
-const TITLE_MAX = 50;
+/** The title says the whole act: the chat keeps it as the line of what was allowed. Only a name nobody could read makes it longer. */
+const TITLE_MAX = 120;
 /** The parts of the card that are drawn as written, whole. */
 const WHY_TAB = 'Its reason';
 const CALL_TAB = 'What Allow runs';
