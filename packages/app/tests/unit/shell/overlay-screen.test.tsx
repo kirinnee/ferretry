@@ -329,6 +329,32 @@ describe('an overlay screen', () => {
     expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
   });
 
+  test('on a phone the sheet draws its own Menu button (the title bar it covers had it), and it opens the drawer; a wide sheet draws none', async () => {
+    const app = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page', viewport: 'phone' });
+    view = app.view;
+    await settle();
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(document.querySelector('[data-slot="phone-title"]')).toBeNull();
+    const menu = must(
+      document.querySelector<HTMLElement>('.fy-overlay [data-overlay-menu]'),
+      'the sheet’s Menu button',
+    );
+    expect(menu.getAttribute('aria-label')).toBe('Menu');
+    expect(document.querySelector('.fy-drawer--overlay')).toBeNull();
+    await interact(() => menu.click());
+    await settle();
+    expect(document.querySelector('.fy-drawer--overlay')).not.toBeNull();
+    await view.unmount();
+    const wide = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page' });
+    view = wide.view;
+    await settle();
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(document.querySelector('.fy-overlay')).not.toBeNull();
+    expect(document.querySelector('[data-overlay-menu]')).toBeNull();
+  });
+
   test('an item opened from the list takes focus into the sheet (not the page), and Back gives the list its scroll place back', async () => {
     await boot('/d/d1/page');
     await interact(() => must(q('open-list'), 'the link').click());
