@@ -5,9 +5,11 @@
  */
 
 import { Clock, Ellipsis } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useLayoutMode } from '@ferretry/app/ui';
+import { useContext, useRef, useState } from 'react';
+import { AskStepsContext, stepEntries } from './ask-steps.tsx';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
-import { Button, ContextMenu } from '../../shell.ts';
+import { Button, ContextMenu, useRulesEntry, useSheetMenu } from '../../shell.ts';
 import type { WaitOffer } from '../../../contract/index.ts';
 
 interface AskToolsProps {
@@ -32,6 +34,8 @@ interface AskToolsProps {
   readonly onNotNeeded?: (() => void) | undefined;
   /** The answer is on its way: nothing else is pressed. */
   readonly disabled: boolean;
+  /** The ferret whose item this is: "Rules (N)" in the menu opens its rules. */
+  readonly ferret?: string | undefined;
 }
 
 export function AskTools({
@@ -47,10 +51,21 @@ export function AskTools({
   onChanges,
   onNotNeeded,
   disabled,
+  ferret,
 }: AskToolsProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  // ON A PHONE the head is one line: the clock, the steps and the way to the menu stand in the "..." menu, first.
+  const phone = useLayoutMode() === 'drawer';
+  const openMenu = useSheetMenu();
+  const steps = useContext(AskStepsContext);
+  const rules = useRulesEntry(ferret);
   const items = [
+    ...(!phone || openMenu === undefined ? [] : [{ key: 'menu', label: 'Menu', onSelect: openMenu }]),
+    ...(phone ? stepEntries(steps) : []),
+    ...(!phone || onLater === undefined
+      ? []
+      : [{ key: 'later', label: 'Later', separatorBefore: true, onSelect: () => onLater(laterAt(new Date())) }]),
     ...(onSkip === undefined ? [] : [{ key: 'skip', label: 'Skip', onSelect: onSkip }]),
     ...(onLater === undefined
       ? []
@@ -70,6 +85,7 @@ export function AskTools({
               }))),
         ]),
     ...(onAskAbout === undefined ? [] : [{ key: 'ask', label: 'Ask about this', onSelect: onAskAbout }]),
+    ...(rules === undefined ? [] : [{ key: 'rules', label: `Rules (${String(rules.count)})`, onSelect: rules.open }]),
     ...(onChanges === undefined ? [] : [{ key: 'changes', label: 'What changed', onSelect: onChanges }]),
     { key: 'link', label: 'Copy link', onSelect: onCopyLink },
     ...(onNotNeeded === undefined
@@ -85,7 +101,7 @@ export function AskTools({
   ];
   return (
     <>
-      {onLater === undefined ? null : (
+      {onLater === undefined || phone ? null : (
         <Button
           aria-label="Later"
           className="fy-ask-head__tool"
