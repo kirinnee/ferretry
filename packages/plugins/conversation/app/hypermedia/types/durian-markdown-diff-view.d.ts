@@ -5,7 +5,7 @@
  */
 import type { ComponentType, ReactElement } from 'react';
 import type { DiffModel } from './durian-markdown-diff';
-import type { LinkSlotProps } from './durian-markdown-react-strict';
+import type { CodeSlotProps, LinkSlotProps } from './durian-markdown-react-strict';
 
 export interface MediaRequest {
   url: string;
@@ -17,21 +17,15 @@ export interface MediaRequest {
 export type MediaResult = { refused: string } | { useDefault: true } | { objectUrl: string } | { bytes: Uint8Array };
 
 export interface DiffViewOptions {
+  /** Absent: the package's own choice, by the width it has. */
   mode?: 'split' | 'unified';
-  view?: 'rendered' | 'raw';
-  whitespace?: boolean;
-  collapse?: boolean;
-  context?: number;
-  /** A part drawn as a still picture of this step, without controls ("1"). */
-  partStatic?: string | false;
-  modeToggle?: boolean;
+  /** Light or dark, for what a part draws by itself. */
+  theme?: 'light' | 'dark';
   idPrefix?: string;
-  className?: string;
-  /** A component per part type: the EMPTY set draws every part as its plain words. Absent, the package draws EVERY part, live. */
-  components?: Record<string, never>;
   loadMedia?: (request: MediaRequest) => Promise<MediaResult>;
   urlPolicy?: (url: string, kind: 'link' | 'image') => string | null;
-  slots?: { Link?: ComponentType<LinkSlotProps> };
+  slots?: { Link?: ComponentType<LinkSlotProps>; Code?: ComponentType<CodeSlotProps> };
+  /** False: a part opened large adds no step to the browser's Back. */
   history?: boolean;
 }
 

@@ -162,13 +162,16 @@ const isParserEntry = (specifier: string): boolean =>
   specifier === 'durian-markdown' || specifier === 'durian-markdown/server';
 
 describe('the Durian parser and the main thread', () => {
-  it('is imported by three modules only: the message reader, its one-line YAML lock, and the CLI check', () => {
+  it('is imported by four modules only: the message reader, its one-line YAML lock, the diff viewer, and the CLI check', () => {
     const importers = [...graph]
       .filter(([, imports]) => imports.some(each => isParserEntry(each.specifier)))
       .map(([path]) => path)
       .sort();
     expect(importers).toEqual([
       `${HYPERMEDIA}/durian.ts`,
+      // THE DIFF VIEWER gives its own copy of the package a YAML reader (`setYamlParser`, nothing else of this entry). It reads the two versions of ONE file
+      // that somebody asked to see rendered, on the page, bounded by the package's untrusted limits and by `MAX_DIFF_CHARACTERS` (`md-diff-options.ts`).
+      `${HYPERMEDIA}/md-diff.tsx`,
       `${HYPERMEDIA}/parse-message.ts`,
       // THE CLI EXEMPTION: `fy render check` runs in the `fy` binary on a host, in Bun, never in a page; it has no main thread to freeze.
       'packages/plugins/conversation/cli/reading/check.ts',

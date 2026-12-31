@@ -167,6 +167,8 @@ describe('only the strict entry of Durian reaches the app', () => {
     'durian-markdown/diff',
     'durian-markdown/diff/view',
     'durian-markdown/diff-styles.css',
+    // The package's own code block, for the code of a rendered diff that is no diagram (`app/hypermedia/md-diff-code.tsx`).
+    'durian-markdown/react/markdown',
   ]);
   const SPECIFIER = /(?:from|import\()\s*['"](durian-markdown[^'"]*)['"]/gu;
   const roots = ['app', 'tests'].map(folder => resolve(import.meta.dir, '../../../..', folder));
