@@ -27,7 +27,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   accounts: ['accounts.*'],
   // A setting the machine holds until the owner allows it, or one approval for all that one ferret changed.
   // And a plugin or a setting a ferret asks for.
-  kernel: ['config-held:*', 'config-held-set:*', 'ferret-ask:*'],
+  // And a call Ferretry refused a ferret, which an Allow runs.
+  kernel: ['config-held:*', 'config-held-set:*', 'ferret-ask:*', 'bypass:*'],
   // A ferret's ask for a device to be added.
   access: ['pair-ask:*'],
   // A login that ended: always a Request, one for each login.

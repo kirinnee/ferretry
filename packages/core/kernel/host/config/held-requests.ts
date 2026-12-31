@@ -75,6 +75,17 @@ export interface HeldRequestInput {
   readonly waiting?: string;
 }
 
+/** One answer of the owner's, before it is recorded (the part of Asks' `ApplyingAnswer` that is read here). */
+export interface ApplyingBypass {
+  readonly ask: string;
+  readonly raiseKey?: string | undefined;
+  readonly answer: {
+    readonly effect: string;
+    readonly choice?: string | undefined;
+    readonly text?: string | undefined;
+  };
+}
+
 /** The part of Asks' v2 API the raiser uses; Asks' own view is assignable to it. */
 export interface HeldRequestAsks {
   raiseRequest?(input: HeldRequestInput, meta: { readonly requestId: string }): Promise<{ readonly id: string }>;
@@ -89,6 +100,10 @@ export interface HeldRequestAsks {
     input: { readonly reason: 'approved' | 'refused' },
     meta: { readonly requestId: string },
   ): Promise<void>;
+  /** Hears the owner's answer to what the kernel raised, before it is recorded: a refusal leaves the item open and is what the owner is told. */
+  registerSource?(source: {
+    readonly apply: (answer: ApplyingBypass) => Promise<'applied' | { readonly refused: string }>;
+  }): void;
   /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {
