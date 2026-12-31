@@ -184,6 +184,8 @@ POST /v1/git-accounts/:id/repositories/placement
 POST /v1/git-accounts/:id/repositories/refresh
 POST /v1/git-accounts/:id/repositories/search
 POST /v1/git-accounts/gh-program
+POST /v1/git-accounts/gh/let
+POST /v1/git-accounts/ssh/let
 POST /v1/layouts
 POST /v1/layouts/reset
 POST /v1/lessons/proposals/from-evidence
