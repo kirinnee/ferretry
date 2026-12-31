@@ -20,9 +20,11 @@ export interface BoardReaderFacts {
  */
 export function boardReader(board: BoardApi, facts: BoardReaderFacts): WardenBoardPort {
   return {
-    read: async (): Promise<WardenBoardRead> => {
-      const { cards: tasks } = await board.orphanedCards();
-      return { views: tasks };
+    read: async (told): Promise<WardenBoardRead> => {
+      // Named before the read: the board judges with it, so a task whose lead was told is not called orphaned again.
+      board.leadsTold?.('orphans', told);
+      const { cards: tasks, stands } = await board.orphanedCards();
+      return { views: tasks, ...(stands === undefined ? {} : { stands }) };
     },
     focusCard: async sessionId => {
       const focus = await board.focusOf(sessionId as Parameters<BoardApi['focusOf']>[0]);

@@ -15,6 +15,13 @@ export interface RememberedTask {
 export const latestEventMs = (card: Pick<TaskView, 'history'>): number =>
   Math.max(...card.history.map(event => instantMs(event.at) ?? Number.POSITIVE_INFINITY));
 
+/** Whether a card has not been touched for longer than its lane lets it rest. */
+export const pastItsTime = (card: TaskView, nowMs: number): boolean => {
+  const periodMs = workLaneStaleAfterMs(card.lane);
+  const touched = instantMs(card.lastTouchedAt ?? card.createdAt);
+  return periodMs !== null && touched !== undefined && nowMs - touched > periodMs;
+};
+
 /**
  * Whether a remembered card has NOT moved. The board counts a message that wakes the focused ferret as a touch, so a task whose
  * ferret answers and moves nothing turns `active` for two hours and is no longer `stale`: that must not make the

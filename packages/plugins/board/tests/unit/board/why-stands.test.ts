@@ -1,0 +1,188 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { PrLink, Task, TaskEvent } from '../../../contract/index.ts';
+import {
+  type ActivityInputs,
+  BoardIndex,
+  deriveActivities,
+  type FerretLiveness,
+  type LeadToldReader,
+  type TaskAsks,
+} from '../../../daemon/lib/board/index.ts';
+import { boardTask, liveSession, MACHINE, NOW, rosterOf } from './support.ts';
+
+/** Why a task stands: each reason alone keeps a task that nobody touched from being stale or orphaned, and says one plain line. */
+
+const NOW_MS = Date.parse(NOW);
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+const ago = (ms: number): string => new Date(NOW_MS - ms).toISOString();
+
+const made = (age: number): TaskEvent => ({
+  seq: 1,
+  at: ago(age),
+  actor: { kind: 'ferret', name: 'lead', ferret: 'lead' },
+  type: 'created',
+  laneId: 'new',
+});
+const task = (age: number, over: Partial<Task> = {}): Task =>
+  boardTask({ id: 'F1', createdAt: ago(age), history: [made(age)], laneId: 'doing', assignee: 'child', ...over });
+
+const read = (
+  tasks: readonly Task[],
+  ferrets: readonly FerretLiveness[] = [liveSession('lead'), liveSession('child', { lead: 'lead' })],
+  over: { asks?: ReadonlyMap<string, TaskAsks>; told?: LeadToldReader } = {},
+) => {
+  const inputs: ActivityInputs = { cards: tasks, index: new BoardIndex(tasks, MACHINE), asks: over.asks ?? new Map() };
+  const facts = deriveActivities(inputs, rosterOf(ferrets), NOW_MS, undefined, over.told).get('F1');
+  return [facts?.activity, facts?.loopNow];
+};
+
+const pull = (over: Partial<PrLink> = {}): Partial<Task> => ({
+  links: {
+    prs: [
+      {
+        url: 'https://github.com/acme/app/pull/7',
+        number: 7,
+        repo: 'acme/app',
+        state: 'open',
+        draft: false,
+        checks: 'pending',
+        mergedAt: null,
+        mergeSha: null,
+        releasedIn: null,
+        polledAt: ago(5 * 60_000),
+        ...over,
+      },
+    ],
+    branch: null,
+    commits: [],
+    docs: [],
+  },
+});
+const world = (kind: string, more: object = {}): Partial<Task> =>
+  ({ worldBlocks: [{ kind, on: null, freedBy: 'by-hand', since: ago(DAY), note: 'why', ...more }] }) as never;
+
+const starting = (waitsFor?: string) =>
+  liveSession('child', { status: 'starting', lead: 'lead', ...(waitsFor === undefined ? {} : { waitsFor }) });
+const LINE = 'waits for memory, 2 ahead of it, starts by itself';
+
+describe('why a task stands', () => {
+  it('should call a task with none of the reasons stale, and say no line', () => {
+    should(read([task(3 * HOUR)])).eql(['stale', undefined]);
+  });
+
+  it('should wait for a free place in its project, for days', () => {
+    const full = task(4 * DAY, { work: { kind: 'make', stage: 'stalled', resumeTo: 'work' } as never });
+    should(read([full])).eql(['idle', 'Waits for a free place in its project']);
+  });
+
+  it('should wait for the computer while its ferret stands in the line of starts, and say how many are ahead', () => {
+    should(read([task(5 * HOUR)], [starting(LINE)])).eql(['idle', 'Waits for the computer, 2 ahead of it']);
+    should(read([task(5 * HOUR)], [starting('waits for disk space, it is next, starts by itself')])).eql([
+      'idle',
+      'Waits for the computer, it is next',
+    ]);
+    // Another ferret has the task, and the helper that starts for it stands in the line.
+    const helper = { ...starting(LINE), id: 'helper', focusCard: { id: 'F1' } } as FerretLiveness;
+    should(read([task(5 * HOUR)], [liveSession('child'), helper])[1]).equal('Waits for the computer, 2 ahead of it');
+  });
+
+  it('should take no other start and no other wait for the line', () => {
+    should(read([task(5 * HOUR)], [starting()])).eql(['stale', undefined]);
+    should(read([task(5 * HOUR)], [starting('a green build')])).eql(['stale', undefined]);
+    should(read([task(5 * HOUR)], [liveSession('child', { waitsFor: LINE })])).eql(['stale', undefined]);
+  });
+
+  it('should begin its usual time when the ferret that waited starts', () => {
+    const started = (hours: number) => [liveSession('child', { lastActivityAt: ago(hours * HOUR) })];
+    should(read([task(5 * HOUR)], started(1))[0]).equal('idle');
+    should(read([task(5 * HOUR)], started(3))[0]).equal('stale');
+  });
+
+  it('should wait for another task, also when its own ferret has ended', () => {
+    const on = (id: string) => ({ task: { id }, until: 'shipped' as const });
+    const first = task(HOUR, { id: 'F2' });
+    const second = task(HOUR, { id: 'F3' });
+    should(read([task(5 * DAY, { dependsOn: [on('F2')] }), first], [])).eql(['idle', 'Waits for another task']);
+    should(read([task(5 * DAY, { dependsOn: [on('F2'), on('F3')] }), first, second])).eql([
+      'idle',
+      'Waits for 2 other tasks',
+    ]);
+  });
+
+  it('should not take a wait that can never end for a reason: with nobody left it is orphaned', () => {
+    const gone = task(HOUR, { id: 'F2', dropped: { reason: 'no', at: ago(HOUR) } });
+    const waits = task(5 * DAY, { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
+    should(read([waits, gone], [])).eql(['orphaned', undefined]);
+    should(read([waits, gone])).eql(['idle', undefined]);
+  });
+
+  it('should wait for the tests at GitHub while they run and somebody looks, and for no others', () => {
+    should(read([task(5 * HOUR, pull())])).eql(['idle', 'Waits for the tests at GitHub']);
+    for (const over of [
+      { polledAt: ago(2 * HOUR) },
+      { polledAt: null },
+      { checks: 'passing' as const },
+      { state: 'closed' as const },
+    ])
+      should(read([task(5 * HOUR, pull(over))])).eql(['stale', undefined]);
+  });
+
+  it('should wait for an answer: an open question about it, or a block that names the owner', () => {
+    const asks = new Map([['F1', { open: [{ ferret: 'lead', id: 'A9' }] }]]);
+    should(read([task(5 * DAY)], undefined, { asks })).eql(['idle', 'Waits for an answer']);
+    should(read([task(5 * DAY, world('decision'))])).eql(['idle', 'Waits for an answer']);
+  });
+
+  it('should be silent until the date it was put off to, and while something else holds it', () => {
+    should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(-HOUR) }))])).eql(['idle', 'Put off until a date']);
+    should(read([task(5 * DAY, world('snoozed', { nudgeAt: ago(HOUR) }))])).eql(['stale', undefined]);
+    should(read([task(5 * DAY, world('access'))])).eql(['idle', 'Waits for something outside the board']);
+  });
+
+  it('should be silent while its lead has its time, until that is over or something happens on it', () => {
+    const told = (at: number, more: object = {}): LeadToldReader => ({
+      of: id => (id === 'F1' ? { at: ago(at), ...more } : undefined),
+    });
+    should(read([task(9 * HOUR)], undefined, { told: told(HOUR) })).eql(['idle', 'Its lead was told']);
+    should(read([task(9 * HOUR)], undefined, { told: told(2 * HOUR) })).eql(['stale', undefined]);
+    // Something happened after the word: three hours ago, so its usual time is over again.
+    const noted = task(9 * HOUR, {
+      history: [made(9 * HOUR), { seq: 2, at: ago(3 * HOUR), actor: { kind: 'daemon' }, type: 'note', text: 'n' }],
+    });
+    should(read([noted], undefined, { told: told(4 * HOUR, { whileItLives: true }) })).eql(['stale', undefined]);
+    // Nobody is left on it, and a lead from beside was told: it is not called orphaned again while that one lives.
+    should(read([task(9 * HOUR)], [], { told: told(5 * HOUR, { whileItLives: true }) })).eql([
+      'idle',
+      'Its lead was told',
+    ]);
+    should(read([task(9 * HOUR)], [])).eql(['orphaned', undefined]);
+  });
+
+  it('should wait its turn while its ferret works on another task, for a day at most', () => {
+    const busy = [liveSession('child', { status: 'working', focusCard: { id: 'F2' }, lead: 'lead' })];
+    const other = task(HOUR, { id: 'F2' });
+    const words = 'Its ferret works on something else first';
+    should(read([task(23 * HOUR), other], busy)).eql(['idle', words]);
+    should(read([task(25 * HOUR), other], busy)).eql(['stale', undefined]);
+    // Its lead was told yesterday: the day counts from that word.
+    const told: LeadToldReader = { of: () => ({ at: ago(20 * HOUR) }) };
+    should(read([task(40 * HOUR), other], busy, { told })).eql(['idle', words]);
+    // One that may rest for three days waits no turn: its own time is longer.
+    should(read([task(HOUR, { laneId: 'new', assignee: null, owner: 'child' }), other], busy)).eql(['idle', undefined]);
+  });
+
+  it('should count a task from the end of its ferret’s last turn, within the day', () => {
+    const rested = (hours: number) => [liveSession('child', { lastActivityAt: ago(hours * HOUR) })];
+    should(read([task(20 * HOUR)], rested(1))[0]).equal('idle');
+    should(read([task(20 * HOUR)], rested(3))[0]).equal('stale');
+    should(read([task(25 * HOUR)], rested(1))[0]).equal('stale');
+  });
+
+  it('should say no reason of a task at work, and none of a finished one', () => {
+    const at = [liveSession('child', { status: 'working', focusCard: { id: 'F1' } })];
+    should(read([task(5 * HOUR, pull())], at)).eql(['active', undefined]);
+    should(read([task(5 * HOUR, { ...pull(), dropped: { reason: 'no', at: ago(HOUR) } })])).eql(['idle', undefined]);
+  });
+});
