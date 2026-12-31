@@ -3,7 +3,7 @@
  * sweep's derived views. Nothing here writes. Each read asks the store for no more than it needs (the named cards, one
  * card's neighbourhood, the open board, or every card only when a caller says so).
  */
-import type { Task, TaskId, TaskView } from '../../../contract/index.ts';
+import type { StandsWhy, Task, TaskId, TaskView } from '../../../contract/index.ts';
 import { gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
 import { BoardIndex, taskCategory } from './graph.ts';
 import type { BoardScope, BoardSnapshot, BoardStore } from './ports.ts';
@@ -50,23 +50,29 @@ export class BoardReads {
   async sweepBoard(
     signal?: AbortSignal,
     scope: SweepScope = 'open',
-  ): Promise<{ readonly views: readonly TaskView[] } & Snapshot & Pick<BoardSnapshot, 'quarantined'>> {
+  ): Promise<
+    { readonly views: readonly TaskView[]; readonly stands: ReadonlyMap<TaskId, StandsWhy> } & Snapshot &
+      Pick<BoardSnapshot, 'quarantined'>
+  > {
     const snapshot = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
     const { cards } = snapshot;
     const index = await this.indexOf(cards, scope === 'open');
     return {
-      views: await sweepViews(cards, index, scope, this.ports, signal),
+      ...(await sweepViews(cards, index, scope, this.ports, signal)),
       cards,
       quarantined: snapshot.quarantined,
     };
   }
 
-  /** Every open orphaned task in board order: `sweepBoard`'s one read, narrowed. */
-  async orphanedCards(): Promise<{ readonly views: readonly TaskView[] }> {
-    const { views } = await this.sweepBoard();
+  /** Every open orphaned task in board order, and which tasks stand for a reason: `sweepBoard`'s one read, narrowed. */
+  async orphanedCards(): Promise<{
+    readonly views: readonly TaskView[];
+    readonly stands: ReadonlyMap<TaskId, StandsWhy>;
+  }> {
+    const { views, stands } = await this.sweepBoard();
     const orphaned = views
       .filter(view => view.activity === 'orphaned' && isOpenOnBoard(taskCategory(view), view.dropped !== null))
       .sort(compareViews);
-    return { views: orphaned };
+    return { views: orphaned, stands };
   }
 }

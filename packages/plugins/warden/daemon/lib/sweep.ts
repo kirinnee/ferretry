@@ -173,8 +173,10 @@ import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monito
 import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
+import type { LeadTold } from '@ferretry/plugin-board/contract';
 import {
   detectOrphanedTasks,
+  leadsToldOf,
   type OrphanedTask,
   orphanListed,
   type OrphanResolution,
@@ -567,8 +569,8 @@ function markInboxInvestigated(state: WardenRuntimeState, spawned: readonly stri
 }
 
 export interface WardenBoardPort {
-  /** Every task as the board derives it; `undefined` when the board could not be read. */
-  read(): Promise<WardenBoardRead | undefined>;
+  /** Every task as the board derives it, judged with the leads the Warden `told`; `undefined` when the board could not be read. */
+  read(told: readonly LeadTold[]): Promise<WardenBoardRead | undefined>;
   /** A session's focus task, in full; `undefined` when it has none or it could not be read. */
   focusCard(sessionId: string): Promise<WardenFocusTask | undefined>;
 }
@@ -1298,7 +1300,7 @@ export class WardenSweepService {
     // ORPHANED TASKS are flagged beside the ferrets' anomalies and shown with them, but they are about a task,
     // not a ferret: they never reach Jev, an investigation or the spawn fingerprint, which stay the ferrets'
     // own. A task left for a week must not hold the recovery edge of every unrelated anomaly closed.
-    const board = await this.readBoard();
+    const board = await this.readBoard(fleet);
     const orphans = board === undefined ? [] : detectOrphanedTasks(board, fleet, nowMs);
     // OVERDUE REPORTS, likewise beside them and never to Jev or an investigation: the rule is facts and its
     // remedy a message (`report-overdue.ts`).
@@ -2857,10 +2859,11 @@ export class WardenSweepService {
   }
 
   /** The board, once per sweep; `undefined` without one, or when it cannot be read — which is said out loud. */
-  private async readBoard(): Promise<WardenBoardRead | undefined> {
+  private async readBoard(fleet: readonly WardenFleetSession[]): Promise<WardenBoardRead | undefined> {
     const port = this.ports.board?.();
     if (port === undefined) return undefined;
-    const board = await port.read().catch(() => undefined);
+    const { orphans } = parseWardenRuntimeState(await this.ports.state.read());
+    const board = await port.read(leadsToldOf(orphans ?? {}, fleet)).catch(() => undefined);
     if (board === undefined)
       this.ports.journal.record('fleet.warden_board_blind', {
         reason: 'the board could not be read, so no task was reported orphaned or cleared this sweep',

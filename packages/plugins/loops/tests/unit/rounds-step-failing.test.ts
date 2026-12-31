@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { waits } from '../../daemon/lib/rounds/step-outcome.ts';
 import {
-  busyCauseOf,
   busyToLead,
   standstillLine,
   STEP_FAILING_AFTER_MS,
@@ -127,23 +126,6 @@ describe('a step that fails every time says so on the run after five minutes', (
 });
 
 describe('a computer with no room: a wait named by its cause, never a failed launch', () => {
-  const real = {
-    disk: 'The disk is nearly full; try again in a few minutes.',
-    memory: 'Memory is low; try again in a few minutes.',
-    'daemon-memory': 'Ferretry itself is using a lot of memory; try again in a few minutes.',
-    load: 'The machine is overloaded; try again in a few minutes.',
-  } as const;
-
-  test('the four real sentences of the machine are told apart; anything else is not busy', () => {
-    for (const [cause, sentence] of Object.entries(real)) expect(String(busyCauseOf(sentence))).toBe(cause);
-    // With the numbers of the disk in it, as a real one has them.
-    expect(
-      busyCauseOf('The disk is nearly full: 19 GB free, new ferrets wait for 24 GB; try again in a few minutes.'),
-    ).toBe('disk');
-    expect(busyCauseOf('no such runtime: claude-x')).toBeUndefined();
-    expect(busyCauseOf('The provider is overloaded; try again later.')).toBeUndefined();
-  });
-
   test('each cause says what is true: a full disk is not "it starts by itself" without the way out', () => {
     expect(standstillLine(T0, { kind: 'busy', cause: 'load' })).toBe(
       'Waiting since 4:05 PM: this computer is too busy to start another ferret. It starts by itself as soon as there is room.',

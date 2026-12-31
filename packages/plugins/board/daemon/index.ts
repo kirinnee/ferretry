@@ -38,7 +38,7 @@ import { followRoutes } from './routes/follows.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
 import { noticeRoutes } from './routes/notices.ts';
-import { waitsLine } from './lib/lead-news/words.ts';
+import { beganLine, waitsLine } from './lib/lead-news/words.ts';
 import { NOTICE_BEAT_MS } from './lib/notices/service.ts';
 import { StartingTasks } from './lib/work/borders.ts';
 import { boardPlaces } from './places.ts';
@@ -62,6 +62,7 @@ import { dispatchLine } from './lib/work/reconciler.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
 import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
 import { FerretsNames } from './adapters/ferrets.ts';
+import { spokenName } from './ferret-words.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
 import { onItself, taskMergeRoutes } from './routes/task-merge.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
@@ -208,6 +209,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
+      leadsTold: (teller, all) => world.leadsTold.tell(teller, all),
       // The board reminds nobody: there is no reminder to name.
       remindedAt: async () => ({}),
       cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
@@ -262,6 +264,13 @@ export default implementDaemon(manifest, {
         ),
         waits: async (task, why) =>
           await world.leadNews.tell(task, 'waits', waitsLine(task, why), task.assignee === null),
+        // In the place of the line that says it waits, when the lead has not read that one yet.
+        began: async (task, ferret) =>
+          await world.leadNews.tell(
+            task,
+            'waits',
+            beganLine(task, (await spokenName(new FerretsNames(ctx.needs.ferrets), ferret)) ?? 'A ferret'),
+          ),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
           warn: message => kernel.log.warn(message),

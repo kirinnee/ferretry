@@ -15,13 +15,12 @@ import {
 } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import ferrets from '../../../daemon/index.ts';
-import { START_QUEUE_JOB } from '../../../daemon/lib/ferrets/start-queue-tick.ts';
+import { LEAD_ENDED_GRACE_MS, START_QUEUE_JOB } from '../../../daemon/lib/ferrets/start-queue-tick.ts';
 
 const fakePlugin = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 
 // The daemon composition: the start line is wired to the real service, the real kernel job and the machine's own hold.
-test('a helper the machine cannot take waits in line, the line keeps its order when the machine opens, and one starts per look', async () => {
-  let hold = true;
+const composed = async (holds: () => boolean) => {
   const heldFerrets: typeof ferrets = {
     ...ferrets,
     build: ctx =>
@@ -31,7 +30,7 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
           ...ctx.kernel,
           loop: {
             ...ctx.kernel.loop!,
-            machineHold: () => ({ reason: 'memory', holdStarts: hold, shedOptional: hold }),
+            machineHold: () => ({ reason: 'memory', holdStarts: holds(), shedOptional: holds() }),
           },
         },
       }),
@@ -58,6 +57,12 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
+  return { host, runner };
+};
+
+test('a helper the machine cannot take waits in line, the line keeps its order when the machine opens, and one starts per look', async () => {
+  let hold = true;
+  const { host, runner } = await composed(() => hold);
   try {
     expect(host.jobIds()).toContain(START_QUEUE_JOB);
     const port = host.provided(FerretsPort, 'loops');
@@ -92,6 +97,47 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
     await host.runJob(START_QUEUE_JOB);
     await host.runJob(START_QUEUE_JOB);
     expect(runner.starts).toBe(4);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('when the lead of a waiting helper ends, the lead above has it: it keeps its place and starts; with none above it is cancelled', async () => {
+  let hold = false;
+  const { host, runner } = await composed(() => hold);
+  try {
+    const port = host.provided(FerretsPort, 'loops');
+    const top = await port.start({ folder: '/work/top', by: 'owner' }, PERSON_ORIGIN);
+    if (!top.ok) throw new Error('the top lead did not start');
+    const lead = await port.start({ folder: '/work/lead', by: 'ferret', parent: top.value }, AGENT_ORIGIN);
+    if (!lead.ok) throw new Error('the lead did not start');
+    hold = true;
+    const helper = { folder: '/work/helper', by: 'ferret' as const, prompt: 'do it' };
+    const first = await port.start({ ...helper, parent: lead.value }, AGENT_ORIGIN);
+    const second = await port.start({ ...helper, parent: top.value }, AGENT_ORIGIN);
+    if (!first.ok || !second.ok) throw new Error('a helper was refused instead of waiting');
+    await host.runJob(START_QUEUE_JOB);
+
+    await port.stop(lead.value, 'now', 'over');
+    await host.runJob(START_QUEUE_JOB);
+    await host.clock.advance(LEAD_ENDED_GRACE_MS + 1_000);
+    await host.runJob(START_QUEUE_JOB);
+    expect(await port.get(first.value)).toMatchObject({ state: 'starting', parent: top.value });
+    expect((await port.get(first.value))?.waiting?.condition).toBe('waits for memory, it is next, starts by itself');
+
+    const before = runner.starts;
+    hold = false;
+    await host.runJob(START_QUEUE_JOB);
+    expect(runner.starts).toBe(before + 1);
+    expect((await port.get(first.value))?.parent).toBe(top.value);
+    expect((await port.get(first.value))?.waiting).toBeUndefined();
+
+    hold = true;
+    await port.stop(top.value, 'now', 'over');
+    await host.runJob(START_QUEUE_JOB);
+    await host.clock.advance(LEAD_ENDED_GRACE_MS + 1_000);
+    await host.runJob(START_QUEUE_JOB);
+    expect((await port.get(second.value))?.state).toBe('stopped');
   } finally {
     await host.stop();
   }

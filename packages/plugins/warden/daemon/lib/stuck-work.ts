@@ -12,13 +12,14 @@
  * 3. a period after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
  *    design buzzes the phone for owner-only things alone. A row leaves it when the thing moves, and the item closes when it is empty.
  *
- * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look. While a ferret waits by its own word
- * (`fy signal waiting`, or `working --for`) its tasks stand still on purpose: nobody is told and nothing is listed until that time is over.
- * The same while a ferret is AT WORK, on whatever task: its other ones wait their turn, so nothing new is said about them, and their
- * time counts from the end of its last turn. But that has an end: a task that stood for {@link BUSY_LIMIT_MS} (or for its usual time
- * where that is longer) is told all the same, once, and so at each step up from the one before.
+ * One that cannot be typed to (it stands at a dialog, it refuses) is told nothing: the thing is a row at that look.
+ * Every reason to stay silent is the BOARD's (its `why-stands.ts`): it never calls a task stale that waits for something, that
+ * waits its turn while its ferret works on another one, whose ferret said that it waits, or whose lead was told and has its time. The Warden names it what it told
+ * ({@link leadsHeard}) before each look, and judges none of that again. A task that waits its turn is remembered from the start
+ * ({@link StuckPlanInput.held}), so that it is told at once when the board's day for that is over.
  *
- * WHEN. Time is counted from this module's own first look. A task's period is its lane's threshold (the board's
+ * WHEN. Time is counted from this module's own first look, and only time in which looks were taken: a night asleep makes nothing
+ * older (`stuck-awake.ts`). A task's period is its lane's threshold (the board's
  * `STALE_AFTER_MINUTES`), so the first one told hears two thresholds past the first look; an item that rests on its
  * ferret gets its third nudge about 3.5 h after it began, so after {@link ITEM_PERIOD_MS} twice over it has had them all.
  * Counting begins with the first look of this build, and NOTHING is told or listed in the first {@link FIRST_LOOK_GRACE_MS}:
@@ -35,12 +36,13 @@
 import {
   formatTaskRef,
   isUnbegun,
+  type LeadTold,
   type TaskView,
   workLaneName,
   workLaneStaleAfterMs,
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
-import { declaredWaitDeadlineMs } from './detect.ts';
+import { type Asleep, asleepAt, awakeMs, stillNeeded } from './stuck-awake.ts';
 import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
@@ -62,9 +64,6 @@ export const ITEM_PERIOD_MS = 4 * 60 * 60_000;
  * ferret be waking up, and an ended ferret is never reminded, so the reminders' time is no yardstick.
  */
 const ENDED_ITEM_WAIT_MS = 60 * 60_000;
-
-/** How long a ferret that takes turn after turn keeps its other tasks from being told: a forgotten one is not silent for ever. */
-const BUSY_LIMIT_MS = 24 * 60 * 60_000;
 
 /** The most things one message to a lead names: the rest is "and N more". */
 const MAX_NAMED_TO_LEAD = 10;
@@ -97,6 +96,9 @@ interface StuckSeen {
 export interface StuckMemory {
   readonly firstLook: string;
   readonly things: Readonly<Record<string, StuckSeen>>;
+  /** When the last look was taken, and the times without one that still matter (`stuck-awake.ts`). */
+  readonly lastLook?: string;
+  readonly asleep?: readonly Asleep[];
 }
 
 /** One row of the machine item "Stuck work". */
@@ -130,7 +132,10 @@ export interface StuckPlan {
 export interface StuckPlanInput {
   /** Every task as the board derives it: only the ones it calls stale count. */
   readonly tasks: readonly TaskView[];
-  /** Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`): kept, and said nothing new about. */
+  /**
+   * Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`), and the ones past their time that
+   * wait their turn: kept, and said nothing new about.
+   */
   readonly held: readonly TaskView[];
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
@@ -145,6 +150,9 @@ export interface StuckPlanInput {
   /** The CLI a ferret or a person actually types. */
   readonly clientName: string;
 }
+
+/** What the key of a task begins with, before its id. */
+const TASK_KEY = 'task:';
 
 const flatten = (value: string): string => value.replaceAll(/\s+/gu, ' ').trim();
 
@@ -168,6 +176,22 @@ interface Stuck {
   readonly lastEventMs: number;
 }
 
+/**
+ * The tasks whose lead was told and still lives, as the board is told of them: that stands as a reason until the lead's time is over. One
+ * that has ended does nothing about it any more.
+ */
+export const leadsHeard = (
+  memory: StuckMemory | undefined,
+  fleet: readonly WardenSessionView[],
+): readonly LeadTold[] => {
+  const live = new Set(fleet.filter(each => !isTerminalStatus(each.state.status)).map(each => each.config.id));
+  return Object.entries(memory?.things ?? {}).flatMap(([key, seen]) =>
+    key.startsWith(TASK_KEY) && seen.lead !== undefined && seen.told !== undefined && live.has(seen.told)
+      ? [{ task: key.slice(TASK_KEY.length), at: seen.lead }]
+      : [],
+  );
+};
+
 /** What is remembered of a thing, less the step that put it on the item: the Warden is off, so the item is closed. */
 const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => kept;
 
@@ -181,7 +205,7 @@ const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[]
     if ((!held && view.activity !== 'stale') || periodMs === null) return [];
     return [
       {
-        key: `task:${view.id}`,
+        key: `${TASK_KEY}${view.id}`,
         held,
         lastEventMs: latestEventMs(view),
         kind: 'task' as const,
@@ -337,7 +361,10 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   const nowMs = instantMs(input.now) ?? 0;
   const fleet = new Map(input.fleet.map(session => [session.config.id, session]));
   const firstLook = input.memory?.firstLook ?? input.now;
-  const quiet = nowMs - (instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
+  const asleep = asleepAt(input.memory?.asleep ?? [], input.memory?.lastLook, input.now);
+  /** How long something has stood since `fromMs`, in time that was looked at. */
+  const stoodMs = (fromMs: number): number => awakeMs(fromMs, nowMs, asleep);
+  const quiet = stoodMs(instantMs(firstLook) ?? nowMs) < FIRST_LOOK_GRACE_MS;
   const things: Record<string, StuckSeen> = {};
   const list: StuckRow[] = [];
   /** Per lead, in the order met: what is due now (a message is made from it once every thing is read). */
@@ -371,21 +398,8 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
   };
-  /** It said that it waits, or that it works for long, and that time is not over. */
-  const standsOnPurpose = (id: string): boolean => {
-    const state = fleet.get(id)?.state;
-    return [state?.waiting, state?.working].some(
-      said => said !== undefined && (declaredWaitDeadlineMs(said) ?? 0) > nowMs,
-    );
-  };
-  const atWork = (id: string): boolean => fleet.get(id)?.state.turnState === 'working' && alive(id);
-  /** Whether a step is due for a thing that has waited since `fromMs`: its usual time is over with its ferret at rest, or the limit is. */
-  const isDue = (thing: Stuck, fromMs: number, usualMs: number): boolean => {
-    if (nowMs - fromMs >= Math.max(BUSY_LIMIT_MS, usualMs)) return true;
-    if (thing.kind === 'item' || !alive(thing.ferret)) return nowMs - fromMs >= usualMs;
-    if (atWork(thing.ferret)) return false;
-    return nowMs - Math.max(fromMs, instantMs(fleet.get(thing.ferret)?.state.turnStateAt) ?? fromMs) >= usualMs;
-  };
+  /** Whether a step is due for a thing that has waited since `fromMs`. */
+  const isDue = (fromMs: number, usualMs: number): boolean => stoodMs(fromMs) >= usualMs;
   for (const thing of [
     ...stuckTasks(input.tasks, false),
     ...stuckTasks(input.held, true),
@@ -402,7 +416,6 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // Off: what was listed is not any more (the item is closed), so it is news again when the Warden is switched on.
     things[thing.key] = input.enabled ? seen : withoutListed(seen);
     if (!input.enabled || quiet) continue;
-    if (thing.kind === 'task' && standsOnPurpose(thing.ferret)) continue;
     const ended = !alive(thing.ferret);
     // Listed already: it stays a row while it stays stuck.
     if (seen.listed !== undefined) {
@@ -415,7 +428,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       // A task whose ferret has ended is due at once (nothing is waited for); an item whose ferret has ended waits an hour from
       // the first sight (the owner may have answered just now); a live ferret gets two periods.
       const lastWord = thing.kind === 'item' && ended ? ENDED_ITEM_WAIT_MS : 2 * thing.periodMs;
-      if (!(thing.kind === 'task' && ended) && !isDue(thing, sinceMs, lastWord)) continue;
+      if (!(thing.kind === 'task' && ended) && !isDue(sinceMs, lastWord)) continue;
       // Its live lead; none when the line ends at the owner (a top-level ferret with a task of its own).
       const lead = firstLead(thing);
       if (lead !== undefined) {
@@ -436,7 +449,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     // Somebody was told: one more period, and it goes on. A thing nobody could be told about is the owner's at once
     // (a row whose item was refused is tried again at the next look, not left waiting for a period).
     const leadMs = instantMs(seen.lead) ?? nowMs;
-    const waits = (seen.told !== undefined || firstLead(thing) !== undefined) && !isDue(thing, leadMs, thing.periodMs);
+    const waits = (seen.told !== undefined || firstLead(thing) !== undefined) && !isDue(leadMs, thing.periodMs);
     if (waits) continue;
     // The next one above the one that was told, while there is one: the owner is the last to hear of it.
     const above =
@@ -470,6 +483,11 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   return {
     tell,
     list: list.sort((left, right) => left.since.localeCompare(right.since) || left.key.localeCompare(right.key)),
-    memory: { firstLook, things },
+    memory: {
+      firstLook,
+      things,
+      lastLook: input.now,
+      asleep: stillNeeded(asleep, [...(quiet ? [firstLook] : []), ...Object.values(things).map(seen => seen.since)]),
+    },
   };
 }

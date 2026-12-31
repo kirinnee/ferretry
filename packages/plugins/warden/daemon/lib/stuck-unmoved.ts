@@ -1,4 +1,4 @@
-import { type TaskView, workLaneStaleAfterMs } from '@ferretry/plugin-board/contract';
+import { type StandsWhy, type TaskView, workLaneStaleAfterMs } from '@ferretry/plugin-board/contract';
 import { instantMs } from './time.ts';
 
 /** A task the way up remembers as stuck, as it is asked about again: its key and since when the Warden has seen it stuck. */
@@ -14,6 +14,20 @@ export interface RememberedTask {
  */
 export const latestEventMs = (card: Pick<TaskView, 'history'>): number =>
   Math.max(...card.history.map(event => instantMs(event.at) ?? Number.POSITIVE_INFINITY));
+
+/**
+ * Whether a card waits for something now: it is not stuck any more, so it is forgotten and counts anew when that is over. One whose lead
+ * was told, or whose ferret works on another one, is still the same stuck thing.
+ */
+export const waitsNow = (stands: StandsWhy | undefined): boolean =>
+  stands !== undefined && stands !== 'lead-told' && stands !== 'busy';
+
+/** Whether a card has not been touched for longer than its lane lets it rest. */
+export const pastItsTime = (card: TaskView, nowMs: number): boolean => {
+  const periodMs = workLaneStaleAfterMs(card.lane);
+  const touched = instantMs(card.lastTouchedAt ?? card.createdAt);
+  return periodMs !== null && touched !== undefined && nowMs - touched > periodMs;
+};
 
 /**
  * Whether a remembered card has NOT moved. The board counts a message that wakes the focused ferret as a touch, so a task whose
