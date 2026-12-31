@@ -172,7 +172,7 @@ describe('the agent’s own background jobs', () => {
     const blockers = refusal.items.filter(item => item.blocks);
     should(blockers).have.length(1);
     should(blockers[0]).match({ backgroundJob: true, pid: 5100, age: '4m' });
-    should(blockers[0]?.title).startWith('bash /tmp/merge-all.sh 765 — ');
+    should(blockers[0]?.detail).containEql('merge-all.sh 765');
     should(refusal.items.filter(item => item.kind === 'process')).have.length(1);
   });
 

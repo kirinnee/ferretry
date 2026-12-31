@@ -138,9 +138,7 @@ describe('the in-flight inventory, in plain words', () => {
   it('should say the blocker and how many more there are in one sentence', () => {
     // Act
     const one = refusalSentence(report({ processes: seen(stranger) }));
-    const several = refusalSentence(
-      report({ processes: seen(stranger, push, { ...push, pid: 18 }, { ...push, pid: 28 }) }),
-    );
+    const several = refusalSentence(report({ processes: seen(stranger, push, { ...push, pid: 18 }) }));
     const none = refusalSentence(report({ processes: seen(peek) }));
 
     // Assert
@@ -183,7 +181,7 @@ describe('one command is one item', () => {
   const shell: ProcessInfo = {
     pid: 100,
     ppid: 1,
-    argv: "/bin/zsh -c source s.sh && eval 'git clone https://example.test/r.git' < /dev/null && pwd -P >| c",
+    argv: "/bin/zsh -c source /home/w/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval 'git clone https://example.test/r.git' < /dev/null && pwd -P >| /tmp/c",
     startedSecondsAgo: 40,
     verdict: 'unknown',
     toolShell: 100,

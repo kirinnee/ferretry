@@ -43,6 +43,14 @@ conversation](launch-settings.md#the-conversation)). Gaps: `/resume` onto an old
 because nothing proves it was this ferret's, and an older Claude's `/clear` (no lineage line) is not followed either. A background `/fork` is
 never followed and never reports (`CLAUDE_JOB_DIR`).
 
+## The Move page
+
+The page is one card on the page's own paper, as wide as its text column: **Login** and **Model** and one line ("Its chat goes
+along. A command it is running now would end."), then Cancel and **Move**. There is no review step: what is left to decide (a running
+command, a smaller window) is asked after the press, where it is true. The Model is the app's own drop-down (`ModelSelect`): the
+login's usual model first, the models the chosen login offers by name, the 1M kind as an entry of its own, and "Another model…"
+last, which alone opens a text field. What is checked and told, the current login and the window note are folded under Details.
+
 ## A move that finds the ferret running a command
 
 The move route looks at what the ferret runs immediately before it writes, and refuses (`409 move_refused`, the inventory as
@@ -57,6 +65,15 @@ program words:
   could not check, and the press stays.
 - **Move now** and **Back**. The whole commands (each with a copy button), the numbers and the daemon's own inventory sit folded
   under **Details**.
+
+**One command is one line.** The process table lists every process below the pane, and a command is several of them (Claude runs
+it as a tool shell with the program below it, and that program's own children below that). The daemon's refusal gives a tool
+shell and everything below it ONE item (`describeInflight`): named by the shell's own command, as old as the oldest of them,
+as dangerous as the worst, blocking when any of them does; a Codex command and what it started are one by their parent chain.
+The terminal's table and the report still list every process. Codex's footer line ("N background terminals, all listed above")
+is no command and no count on the card; terminals nothing else names read "a background terminal" / "N background terminals". Part of what
+runs that could not be checked, beside commands that were read, adds "There may be more: Ferretry could not check everything."; an
+agent the daemon only knows to be in the middle of its turn says that instead of "could not check".
 
 **Move now** is the same flag as Restart's "Restart anyway": it asks again with `forceInflight: true` under a new request id, so
 the daemon journals it (`session.move_forced`) and the replacement agent is told which commands were cut, once, in the restart
