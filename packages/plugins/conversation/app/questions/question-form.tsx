@@ -375,7 +375,7 @@ export function QuestionForm({
 
   const locked = submitting || alreadyAnswered !== null;
   const complete = allAnswered(answers, count);
-  // ---- THE MESSAGE BOX STAYS UNDER THE QUESTION (owner, 2026-12-29: replying in the box IS the send) --------------------------------
+  // ---- THE MESSAGE BOX STAYS UNDER THE QUESTION (a reply in the box answers the question) --------------------------------
   const boxOf = () => composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferretId));
   /** The box answers: one arrow for the whole form, so the form draws no Submit of its own. */
   const arrow = itemAtBox !== undefined;
@@ -404,7 +404,7 @@ export function QuestionForm({
     const now = readBox();
     if (quick) {
       if (!now.any) {
-        // A pick that is marked and nothing in the box: the arrow sends the pick (replying in the box IS the send).
+        // A pick that is marked and nothing in the box: the arrow sends the pick (a reply in the box answers the question).
         if (complete && !answers.otherSelected[0]) {
           void submit(answers);
           return;

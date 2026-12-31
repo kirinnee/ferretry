@@ -8,7 +8,7 @@ import { QuestionForm } from '../../../../app/questions/question-form.tsx';
 import type { QuestionPickRequest } from '../../../../app/questions/question-pick.tsx';
 
 /**
- * THE MESSAGE BOX STAYS UNDER A PROGRAM'S QUESTION (the owner, 2026-12-29: replying in the box IS the send). The chat lends the form its box through
+ * THE MESSAGE BOX STAYS UNDER A PROGRAM'S QUESTION (a reply in the box answers the question). The chat lends the form its box through
  * `itemAtBox`: one question with one choice is answered by a press on an option (the words of the box follow as a message) or, in own words, by the
  * arrow; several questions or picks are sent whole by the arrow. Where no box answers (an item's page), the form keeps its own buttons.
  */
@@ -361,6 +361,14 @@ describe('one question with one choice, the box answering', () => {
     run(() => form.unmount());
   });
 
+  test('a box that holds a file but cannot carry it with an answer says so, and nothing is sent', () => {
+    inBox('Only if the rain stops', { holdsMore: () => true, extras: undefined });
+    const { form, answers, lent } = drawn(ONE);
+    expect(() => lent()?.answer?.send()).toThrow('This message box cannot carry its file with an answer.');
+    expect(answers).toHaveLength(0);
+    run(() => form.unmount());
+  });
+
   test('a file still on its way beside a pick: nothing is sent, its sentence is shown, and the file is not left behind', () => {
     inBox('', { holdsMore: () => true, extras: () => ({ wait: 'A file is still on its way.' }) });
     const { form, answers, said } = drawn(ONE);
@@ -412,7 +420,7 @@ describe('one question with one choice, the box answering', () => {
     expect(box.draft()).toBe('');
   });
 
-  test('a marked pick and an empty box: the arrow sends the pick, replying in the box IS the send', async () => {
+  test('a marked pick and an empty box: the arrow sends the pick, a reply in the box answers the question', async () => {
     inBox('');
     const { form, answers, lent } = drawn(ONE);
     run(() => form.root.findAllByType('input')[1]?.props.onChange());
