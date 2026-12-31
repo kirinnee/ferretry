@@ -15,6 +15,7 @@ import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import type { EventDef } from '@ferretry/kernel/contract';
 import { useContext, useState } from 'react';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
+import { TOGETHER_MS } from '../../../../app/chat/rows-together.ts';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { forgetAttachmentShelves, shelfFor } from '../../../../app/composer/attachment-shelf.ts';
@@ -538,7 +539,8 @@ describe('the chat screen', () => {
     const text = () => view.container.textContent ?? '';
     const arrives = async (): Promise<void> => {
       await runAsync(async () => synced.get(client)?.publish());
-      await runAsync(async () => await clock.wait(30));
+      // Rows that come close together are one draw (`rows-together.ts`): each of these is a draw of its own.
+      await runAsync(async () => await clock.wait(TOGETHER_MS + 50));
     };
     await waitFor(() => text().includes('Two') && draws.has('invented-2'), 'the chat', text);
     await arrives();
