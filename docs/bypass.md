@@ -45,6 +45,7 @@ itself. It writes its own line in the security log, with the person's name.
   one use, and the ferret is told to run the same command again. A yes to a change of the default branch holds the branch and both commits: another
   commit, an overwrite or a delete is asked anew. A yes to push to a repository at all says nothing about its default branch.
 - `git` to another host: only Git's own commands, to a host that is not GitHub under any of its names. The Request names the repository and the host.
+  The computer's ssh settings give the key and the port, never the place: a name they would lead elsewhere reaches the host of that very name or none.
   An ssh option Ferretry does not take is no other host: the refusal names the option and says to run the same without it, and nobody is asked.
 
 A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.

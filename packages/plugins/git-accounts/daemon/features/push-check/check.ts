@@ -120,11 +120,11 @@ export class GitSshCheck {
     const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
     if (invocation === undefined) {
-      const { refused, act } = notToTheAccount(request.argv, account.host);
-      if (act === undefined) return { refused };
+      const { refused, other } = notToTheAccount(request.argv, account.host);
+      if (other === undefined) return { refused };
       // Another host has nothing to do with the project's key: it is the computer's own ssh, with its own settings.
-      if (passed) return { program: await this.deps.ssh(), argv: [...request.argv] };
-      mayBeLet(act);
+      if (passed) return { program: await this.deps.ssh(), argv: [...other.argv] };
+      mayBeLet(other.act);
       return { refused };
     }
     if (invocation.command.write && !passed) {

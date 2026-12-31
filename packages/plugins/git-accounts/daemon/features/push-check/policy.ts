@@ -78,13 +78,13 @@ const GIT_AT_A_HOST =
   /^(?:(?<pack>git-receive-pack|git-upload-pack|git-upload-archive) '(?<path>[^']+)'|(?:git-lfs-authenticate|git-lfs-transfer) (?:'(?<lfs>[^']+)'|(?<bare>[^\s'"`\\]+)) (?<way>upload|download))$/u;
 
 /**
- * Why a command is not one to the account's host. `act` is there for ONE of them alone: Git's own command to a host that is not GitHub, which
+ * Why a command is not one to the account's host. `other` is there for ONE of them alone: Git's own command to a host that is not GitHub, which
  * goes out with the computer's own ssh after a yes. Everything else keeps to GitHub's guards, so its sentence says the way that works.
  */
 export function notToTheAccount(
   argv: readonly string[],
   host: string,
-): { readonly refused: string; readonly act?: string } {
+): { readonly refused: string; readonly other?: { readonly act: string; readonly argv: readonly string[] } } {
   const only = `Refused: from this ferret, Git over ssh reaches only ${host}, as the connected account.`;
   const elsewhere = `${only} A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`;
   const call = readSsh(argv);
@@ -106,7 +106,15 @@ export function notToTheAccount(
   // A path nobody could read on a card is left out: the host is what the yes is about.
   const what = /^[\w./~+-]{1,80}$/u.test(path) ? `${path} on ${call.host}` : `a repository on ${call.host}`;
   const write = git.pack === 'git-receive-pack' || git.way === 'upload';
-  return { refused: elsewhere, act: `${write ? 'to push to' : 'to read'} ${what}` };
+  return {
+    refused: elsewhere,
+    other: {
+      act: `${write ? 'to push to' : 'to read'} ${what}`,
+      // The ssh settings of the computer can lead a name to any host, GitHub too. What stands on the command line wins over them, so the yes
+      // reaches the host it named or none; the key, the port and the user of the settings stay.
+      argv: ['-o', `HostName=${call.host}`, ...argv],
+    },
+  };
 }
 
 /**

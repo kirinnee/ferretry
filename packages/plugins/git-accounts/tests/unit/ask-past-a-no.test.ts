@@ -313,13 +313,14 @@ describe('a push', () => {
     expect(await w.push()).toEqual({ refused });
   });
 
-  test('another Git host is reached with the computer’s own ssh, as it was typed, after a yes', async () => {
+  test('another Git host is reached with the computer’s own ssh after a yes, and by the name the person read alone', async () => {
     const w = world();
     const argv = ['git@git.example', "git-upload-pack 'garden/beds'"];
     expect(await w.push(argv)).toHaveProperty('refused');
     expect(w.asked).toEqual(['to read garden/beds on git.example']);
     await w.check.letThrough('mine', argv, OWNER);
-    expect(await w.push(argv)).toEqual({ program: '/usr/bin/ssh', argv });
+    // On the command line it wins over a settings file that leads the name to another host.
+    expect(await w.push(argv)).toEqual({ program: '/usr/bin/ssh', argv: ['-o', 'HostName=git.example', ...argv] });
   });
 
   test.each([
