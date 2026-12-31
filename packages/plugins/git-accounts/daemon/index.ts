@@ -52,6 +52,7 @@ import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
 import { gitAccountsView } from './lib/accounts-view.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
+import { PushPasses } from './features/push-check/passes.ts';
 import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
@@ -280,6 +281,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         decidePush: async push => await consent.decidePush(push),
         audit: async draft => await needs.gate.audit(draft),
         defaultBranch: defaultBranchReader(service, kernel.clock),
+        passes: new PushPasses(() => kernel.clock.nowMs()),
         poke: async request => await pulls.current()?.poke(request),
       });
       // The optional backup of project settings (owner Q6): a person's switch, then one commit a minute after the last change.

@@ -5,7 +5,7 @@
  */
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
-import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
+import { GitSshCheck, type GitSshCheckDeps } from '../../daemon/features/push-check/check.ts';
 import { fakeCheckouts } from '../unit/fake-checkouts.ts';
 
 export const account: GitAccount = {
@@ -39,7 +39,7 @@ export const refused =
   'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.';
 
 /** The check over `projects` (the one project by default): a push is never allowed, and the default branch reads `main`. */
-export const gitSshCheck = (projects: readonly ProjectInfo[] = [project]) =>
+export const gitSshCheck = (projects: readonly ProjectInfo[] = [project], more: Partial<GitSshCheckDeps> = {}) =>
   new GitSshCheck({
     commonDirectory: fakeCheckouts(projects),
     accounts: { list: async () => [account, other] },
@@ -50,4 +50,5 @@ export const gitSshCheck = (projects: readonly ProjectInfo[] = [project]) =>
     decidePush: async () => ({ allowed: false, sentence: 'no' }),
     audit: async () => {},
     defaultBranch: async () => 'main',
+    ...more,
   });

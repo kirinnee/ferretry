@@ -25,6 +25,18 @@ as when the person presses the button of that act in the app: a door that wants 
 after it. The security log names the person. The ferret gets no right that lasts. A yes is taken from a paired device only
 (`right-questions.ts`), never from the machine's own token, which every program on the machine could hold.
 
+## A no that is a plain answer: `gh` and `git push` in a pane
+
+The stand-ins in a ferret's pane print a sentence (`{ refused }`, status `200`), so a `403` never comes. The door that made the sentence says so
+itself: `call.wouldPass({ act, words, instead })` means "a person's own call would pass". The dispatcher then puts the same line at the end of the
+sentence. `instead` names the call Allow sends, when it is not the refused one:
+
+- `POST /v1/git-accounts/gh/let` runs that one command, with its rows open for this one run.
+- `POST /v1/git-accounts/ssh/let` runs nothing: a push needs the ferret's own folder. It leaves a pass for that ferret and exactly that push, for ten
+  minutes and one use, and the ferret is told to run the same command again.
+
+A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.
+
 ## What is kept, and where
 
 - **Only in memory.** A call can hold a value, so it is never written to a file, a log or the card as it was: on the card everything that looks like
@@ -56,8 +68,7 @@ A file that Ferretry does not show because it holds a value stays closed, with i
 
 ## Not built yet
 
-- A no that never reaches the daemon or comes back as a plain sentence carries no line: the `gh` and `git` stand-ins in a pane, a command the
-  harness stopped, the answer of an agent tool, a stream that is refused.
+- A no that never reaches the daemon carries no line: a command the harness stopped, the answer of an agent tool, a stream that is refused.
 - A no with another status than `403` (a limit, a conflict, a busy file) holds for a person too, so a yes would not change it.
 - "Allow for this ferret always".
 - A request the owner's own message asked for a moment ago still raises a card.

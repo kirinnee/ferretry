@@ -35,6 +35,6 @@ export const GhRunAnswerSchema = z.union([
     stdout: z.string(),
     stderr: z.string(),
   }),
-  z.strictObject({ refused: z.string().min(1).max(1_000) }),
+  z.strictObject({ refused: z.string().min(1).max(1_400) }),
 ]);
 export type GhRunAnswer = z.infer<typeof GhRunAnswerSchema>;

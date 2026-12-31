@@ -479,9 +479,9 @@ export class GitAccountsService {
     return this.#run(undefined, { program: 'gh', args, forFerret: false });
   }
 
-  /** A ferret's rules are read now, with the rows a yes opened; the person's own `fy gh` keeps the start values. */
+  /** The rules in effect now for a ferret, the start values for the person's own `fy gh`; each with the rows a yes opened for this one run. */
   #rulesFor(spec: GitRunSpec, asked: readonly GhRow[]): GhRules {
-    return spec.forFerret ? rulesOnceAsked(this.rules(), asked) : START_RULES;
+    return rulesOnceAsked(spec.forFerret ? this.rules() : START_RULES, asked);
   }
 
   async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
