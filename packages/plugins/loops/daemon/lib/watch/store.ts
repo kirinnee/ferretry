@@ -18,7 +18,7 @@ import {
   type WatchStats,
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
-import { DAY_MS, FOLDED, heardReason, HELD, TOLD, TOLD_HEARD } from './step.ts';
+import { FOLDED, heardReason, TOLD } from './step.ts';
 import { BARRED } from '../../../contract/watch-wire.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
@@ -83,8 +83,8 @@ export interface NewWatch {
   readonly approvedDigest: string | null;
   readonly approvedBy: string | null;
   readonly startedAt: number;
-  /** The watch it replaces is an older one that still WAITS for a yes (its ferret starts the task anew): the old row and its question go in this same write. */
-  readonly replacesWaiting?: boolean;
+  /** The generation of the ACTIVE watch of this task that this start replaces (running or waiting for a yes): the old row, its Log and what it owed go in this same write. */
+  readonly replaces?: number;
 }
 
 /** A wake that was not sent: kept so it is sent again by itself, with the same send id. */
@@ -112,9 +112,6 @@ export interface CheckWrite {
 
 /** The wakes one watch may hold unsent: the newest are kept. */
 const MAX_UNSENT_WAKES = 20;
-/** A Log line that was a message to the lead ({@link TOLD}). */
-const WAS_TOLD = `(reason LIKE '%${TOLD}' OR reason LIKE '%${TOLD_HEARD}')`;
-
 const CountSchema = z.object({ n: z.number().int() });
 
 /** The text a compare-and-set reads back from `stats_json`: an absent last tick is the empty text. */
@@ -148,18 +145,6 @@ export class WatchStore {
       ),
     );
     return rows.map(row => row.task);
-  }
-
-  /** The messages the watches this lead started alone sent since `sinceMs`, all of them together: the day's ten are the ferret's, not each watch's. */
-  async toldBySelf(lead: string, sinceMs: number): Promise<number> {
-    const rows = unwrap(
-      await this.db.read<unknown>(
-        `SELECT count(*) AS n FROM checks WHERE tick_at > ? AND ${WAS_TOLD}
-           AND task IN (SELECT task FROM watches WHERE lead = ? AND creator = lead) LIMIT 1`,
-        [sinceMs, lead],
-      ),
-    );
-    return CountSchema.parse(rows[0]).n;
   }
 
   /**
@@ -206,28 +191,30 @@ export class WatchStore {
   }
 
   /**
-   * Starts a watch. A watch that is `active` is refused (`exists`): it is stopped first. A stopped or ended one is replaced,
-   * with a clean Log. Replayed with the same request id, the first answer stands.
+   * Starts a watch. A stopped or ended one is replaced, with a clean Log; so is an `active` one when the start names its generation
+   * (`replaces`): that is a second start on the same task, and the new watch takes the place of the one it read. An `active` one that is
+   * another start by now is `exists`. Replayed with the same request id, the first answer stands.
    */
   async start(caller: string, requestId: string, watch: NewWatch): Promise<'started' | 'exists'> {
+    // No generation is 0 or below: a start that replaces no active watch matches none.
+    const replaces = watch.replaces ?? -1;
     const answer = await this.stamped(
       caller,
       requestId,
       { op: 'start', ...watch },
       [
         {
-          // A watch a FERRET starts keeps what its last day told, whatever road the start takes: stop and start again must not begin a day of ten messages anew.
-          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')
-                  AND NOT (? = 1 AND tick_at > ? AND ${WAS_TOLD})`,
-          params: [watch.task, watch.task, watch.creator === watch.lead ? 1 : 0, watch.startedAt - DAY_MS],
+          // The Log, what is owed and the ended windows of the watch that goes: only while the row is not an active one of another start than the one replaced.
+          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active' AND generation <> ?)`,
+          params: [watch.task, watch.task, replaces],
         },
         {
-          sql: `DELETE FROM unsent_wakes WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
-          params: [watch.task, watch.task],
+          sql: `DELETE FROM unsent_wakes WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active' AND generation <> ?)`,
+          params: [watch.task, watch.task, replaces],
         },
         {
-          sql: `DELETE FROM window_ends WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
-          params: [watch.task, watch.task],
+          sql: `DELETE FROM window_ends WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active' AND generation <> ?)`,
+          params: [watch.task, watch.task, replaces],
         },
         {
           // A start that waits (no approval) keeps a person's bar. Whether a ferret may start at all is decided before this write, by the service.
@@ -241,8 +228,7 @@ export class WatchStore {
                       ELSE excluded.approved_by END,
                   started_at = excluded.started_at,
                   generation = watches.generation + 1
-                  WHERE (watches.state <> 'active'
-                    OR (? = 1 AND watches.approved_digest IS NULL AND watches.approved_by IS NULL))
+                  WHERE (watches.state <> 'active' OR watches.generation = ?)
                     AND NOT (excluded.approved_by IS 'self' AND watches.approved_by IS '${BARRED}')`,
           params: [
             watch.task,
@@ -253,7 +239,7 @@ export class WatchStore {
             watch.approvedDigest,
             watch.approvedBy,
             watch.startedAt,
-            watch.replacesWaiting === true ? 1 : 0,
+            replaces,
           ],
           expectChanges: 1,
         },
@@ -322,11 +308,9 @@ export class WatchStore {
           expectChanges: 1,
         },
         {
-          // The messages of the last 24 hours outlive the Log's own bound: they are what the limit of a day is counted from.
           sql: `DELETE FROM checks WHERE task = ? AND tick_at < coalesce(
-                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)
-                  AND NOT (tick_at > ? AND ${WAS_TOLD})`,
-          params: [task, task, MAX_WATCH_LOG - 1, tick - DAY_MS],
+                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
+          params: [task, task, MAX_WATCH_LOG - 1],
         },
         ...(write.unsent === undefined
           ? []
@@ -464,36 +448,6 @@ export class WatchStore {
       [task, notBeforeMs],
     );
     return unwrap(rows).length > 0;
-  }
-
-  /**
-   * What a new message has to know: how many this watch sent after `sinceMs`, and how many findings wait in the Log since the last one. `but` are the checks
-   * whose message is being written now. `more`: the Log is full, so older ones may be gone.
-   */
-  async messages(
-    task: string,
-    sinceMs: number,
-    but: readonly number[] = [],
-  ): Promise<{ readonly told: number; readonly waiting: number; readonly more: boolean }> {
-    const sent = unwrap(
-      await this.db.page<{ tickAt: number }>(
-        `SELECT tick_at AS tickAt FROM checks WHERE task = ? AND ${WAS_TOLD} ORDER BY tick_at DESC LIMIT ?`,
-        [task, MAX_WATCH_LOG],
-      ),
-    )
-      .map(row => row.tickAt)
-      .filter(at => !but.includes(at));
-    const held = unwrap(
-      await this.db.page<{ n: number; kept: number }>(
-        `SELECT count(CASE WHEN tick_at > ? AND reason LIKE '%${HELD}' THEN 1 END) AS n, count(*) AS kept FROM checks WHERE task = ? LIMIT 1`,
-        [sent[0] ?? 0, task],
-      ),
-    )[0];
-    return {
-      told: sent.filter(at => at > sinceMs).length,
-      waiting: held?.n ?? 0,
-      more: (held?.kept ?? 0) >= MAX_WATCH_LOG,
-    };
   }
 
   /** The wake was sent: it is not kept. `folded`: it went out in the message of a later one, so its Log line is no message of its own. */
