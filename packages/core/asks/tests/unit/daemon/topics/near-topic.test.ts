@@ -38,22 +38,35 @@ const create = async (who: object, title: string, body: Record<string, unknown> 
     body: JSON.stringify({ topic: { title, premise: 'Why it exists.', tabs: [] }, ...body }),
   });
 
+/** What a write says under what it did. */
+const hintOf = (response: Awaited<ReturnType<typeof create>>): string =>
+  String((jsonBody(response) as { hint?: string }).hint ?? '');
+
 describe('a ferret’s new topic that repeats one of its own open topics', () => {
-  test('is refused with the command that rewrites it; --new --reason passes', async () => {
+  test('word for word it is that topic, and the answer says how to write on it; one that only looks like it is made and told; --new makes another', async () => {
     const first = await create(agentIn('f-near-1'), 'Release five checklist');
     expect(first.status).toBe(200);
     const id = (jsonBody(first) as { id: string }).id;
-    const again = await create(agentIn('f-near-1'), 'The release five checklist');
-    expect(again.status).toBe(400);
     // Named as fy takes a topic: `T12`, never the number it is kept under.
     const word = `T${id.slice(1)}`;
-    expect(JSON.stringify(again.body)).toContain(`This looks like #${word} `);
-    expect(JSON.stringify(again.body)).toContain(
-      `fy topic show ${word} --yaml > f; edit f; fy topic put ${word} --file f`,
+    const same = await create(agentIn('f-near-1'), 'Release five checklist');
+    expect([same.status, jsonBody(same)]).toMatchObject([200, { id, existing: true }]);
+    expect(hintOf(same)).toContain(`#${word} is this topic already, word for word, so no second one was made`);
+    expect(hintOf(same)).toContain(`fy topic put ${id} --file f`);
+    const like = await create(agentIn('f-near-1'), 'The release five checklist');
+    expect(like.status).toBe(200);
+    expect((jsonBody(like) as { id: string }).id).not.toBe(id);
+    expect(hintOf(like)).toContain(`#${word} «Release five checklist» of yours looks like it`);
+    const another = await create(agentIn('f-near-1'), 'Release five checklist', { newItem: { reason: 'for Asia' } });
+    expect([another.status, hintOf(another)]).toEqual([200, '']);
+    expect((jsonBody(another) as { id: string }).id).not.toBe(id);
+  });
+
+  test('two equal ones at once make ONE topic', async () => {
+    const made = await Promise.all(
+      [1, 2, 3].map(async () => await create(agentIn('f-near-2'), 'Gate of the lower field')),
     );
-    expect(
-      (await create(agentIn('f-near-1'), 'The release five checklist', { newItem: { reason: 'for Asia' } })).status,
-    ).toBe(200);
+    expect(new Set(made.map(each => (jsonBody(each) as { id: string }).id)).size).toBe(1);
   });
 
   test('a different title and the owner are never refused', async () => {
@@ -62,15 +75,18 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     expect((await create(human, 'Pricing page copy')).status).toBe(200);
   });
 
-  test('another ferret’s like topic is never named: both are made, and each is stopped for a double of its own alone', async () => {
+  test('another ferret’s like topic is never named: both are made, and each is told of its own alone', async () => {
     const theirs = await create(agentIn('f-near-4'), 'Garden fence posts');
     const mine = await create(agentIn('f-near-5'), 'Posts for the garden fences');
-    expect([theirs.status, mine.status]).toEqual([200, 200]);
+    expect([theirs, mine].map(made => [made.status, hintOf(made)])).toEqual([
+      [200, ''],
+      [200, ''],
+    ]);
     const word = (made: typeof mine) => `#T${(jsonBody(made) as { id: string }).id.slice(1)} `;
     const third = await create(agentIn('f-near-5'), 'The garden fence posts');
-    expect(third.status).toBe(400);
-    expect(JSON.stringify(third.body)).toContain(word(mine));
-    expect(JSON.stringify(third.body)).not.toContain(word(theirs));
+    expect(third.status).toBe(200);
+    expect(hintOf(third)).toContain(word(mine));
+    expect(hintOf(third)).not.toContain(word(theirs));
   });
 });
 
@@ -143,7 +159,7 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
     expect((await add('/v1/agendas', item)).status).toBe(200);
     expect(read).not.toContain(OWN_TOPICS_SQL);
     PLACES.topics = true;
-    expect((await add('/v1/topics', topic)).status).toBe(400);
+    expect(hintOf(await add('/v1/topics', topic))).toContain('«Hinges of the orchard gate» of yours looks like it');
     expect(read).toContain(OWN_TOPICS_SQL);
   });
 

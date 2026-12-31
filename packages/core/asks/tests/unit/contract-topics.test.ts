@@ -75,9 +75,9 @@ test('an action is always one of got-it, later, choice or form', () => {
   expect(AgendaActionSchema.safeParse({ type: 'reply' }).success).toBe(false);
 });
 
-test('a choice without options and a recommendation is refused', () => {
+test('a choice names its options, two at least and all different; the pick may be left out, and is one of them', () => {
   const { recommended: _drop, ...noAdvice } = choice as Extract<AgendaAction, { type: 'choice' }>;
-  expect(AgendaActionSchema.safeParse(noAdvice).success).toBe(false);
+  expect(AgendaActionSchema.safeParse(noAdvice).success).toBe(true);
   expect(AgendaActionSchema.safeParse({ type: 'choice', recommended: 'now', why: 'x' }).success).toBe(false);
   expect(AgendaActionSchema.safeParse({ ...choice, why: '' }).success).toBe(false);
   expect(AgendaActionSchema.safeParse({ ...choice, recommended: 'nope' }).success).toBe(false);

@@ -209,14 +209,13 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
     }
   });
 
-  test('the service wrappers: near topics and open ones, whether a request made a topic, whether a topic holds anything', async () => {
+  test('the service wrappers: near topics and open ones, whether a request made a topic, and what a topic holds', async () => {
     on = true;
     const topic = await makeTopic('Wrapper checks');
     expect(Array.isArray(await topics.nearTopics(LEAD))).toBe(true);
-    expect(Array.isArray(await topics.nearOpen(LEAD, topic.id))).toBe(true);
+    expect(Array.isArray(await topics.nearOpen(LEAD))).toBe(true);
     expect(await topics.madeItsTopic(LEAD, 'never-made')).toBe(false);
     const made = await makeAgenda(topic.id, 'Anything in it?');
-    expect(await topics.hasAgendas(topic.id)).toBe(true);
     const listed = await topics.agendasOf(Number(topic.id.slice(1)), undefined);
     expect(listed.agendas.map(each => String(each.id))).toContain(made.id);
   });

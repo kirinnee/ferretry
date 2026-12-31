@@ -65,7 +65,7 @@ describe('the Agenda instructions', () => {
       '`detail`: what it does',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
       'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
-      // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
+      // Past 90 the ferret is told so under its write (`first-tab-words.ts` in Asks): said here, so the first try reads well.
       '`now`, what they read first, about 80 words, more in `tabs`',
       'In an item that asks, the LAST paragraph says what they do',
       '`fy agenda guide`',
@@ -75,7 +75,7 @@ describe('the Agenda instructions', () => {
       'never disturb them for it, nor with progress.',
       'Unclear, and the difference matters: an item that asks.',
       'it never asks ("shall I?")',
-      '`--still-true now`',
+      'Then do what its answer says.',
       // One command with no temporary file: a ferret copies it as it stands, and nothing in the text is worked out by the shell.
       "New, in one command:\n  ```text\n  fy agenda add --file - <<'E'\n  type: got-it\n",
       'after: "Nothing more."\n  E\n  ```\n',
