@@ -127,3 +127,73 @@ describe('a row of pages', () => {
     expect(root.querySelector('.kt-page-tabs')?.hasAttribute('data-close')).toBe(false);
   });
 });
+
+describe('a sideways row that has more tabs than room', () => {
+  /** Lays the row's strip out as a browser would: how wide it is, how wide what it holds is, and where it is scrolled. */
+  const lay = (strip: HTMLElement, width: number, whole: number): { left: number } => {
+    const state = { left: 0 };
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, get: () => whole });
+    Object.defineProperty(strip, 'scrollLeft', { configurable: true, get: () => state.left, set: (value: number) => (state.left = value) });
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, get: () => width });
+    return state;
+  };
+  const arrows = (root: ParentNode): (string | undefined)[] =>
+    [...root.querySelectorAll<HTMLElement>('[data-page-tabs-arrow]')].map(each => each.dataset.pageTabsArrow);
+  const scrolled = (strip: HTMLElement) => interact(() => strip.dispatchEvent(new Event('scroll')));
+
+  test('an arrow stands at an end only while more tabs wait beyond that end', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['end']);
+    state.left = 100;
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['start', 'end']);
+    state.left = 300;
+    await scrolled(strip);
+    expect(arrows(root)).toEqual(['start']);
+    // Nothing beyond either end: no arrow at all.
+    lay(strip, 500, 500);
+    await scrolled(strip);
+    expect(arrows(root)).toEqual([]);
+  });
+
+  test('the wheel moves the row sideways, and a row with nothing beyond is left to the page', async () => {
+    room = 330;
+    const { root } = await draw(TABS, 'now', true);
+    const strip = root.querySelector<HTMLElement>('.kt-page-tabs__list') as HTMLElement;
+    const state = lay(strip, 200, 500);
+    const wheel = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(wheel));
+    expect(state.left).toBe(60);
+    expect(wheel.defaultPrevented).toBe(true);
+    lay(strip, 500, 500);
+    const idle = new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true });
+    await interact(() => strip.dispatchEvent(idle));
+    expect(idle.defaultPrevented).toBe(false);
+  });
+
+  test('the tab on show is scrolled into sight when it changes, and a press moves it', async () => {
+    room = 330;
+    const seen: string[] = [];
+    const was = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.id);
+    };
+    try {
+      const { root } = await draw(TABS, 'now', true);
+      await interact(() => (root.querySelector('[data-item-tab="log"]') as HTMLElement).click());
+      expect(seen).toContain('t-tab-log');
+    } finally {
+      HTMLElement.prototype.scrollIntoView = was;
+    }
+  });
+
+  test('no name is cut with dots in a row that scrolls', async () => {
+    const css = (await Bun.file(new URL('../../../src/ui/page-tabs.css', import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//gu, '');
+    expect(css).toMatch(/\.kt-page-tabs\[data-sideways\] \.kt-page-tab__name \{[^}]*text-overflow: clip;/u);
+    expect(css).toMatch(/\.kt-page-tabs\[data-sideways\] \.kt-page-tab \{[^}]*max-width: none;/u);
+  });
+});
