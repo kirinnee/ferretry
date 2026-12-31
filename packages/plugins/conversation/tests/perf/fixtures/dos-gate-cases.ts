@@ -59,6 +59,10 @@ const prose = (bytes: number): string => {
   return paragraphs.join('\n\n');
 };
 
+/** `count` of `unit`, then words up to 299,000 bytes, with no blank line. */
+const oneParagraph = (unit: string, count: number): string =>
+  `${unit.repeat(count)}${'word '.repeat(Math.floor((299_000 - unit.length * count) / 5))}`;
+
 export interface DosCase {
   readonly name: string;
   readonly text: string;
@@ -84,6 +88,10 @@ export const DOS_CASES: readonly DosCase[] = [
   },
   // The largest message the chat reads at all (`MESSAGE_LIMITS`): ordinary prose, bounded by the worker's kill budget, not the chart bar.
   { name: 'ordinary prose at the message cap', text: prose(290_000), budgetMs: 250 },
+  // One paragraph at the message cap with every mark a message may hold (`PRE_PARSE_LIMITS`): nothing is counted per paragraph, so the reader must be linear in them.
+  { name: 'pictures never closed, in one paragraph', text: oneParagraph('![', 5_000), budgetMs: 250 },
+  { name: 'links never closed, in one paragraph', text: oneParagraph('[a](b ', 2_500), budgetMs: 250 },
+  { name: 'three marks never closed, in one paragraph', text: oneParagraph('*a _b ~c ', 3_333), budgetMs: 250 },
 ];
 
 /** The most memory (resident set, in MB) one parse may add. */

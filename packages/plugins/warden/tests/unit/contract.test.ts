@@ -167,7 +167,7 @@ describe('warden loosening (§7.2)', () => {
     ],
     [
       'lowering the headroom floor',
-      moving({ enabled: true }),
+      moving({ enabled: true, minHeadroomPercent: 20 }),
       moving({ enabled: true, minHeadroomPercent: 5 }),
       ['A login needs only 5% left to be moved onto (was 20%)'],
     ],

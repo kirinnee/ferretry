@@ -31,6 +31,8 @@ export const useDesign = (
 ): DesignRead => {
   const [read, setRead] = useState<DesignRead>({ kind: 'reading' });
   const stamp = `${String(task.history.length)}:${task.lastTouchedAt ?? ''}`;
+  /** It was asked before: this time something changed. */
+  const asked = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is what moves when the task does
   useEffect(() => {
     let live = true;
@@ -45,8 +47,10 @@ export const useDesign = (
         return last?.task === task.id ? { kind: 'failed', why, last } : { kind: 'failed', why };
       });
     };
+    const anew = asked.current;
+    asked.current = true;
     store
-      .designOf(machine, task.id)
+      .designOf(machine, task.id, undefined, anew)
       .then(design => say(design === null ? { kind: 'none' } : { kind: 'here', design }), failed);
     return () => {
       live = false;

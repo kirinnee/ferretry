@@ -36,6 +36,8 @@ The launch is `env FY_HOME=<state home> FY_AGENT_MODE=<free|strict> FY_AGENT_HOM
 `ProviderPlan` (variable NAMES only: the wire, the key variable, the base-URL variable) to `provider-plan.json` in the home at
 each launch; the values reach the child through the Vault's child environment.
 
+**Neither mode asks by default.** Both start on `allow-once` (`permissions: default` in `harness-ferretry.yaml` means it), so Strict, like Free and every other runtime, runs a command or an edit without a question. A person who wants each one asked writes `permissions: ask`; taking that away is a loosening and waits for them.
+
 ## How it gets its task
 
 Ferretry hands every ferret its task, a revive's turn and a long queued message through a FILE and types one line that points at it.
@@ -104,7 +106,7 @@ own exists yet.
   `session/request_permission` (kind `other`, the server, the tool and its arguments, one-time options only) on THAT session, and
   calls the MCP server only on an explicit allow. A ferret on `ask` shows its person the question (recorded like any other tool's ask; under `allow-once` it is only the automatic "chose" line), so a
   device that posts `POST /v1/ferrets/:ferretId/apps/:sha256/call` directly (including one paired with `fy pair --limited`) can no
-  longer run a tool unseen. A ferret on `allow-once` (free mode's default) answers yes by itself, exactly as it does for its own
+  longer run a tool unseen. A ferret on `allow-once` (the default of both modes) answers yes by itself, exactly as it does for its own
   tools, so on such a ferret an unlocked `fleet.use` device can still run an app-visible tool of that app's server with any
   arguments (visibility defaults to `["model","app"]`, so that is most tools). Every call is audited and bound to the server that
   served the app. A `resources/read` of the app's own `ui://` resource is a read and is not asked. Do not give `fleet.use` to a

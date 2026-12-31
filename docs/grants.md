@@ -1821,7 +1821,7 @@ command says so at the moment somebody might be tempted to do that instead.
   on the ferret that showed the app, so a device posting the route directly (**including one paired with `fy pair --limited`**)
   no longer goes around the ferret's permission mode, and the ask is recorded like any other tool's ask (under `ask` a person sees it, and so does the Warden's view of a held ferret; under `allow-once` it is only the automatic "chose" line in the transcript). **What is left, exactly:**
   the answer is the ferret's own mode's. A ferret on `ask` shows its person the ask and nothing runs without their allow; a
-  ferret on `allow-once` (the free mode's default) allows it at once, as it allows its own tools, so on such a ferret **`fleet.use`
+  ferret on `allow-once` (the default of both Ferretry modes) allows it at once, as it allows its own tools, so on such a ferret **`fleet.use`
   on a device still means it can run every app-visible tool of the MCP servers that ferret has connected**, with the person's
   attention only where the ferret's mode puts it. **An ask ends with its request:** the daemon waits 120 s for the whole call, and the
   agent ends its ask 35 s early (the 30 s call's own time and a 5 s margin kept back), so a question left unanswered is refused,

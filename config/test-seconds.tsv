@@ -6505,6 +6505,7 @@ int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
 int	9.6	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	16.1	packages/app/tests/integration/phone-menu-list.visual.test.ts
 int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
@@ -7401,6 +7402,7 @@ int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
+int	2.0	packages/plugins/conversation/tests/integration/app/durian-worker-hostile.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
@@ -7738,6 +7740,7 @@ int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts
 int	0.6	packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts
+int	8.5	packages/plugins/runtimes/tests/integration/app/runtime-cards.visual.test.ts
 int	0.5	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts
