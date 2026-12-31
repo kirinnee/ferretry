@@ -50,12 +50,16 @@ const sets = (id: string, label: string) => ({
 });
 const RUNTIMES = [
   runtimeView({ wrapper: 'claude-studio', ...sets('opus-5-6', 'Opus 5.6') }),
-  runtimeView({ wrapper: 'claude-night', ...sets('opus-5-6', 'Opus 5.6') }),
+  runtimeView({
+    wrapper: 'claude-night',
+    label: 'The night shift review runtime of the whole studio, for long jobs',
+    ...sets('opus-5-6', 'Opus 5.6'),
+  }),
   runtimeView({ wrapper: 'codex-flash', ...sets('minimax-m3-1-flash-preview', 'MiniMax M3.1 Flash (preview)') }),
   runtimeView({ wrapper: 'codex-spare', ...sets('gpt-6-1', 'GPT 6.1') }),
   runtimeView({ wrapper: 'claude-again', ...sets('sonnet-5-5', 'Sonnet 5.5') }),
   runtimeView({ wrapper: 'claude-renews', ...sets('sonnet-5-5', 'Sonnet 5.5') }),
-  runtimeView({ wrapper: 'claude-low', ...sets('haiku-5-5', 'Haiku 5.5') }),
+  runtimeView({ wrapper: 'claude-low', label: 'Studio quick fixes', ...sets('haiku-5-5', 'Haiku 5.5') }),
   runtimeView({ wrapper: 'codex-out', ...sets('gpt-6-1', 'GPT 6.1') }),
 ];
 
