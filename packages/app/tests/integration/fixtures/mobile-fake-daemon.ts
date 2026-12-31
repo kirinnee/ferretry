@@ -794,6 +794,15 @@ const EXAMPLES = {
   },
   /** `?cards=cards-design`: a long design to read (eighteen made-up sections) with Approve and Not now. `cards-design-long`: the same with a title far wider than a phone. */
   'cards-design': DESIGN,
+  /** `?cards=cards-tabs`: the same design with sixteen short pages, more than any row has room for (the row scrolls). */
+  'cards-tabs': {
+    ...DESIGN,
+    tabs: Array.from({ length: 16 }, (_, at) => ({
+      id: `part-${String(at + 1)}`,
+      title: at === 0 ? 'Design' : `Part ${String(at + 1)}`,
+      body: `## Part ${String(at + 1)}\n\nThe made-up words of part ${String(at + 1)}.`,
+    })),
+  },
   'cards-design-long': {
     ...DESIGN,
     title:
