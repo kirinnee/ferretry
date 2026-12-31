@@ -477,11 +477,11 @@ export default implementCli(manifest, {
           await listNotices(client, output, gateway, { json: json(invocation) });
         }),
         'notice take': verb(
-          async invocation => await takeNotices(client, output, invocation.args, { json: json(invocation) }),
+          async invocation => await takeNotices(client, output, { gateway, own }, invocation.args, { json: json(invocation) }),
         ),
         'notice wait': verb(
           async invocation =>
-            await takeNotices(client, output, invocation.args, {
+            await takeNotices(client, output, { gateway, own }, invocation.args, {
               json: json(invocation),
               wait: { until: text(invocation, 'until'), why: text(invocation, 'why') },
             }),
