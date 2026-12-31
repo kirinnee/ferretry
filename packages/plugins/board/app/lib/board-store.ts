@@ -67,6 +67,7 @@ import {
   unitKey,
 } from './board-model.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
+import { ReadsAnew } from './reads-anew.ts';
 
 /** The longest an open page goes without re-reading its whole board. */
 export const BOARD_DERIVE_MS = 30_000;
@@ -307,8 +308,10 @@ interface AgendaWatch {
   refs: number;
   snapshot: AskListSnapshot | null;
   stamp: number;
-  /** The latest read started: an older one that lands after it is dropped. */
+  /** How many reads were asked for. */
   reads: number;
+  /** The one whose answer stands in `snapshot`: an older one that lands after it is dropped. */
+  shown: number;
 }
 
 const agendaKey = (daemonId: DaemonId, ferret: string): string => `${daemonId}\u0000${ferret}`;
@@ -338,6 +341,7 @@ export class DaemonBoardStore {
   readonly #views = new Map<string, View>();
   readonly #agendas = new Map<string, AgendaWatch>();
   readonly #tasks = new Map<string, TaskWatch>();
+  readonly #reads: ReadsAnew;
   readonly #projects = new Map<DaemonId, BoardProjectsState>();
   readonly #projectRefs = new Map<DaemonId, number>();
   readonly #ids = new Map<DaemonId, BoardIdsState>();
@@ -350,6 +354,7 @@ export class DaemonBoardStore {
   constructor(port: BoardPort, environment: BoardEnvironment = browserBoardEnvironment) {
     this.#port = port;
     this.#env = environment;
+    this.#reads = new ReadsAnew(environment);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -464,7 +469,7 @@ export class DaemonBoardStore {
     const key = agendaKey(machine.daemonId, ferret);
     let watch = this.#agendas.get(key);
     if (watch === undefined) {
-      watch = { daemonId: machine.daemonId, ferret, refs: 0, snapshot: null, stamp: 0, reads: 0 };
+      watch = { daemonId: machine.daemonId, ferret, refs: 0, snapshot: null, stamp: 0, reads: 0, shown: 0 };
       this.#agendas.set(key, watch);
     }
     watch.refs += 1;
@@ -489,9 +494,16 @@ export class DaemonBoardStore {
     return ferrets.map(ferret => this.#agendas.get(agendaKey(daemonId, ferret))?.stamp ?? 0).join(',');
   }
 
-  /** `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. */
-  noteAsksChanged(daemonId: DaemonId): void {
+  /**
+   * `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. A task on screen that has `ask` among
+   * its open questions is read again too: whether it still waits is the task's own word, and an answer writes nothing to the task.
+   */
+  noteAsksChanged(daemonId: DaemonId, ask?: string): void {
     for (const watch of this.#agendas.values()) if (watch.daemonId === daemonId) void this.#readAgenda(watch);
+    if (ask === undefined) return;
+    for (const watch of this.#tasks.values())
+      if (watch.daemonId === daemonId && watch.state.task?.openAsks.some(open => open.id === ask) === true)
+        void this.#readTask(watch);
   }
 
   async #readAgenda(watch: AgendaWatch): Promise<void> {
@@ -499,11 +511,15 @@ export class DaemonBoardStore {
     if (machine === undefined) return;
     const generation = this.#generation(watch.daemonId);
     const read = ++watch.reads;
-    const answer = await this.#port.agenda(machine, watch.ferret).catch(() => null);
-    // A later read, a forgotten machine or a released watch publishes nothing; a failed read keeps the last good agenda.
-    if (read !== watch.reads || this.#generation(watch.daemonId) !== generation) return;
+    const answer = await this.#reads
+      .read(`agenda ${agendaKey(watch.daemonId, watch.ferret)}`, true, () => this.#port.agenda(machine, watch.ferret))
+      .catch(() => null);
+    // Behind a later answer, on a forgotten machine or a released watch it publishes nothing; a failed read keeps the last good agenda. An answer another
+    // read was asked for behind still counts: where the asks change all the time, waiting for the last one would show none.
+    if (read <= watch.shown || this.#generation(watch.daemonId) !== generation) return;
     if (this.#agendas.get(agendaKey(watch.daemonId, watch.ferret)) !== watch) return;
     if (answer === null && watch.snapshot !== null) return;
+    watch.shown = read;
     watch.snapshot = answer;
     watch.stamp += 1;
     this.#publish();
@@ -947,7 +963,7 @@ export class DaemonBoardStore {
         const holders = [...this.#tasks.values()].filter(watch => watch.daemonId === daemonId && watch.id === id);
         if (holders.length === 0) return;
         try {
-          const answer = await this.#port.card(machine, id);
+          const answer = await this.#card(machine, id);
           if (this.#generation(daemonId) !== generation) return;
           for (const watch of holders) this.#setTask(watch, stamp, answer);
         } catch {
@@ -955,6 +971,10 @@ export class DaemonBoardStore {
         }
       }),
     );
+  }
+
+  #card(machine: DaemonConnection, id: TaskId): Promise<TaskResponse | null> {
+    return this.#reads.read(`task ${taskKey(machine.daemonId, id)}`, true, () => this.#port.card(machine, id));
   }
 
   /** Puts one task read into a view, or takes it out. `answer` is `null` for a task the machine lacks. */
@@ -1026,7 +1046,7 @@ export class DaemonBoardStore {
     const generation = this.#generation(watch.daemonId);
     if (watch.state.status !== 'ready') this.#setTaskState(watch, { ...watch.state, status: 'loading', error: null });
     try {
-      const answer = await this.#port.card(machine, watch.id);
+      const answer = await this.#card(machine, watch.id);
       if (
         this.#generation(watch.daemonId) !== generation ||
         this.#tasks.get(taskKey(watch.daemonId, watch.id)) !== watch
@@ -1201,8 +1221,8 @@ export class DaemonBoardStore {
   }
 
   /** Where a Work task's spec yes stands now, read from the machine that owns it (`null` when it cannot say). */
-  specState(machine: DaemonConnection, id: TaskId): Promise<WorkSpecState | null> {
-    return this.#port.specState(machine, id);
+  specState(machine: DaemonConnection, id: TaskId, anew = false): Promise<WorkSpecState | null> {
+    return this.#reads.read(`spec ${taskKey(machine.daemonId, id)}`, anew, () => this.#port.specState(machine, id));
   }
 
   /** The owner's yes to a task's spec; the task itself moves when the feed says so. */
@@ -1215,8 +1235,9 @@ export class DaemonBoardStore {
   }
 
   /** One version of a task's design, read from the machine that owns it; it throws when the design cannot be read. */
-  designOf(machine: DaemonConnection, id: TaskId, version?: number): Promise<DesignView | null> {
-    return this.#port.designOf(machine, id, version);
+  designOf(machine: DaemonConnection, id: TaskId, version?: number, anew = false): Promise<DesignView | null> {
+    const what = `design ${String(version ?? 'now')} ${taskKey(machine.daemonId, id)}`;
+    return this.#reads.read(what, anew, () => this.#port.designOf(machine, id, version));
   }
 
   /** One page or picture of a task's design. */

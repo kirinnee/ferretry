@@ -397,7 +397,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Who brings the lemonade');
   await page.locator('[data-deck] [data-answer="choice-1"]').click();
   await page.locator('[data-deck-sent]').waitFor({ timeout: 20_000 });
-  expect(await page.locator('[data-deck-sent]').innerText()).toBe('Answered: Ravi');
+  expect(await page.locator('[data-deck-sent]').innerText()).toMatch(/^Answered: Ravi\s+Back to it$/u);
   // The card does not wait for the machine: the answer arrives behind it.
   await sleep(1_500);
   expect((await stateOf('c')).applied).toBe(1);
@@ -733,7 +733,7 @@ test('A form answered on the item page: the ferret gets exactly the picks', asyn
 });
 
 test('A form answered in the deck: the ferret gets exactly the picks', async () => {
-  await raiseAgenda('fd', 'Settings form in the deck', formAction);
+  await raiseAgenda('fd', 'Lights along the garden path', formAction);
   await page.setViewportSize({ width: 390, height: 844 });
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -743,7 +743,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   await closeBanners();
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
-  for (let step = 0; step < 14 && (await title()) !== 'Settings form in the deck'; step += 1) {
+  for (let step = 0; step < 14 && (await title()) !== 'Lights along the garden path'; step += 1) {
     await sleep(900);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(400);
@@ -753,7 +753,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
       .click();
     await sleep(900);
   }
-  expect(await title()).toBe('Settings form in the deck');
+  expect(await title()).toBe('Lights along the garden path');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/form-deck-390.jpg', type: 'jpeg', quality: 80 });
