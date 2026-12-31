@@ -511,6 +511,9 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
 - **A file is read from the ferret that WROTE the words** (`WrittenBy`, `ReferenceSurface.mediaOf`). Two ferrets of one repository have the same path in two folders, so
   a letter in a chat shows the sender's file, a message in the queue the sender's too, and the result of a helper the helper's; a letter this ferret sent and a brief it wrote show
   its own. Where nobody is known to have written the words (a line of the program's, an old letter with no id) no file is read, and the reason stands in its place.
+- **A link that a part draws itself** (a source, the meaning of a word, the Download of a file at an address) opens the app's own way and never in place of the app
+  (`app/hypermedia/part-links.ts`); only a file the page made itself is saved by the browser. In a text of strangers its address follows its words, as beside a link in prose.
+  No address of the web is fetched for a picture, a sound, a film or a PDF, and a film in pieces (`.m3u8`) is refused, since its list could name such addresses.
 - **A changed Markdown file, Rendered, is Durian's own diff viewer, as it is.** In a pull request's files and in a ferret's own changes, `Rendered` on a
   `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
   part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,

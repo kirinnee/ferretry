@@ -76,7 +76,7 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
   const proof = useReferenceProof();
   if (external)
     return (
-      <TextLink href={href} title={title}>
+      <TextLink data-prose-link="" href={href} title={title}>
         {children}
       </TextLink>
     );

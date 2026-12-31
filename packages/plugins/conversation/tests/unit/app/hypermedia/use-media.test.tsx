@@ -3,14 +3,17 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { type ReferenceMedia, type ReferenceMediaFile, ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount, settleUntil } from '@ferretry/app/testing';
-import { ferretMedia } from '@ferretry/core-ferrets/contract';
+import { ensureDom, interact, mount, settleUntil } from '@ferretry/app/testing';
+import { heldFerretMedia } from '@ferretry/core-ferrets/contract';
 import { HypermediaDocument, type HypermediaProseProps } from '../../../../app/hypermedia/hypermedia-prose.tsx';
-import type { FyRenderWorkspaceRead } from '../../../../app/render/fy-render.ts';
+import type { LoadMedia } from 'durian-markdown/react/strict';
+import { useMedia } from '../../../../app/hypermedia/use-media.ts';
 import { mediaAddress } from '../../../../contract/media-addresses.ts';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
+// The page of the tests brings a screen of its own with the first mount: it is made before this one is put in its place.
+ensureDom();
 const real = globalThis.IntersectionObserver;
 beforeAll(() => {
   // A picture asks for its file when it comes near the screen: here everything is near.
@@ -54,6 +57,23 @@ const reader = () => {
     },
   };
   return { asked, media };
+};
+
+/** What a page hands Durian for the files of a text. */
+const loaded = async (media: ReferenceMedia): Promise<LoadMedia> => {
+  let loader: LoadMedia | undefined;
+  const Take = () => {
+    loader = useMedia(false);
+    return null;
+  };
+  const { unmount } = await mount(
+    <ReferenceSurfaceProvider surface={{ media }}>
+      <Take />
+    </ReferenceSurfaceProvider>,
+  );
+  await unmount();
+  if (loader === undefined) throw new Error('nothing was handed over');
+  return loader;
 };
 
 describe('a picture in a text', () => {
@@ -103,6 +123,20 @@ describe('a picture in a text', () => {
   });
 });
 
+describe('a film', () => {
+  it('in pieces is refused before its list is read: each piece may be an address of the web', async () => {
+    const { asked, media } = reader();
+    const loader = await loaded(media);
+    const signal = new AbortController().signal;
+    const ask = { url: 'media:film.m3u8', kind: 'video', part: 'video', maxBytes: 9, signal } as const;
+    expect(await loader({ ...ask, role: 'stream' })).toEqual({
+      refused: 'a film in pieces (.m3u8) is not played here: give the whole file',
+    });
+    expect(asked).toEqual([]);
+    expect(await loader({ ...ask, url: 'media:film.mp4', role: 'source' })).toHaveProperty('bytes');
+  });
+});
+
 describe('the address of a file', () => {
   it('names a folder and a path, or no file', () => {
     expect(mediaAddress(' media:a/b.png ')).toEqual({ folder: 'media', path: 'a/b.png' });
@@ -121,25 +155,30 @@ describe('the address of a file', () => {
 });
 
 describe('what the chat’s reader says of a file it does not show', () => {
-  const says = async (answer: FyRenderWorkspaceRead, folder: 'media' | 'workspace' = 'media') =>
-    await ferretMedia(async () => answer).read({ folder, path: 'bed.png' }, new AbortController().signal);
+  /** The machine's answer to the one file route: a refusal by its number, or what it says of the file. */
+  const says = async (answer: number | object, folder: 'media' | 'workspace' = 'media') => {
+    const client = {
+      call: async () => {
+        if (typeof answer === 'number') throw Object.assign(new Error('refused'), { status: answer });
+        return answer;
+      },
+    };
+    return await heldFerretMedia(client as never, 'f1', '/work').read(
+      { folder, path: 'bed.png' },
+      new AbortController().signal,
+    );
+  };
 
   it('is one short sentence for each reason, with the rule where there is one', async () => {
-    expect(await says({ ok: false, reason: 'missing' })).toEqual({
-      refused: "bed.png was not found in this ferret's media folder",
-    });
-    expect(await says({ ok: false, reason: 'denied' }, 'workspace')).toEqual({
-      refused: "this device may not read this ferret's folder",
-    });
-    expect(await says({ ok: false, reason: 'not-served', rule: 'Git ignores it' })).toEqual({
+    expect(await says(404)).toEqual({ refused: "bed.png was not found in this ferret's media folder" });
+    expect(await says(403, 'workspace')).toEqual({ refused: "this device may not read this ferret's folder" });
+    expect(await says({ ignored: true, rule: 'Git ignores it' })).toEqual({
       refused: 'bed.png is not served: Git ignores it',
     });
-    expect(await says({ ok: false, reason: 'not-served' })).toEqual({ refused: 'bed.png is not served' });
-    expect(await says({ ok: false, reason: 'too-large' })).toEqual({ refused: 'bed.png is too large to show' });
-    expect(await says({ ok: false, reason: 'unavailable' })).toEqual({
-      refused: "this ferret's media folder could not be read just now",
-    });
+    expect(await says({ denied: true })).toEqual({ refused: 'bed.png is not served' });
+    expect(await says(413)).toEqual({ refused: 'bed.png is too large to show' });
+    expect(await says(503)).toEqual({ refused: "this ferret's media folder could not be read just now" });
     const bytes = new Uint8Array([7]);
-    expect(await says({ ok: true, bytes })).toEqual({ bytes });
+    expect(await says({ base64: btoa('\u0007') })).toEqual({ bytes });
   });
 });

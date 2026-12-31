@@ -157,6 +157,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
         {...box}
         ref={messageRef}
         data-hm-header={header}
+        {...(strangers === undefined ? {} : { 'data-fy-strangers': '' })}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
         {rich !== null ? (
