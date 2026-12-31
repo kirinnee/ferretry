@@ -175,7 +175,7 @@ export function TranscriptRow({
     return <HandoffRow answered={answered} entry={entry} handoff={entry.handoff} rhythm={rhythm} />;
   if (entry.kind === 'system' && entry.event !== undefined)
     return <HarnessEventRow event={entry.event} rhythm={rhythm} rest={entry.rest} />;
-  if (entry.kind === 'system') return <SystemNoticeRow entry={entry} rhythm={rhythm} />;
+  if (entry.kind === 'system') return <SystemNoticeRow entry={entry} folds={entry.notice === true} rhythm={rhythm} />;
   if (entry.kind === 'user' && entry.send !== undefined && isBoardNudge(entry.send))
     return <BoardMessageRow entry={entry} rhythm={rhythm} text={entry.text} />;
   const instructions = entry.kind === 'user' ? parseInstructionsUpdate(entry.text, entry.send?.queue?.by) : null;
@@ -185,7 +185,11 @@ export function TranscriptRow({
     return <FerretryMessageRow entry={entry} feature={ferretryFeature} rhythm={rhythm} text={entry.text} />;
   if (entry.kind === 'user' && entry.send !== undefined && isFerretryNoticeSend(entry.send))
     return (
-      <SystemNoticeRow entry={{ ...entry, text: parseFerretryNotice(entry.text) ?? entry.text }} rhythm={rhythm} />
+      <SystemNoticeRow
+        entry={{ ...entry, text: parseFerretryNotice(entry.text) ?? entry.text }}
+        folds
+        rhythm={rhythm}
+      />
     );
   if (entry.kind === 'user') return <OwnMessageRow answered={answered} entry={entry} rhythm={rhythm} />;
   return <TranscriptTextRow arriving={live && lastAssistant} entry={entry} rhythm={rhythm} run={run} />;

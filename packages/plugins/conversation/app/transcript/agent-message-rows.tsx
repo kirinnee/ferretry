@@ -184,13 +184,22 @@ export function PeerMessageRow({
   );
 }
 
-export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
+export function SystemNoticeRow({
+  entry,
+  rhythm,
+  folds = false,
+}: {
+  readonly entry: TranscriptEntry;
+  readonly rhythm: Rhythm;
+  /** Ferretry's own notice: what follows the first paragraph is for the agent. Left out, all of it stands there. */
+  readonly folds?: boolean;
+}) {
   const framed = stripFraming(entry.text);
   const surface = useReferenceSurface();
   const [open, setOpen] = useState(false);
   const detailId = useId();
   // As for a notice that came through a file: the first paragraph is what a person reads, what follows a blank line is for the agent.
-  const { headline, details } = splitFerretryNotice(framed.body);
+  const { headline, details } = folds ? splitFerretryNotice(framed.body) : { headline: framed.body, details: null };
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"

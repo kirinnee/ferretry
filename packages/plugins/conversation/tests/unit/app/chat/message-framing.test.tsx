@@ -71,7 +71,7 @@ describe('no bubble shows framing', () => {
   test('a notice with an answer after a blank line shows the first paragraph; the rest stays behind Show', () => {
     const text = '[ferretry] The owner allowed “read the hosts”. It is done.\n\nThe answer: {"id":"P7"}';
     const entry = { kind: 'user', text, at: '2026-07-31T10:00:00.000Z' } as unknown as TranscriptEntry;
-    const r = render(<SystemNoticeRow entry={entry} rhythm={{} as never} />);
+    const r = render(<SystemNoticeRow entry={entry} folds rhythm={{} as never} />);
     expect(textOf(r.root)).toContain('It is done.');
     expect(textOf(r.root)).not.toContain('P7');
     const show = r.root.findByProps({ className: 'fy-system-details' });

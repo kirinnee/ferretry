@@ -5,6 +5,7 @@ import type { ReactTestRenderer } from 'react-test-renderer';
 import { ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { testHref } from '../../../support/app/client.tsx';
 import type { ReactNode } from 'react';
+import { conversationEntries, readConversationRows } from '../../../../app/chat/conversation-rows.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { DaemonId } from '@ferretry/app';
@@ -247,6 +248,28 @@ describe('a notice from Ferretry itself', () => {
     expect(textOf(view)).toBe(
       `FerretryYour message to aniya did not reach it: fy send aniya ….${clockOfInstant(Date.UTC(2026, 9, 18, 1, 5, 0))?.short}`,
     );
+  });
+
+  /** The row of one record of the log, by the road the chat takes: record, entry, row. */
+  const drawn = (kind: 'user' | 'note', text: string) => {
+    const records = readConversationRows([{ id: 'r', kind, text, version: { epoch: 1, seq: 1 } }]) ?? [];
+    const [entry] = conversationEntries(records);
+    return render(<TranscriptRow entry={entry as TranscriptEntry} />);
+  };
+
+  test('typed into the ferret with an answer for it: the person reads the first paragraph, the answer stands behind Show', () => {
+    const view = drawn('user', '[ferretry] The owner allowed “read the hosts”. It is done.\n\nThe answer: {"id":"P7"}');
+    expect(textOf(view)).toContain('It is done.');
+    expect(textOf(view)).not.toContain('P7');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    expect(textOf(view)).toContain('The answer: {"id":"P7"}');
+  });
+
+  test('a note of the ferret’s own program stands there whole, with nothing behind Show', () => {
+    const view = drawn('note', 'The model is overloaded.\n\nWait a minute, then send the message again.');
+    expect(textOf(view)).toContain('The model is overloaded.');
+    expect(textOf(view)).toContain('Wait a minute, then send the message again.');
+    expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
   });
 
   test('leads to the ferret it names', () => {
