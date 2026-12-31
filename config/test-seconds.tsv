@@ -6593,6 +6593,7 @@ int	0.0	packages/core/asks/tests/integration/daemon/topics-closed-at.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/topics-previous-routes.test.ts
 int	0.1	packages/core/ferrets/tests/integration/acp-harnesses.test.ts
 int	0.5	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
+int	21.0	packages/core/ferrets/tests/integration/app/move-card.visual.test.ts
 int	11.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
 int	1.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
