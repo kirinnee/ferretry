@@ -8,14 +8,14 @@ import { z } from 'zod';
  * no field in ferret.json, no table, no format raise anywhere else.
  */
 
-/** A rule is one sentence: the part of the owner's words that is the rule. (The page that hands rules back has 8 KB in all.) */
-export const RULE_MAX_CHARACTERS = 240;
+/** A rule is the part of the owner's words that is the rule: a plain line of at most this many characters. */
+export const RULE_MAX_CHARACTERS = 2000;
 
 /** The refusal code of words over the limit: the rules panel words that refusal itself, by this code and never by the daemon's sentence. */
 export const RULE_TOO_LONG_CODE = 'rule_too_long';
 
 /** The most rules in force at once; the next is refused until one is replaced or dropped. */
-export const RULES_IN_FORCE_MAX = 20;
+export const RULES_IN_FORCE_MAX = 200;
 /** Of the rules that ended (replaced or dropped) this many, the newest, stay. */
 export const RULES_ENDED_KEPT = 100;
 
@@ -61,8 +61,8 @@ export const AsksRulesFile = defineState({
   format: 1,
   schema: RulesFileSchema,
   mode: 0o600,
-  // 20 in force and 100 ended, each at most 240 characters of words: well under this.
-  maxBytes: 128 * 1024,
+  // 200 in force and 100 ended, each at most 2,000 characters of words (3 bytes each at the very most, plus its fields): under this.
+  maxBytes: 2 * 1024 * 1024,
   onDamaged: {
     narrower: 'a damaged rules file reads as no rules, is named in the answer, and is never written over',
   },
