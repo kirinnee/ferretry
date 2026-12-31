@@ -7,6 +7,7 @@
  * table that has the focus.
  */
 
+import { useLayoutMode } from '@ferretry/app/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import type { ItemSteps } from '../../hooks/use-item-steps.ts';
@@ -49,11 +50,15 @@ export function AskSteps() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [shown]);
+  // On a phone the head is ONE line (title, number, "...", X): the way to the other items stands in the "..." menu (`stepEntries`), and
+  // the arrow keys go on working from here.
+  const phone = useLayoutMode() === 'drawer';
   if (steps === undefined) return null;
+  if (phone) return <span data-ask-steps="" hidden ref={box} />;
   const of = `${steps.of}${steps.more ? '+' : ''}`;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame of its own; these are two buttons around one number
-    <div aria-label="Items in this list" className="fy-ask-steps" data-ask-steps="" ref={box} role="group">
+    <div aria-label="Items in this list" className="fy-ask-steps" data-ask-steps="" ref={box as never} role="group">
       <Button
         aria-label="Previous item"
         className="fy-ask-head__tool"
@@ -81,4 +86,20 @@ export function AskSteps() {
       </Button>
     </div>
   );
+}
+
+/** The steps as entries of the "..." menu on a phone: where the item stands, Previous and Next (nothing outside a list). */
+export function stepEntries(steps: ItemSteps | undefined): readonly {
+  readonly key: string;
+  readonly label: string;
+  readonly disabled?: boolean;
+  readonly onSelect: () => void;
+}[] {
+  if (steps === undefined) return [];
+  const of = `${steps.of}${steps.more ? '+' : ''}`;
+  return [
+    { key: 'place', label: `Item ${steps.at} of ${of}`, disabled: true, onSelect: () => {} },
+    { key: 'before', label: 'Previous item', disabled: steps.before === undefined, onSelect: () => steps.before?.() },
+    { key: 'after', label: 'Next item', disabled: steps.after === undefined, onSelect: () => steps.after?.() },
+  ];
 }
