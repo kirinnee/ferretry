@@ -216,6 +216,33 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('a kind that comes later is read, and those that were here are not read again', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([card('a')]);
+    const late = rig([card('b')]);
+    const Page = ({ both }: { readonly both: boolean }) => (
+      <>
+        <Machine daemon="m" kind={world.kind} />
+        {both ? <Registrar daemon="m" id="late" kind={late.kind} /> : null}
+      </>
+    );
+    const mounted = await mount(<Page both={false} />);
+    try {
+      await settle();
+      // Later than any answer is reused.
+      setSystemTime(new Date(NOW + 60_000));
+      await mounted.render(<Page both />);
+      await settle();
+      expect([world.state.lists, late.state.lists]).toEqual([1, 1]);
+      // It is still heard: a change is read.
+      await interact(() => world.drop('a'));
+      await settle();
+      expect([world.state.lists, late.state.lists]).toEqual([2, 1]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('the page is not loaded anew by itself while the window stands: held from its opening until it goes', async () => {
     setSystemTime(new Date(NOW));
     const world = rig([card('a')]);

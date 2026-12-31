@@ -246,15 +246,16 @@ export function mcpSignInKind(
 
 /** Mounted once per paired machine (`shell.background`): gives that machine's sign-in Requests to the window. Draws nothing. */
 export function McpSignInRequestSource({ daemon, client }: BackgroundViewProps) {
-  const router = useOptionalRouter();
+  // The function alone, not the router: that one is new at every step, and a new kind makes the window read it again.
+  const navigate = useOptionalRouter()?.navigate;
   const kind = useMemo(
     () =>
       mcpSignInKind(
         client,
-        () => router?.navigate(daemonSettingsHref(daemon, 'mcp', 'sign-ins')),
-        path => router?.navigate(`${daemonHomeHref(daemon)}${path}`),
+        () => navigate?.(daemonSettingsHref(daemon, 'mcp', 'sign-ins')),
+        path => navigate?.(`${daemonHomeHref(daemon)}${path}`),
       ),
-    [client, daemon, router],
+    [client, daemon, navigate],
   );
   useRegisterRequestKind(daemon, 'mcp.sign-in', kind, 'POST /v1/mcp/auth/:component');
   return null;

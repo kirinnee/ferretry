@@ -3,10 +3,9 @@
  * Each reads the ferret directory through Lessons' own client, since a half talks only to its own plugin.
  */
 
-import { daemonHomeHref, useOptionalRouter, useRead } from '@ferretry/app';
+import { daemonHomeHref, useOptionalRouter } from '@ferretry/app';
 import { useMemo } from 'react';
-import type { LessonsFerret } from '../../contract/index.ts';
-import type { LessonsConnection } from './api.ts';
+import { type LessonsConnection, useLessonsFerrets } from './api.ts';
 import { FerretLessonsPanel } from './ferret-lessons-panel.tsx';
 import { LessonsPage } from './lessons-page.tsx';
 import { LessonsSettingsSurface } from './lessons-settings.tsx';
@@ -19,10 +18,6 @@ export const lessonsHref = (route: object): string => {
   const daemon = 'daemon' in route && typeof route.daemon === 'string' ? route.daemon : undefined;
   return daemon === undefined ? `/${LESSONS_PATH}` : `${daemonHomeHref(daemon)}/${LESSONS_PATH}`;
 };
-
-/** The ferret directory: `null` until the first read answers, and for a daemon that cannot answer it. */
-const useLessonsFerrets = ({ api }: LessonsConnection): readonly LessonsFerret[] | null =>
-  useRead(call => api.directory(call), [api]).value ?? null;
 
 export function lessonsSurfaces(connection: LessonsConnection) {
   function LessonsScreen() {
@@ -44,14 +39,12 @@ export function lessonsSurfaces(connection: LessonsConnection) {
   }
 
   function FerretLessons({ subject }: { readonly subject?: string }) {
-    const ferrets = useLessonsFerrets(connection);
     const router = useOptionalRouter();
     if (subject === undefined) return null;
     return (
       <FerretLessonsPanel
         connection={connection}
         ferretId={subject}
-        ferrets={ferrets}
         {...(router === null ? {} : { onViewLessons: () => router.navigate(lessonsHref(router.route)) })}
       />
     );
