@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { viewerClock, type ViewerClock } from '../shared/viewer-time.ts';
 
 /** A held body younger than this is not marked: it was current a moment ago, and a mark would only flicker. */
@@ -20,6 +21,8 @@ export const STALE_AFTER_MS = 10_000;
  * nothing moves when the answer lands. `ms` is a holder so a test that wants the mark at once can say so; the app never changes it.
  */
 export const staleMarkGrace = { ms: 8_000 };
+/** A grace timer that runs this much later than it was set for says the page was asleep, not that the computer was silent. */
+const SLEEP_SLACK_MS = 2_000;
 
 export interface StaleMarkProps {
   /** When the store last saw the daemon say this body (epoch ms), from `peekHeld`. */
@@ -55,12 +58,33 @@ export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps
       return undefined;
     }
     if (staleMarkGrace.ms <= 0) return undefined;
-    const timer = setTimeout(() => setLate(true), staleMarkGrace.ms);
-    return () => clearTimeout(timer);
+    // THE GRACE COUNTS ONLY TIME THE PAGE WAS IN SIGHT: a phone put away has not been listening, so when the page is seen again the mark goes
+    // (it is assumed held and current) and the grace begins anew. A timer that ran out while hidden, or far later than it was set, says nothing.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const begin = (): void => {
+      clearTimeout(timer);
+      setLate(false);
+      if (globalThis.document?.visibilityState === 'hidden') return;
+      const armedAt = Date.now();
+      timer = setTimeout(() => {
+        if (globalThis.document?.visibilityState === 'hidden') return;
+        if (Date.now() - armedAt > staleMarkGrace.ms + SLEEP_SLACK_MS) begin();
+        else setLate(true);
+      }, staleMarkGrace.ms);
+    };
+    const back = (): void => {
+      if (globalThis.document?.visibilityState !== 'hidden') begin();
+    };
+    begin();
+    globalThis.document?.addEventListener('visibilitychange', back);
+    return () => {
+      clearTimeout(timer);
+      globalThis.document?.removeEventListener('visibilitychange', back);
+    };
   }, [waiting]);
   // No grace (a test that wants the mark at once): drawn in the first frame, no timer.
   if (text === null || !(late || staleMarkGrace.ms <= 0)) return null;
-  return (
+  const mark = (
     <p
       aria-live="polite"
       className={`m-0 w-fit text-meta text-muted${className === undefined ? '' : ` ${className}`}`}
@@ -70,4 +94,8 @@ export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps
       {missing === undefined ? text : `${text}. ${missing}`}
     </p>
   );
+  // It hangs where the connection lines hang (no height, so what stands under it never moves); with no frame around it (a test, a bare page) it
+  // stands where the caller put it.
+  const hanging = globalThis.document?.querySelector('[data-slot="status-float"]');
+  return hanging === null || hanging === undefined ? mark : createPortal(mark, hanging);
 }

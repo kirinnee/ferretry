@@ -17,7 +17,7 @@
   color: var(--fg);
   overflow-wrap: anywhere;
 }
-/* The bar is a row of the status strip, as the offline line is: it holds its own space and never covers the page. */
+/* The bar hangs over the page (`.fy-status-float`) and takes no height of its own. */
 .fy-dead__bar {
   flex: none;
   display: flex;
@@ -108,11 +108,70 @@
     width: 100%;
   }
 }
-/* The bar stands over a page that is still being used (an open chat, the setup rail): on a phone its buttons go two to a row, so it
-   never grows into a block that pushes the page's own controls, the message box included, off the screen. It is a row of the status
-   strip, never an overlay. */
+/* The X and "More" of the bar. "More" is only for a phone, where the bar is one line. */
+.fy-dead__bar {
+  position: relative;
+  padding-inline-end: 44px;
+}
+.fy-dead__x {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: var(--target-floor, 44px);
+  height: var(--target-floor, 44px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.fy-dead__more {
+  display: none;
+}
+/* ON A PHONE the bar is ONE line of 44 px: the sentence (one line), Try again, "More" and the X. The other ways wait behind "More" (a longer bar
+   only when asked for), so the bar never grows into a block over the page's own controls. */
 @media (max-width: 479.98px) {
-  .fy-dead__bar .fy-dead__row > * {
-    flex: 1 1 calc(50% - 8px);
+  .fy-dead__bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-height: var(--target-floor, 44px);
+    padding-block: 0;
+    padding-inline: 12px 44px;
+  }
+  .fy-dead__bar .fy-dead__line {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fy-dead__bar .fy-dead__ways,
+  .fy-dead__bar .fy-dead__row {
+    display: contents;
+  }
+  .fy-dead__bar:not([data-more]) .fy-dead__row > :not([data-dead-try]) {
+    display: none;
+  }
+  .fy-dead__bar[data-more] .fy-dead__row > :not([data-dead-try]) {
+    flex: 1 1 100%;
+    min-height: var(--target-floor, 44px);
+    text-align: center;
+  }
+  .fy-dead__bar .fy-dead__ask {
+    flex: 1 1 100%;
+  }
+  .fy-dead__bar .fy-dead__row > [data-dead-try] {
+    flex: none;
+    min-height: var(--target-floor, 44px);
+  }
+  .fy-dead__more {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    min-height: var(--target-floor, 44px);
   }
 }
