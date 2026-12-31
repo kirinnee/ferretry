@@ -61,7 +61,7 @@ class AdditiveFerrets extends FakeFerrets {
 
 function subject(
   leadHeld = false,
-  chatLead?: (word: { lead: string; message: string; leadOnly?: true | undefined }) => Promise<boolean>,
+  chatLead?: (word: { lead: string; message: string; stays?: true | undefined }) => Promise<boolean>,
 ) {
   const ferrets = new AdditiveFerrets();
   const { asks, store } = wardenAsks();
@@ -737,16 +737,16 @@ describe('D2 #19 every word the Warden types is Conversation’s warden caller, 
 
   it('keeps a word for a lead the owner chats with, also while its screen is held, and sends every other one', async () => {
     const kept: string[] = [];
-    const { conversation, remedies } = subject(true, async ({ lead, message, leadOnly }) => {
+    const { conversation, remedies } = subject(true, async ({ lead, message, stays }) => {
       if (lead !== 'chat') return false;
-      kept.push(leadOnly === true ? `${message}, for leads only` : message);
+      kept.push(stays === true ? `${message}, for this lead alone` : message);
       return true;
     });
     const seen = callers(conversation);
     await remedies.nudge('chat', 'one', 'live-lead');
     await remedies.nudge('chat', 'two', 'lead');
     await remedies.nudge('chat', 'stuck work', 'lead-only');
-    should(kept).eql(['one', 'two', 'stuck work, for leads only']);
+    should(kept).eql(['one', 'two', 'stuck work, for this lead alone']);
     should(seen).eql([]);
     // To a lead that works alone a plain word is ordinary; what is about the ferret itself never waits here.
     await remedies.nudge('f1', 'three', 'lead');

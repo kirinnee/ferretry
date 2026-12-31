@@ -108,9 +108,9 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     delivery?: 'live-lead' | 'lead' | 'lead-only',
     sendId?: string,
   ): Promise<NudgeReceipt> => {
-    // 'lead-only': these words have a way up of their own, so one that no lead takes is never the owner's notice.
-    const leadOnly = delivery === 'lead-only' ? true : undefined;
-    if (delivery !== undefined && (await host.chatLead?.({ lead: ferret, message, id: sendId, leadOnly })) === true)
+    // 'lead-only': these words have a way up of their own, so one that this lead does not take goes to nobody from here.
+    const stays = delivery === 'lead-only' ? true : undefined;
+    if (delivery !== undefined && (await host.chatLead?.({ lead: ferret, message, id: sendId, stays })) === true)
       return { delivered: true };
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');

@@ -111,15 +111,20 @@ export type PullNoticesFile = z.infer<typeof PullNoticesFileSchema>;
 export const NoticeListSchema = z.strictObject({ at: BoardInstantSchema, notices: z.array(PullNoticeSchema) });
 export type NoticeList = z.infer<typeof NoticeListSchema>;
 
-/** `POST /v1/board/notices/take`: "I have it", or, with `waitMinutes` and `why`, "I wait on purpose". */
+/** `POST /v1/board/notices/take`: "I have it", of notices and of tasks, or, with `waitMinutes` and `why`, "I wait on purpose", of notices alone. */
 export const NoticeTakeRequestSchema = z
   .strictObject({
-    notices: z.array(PositiveIntegerSchema).min(1).max(50),
+    notices: z.array(PositiveIntegerSchema).max(50).default([]),
+    tasks: z.array(CardIdSchema).max(50).optional(),
     waitMinutes: PositiveIntegerSchema.max(MAX_NOTICE_WAIT_MS / 60_000).optional(),
     why: z.string().trim().min(1).max(MAX_NOTICE_LINE).optional(),
   })
+  .refine(asked => asked.notices.length + (asked.tasks?.length ?? 0) > 0, { message: 'it names no notice and no task' })
   .refine(asked => (asked.waitMinutes === undefined) === (asked.why === undefined), {
     message: 'waiting on purpose needs both: how long, and why',
+  })
+  .refine(asked => asked.why === undefined || (asked.tasks?.length ?? 0) === 0, {
+    message: 'waiting on purpose is said of a notice, not of a task',
   });
 export type NoticeTakeRequest = z.infer<typeof NoticeTakeRequestSchema>;
 
@@ -127,5 +132,9 @@ export const NoticeTakeResponseSchema = z.strictObject({
   taken: z.array(PullNoticeSchema),
   over: z.array(NoticeOverSchema),
   unknown: z.array(PositiveIntegerSchema),
+  /** The tasks that were named, each with what became of it. Absent: none was. */
+  tasks: z
+    .array(z.strictObject({ id: CardIdSchema, is: z.enum(['taken', 'over', 'unknown']) }))
+    .optional(),
 });
 export type NoticeTakeResponse = z.infer<typeof NoticeTakeResponseSchema>;

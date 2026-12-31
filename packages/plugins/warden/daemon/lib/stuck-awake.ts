@@ -1,3 +1,4 @@
+import type { Asleep } from '@ferretry/plugin-board/contract';
 import { instantMs } from './time.ts';
 
 /**
@@ -8,12 +9,6 @@ import { instantMs } from './time.ts';
 
 /** A look is taken every five minutes: when two of them are missing, nobody was there. */
 const GAP_MS = 15 * 60_000;
-
-/** One time in which no look was taken. */
-export interface Asleep {
-  readonly from: string;
-  readonly to: string;
-}
 
 /** The gaps known at the look `now`: the ones before, and the one that ends with this look. */
 export const asleepAt = (known: readonly Asleep[], lastLook: string | undefined, now: string): readonly Asleep[] => {
@@ -28,11 +23,3 @@ export const stillNeeded = (known: readonly Asleep[], oldest: readonly string[])
   const first = Math.min(...oldest.map(at => instantMs(at) ?? Number.POSITIVE_INFINITY));
   return known.filter(gap => (instantMs(gap.to) ?? 0) > first);
 };
-
-/** How much of the time between two instants was looked at, in milliseconds. */
-export const awakeMs = (fromMs: number, toMs: number, asleep: readonly Asleep[]): number =>
-  asleep.reduce((left, gap) => {
-    const from = Math.max(fromMs, instantMs(gap.from) ?? toMs);
-    const to = Math.min(toMs, instantMs(gap.to) ?? fromMs);
-    return left - Math.max(0, to - from);
-  }, toMs - fromMs);

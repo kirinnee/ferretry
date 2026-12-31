@@ -8,12 +8,12 @@ import { OfflineRefusedError } from './offline-guard.ts';
 import { stuckItem, type StuckItem } from './stuck-item.ts';
 import type { RememberedTask } from './stuck-unmoved.ts';
 import { leadsHeard, planStuckWork, type RestingItem, type StuckMemory, type StuckRow } from './stuck-work.ts';
-import type { LeadTold, TaskView } from '@ferretry/plugin-board/contract';
+import type { Asleep, LeadTold, TaskView } from '@ferretry/plugin-board/contract';
 import type { WardenSessionView } from './types.ts';
 
 export interface StuckSweepPorts {
-  /** Names to the board every living lead that was told, before a look at it and after it told more. */
-  readonly leadsTold: (told: readonly LeadTold[]) => void;
+  /** Names to the board every lead that was told and when nobody looked, before a look at it and after it told more. */
+  readonly leadsTold: (heard: { readonly told: readonly LeadTold[]; readonly asleep: readonly Asleep[] }) => void;
   /** Every open task the board calls stale. Throws when the board cannot be read. */
   readonly staleTasks: () => Promise<readonly TaskView[]>;
   /**
@@ -68,7 +68,8 @@ export class StuckWorkSweep {
     // Anything that cannot be read proves nothing: the look is skipped whole, so nothing is forgotten or told on a guess.
     const memory = await ports.read();
     const fleet = await ports.fleet();
-    ports.leadsTold(leadsHeard(memory, fleet));
+    const now = ports.now();
+    ports.leadsTold(leadsHeard(memory, fleet, now));
     const [stale, items, enabled, mayNudge, extra] = await Promise.all([
       ports.staleTasks(),
       ports.resting(),
@@ -76,7 +77,6 @@ export class StuckWorkSweep {
       ports.mayNudge(),
       ports.extra?.() ?? [],
     ]);
-    const now = ports.now();
     // A remembered task the board no longer calls stale is not forgotten for that: its ferret may only have woken for a message.
     const staleKeys = new Set(stale.map(task => `task:${task.id}`));
     const known = memory?.things ?? {};
@@ -107,8 +107,10 @@ export class StuckWorkSweep {
     if (enabled) for (const row of extra) things[row.key] = before[row.key] ?? { since: row.since };
     // WRITTEN FIRST: the lead steps of this look are on disk before a message is typed.
     for (const tell of plan.tell)
-      for (const key of tell.keys)
-        things[key] = { ...(things[key] ?? { since: now }), lead: now, told: tell.sessionId };
+      for (const key of tell.keys) {
+        const { turned: _ofTheLast, ...seen } = things[key] ?? { since: now };
+        things[key] = { ...seen, lead: now, told: tell.sessionId };
+      }
     await ports.write({ ...plan.memory, things });
     let unsent = false;
     const type = async (sessionId: string, message: string) =>
@@ -132,7 +134,7 @@ export class StuckWorkSweep {
       unsent = true;
     }
     if (unsent) await ports.write({ ...plan.memory, things });
-    ports.leadsTold(leadsHeard({ ...plan.memory, things }, fleet));
+    ports.leadsTold(leadsHeard({ ...plan.memory, things }, fleet, now));
     // Rows that were not on the item at the last look are news: an item the owner closed is raised again for them alone.
     const joined = rows.filter(row => before[row.key]?.listed === undefined);
     const reason = await ports.sync(stuckItem(rows), joined.length > 0).then(
