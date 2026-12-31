@@ -1059,7 +1059,7 @@ describe('ProjectSettings: the home profile', () => {
       await heldAlways(c);
       await press(must(c.querySelector('[data-settings-toggle="merging"]'), 'the Merging toggle'));
       await settleUntil(
-        () => c.querySelector('[data-settings-summary="merging"]')?.textContent === 'Ask me',
+        () => c.querySelector('[data-settings-summary="merging"]')?.textContent === 'Ask me first',
         'the folded line',
         interact,
       );
