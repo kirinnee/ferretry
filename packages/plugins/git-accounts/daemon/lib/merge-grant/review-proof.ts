@@ -58,22 +58,16 @@ async function prove(facts: MergeGrantFacts, request: GrantRequest): Promise<Rev
     return { passed: false, why: linked.why, ...(linked.nobody === true ? { nobody: true as const } : {}), ...off };
   for (const task of linked.tasks)
     if (!(await facts.judgePassed(task.id, request.headSha)))
-      return {
-        passed: false,
-        why:
-          off.loopsOff === true
-            ? 'only the owner merges on this machine'
-            : `the rounds have not passed ${task.id} on this commit`,
-        ...off,
-      };
+      return { passed: false, why: `the rounds have not passed ${task.id} on this commit`, ...off };
   return { passed: true };
 }
 
 /** Whether the judge's pass covers this merge now. Never rejects: a read that fails is no proof. */
 export const reviewProof = async (facts: MergeGrantFacts, request: GrantRequest): Promise<ReviewProof> =>
   await prove(facts, request).catch(
-    (): ReviewProof =>
-      facts.loopsOff?.() === true
-        ? { passed: false, why: 'the board or the topic could not be read', loopsOff: true }
-        : { passed: false, why: UNREAD },
+    (): ReviewProof => ({
+      passed: false,
+      why: UNREAD,
+      ...(facts.loopsOff?.() === true ? { loopsOff: true as const } : {}),
+    }),
   );
