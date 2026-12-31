@@ -8,7 +8,7 @@ work meanwhile.
 
 1. A ferret's call is refused with a `403`. The refusal keeps its own words and code and adds:
    `To ask the owner for exactly this call: fy bypass a1b2c3 --why "<one sentence>".` The code also stands in the field `bypass`.
-2. `fy bypass a1b2c3 --why "The project is finished."` sends the code and the sentence (`POST /v1/bypass`), nothing else. With no code it is the
+2. `fy bypass a1b2c3 --why "The project is finished."` sends the code and the sentence (`POST /v1/bypass`, a route only a ferret may call; no page does, so it closes no open page after an update), nothing else. With no code it is the
    last call that was refused.
 3. One Request is raised (raise key `bypass:<ferret>:<code>`), in the chat, the agenda and on the phone like every other. The title says who
    asks for what, with a ferret by its callsign and a project by its name. Below it stand what the act means, the reason in the ferret's own words,
