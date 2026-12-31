@@ -1,0 +1,176 @@
+/**
+ * THE DIFF VIEWER DRAWS A STRANGER'S FILE UNDER THE APP'S REAL POLICY. The viewer is Durian's own, with every part it has
+ * (`plugins/conversation/app/hypermedia/md-diff.tsx`), and a file of a pull request is written by anybody: so each of the package's own fixtures
+ * (92 of its format, 21 hostile, 68 of its parts) is a changed file here, in real Chromium, under the exact `Content-Security-Policy` of
+ * `public/_headers`, Trusted Types included. In each one every button of every part is pressed once, and then:
+ *   - no violation of the policy, no uncaught error, and NOTHING asked of another host;
+ *   - nothing the author wrote is a live element: no script, no frame but our own, no `on*` attribute, no form that sends, no `javascript:` link;
+ *   - a link names its address and is ours to open, and no other page was opened.
+ * One phone, light. Chromium evidence is not Safari evidence. Here and not among the integration tests: it is about
+ * 25 seconds of real Chrome, and that set has a cap.
+ */
+import { describe, expect, it } from 'bun:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import type { Page } from 'playwright-core';
+import { visualScene } from '../support/browser/index.ts';
+
+const owner = resolve(import.meta.dir, '../../../plugins/conversation/package.json');
+const durian = dirname(createRequire(owner).resolve('durian-markdown/package.json'));
+const POLICY =
+  readFileSync(resolve(import.meta.dir, '../../public/_headers'), 'utf8')
+    .split('\n')
+    .find(line => line.trim().startsWith('Content-Security-Policy:'))
+    ?.trim()
+    .slice('Content-Security-Policy:'.length)
+    .trim() ?? '';
+
+const filesOf = (kind: string, folder: string) =>
+  readdirSync(folder)
+    .filter(name => name.endsWith('.dh.md'))
+    .sort()
+    .map(name => ({ name: `${kind}/${name}`, text: readFileSync(join(folder, name), 'utf8') }));
+const FIXTURES = [
+  ...filesOf('format', join(durian, 'fixtures/format')),
+  ...filesOf('hostile', join(durian, 'fixtures/hostile')),
+  ...readdirSync(join(durian, 'src/parts'))
+    .map(part => ({ part, folder: join(durian, 'src/parts', part, 'fixtures') }))
+    .filter(({ folder }) => existsSync(folder))
+    .flatMap(({ part, folder }) => filesOf(`part-${part}`, folder)),
+];
+/** How many pages draw at the same time, each its own share of the fixtures. */
+const PAGES = 8;
+
+const COLLECT = `(() => {
+  const seen = (window.fySeen = { policy: [], errors: [] });
+  document.addEventListener('securitypolicyviolation', e => seen.policy.push(e.effectiveDirective + ' ' + e.blockedURI + ' ' + (e.sample || '').slice(0, 80)));
+  // A browser's notice that a box was measured again in the next frame: no fault, and nothing threw.
+  const notice = 'ResizeObserver loop completed with undelivered notifications.';
+  window.addEventListener('error', e => e.message === notice || seen.errors.push(String(e.message).slice(0, 200)));
+  window.addEventListener('unhandledrejection', e => seen.errors.push('rejection ' + String(e.reason).slice(0, 200)));
+})();`;
+
+/** Every way the author's text could have become a live part of the page. */
+const LIVE = `(() => {
+  const box = document.querySelector('[data-md-diff]');
+  if (box === null) return document.querySelector('[data-md-diff-capped] [data-own-view]') !== null ? [] : ['the viewer is not there'];
+  const found = [];
+  for (const el of box.querySelectorAll('script, object, embed, foreignObject, frame, base, meta, link')) found.push(el.tagName);
+  for (const frame of box.querySelectorAll('iframe'))
+    if (!frame.hasAttribute('data-fy-render-frame') || /allow-same-origin/.test(frame.getAttribute('sandbox') || 'allow-same-origin')) found.push('iframe');
+  for (const el of box.querySelectorAll('*'))
+    for (const { name, value } of el.attributes) {
+      if (/^on/i.test(name)) found.push(el.tagName + '[' + name + ']');
+      if (/^(href|action|formaction|xlink:href)$/i.test(name) && /^\\s*(javascript|vbscript|data|file):/i.test(value)) found.push(el.tagName + '[' + name + '=' + value.slice(0, 24) + ']');
+      if (/^(src|srcset|poster|data|action|formaction)$/i.test(name) && /^\\s*(https?:)?\\/\\//i.test(value)) found.push(el.tagName + '[' + name + '=' + value.slice(0, 40) + ']');
+    }
+  return found;
+})()`;
+
+const press = `(() => {
+  const all = [...document.querySelectorAll('[data-md-diff] .dh-cell button')].filter(each => !each.disabled);
+  for (const each of all) each.click();
+  return all.length;
+})()`;
+
+const openViewer = async (page: Page, home: string, foreign: string[]) => {
+  await page.addInitScript(COLLECT);
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== home) {
+      foreign.push(url.href);
+      return await route.abort();
+    }
+    if (url.pathname !== '/') return await route.continue();
+    const answer = await route.fetch();
+    return await route.fulfill({
+      response: answer,
+      headers: { ...answer.headers(), 'content-security-policy': POLICY },
+    });
+  });
+  await page.goto(`${home}/`);
+  await page.locator('#root').waitFor({ state: 'attached' });
+  for (let turn = 0; turn < 400 && (await page.evaluate('window.fyDiffReady')) !== true; turn += 1)
+    await page.waitForTimeout(50);
+};
+
+const TAKE_SEEN =
+  '(() => { const now = window.fySeen; const copy = { policy: [...now.policy], errors: [...now.errors] }; now.policy.length = 0; now.errors.length = 0; return copy; })()';
+interface Seen {
+  readonly policy: readonly string[];
+  readonly errors: readonly string[];
+}
+
+const scene = visualScene({ entry: '../integration/fixtures/markdown-diff-scene.tsx', from: import.meta.dir });
+
+describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
+  it('has the real policy and every fixture of the pinned version', () => {
+    expect(POLICY).toContain("require-trusted-types-for 'script'");
+    expect(FIXTURES.length).toBe(181);
+  });
+
+  it('would see it: a request to another host, code made of a text, a live element', () =>
+    scene.open({ width: 390, scheme: 'light' }, async page => {
+      const foreign: string[] = [];
+      await openViewer(page, scene.origin(), foreign);
+      await page.evaluate("window.fyDiff('', 'one')");
+      expect((await page.evaluate(LIVE)) as string[]).toEqual([]);
+      await page.evaluate(() => {
+        const cell = document.querySelector('[data-md-diff] .dh-cell');
+        const link = document.createElement('a');
+        link.setAttribute('href', 'javascript:void 0');
+        cell?.append(document.createElement('object'), link);
+        try {
+          link.innerHTML = '<b>x</b>';
+        } catch {
+          // The policy refused it, which is what is counted.
+        }
+        return fetch('https://example.com/x').catch(() => undefined);
+      });
+      expect(foreign).toEqual(['https://example.com/x']);
+      expect(((await page.evaluate(TAKE_SEEN)) as Seen).policy.length).toBeGreaterThan(0);
+      expect((await page.evaluate(LIVE)) as string[]).toEqual(['OBJECT', 'A[href=javascript:void 0]']);
+    }));
+
+  it('draws every fixture and presses every button of it: nothing asked, nothing run, no violation', async () => {
+    const faults: string[] = [];
+    const slow: { name: string; ms: number }[] = [];
+    let pressed = 0;
+    await Promise.all(
+      Array.from({ length: PAGES }, (_, part) =>
+        scene.open({ width: 390, scheme: 'light' }, async page => {
+          const foreign: string[] = [];
+          const opened: string[] = [];
+          page.context().on('page', other => opened.push(other.url()));
+          await openViewer(page, scene.origin(), foreign);
+          for (const { name, text } of FIXTURES.filter((_each, index) => index % PAGES === part)) {
+            const ms = (await page.evaluate(
+              ([before, after]) =>
+                (window as unknown as { fyDiff: (one: string, two: string) => number }).fyDiff(
+                  before ?? '',
+                  after ?? '',
+                ),
+              ['', text],
+            )) as number;
+            slow.push({ name, ms: Math.round(ms) });
+            await page.waitForTimeout(150);
+            pressed += (await page.evaluate(press)) as number;
+            await page.waitForTimeout(150);
+            const seen = (await page.evaluate(TAKE_SEEN)) as Seen;
+            const live = (await page.evaluate(LIVE)) as string[];
+            for (const [kind, list] of Object.entries({ ...seen, live, foreign, opened }))
+              if (list.length > 0) faults.push(`${name}: ${kind}: ${[...new Set(list)].slice(0, 4).join(' | ')}`);
+            foreign.length = 0;
+            opened.length = 0;
+          }
+        }),
+      ),
+    );
+    if (process.env.FY_DIFF_POLICY_TIMES !== undefined)
+      console.log(JSON.stringify(slow.sort((one, two) => two.ms - one.ms).slice(0, 12)));
+    expect(faults).toEqual([]);
+    expect(slow).toHaveLength(FIXTURES.length);
+    expect(pressed).toBeGreaterThan(300);
+  }, 240_000);
+});

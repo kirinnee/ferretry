@@ -1,0 +1,115 @@
+/** D — the rendered diff IS Durian's viewer: its frame, its controls, its parts drawn in both versions; nothing a stranger's text names is asked for. */
+import { describe, expect, it } from 'bun:test';
+import { interact, mount, must } from '@ferretry/app/testing';
+import MarkdownDiff from '../../../../app/hypermedia/md-diff.tsx';
+import { MAX_DIFF_CHARACTERS } from '../../../../app/hypermedia/md-diff-options.ts';
+
+const OURS = <p data-own-view="">our view</p>;
+const draw = async (oldText: string | undefined, newText: string | undefined, mode?: 'split' | 'unified') =>
+  await mount(<MarkdownDiff fallback={OURS} mode={mode} newText={newText} oldText={oldText} trust="stranger" />);
+const fence = (opening: string, ...body: string[]): string => ['```' + opening, ...body, '```', ''].join('\n');
+const side = (root: Element, name: 'old' | 'new'): Element =>
+  must(root.querySelector(`.dh-cell[data-side="${name}"]`), `the ${name} version`);
+
+describe('the rendered diff is the viewer of the package', () => {
+  it('stands with its own head and all of its controls: Rendered or Raw, Unified or Split', async () => {
+    const { container, unmount } = await draw('# The old beds\n', '# The beds\n');
+    expect(container.querySelectorAll('.dh-diff')).toHaveLength(1);
+    expect(container.querySelector('.dh-stats')?.textContent).toBe('1 changed');
+    const controls = [...container.querySelectorAll<HTMLElement>('.dh-ctl button')];
+    expect(controls.map(each => each.textContent)).toEqual(['Rendered', 'Raw', 'Unified', 'Split']);
+    expect(controls.filter(each => each.closest('[hidden]') !== null)).toEqual([]);
+    expect(container.querySelector('.dh-del')?.textContent).toContain('old');
+    expect(container.querySelector('[data-own-view]')).toBeNull();
+    await interact(() => must(controls[1], 'Raw').click());
+    expect(container.querySelector('.dh-diff')?.getAttribute('data-view')).toBe('raw');
+    await unmount();
+  });
+
+  it('begins in one column when that was chosen for every diff, and else lays itself out', async () => {
+    const chosen = await draw('one\n', 'two\n', 'unified');
+    expect(chosen.container.querySelector('.dh-diff')?.getAttribute('data-want')).toBe('unified');
+    await chosen.unmount();
+    const own = await draw('one\n', 'two\n');
+    expect(own.container.querySelector('.dh-diff')?.getAttribute('data-want')).toBe('auto');
+    await own.unmount();
+  });
+
+  it('says light or dark on its own box, which its stylesheet and its parts read', async () => {
+    const { container, unmount } = await draw('one\n', 'two\n');
+    expect(container.querySelector('.fy-dh12')?.getAttribute('data-theme')).toBe('light');
+    await unmount();
+  });
+});
+
+describe('a part of a changed file is drawn in both versions', () => {
+  // Each kind's own element: a part shown as its words is a `.dh-fallback`.
+  const PARTS: readonly (readonly [name: string, before: string, after: string, drawn: string])[] = [
+    ['filetree', fence('filetree', 'beds/', '  roses.md'), fence('filetree', 'beds/', '  beans.md'), '.fx-list'],
+    ['terminal', fence('terminal', '$ water roses'), fence('terminal', '$ water beans'), '.term'],
+    ['timeline', fence('timeline', '2026-03 Seeds'), fence('timeline', '2026-04 Seeds'), '[data-dh-part="timeline"]'],
+    ['stats', fence('stats', 'Beds "3"'), fence('stats', 'Beds "4"'), '[data-dh-part="stats"]'],
+    ['math', fence('math', 'a + b'), fence('math', 'a + c'), '[data-dh-part="math"]'],
+    [
+      'chart',
+      fence('chart', 'kind: bar', 'x: { values: [a] }', 'series:', '  - data: [1]'),
+      fence('chart', 'kind: bar', 'x: { values: [a] }', 'series:', '  - data: [2]'),
+      '[data-dh-part="chart"]',
+    ],
+  ];
+  for (const [name, before, after, drawn] of PARTS)
+    it(name, async () => {
+      const { container, unmount } = await draw(before, after);
+      for (const version of ['old', 'new'] as const)
+        expect(side(container, version).querySelector(drawn), `${name}, ${version}`).not.toBeNull();
+      expect(container.querySelector('.dh-fallback, .dh-error')).toBeNull();
+      await unmount();
+    });
+
+  it('mermaid, by our own renderer, and other code by the package', async () => {
+    const { container, unmount } = await draw(
+      fence('mermaid', 'flowchart LR', '  A --> B') + '\n' + fence('ts', 'const a = 1;'),
+      fence('mermaid', 'flowchart LR', '  A --> C') + '\n' + fence('ts', 'const a = 1;'),
+    );
+    for (const version of ['old', 'new'] as const)
+      expect(side(container, version).querySelector('.dh-mermaid .dg'), version).not.toBeNull();
+    expect(container.querySelector('.code-block .ch-pre')?.textContent).toContain('const a = 1;');
+    await unmount();
+  });
+});
+
+describe('what a text of strangers may not do', () => {
+  it('names a video, a picture or a script and nothing is asked for or run', async () => {
+    const text = (word: string): string =>
+      [
+        `The ${word} book.`,
+        '',
+        '![the plan](https://example.com/beds.png)',
+        '',
+        fence(`video src="https://example.com/${word}.mp4" title="The pump"`),
+        fence(`gallery`, `https://example.com/${word}.jpg "A bed"`),
+        `<img src="https://example.com/x.png"><script>window.__ran = 1</script>`,
+        '',
+      ].join('\n');
+    const { container, unmount } = await draw(text('old'), text('new'));
+    expect(container.querySelector('[src], iframe, script, object, embed')).toBeNull();
+    await unmount();
+  });
+
+  it('a link says where it goes and is ours', async () => {
+    const { container, unmount } = await draw(undefined, 'Read [the book](https://example.com/book).\n');
+    const link = must(container.querySelector('a[href="https://example.com/book"]'), 'the link');
+    expect(link.hasAttribute('data-gh-link')).toBe(true);
+    await unmount();
+  });
+});
+
+describe('the length of the text', () => {
+  it('draws our own view and says why, for one very long line, without drawing the viewer', async () => {
+    const { container, unmount } = await draw('old\n', `${'word '.repeat(MAX_DIFF_CHARACTERS / 5)}\n`);
+    expect(container.querySelector('[data-md-diff-capped]')?.textContent).toContain('more than 300,000 characters');
+    expect(container.querySelector('[data-own-view]')).not.toBeNull();
+    expect(container.querySelector('[data-md-diff]')).toBeNull();
+    await unmount();
+  });
+});

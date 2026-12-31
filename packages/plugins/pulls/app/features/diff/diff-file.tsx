@@ -236,7 +236,7 @@ export function DiffFile({
   /** Reads a file's old and new version where it can be drawn (P13). Absent: nothing is. */
   readonly contentOf?: ContentOf | undefined;
 }) {
-  const { drawn } = useDiffView();
+  const { drawn, split: wanted } = useDiffView();
   const picture = contentOf !== undefined && isPicturePath(file.path);
   // A line somebody is on their way to is a line of the code: this file shows it until the reader chooses again.
   const [asCode, setAsCode] = useState(false);
@@ -260,6 +260,8 @@ export function DiffFile({
   // On a phone the numbers stand right under the path, in the same button, so the two lines share one touch target's height.
   const wide = useWide();
   const title = file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`;
+  // Durian's viewer has a frame, a head and controls of its own: of this card only the row of the file stands over it, with no frame round both.
+  const viewer = open && drawn && !asCode && contentOf !== undefined && !picture && isMarkdownPath(file.path);
   const numbers = (
     <>
       <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
@@ -274,12 +276,18 @@ export function DiffFile({
   return (
     <section
       aria-label={file.path}
-      className="min-w-0 overflow-hidden rounded-panel border border-border-soft bg-surface"
+      className={
+        viewer
+          ? 'grid min-w-0 grid-cols-[minmax(0,1fr)] gap-xs'
+          : 'min-w-0 overflow-hidden rounded-panel border border-border-soft bg-surface'
+      }
       data-diff-file={file.path}
       data-viewed={viewed ? 'true' : 'false'}
       id={anchor}
     >
-      <header className="flex flex-wrap items-center gap-x-sm gap-y-1 border-b border-border-soft bg-code-bg px-3 py-1.5">
+      <header
+        className={`flex flex-wrap items-center gap-x-sm gap-y-1 border-border-soft bg-code-bg px-3 py-1.5 ${viewer ? 'rounded-panel border' : 'border-b'}`}
+      >
         <button
           aria-expanded={open}
           className="flex-1 bg-transparent p-0 text-left font-mono text-cell text-fg"
@@ -322,8 +330,8 @@ export function DiffFile({
           foot={<GithubLink label="Open on GitHub" url={file.url} />}
           split={split}
         />
-      ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
-        <RenderedFile contentOf={contentOf} file={file} split={split} />
+      ) : viewer ? (
+        <RenderedFile contentOf={contentOf} file={file} mode={wanted ? undefined : 'unified'} />
       ) : file.patch === undefined || file.patch === '' ? (
         <>
           {reach?.line === undefined ? null : <LinesGone hollow reach={reach} url={file.url} />}

@@ -497,6 +497,16 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot). `WorkProse` sets its OWN reference surface: what the reader above
   it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer too, where a React portal carries the
   chat's context into the Board.
+- **A changed Markdown file, Rendered, is Durian's own diff viewer, as it is.** In a pull request's files and in a ferret's own changes, `Rendered` on a
+  `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
+  part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,
+  Viewed, fold) and `Code` or `Rendered`. The viewer has a copy of the package's modules of its own, whole
+  (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here. `mermaid` is no Durian part: our
+  renderer draws it in both versions (`md-diff-code.tsx`), four of them by themselves on a page and each further one by a press.
+  What stays shut, for a stranger's text and a ferret's alike (`md-diff-options.ts`): **no address is fetched**, so a picture, a video, a sound, a PDF and a
+  Lottie file say that they are not shown, and a map has no tiles; **no code of an author runs** (an `interactive` part is its still); **a link has its
+  address beside its words**. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides
+  together) the viewer is not called: the two versions stand beside each other with the reason. `fy-render` blocks are code there.
 - **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
   text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
   read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is

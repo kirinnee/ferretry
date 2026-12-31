@@ -13,8 +13,8 @@ function Side({ label, text, name }: { readonly label: string; readonly text: st
 }
 
 /**
- * Before beside After, each drawn like a comment of the pull request, marking nothing. It is what stands while Durian's diff viewer loads,
- * where this machine may not draw it, and for a file over its limit.
+ * Before beside After, each drawn like a comment of the pull request, marking nothing. It is what stands where this machine may not draw
+ * Durian's diff viewer, and for a file over its limit.
  */
 function BeforeAfter({
   oldText,
@@ -40,27 +40,30 @@ function BeforeAfter({
 }
 
 /**
- * THE SEAM FOR A RENDERED DIFF. Its whole input is the old text, the new text and the width it has to draw in; its whole
- * output is the picture. `undefined` is a side that does not exist (an added file has no old text, a deleted one no new).
- * It is Durian's own diff viewer (`MarkdownDiffView`, provided by Conversation and loaded at the press of Rendered), drawn for a
- * STRANGER's text: no part is drawn but as its words, no address is fetched, a link says where it goes. Until it is there, and
- * where it may not draw, each side is drawn on its own as before. Nothing that calls this knows how it draws.
+ * THE SEAM FOR A RENDERED DIFF. Its whole input is the old text, the new text, the layout somebody chose and the width it has to draw in;
+ * its whole output is the picture. `undefined` is a side that does not exist (an added file has no old text, a deleted one no new).
+ * It is Durian's own diff viewer as it is, with its own frame and controls (`MarkdownDiffView`, provided by Conversation and loaded at the press
+ * of Rendered), drawn for a STRANGER's text: every part is drawn, no address is fetched, a link says where it goes. Where it may not
+ * draw, each side is drawn on its own. Nothing that calls this knows how it draws.
  */
 export function RenderedDiff({
   oldText,
   newText,
+  mode,
   width,
 }: {
   readonly oldText: string | undefined;
   readonly newText: string | undefined;
+  /** Absent: the viewer lays itself out by its own width. */
+  readonly mode?: 'unified' | undefined;
   readonly width: number;
 }) {
   // The same width as every other diff: below it the two sides stack.
-  const split = width >= SPLIT_FROM;
+  const split = mode !== 'unified' && width >= SPLIT_FROM;
   return (
     <MarkdownDiffView
       fallback={<BeforeAfter newText={newText} oldText={oldText} split={split} />}
-      mode={split ? 'split' : 'unified'}
+      mode={mode}
       newText={newText}
       oldText={oldText}
       trust="stranger"
