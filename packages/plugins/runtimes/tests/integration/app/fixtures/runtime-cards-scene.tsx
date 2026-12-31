@@ -52,7 +52,7 @@ const RUNTIMES = [
   runtimeView({ wrapper: 'claude-studio', ...sets('opus-5-6', 'Opus 5.6') }),
   runtimeView({
     wrapper: 'claude-night',
-    label: 'The night shift review runtime of the whole studio, for long jobs',
+    label: 'Night shift reviews for the whole studio and long jobs',
     ...sets('opus-5-6', 'Opus 5.6'),
   }),
   runtimeView({ wrapper: 'codex-flash', ...sets('minimax-m3-1-flash-preview', 'MiniMax M3.1 Flash (preview)') }),
