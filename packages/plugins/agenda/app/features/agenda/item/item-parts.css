@@ -17,15 +17,12 @@
 .fy-item__full-name {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* A name too long for the bar slides sideways, never ends with dots. */
+  overflow-x: auto;
+  scrollbar-width: none;
+  text-overflow: clip;
   white-space: nowrap;
   font-weight: var(--weight-strong);
-}
-.fy-item__full-place {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--text-sm);
 }
 .fy-item__full-bar .fy-item__full-button {
   flex: none;
@@ -54,8 +51,13 @@
   padding-top: 0;
 }
 .fy-frame:has([data-reading-full]) .fy-drawer:not(.fy-drawer--overlay),
-.fy-frame:has([data-reading-full]) .fy-side {
+.fy-frame:has([data-reading-full]) .fy-side,
+.fy-frame:has([data-reading-full]) :is(.fy-ferret-side, .fy-resize--ferret-side) {
   display: none;
+}
+/* The head that went away leaves no room for a design's own row of pages (the board's sticky row reads this number): it sticks right under our bar. */
+.fy-ask-sheet:has([data-reading-full]) {
+  --fy-head-over: 44px !important;
 }
 /* The text stays no wider than is good to read, in the middle, with the answers and the message box under it. */
 .fy-item[data-reading-full] .fy-item__panel,
@@ -64,9 +66,18 @@
   max-width: min(var(--ask-measure), 46rem);
   margin-inline: auto;
 }
+/* A design with several pages keeps its list of pages beside the text: there the item's own measure, the whole screen, not the cap of one column. */
+.fy-item[data-reading-full] .fy-item__panel:has(.fy-work-doc[data-pages]) {
+  max-width: var(--ask-measure);
+}
 .fy-ask-sheet:has([data-reading-full]) > :is(.fy-ask-head, .fy-ask-state),
 .fy-ask-sheet:has([data-reading-full]) .fy-item[data-item-type],
 .fy-ask-sheet:has([data-reading-full]) [data-item-overview] {
+  display: none;
+}
+/* Everything beside the item in its page (the topic line over it, the words of a closed item, "What changed", the folds under the text) gives way too; only the two
+   alerts that must stand over a yes stay (a newer version of the plan, "could not read this ask again"). */
+.fy-ask-parts:has(> .fy-item[data-reading-full]) > :not(.fy-item[data-reading-full], [role='alert'], [role='status']) {
   display: none;
 }
 .fy-item__line {
