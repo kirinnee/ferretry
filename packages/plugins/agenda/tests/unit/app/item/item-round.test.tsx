@@ -279,6 +279,42 @@ describe('an item on the ask page', () => {
     expect(root.querySelector('.fy-now-text')?.textContent?.trim()).toBe('The paint is dry.');
   });
 
+  it('FULL SCREEN for a document: the answers stay; the bar’s button, Escape and the phone’s back each leave it, and the item is the same one after', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    await click(root, '[data-item-tab="notes"]');
+    const state = () => root.querySelector('[data-item-full]')?.getAttribute('data-item-full');
+    expect(state()).toBe('off');
+    expect(root.querySelector('[data-reading-full]')).toBeNull();
+    await click(root, '[data-item-full]');
+    expect(state()).toBe('on');
+    expect(root.querySelector('[data-reading-full]')).not.toBeNull();
+    expect(root.querySelector('[data-item-full]')?.getAttribute('aria-label')).toBe('Back to the item');
+    expect(root.querySelectorAll('.fy-ask-foot [data-answer]'), 'the answers stay in sight').toHaveLength(2);
+    // Escape leaves it.
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await spin();
+    expect(state()).toBe('off');
+    // The bar's own button leaves it.
+    await click(root, '[data-item-full]');
+    expect(state()).toBe('on');
+    await click(root, '[data-item-full]');
+    expect(state()).toBe('off');
+    // The phone's back leaves it and keeps the item.
+    await click(root, '[data-item-full]');
+    expect(state()).toBe('on');
+    await interact(() => window.history.back());
+    await spin();
+    expect(state()).toBe('off');
+    expect(root.querySelector('[data-item-tab="notes"]')).not.toBeNull();
+  });
+
+  it('a tab that is no document has no full screen', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    expect(root.querySelector('[data-item-full]'), 'Now is not a document').toBeNull();
+  });
+
   it('on another tab the card says what is asked and the answers stay; where no card says it, one short line at the foot does; what a Got it asks is nothing', async () => {
     const { root } = await open(saying(choicePage(), {}));
     await click(root, '[data-item-tab="notes"]');
