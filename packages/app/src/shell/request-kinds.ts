@@ -113,6 +113,7 @@ const announce = (daemon: string): void => {
 function registerRequestKind(daemon: string, id: string, kind: RequestKind): () => void {
   const own = kinds.get(daemon) ?? new Map<string, RequestKind>();
   kinds.set(daemon, own);
+  console.log(`TRACE register ${id} ${own.has(id) ? "again" : "new"}`);
   own.set(id, kind);
   announce(daemon);
   return () => {

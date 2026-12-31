@@ -439,6 +439,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   );
 
   const relist = useCallback((): void => {
+    console.log(`TRACE relist ${(new Error().stack ?? "").split("\n").slice(1, 6).join(" ")}`);
     for (const kind of live.current.kinds) read(kind);
   }, [read]);
   live.current.relist = relist;
@@ -516,6 +517,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
   useEffect(() => {
     const now = live.current;
+    console.log(`TRACE kinds ${kinds.length} same ${kinds.filter(k => now.kinds.includes(k)).length} mounted ${now.alive}`);
     now.kinds = kinds;
     for (const kind of [...now.states.keys()]) if (!kinds.includes(kind)) now.states.delete(kind);
     publish();

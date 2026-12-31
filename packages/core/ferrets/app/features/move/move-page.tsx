@@ -1,6 +1,7 @@
 /** Move one ferret onto another login or model of its own kind of CLI. */
 
 import { ServerCog } from 'lucide-react';
+import { keptFirst, sameAnswer } from '@ferretry/app';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { type FerretSummary, harnessProductName } from '../../../contract/index.ts';
 import type { FerretsClient } from '../../lib/client.ts';
@@ -31,6 +32,8 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
   const [attempt, setAttempt] = useState(0);
   // Set by Try again, spent by the very next read: only that one is the person's press.
   const pressed = useRef(false);
+  // The machine's own answer about this ferret. The page may stand on what this device kept of it; a move waits for this.
+  const answered = useRef<Promise<FerretSummary>>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the deliberate re-read trigger
   useEffect(() => {
@@ -38,9 +41,20 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
     setLoad({ status: 'loading' });
     const press = readPress(pressed.current);
     pressed.current = false;
-    readFerret(client, ferret, press)
+    const answer = keptFirst(
+      client,
+      from => readFerret(from, ferret, press),
+      kept => current && setLoad(drawn => (drawn.status === 'loading' ? { status: 'ready', summary: kept } : drawn)),
+    );
+    answered.current = answer;
+    answer
       .then(summary => {
-        if (current) setLoad({ status: 'ready', summary });
+        if (current)
+          setLoad(drawn =>
+            drawn.status === 'moved' || (drawn.status === 'ready' && sameAnswer(drawn.summary, summary))
+              ? drawn
+              : { status: 'ready', summary },
+          );
       })
       .catch((reason: unknown) => {
         if (current) setLoad({ status: 'failed', message: moveCallFailure(reason).message });
@@ -129,7 +143,10 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
         </section>
       ) : (
         <ChangeAccount
-          move={(target, requestId) => moveFerret(client, ferret, target, requestId)}
+          move={async (target, requestId) => {
+            await answered.current;
+            return await moveFerret(client, ferret, target, requestId);
+          }}
           onCancel={onClose}
           onMoved={next => moved(next, `Moved to ${next.runtime ?? 'the new login'}.`)}
           slot={slot}
