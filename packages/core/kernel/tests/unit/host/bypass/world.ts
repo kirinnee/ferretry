@@ -1,6 +1,7 @@
 /** The way past a no with a pretend Requests service: what is raised, told and ended stands in lists a row reads. */
 import { headersFrom, jsonResponse, queryFrom, type ApiRequest, type ApiResponse } from '../../../../contract/http.ts';
 import type { FerretId } from '../../../../contract/ids.ts';
+import type { CallContext } from '../../../../contract/route.ts';
 import { bypass } from '../../../../host/bypass/bypass.ts';
 import { runInCall } from '../../../../host/call-scope.ts';
 import type { ApplyingBypass, BypassQuestion, HeldRequestAsks } from '../../../../host/config/held-requests.ts';
@@ -81,7 +82,7 @@ export function world(
       standingOf: () => state.standing,
       leadOf: () => options.lead,
     }),
-    dispatch: async request => {
+    dispatch: async (request, yes) => {
       // The names on a card are read with the ferret's own call; that is no act, and stands in no list.
       if (request.path === '/v1/projects')
         return jsonResponse([
@@ -89,6 +90,8 @@ export function world(
           { id: 'odd', name: '[x](http://y) z' },
         ]);
       ran.push(request);
+      // What the door gave for a yes runs in place of its handler, as the dispatcher does it.
+      if (yes !== undefined) return await yes.run({ request, params: new Map() } as unknown as CallContext);
       return (await options.answer?.(request)) ?? jsonResponse({ ok: true });
     },
     binary: 'fy',

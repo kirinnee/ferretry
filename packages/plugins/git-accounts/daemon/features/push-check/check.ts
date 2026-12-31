@@ -14,7 +14,8 @@ import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
 import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
-import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
+import type { PushedRef, PushPasses } from './passes.ts';
+import { type GitSshInvocation, gitSshInvocation, notToTheAccount, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
@@ -32,6 +33,10 @@ export interface GitSshCheckDeps {
   readonly audit: (draft: AuditDraft) => Promise<void>;
   /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
   readonly defaultBranch: DefaultBranchDeps['defaultBranch'];
+  /** The pushes the owner let through; absent, there are none. */
+  readonly passes?: PushPasses;
+  /** Whether a push overwrites what the branch holds; absent or failed: that is not known. */
+  readonly overwrites?: (push: PushTarget) => Promise<boolean>;
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -87,18 +92,47 @@ export class GitSshCheck {
     return { account, project, accounts };
   }
 
-  async check(ferret: string | undefined, request: GitSshRequest): Promise<GitSshAnswer> {
+  /** The owner's yes to one command of one ferret, written down with who gave it before it opens anything. */
+  async letThrough(ferret: string, argv: readonly string[], actor: AuditActor, change?: PushedRef): Promise<void> {
+    await this.deps.audit({
+      event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
+      actor,
+      outcome: 'succeeded',
+      detail: {
+        command: 'git over ssh',
+        ferret: ferret.slice(0, 160),
+        consent: 'owner-yes',
+        ...(change === undefined ? {} : { sha: change.to.slice(0, 12) }),
+      },
+    });
+    this.deps.passes?.give(ferret, argv, change);
+  }
+
+  /** `mayBeLet` is told what the act is when the refusal is one the owner may lift. */
+  async check(
+    ferret: string | undefined,
+    request: GitSshRequest,
+    mayBeLet: (act: string) => void = () => undefined,
+  ): Promise<GitSshAnswer> {
+    const passed = ferret !== undefined && this.deps.passes?.take(ferret, request.argv) === true;
     const resolved = await this.resolve(ferret);
     if ('refused' in resolved) return resolved;
     const { account, project, accounts } = resolved;
     const invocation = gitSshInvocation(request.argv, account.host);
-    if (invocation === undefined)
-      return {
-        refused: `Refused: from this ferret, Git over ssh reaches only ${account.host}, as the connected account. A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`,
-      };
-    if (invocation.command.write) {
+    if (invocation === undefined) {
+      const { refused, act } = notToTheAccount(request.argv, account.host);
+      if (act === undefined) return { refused };
+      // Another host has nothing to do with the project's key: it is the computer's own ssh, with its own settings.
+      if (passed) return { program: await this.deps.ssh(), argv: [...request.argv] };
+      mayBeLet(act);
+      return { refused };
+    }
+    if (invocation.command.write && !passed) {
       const refused = projectWriteRefusal(invocation.command.repository, project, account, accounts);
-      if (refused !== undefined) return { refused };
+      if (refused !== undefined) {
+        mayBeLet(`to push to ${invocation.command.repository}`);
+        return { refused };
+      }
     }
     const kit = await this.deps.kit(account.id, project.id).catch(() => undefined);
     if (kit === undefined || !kit.auth)
@@ -141,7 +175,12 @@ export class GitSshCheck {
    * The helper read a protected ref in the push it is holding: may that ref be changed now? The same project rule as
    * `check`, then the owner's word on this one push.
    */
-  async ask(ferret: string | undefined, request: GitSshAskRequest, actor: AuditActor): Promise<GitSshAskAnswer> {
+  async ask(
+    ferret: string | undefined,
+    request: GitSshAskRequest,
+    actor: AuditActor,
+    mayBeLet: (act: string) => void = () => undefined,
+  ): Promise<GitSshAskAnswer> {
     const resolved = await this.resolve(ferret);
     if ('refused' in resolved) return resolved;
     const { account, project, accounts } = resolved;
@@ -149,7 +188,8 @@ export class GitSshCheck {
     if (invocation === undefined || !isPush(invocation))
       return { refused: 'Refused: only a push can ask to change a branch.' };
     const { repository } = invocation.command;
-    const refused = projectWriteRefusal(repository, project, account, accounts);
+    const passed = ferret === undefined ? undefined : this.deps.passes?.under(ferret, request.argv, request);
+    const refused = passed !== undefined ? undefined : projectWriteRefusal(repository, project, account, accounts);
     if (refused !== undefined) return { refused };
     const push: PushTarget = {
       project: project.id,
@@ -160,8 +200,13 @@ export class GitSshCheck {
       oldSha: request.from,
       newSha: request.to,
     };
-    const verdict = await this.deps.decidePush(push);
-    if (!verdict.allowed) return { refused: `Refused: ${verdict.sentence}` };
+    // A yes to push there at all does not say what may happen to the default branch: only a yes to this very change does.
+    const verdict = passed === 'change' ? undefined : await this.deps.decidePush(push);
+    if (verdict?.allowed === false) {
+      // A helper asks its lead, and a question the owner already has is not asked a second time.
+      if (verdict.reason === 'never') mayBeLet(await this.changeWords(push));
+      return { refused: `Refused: ${verdict.sentence}` };
+    }
     await this.deps.audit({
       event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
       actor,
@@ -172,11 +217,20 @@ export class GitSshCheck {
         repo: repository,
         sha: request.to.slice(0, 12),
         ferret: push.ferret,
-        consent: verdict.source.kind,
-        ...(verdict.source.kind === 'owner-yes' ? { consentRef: verdict.source.ask } : {}),
+        consent: verdict?.source.kind ?? 'owner-yes',
+        ...(verdict?.source.kind === 'owner-yes' ? { consentRef: verdict.source.ask } : {}),
       },
     });
     return { allowed: true };
+  }
+
+  /** What the push does to the branch, as the person reads it before they say yes: a delete and an overwrite are named. */
+  private async changeWords(push: PushTarget): Promise<string> {
+    const branch = `${push.ref.replace(/^refs\/heads\//u, '')} of ${push.repo}`;
+    if (/^0+$/u.test(push.newSha)) return `to delete ${branch}`;
+    const overwrites = await this.deps.overwrites?.(push).catch(() => undefined);
+    if (overwrites === undefined) return `to push to ${branch}, and it may overwrite it`;
+    return overwrites ? `to overwrite ${branch}` : `to push to ${branch}`;
   }
 
   /**
