@@ -206,6 +206,15 @@ export default definePlugin({
         audit: { record: FLEET_CONFIGURED },
         guard: { none: 'what became of the change and whether a restart is needed; never a file’s text' },
       }),
+      // The way past a no (docs/bypass.md): a ferret asks the owner for the very call that was refused it.
+      route('POST /v1/bypass', {
+        naturallyIdempotent: 'one refused call is one Request: asking for it again finds the one that stands',
+        minimum: 'authenticated',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'it asks and changes nothing: what an Allow runs is recorded by the route it runs' },
+        guard: { none: 'one sentence of ours: that the owner is asked' },
+      }),
       // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
       route('GET /v1/plugins/simple', {
         minimum: 'operator',

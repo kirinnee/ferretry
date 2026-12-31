@@ -1,0 +1,63 @@
+# The way past a no (`fy bypass`)
+
+When Ferretry refuses a ferret, the refusal carries one ready line. With it the ferret asks the owner for **exactly the call that was refused**.
+The owner gets one Request with Allow and No. Allow runs that call, once, and the ferret is told what came of it. The ferret goes on with other
+work meanwhile.
+
+## The path
+
+1. A ferret's call is refused with a `403`. The refusal keeps its own words and code and adds:
+   `To ask the owner for exactly this call: fy bypass a1b2c3 --why "<one sentence>".` The code also stands in the field `bypass`.
+2. `fy bypass a1b2c3 --why "The project is finished."` sends the code and the sentence (`POST /v1/bypass`), nothing else. With no code it is the
+   last call that was refused.
+3. One Request is raised (raise key `bypass:<ferret>:<code>`), in the chat, the agenda and on the phone like every other. One
+   sentence says who asks (and whose helper it is) for what, with a ferret by its callsign and a project by its name; then why, in the ferret's own
+   words, and the exact call with everything it sends. The card gives no advice of its own.
+4. **Allow** sends that call again, unchanged, as the person who pressed. **No** runs nothing. Both are told to the ferret, with their words.
+
+One place does it for every door: the dispatcher (`packages/core/kernel/host/dispatch.ts`) hands each refusal of a ferret's call to
+`packages/core/kernel/host/bypass/bypass.ts`. No plugin does anything for it.
+
+## Who it runs as
+
+The call goes through the same table as every call, with the session of the device that pressed. So its grants, its unlock and its passkey are asked
+as when the person presses the button of that act in the app: a door that wants a passkey shows the prompt on the card's press, and the call runs
+after it. The security log names the person. The ferret gets no right that lasts. A yes is taken from a paired device only
+(`right-questions.ts`), never from the machine's own token, which every program on the machine could hold.
+
+## What is kept, and where
+
+- **Only in memory.** A call can hold a value, so it is never written to a file, a log or the card as it was: on the card everything that looks like
+  a credential reads `•••• (hidden)`, and a long call says how much of it is not shown.
+- **After a restart** of Ferretry its card is taken away and the ferret is told to run the command again and ask anew.
+- The newest 20 refused calls of a ferret are kept until they are asked for. A call over 256 KiB is not kept, and its refusal carries no line.
+- **Twice is once**: the same call asked for again finds its card; two presses run it once. Another call, or other arguments, is another card.
+
+## What the ferret is told
+
+That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
+credential. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
+ended meanwhile is not started again by it.
+
+## The doors that can not be asked for
+
+`packages/core/kernel/host/bypass/doors.ts` names every person-only door of the program in one list; a test over all manifests fails when one is
+missing. A yes on a card would give nothing at these, so the refusal says what to do instead:
+
+| What it is                                                            | What the refusal says                    |
+| --------------------------------------------------------------------- | ---------------------------------------- |
+| the owner's answer to something that already stands in their Requests | it waits there already; go on            |
+| the value of a secret                                                 | use it by its name (`fy secret use`)     |
+| a step of a form or a sign-in the owner has open                      | ask them in the chat to do it in the app |
+| something that is drawn on their own screen (a code, a link, a file)  | ask them in the chat to do it in the app |
+| their own message box, screen, call or device                         | `fy send`, and the ferret's own tools    |
+
+A file that Ferretry does not show because it holds a value stays closed, with its own words.
+
+## Not built yet
+
+- A no that never reaches the daemon or comes back as a plain sentence carries no line: the `gh` and `git` stand-ins in a pane, a command the
+  harness stopped, the answer of an agent tool, a stream that is refused.
+- A no with another status than `403` (a limit, a conflict, a busy file) holds for a person too, so a yes would not change it.
+- "Allow for this ferret always".
+- A request the owner's own message asked for a moment ago still raises a card.
