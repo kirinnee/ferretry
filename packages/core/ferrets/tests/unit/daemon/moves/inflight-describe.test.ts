@@ -176,3 +176,77 @@ describe('the in-flight inventory, in plain words', () => {
     ]);
   });
 });
+
+describe('one command is one item', () => {
+  const shell: ProcessInfo = {
+    pid: 100,
+    ppid: 1,
+    argv: "/bin/zsh -c source s.sh && eval 'git clone https://example.test/r.git' < /dev/null && pwd -P >| c",
+    startedSecondsAgo: 40,
+    verdict: 'unknown',
+    toolShell: 100,
+    claudeTaskId: 't1',
+    agentCommand: true,
+  };
+  const program: ProcessInfo = {
+    pid: 101,
+    ppid: 100,
+    argv: 'git clone https://example.test/r.git',
+    startedSecondsAgo: 39,
+    verdict: 're_armable',
+    toolShell: 100,
+  };
+  const helperOfProgram: ProcessInfo = {
+    pid: 102,
+    ppid: 101,
+    argv: 'git remote-https origin https://example.test/r.git',
+    startedSecondsAgo: 38,
+    verdict: 'destructive_to_interrupt',
+    toolShell: 100,
+  };
+
+  it('should give a tool shell, the program below it and that program’s child ONE item: the shell’s words, the oldest age, the worst verdict', () => {
+    const actual = describeInflight(report({ status: 'running', processes: seen(shell, program, helperOfProgram) }));
+
+    should(actual.items).have.length(1);
+    should(actual.items[0]).containEql({
+      kind: 'process',
+      verdict: 'destructive_to_interrupt',
+      title: 'git clone https://example.test/r.git — a command the agent is running; it stops when the ferret moves.',
+      age: '40s',
+      blocks: true,
+      pid: 100,
+    });
+    // The report itself still holds every process.
+    should(actual.restartsWithCli).equal(0);
+  });
+
+  it('should keep two tool shells as two items', () => {
+    const other: ProcessInfo = { ...shell, pid: 200, claudeTaskId: 't2', verdict: 'unknown' };
+    const below: ProcessInfo = { ...program, pid: 201, ppid: 200, toolShell: 200 };
+
+    should(describeInflight(report({ processes: seen(shell, program, other, below) })).items).have.length(2);
+  });
+
+  it('should join a Codex command with what it started by the parent chain', () => {
+    const top: ProcessInfo = {
+      pid: 300,
+      ppid: 1,
+      argv: 'bun run dev',
+      startedSecondsAgo: 70,
+      verdict: 'unknown',
+      unkeptJob: true,
+    };
+    const child: ProcessInfo = {
+      pid: 301,
+      ppid: 300,
+      argv: 'node server.js',
+      startedSecondsAgo: 69,
+      verdict: 'unknown',
+    };
+    const items = describeInflight(report({ processes: seen(top, child) })).items;
+
+    should(items).have.length(1);
+    should(items[0]?.title).startWith('bun run dev — ');
+  });
+});

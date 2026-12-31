@@ -219,6 +219,9 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
       if (liveIdentity.current !== submitted) return;
       const next = moveFailure(moveCallFailure(error));
       setFailure(next);
+      // Move now rides only a smaller-window question. Any other failure takes it back: a login or server fault, or a new
+      // refusal, must be shown (and pressed) afresh, never forced over a command nobody was shown.
+      if (next.kind !== 'context-downgrade') setForced(false);
       if (next.kind === 'context-downgrade' && !allowContextDowngrade) setPhase('downgrade');
       else if (next.kind === 'preflight-refused') setPhase('refused');
       else setPhase('form');
@@ -520,16 +523,22 @@ function RunningCommandCard({
   const ends = card.commands.filter(command => command.fate === 'ends');
   const goesOn = card.commands.length - ends.length;
   const heading = card.unreadable
-    ? `${ferretName} may still be running something`
+    ? card.midTurn
+      ? `${ferretName} is in the middle of a turn`
+      : `${ferretName} may still be running something`
     : ends.length === 0
       ? `${ferretName} is still running ${jobsOf(goesOn)}`
       : `${ferretName} is still running ${commandsOf(ends.length)}`;
   const goesOnWords = goesOn === 0 ? '' : goesOn === 1 ? ' The job goes on.' : ` The ${goesOn} jobs go on.`;
+  const more =
+    card.partlyUnreadable && !card.unreadable ? ' There may be more: Ferretry could not check everything.' : '';
   const sentence = card.unreadable
-    ? `Ferretry could not check what it runs. Moving now ends anything it runs, and ${ferretName} is told that.`
+    ? card.midTurn
+      ? `Moving now interrupts it, and anything it runs ends. ${ferretName} is told. Ferretry could not check what it runs.`
+      : `Ferretry could not check what it runs. Moving now ends anything it runs, and ${ferretName} is told that.`
     : ends.length === 0
-      ? `Nothing it runs would end.${goesOnWords} ${ferretName} is told about the move.`
-      : `Moving now ends ${namedEnds(ends.map(command => command.label))}.${goesOnWords} ${ferretName} is told what was cut.`;
+      ? `Nothing it runs would end.${goesOnWords}${more} ${ferretName} is told about the move.`
+      : `Moving now ends ${namedEnds(ends.map(command => command.label))}.${goesOnWords}${more} ${ferretName} is told what was cut.`;
   const helpers = refusal?.restartsWithCli ?? 0;
   return (
     <section

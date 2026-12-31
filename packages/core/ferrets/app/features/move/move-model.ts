@@ -81,6 +81,10 @@ export interface MoveCard {
   readonly ending: number;
   /** The inventory could not be read at all, so nothing can be said of what runs. */
   readonly unreadable: boolean;
+  /** Part of what runs could not be checked, beside commands that were read: there may be more than the card names. */
+  readonly partlyUnreadable: boolean;
+  /** The daemon knows the agent is in the middle of its turn (it says so even when it could not read the commands). */
+  readonly midTurn: boolean;
 }
 
 const CARD_LINES = 3;
@@ -104,8 +108,19 @@ export const spokenAge = (age: string | undefined): string | undefined => {
   return `${match[1]} ${match[2] === 'm' ? 'min' : match[2]}`;
 };
 
+/** "Codex has 2 background terminals Ferretry can’t see into — …": the ones nothing else names; "…, all listed above" names none. */
+const UNSEEN_TERMINALS = /^Codex has (\d+)( more)? background terminals? /u;
+
 const cardCommandOf = (item: InflightItem): CardCommand | null => {
   if (item.kind === 'turn' || item.kind === 'unreadable') return null;
+  if (item.kind === 'terminal') {
+    // The footer's line, "Codex counts 1 background terminal, all listed above", is no command: those are listed already.
+    const unseen = UNSEEN_TERMINALS.exec(item.title);
+    if (unseen === null) return null;
+    const count = Number(unseen[1]);
+    const label = count === 1 ? 'a background terminal' : `${count} background terminals`;
+    return { label, fate: 'ends', whole: label };
+  }
   const age = spokenAge(item.age);
   const attached = item.detail?.startsWith('fy job attach ') === true ? JOB_ATTACHMENT.exec(item.title) : null;
   // A job that has already ended leaves only an attachment that is exiting: nothing of it is left to end or to go on.
@@ -120,7 +135,7 @@ const cardCommandOf = (item: InflightItem): CardCommand | null => {
   // An agent command's title is "<command> — <what it is>": the first half is the command.
   const whole = item.detail ?? item.title.split(' — ')[0] ?? item.title;
   return {
-    label: item.kind === 'terminal' ? whole : shortCommand(whole),
+    label: shortCommand(whole),
     ...(age === undefined ? {} : { age }),
     fate: 'ends',
     whole,
@@ -139,6 +154,8 @@ export const moveCardOf = (refusal: MoveRefusal | undefined): MoveCard => {
     hidden: Math.max(0, commands.length - CARD_LINES),
     ending: commands.filter(command => command.fate === 'ends').length,
     unreadable: refusal === undefined || commands.length === 0,
+    partlyUnreadable: (refusal?.items ?? []).some(item => item.kind === 'unreadable'),
+    midTurn: (refusal?.items ?? []).some(item => item.kind === 'turn'),
   };
 };
 

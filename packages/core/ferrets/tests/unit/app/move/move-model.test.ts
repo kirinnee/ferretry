@@ -188,7 +188,7 @@ describe('a refused downgrade, in plain words', () => {
 describe('the card of a refused move', () => {
   const plain = (label: string, age = '48s') => ({
     kind: 'process' as const,
-    verdict: 're_armable' as const,
+    verdict: 'unknown' as const,
     title: `${label} — a command the agent is running; it stops when the ferret moves.`,
     age,
     blocks: true,

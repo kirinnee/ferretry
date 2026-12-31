@@ -354,7 +354,7 @@ describe('ChangeAccount', () => {
     /** What the daemon sends: a command the agent runs (no pid-less detail), and optionally a kept `fy job`. */
     const command = (label: string, age = '48s') => ({
       kind: 'process',
-      verdict: 're_armable',
+      verdict: 'unknown',
       title: `${label} — a command the agent is running; it stops when the ferret moves.`,
       age,
       blocks: true,
@@ -493,6 +493,56 @@ describe('ChangeAccount', () => {
       await press(root, 'Move with smaller window');
 
       expect(seen.moves[2]?.target).toMatchObject({ forceInflight: true, allowContextDowngrade: true });
+    });
+
+    it('takes the press back when Move now fails for another reason, so a later press is never forced over a command nobody saw', async () => {
+      let attempts = 0;
+      const { root, seen } = await show({
+        move: async () => {
+          attempts += 1;
+          if (attempts === 1) throw refusedWith([command('nix develop')]);
+          if (attempts === 2) throw refusal('the login is unavailable', 'unknown_agent');
+          return stopped();
+        },
+      });
+      await pickAccount(root, 'codex-auto-acorn');
+      await review(root);
+      await press(root, 'Move now');
+      expect(seen.moves[1]?.target.forceInflight).toBe(true);
+      await review(root);
+
+      expect(seen.moves[2]?.target.forceInflight).toBeUndefined();
+    });
+
+    it('says there may be more when part of what runs could not be checked, beside commands that were read', async () => {
+      const blind = {
+        kind: 'unreadable',
+        verdict: 'unknown',
+        title: 'could not read the process table',
+        detail: 'ps failed',
+        blocks: true,
+      };
+      const { root } = await asked([command('git clone https://example.test/repo.git'), blind]);
+
+      expect(calm(root)).toContain(
+        'Moving now ends git clone. There may be more: Ferretry could not check everything.',
+      );
+    });
+
+    it('says the agent is in the middle of its turn when the daemon knows that but could not read the commands', async () => {
+      const blind = {
+        kind: 'unreadable',
+        verdict: 'unknown',
+        title: 'could not read the process table',
+        detail: 'ps failed',
+        blocks: true,
+      };
+      const turn = { kind: 'turn', verdict: 're_armable', title: 'The agent is mid-turn, working', blocks: false };
+      const { root } = await asked([blind, turn]);
+
+      expect(calm(root)).toContain('Hadi is in the middle of a turn');
+      expect(calm(root)).toContain('Moving now interrupts it');
+      expect(calm(root)).not.toContain('may still be running something');
     });
 
     it('Back returns to the form with nothing moved', async () => {

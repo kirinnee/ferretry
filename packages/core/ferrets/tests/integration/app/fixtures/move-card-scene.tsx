@@ -32,7 +32,7 @@ const ITEMS = params.get('items') ?? 'one';
 
 const plain = (label: string, age: string) => ({
   kind: 'process',
-  verdict: 're_armable',
+  verdict: 'unknown',
   title: `${label} — a command the agent is running; it stops when the ferret moves.`,
   age,
   blocks: true,
@@ -132,6 +132,7 @@ const slot = (field: AccountSlotField) => (
         aria-pressed={field.value === OTHER.wrapper}
         className="kt-btn min-h-[44px]"
         data-account={OTHER.wrapper}
+        style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         onClick={() => {
           field.onValueChange(OTHER.wrapper);
           field.onChosen(OTHER);

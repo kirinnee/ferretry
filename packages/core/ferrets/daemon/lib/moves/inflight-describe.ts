@@ -1,6 +1,6 @@
 import { commandLabel } from '@ferretry/std';
 import type { InflightItem, MoveRefusal } from '../../../contract/move.ts';
-import type { InflightReport } from './inflight-report.ts';
+import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import { age, truncate } from './render-text.ts';
 import {
   AGENT_COMMAND_SENTENCE,
@@ -9,7 +9,7 @@ import {
   UNKEPT_JOBS_SENTENCE,
   unseenCodexTerminals,
 } from './unkept-jobs.ts';
-import { type InflightVerdict, verdictBlocksMove } from './verdict.ts';
+import { type InflightVerdict, verdictBlocksMove, worstVerdict } from './verdict.ts';
 
 const DETAIL_WIDTH = 120;
 
@@ -39,6 +39,41 @@ function toolTitle(verdict: InflightVerdict, name: string): string {
   if (verdict === 'unknown') return `The agent is in the middle of a ${name} call Ferretry can’t classify`;
   if (verdict === 'destructive_to_interrupt') return `The agent is in the middle of a ${name} call that changes things`;
   return `The agent is in the middle of a ${name} call`;
+}
+
+/**
+ * ONE COMMAND IS ONE ITEM. The process table lists every process below the pane, and a command is several of them: Claude
+ * runs it as a shell with the program below it (and that program's own children below that). A tool shell and everything
+ * below it are one command; so is a command a Codex app-server runs together with what it started (the ppid chain). The
+ * group is named by its root (the shell's own command), is as old as its oldest process and as dangerous as its worst, and it
+ * blocks when any of them does. The whole inventory (the terminal's table, the report) still lists every process.
+ */
+function commandsOf(processes: readonly ProcessInfo[]): readonly (readonly ProcessInfo[])[] {
+  const plain = processes.filter(entry => entry.known === undefined);
+  const byPid = new Map(plain.map(entry => [entry.pid, entry] as const));
+  const rootOf = (entry: ProcessInfo): number => {
+    const seen = new Set<number>();
+    let current = entry;
+    for (;;) {
+      if (current.toolShell !== undefined) return current.toolShell;
+      seen.add(current.pid);
+      const above = current.ppid === undefined || seen.has(current.ppid) ? undefined : byPid.get(current.ppid);
+      if (above === undefined) return current.pid;
+      current = above;
+    }
+  };
+  const groups = new Map<number, ProcessInfo[]>();
+  for (const entry of plain) {
+    const key = rootOf(entry);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [entry]);
+    else group.push(entry);
+  }
+  return [...groups.entries()].map(([root, group]) => {
+    const head =
+      group.find(entry => entry.pid === root) ?? group.find(entry => !group.some(other => other.pid === entry.ppid));
+    return [head ?? (group[0] as ProcessInfo), ...group.filter(entry => entry !== head)];
+  });
 }
 
 /** Every observation, in the order a person reads them: what blocks first, the rest after. */
@@ -72,30 +107,33 @@ function itemsOf(report: InflightReport): readonly InflightItem[] {
         age: age(entry.startedSecondsAgo),
         blocks: false,
       });
-      continue;
     }
-    if (entry.known !== undefined) continue;
-    if (entry.unkeptJob === true || entry.agentCommand === true) {
+  }
+  for (const [entry, ...below] of commandsOf(report.processes)) {
+    const group = [entry, ...below];
+    const verdict = worstVerdict(group.map(member => member.verdict));
+    const oldest = group.reduce<number | undefined>(
+      (most, member) => (member.startedSecondsAgo === undefined ? most : Math.max(most ?? 0, member.startedSecondsAgo)),
+      undefined,
+    );
+    const unkept = group.some(member => member.unkeptJob === true);
+    const plainCommand = group.some(member => member.agentCommand === true);
+    const fields = {
+      kind: 'process' as const,
+      verdict,
+      age: age(oldest),
+      blocks: verdictBlocksMove(verdict),
+      // Only the agent's own background jobs carry their pid: it is what the agent is asked to stop.
+      ...(entry.toolShell === undefined ? {} : { pid: entry.toolShell, backgroundJob: true as const }),
+    };
+    if (unkept || plainCommand) {
       items.push({
-        kind: 'process',
-        verdict: entry.verdict,
-        title: `${truncate(commandLabel(entry.argv) ?? entry.argv, DETAIL_WIDTH)} — ${entry.unkeptJob === true ? UNKEPT_JOB_SENTENCE : AGENT_COMMAND_SENTENCE}`,
-        age: age(entry.startedSecondsAgo),
-        blocks: verdictBlocksMove(entry.verdict),
-        ...(entry.toolShell === undefined ? {} : { pid: entry.pid, backgroundJob: true as const }),
+        ...fields,
+        title: `${truncate(commandLabel(entry.argv) ?? entry.argv, DETAIL_WIDTH)} — ${unkept ? UNKEPT_JOB_SENTENCE : AGENT_COMMAND_SENTENCE}`,
       });
       continue;
     }
-    items.push({
-      kind: 'process',
-      verdict: entry.verdict,
-      title: processTitle(entry.verdict),
-      detail: truncate(entry.argv, DETAIL_WIDTH),
-      age: age(entry.startedSecondsAgo),
-      blocks: verdictBlocksMove(entry.verdict),
-      // Only the agent's own background jobs carry their pid: it is what the agent is asked to stop.
-      ...(entry.toolShell === undefined ? {} : { pid: entry.pid, backgroundJob: true as const }),
-    });
+    items.push({ ...fields, title: processTitle(verdict), detail: truncate(entry.argv, DETAIL_WIDTH) });
   }
   if (report.midTurn)
     items.push({

@@ -18,6 +18,8 @@ import { ResumeRefused } from '../../../../daemon/lib/session/resume/index.ts';
 import { detachAttachments } from '../../../../daemon/lib/moves/detach-attachments.ts';
 import { jobsHandover, runJobBackstop } from '../../../../daemon/lib/moves/jobs-handover.ts';
 import { MovePreflight } from '../../../../daemon/lib/moves/preflight-service.ts';
+import { describeInflight } from '../../../../daemon/lib/moves/inflight-describe.ts';
+import { moveCardOf } from '../../../../app/features/move/move-model.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../../../daemon/lib/session/peers/tmux-lifecycle.ts';
 
 /**
@@ -246,6 +248,40 @@ describe('a move with a kept job, on a real tmux', () => {
     should(unrecorded).not.containEql('sleep 300');
     should(unrecorded).not.match(/nothing was stopped/iu);
     attachmentPids = [];
+  }, 60_000);
+
+  it('should read one running command as ONE line of the card, though the shell and the program below it are rows of the table', async () => {
+    // Arrange — a real tmux pane whose tool shell has a real program below it, and a kept job's attachment beside it
+    const w = await world();
+    const inventory = new PaneProcessInventory(w.probe, {
+      binaryName: 'fy',
+      toolsServerArguments: ['mcp', 'serve'],
+      statuslineSubcommand: 'statusline',
+      servers: { read: async () => [] },
+      attachments: async () => [{ pid: w.attachmentPid, jobId: JOB.id, jobName: JOB.name }],
+    });
+    const preflight = new MovePreflight(inventory, factsOfRecorded);
+
+    // Act — the daemon's real refusal, read the way the page reads it
+    const report = await preflight.inspect({
+      sessionId: 'ferret-a',
+      harness: 'claude',
+      pane: { identify: async () => ({ handle: 'pane-1' as never, pid: w.panePid }), screen: async () => undefined },
+      status: 'running',
+      turnState: 'working',
+      turn: 3,
+      openTools: undefined,
+    });
+    const card = moveCardOf(describeInflight(report));
+
+    // Assert — the table holds the shell AND the sleep below it, and the card one line for the pair, plus the job that goes on
+    const rowsOfSleep = report.processes.filter(row => row.argv.includes('sleep 300'));
+    should(rowsOfSleep.length).be.aboveOrEqual(2);
+    should(card.commands.map(command => [command.label, command.fate])).deepEqual([
+      ['sleep 300', 'ends'],
+      ['job build', 'goes-on'],
+    ]);
+    should(card.ending).equal(1);
   }, 60_000);
 
   it('should send the completion backstop exactly once when the job ends with nobody attached', async () => {
