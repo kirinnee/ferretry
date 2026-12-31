@@ -53,9 +53,13 @@ const DAY_MINUTES = 1_440;
 export const dayEndMark = (midnight: number): string => `d${Math.floor(midnight / 60_000) % DAY_MINUTES}:`;
 const DAY_END = /^[0-9a-f]+:d([0-9]{1,4}):/u;
 
+/** What the key of a call a ferret was refused starts with (the kernel's `BYPASS_KEY_PREFIX`; a test compares them): its yes runs that call. */
+export const BYPASS_QUESTION_KEY = 'bypass:';
+
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
   { raiser: 'git-accounts', key: GH_QUESTION_KEY, no: ['No'], final: GH_FINAL_QUESTION_KEY },
+  { raiser: 'kernel', key: BYPASS_QUESTION_KEY, no: ['No'] },
   { raiser: 'board', key: 'board.autonomy:', no: ['ask'] },
   // The yes to a design (`board.design:<task>:v<version>`): the task goes to its spec, and the spec is asked about by its own rules.
   { raiser: 'board', key: 'board.design:', no: ['change', 'not-now'], who: 'owner' },
