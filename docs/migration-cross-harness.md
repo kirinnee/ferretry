@@ -54,8 +54,12 @@ last, which alone opens a text field. What is checked and told, the current logi
 **The Login list** (Runtimes' panel in the `ferrets.move-account` slot) speaks in the words of the login cards. The page opens on
 ANOTHER login, so Move can be pressed at once: the ready one with the most room (it can start, nobody has to sign in, it is not spent, and
 it has a reading). Not known is not much room: a login with no number, one that needs a sign-in or one that cannot start is never chosen
-for a person, and when none is ready nothing is chosen and one line says "No other login is ready to take it." The choice is made once,
-when the list is first drawn with its numbers; numbers that arrive later never move it, and a choice a person makes is never replaced.
+for a person, and when nothing is chosen one line says why: "No other login is ready to take it." only when every other login cannot
+start, needs a sign-in or is spent, else "Choose a login. What is left on them is not known yet." (Usage off, a failed or a missing reading).
+The choice is made once, when the list is first drawn with its numbers; numbers that arrive later never move it, and a choice a person
+makes is never replaced: if that login is no longer offered the box is emptied, not filled with another. The form stays in the page,
+hidden and inert, while the ferret is being moved and while a question is asked, so Back (or a move that did not go through) finds the
+box, the choice and the login the ferret is on exactly as they were.
 The Model stays the ferret's own wherever the chosen login has it. Under the box is one line of what is left ("87% left · refills in 3 h");
 there is no Check now and no text about sign-ins or quota. Each row has one second line (model, what is left, or "needs sign-in"); the
 ready login with the most room is on top, then those that wait for a person, then those that cannot start, and the one the ferret is on

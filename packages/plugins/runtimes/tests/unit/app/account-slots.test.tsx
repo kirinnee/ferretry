@@ -15,7 +15,7 @@ import { UsageFeedViewSchema } from '@ferretry/plugin-usage/contract';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { openBox, optionsOpen } from '../support/select-box.ts';
-import { NO_OTHER_READY } from '../../../app/lib/move-choices.ts';
+import { NO_OTHER_READY, NOT_KNOWN_YET } from '../../../app/lib/move-choices.ts';
 
 /** New ferret draws its runtimes as tiles: every one at once, a radio group. */
 const tilesOf = (container: HTMLElement): HTMLElement[] => [
@@ -486,6 +486,69 @@ describe('the move account slot opens on another login', () => {
     expect(page.value).not.toBe('claude-b');
     expect(page.value).not.toBe('claude-c');
     expect(view.container.querySelector('[data-runtime-none-ready]')?.textContent).toBe(NO_OTHER_READY);
+  });
+
+  it('says what is not known, and never that none is ready, when the numbers cannot be read', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, { ...routes('ready'), 'GET /v1/usage': usageOff() }), page, {
+      harness: 'claude-code',
+    });
+    expect(view.container.querySelector('[data-runtime-none-ready]')?.textContent).toBe(NOT_KNOWN_YET);
+    expect(view.container.textContent).not.toContain(NO_OTHER_READY);
+    expect(page.value).not.toBe('claude-b');
+    expect(page.value).not.toBe('claude-c');
+  });
+
+  it('empties the box, and takes nothing else, when the login the person chose is no longer offered', async () => {
+    let roster = runtimeCatalog(claude('claude-a'), claude('claude-b'), claude('claude-c'));
+    const changed: ((event: { runtimes: string[] }) => void)[] = [];
+    const subscribe = (event: { name: string }, handler: (event: { runtimes: string[] }) => void) => {
+      if (event.name === RuntimesChanged.name) changed.push(handler);
+      return () => undefined;
+    };
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const panel = panelFor(MOVE_ACCOUNT_SLOT, { ...routes('ready'), 'GET /v1/runtimes': () => roster }, [], subscribe);
+    const view = await draw(panel, page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const other = must(
+      optionsOpen().find(option => option.textContent?.includes('claude-b')),
+      'the second login',
+    );
+    await interact(() => (other as HTMLElement).click());
+    await settle();
+    expect(page.value).toBe('claude-b');
+
+    roster = runtimeCatalog(claude('claude-a'), claude('claude-c'));
+    await interact(async () => {
+      for (const handler of changed) handler({ runtimes: ['claude-b'] });
+    });
+    await settle();
+    const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
+    await view.render(
+      <Suspense fallback={ARRIVING}>
+        <Panel {...props(page, { harness: 'claude-code' })} />
+      </Suspense>,
+    );
+    await settle();
+    expect(page.value).toBe('');
+  });
+
+  it('starts again from the login of a second ferret on the same page', async () => {
+    const first: Page = { value: 'claude-a', chosen: undefined };
+    const panel = panelFor(MOVE_ACCOUNT_SLOT, routes('ready'));
+    const view = await draw(panel, first, { harness: 'claude-code', subject: 'ferret-1' });
+    const second: Page = { value: 'claude-b', chosen: undefined };
+    const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
+    await view.render(
+      <Suspense fallback={ARRIVING}>
+        <Panel {...props(second, { harness: 'claude-code', subject: 'ferret-2' })} />
+      </Suspense>,
+    );
+    await settle();
+    await openBox(view.container);
+    const rows = optionsOpen().map(option => option.textContent ?? '');
+    expect(rows.at(-1)).toContain('claude-b');
+    expect(rows.at(-1)).toContain('now');
   });
 
   it('lists the login with the most room first and the ferret’s own last, marked "now"', async () => {

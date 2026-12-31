@@ -12,8 +12,12 @@ import type { AccountPickerOption } from './daemon-picker-model.ts';
 import { leftRank } from './login-left.ts';
 import { cardWords } from './runtime-tile-model.ts';
 
-/** What the page says when no other login is ready to take the ferret. */
+/** What the page says when no other login can take the ferret: each one cannot start, needs a person or is spent. */
 export const NO_OTHER_READY = 'No other login is ready to take it.';
+/** What the page says when some login could take it but nothing says which has room (Usage off, a failed or a missing reading). */
+export const NOT_KNOWN_YET = 'Choose a login. What is left on them is not known yet.';
+/** What the page says when a login has room and the box is empty: the person has to choose. */
+export const CHOOSE_A_LOGIN = 'Choose a login.';
 
 const needsPerson = (option: AccountPickerOption, now: number): boolean =>
   cardWords(option, now, false).problem !== undefined;
@@ -35,6 +39,18 @@ export const bestOtherLogin = (
   options
     .filter(option => option.wrapper !== current && readyWithNumber(option, now))
     .toSorted((left, right) => leftRank(right.quota, now) - leftRank(left.quota, now))[0];
+
+/**
+ * The one line under an EMPTY box. "None is ready" is said only when it is true: every other login cannot start, needs a person or is
+ * spent. A login that could start but has no reading is not "not ready": the line then says what is not known.
+ */
+export const emptyBoxLine = (options: readonly AccountPickerOption[], current: string, now: number): string => {
+  if (bestOtherLogin(options, current, now) !== undefined) return CHOOSE_A_LOGIN;
+  const others = options.filter(option => option.wrapper !== current);
+  const couldStart = (option: AccountPickerOption): boolean =>
+    option.available && !needsPerson(option, now) && option.quota?.atLimit !== true;
+  return others.some(couldStart) ? NOT_KNOWN_YET : NO_OTHER_READY;
+};
 
 /**
  * The list in the order a person reads it: the logins that are ready, the one with the most room first (a tie keeps the daemon's

@@ -179,7 +179,10 @@ const panelOf = (
 ): AppComponent<PanelProps> => {
   const store = pickerStore(client);
   return function AccountPanel(props: PanelProps) {
-    return accepts(props) ? <AccountField client={client} moving={moving} slot={props} store={store} /> : null;
+    // Keyed by the ferret the page is about: a second ferret on the same page starts again from ITS own login.
+    return accepts(props) ? (
+      <AccountField client={client} key={props.subject ?? ''} moving={moving} slot={props} store={store} />
+    ) : null;
   };
 };
 

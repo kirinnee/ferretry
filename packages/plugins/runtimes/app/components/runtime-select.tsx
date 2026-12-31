@@ -34,7 +34,7 @@ import { useAccountPickerSlice } from '../hooks/use-account-picker.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
-import { bestOtherLogin, leftLine, moveListOrder, moveRowHint, NO_OTHER_READY } from '../lib/move-choices.ts';
+import { bestOtherLogin, emptyBoxLine, leftLine, moveListOrder, moveRowHint } from '../lib/move-choices.ts';
 import { quotaParts } from '../lib/quota-text.ts';
 import {
   blockedReason,
@@ -366,7 +366,15 @@ export function RuntimeSelect({
           return;
         }
       }
-      if (selected !== null || value === '') return;
+      // A login the person chose that is no longer offered is never replaced by another: the box is emptied, and it is theirs again if
+      // that login comes back.
+      const back = person.current === null ? undefined : offered.find(o => o.available && o.wrapper === person.current);
+      if (value === '' && back !== undefined) {
+        onValueChange(back.wrapper);
+        return;
+      }
+      if (selected === null && value !== '') onValueChange('');
+      return;
     }
     if (selected !== null) return;
     const next = suggested?.wrapper ?? '';
@@ -496,7 +504,7 @@ export function RuntimeSelect({
             )
           ) : selected === null ? (
             <p className="m-0 text-meta leading-base text-muted" data-runtime-none-ready="">
-              {NO_OTHER_READY}
+              {emptyBoxLine(offered, current, now)}
             </p>
           ) : (
             <p className="m-0 text-meta leading-base text-muted" data-runtime-left="">
