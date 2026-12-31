@@ -1296,6 +1296,7 @@ export function AskPage({
     open && shown !== undefined ? (
       <AskTools
         disabled={!sendable}
+        ferret={ferret}
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
