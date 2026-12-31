@@ -9,11 +9,6 @@ import { settled, visualScene } from './index.ts';
 
 setDefaultTimeout(120_000);
 
-const scene = visualScene({
-  entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
-  shots: 'MENU_LIST',
-});
-
 /** The bar as the shell draws it (`DeadComputerBar`) and a mark as `StaleMark` draws it, hung in the shell's own strip. */
 const hang = (): void => {
   const float = document.querySelector('[data-slot="status-float"]');
@@ -43,6 +38,12 @@ export interface FloatHeadCell {
 }
 
 export const floatHeadRows = (cells: readonly FloatHeadCell[]): void => {
+  // Started here, not beside the imports: two files share these rows in one process, and a scene stops with the file that started it.
+  const scene = visualScene({
+    entry: new URL('../../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
+    shots: 'MENU_LIST',
+  });
+
   describe('the bar and the head', () => {
     for (const cell of cells)
       it(`${cell.name}: Menu, tab, X and dots take their press with the bar there; the message box stays`, async () => {
