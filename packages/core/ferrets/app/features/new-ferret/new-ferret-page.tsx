@@ -1,3 +1,4 @@
+import { plainWords } from '@ferretry/std';
 import { PanelSlot, useSlotHasPanels, useSlotHasUsablePanels } from '@ferretry/app';
 import {
   type ChosenFerretAccount,
@@ -658,7 +659,7 @@ export function NewFerretPage({
         data-new-ferret-task={draft.task.id}
       >
         <span className="min-w-0 [overflow-wrap:anywhere]">
-          For task &amp;{draft.task.id}: {draft.task.title}
+          For task &amp;{draft.task.id}: {plainWords(draft.task.title)}
         </span>
         <button
           className="min-h-[44px] shrink-0 px-2 text-ui font-medium text-fg underline sm:min-h-0"

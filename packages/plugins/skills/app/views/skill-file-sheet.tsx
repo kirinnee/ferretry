@@ -1,5 +1,5 @@
-/** One SKILL.md, read when opened and shown as the document it is: the front matter as its lines, the body as Markdown. */
-import { Markdown, type ReadCall, useRead } from '@ferretry/app';
+/** One SKILL.md, read when opened and shown as the document it is: the front matter as its lines, the body as Durian Markdown. */
+import { type ReadCall, useRead, WorkProse } from '@ferretry/app';
 import { ContextFailure, Loading, loadFailureReason } from '@ferretry/app/ui';
 import type { SkillEntry, SkillFile } from '../../contract/index.ts';
 import { splitFrontMatter } from '../lib/skills-model.ts';
@@ -21,7 +21,7 @@ function SkillDocument({ content }: { readonly content: string }) {
           {frontMatter}
         </pre>
       )}
-      <Markdown text={body} />
+      <WorkProse illustrations="diagrams" text={body} />
     </div>
   );
 }
