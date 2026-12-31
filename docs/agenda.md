@@ -172,6 +172,9 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys and the swipe still step. A wide head keeps
   the arrows and the clock beside the title. Rules (N) is also in the ferret's Options menu; it opens the list in a sheet over everything
   (`publishRulesEntry` / `useRulesEntry`). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
+- **Connected until proved otherwise.** The connection lines (the dead-computer bar, the offline line) hang over the top of the page (`.fy-status-float`, z 61: over an open item's sheet,
+  under the drawer) and take no height, so one that comes or goes moves nothing; a line that says nothing draws nothing. A computer is said not to answer after **8 s** of silence
+  (`quiet.ts`), and "As of 3:42 PM" over a held body waits the same 8 s (`staleMarkGrace`) and no longer says "connecting": a held chat, list or item is drawn as it is.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
