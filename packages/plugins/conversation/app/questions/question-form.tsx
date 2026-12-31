@@ -2,6 +2,7 @@ import { Button } from '@ferretry/app/ui';
 import { composerQuoteTarget, DaemonCallError, daemonFerretScope } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Check, ListChecks } from 'lucide-react';
+import { flushSync } from 'react-dom';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { AnswerRequest, ConversationItemAtBox, Question, StructuredQuestionAnswer } from '../../contract/index.ts';
 import { questionTopic } from './question-drawer.tsx';
@@ -316,6 +317,14 @@ export function QuestionForm({
 
   const submit = async (from: AnswerState = answers, withBox = false): Promise<boolean> => {
     if (!allAnswered(from, count) || submitLock.current === scopeKey) return false;
+    // A file still on its way waits with its sentence, as on an item: nothing is sent and nothing is left behind.
+    if (withBox) {
+      const more = boxOf()?.holdsMore?.() === true ? boxOf()?.extras?.() : undefined;
+      if (more !== undefined && 'wait' in more) {
+        patch({ error: { sentence: more.wait } });
+        return false;
+      }
+    }
     submitLock.current = scopeKey;
     patch({ submitting: true, error: null });
     let went = false;
@@ -411,10 +420,19 @@ export function QuestionForm({
       const text = [now.words, extras?.words ?? ''].filter(part => part !== '').join(' ');
       const own = updateOther(selectOther(answers, 0), 0, text);
       void submit(own).then(went => {
-        const after = boxOf();
-        if (!went || after === null) return;
-        if (extras !== undefined) after.clearExtras?.();
-        if (after.draft().trim() === now.words) after.replaceDraft('', { focus: false });
+        if (!went) return;
+        // What went leaves the box, and nothing else: words typed or a file added while the answer was on its way stay. Drawn at
+        // once (not on the next frame), so a page that is gone this very moment saves the EMPTY box and never brings these back.
+        const sentExtras = extras !== undefined && 'words' in extras ? extras.words : undefined;
+        for (const target of new Set([box, boxOf()])) {
+          if (target === null) continue;
+          flushSync(() => {
+            if (target.draft().trim() === now.words) target.replaceDraft('', { focus: false });
+            const still = target.holdsMore?.() === true ? target.extras?.() : undefined;
+            if (sentExtras !== undefined && still !== undefined && 'words' in still && still.words === sentExtras)
+              target.clearExtras?.();
+          });
+        }
       });
       return;
     }
@@ -432,17 +450,17 @@ export function QuestionForm({
   const says = quick ? 'Or say it in your own words' : count > 1 ? `Sends your ${count} answers` : 'Sends your answer';
   useEffect(() => {
     if (itemAtBox === undefined) return undefined;
-    // A complete form wakes the arrow with an empty box; one that is not stays grey until words are typed.
+    // A complete form (a marked pick too) wakes the arrow with an empty box; one that is not stays grey until words are typed.
     // No `about`: the program's own question is no item, so words beside an answer are a plain message that answers nothing else.
     itemAtBox({
       title: topic,
       says,
       answer: { send: () => sendRef.current(), takes: () => true },
       onWords: lookAgain,
-      fields: !quick && complete && !locked ? 'filled' : 'empty',
+      fields: complete && !locked ? 'filled' : 'empty',
     });
     return () => itemAtBox(undefined);
-  }, [itemAtBox, topic, says, quick, complete, locked, lookAgain]);
+  }, [itemAtBox, topic, says, complete, locked, lookAgain]);
   const keys = questionKeys(
     question.toolUseId,
     question.questions.map(item => item.question),

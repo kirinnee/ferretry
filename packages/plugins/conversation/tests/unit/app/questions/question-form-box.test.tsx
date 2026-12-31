@@ -361,6 +361,57 @@ describe('one question with one choice, the box answering', () => {
     run(() => form.unmount());
   });
 
+  test('a file still on its way beside a pick: nothing is sent, its sentence is shown, and the file is not left behind', () => {
+    inBox('', { holdsMore: () => true, extras: () => ({ wait: 'A file is still on its way.' }) });
+    const { form, answers, said } = drawn(ONE);
+    run(() => form.root.findAllByType('input')[1]?.props.onClick());
+    expect(answers).toHaveLength(0);
+    expect(said).toHaveLength(0);
+    expect(JSON.stringify(form.toJSON())).toContain('A file is still on its way.');
+    run(() => form.unmount());
+  });
+
+  test('the answer in own words empties only what went: words typed and a file added while it was on its way stay', async () => {
+    let extrasWords = '%attachment:7';
+    let cleared = 0;
+    const box = inBox('Only if the rain stops', {
+      holdsMore: () => true,
+      extras: () => ({ words: extrasWords }),
+      clearExtras: () => {
+        cleared += 1;
+      },
+    });
+    const { form, answers, lent } = drawn(ONE);
+    run(() => lent()?.answer?.send());
+    // A second file lands, and more words are typed, before the answer has counted.
+    extrasWords = '%attachment:7 %attachment:9';
+    box.replace('Only if the rain stops, and not before noon');
+    await runUntil(
+      () => undefined,
+      () => answers.length === 1,
+      'the answer to reach the daemon',
+    );
+    await Promise.resolve();
+    expect(cleared).toBe(0);
+    expect(box.draft()).toBe('Only if the rain stops, and not before noon');
+    run(() => form.unmount());
+  });
+
+  test('the answer in own words counts while the question leaves the page: the box was emptied at once, so reopened it is empty', async () => {
+    const box = inBox('Only if the rain stops');
+    const { form, answers, lent } = drawn(ONE);
+    run(() => lent()?.answer?.send());
+    run(() => form.unmount());
+    await runUntil(
+      () => undefined,
+      () => answers.length === 1 || box.draft() === '',
+      'the answer to count',
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(box.draft()).toBe('');
+  });
+
   test('a marked pick and an empty box: the arrow sends the pick, replying in the box IS the send', async () => {
     inBox('');
     const { form, answers, lent } = drawn(ONE);

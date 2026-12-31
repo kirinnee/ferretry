@@ -805,6 +805,19 @@ describe('the question the ferret is asking', () => {
     expect(JSON.stringify(page.toJSON())).not.toContain('Submit answers');
   });
 
+  test('one question with one marked pick and an empty box: the real box wakes its arrow, and not before the pick is marked', () => {
+    const page = draw({
+      question: QUESTION,
+      session: ferretView('shared', { state: { status: 'awaiting_question' } }),
+    });
+    openDrawer(page);
+    const fields = () => page.root.findByType(Composer).props.formFields;
+    expect(fields()).toBe('empty');
+    run(() => page.root.findAllByType('input')[0]?.props.onChange());
+    expect(fields()).toBe('filled');
+    expect(typeof page.root.findByType(Composer).props.onFormSend).toBe('function');
+  });
+
   test('mounts the structured form above the message box and answers through the daemon, then refreshes', async () => {
     const answered: unknown[] = [];
     const client = fakeClient({
