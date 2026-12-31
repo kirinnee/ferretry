@@ -2,7 +2,8 @@ import { milliseconds } from '@ferretry/std';
 import { StateListedNotices } from '../adapters/index.ts';
 import { type LoadWait, LoadWaitTracker } from '../lib/load-wait.ts';
 import { MachinePressureNotice, type PressureCrowd } from '../lib/machine-pressure-notice.ts';
-import { inLine, mostMemory } from '../lib/start-line-facts.ts';
+import { inLine, type LineFerret, mostMemory } from '../lib/start-line-facts.ts';
+import { StartLineNotice } from '../lib/start-line-notice.ts';
 import { SettingsUnreadNotice } from '../lib/settings-unread-notice.ts';
 import type { WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -31,9 +32,8 @@ function register({
   | 'terminals'
 >) {
   /** Who waits in the line, and who uses the most memory. What cannot be read is left out: the notice says what is known. */
-  const crowdNow = async (): Promise<PressureCrowd> => {
+  const crowdNow = async (all: readonly LineFerret[]): Promise<PressureCrowd> => {
     if (kernel.loop?.machineHold?.()?.holdStarts !== true) return { waiting: 0 };
-    const all = await ferrets.list().catch(() => []);
     const memory = await terminals()
       ?.ferretMemory?.()
       .catch(() => undefined);
@@ -50,6 +50,13 @@ function register({
   const pressureNotice = new MachinePressureNotice({
     notices: machineNotices,
     index: new StateListedNotices(kernel.state),
+    armed: async () => !stopped && (await currentConfig()).enabled,
+    nowMs,
+  });
+
+  // Room, but nobody of the line starts: one owner item while that lasts.
+  const startLineNotice = new StartLineNotice({
+    notices: machineNotices,
     armed: async () => !stopped && (await currentConfig()).enabled,
     nowMs,
   });
@@ -74,7 +81,13 @@ function register({
         looking = true;
         try {
           syncLoad();
-          await pressureNotice.sync(kernel.loop?.machineHold?.(), kernel.loop?.machineStrain?.(), await crowdNow());
+          const all = await ferrets.list().catch(() => undefined);
+          await pressureNotice.sync(
+            kernel.loop?.machineHold?.(),
+            kernel.loop?.machineStrain?.(),
+            await crowdNow(all ?? []),
+          );
+          await startLineNotice.sync(kernel.loop?.machineHold?.(), all);
           await settingsNotice.sync(configStore.unread() !== undefined);
         } catch (error) {
           kernel.log.warn('warden: the machine pressure notice could not be updated', { error: String(error) });
