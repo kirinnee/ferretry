@@ -10094,6 +10094,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/git-accounts/gh/let",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/git-accounts/gh/run",
       "minimum": "operator",
       "caller": "any",
@@ -10139,6 +10155,22 @@
       "demand": {
         "capability": "secrets",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/git-accounts/ssh/let",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
       }
     },
     {

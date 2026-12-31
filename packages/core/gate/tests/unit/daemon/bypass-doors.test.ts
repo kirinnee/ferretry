@@ -6,6 +6,7 @@
 import { expect, test } from 'bun:test';
 import {
   type ApiRequest,
+  type CallContext,
   headersFrom,
   jsonResponse,
   type PluginId,
@@ -30,6 +31,9 @@ test('every person-only door stands in the table exactly once, and the table nam
 
 /** One path a template takes. */
 const pathOf = (template: string): string => template.replace(/\*\w+/u, 'rest').replaceAll(/:\w+/gu, 'one');
+
+const GH = 'POST /v1/git-accounts/gh/run';
+const LET = '/v1/git-accounts/gh/let';
 
 function machine() {
   const w = world();
@@ -71,17 +75,36 @@ function machine() {
     {
       sockets: [],
       memberRoutes: [],
-      routes: [...declared.values()]
-        .filter(route => route.caller === 'person')
-        .map(route => ({
-          ...(route as RouteDescriptor),
+      routes: [
+        {
+          ...(declared.get(GH) as RouteDescriptor),
           idempotent: undefined as never,
-          owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
-          handle: async ({ request: call }) => {
-            ran.push(`${call.method} ${call.path} ${await call.text()}`);
-            return jsonResponse({ ok: true });
+          owner: {
+            plugin: 'git-accounts' as PluginId,
+            title: 'Git accounts',
+            serving: () => ({ kind: 'serving' as const }),
           },
-        })),
+          // The gh of a pane reads a sentence, never a 403: the door itself says that a person would get past it.
+          handle: async (context: CallContext) => {
+            context.wouldPass?.({
+              act: 'to run “gh project item-add”',
+              instead: { method: 'POST', path: LET, body: { a: 1 } },
+            });
+            return jsonResponse({ refused: 'That row is off.' });
+          },
+        },
+        ...[...declared.values()]
+          .filter(route => route.caller === 'person')
+          .map(route => ({
+            ...(route as RouteDescriptor),
+            idempotent: undefined as never,
+            owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
+            handle: async ({ request: call }: CallContext) => {
+              ran.push(`${call.method} ${call.path} ${await call.text()}`);
+              return jsonResponse({ ok: true });
+            },
+          })),
+      ],
     },
   );
   way.start();
@@ -152,6 +175,20 @@ test('Allow at every door that can be asked for runs the very call once, as the 
     await m.press('A1').catch(() => undefined);
     expect([key, m.ran.length]).toEqual([key, 1]);
   }
+});
+
+test('a no that is a plain answer carries the line too, and Allow goes to the door of the person', async () => {
+  const m = machine();
+  const answer = await m.asFerret('POST', '/v1/git-accounts/gh/run');
+  expect(answer.status).toBe(200);
+  const { refused } = JSON.parse(answer.body) as { refused: string };
+  expect(refused).toStartWith('That row is off. ');
+  const code = /fy bypass ([a-z0-9]{6}) --why/u.exec(refused)?.[1];
+  const own = request({ method: 'POST', path: '/v1/bypass', bearer: FERRET_TOKEN });
+  await m.way.ask({ code, why: 'It is needed.' }, 'F12' as never, own);
+  const outcome = await m.press('A1').catch((error: unknown) => (error as { code?: string }).code);
+  // Letting a command out as the person needs their passkey when they are away from the machine; nothing ran before it.
+  expect([outcome, m.ran]).toEqual(['grant_step_up_required', []]);
 });
 
 test('a person who is refused gets the bare no: the line is for ferrets', async () => {

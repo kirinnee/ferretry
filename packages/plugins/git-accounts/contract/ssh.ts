@@ -45,7 +45,7 @@ export const GitSshAnswerSchema = z.union([
      */
     createOnly: z.string().min(1).max(1000).optional(),
   }),
-  z.strictObject({ refused: z.string().min(1).max(1000) }),
+  z.strictObject({ refused: z.string().min(1).max(1400) }),
 ]);
 export type GitSshAnswer = z.infer<typeof GitSshAnswerSchema>;
 
@@ -67,6 +67,17 @@ export const GitSshAskRequestSchema = z.strictObject({
   to: PushOidSchema,
 });
 export type GitSshAskRequest = z.infer<typeof GitSshAskRequestSchema>;
+
+/**
+ * `POST /v1/git-accounts/ssh/let`: a person lets one refused push (or other Git command over ssh) of one ferret through, once. `change`: the
+ * refusal was about this change of a protected branch, and the yes is for no other.
+ */
+export const GitSshLetRequestSchema = z.strictObject({
+  ferret: z.string().min(1).max(160),
+  ...GitSshRequestSchema.shape,
+  change: GitSshAskRequestSchema.omit({ argv: true }).optional(),
+});
+export const GitSshLetAnswerSchema = z.strictObject({ told: z.string().min(1).max(300) });
 
 export const GitSshAskAnswerSchema = z.union([
   z.strictObject({ allowed: z.literal(true) }),

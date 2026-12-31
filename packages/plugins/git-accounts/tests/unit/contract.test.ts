@@ -243,9 +243,11 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/:provider/token',
       'POST /v1/git-accounts/gh-program',
+      'POST /v1/git-accounts/gh/let',
       'POST /v1/git-accounts/gh/run',
       'POST /v1/git-accounts/ssh/ask',
       'POST /v1/git-accounts/ssh/check',
+      'POST /v1/git-accounts/ssh/let',
       'POST /v1/git-accounts/ssh/pushed',
       'PUT /v1/git-accounts/:id/backup/:owner',
       'PUT /v1/git-accounts/merge-grants/:ferret',
@@ -256,6 +258,9 @@ describe('git-accounts manifest', () => {
       byKey.get('POST /v1/git-accounts/gh/run')?.capability?.axis,
       byKey.get('POST /v1/git-accounts/gh/run')?.caller,
     ]).toEqual(['use', 'any']);
+    // The yes to a refused command or push (docs/bypass.md) is a person's alone.
+    for (const key of ['POST /v1/git-accounts/gh/let', 'POST /v1/git-accounts/ssh/let'])
+      expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);
     expect(byKey.get('GET /v1/git-accounts')?.capability?.axis).toBe('use');
     // What stands allowed for a while: a person's to read and to take back.
     for (const key of ['GET /v1/git-accounts/gh-leaves', 'DELETE /v1/git-accounts/gh-leaves/:ask'])
