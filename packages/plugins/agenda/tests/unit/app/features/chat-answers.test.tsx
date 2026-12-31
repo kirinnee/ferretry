@@ -10,6 +10,7 @@ import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { AskFull, AskRow } from '../../../../contract/index.ts';
 import type { ItemAtBox } from '../../../../app/features/agenda/chat-answers.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
+import { CLOSED_ITEMS_KEY } from '../../../../app/lib/closed-items.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -37,6 +38,7 @@ let mounted: Mounted | null = null;
 let release: (() => void) | undefined;
 beforeEach(() => {
   clock = installManualClock();
+  globalThis.localStorage.clear();
   goTo('/');
 });
 afterEach(async () => {
@@ -789,7 +791,6 @@ describe('what is typed in the chat’s box', () => {
       if (words === '') state.begun = undefined;
       else if (state.draft === '') state.begun = performance.now(); // not-a-budget: the moment the first letter was typed
       state.draft = words;
-      await interact(() => told.at(-1)?.onWords?.(words));
       await settle();
     };
     /** What was asked for has come, and stands in what the box is told. */
@@ -798,17 +799,7 @@ describe('what is typed in the chat’s box', () => {
       await interact(() => clock.advance(100));
       await spin();
     };
-    /** How many items were read since the last time this was asked. */
-    let counted = 0;
-    const reads = (): number => {
-      const all = world.table.world.daemon.asked.filter(({ route }) =>
-        ['GET /v1/agenda/asks/:ask', 'GET /v1/agendas/:id'].includes(route),
-      ).length;
-      const since = all - counted;
-      counted = all;
-      return since;
-    };
-    return { world, root, told, send, type, settle, reads };
+    return { world, root, told, send, type, settle };
   };
   /** Whether these words are taken for the answer of the item, which then sleeps; else they go with it and it stays open. */
   const takes = (told: readonly AtBox[], words: string): boolean => told.at(-1)?.answer?.takes(words) === true;
@@ -818,14 +809,13 @@ describe('what is typed in the chat’s box', () => {
     { id: 'monday', label: 'Monday' },
   ];
 
-  it('is the reply to the one item that waits: the words go to its round, once, and the box is empty', async () => {
+  it('is the reply to the one item whose question stands there: the words go to its round, once, and the box is empty', async () => {
     const state = { draft: '' };
     const { world, told, send, type } = await over(state);
     expect(told.at(-1)).toMatchObject({
       title: 'Tonight or Monday?',
       about: [{ item: { id: 'A1', questions: [{ choices: CHOICES }] } }],
     });
-    expect(told.at(-1)?.says, 'under answers that can be pressed the chat has its own words').toBeUndefined();
     expect(() => told.at(-1)?.answer?.send(), 'nothing to send').toThrow('Write your answer first.');
     await type('Neither, please');
     expect([takes(told, 'Neither, please'), takes(told, 'x'.repeat(2_049))]).toEqual([true, false]);
@@ -883,68 +873,47 @@ describe('what is typed in the chat’s box', () => {
     expect(takes(told, 'Both')).toBe(true);
   });
 
-  it('answers nothing while it is not known that no other item waits: a list cut short', async () => {
-    const { told } = await over({ draft: '' }, [agenda(6)], {}, 'more');
-    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A6' } }]);
-    expect(told.at(-1)?.answer).toBeUndefined();
-  });
-
   const formRound = {
     type: 'form',
     fields: [{ id: 'bed', label: 'Which bed?', type: 'text' }],
   };
-  const EACH: readonly (readonly [string, Record<string, unknown>])[] = [
-    ['four choices', roundOf({}, { options: ['a', 'b', 'c', 'd'].map(id => ({ id, label: id })) })],
-    ['a form', { ...roundOf(), action: formRound, agenda: { ...roundOf().agenda, rounds: [{ action: formRound }] } }],
-    ['a to-do', roundOf({ page: { type: 'todo' }, action: { type: 'got-it' } })],
+  const UNSEEN: readonly (readonly [string, readonly AskFull[], Record<string, unknown>, string | null])[] = [
+    ['a list cut short', [agenda(6)], {}, 'more'],
+    [
+      'four choices',
+      [agenda(1)],
+      { A1: roundOf({}, { options: ['a', 'b', 'c', 'd'].map(id => ({ id, label: id })) }) },
+      null,
+    ],
+    [
+      'a form',
+      [agenda(1)],
+      { A1: { ...roundOf(), action: formRound, agenda: { ...roundOf().agenda, rounds: [{ action: formRound }] } } },
+      null,
+    ],
+    ['a to-do', [agenda(1)], { A1: roundOf({ page: { type: 'todo' }, action: { type: 'got-it' } }) }, null],
+    ['an item that could not be read', [agenda(1)], { A1: undefined }, null],
+    ['a Request on the item', [agenda(1)], { A1: roundOf({ requests: [{ id: 'A3', state: 'open' }] }) }, null],
+    ['a right', [question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' })], {}, null],
+    ['two items', [agenda(1), agenda(2, { title: 'Which colour?' })], {}, null],
+    ['twenty-five items', Array.from({ length: 25 }, (_, at) => agenda(at + 1)), {}, null],
   ];
-  for (const [name, round] of EACH)
-    it(`is the reply to ${name} too, which shows no buttons here`, async () => {
-      const { world, root, told, send, type } = await over({ draft: '' }, [agenda(1)], { A1: round });
+  for (const [name, asks, rounds, next] of UNSEEN)
+    it(`is an ordinary message where no question stands over the box: ${name}`, async () => {
+      const { world, root, told, type } = await over({ draft: '' }, asks, rounds, next);
+      await type('how far are you?');
       expect(strip(root)).toBeNull();
-      expect(told.at(-1)?.says).toBe('Answer this item');
-      await type('as you like');
-      await send();
-      expect(world.sent).toMatchObject([{ body: { reply: { type: 'words', text: 'as you like' } } }]);
+      expect(
+        told.filter(each => each !== undefined),
+        'the box is told of no item',
+      ).toEqual([]);
+      expect(root.querySelector('[data-agenda-line]'), 'the number stays').not.toBeNull();
+      expect(world.sent).toEqual([]);
     });
 
-  const deletes = {
-    type: 'form',
-    fields: [
-      { id: 'where', label: 'Which folder?', type: 'text' },
-      { id: 'also', label: 'Delete the backups too?', type: 'text' },
-    ],
-  };
-  const FORM_DELETES = {
-    ...roundOf(),
-    action: deletes,
-    agenda: { ...roundOf().agenda, rounds: [{ action: deletes }] },
-  };
-  const means = {
-    type: 'form',
-    fields: [
-      {
-        id: 'how',
-        label: 'What first?',
-        type: 'one',
-        options: [{ label: 'Tidy up', description: 'It deletes the backups.' }, { label: 'Look' }],
-      },
-    ],
-  };
-  const FORM_MEANS = { ...roundOf(), action: means, agenda: { ...roundOf().agenda, rounds: [{ action: means }] } };
-  const STEP_COSTS = {
-    type: 'todo',
-    steps: [{ id: 'one', text: 'Take the bigger plan', detail: 'It costs $20 a month.' }],
-  };
-  const STEPS = { type: 'todo', steps: [{ id: 'one', text: 'Delete the old list' }] };
   const HEAVY: readonly (readonly [string, AskFull, Record<string, unknown>])[] = [
     ['its title deletes', agenda(1, { title: 'Delete the backups?' }), roundOf()],
-    ['its question deletes', agenda(1), roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } })],
     ['an answer buys', agenda(1), roundOf({}, { options: [{ id: 'buy', label: 'Buy it' }] })],
-    ['a field of its form deletes', agenda(1, { title: 'Two things about the old pictures' }), FORM_DELETES],
-    ['a choice of its form means deleting', agenda(1, { title: 'Two things about the old pictures' }), FORM_MEANS],
-    ['a step of its to-do deletes', agenda(1), roundOf({ page: STEPS }, { type: 'got-it' })],
-    ['a step of its to-do costs money', agenda(1), roundOf({ page: STEP_COSTS }, { type: 'got-it' })],
   ];
   for (const [name, ask, round] of HEAVY)
     it(`goes with the item and answers nothing by itself where ${name}: it stays open, and the ferret reads what was meant`, async () => {
@@ -954,178 +923,69 @@ describe('what is typed in the chat’s box', () => {
       expect(told.at(-1)?.about[0].needsPress, 'no right: the ferret may act on clear words').toBeUndefined();
     });
 
-  it('is one reply that names every item when several wait, each with what it asked, and answers none', async () => {
-    const { world, told, type, settle } = await over({ draft: '' }, [
-      agenda(1),
-      agenda(2, { title: 'Which colour?' }),
-      question(3, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1', title: 'Merge it?' }),
-    ]);
-    await type('yes, and paint it red');
-    const now = told.at(-1);
-    expect(now?.answer, 'no item is answered by it, so none sleeps').toBeUndefined();
-    expect(now?.says).toBe('Answer these 3 items');
-    expect(now?.about.map(({ item, needsPress }) => [item.id, item.questions[0]?.choices.length, needsPress])).toEqual([
-      ['A1', 2, undefined],
-      ['A2', 2, undefined],
-      ['A3', 2, true],
-    ]);
-    clock.advance(1);
-    world.list(agenda(2, { title: 'Which colour?' }));
-    await settle();
-    expect(
-      told.at(-1)?.about.map(({ item }) => item.id),
-      'one is left',
-    ).toEqual(['A2']);
-    expect(takes(told, 'yes, and paint it red'), 'written while others waited: for which one?').toBe(false);
-    await type('');
+  it('words begun while two waited answer nothing when one of them is left; new ones do', async () => {
+    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('red');
-    expect(takes(told, 'red'), 'written under it alone').toBe(true);
-  });
-
-  it('reads nothing of several items before he writes, then each once, and anew only the one that changed', async () => {
-    const many = Array.from({ length: 25 }, (_, at) => agenda(at + 1));
-    const { world, told, type, settle, reads } = await over({ draft: '' }, many);
-    const opening = reads();
-    world.changed('A7');
+    clock.advance(1);
+    world.list(agenda(2));
     await settle();
-    const before = reads();
-    await type('b');
-    const letter = reads();
-    expect(told.at(-1)?.about.map(({ item }) => item.questions[0]?.choices.length)).toEqual(many.map(() => 2));
-    await type('both');
-    const letters = reads();
-    world.changed('A99');
-    await settle();
-    const foreign = reads();
-    world.changed('A7');
-    await settle();
-    const own = reads();
-    console.log(
-      `25 waiting, items read: opening ${opening}, a change ${before}, first letter ${letter}, foreign change ${foreign}`,
-    );
-    expect({ opening, before, letter, letters, foreign, own }).toEqual({
-      opening: 0,
-      before: 0,
-      letter: 25,
-      letters: 0,
-      foreign: 0,
-      own: 1,
-    });
-  });
-
-  it('is never a yes: under a Request, a right and an older kind of question it goes as words about the item, which stays open', async () => {
-    const pressed: readonly (readonly [AskFull, unknown, true | undefined])[] = [
-      [agenda(1), roundOf({ request: { yes: ['tonight'] } }), true],
-      [agenda(1), roundOf({ requests: [{ id: 'A3', state: 'open' }] }), true],
-      [question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' }), undefined, true],
-      [question(1), undefined, undefined],
-    ];
-    for (const [ask, round, needsPress] of pressed) {
-      const { told } = await over({ draft: 'yes' }, [ask], round === undefined ? {} : { A1: round });
-      expect(told.at(-1)?.answer).toBeUndefined();
-      expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A1' } }]);
-      expect(told.at(-1)?.about[0].needsPress).toBe(needsPress);
-      await mounted?.unmount();
-      release?.();
-    }
-  });
-
-  it('asks for what could not be read again when he begins anew or half a minute later, never at each letter', async () => {
-    const many = Array.from({ length: 25 }, (_, at) => agenda(at + 1));
-    const none = Object.fromEntries(many.map(({ id }) => [id, undefined]));
-    const { type, settle, reads } = await over({ draft: '' }, many, none);
-    for (const words of ['t', 'te', 'ten', 'ten ', 'ten l', 'ten le', 'ten let', 'ten lett', 'ten lette', 'ten letter'])
-      await type(words);
-    // Drawn anew for another reason too.
-    expect(reads()).toBe(25);
+    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A2' } }]);
+    expect(takes(told, 'red'), 'written while others waited: for which one?').toBe(false);
     await type('');
-    await type('a');
-    expect(reads()).toBe(25);
-    clock.advance(31_000);
-    await type('an');
-    await settle();
-    expect(reads()).toBe(25);
+    await type('Monday');
+    expect(takes(told, 'Monday')).toBe(true);
   });
 
-  it('names an item by its title until it was read', async () => {
-    const { told } = await over({ draft: '' }, [agenda(1)], { A1: undefined });
-    expect(told.at(-1)?.about).toEqual([{ item: { id: 'A1', title: 'Tonight or Monday?', questions: [] } }]);
+  it('goes as words about an older kind of question, which takes a press', async () => {
+    const { told } = await over({ draft: 'yes' }, [question(1)]);
     expect(told.at(-1)?.answer).toBeUndefined();
-  });
-
-  it('is never a yes to what the program asks, also where its question could not be read', async () => {
-    // Numbers of its own: another file puts A1 of this machine away, and what was put away is named again only once it was read and asks something else.
-    const asks = [agenda(31, { raisedBy: 'daemon', raiser: 'board' }), agenda(32)];
-    for (const items of [asks.slice(0, 1), asks]) {
-      const { told, type } = await over({ draft: '' }, items, { A31: undefined, A32: undefined });
-      await type('yes');
-      expect(told.at(-1)?.about.map(({ needsPress }) => needsPress)).toEqual(
-        items.map(({ id }) => (id === 'A31' ? true : undefined)),
-      );
-      await mounted?.unmount();
-      release?.();
-    }
+    expect(told.at(-1)?.about).toMatchObject([{ item: { id: 'A1' } }]);
   });
 
   it('is told once for a list that says the same again: the box is not drawn over and over', async () => {
-    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
-    await type('both');
+    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1)]);
+    await type('Monday');
     const before = told.length;
-    world.list(agenda(1), agenda(2));
+    world.list(agenda(1));
     await settle();
     expect(told.length).toBe(before);
   });
 
-  it('names an item that really changed by its title, never with the old choices, until it is read anew', async () => {
-    // Numbers of its own: what another file of this run put away stays away.
-    const { world, told, type, settle } = await over({ draft: '' }, [agenda(33), agenda(34)]);
-    await type('both');
-    expect(told.at(-1)?.about.map(({ item }) => item.questions.length)).toEqual([1, 1]);
-    world.table.world.daemon.agendas.A33 = undefined;
-    world.list(agenda(33, { title: 'Friday or Sunday?' }), agenda(34));
+  it('is no reply any more once a second item comes', async () => {
+    const { world, told, settle } = await over({ draft: '' }, [agenda(1)]);
+    expect(told.at(-1)).toBeDefined();
+    world.list(agenda(1), agenda(2));
     await settle();
-    expect(told.at(-1)?.about.map(({ item }) => [item.title, item.questions.length])).toEqual([
-      ['Friday or Sunday?', 0],
-      ['Tonight or Monday?', 1],
-    ]);
+    expect(told.at(-1)).toBeUndefined();
   });
 
-  it('keeps the question and the choices it has when reading them anew fails, also when he empties the box and begins again', async () => {
-    const { world, told, type, settle, reads } = await over({ draft: '' }, [agenda(1), agenda(2)]);
-    await type('both');
-    const asks = () => told.at(-1)?.about.map(({ item }) => item.questions.length);
-    expect(asks()).toEqual([1, 1]);
-    world.table.world.daemon.agendas.A1 = undefined;
-    reads();
-    world.changed('A1');
-    await settle();
-    expect([reads(), asks()]).toEqual([1, [1, 1]]);
-    await type('');
-    await type('both, please');
-    expect([reads(), asks()]).toEqual([1, [1, 1]]);
-  });
-
-  it('is no reply to an item that ended between the typing and the press', async () => {
-    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
-    await type('both');
-    expect(told.at(-1)?.about.map(({ item }) => item.id)).toEqual(['A1', 'A2']);
-    world.table.world.daemon.agendas.A1 = roundOf({ id: 'A1', state: 'answered' });
-    world.changed('A1');
-    await settle();
-    expect(told.at(-1)?.about.map(({ item }) => item.id)).toEqual(['A2']);
-  });
-
-  it('is no reply to an item that was put away; the item stays, and is replied to again when it asks something else', async () => {
+  it('is an ordinary message once the question is closed, also after a reload; it stands there again when the item asks something else', async () => {
     const { world, root, told } = await over({ draft: '' }, [agenda(4)]);
     await click(root, '[data-chat-answers-away]');
     expect(strip(root)).toBeNull();
     expect(told.at(-1)).toBeUndefined();
     expect(world.sent, 'nothing is answered').toEqual([]);
     expect(root.querySelector('[data-agenda-line]'), 'the number stays').not.toBeNull();
-    world.table.world.daemon.agendas.A4 = roundOf({ id: 'A4', etag: 'etag-2' }, { recommended: 'tonight' });
+    // The page is loaded anew: what this device keeps is all that is known.
+    await mounted?.unmount();
+    expect(globalThis.localStorage.getItem(CLOSED_ITEMS_KEY), 'on the device').toContain('A4');
+    told.length = 0;
+    const again = await draw(world, { itemAtBox: item => void told.push(item) });
+    expect(strip(again)).toBeNull();
+    expect(told).toEqual([]);
+    // News in its text is no new question.
+    world.table.world.daemon.agendas.A4 = roundOf({
+      id: 'A4',
+      etag: 'etag-1b',
+      agenda: { ...roundOf().agenda, whereWeAre: 'Half done.' },
+    });
     world.list(agenda(4, { version: 5 }));
     await spin();
-    expect(strip(root)).not.toBeNull();
+    expect(strip(again)).toBeNull();
+    world.table.world.daemon.agendas.A4 = roundOf({ id: 'A4', etag: 'etag-2' }, { recommended: 'tonight' });
+    world.list(agenda(4, { version: 6 }));
+    await spin();
+    expect(strip(again)).not.toBeNull();
     expect(told.at(-1)?.title).toBe('Tonight or Monday?');
   });
 });

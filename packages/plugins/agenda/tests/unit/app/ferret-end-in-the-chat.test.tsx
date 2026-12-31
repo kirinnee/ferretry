@@ -260,10 +260,12 @@ describe('the end of one ferret’s items', () => {
     await spin();
     expect(root.querySelector('[data-chat-answers]')).toBeNull();
     expect(end(root)).toBeNull();
-    // Away to another ferret and back: it opens by itself like any that waits.
+    // Away to another ferret and back: he closed it here, so it stays closed. The number stays.
     await go(chatOf('ferret-2'));
     await go(chatOf('ferret-1'));
-    expect(shown(root)).toBe('A1');
+    expect(shown(root)).toBeUndefined();
+    expect(root.querySelector('[data-chat-answers]')).toBeNull();
+    expect(root.querySelector('[data-agenda-badge]')?.textContent).toBe('1');
   });
 
   it('says that nothing more comes once the one he skipped is answered over the box', async () => {
