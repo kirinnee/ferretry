@@ -11,7 +11,7 @@ export interface ContextFiles {
 
 /** What ddd adds to a task's plan, to the start of its ferret and to the verbs. It says nothing of a thing nobody named a context for. */
 export function dddPlaces(things: Things, files: ContextFiles, binary: string): PlaceSource {
-  /** The projects whose missing or unreadable file was told: once each while the daemon runs, never after every verb. */
+  /** What was told of a project's file, by project AND line: a missing file once, a broken one once, never after every verb while the daemon runs. */
   const told = new Set<string>();
   return {
     async planLines({ task }) {
@@ -36,9 +36,12 @@ export function dddPlaces(things: Things, files: ContextFiles, binary: string): 
       const { contexts, notes } = await files.read(ferret as FerretId);
       if (contexts.length > 0) return askForMark(contexts, task.id, verb, binary);
       const project = task.project ?? '';
-      if (told.has(project)) return undefined;
-      told.add(project);
-      return notes[0];
+      const line = notes[0];
+      if (line === undefined) return undefined;
+      const key = `${project}\n${line}`;
+      if (told.has(key)) return undefined;
+      told.add(key);
+      return line;
     },
   };
 }
