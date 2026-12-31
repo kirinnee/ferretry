@@ -41,8 +41,6 @@ export default fragment({
       { hook: FerretChanged },
       // A stop is being attempted: the unlocked attachments are zeroed whether or not it then succeeds.
       { hook: FerretStopping },
-      // The harness reports a finished turn: the end of a launch's round no look saw at work (`turn.ended`).
-      { hook: FerretSignal },
       // What a launch says about hypermedia: only a switch the owner set (a ferret with none keeps its mode default).
       { hook: LaunchParts },
       // The files a start was given (`fy start -f`): this plugin owns attachments, so it is THE one provider that plans
@@ -70,6 +68,8 @@ export default fragment({
       { hook: ConversationStage, key: CONVERSATION_STAGE_KEY },
       // A ferret's conversation as a Device Sync object (`conversation:<ferretId>`), served from the Tail mirror (FT-14).
       { hook: SyncObjects },
+      // The harness reports a finished turn: the end of a launch's round no look saw at work (`turn.ended`).
+      { hook: FerretSignal },
     ],
     offers: [
       { hook: MessageBeforeSend },

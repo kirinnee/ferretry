@@ -61,12 +61,11 @@ describe('conversation manifest', () => {
       expect(route.guard).toEqual({ none: expect.stringContaining('positional edits need the raw text') });
     }
   });
-  test('takes sitrep lines, ferret.changed, ferret.stopping, ferret.signal, launch.parts, opening.attachments, ask.delivery, ask.owner-words, reference.catalog for the : and @ menus, mailbox.host and sync.objects; offers message.before-send, turn.ended, search.sources, transcript.parsers, conversation.launch-record and reference.catalog', () => {
+  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, ask.owner-words, reference.catalog for the : and @ menus, mailbox.host, sync.objects and ferret.signal; offers message.before-send, turn.ended, search.sources, transcript.parsers, conversation.launch-record and reference.catalog', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'sitrep.lines',
       'ferret.changed',
       'ferret.stopping',
-      'ferret.signal',
       'launch.parts',
       'opening.attachments',
       'ask.delivery',
@@ -77,6 +76,7 @@ describe('conversation manifest', () => {
       'turn.question-open',
       'conversation.stage',
       'sync.objects',
+      'ferret.signal',
     ]);
     expect(manifest.hooks.takes[11]?.key).toBe('conversation');
     expect(manifest.hooks.takes[9]?.key).toBe('ferret');

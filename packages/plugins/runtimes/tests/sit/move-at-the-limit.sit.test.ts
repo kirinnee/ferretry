@@ -115,27 +115,24 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
       (await readFile(path.join(world.daemon.home, 'logs/fyd.log'), 'utf8'))
         .split('\n')
         .filter(line => line.includes('conversation.turn_ended') && line.includes(id)).length;
-    /** At rest, and no end more than these after the looks of some seconds. */
+    const toldAtLeast = async (id: string, count: number): Promise<void> =>
+      await met(`${String(count)} ends told of ${id}`, async () => (await ends(id)) >= count);
+    /** At rest after the looks of some seconds, and exactly these ends told of it since it was started. */
     const restsWith = async (id: string, count: number): Promise<void> => {
       await world.state(id, 'idle');
-      await met(`${String(count)} ends told`, async () => (await ends(id)) >= count);
       await Bun.sleep(4_000);
       expect([id, await ends(id), (await world.read(id)).state]).toEqual([id, count, 'idle']);
     };
 
-    // A start with words: one round, however short.
+    // One is started with words: its round is told, however short. One without a word sits idle and ended nothing.
     const asked = await world.ferret('second', 'Say when it is done.');
     plan(asked, [{ say: 'It is done.' }]);
-    await met('it was asked', () => heard(asked, 'Say when it is done.') !== undefined);
-    await restsWith(asked, 1);
-
-    // A start without a word sits idle and ended nothing; its first message makes its first round.
     const silent = await world.ferret('second', '', { mode: 'interactive', prompt: undefined });
     plan(silent, []);
+    await toldAtLeast(asked, 1);
     await restsWith(silent, 0);
     await world.send(silent, 'Good morning.');
-    await met('it was greeted', () => heard(silent, 'Good morning.') !== undefined);
-    await restsWith(silent, 1);
+    await toldAtLeast(silent, 1);
 
     // Moved, then stopped and brought back, with nothing said to it: its old round does not end again.
     await world.ok('POST', `/v1/ferrets/${silent}/move`, { agent: 'on-first' }, crypto.randomUUID());
@@ -145,8 +142,9 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     await world.ok('POST', `/v1/ferrets/${silent}/resume`, {}, crypto.randomUUID());
     await restsWith(silent, 1);
     await world.send(silent, 'And good night.');
-    await met('it was told good night', () => heard(silent, 'And good night.') !== undefined);
+    await toldAtLeast(silent, 2);
     await restsWith(silent, 2);
+    expect(await ends(asked)).toBe(1);
     for (const id of [asked, silent]) await world.ok('POST', `/v1/ferrets/${id}/stop`, {});
   });
 
