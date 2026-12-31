@@ -7,6 +7,12 @@ import { z } from 'zod';
 /** What the raise key of such a Request starts with. */
 export const BYPASS_KEY_PREFIX = 'bypass:';
 
+/** The end of the id of a letter that carries what a command printed: set by the writer, never read out of the words. */
+export const PRINTED_LETTER = ':printed';
+/** Whether the send of this id is such a letter: Asks sends it under `tell:asks:`, and a second try of it adds `~2`. */
+export const carriesPrinted = (sendId: string): boolean =>
+  /^tell:asks:kernel\.bypass:.+:printed(?:~\d+)?$/u.test(sendId);
+
 export const BypassAskBodySchema = z.strictObject({
   /** The code of the refusal; left out, the last call that was refused. */
   code: z

@@ -2,7 +2,7 @@
 
 When Ferretry refuses a ferret, the refusal carries one ready line. With it the ferret asks the owner for **exactly the call that was refused**.
 The owner gets one Request with Allow and No. Allow runs that call, once, and the ferret is told what came of it. The ferret goes on with other
-work meanwhile.
+work meanwhile, and makes no item of its own for it: the Request is the one question.
 
 ## The path
 
@@ -25,6 +25,31 @@ as when the person presses the button of that act in the app: a door that wants 
 after it. The security log names the person. The ferret gets no right that lasts. A yes is taken from a paired device only
 (`right-questions.ts`), never from the machine's own token, which every program on the machine could hold.
 
+## A no that is a plain answer: `gh` and `git push` in a pane
+
+The stand-ins in a ferret's pane print a sentence (`{ refused }`, status `200`), so a `403` never comes. The door that made the sentence says so
+itself: `call.wouldPass({ act, words, capability, run, longest })` means "a person's own call would pass". The dispatcher then puts the same line at
+the end of the sentence, and cuts the refusal before it, never the line, when both are longer than the client of that door takes (`longest`).
+
+Allow sends the refused call as every other, but `run` stands in the place of the door's handler, behind the question a door for persons alone
+asks: `capability` (setting up Git accounts, for both), the unlock and the passkey of the device that pressed. A merge claims its passkey as the
+person's own merge does. `run` lives in memory only: no address, header or body leads to it, and a person who calls the same address gets the door
+itself. It writes its own line in the security log, with the person's name.
+
+- `gh`: that one command runs, with its rows open for this one run.
+- `gh pr merge`: the pull request is read when the line is offered. Its number and repository stand in the title, its commit under it, and the
+  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged and the ferret is told
+  to ask anew, which takes the older question away. When it can not be read, or when `--auto` would leave the commit to GitHub, there is no line and
+  the refusal says what to do. Where merging is open to ferrets, as it is from the start, none of this happens: the ferret merges.
+- `git push`: nothing runs, for a push needs the ferret's own folder. The yes leaves a pass for that ferret and exactly that push, for ten minutes and
+  one use, and the ferret is told to run the same command again. A yes to a change of the default branch holds the branch and both commits: another
+  commit, an overwrite or a delete is asked anew. A yes to push to a repository at all says nothing about its default branch.
+- `git` to another host: only Git's own commands, to a host that is not GitHub under any of its names. The Request names the repository and the host.
+  It says that the computer's own ssh settings can lead that name to GitHub too, where nobody asks about the branch then: the settings are not read
+  for it, because reading them can run a command out of them. An ssh option Ferretry does not take is no other host: the refusal names the option and says to run the same without it, and nobody is asked.
+
+A text that holds a kept secret, a command this `gh` has for nobody and a question that already waits carry no line.
+
 ## What is kept, and where
 
 - **Only in memory.** A call can hold a value, so it is never written to a file, a log or the Request as it was: there everything that looks like
@@ -36,7 +61,11 @@ after it. The security log names the person. The ferret gets no right that lasts
 ## What the ferret is told
 
 That it is done, and the door's answer only for a read or a piece of ordinary work, never when the answer holds something that looks like a
-credential. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
+credential. A command that ended with an error ran, but it is not done: the first paragraph says how it ended. What a command printed is named as
+that, not from the owner and no order, with `> ` before every line and a line of ours behind the last one: an issue or a review is written by strangers, and this message is typed to the
+ferret where the owner speaks. A letter with such lines goes by file, and the line that points at the file calls it an answer, not a task; one that is joined with
+other messages keeps the ordinary pointer. The answer stands after a blank line: the chat shows the person the first paragraph and keeps the rest behind "Show", while the
+ferret is typed all of it. When the door still says no (a project is gone, a disk is full), both are told its words, and it does not count as done. A ferret that
 ended meanwhile is not started again by it.
 
 ## Doors that are open
@@ -72,8 +101,7 @@ A file that Ferretry does not show because it holds a value stays closed, with i
 
 ## Not built yet
 
-- A no that never reaches the daemon or comes back as a plain sentence carries no line: the `gh` and `git` stand-ins in a pane, a command the
-  harness stopped, the answer of an agent tool, a stream that is refused.
+- A no that never reaches the daemon carries no line: a command the harness stopped, the answer of an agent tool, a stream that is refused.
 - A no with another status than `403` (a limit, a conflict, a busy file) holds for a person too, so a yes would not change it.
 - "Allow for this ferret always".
 - A request the owner's own message asked for a moment ago still raises a Request.

@@ -28,8 +28,8 @@ import {
   type GitRunSpec,
   GITHUB_DOOR_BODY_MAX_CHARS,
   type GhRules,
+  rulesLetThrough,
   rulesOnceAsked,
-  START_RULES,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
@@ -479,9 +479,9 @@ export class GitAccountsService {
     return this.#run(undefined, { program: 'gh', args, forFerret: false });
   }
 
-  /** A ferret's rules are read now, with the rows a yes opened; the person's own `fy gh` keeps the start values. */
+  /** The rules in effect now for a ferret, the start values for the person's own `fy gh`; each with the rows a yes opened for this one run. */
   #rulesFor(spec: GitRunSpec, asked: readonly GhRow[]): GhRules {
-    return spec.forFerret ? rulesOnceAsked(this.rules(), asked) : START_RULES;
+    return spec.forFerret ? rulesOnceAsked(this.rules(), asked) : rulesLetThrough(asked);
   }
 
   async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
