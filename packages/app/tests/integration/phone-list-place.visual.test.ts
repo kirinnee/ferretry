@@ -4,7 +4,7 @@
  * keeps none otherwise). Scroll far down the list, open a chat, come back, and the same row stands at the same place:
  *   - by the screen's own way (Menu, then the Ferrets place in the drawer),
  *   - by the browser's Back,
- *   - with the first item of the ferret, which opens over its chat by itself: closed by its X, by Back or by a press on the chat's head, once,
+ *   - with the first item of the ferret, which opens over its chat by itself: closed by its X or by Back, once (the item's sheet covers the chat's head),
  *   - from a ferret that has nothing for the person: straight to its chat, and one Back is the list,
  *   - after an old chat, another page and a fresh load (an old chat is not the last word),
  *   - a chat from a link, then its neighbours (the first return puts the ferret in sight, every later one keeps that place).
@@ -127,14 +127,8 @@ const ITEM = '.fy-overlay [data-ask-page]';
 const LEAVE = {
   x: (tab: Page) => tab.locator('[data-ask-close]').click(),
   back: (tab: Page) => tab.goBack(),
-  /** The head of a ferret's chat stays in sight over an item of its OWN: the first press there closes the item, whatever stands under it. */
-  head: async (tab: Page) => {
-    const menu = await tab.locator('button[data-chat-menu]').boundingBox();
-    if (menu === null) throw new Error('no Menu button in sight over the item');
-    await tab.mouse.click(menu.x + menu.width / 2, menu.y + menu.height / 2);
-  },
 } as const;
-/** The chat's head: in sight over the item, never in reach of Tab or a screen reader there, and in use again as soon as the item is gone. */
+/** The chat's head: under the item, never in reach of Tab or a screen reader there, and in use again as soon as the item is gone. */
 const headInUse = (tab: Page): Promise<readonly boolean[]> =>
   tab.evaluate(() =>
     ['[data-chat-menu]', '[data-ferret-header]', '[data-phone-tab-row]'].map(part => {
@@ -228,7 +222,7 @@ describe('the phone list keeps its place after a chat', () => {
     try {
       await ready(tab);
       await toChat(tab, 'zoe'); // opened from the top of the list
-      await leaveItem(tab, 'head', 'zoe');
+      await leaveItem(tab, 'x', 'zoe'); // the item's sheet covers the chat's head: its own X is the way out
       await viaMenu(tab);
       await back(tab);
       await scrollDown(tab);

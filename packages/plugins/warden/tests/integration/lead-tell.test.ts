@@ -12,6 +12,7 @@ import { StateStops } from '../../daemon/adapters/stops-store.ts';
 import { parseStopsMemory } from '../../daemon/lib/stop-points.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { likeMailbox } from '../support/like-mailbox.ts';
 
 /**
  * The lead hears what became of a ferret that died, through the real subsystem: one message through Conversation to the
@@ -65,6 +66,7 @@ function world(
       ok: true,
       value: { ferret, disposition: 'sent', fate: 'accepted', sendId: request.sendId },
     });
+  likeMailbox(conversation, ferrets);
   const { store, asks } = wardenAsks();
   if (options.parent !== undefined)
     ferrets.add({
@@ -350,6 +352,25 @@ describe('a ferret that died, and its lead', () => {
 
     // Assert: the lead teller's message, in the sweep; no stop, so the ladder says nothing
     should(w.ferrets.resumes.map(entry => entry.ferret)).eql([ferretId('dead')]);
+    const typed = await w.typedTo('boss');
+    should(typed).have.length(1);
+    should(typed[0]).containEql('The Warden has started it again');
+    should(await w.notices()).eql([]);
+    should(await w.ownerItems()).eql([]);
+  });
+
+  it('should tell a lead the owner chats with the same, by one ordinary message, and the owner nothing', async () => {
+    // Arrange: Mailbox refuses such a lead the passive notice
+    const w = world({ parent: { mode: 'interactive' } });
+
+    // Act
+    await w.sweep();
+    await w.sweep();
+    const early = await w.typedTo('boss');
+    await w.pass(FIRST_QUESTION_MS);
+
+    // Assert: it waited a minute for others to go with it
+    should(early).eql([]);
     const typed = await w.typedTo('boss');
     should(typed).have.length(1);
     should(typed[0]).containEql('The Warden has started it again');

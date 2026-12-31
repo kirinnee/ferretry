@@ -5,6 +5,7 @@
  *
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
+import { plainWords } from '@ferretry/std';
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { ChevronRight, Link, MessageSquare } from 'lucide-react';
@@ -119,7 +120,7 @@ function TaskHead({
     <header className="fy-board-detail__head" data-section="header">
       <div className="fy-board-detail__headline">
         <h2 className="fy-board-detail__title">
-          {task.title}{' '}
+          {plainWords(task.title)}{' '}
           <ItemNumber
             className="fy-board-detail__id"
             facts={taskNumberFacts(task)}

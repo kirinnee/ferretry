@@ -42,7 +42,7 @@ function register({
   | 'boundedHold'
   | 'currentConfig'
   | 'launchKey'
-> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage'> }) {
+> & { readonly late: Pick<WardenBindings, 'stuckAsker' | 'loop' | 'service' | 'outage' | 'chatLeads'> }) {
   // ── the liveness monitor: what the Warden SEES of each working ferret between sweeps (today's) ────────────────────
   // Each tick takes Terminals' look at the ferret's own pane (masked screen, process tree) and Conversation's digest of
   // its transcript tail; the monitor folds them into the ledger the sus classifiers read and says which ferrets it is
@@ -107,6 +107,10 @@ function register({
       const lead = leadOf(sessionId, new Map(fleet.map(session => [session.config.id, session])));
       if (lead === undefined) {
         said('no live lead');
+        return true;
+      }
+      if (await late.chatLeads.take({ lead, message: `${sessionId}: ${sentence}`, id: sendId, leadOnly: true })) {
+        said('sent');
         return true;
       }
       const sent = await conversation.send(

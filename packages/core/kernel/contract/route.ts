@@ -137,6 +137,12 @@ export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
   /** Served only on a public listener, never on the API listener or inside a sealed session. */
   readonly door?: 'public';
   /**
+   * ONLY A FERRET CALLS THIS ROUTE, and why: its handler refuses every other caller (`ferret_only`), so no page ever calls it. It stays out of the
+   * contract number (`surfaceOf`, scripts/gen/lib/hashes.ts), by which an open page knows that it is too old for its daemon. Left out on every other
+   * route, never written as false: a row over all manifests holds that, the refusal, and that no app names the address.
+   */
+  readonly ferretOnly?: string;
+  /**
    * A non-GET route's repeat rule (CORE-6b, one model in CORE-6d: docs/exactly-once.md), optional until CORE-8 fails a
    * non-GET route with neither this nor `naturallyIdempotent` (a route names one, never both). The id is recorded per
    * `via` for `windowHours` (default 24; agenda answers 168), only a 2xx or an unknown outcome is kept for it, and a client

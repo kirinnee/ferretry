@@ -1,4 +1,4 @@
-import { leadOf } from './lead.ts';
+import { leadsAbove } from './lead.ts';
 import type { WardenSessionView } from './types.ts';
 
 /**
@@ -32,18 +32,9 @@ export interface WaitNotice {
 export const waitLive = (ferret: WardenSessionView): boolean =>
   ferret.hasLiveMonitor && ferret.state.status === 'running' && ferret.state.finishedAt === undefined;
 
-/** All live leads, nearest first. Existing lead routing refuses interactive ancestors and broken lineages. */
+/** All live leads, nearest first. A broken lineage ends the walk. */
 function leads(id: string, fleet: ReadonlyMap<string, WardenSessionView>): readonly string[] {
-  const found: string[] = [];
-  const seen = new Set([id]);
-  let next = leadOf(id, fleet);
-  while (next !== undefined && !seen.has(next)) {
-    seen.add(next);
-    const candidate = fleet.get(next)!;
-    if (waitLive(candidate)) found.push(next);
-    next = leadOf(next, fleet);
-  }
-  return found;
+  return leadsAbove(id, fleet).filter(lead => waitLive(fleet.get(lead)!));
 }
 
 /** A strongly connected group is one loop notice, naming every internal wait, even for overlapping cycles. */
@@ -105,7 +96,7 @@ export function peerWait(wait: FerretWait, fleet: ReadonlyMap<string, WardenSess
 export const peerGroupKey = (to: string): string => JSON.stringify(['peer', to]);
 
 /**
- * Pure deadlines, batching and loop routing. An absent live autonomous recipient means nobody is told.
+ * Pure deadlines, batching and loop routing. An absent live recipient means nobody is told.
  *
  * A wait between ferrets where one leads the other (or whose lineage is not fully known) is told as before: the ferret
  * waited on at 15 minutes, its nearest lead at 45. A wait between PEERS is batched: every peer wait on one ferret is one

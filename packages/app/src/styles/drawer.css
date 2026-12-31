@@ -25,10 +25,11 @@
   width: calc(var(--fy-text-scale, 1) * 56px);
   padding-inline: 6px;
 }
-/* The phone's overlay: above the page and its bottom bar, under the shell's dialogs (the command bar is z-50). */
+/* The phone's overlay: above the page and its bottom bar, and above an overlay sheet (z-60, which has its own Menu button), under the
+   shell's dialogs. */
 .fy-drawer--overlay {
   position: fixed;
-  z-index: 40;
+  z-index: 62;
   top: 0;
   bottom: 0;
   left: 0;
@@ -42,7 +43,7 @@
 }
 .fy-drawer-scrim {
   position: fixed;
-  z-index: 39;
+  z-index: 61;
   inset: 0;
   border: 0;
   padding: 0;
@@ -210,6 +211,15 @@
 .fy-drawer__list[data-holds='ferret-list'] {
   overflow: hidden;
   min-height: calc(var(--fy-text-scale, 1) * 11rem);
+}
+
+/* The sentence the list slot holds when there is no ferret list to draw (the phone's menu is never empty). */
+.fy-drawer__note {
+  margin: 0;
+  padding: var(--gap-sm) var(--gap-md);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 /* The shortcut hint has a box of its own size, so the mono font arriving a moment later never moves it (no layout shift). */

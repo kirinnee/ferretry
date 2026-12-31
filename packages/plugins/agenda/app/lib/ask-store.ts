@@ -20,6 +20,7 @@
 import type { AskRow, AskRowsPage } from '../../contract/index.ts';
 import type { AgendaCall } from './agenda-call.ts';
 import { type AskQuery, peekAskPage, queryKey, readAskPage } from './ask-find.ts';
+import { closedItems } from './closed-items.ts';
 import type { DaemonId } from './machine.ts';
 import { type PutAside, putAside } from './put-aside.ts';
 
@@ -359,6 +360,8 @@ export class AskStore {
     const settled = this.#settled.get(daemon) ?? new Set<string>();
     settled.add(id);
     this.#settled.set(daemon, settled);
+    // Answered, not closed: one that comes back (refused, taken back) stands as if it was never opened.
+    closedItems.forget(daemon, id);
     this.#filter(daemon, row => row.id !== id);
   }
 

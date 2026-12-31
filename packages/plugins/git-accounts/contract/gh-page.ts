@@ -44,7 +44,7 @@ export function choicesOf(row: GhRow): readonly ActSetting[] {
 
 /** One line under a row's name, only where it holds something one would not guess. */
 export const SMALL_LINES: Readonly<Partial<Record<GhRow, string>>> = {
-  merge: 'Its own gate decides, as before.',
+  merge: 'Set per project: Merging.',
   delete: 'Everything a ferret can delete.',
 };
 

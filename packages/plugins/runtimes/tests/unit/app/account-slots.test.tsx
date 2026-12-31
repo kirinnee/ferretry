@@ -15,6 +15,7 @@ import { UsageFeedViewSchema } from '@ferretry/plugin-usage/contract';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { openBox, optionsOpen } from '../support/select-box.ts';
+import { NO_OTHER_READY, NOT_KNOWN_YET } from '../../../app/lib/move-choices.ts';
 
 /** New ferret draws its runtimes as tiles: every one at once, a radio group. */
 const tilesOf = (container: HTMLElement): HTMLElement[] => [
@@ -154,15 +155,15 @@ describe('the new-ferret account slot, Usage on', () => {
     );
     expect(claude.textContent).toContain('Claude Code');
     expect(claude.textContent).toContain('58% left');
-    // More than a quarter is left, so it does not say when it is full again.
-    expect(claude.textContent).not.toContain('refills in');
+    // The card always says when it is full again.
+    expect(claude.textContent).toContain('refills in 2 h');
     const codex = must(
       tiles.find(tile => tile.dataset.runtimeTile === 'codex-b'),
       'codex',
     );
     expect(codex.textContent).toContain('Codex');
-    expect(codex.textContent).toContain('needs sign-in');
-    expect(codex.textContent).not.toContain('5 h');
+    expect(codex.textContent).toContain('Needs sign-in');
+    expect(codex.textContent).toContain('Not read yet');
     expect(codex.textContent, 'nothing measured says nothing').not.toContain('No usage data');
     expect(calls.map(call => call.route)).toContain('GET /v1/usage');
     expect(page.value).toBe('claude-a');
@@ -309,7 +310,7 @@ describe('the new-ferret account slot, Usage off', () => {
     expect(tilesOf(view.container)).toHaveLength(2);
     expect(view.container.textContent).not.toContain('%');
     expect(view.container.querySelector('[data-picker-advisory]')).toBeNull();
-    expect(tilesOf(view.container).some(tile => tile.textContent?.includes('needs sign-in'))).toBe(true);
+    expect(tilesOf(view.container).some(tile => tile.textContent?.includes('Needs sign-in'))).toBe(true);
     expect(page.value).toBe('claude-a');
   });
 
@@ -445,6 +446,135 @@ describe('the move account slot', () => {
     await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
+  });
+});
+
+describe('the move account slot opens on another login', () => {
+  const claude = (name: string) => runtimeView({ wrapper: name });
+  const feed = {
+    stale: false,
+    accounts: [
+      { agent: 'login-claude-a', fiveHourPercent: 42, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+      { agent: 'login-claude-b', fiveHourPercent: 10, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+      { agent: 'login-claude-c', fiveHourPercent: 1, fiveHourResetAt: Date.now() + 2 * 3_600_000 },
+    ],
+  };
+  const routes = (third: 'ready' | 'needs_sign_in', secondReady = true) => ({
+    'GET /v1/runtimes': runtimeCatalog(claude('claude-a'), claude('claude-b'), claude('claude-c')),
+    'GET /v1/logins': loginList(
+      loginView('login-claude-a'),
+      loginView('login-claude-b', secondReady ? 'ready' : 'needs_sign_in'),
+      loginView('login-claude-c', third),
+    ),
+    'GET /v1/usage': feed,
+  });
+
+  it('chooses the ready login with the most room, says what is left in one line and offers no health check', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    expect(page.value).toBe('claude-c');
+    expect(view.container.querySelector('[data-runtime-left]')?.textContent).toMatch(/^\d+% left/u);
+    expect(view.container.querySelector('[data-picker-health]')).toBeNull();
+    expect(view.container.textContent).not.toMatch(/Check now|inference quota|sign-in on this machine/u);
+  });
+
+  it('never chooses a login that needs a person: with none ready nothing is chosen and one line says so', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('needs_sign_in', false)), page, {
+      harness: 'claude-code',
+    });
+    expect(page.value).not.toBe('claude-b');
+    expect(page.value).not.toBe('claude-c');
+    expect(view.container.querySelector('[data-runtime-none-ready]')?.textContent).toBe(NO_OTHER_READY);
+  });
+
+  it('says what is not known, and never that none is ready, when the numbers cannot be read', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, { ...routes('ready'), 'GET /v1/usage': usageOff() }), page, {
+      harness: 'claude-code',
+    });
+    expect(view.container.querySelector('[data-runtime-none-ready]')?.textContent).toBe(NOT_KNOWN_YET);
+    expect(view.container.textContent).not.toContain(NO_OTHER_READY);
+    expect(page.value).not.toBe('claude-b');
+    expect(page.value).not.toBe('claude-c');
+  });
+
+  it('empties the box, and takes nothing else, when the login the person chose is no longer offered', async () => {
+    let roster = runtimeCatalog(claude('claude-a'), claude('claude-b'), claude('claude-c'));
+    const changed: ((event: { runtimes: string[] }) => void)[] = [];
+    const subscribe = (event: { name: string }, handler: (event: { runtimes: string[] }) => void) => {
+      if (event.name === RuntimesChanged.name) changed.push(handler);
+      return () => undefined;
+    };
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const panel = panelFor(MOVE_ACCOUNT_SLOT, { ...routes('ready'), 'GET /v1/runtimes': () => roster }, [], subscribe);
+    const view = await draw(panel, page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const other = must(
+      optionsOpen().find(option => /^Claude 2/u.test(option.textContent ?? '')),
+      'the second login',
+    );
+    await interact(() => (other as HTMLElement).click());
+    await settle();
+    expect(page.value).toBe('claude-b');
+
+    roster = runtimeCatalog(claude('claude-a'), claude('claude-c'));
+    await interact(async () => {
+      for (const handler of changed) handler({ runtimes: ['claude-b'] });
+    });
+    await settle();
+    const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
+    await view.render(
+      <Suspense fallback={ARRIVING}>
+        <Panel {...props(page, { harness: 'claude-code' })} />
+      </Suspense>,
+    );
+    await settle();
+    expect(page.value).toBe('');
+  });
+
+  it('starts again from the login of a second ferret on the same page', async () => {
+    const first: Page = { value: 'claude-a', chosen: undefined };
+    const panel = panelFor(MOVE_ACCOUNT_SLOT, routes('ready'));
+    const view = await draw(panel, first, { harness: 'claude-code', subject: 'ferret-1' });
+    const second: Page = { value: 'claude-b', chosen: undefined };
+    const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
+    await view.render(
+      <Suspense fallback={ARRIVING}>
+        <Panel {...props(second, { harness: 'claude-code', subject: 'ferret-2' })} />
+      </Suspense>,
+    );
+    await settle();
+    await openBox(view.container);
+    const rows = optionsOpen().map(option => option.textContent ?? '');
+    expect(rows.at(-1)).toMatch(/^Claude 2/u);
+    expect(rows.at(-1)).toContain('now');
+  });
+
+  it('lists the login with the most room first and the ferret’s own last, marked "now"', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const rows = optionsOpen().map(option => option.textContent ?? '');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatch(/^Claude 3/u);
+    expect(rows[2]).toMatch(/^Claude \(/u);
+    expect(rows[2]).toContain('now');
+  });
+
+  it('keeps the login the person picked when the page draws again', async () => {
+    const page: Page = { value: 'claude-a', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
+    await openBox(view.container);
+    const other = must(
+      optionsOpen().find(option => /^Claude 2/u.test(option.textContent ?? '')),
+      'the second login',
+    );
+    await interact(() => (other as HTMLElement).click());
+    await settle();
+    expect(page.value).toBe('claude-b');
+    await settle();
+    expect(page.value).toBe('claude-b');
   });
 });
 

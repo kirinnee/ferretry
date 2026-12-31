@@ -319,6 +319,8 @@ export interface WardenEscalationInput {
   readonly unreadable?: ReadonlySet<string>;
   /** Subjects already notified that have not cleared since: not notified again. */
   readonly notified?: ReadonlySet<string>;
+  /** Flags about a ferret that hangs whose case goes to its lead (`hang-case.ts`): they stand, and are no notification here. */
+  readonly elsewhere?: readonly WardenAnomaly[];
   /** This machine's name, so a notification read among every machine's says which one it is about. */
   readonly machine?: string;
   /** The sweep's instant: the wait of a notification nothing else dates. */
@@ -784,6 +786,7 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
   const verdicts = explicitNeedsHumanVerdicts(input.verdicts);
   const routes = new Map((input.routes ?? []).map(route => [flagKey(route.anomaly), route]));
   const notified = input.notified ?? new Set<string>();
+  const elsewhere = new Set((input.elsewhere ?? []).map(flagKey));
   const boardOf = (sessionId: string): string => input.homes?.get(sessionId) ?? sessionId;
 
   // Where each of our notifications is open, by source reference.
@@ -811,6 +814,11 @@ export function planWardenEscalations(input: WardenEscalationInput): WardenEscal
   if (remedyPermitsEscalation(input.remedy)) {
     const walk: { subject: Subject; reason: Reason }[] = [];
     for (const subject of subjects.values()) {
+      if (elsewhere.has(flagKey(subject.anomaly))) {
+        // Told of before its case went to the lead's line: remembered, so the same hang never buzzes twice.
+        if (notified.has(subject.key)) standing.push(subject.key);
+        continue;
+      }
       const reason = reasonFor(subject, verdicts, routes);
       if (reason === undefined) continue;
       standing.push(subject.key);

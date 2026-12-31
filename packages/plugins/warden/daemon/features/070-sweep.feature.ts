@@ -74,6 +74,7 @@ function register({
     | 'monitorOn'
     | 'liveness'
     | 'stuckLadder'
+    | 'leadTeller'
     | 'spawner'
     | 'agents'
     | 'revive'
@@ -181,6 +182,7 @@ function register({
       hostLoad: host.hostLoad ?? hostLoad,
     },
     ladder: late.stuckLadder,
+    lead: async request => await late.leadTeller.tell(request),
     offline: async fresh => await (fresh === true ? late.outage.offlineFresh() : late.outage.offlineNow()),
     offlineKnown: () => late.outage.offlineKnown(),
     outages: new StateOutageStore(kernel.state),

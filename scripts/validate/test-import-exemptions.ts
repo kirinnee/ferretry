@@ -32,6 +32,7 @@ import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
 import { dddWithUlExemption } from './ddd-with-ul-exemption.ts';
 import { loginsRealAsksExemption } from './logins-real-asks-exemption.ts';
+import { moveRuntimesSceneExemption } from './move-runtimes-scene-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
@@ -493,6 +494,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
+  ({ edge }) => moveRuntimesSceneExemption(edge), // Runtimes' Chrome scene: the real Move page with the real list in its account slot
   ({ edge }) => loginsRealAsksExemption(edge), // Logins' one integration file over the real Asks: who raised the item and its key
   ({ edge }) => dddWithUlExemption(edge), // ddd's one integration file with the real UL beside it
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test

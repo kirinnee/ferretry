@@ -350,9 +350,9 @@ export function defineCspSuite(slice: CspSlice): void {
       if (/^(href|src|action|formaction|xlink:href)$/i.test(attr.name) && /^\\s*(javascript|vbscript|data|file|blob):/i.test(attr.value) && !(el.tagName === 'IMG' && /^data:image\\/(png|gif|jpeg|webp|svg\\+xml)[;,]/i.test(attr.value))) found.push(el.tagName + '[' + attr.name + '=' + attr.value.slice(0, 24) + ']');
     }
   }
-  // Durian's own svg (an animation stage, an icon in a callout or a control); anything else is author markup.
+  // Durian's own svg (an animation stage, a part's drawing, an icon in a callout or a control); anything else is author markup.
   for (const svg of doc.querySelectorAll('svg')) {
-    if (!svg.closest('.scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-render, [data-fy-render-type]')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
+    if (!svg.closest('[data-dh-part]:not([data-dh-part="svg"]), .scn, .callout-icon, .banner-icon, button, .btn, .chart, .tier, .align, .human-chip, .dh-mouse, summary, .dh-spin, .fy-render, [data-fy-render-type]')) found.push('svg in ' + (svg.parentElement ? svg.parentElement.className : '?'));
   }
   return found;
 })()`;
@@ -511,6 +511,94 @@ export function defineCspSuite(slice: CspSlice): void {
           await visit.close();
         }
       }, 60_000);
+    });
+
+    describe('a letter at rest (phone)', () => {
+      const FENCE = '`'.repeat(3);
+      const CHART = `${FENCE}chart\nkind: bar\nx: [Roses, Herbs]\nseries:\n  - name: Litres\n    data: [12, 4]\n${FENCE}`;
+      const LETTERS: Readonly<Record<string, string>> = {
+        'three lines': 'The beds are wet.\\\nThe tap is closed.\\\nThe hose is rolled up.',
+        'a sentence and a chart': `The beds are wet.\n\n${CHART}`,
+        'a terminal first': `${FENCE}terminal\n$ water roses\nroses: 12 litres\nherbs: 4 litres\ndone\n${FENCE}\n\nThe beds are wet.`,
+        'a heading first':
+          '# The beds\n\nThey are wet, and the herbs beside them are wet too, and the tap is closed for the night.\n\nThe hose is rolled up.',
+      };
+      /** The height of the words of each letter, as it stands: received, sent, by file. */
+      const HEIGHTS = `['.fy-peer-text > .fy-peer-body', '.fy-sent-text > .fy-sent-body', '.fy-peer-text .fy-handoff-text'].map(words => Math.round(document.querySelector(words).getBoundingClientRect().height))`;
+      /** Whether the line under a heading is whole in the folded letter. */
+      const SECOND_LINE = `['.fy-peer-text > .fy-peer-body', '.fy-sent-text > .fy-sent-body', '.fy-peer-text .fy-handoff-text'].map(words => { const box = document.querySelector(words); const line = box.querySelector('p'); return line.getBoundingClientRect().top + parseFloat(getComputedStyle(line).lineHeight) <= box.getBoundingClientRect().bottom + 1; })`;
+
+      it('is two lines of words high, whatever part it holds, and opens whole', async () => {
+        const visit = await open('text=');
+        try {
+          const rest: Record<string, readonly number[]> = {};
+          const opened: Record<string, readonly number[]> = {};
+          for (const [name, text] of Object.entries(LETTERS)) {
+            await visit.page.evaluate(
+              said => (window as unknown as { fyLetters: (text: string) => void }).fyLetters(said),
+              text,
+            );
+            expect(await until(visit.page, "document.querySelectorAll('.dh-doc').length === 3", 20_000)).toBe(true);
+            await visit.page.waitForTimeout(500);
+            rest[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
+            if (name === 'a heading first') expect(await visit.page.evaluate(SECOND_LINE)).toEqual([true, true, true]);
+            for (const more of await visit.page.locator('.fy-peer-more').all())
+              if ((await more.getAttribute('aria-expanded')) === 'false')
+                await more.evaluate(button => (button as HTMLElement).click());
+            await visit.page.waitForTimeout(1_000);
+            opened[name] = (await visit.page.evaluate(HEIGHTS)) as number[];
+            await visit.page.evaluate(() => (window as unknown as { fyStream: (text: string) => void }).fyStream(''));
+          }
+          const lines = rest['three lines'] ?? [];
+          expect(lines).toHaveLength(3);
+          for (const [name, heights] of Object.entries(rest))
+            for (const [at, height] of heights.entries()) {
+              expect({ name, at, height, flat: height > 24 && height < 60 }).toEqual({ name, at, height, flat: true });
+              expect({ name, at, more: (opened[name]?.[at] ?? 0) > height + 12 }).toEqual({ name, at, more: true });
+            }
+          await expectClean(visit, 'letters');
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
+    describe('many charts in one answer (phone)', () => {
+      const FENCE = '`'.repeat(3);
+      const chart = (kind: string, name: string): string =>
+        `${FENCE}chart\nkind: ${kind}\ntitle: ${name}\nx: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]\nseries:\n  - { name: Roses, data: [12, 4, 8, 9, 3, 5, 7] }\n  - { name: Herbs, data: [2, 6, 3, 1, 8, 4, 2] }\n${FENCE}`;
+      const KINDS = ['bar', 'line', 'area', 'pie', 'bar', 'line', 'radar', 'doughnut'];
+      const text = KINDS.map((kind, at) => `Bed ${String(at)}.\n\n${chart(kind, `Water ${String(at)}`)}`).join('\n\n');
+
+      it('are all drawn without a press on a phone four times slower than this computer, scrolled through at once', async () => {
+        const visit = await open('text=');
+        try {
+          const phone = await visit.page.context().newCDPSession(visit.page);
+          await phone.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+          await visit.page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            text,
+          );
+          expect(
+            await until(
+              visit.page,
+              "document.querySelectorAll('.fy-hm-drawing-far, .dh-doc .chart').length === 8",
+              30_000,
+            ),
+          ).toBe(true);
+          // The answer stands at its end; a finger takes it to its start in about a second.
+          const far = await visit.page.evaluate(() => document.querySelector('.fy-transcript')?.scrollHeight ?? 0);
+          await phone.send('Input.synthesizeScrollGesture', { x: 195, y: 700, yDistance: far, speed: 4_000 });
+          const drawn = await until(visit.page, "document.querySelectorAll('.dh-doc .chart svg').length >= 8", 20_000);
+          const left = await visit.page.evaluate(
+            () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-drawing-waits]').length,
+          );
+          expect({ drawn, left }).toEqual({ drawn: true, left: 0 });
+          await expectClean(visit, 'eight charts');
+        } finally {
+          await visit.close();
+        }
+      }, 90_000);
     });
 
     describe('the card of a citation in a chat with a composer (phone)', () => {

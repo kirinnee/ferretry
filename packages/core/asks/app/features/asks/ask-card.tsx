@@ -5,7 +5,9 @@
  *
  * It holds no copy of the ask: the list above re-reads after an answer and the card goes with it.
  */
+import { WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
+import { plainWords } from '@ferretry/std';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
@@ -60,6 +62,8 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   };
 
   const reply = replyResponse(text);
+  /** What somebody says yes to stands letter by letter: it may hold a branch, a path or a command. */
+  const asWritten = control.kind === 'permission';
   const pressOf = `${ask.ferret.id}/${item.id}`;
   const version = item.askVersion ?? 1;
   return (
@@ -84,15 +88,19 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         </span>
       </header>
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
-        {title}
+        {asWritten ? title : plainWords(title)}
       </h3>
-      {item.subject.trim() === title ? null : (
+      {item.subject.trim() === title ? null : asWritten ? (
         <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-fg-soft">
           {item.subject}
         </p>
+      ) : (
+        <WorkProse className="text-cell text-fg-soft" illustrations text={item.subject} />
       )}
-      {sameWords(item.why, [title, item.subject]) ? null : (
+      {sameWords(item.why, [title, item.subject]) ? null : asWritten ? (
         <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-muted">{item.why}</p>
+      ) : (
+        <WorkProse className="text-cell text-muted" illustrations text={item.why} />
       )}
       {control.kind === 'choice' ? (
         <ul

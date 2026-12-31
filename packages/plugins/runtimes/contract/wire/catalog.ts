@@ -140,8 +140,8 @@ export type MachineAuthority = z.infer<typeof MachineAuthoritySchema>;
 /**
  * "What agents may control" (T, session-spec.html Settings): terminals, browsers and files, each on/off,
  * and Ferretry settings — whether an agent may edit this machine's configuration files with the
- * `config.*` tools (docs/config-files.md), off unless the owner turns it on; and Page scripts — whether
- * an agent may run its own JavaScript in a page (`browser.eval`), off unless the owner turns it on.
+ * `config.*` tools (docs/config-files.md), on unless the owner turned it off; and Page scripts — whether
+ * an agent may run its own JavaScript in a page (`browser.eval`), on unless the owner turned it off.
  */
 export const AgentControlSchema = z.strictObject({
   terminals: z.boolean(),

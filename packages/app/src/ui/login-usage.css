@@ -65,6 +65,13 @@
   box-shadow: inset 0 0 0 1px var(--border-soft);
   overflow: hidden;
 }
+/* Nothing known is not an empty bar and not a full one: the track has no ground, only a dashed edge. */
+.fy-usage-bar__track[data-unknown] {
+  background: transparent;
+  box-shadow: none;
+  box-sizing: border-box;
+  border: 1px dashed var(--border-strong);
+}
 .fy-usage-bar__fill {
   display: block;
   height: 100%;

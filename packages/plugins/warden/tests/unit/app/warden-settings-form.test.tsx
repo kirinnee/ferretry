@@ -759,7 +759,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
   it('should offer the least quota a target must have left, and keep what is typed', () => {
     // Arrange
     const changes: WardenConfig[] = [];
-    const renderer = render(<Harness initial={moving()} changes={changes} />);
+    const renderer = render(<Harness initial={moving({ minHeadroomPercent: 20 })} changes={changes} />);
     const field = () => renderer.root.findByProps({ type: 'number', value: 20 });
 
     // Act

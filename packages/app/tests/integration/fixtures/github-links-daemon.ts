@@ -4,6 +4,7 @@
  */
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { json } from '../../unit/client/fixtures.ts';
+import { GARDEN_BOOK } from './garden-book.ts';
 import { answerFor as base, CONVERSATION_ROWS as BASE_ROWS } from './d7-daemon.ts';
 
 const PROJECT = '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901';
@@ -129,6 +130,13 @@ const FILES = {
       additions: 1,
       deletions: 1,
       patch: '@@ -1,1 +1,1 @@\n-# The old beds\n+# The beds and their hours',
+    },
+    {
+      path: GARDEN_BOOK.path,
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: '@@ -1,1 +1,1 @@\n-# The garden book\n+# The garden book, with the timer',
     },
   ],
   truncated: false,
@@ -325,12 +333,16 @@ const ON_GITHUB = {
 
 const linked = (words: string): string => `${words} ${LINKS.pull}`;
 
+/** The two versions of a changed file, by its path. */
+const versions = (path: string | undefined): { readonly before: string; readonly after: string } =>
+  path === GARDEN_BOOK.path ? GARDEN_BOOK : { before: BEDS_BEFORE, after: BEDS };
+
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
       return json({
         kind: 'text',
-        text: request.query?.side === 'base' ? BEDS_BEFORE : BEDS,
+        text: versions(request.query?.path)[request.query?.side === 'base' ? 'before' : 'after'],
         sha: 'c'.repeat(40),
       });
     // The ferret's own change (Changes, Files): one Markdown file, its old text at `rev=head`, its new text in the folder.
@@ -338,11 +350,15 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
       return json({
         repo: true,
         branch: 'main',
-        changes: [{ path: 'docs/beds.md', status: ' M', additions: 1, deletions: 1 }],
+        changes: ['docs/beds.md', GARDEN_BOOK.path].map(path => ({ path, status: ' M', additions: 1, deletions: 1 })),
       });
-    if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/file' && request.query?.path === 'docs/beds.md') {
-      const text = request.query.rev === 'head' ? BEDS_BEFORE : BEDS;
-      return json({ path: 'docs/beds.md', size: text.length, content: text });
+    const path = request.query?.path;
+    if (
+      request.path.split('?')[0] === '/v1/ferrets/zoe/fs/file' &&
+      (path === 'docs/beds.md' || path === GARDEN_BOOK.path)
+    ) {
+      const text = versions(path)[request.query?.rev === 'head' ? 'before' : 'after'];
+      return json({ path, size: text.length, content: text });
     }
     if (request.path.split('?')[0] === '/v1/ferrets/zoe/fs/diff')
       return {

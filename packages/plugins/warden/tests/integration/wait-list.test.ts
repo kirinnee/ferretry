@@ -11,6 +11,7 @@ import { WardenWaitList } from '../../daemon/lib/wait-list-service.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { likeMailbox } from '../support/like-mailbox.ts';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 
 const SINCE = '2026-12-20T00:00:00.000Z';
@@ -114,15 +115,16 @@ describe('board wait reader through its snapshot port', () => {
   });
 });
 
-function subsystemWorld(network?: (typeof NETWORKS)[number]) {
+function subsystemWorld(network?: (typeof NETWORKS)[number], topMode: 'auto' | 'interactive' = 'auto') {
   const config = wardenConfig({ enabled: true });
   const k = fakeKernel({ start: START, config });
   if (network !== undefined) Object.assign(k.kernel, { fetch: providerNetwork(network) });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('b') });
   ferrets.add({ id: ferretId('b'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
-  ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'idle', stateAt: SINCE as never });
+  ferrets.add({ id: ferretId('top'), mode: topMode, state: 'idle', stateAt: SINCE as never });
   const conversation = fakeConversation();
+  likeMailbox(conversation, ferrets);
   const w = boardWorld();
   const { asks, store } = wardenAsks();
   let held = false;
@@ -169,6 +171,18 @@ function subsystemWorld(network?: (typeof NETWORKS)[number]) {
 }
 
 describe('wait list in the armed Warden', () => {
+  it('tells a lead the owner chats with by one ordinary message, also when its screen was held at first', async () => {
+    const w = subsystemWorld(undefined, 'interactive');
+    w.hold(true);
+    await w.tick();
+    for (let at = 0; at < 4; at += 1) await w.tick();
+    expect(await w.sent('top')).toHaveLength(0);
+    w.hold(false);
+    for (let at = 0; at < 4; at += 1) await w.tick();
+    expect((await w.sent('top')).map(send => send.message)).toEqual([expect.stringContaining('You lead b')]);
+    expect(await daemonNotices(w.asks)).toEqual([]);
+    w.stop();
+  });
   it('nudges the idle blocker at fifteen minutes and tells its lead at forty-five, once across restart', async () => {
     const w = subsystemWorld();
     await w.tick();

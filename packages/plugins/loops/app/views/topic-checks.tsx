@@ -4,6 +4,7 @@
  * or when no watch has checked yet: the Log's own words say what else is there.
  */
 
+import { plainWords } from '@ferretry/std';
 import { viewerMoment } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
@@ -31,7 +32,7 @@ export const topicChecksPanel = (client: Pick<PluginClient, 'call'>): AppCompone
               key={`${task.id}:${check.tickAt}`}
             >
               <p className="fy-watch__line">
-                <TaskLink client={client} id={task.id} /> {task.title}
+                <TaskLink client={client} id={task.id} /> {plainWords(task.title)}
               </p>
               <p className="fy-watch__line">
                 {viewerMoment(check.at)}: {check.outcome === 'wake' ? 'found something' : 'quiet'}

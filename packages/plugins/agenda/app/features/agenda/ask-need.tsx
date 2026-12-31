@@ -5,6 +5,7 @@
  * (`ask-top.tsx`). Both kinds of ask draw this one part: a plain ask's answers and an agenda round's choices.
  */
 
+import { plainWords } from '@ferretry/std';
 import type { ReactNode } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
 import { Button, SegmentSign, segmentById } from '../../shell.ts';
@@ -187,7 +188,7 @@ export function AskNeed({
 }: AskNeedProps) {
   /** The small print of an answer, unless it only says the label again. */
   const detailOf = (choice: AskChoice): string | undefined =>
-    choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : choice.detail;
+    choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : plainWords(choice.detail);
   const said = asWords && choices.some(choice => detailOf(choice) !== undefined);
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const listed =

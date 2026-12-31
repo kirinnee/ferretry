@@ -102,7 +102,8 @@ export async function surfaceOf(_ws: Workspace, subsystem: LoadedSubsystem, toJs
   return {
     id: m.id,
     api: m.api,
-    routes: stable(m.actions?.routes ?? []),
+    // A route that only a ferret calls is none of a page's: it closes no open page (`RouteDescriptor.ferretOnly`).
+    routes: stable((m.actions?.routes ?? []).filter(route => route.ferretOnly === undefined)),
     sockets: stable(m.actions?.sockets ?? []),
     memberRoutes: stable(m.actions?.memberRoutes ?? []),
     tools: stable(m.actions?.agentTools ?? []),

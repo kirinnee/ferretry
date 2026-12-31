@@ -6,6 +6,7 @@
  * the daemon's own sentence and the button stays.
  */
 
+import { plainWords } from '@ferretry/std';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import type { BoardResult } from '../../../contract/index.ts';
@@ -64,7 +65,7 @@ export function TriageSection({ view }: { readonly view: TriageView }) {
                 >
                   {assumption.status === 'settled' ? 'settled' : assumption.blocking ? 'blocking' : 'open'}
                 </span>
-                <span>{assumption.text}</span>
+                <span>{plainWords(assumption.text)}</span>
               </li>
             ))}
           </ul>

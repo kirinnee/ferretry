@@ -18,7 +18,7 @@ export interface MergeChoice {
 export const MERGE_CHOICES: readonly MergeChoice[] = [
   {
     value: 'ask',
-    label: 'Ask me',
+    label: 'Ask me first',
     detail:
       'A lead ferret asks you before each merge, unless you let the task’s topic run on its own. Helpers never merge.',
   },
@@ -26,7 +26,7 @@ export const MERGE_CHOICES: readonly MergeChoice[] = [
     value: 'always',
     label: 'Ferrets may merge',
     detail:
-      'Standing consent, shown here. It lets nothing merge by itself: a lead still needs your yes, or a topic that runs on its own. Helpers never merge. You confirm this once.',
+      'A lead ferret decides when to merge, with no question to you, and so does a project with nothing written. A topic you set to Ask me first still asks you. Helpers never merge. You confirm this once.',
   },
   {
     value: 'never',
@@ -42,8 +42,7 @@ export const mergeSummary = (setting: MergeConsentSetting | undefined): string =
     : (MERGE_CHOICES.find(choice => choice.value === setting)?.label ?? 'Who may merge');
 
 /** What `always` is NOT, kept from the words this screen had before it took the shared ones (a consent sentence never goes away). */
-const ALWAYS_CONSENT_WORDS =
-  'It lets no ferret merge by itself: a lead still needs your yes, or a topic that runs on its own.';
+const ALWAYS_CONSENT_WORDS = 'A lead may then merge without asking you; a topic set to Ask me first still asks.';
 
 /**
  * Said when the daemon holds the owner's merging choice for the owner's own confirm: the shared held words, and for
@@ -85,10 +84,10 @@ export type MergeConsentRow = MergeConsentAnswer['repos'][number];
  */
 export function consentWords(row: MergeConsentRow): string {
   const source = row.standing;
-  if (source === null) return row.note ?? 'Ferrets ask you before each merge.';
+  if (source === null) return row.note ?? 'Ferrets ask you before each merge, because the project says Ask me first.';
   if (source.kind === 'settings')
     return source.value === 'never'
       ? 'No ferret merges here. This is the project setting.'
-      : 'Ferrets may merge, as standing consent: a lead still needs your yes, or a topic that runs on its own. This is the project setting.';
-  return `Standing consent, not a grant: ${source.path} line ${source.line}, “${source.text}”, at commit ${source.sha.slice(0, 7)} on the default branch. A lead still needs your yes, or a topic that runs on its own.`;
+      : 'Ferrets may merge: a lead decides when, with no question to you; a topic you set to Ask me first still asks. This is the project setting, or nothing written.';
+  return `A line of the repository, shown and not read as a rule: ${source.path} line ${source.line}, “${source.text}”, at commit ${source.sha.slice(0, 7)} on the default branch. It changes nothing: the project setting and your topics decide whether you are asked.`;
 }
