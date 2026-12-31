@@ -35,6 +35,7 @@ import {
   type MergeConsentSource,
   type GitRunPass,
   type GitRunResult,
+  rulesLetThrough,
   rulesOnceAsked,
   START_RULES,
 } from '../../../contract/index.ts';
@@ -84,8 +85,12 @@ export interface GhCaller {
   readonly actor: AuditActor;
   /** Set only after the route checks secrets.configure and claims its passkey. */
   readonly personMerge?: true;
+  /** Set only by the person-only route a yes on a card sends: every row of this one command is open. */
+  readonly letThrough?: true;
   /** The calling ferret's id, when it is one. */
   readonly ferret?: string;
+  /** Told at a refusal that the person's own run of the same command would not get: the ferret may ask for it. */
+  readonly wouldPass?: (command: string) => void;
 }
 
 export interface GhRunnerDeps {
@@ -98,7 +103,7 @@ export interface GhRunnerDeps {
   /** Consent for a ferret's merge (owner, Q4): nothing a ferret runs merges without it. */
   readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
   /** The person's yes to a command whose row stands at Ask me. */
-  readonly asking: Pick<GhAsk, 'decide' | 'spend' | 'own'>;
+  readonly asking: Pick<GhAsk, 'decide' | 'spend' | 'own' | 'letThrough'>;
   readonly help: (args: readonly string[]) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
@@ -133,6 +138,7 @@ interface Settled {
 }
 interface Unsettled {
   readonly refused: string;
+  readonly personMay?: true;
   readonly detail: Record<string, string | number>;
 }
 
@@ -206,24 +212,35 @@ export class GhRunner {
     const standing = caller.ferret === undefined ? START_RULES : this.deps.rules();
     // The rows of this command that stand at Ask me are judged as open here and asked for below; the seam opens them for a yes alone.
     const asked = caller.ferret === undefined ? [] : askedRows(ghRows(format.argv) ?? [], standing);
-    const rules = rulesOnceAsked(standing, asked);
+    const rows = ghRows(format.argv) ?? [];
+    const rules = caller.letThrough === true ? rulesLetThrough(rows) : rulesOnceAsked(standing, asked);
     const verdict = judgeGh(format.argv, rules);
     if (verdict.kind === 'refuse') {
       await this.#record(caller, 'refused', { command: verdict.command });
+      // Closed to ferrets by a row alone, or no command of this gh for anybody: only the first is worth asking for.
+      if (judgeGh(format.argv, rulesLetThrough(rows)).kind !== 'refuse')
+        await this.#mayAsk(caller, request.argv, verdict.command);
       return { refused: verdict.sentence };
     }
-    const refused = async (sentence: string, detail: Record<string, string | number>): Promise<GhRunAnswer> => {
+    const refused = async (
+      sentence: string,
+      detail: Record<string, string | number>,
+      personMay = false,
+    ): Promise<GhRunAnswer> => {
       await this.#record(caller, 'refused', { command: verdict.command, ...detail });
+      if (personMay) await this.#mayAsk(caller, request.argv, verdict.command);
       return { refused: sentence };
     };
+    if (caller.letThrough === true && (await this.deps.holdsSecret?.(request.argv.join('\n'))) === true)
+      return refused(HOLDS_SECRET, {});
     if (asked.length > 0) {
-      if (format.argv[0] === 'api') return refused(onlyPlainAsks(asked), {});
+      if (format.argv[0] === 'api') return refused(onlyPlainAsks(asked), {}, true);
       const unasked = notAskable(format.argv);
-      if (unasked !== undefined) return refused(unasked, {});
+      if (unasked !== undefined) return refused(unasked, {}, true);
     }
 
     const settled = await this.#settle(caller, request, verdict, rules);
-    if ('refused' in settled) return refused(settled.refused, settled.detail);
+    if ('refused' in settled) return refused(settled.refused, settled.detail, settled.personMay);
     const { account, folderProject, repo, project } = settled;
     let argv = settled.argv;
     if (verdict.kind === 'auth-status') {
@@ -235,10 +252,14 @@ export class GhRunner {
     let yes: { readonly command: AskedCommand; readonly allowed: Allowed } | undefined;
     if (asked.length > 0 && caller.ferret !== undefined && project !== undefined) {
       const command = askedCommand(caller.ferret, project.id, account, repo, argv, asked);
-      if ('refused' in command) return refused(command.refused, { account: account.id });
+      if ('refused' in command) return refused(command.refused, { account: account.id }, true);
       const answer = await this.deps.asking.decide(command);
       if ('refused' in answer)
-        return refused(answer.refused.slice(0, MAX_REFUSAL_LENGTH), { account: account.id, reason: 'ask' });
+        return refused(
+          answer.refused.slice(0, MAX_REFUSAL_LENGTH),
+          { account: account.id, reason: 'ask' },
+          'unasked' in answer,
+        );
       yes = { command, allowed: answer.allowed };
     }
 
@@ -261,10 +282,11 @@ export class GhRunner {
         repo,
       });
       if (!gate.ok)
-        return refused(gate.sentence, {
-          account: account.id,
-          ...(gate.reason === undefined ? {} : { reason: gate.reason }),
-        });
+        return refused(
+          gate.sentence,
+          { account: account.id, ...(gate.reason === undefined ? {} : { reason: gate.reason }) },
+          gate.personMay,
+        );
       argv = gate.argv;
       consent = gate.source;
       merged = gate.target;
@@ -337,11 +359,13 @@ export class GhRunner {
             });
           ({ argv, pass } = sent);
         }
+        const args = format.filter === undefined ? argv : [...argv, '--jq', format.filter];
+        if (caller.letThrough === true) pass = this.deps.asking.letThrough(account.id, args, rows);
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
           forFerret: caller.ferret !== undefined,
           ...(pass === undefined ? {} : { pass }),
-          args: format.filter === undefined ? argv : [...argv, '--jq', format.filter],
+          args,
           timeoutMs: isFollowing(argv) ? FOLLOW_RUN_MS : PLAIN_RUN_MS,
         });
         if (consent !== undefined && result.exitCode !== 0 && /merge[ -]queue/iu.test(result.stderr + result.stdout))
@@ -389,6 +413,12 @@ export class GhRunner {
     });
   }
 
+  /** Says that a person may let this command through; never one that holds a kept secret: it would stand on the Request and go out. */
+  async #mayAsk(caller: GhCaller, argv: readonly string[], command: string): Promise<void> {
+    if (caller.wouldPass === undefined || (await this.deps.holdsSecret?.(argv.join('\n'))) === true) return;
+    caller.wouldPass(command);
+  }
+
   /**
    * Which account, repository and project this call is for, and every refusal that needs no question: run once before anybody is asked and
    * again, whole, right before a command somebody said yes to is sent.
@@ -399,17 +429,18 @@ export class GhRunner {
     verdict: Exclude<GhVerdict, { readonly kind: 'refuse' }>,
     rules: GhRules,
   ): Promise<Settled | Unsettled> {
-    const refused = (sentence: string, detail: Record<string, string | number>): Unsettled => ({
+    const refused = (sentence: string, detail: Record<string, string | number>, personMay?: true): Unsettled => ({
       refused: sentence,
       detail,
+      ...(personMay === undefined ? {} : { personMay }),
     });
     if (caller.ferret !== undefined && request.account !== undefined)
-      return refused('A ferret does not choose the account: Ferretry uses the one linked to its project.', {});
+      return refused('A ferret does not choose the account: Ferretry uses the one linked to its project.', {}, true);
     const cwd = plain(request.cwd);
     if (!clean(cwd)) return refused('The folder must be a plain absolute path.', {});
     const own = caller.ferret === undefined ? undefined : await this.deps.workFolder(caller.ferret);
     if (caller.ferret !== undefined && (own === undefined || !inside(plain(own), cwd)))
-      return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+      return refused("Ferretry's gh runs only for the folder this ferret works in.", {}, true);
 
     const accounts = await this.deps.accounts.list();
     const projects = await this.deps.projects();
@@ -431,7 +462,7 @@ export class GhRunner {
           ? unsaid.id === found?.project
           : (mine !== undefined && 'account' in mine ? mine.project : undefined) === found?.project &&
             (mine !== undefined && 'account' in mine ? mine.account : undefined) === found?.account;
-      if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {});
+      if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {}, true);
     }
     const chosen = request.account === undefined ? undefined : pick(accounts, request.account);
     if (request.account !== undefined && chosen === undefined)
@@ -457,7 +488,7 @@ export class GhRunner {
     }
     if (caller.ferret !== undefined) {
       const writeRefused = ghWriteRefusal(argv, repo, project, account, accounts, rules);
-      if (writeRefused !== undefined) return refused(writeRefused, { account: account.id });
+      if (writeRefused !== undefined) return refused(writeRefused, { account: account.id }, true);
       if ((await this.deps.holdsSecret?.(argv.join('\n'))) === true)
         return refused(HOLDS_SECRET, { account: account.id });
       if (project !== undefined && ghRows(argv)?.includes('branch') === true) {
@@ -465,7 +496,7 @@ export class GhRunner {
           read: path => this.deps.accounts.api(account.id, { method: 'GET', path }),
           refusal: target => projectWriteRefusal(target, project, account, accounts),
         });
-        if ('refused' in update) return refused(update.refused, { account: account.id });
+        if ('refused' in update) return refused(update.refused, { account: account.id }, true);
         argv = update.argv;
       }
     }
@@ -512,10 +543,12 @@ export class GhRunner {
       readonly repo: string | undefined;
     },
   ): Promise<Gate> {
-    const no = (sentence: string, reason?: MergeRefusal): Gate => ({
+    const no = (sentence: string, reason?: MergeRefusal, personMay = false): Gate => ({
       ok: false,
       sentence,
       ...(reason === undefined ? {} : { reason }),
+      // A helper asks its lead, and a question the owner already has is not asked a second time.
+      personMay: personMay || reason === 'never',
     });
     if (!(act.kind === 'pr' && act.cancel)) {
       try {
@@ -538,6 +571,8 @@ export class GhRunner {
     if (act.kind === 'pr' && act.admin)
       return no(
         '--admin skips the repository’s rules, so a ferret never uses it. Ask the owner to merge it on GitHub.',
+        undefined,
+        true,
       );
     let repo = act.kind === 'api' ? act.repo : (act.repo ?? context.repo);
     let number: number | undefined = act.kind === 'api' ? act.number : undefined;
@@ -590,6 +625,8 @@ export class GhRunner {
       if (act.kind === 'pr' && act.auto)
         return no(
           '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
+          undefined,
+          true,
         );
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
@@ -722,7 +759,7 @@ type Gate =
       readonly source?: MergeConsentSource;
       readonly target?: MergeTarget;
     }
-  | { readonly ok: false; readonly sentence: string; readonly reason?: MergeRefusal };
+  | { readonly ok: false; readonly personMay: boolean; readonly sentence: string; readonly reason?: MergeRefusal };
 
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
