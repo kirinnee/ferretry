@@ -19,6 +19,7 @@ import {
   runtimeNameProblem,
   runtimeProfileLine,
   sameLoginAndProfile,
+  paysWithKey,
   sharedAccountWords,
   sharedWith,
   slug,
@@ -703,5 +704,45 @@ describe('sharedAccountWords', () => {
     expect(sharedAccountWords(['antigravity', 'antigravity-2', 'antigravity-3'])).toBe(
       'antigravity, antigravity-2 and antigravity-3 will all use this account and share its limits.',
     );
+  });
+});
+
+describe('paysWithKey', () => {
+  type Login = NonNullable<Parameters<typeof paysWithKey>[0]>;
+  const secret = (name: string, more: object = {}) => ({ name, kind: 'secret', secrets: [name], set: true, ...more });
+  const keyed = (variables: readonly object[], more: object = {}) =>
+    ({ store: 'environment', environment: { variables, ...more } }) as unknown as Login;
+
+  it('names the key once, however often the login hands it out', () => {
+    expect(paysWithKey(keyed([secret('KIRO_API_KEY')]), 'kiro')).toBe('This runtime pays with the key KIRO_API_KEY.');
+    const twice = [secret('GLM_KEY'), { ...secret('GLM_KEY'), name: 'OTHER_NAME' }];
+    expect(paysWithKey(keyed(twice), 'codex')).toBe('This runtime pays with the key GLM_KEY.');
+  });
+
+  it('says a key of the login when it cannot tell which', () => {
+    expect(paysWithKey(keyed([secret('A_KEY'), secret('B_KEY')]), 'codex')).toBe(
+      'This runtime pays with a key of this login: A_KEY, B_KEY.',
+    );
+  });
+
+  it('counts only what this tool is given', () => {
+    const halves = keyed([
+      secret('A_KEY', { harness: 'claude-code' }),
+      secret('B_KEY', { harness: 'codex' }),
+      secret('C_KEY', { tool: 'opencode' }),
+    ]);
+    expect(paysWithKey(halves, 'codex')).toBe('This runtime pays with the key B_KEY.');
+    expect(paysWithKey(halves, 'opencode')).toBe('This runtime pays with the key C_KEY.');
+    const resting = (half: string) => keyed([secret('A_KEY')], { restingParts: [{ half }] });
+    expect(paysWithKey(resting('codex'), 'codex')).toBeUndefined();
+    expect(paysWithKey(resting('claude'), 'claude-code')).toBeUndefined();
+    expect(paysWithKey(resting('claude'), 'codex')).toBe('This runtime pays with the key A_KEY.');
+  });
+
+  it('says nothing of a sign-in, of a plan’s token, of a server without a key, or of a login that is not there', () => {
+    expect(paysWithKey(undefined, 'kiro')).toBeUndefined();
+    expect(paysWithKey({ store: 'host' } as Login, 'kiro')).toBeUndefined();
+    expect(paysWithKey(keyed([secret('CLAUDE_CODE_OAUTH_TOKEN')]), 'claude-code')).toBeUndefined();
+    expect(paysWithKey(keyed([{ name: 'OPENAI_BASE_URL', kind: 'plain', value: 'x' }]), 'codex')).toBeUndefined();
   });
 });

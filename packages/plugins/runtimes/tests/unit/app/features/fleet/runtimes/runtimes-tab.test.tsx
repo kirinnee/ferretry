@@ -765,6 +765,33 @@ describe('a runtime’s own page', () => {
     await view.unmount();
   });
 
+  it('a runtime on a key says which key pays; one on a sign-in says nothing of it', async () => {
+    const routes = READS({
+      ...DATA,
+      runtimes: catalog([
+        runtime({ name: 'claude-glm', credential: { id: 'claude-glm', store: 'environment', status: 'ready' } }),
+      ]),
+      credentials: credentialsOf(
+        credential({
+          id: 'claude-glm',
+          store: 'environment',
+          environment: {
+            variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['GLM_API_KEY'], set: true }],
+            quotaSource: 'transcript-pricing',
+            missingSecrets: [],
+            test: { available: false, reason: 'not here' },
+          },
+        }),
+      ),
+    });
+    const view = await page('claude-glm', { routes });
+    expect(text(view.container, '[data-runtime-pays]')).toBe('This runtime pays with the key GLM_API_KEY.');
+    await view.unmount();
+    const signedIn = await page('claude-default');
+    expect(signedIn.container.querySelector('[data-runtime-pays]')).toBeNull();
+    await signedIn.unmount();
+  });
+
   it('a login that needs sign-in says so and links to where it is signed in', async () => {
     const view = await pageWith({
       name: 'claude-work',

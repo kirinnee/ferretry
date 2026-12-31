@@ -57,8 +57,8 @@ interface ToolLoginDeps {
   };
   /** The runtimes on a login, by name; throws when nobody can say. */
   readonly usedBy: (id: string) => Promise<readonly string[]>;
-  /** Whether a ferret that has not ended is on it; `true` when that cannot be told. */
-  readonly ferretOn: (id: string) => Promise<boolean>;
+  /** Whether a ferret that has not ended is on it; `undefined` when that cannot be told. */
+  readonly ferretOn: (id: string) => Promise<boolean | undefined>;
   /** Whether the record of any ferret that is kept here names it, an ended or archived one too; `undefined` when that cannot be told. */
   readonly keptOn: (id: string) => Promise<boolean | undefined>;
   readonly create: (id: string, file: ToolLoginFile) => Promise<ConfigWriteOutcome>;
@@ -253,12 +253,14 @@ export class ToolLoginService {
   async assertFree(id: string): Promise<void> {
     this.#file(id);
     const users = await this.#usedBy(id);
-    if (users === undefined) refuse(`Ferretry cannot check what uses ${id} right now, so it was not removed`);
+    const running = await this.deps.ferretOn(id);
+    if (users === undefined || (users.length === 0 && running === undefined))
+      refuse(`Ferretry cannot check what uses ${id} right now, so it was not removed. Try again`);
     else if (users.length > 0)
       refuse(
         `${users.length === 1 ? 'A runtime still uses' : 'Runtimes still use'} ${id} (${users.join(', ')}). Choose another account there first`,
       );
-    if (await this.deps.ferretOn(id)) refuse(`A ferret is still on ${id}. Stop it first`);
+    if (running === true) refuse(`A ferret is still on ${id}. Stop it first`);
   }
 
   async remove(id: string): Promise<ToolLoginChanged> {

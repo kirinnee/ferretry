@@ -26,6 +26,50 @@ describe('a kept end', () => {
   });
 });
 
+describe('a sign-in to an own account never asks for a change of this computer’s setting', () => {
+  const linked = async (w: ReturnType<typeof signInWorld>) => {
+    await w.start('google', 'phone', 'work');
+    await w.pass(2_000);
+    expect(w.flow.view('phone').state).toBe('awaiting-approval');
+  };
+  test('one that ends well leaves the mark of a cancelled one of this computer for the next start', async () => {
+    const w = signInWorld({ takeBackFails: true });
+    // This computer's is cancelled, and its setting cannot be taken back now: the mark is all that says so.
+    await w.link();
+    await w.flow.cancel();
+    expect(w.touched()).toEqual(['press', 'take-back']);
+    await linked(w);
+    w.signIn('yes');
+    w.exit(0);
+    await w.turn();
+    expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
+    expect(w.touched()).toEqual(['press', 'take-back']);
+  });
+  test('one that is cancelled, that cannot be started, or that breaks at its end takes nothing back', async () => {
+    const cancelled = signInWorld();
+    await linked(cancelled);
+    await cancelled.flow.cancel();
+    expect(cancelled.flow.view('phone')).toEqual({ state: 'idle' });
+    const never = signInWorld({ spawnFails: new Error('no') });
+    await never.start('google', 'phone', 'work');
+    const breaks = signInWorld();
+    await linked(breaks);
+    breaks.onEnd(() => {
+      throw new Error('it would not end');
+    });
+    await breaks.flow.cancel();
+    for (const w of [never, breaks]) expect(w.flow.view('phone').state).toBe('failed');
+    for (const w of [cancelled, never, breaks]) expect(w.touched()).toEqual([]);
+  });
+  test('one that is cancelled in the moment of the press takes nothing back', async () => {
+    const w: ReturnType<typeof signInWorld> = signInWorld({ permit: () => ({ end: () => void w.flow.cancel() }) });
+    await w.start('google', 'phone', 'work');
+    await w.turn();
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+    expect(w.touched()).toEqual([]);
+  });
+});
+
 describe('a Kiro sign-in, from the press to "Signed in"', () => {
   test('each way presses its own line and no other, and shows its own link with the code', async () => {
     for (const [way, keys] of [

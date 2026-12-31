@@ -24,7 +24,7 @@ import {
   profileDisplayName,
   runtimeWords,
 } from '../../../../contract/index.ts';
-import type { LoginStatusWord, ToolLoginView } from '@ferretry/plugin-logins/contract';
+import type { LoginStatusWord, LoginView, ToolLoginView } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
 import { type HarnessKind, otherHarnessesShort, plural } from '../../../lib/logins-view.ts';
 import {
@@ -105,6 +105,31 @@ export const sharedAccountWords = (names: readonly string[]): string => {
   const last = names.at(-1) ?? '';
   const first = names.slice(0, -1).join(', ');
   return `${first} and ${last} will ${names.length > 2 ? 'all' : 'both'} use this account and share its limits.`;
+};
+
+/** A one-year Claude token is kept like a key, but the person's plan pays, not a key. */
+const PLAN_TOKEN = 'CLAUDE_CODE_OAUTH_TOKEN';
+
+/**
+ * WHO PAYS, on a runtime's own page: the key it names, by the name it is kept under (never its value). Nothing for a login that is a
+ * sign-in, that holds no key (a server of one's own), or that gives this tool none.
+ */
+export const paysWithKey = (login: LoginView | undefined, harness: string): string | undefined => {
+  const held = login?.store === 'environment' ? login.environment : undefined;
+  if (held?.restingParts?.some(part => (part.half === 'claude' ? 'claude-code' : part.half) === harness) === true)
+    return undefined;
+  const keys = (held?.variables ?? []).flatMap(variable =>
+    variable.kind === 'secret' &&
+    variable.name !== PLAN_TOKEN &&
+    (variable.harness ?? variable.tool ?? harness) === harness
+      ? variable.secrets
+      : [],
+  );
+  const [first, ...more] = new Set(keys);
+  if (first === undefined) return undefined;
+  return more.length === 0
+    ? `This runtime pays with the key ${first}.`
+    : `This runtime pays with a key of this login: ${[first, ...more].join(', ')}.`;
 };
 
 /** A runtime that already uses this login and profile (R4, E15). */

@@ -12,6 +12,10 @@ export const KIRO_OWN_ACCOUNTS_LINUX_ONLY =
 export const KIRO_SIGN_IN_RUNS =
   'A sign-in to Kiro is under way. Finish it, or press "Start over" on it, then start again';
 
+/** Kiro spends a browser sign-in before a key, without a word: a folder nobody can look into may hold one. */
+export const KIRO_KEY_UNCHECKED =
+  'The folder of this Kiro ferret could not be checked for a browser sign-in, which Kiro would use before the key, so it was not started. Start a new ferret on this runtime';
+
 /** Where Linux kiro-cli keeps its sign-in below the owner’s home when no `hostDataHome` says otherwise (the XDG default). */
 const DEFAULT_DATA_HOME = '.local/share';
 

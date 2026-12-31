@@ -204,13 +204,13 @@ export class KiroSignInFlow {
       act.end();
     }
     if (run.ending !== undefined) {
-      await this.#ports.setting.takeBack();
+      await this.#takeBack(run);
       return undefined;
     }
     try {
       run.child = await this.#ports.spawn(found.binary, chunk => this.#onOutput(run, chunk), run.account);
     } catch (error) {
-      await this.#ports.setting.takeBack();
+      await this.#takeBack(run);
       return isMissing(error)
         ? failed(
             'This sign-in needs the small program "script", and this computer has none',
@@ -325,7 +325,7 @@ export class KiroSignInFlow {
     run.ending ??= this.#finish(run, cause).catch(async () => {
       this.#ports.warn('a Kiro sign-in could not be ended cleanly', { cause });
       // Whatever went wrong, a key is the stricter side; not now, and the next start of the daemon does it.
-      await this.#ports.setting.takeBack().catch(() => false);
+      await this.#takeBack(run).catch(() => false);
       this.#over(run, failed('Kiro’s sign-in did not end cleanly', 'Look again before you start a new one.'));
     });
     return run.ending;
@@ -344,13 +344,19 @@ export class KiroSignInFlow {
     const signedIn = cause === 'stopping' ? 'unknown' : await this.#ports.ask(run.account);
     if (signedIn === 'yes' && run.account === undefined) this.#ports.signedIn();
     if (signedIn === 'yes' && (cause === 'exit' || cause === 'new-words')) {
-      await this.#ports.setting.keep();
+      // Its mark may be of an earlier sign-in of this computer that was cancelled: an own account's good end never confirms that one.
+      if (run.account === undefined) await this.#ports.setting.keep();
       this.#over(run, { state: 'signed-in' });
       return;
     }
-    if (!(await this.#ports.setting.takeBack()))
+    if (!(await this.#takeBack(run)))
       this.#ports.warn('Kiro’s setting could not be taken back now; the next start does it');
     this.#over(run, this.#after(run, signedIn, cause));
+  }
+
+  /** Only a sign-in of this computer turned the setting on, so only that one takes it back. */
+  async #takeBack(run: Run): Promise<boolean> {
+    return run.account !== undefined || (await this.#ports.setting.takeBack());
   }
 
   #after(run: Run, signedIn: KiroSignInLook['signedIn'], cause: Cause): KiroSignInFlowView {

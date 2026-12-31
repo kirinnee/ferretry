@@ -48,6 +48,7 @@ import { launchHref } from './launch-href.ts';
 import type { InstallHere, RuntimeAct } from './runtime-acts.ts';
 import { runtimeRows } from './runtime-rows.ts';
 import {
+  paysWithKey,
   harnessInstalled,
   launchLabel,
   layerRows,
@@ -165,6 +166,7 @@ function RuntimePage({
   const refused = login !== undefined && keyRefused(login);
   // The maker's plan does not list this agent: one plain line under the account (plan-rules.ts owns the rule).
   const planLine = login === undefined ? undefined : planWarning(login, runtime.harness);
+  const pays = paysWithKey(login, runtime.harness);
   const profile = data.profiles.profiles.find(item => item.name === runtime.profile);
   const layers = profile === undefined ? [] : layerRows(profile, data.components, runtime.harness);
   const models = modelRows(runtime);
@@ -341,6 +343,11 @@ function RuntimePage({
           </span>
           <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted" />
         </a>
+        {pays === undefined ? null : (
+          <p className="m-0 mt-2 text-ui leading-base text-muted [overflow-wrap:anywhere]" data-runtime-pays="">
+            {pays}
+          </p>
+        )}
         {planLine === undefined ? null : (
           <p className="m-0 mt-2 text-ui leading-base text-warn" data-plan-warning="">
             {planLine}

@@ -23,7 +23,7 @@ function world(
     readonly others?: readonly string[];
     readonly says?: Record<string, 'yes' | 'no' | 'unknown' | Error>;
     readonly users?: readonly string[] | Error;
-    readonly ferretOn?: boolean;
+    readonly ferretOn?: boolean | 'unknown';
     /** The ids a kept ferret's record names; `unknown`: nobody can say. */
     readonly keptOn?: readonly string[] | 'unknown';
     readonly refusal?: string;
@@ -74,7 +74,7 @@ function world(
       if (options.users instanceof Error) throw options.users;
       return options.users ?? [];
     },
-    ferretOn: async () => options.ferretOn === true,
+    ferretOn: async () => (options.ferretOn === 'unknown' ? undefined : options.ferretOn === true),
     keptOn: async name => (options.keptOn === 'unknown' ? undefined : (options.keptOn ?? []).includes(name)),
     create: async (name, file) => {
       log.push(`wrote ${name}`);
@@ -288,6 +288,7 @@ describe('a change', () => {
       [{ users: ['one', 'two'] }, 'Runtimes still use kiro-work (one, two)'],
       [{ users: new Error('no') }, 'cannot check what uses kiro-work'],
       [{ ferretOn: true }, 'A ferret is still on kiro-work. Stop it first'],
+      [{ ferretOn: 'unknown' }, 'Ferretry cannot check what uses kiro-work right now'],
     ] as const) {
       const w = world(options);
       await expect(w.service.remove('kiro-work')).rejects.toThrow(says);

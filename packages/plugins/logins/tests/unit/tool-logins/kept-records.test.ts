@@ -1,7 +1,7 @@
 /** Whose record still names a login: a ferret that runs, that ended or that is archived; and never a no when nobody can say. */
 import { describe, expect, test } from 'bun:test';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
-import { keptRecordNames } from '../../../daemon/lib/tool-logins/kept-records.ts';
+import { keptRecordNames, runningOn } from '../../../daemon/lib/tool-logins/kept-records.ts';
 
 type Asked = Parameters<typeof keptRecordNames>[0];
 const on = (id: string, login?: string, state = 'stopped') => ({
@@ -58,6 +58,8 @@ describe('whether a ferret that is kept here was on a login', () => {
   test('nobody can say: no Ferrets, an archive that is not read yet, a list or a record that breaks', async () => {
     expect(await keptRecordNames(undefined, 'kiro-work')).toBeUndefined();
     expect(await keptRecordNames(ferrets({ archive: [undefined] }).api, 'kiro-work')).toBeUndefined();
+    // Just after a start: the list is short as well, though the archive is read a moment later.
+    expect(await keptRecordNames(ferrets({ archive: [undefined, []] }).api, 'kiro-work')).toBeUndefined();
     const broken = ferrets({ archive: [['a']], documents: { a: new Error('the disk') } });
     expect(await keptRecordNames(broken.api, 'kiro-work')).toBeUndefined();
     const { api } = ferrets();
@@ -67,5 +69,20 @@ describe('whether a ferret that is kept here was on a login', () => {
   test('a Ferrets that keeps no archive has none', async () => {
     const { archivedFerrets: _none, ...api } = ferrets({ live: [on('a', 'kiro-home')] }).api;
     expect(await keptRecordNames(api as NonNullable<Asked>, 'kiro-work')).toBe(false);
+  });
+});
+
+describe('whether a ferret that runs is on a login', () => {
+  test('one that runs: yes; one that ended, or that is on another: no', async () => {
+    const live = [on('a', 'kiro-work', 'working'), on('b', 'kiro-home'), on('c')];
+    expect(await runningOn(ferrets({ live }).api, 'kiro-work')).toBe(true);
+    expect(await runningOn(ferrets({ live }).api, 'kiro-home')).toBe(false);
+  });
+  test('nobody can say: no Ferrets, a computer that just started and has not read its records, a list that breaks', async () => {
+    expect(await runningOn(undefined, 'kiro-work')).toBeUndefined();
+    expect(await runningOn(ferrets({ archive: [undefined] }).api, 'kiro-work')).toBeUndefined();
+    const { api } = ferrets();
+    const noList = { ...api, list: async () => Promise.reject(new Error('no')) } as NonNullable<Asked>;
+    expect(await runningOn(noList, 'kiro-work')).toBeUndefined();
   });
 });

@@ -53,6 +53,8 @@ export function signInWorld(
   const log: string[] = [];
   const pressed: string[] = [];
   const warned: string[] = [];
+  /** Every time this computer's setting was asked for a change, whether or not it made one. */
+  const touched: string[] = [];
   let signedIn: 'yes' | 'no' | 'unknown' = 'no';
   let spends = options.spends ?? 'key';
   let marked = false;
@@ -104,6 +106,7 @@ export function signInWorld(
         return spends;
       },
       press: async () => {
+        touched.push('press');
         if (options.refused !== undefined) return { ok: false, reason: options.refused };
         if (spends === 'this-computer') return { ok: true };
         log.push('press');
@@ -112,10 +115,12 @@ export function signInWorld(
         return { ok: true };
       },
       keep: async () => {
+        touched.push('keep');
         log.push('keep');
         marked = false;
       },
       takeBack: async () => {
+        touched.push('take-back');
         if (options.takeBackFails === true) return false;
         if (!marked) return true;
         log.push('take-back');
@@ -155,6 +160,7 @@ export function signInWorld(
     log,
     pressed,
     warned,
+    touched: () => [...touched],
     pass,
     turn,
     timers,

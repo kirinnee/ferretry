@@ -32,7 +32,7 @@ import { installedProgram, installRelease } from './lib/install.ts';
 import { KIRO_EFFORTS, KIRO_MODEL, kiroModels } from './lib/models.ts';
 import { KIRO_VERSION } from './lib/release.ts';
 import { kiroScreen, kiroStartFailure } from './lib/screen.ts';
-import { hostDataHomeOf, KIRO_NO_SIGN_IN, signInDataHomeOf } from './lib/sign-in.ts';
+import { hostDataHomeOf, KIRO_KEY_UNCHECKED, KIRO_NO_SIGN_IN, signInDataHomeOf } from './lib/sign-in.ts';
 import { dropSignIn, linkSignIn } from './lib/sign-in-link.ts';
 import { sessionStore } from './adapters/session-store.ts';
 
@@ -305,7 +305,9 @@ export function kiroHarness(
     }
     if (
       spends.kind === 'key' &&
-      (await dropSignIn(kernel, spec.ferret, async data => await askWhoami(data, 15, binary)))
+      (await dropSignIn(kernel, spec.ferret, async data => await askWhoami(data, 15, binary)).catch(() => {
+        throw new LaunchRefusal(KIRO_KEY_UNCHECKED);
+      }))
     )
       kernel.log.warn('a browser sign-in was taken out of the folder of a Kiro ferret that spends a key', {
         ferret: spec.ferret,

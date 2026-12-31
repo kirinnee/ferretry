@@ -62,14 +62,28 @@ export async function releaseSignIn(kernel: Pick<KernelPorts, 'roots'>, ferret: 
 
 /**
  * A ferret on a key must find no browser sign-in in its own data folder: Kiro spends that one before the key, without a word. One that was
- * made there by hand is taken out of this ferret's folder; nobody else's is touched. Answers whether there was one.
+ * made there by hand is taken out of this ferret's folder; nobody else's is touched. Answers whether there was one. A folder on the way that
+ * is a link leads Kiro to somebody else's: it goes, as a link. What cannot be looked at THROWS: not known is not no.
  */
 export async function dropSignIn(
   kernel: Pick<KernelPorts, 'roots'>,
   ferret: FerretId,
   signedIn: (data: string) => Promise<'yes' | 'no' | 'unknown'>,
 ): Promise<boolean> {
-  const data = kernel.roots.root('agent-homes', { ferret, subfolder: `${ferret}/${KIRO_HOME_ENV.XDG_DATA_HOME}` });
+  const all = kernel.roots.root('agent-homes');
+  const folder = `${ferret}/${KIRO_HOME_ENV.XDG_DATA_HOME}`;
+  // Each by its own name and from the top, so nothing is ever looked at through a link.
+  for (const name of [folder, `${folder}/${KIRO_SIGN_IN_FOLDER}`]) {
+    const at = all.resolve(name);
+    if (!at.ok) throw new Error('The private Kiro folder could not be placed');
+    const found = await all.lstat(at.value);
+    if (found?.kind === 'symlink') {
+      await all.unlink(at.value);
+      return true;
+    }
+    if (found?.kind !== 'directory') return false;
+  }
+  const data = kernel.roots.root('agent-homes', { ferret, subfolder: folder });
   const base = data.resolve('');
   const files = [KIRO_SIGN_IN_FILE, `${KIRO_SIGN_IN_FILE}-wal`, `${KIRO_SIGN_IN_FILE}-shm`].flatMap(name => {
     const at = data.resolve(`${KIRO_SIGN_IN_FOLDER}/${name}`);
@@ -77,8 +91,8 @@ export async function dropSignIn(
   });
   const [file] = files;
   if (!base.ok || file === undefined) throw new Error('The private Kiro folder could not be placed');
-  const there = await data.lstat(file).catch(() => undefined);
+  const there = await data.lstat(file);
   if (there === undefined || (there.kind === 'file' && (await signedIn(base.value)) === 'no')) return false;
-  for (const at of files) if ((await data.lstat(at)) !== undefined) await data.remove(at);
+  for (const at of files) await takeOut(data, at);
   return true;
 }

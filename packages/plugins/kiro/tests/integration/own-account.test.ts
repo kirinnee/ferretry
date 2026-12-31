@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
@@ -208,7 +208,6 @@ describe('a start on an own account', () => {
     await rm(join(f.accountAt('work'), 'data.sqlite3'));
     await writeFile(join(f.accountAt('home'), 'data.sqlite3'), 'home signed in').catch(() => undefined);
     await f.signInTo('home', 'home signed in');
-    const { symlink } = await import('node:fs/promises');
     await symlink(join(f.accountAt('home'), 'data.sqlite3'), join(f.accountAt('work'), 'data.sqlite3'));
     const answer = await decide(f, 'work');
     expect(answer.allow).toBe(false);
@@ -313,6 +312,46 @@ describe('a ferret on a key', () => {
     expect(existsSync(join(data, FILE))).toBe(false);
     expect(signIn(join(f.ferretData(), '..', 'xdg-account'))).toBe('');
     expect(await readFile(join(f.accountAt('work'), 'data.sqlite3'), 'utf8')).toBe('work signed in');
+  });
+
+  for (const [what, at, target] of [
+    ['the folder of the sign-in', 'xdg-data/kiro-cli', 'kiro-cli'],
+    ['the whole data folder', 'xdg-data', ''],
+  ] as const)
+    test(`${what} a link to a signed-in one elsewhere: the link goes before Kiro starts, and the other one is untouched`, async () => {
+      const f = await world();
+      const key: LaunchSpec = { ...f.spec, login: 'key' as never };
+      await start(f, key);
+      const elsewhere = await mkdtemp(join(tmpdir(), 'kiro-elsewhere-'));
+      made.push(elsewhere);
+      await mkdir(join(elsewhere, 'kiro-cli'));
+      await writeFile(join(elsewhere, FILE), 'somebody signed in');
+      const home = join(f.ferretData(), '..');
+      await rm(join(home, at), { recursive: true, force: true });
+      await symlink(join(elsewhere, target), join(home, at));
+      // As Kiro would find it.
+      expect(signIn(join(home, 'xdg-data'))).toBe('somebody signed in');
+      await start(f, key);
+      expect(signIn(join(home, 'xdg-data'))).toBe('');
+      expect((await lstat(join(home, 'xdg-data'))).isSymbolicLink()).toBe(false);
+      expect(await readFile(join(elsewhere, FILE), 'utf8')).toBe('somebody signed in');
+    });
+
+  test('its folder cannot be looked at: not known is not no, so it is not started', async () => {
+    const f = await world();
+    const key: LaunchSpec = { ...f.spec, login: 'key' as never };
+    await start(f, key);
+    const data = join(f.ferretData(), '..', 'xdg-data');
+    await mkdir(join(data, 'kiro-cli'), { recursive: true });
+    await writeFile(join(data, FILE), 'made by hand');
+    await chmod(data, 0o000);
+    const starts = f.runner.starts;
+    try {
+      await expect(start(f, key)).rejects.toThrow('could not be checked for a browser sign-in');
+    } finally {
+      await chmod(data, 0o700);
+    }
+    expect(f.runner.starts).toBe(starts);
   });
 });
 

@@ -11,7 +11,7 @@ afterEach(async () => {
 const LINKS = 'f1/xdg-account/kiro-cli';
 
 /** The flat world, where a loan is a planted link: whom the kernel lends to is its own to say. */
-async function world(options: Parameters<typeof fixture>[0] = {}) {
+async function world(options: Parameters<typeof fixture>[0] = {}, looks: (at: string) => void = () => undefined) {
   const linked: string[] = [];
   let flat: RootsPort | undefined;
   const f = await fixture({
@@ -22,6 +22,10 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
         ...roots,
         root: (name, scope) => ({
           ...roots.root(name, scope),
+          lstat: async at => {
+            looks(at);
+            return await roots.root(name, scope).lstat(at);
+          },
           linkCredential: async (_credential, to) => {
             const at = to.slice('/agent-homes/'.length);
             linked.push(at);
@@ -74,4 +78,25 @@ test('a ferret on a key: a browser sign-in in its own folder is taken out before
   expect(await f.there('f1/xdg-data/kiro-cli/data.sqlite3')).toBeUndefined();
   expect(await f.there('f1/xdg-data/kiro-cli/data.sqlite3-wal')).toBeUndefined();
   expect(f.linked).toEqual([]);
+});
+
+/** On a key, with no account lent. */
+const onKey = (f: Awaited<ReturnType<typeof world>>) => {
+  const { credential: _none, credentialFiles: _nor, ...spec } = f.spec;
+  return { ...f, spec: { ...spec, login: 'key' as never } };
+};
+
+for (const at of ['f1/xdg-data', 'f1/xdg-data/kiro-cli'])
+  test(`a ferret on a key: ${at} is a link to somebody else’s, so the link goes before Kiro runs`, async () => {
+    const f = await world();
+    f.host.putRootLink('agent-homes', at);
+    await launched(onKey(f), 'start');
+    expect(await f.there(at)).not.toBe('symlink');
+  });
+
+test('a ferret on a key whose folder cannot be looked at is refused in words: not known is not no', async () => {
+  const f = await world({}, at => {
+    if (at.endsWith('/xdg-data')) throw new Error('link_escape');
+  });
+  await expect(launched(onKey(f), 'start')).rejects.toThrow('could not be checked for a browser sign-in');
 });
