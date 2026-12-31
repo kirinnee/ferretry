@@ -85,6 +85,8 @@ export interface MergeConsentDeps {
   readonly topicAsks: (request: GrantRequest) => Promise<string | undefined>;
   /** Whether the Topics plugin is on, asked at each refusal: off, the words name no topic. Absent: on. */
   readonly topicsLive?: () => boolean;
+  /** Whether a push overwrites what the branch holds (its old commit is no ancestor of the new one); `undefined` and a failure count as overwriting. */
+  readonly overwrites?: (push: PushTarget) => Promise<boolean>;
   /** Atomic durable claim of one yes for one merge or push; absent means one-time consent cannot dispatch. */
   readonly claim?: (identity: string, ask: string) => Promise<boolean>;
   /** Whether that yes was already spent: then the next call asks the owner anew. */
@@ -234,7 +236,7 @@ export class MergeConsent {
         sentence:
           this.deps.topicsLive?.() === false
             ? "Merging through the API needs the owner's yes, and there is none for this. Use `gh pr merge <number>` and the owner will be asked, or ask the owner to merge it."
-            : `The owner keeps the merge of this pull request for the owner (${wording}), so it does not go through the API. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
+            : `The owner wants to be asked first (${wording}), so this merge does not go through the API. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
       };
     const where = `${target.repo}#${target.number}`;
     const mark = pullMark(target.repo, target.number);
@@ -259,6 +261,10 @@ export class MergeConsent {
       : answer;
   }
 
+  async #overwrites(push: PushTarget): Promise<boolean> {
+    return (await this.deps.overwrites?.(push).catch(() => true)) ?? true;
+  }
+
   /** Why the owner is asked about this merge (the project or a topic says "Ask me first", or it cannot be read), or `undefined`: the lead decides. */
   async #asksFirst(target: MergeTarget): Promise<string | undefined> {
     if ((await this.deps.setting(target.project)) === 'ask') return 'the project says "Ask me first"';
@@ -274,9 +280,9 @@ export class MergeConsent {
     const refused = await this.refusal({ ferret: push.ferret, project: push.project });
     if (refused !== undefined) return refused;
     // Nothing written asks for the owner's yes: the lead decides, as for a merge. Deleting the branch is deleting for good, so it asks
-    // always. (A forced overwrite cannot be told from the two commits alone: GitHub's own protection of the branch holds it. A declared gap.)
+    // always, and so does a push that overwrites what the branch holds (its old commit is no ancestor of the new one, or that is not known).
     const deleting = /^0+$/u.test(push.newSha);
-    if (!deleting && (await this.deps.setting(push.project)) !== 'ask')
+    if (!deleting && (await this.deps.setting(push.project)) !== 'ask' && !(await this.#overwrites(push)))
       return { allowed: true, source: { kind: 'lead' } };
     const branch = push.ref.replace(/^refs\/heads\//u, '');
     const where = `a direct push to ${branch} of ${push.repo}`;

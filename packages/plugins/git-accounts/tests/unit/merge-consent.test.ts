@@ -72,6 +72,8 @@ interface World {
   granted: boolean;
   /** The sentence of a topic that says "Ask me first" (or cannot be read); `undefined`: nothing written. */
   topicSays: string | undefined;
+  /** Whether a push overwrites what the branch holds; the rule itself is `ancestry.test.ts`. */
+  overwrites: boolean | 'throws';
   /** Whether the Topics plugin is on; off, no refusal names a topic. */
   topics: boolean;
   /** The commit the judge passed; `undefined`: none. The rule itself is `review-proof.test.ts`. */
@@ -99,6 +101,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     lineage: { kind: 'lead' } as Lineage,
     granted: false,
     topicSays: undefined as string | undefined,
+    overwrites: false as boolean | 'throws',
     topics: true,
     passed: HEAD as string | undefined,
     asked: [] as unknown[],
@@ -137,6 +140,10 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
           : { granted: false, why: 'F1 is on no topic' };
       },
       topicAsks: async () => w.topicSays,
+      overwrites: async () => {
+        if (w.overwrites === 'throws') throw new Error('git is gone');
+        return w.overwrites;
+      },
       topicsLive: () => w.topics,
       claim: (identity, ask) => new MergeClaims(state).claim(identity, ask),
       claimed: (identity, ask) => new MergeClaims(state).claimed(identity, ask),
@@ -1633,6 +1640,17 @@ describe('a direct push to the default branch asks the owner about that push (D1
     w.setting = 'always';
     expect(await w.consent.decidePush(push())).toEqual({ allowed: true, source: { kind: 'lead' } });
     expect(w.store.asks.size).toBe(0);
+    // A push that overwrites what the branch holds, or one that cannot be told, asks too; one that only adds goes.
+    for (const overwrites of [true, 'throws'] as const) {
+      const over = world();
+      over.setting = 'always';
+      over.overwrites = overwrites;
+      expect(await over.consent.decidePush(push())).toMatchObject({
+        allowed: false,
+        sentence: expect.stringContaining('Still waiting'),
+      });
+      expect(over.store.asks.size).toBe(1);
+    }
     // Deleting the default branch is deleting for good: it asks whatever the project says.
     expect(await w.consent.decidePush(push({ newSha: '0'.repeat(40) }))).toMatchObject({
       allowed: false,
