@@ -214,3 +214,31 @@ describe('the "swipe the table" line stays under its table (the browser proof is
     expect(rule).toMatch(/transform:\s*none\s*!important/u);
   });
 });
+
+describe('a list a part draws with no marker keeps none', () => {
+  // The app takes the markers off every list and a message gives them back to Markdown's own, which have no class. A part's list may have none either,
+  // and stand in a box whose sheet takes its marker off: each such box has to be named, or its rows get a second bullet.
+  const sheets = [...new Bun.Glob('src/**/*.css').scanSync(durian)].map(name =>
+    withoutComments(readFileSync(join(durian, name), 'utf8')),
+  );
+  const boxes = [
+    ...new Set(
+      sheets.flatMap(sheet =>
+        [...sheet.matchAll(/(?:^|[}\s])(\.[\w-]+) (?:ul|ol)\s*\{[^}]*list-style:\s*none/gu)].map(
+          found => found[1] as string,
+        ),
+      ),
+    ),
+  ];
+  it('finds the boxes it checks', () => {
+    expect(boxes).toEqual(expect.arrayContaining(['.gr-list', '.map-values', '.chart-note-key']));
+  });
+  for (const name of ['hypermedia.css', 'md-diff.css'])
+    it(`${name} leaves every one of them alone`, () => {
+      const rules = [
+        ...withoutComments(readFileSync(join(folder, name), 'utf8')).matchAll(/[uo]l:not\(\[class\], :is\(([^)]*)\)/gu),
+      ];
+      expect(rules).toHaveLength(2);
+      for (const [, named = ''] of rules) expect(boxes.filter(box => !named.split(/,\s*/u).includes(box))).toEqual([]);
+    });
+});
