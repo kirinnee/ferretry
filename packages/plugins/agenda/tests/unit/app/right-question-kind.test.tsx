@@ -550,9 +550,10 @@ describe('a merge in the window', () => {
     from: undefined,
     about: { kind: 'ferret', ref: 'ferret-1' },
   } as unknown as AskFull;
-  const draw = async (shell: never, over: object = {}, surface?: 'item') => {
+  const draw = async (shell: never, over: object = {}, surface?: 'item' | 'chat') => {
     const sent: unknown[] = [];
     let done = 0;
+    let taken = 0;
     mounted = await mount(
       <ShellContext.Provider value={shell}>
         <RightQuestionCard
@@ -561,6 +562,7 @@ describe('a merge in the window', () => {
           surface={surface}
           give={async (_ask, body) => void sent.push(body)}
           onDone={() => (done += 1)}
+          onTaken={() => (taken += 1)}
           onRefresh={never}
           tabs={[]}
         />
@@ -572,6 +574,7 @@ describe('a merge in the window', () => {
       container,
       sent,
       done: () => done,
+      taken: () => taken,
       merge: () => container.querySelector<HTMLButtonElement>('[data-right-question-merge-act]'),
       row: () => [...container.querySelectorAll('[aria-label="Your answers"] button')].map(each => each.textContent),
       labels: () => buttons().map(button => button.getAttribute('data-right-question-answer')),
@@ -647,6 +650,8 @@ describe('a merge in the window', () => {
         drawn.at(-1)?.onStands(true, true, 'merged');
       });
       expect(card.done()).toBe(1);
+      // His own Merge was taken: the words he left in the box follow it.
+      expect(card.taken()).toBe(1);
     });
 
     it('a merge made elsewhere is no press here, also after a press here that came to nothing', async () => {
@@ -659,6 +664,7 @@ describe('a merge in the window', () => {
       expect(card.row()).toEqual(['Try again', 'No']);
       await interact(() => drawn.at(-1)?.onStands(true, true, 'merged'));
       expect(card.done()).toBe(0);
+      expect(card.taken()).toBe(0);
     });
 
     it('the box that goes while its merge is on its way was answered here; without a press, or after one that came to nothing, it was not', async () => {
@@ -701,7 +707,32 @@ describe('a merge in the window', () => {
       expect(card.row()).toEqual(['Show the new version', 'Merge anyway', 'No']);
     });
 
-    it('in the window and in a chat the box draws its own button', async () => {
+    it('in a chat the card draws Merge in its own row as an item does: a merge pressed there takes his words along, one made elsewhere does not', async () => {
+      const drawn: Drawn[] = [];
+      const card = await draw(shellWithCard(drawn), {}, 'chat');
+      expect(card.row()).toEqual(['Merge octo/demo#7', 'No']);
+      await interact(() => {
+        drawn.at(-1)?.onStands(true, true, 'ready');
+        drawn.at(-1)?.onAct?.(act());
+      });
+      await interact(() => card.merge()?.click());
+      await interact(() => drawn.at(-1)?.onAct?.(act({ label: 'Merging…', held: true })));
+      expect(card.taken()).toBe(0);
+      await interact(() => {
+        drawn.at(-1)?.onAct?.(undefined);
+        drawn.at(-1)?.onStands(true, true, 'merged');
+      });
+      expect([card.done(), card.taken()]).toEqual([1, 1]);
+      await mounted?.unmount();
+      mounted = undefined;
+      const elsewhere: Drawn[] = [];
+      const other = await draw(shellWithCard(elsewhere), {}, 'chat');
+      await interact(() => elsewhere.at(-1)?.onAct?.(act()));
+      await interact(() => elsewhere.at(-1)?.onStands(true, true, 'merged'));
+      expect([other.done(), other.taken()]).toEqual([0, 0]);
+    });
+
+    it('in the window the box draws its own button', async () => {
       const drawn: Drawn[] = [];
       const card = await draw(shellWithCard(drawn));
       expect(card.merge()).toBeNull();

@@ -89,12 +89,12 @@ export function RightQuestionCard({
   onTaken,
   onRefresh,
 }: CardProps) {
-  // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
+  // On an item and in a chat the answers stand in the card's own row: Merge stands there with No, in one row, so a merge pressed here is his press and takes his words along. In the window the box draws its own button.
   const merge = useMergeQuestion(
     daemon,
     ask,
     mayAnswer,
-    surface === 'item'
+    surface === 'item' || surface === 'chat'
       ? {
           onMerged: () => {
             onTaken?.();
