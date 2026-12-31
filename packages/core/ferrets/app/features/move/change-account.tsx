@@ -168,6 +168,8 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
   const live = chosenAccount !== null && chosenAccount.wrapper === agent.trim() ? chosenAccount : null;
 
   const editAgent = (next: string): void => {
+    // The hidden form is still alive while the ferret is being moved: what its list does then must not bring the form back.
+    if (submitLock.current) return;
     setAgent(next);
     // The chosen account is deliberately NOT cleared here: `chosenAccountModels` already refuses to offer it once
     // the text disagrees, and clearing it would additionally lose the choice when a reader types the same login back.

@@ -511,7 +511,7 @@ describe('the move account slot opens on another login', () => {
     const view = await draw(panel, page, { harness: 'claude-code' });
     await openBox(view.container);
     const other = must(
-      optionsOpen().find(option => option.textContent?.includes('claude-b')),
+      optionsOpen().find(option => /^Claude 2/u.test(option.textContent ?? '')),
       'the second login',
     );
     await interact(() => (other as HTMLElement).click());
@@ -547,7 +547,7 @@ describe('the move account slot opens on another login', () => {
     await settle();
     await openBox(view.container);
     const rows = optionsOpen().map(option => option.textContent ?? '');
-    expect(rows.at(-1)).toContain('claude-b');
+    expect(rows.at(-1)).toMatch(/^Claude 2/u);
     expect(rows.at(-1)).toContain('now');
   });
 
@@ -557,8 +557,8 @@ describe('the move account slot opens on another login', () => {
     await openBox(view.container);
     const rows = optionsOpen().map(option => option.textContent ?? '');
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toContain('claude-c');
-    expect(rows[2]).toContain('claude-a');
+    expect(rows[0]).toMatch(/^Claude 3/u);
+    expect(rows[2]).toMatch(/^Claude \(/u);
     expect(rows[2]).toContain('now');
   });
 
@@ -567,7 +567,7 @@ describe('the move account slot opens on another login', () => {
     const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, routes('ready')), page, { harness: 'claude-code' });
     await openBox(view.container);
     const other = must(
-      optionsOpen().find(option => option.textContent?.includes('claude-b')),
+      optionsOpen().find(option => /^Claude 2/u.test(option.textContent ?? '')),
       'the second login',
     );
     await interact(() => (other as HTMLElement).click());

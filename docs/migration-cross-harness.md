@@ -51,7 +51,7 @@ command, a smaller window) is asked after the press, where it is true. The Model
 login's usual model first, the models the chosen login offers by name, the 1M kind as an entry of its own, and "Another model…"
 last, which alone opens a text field. What is checked and told, the current login and the window note are folded under Details.
 
-**The Login list** (Runtimes' panel in the `ferrets.move-account` slot) speaks in the words of the login cards. The page opens on
+**The Login list** (Runtimes' panel in the `ferrets.move-account` slot) speaks in the words of the runtime tiles. The page opens on
 ANOTHER login, so Move can be pressed at once: the ready one with the most room (it can start, nobody has to sign in, it is not spent, and
 it has a reading). Not known is not much room: a login with no number, one that needs a sign-in or one that cannot start is never chosen
 for a person, and when nothing is chosen one line says why: "No other login is ready to take it." only when every other login cannot

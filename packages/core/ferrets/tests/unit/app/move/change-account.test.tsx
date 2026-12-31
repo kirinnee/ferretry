@@ -591,6 +591,32 @@ describe('ChangeAccount', () => {
     });
   });
 
+  it('ignores what the hidden slot does while the ferret is being moved: the page stays on "Moving" until it is done', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { root, seen } = await show({
+      move: async () => {
+        await gate;
+        return stopped();
+      },
+    });
+    await pickAccount(root, 'codex-auto-acorn');
+    await review(root);
+    expect(root.querySelector('[data-move-submitting]')).not.toBeNull();
+    await interact(() =>
+      must(root.querySelector('[data-account="codex-auto-loge"]'), 'the hidden slot').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await settle();
+    expect(root.querySelector('[data-move-submitting]')).not.toBeNull();
+    release();
+    await settle();
+    expect(seen.moved).toHaveLength(1);
+  });
+
   it('keeps an actionable typed failure on the form, where the reader can edit', async () => {
     const { root } = await show({
       move: async () => {
