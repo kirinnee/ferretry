@@ -80,6 +80,8 @@ import {
 
 export { agendaTexts, checkItemWords, checkNoticeWords, itemWordFaults, noticeWordFaults } from './notice-words.ts';
 
+/** The most open asks of one ferret, as the real store has it. */
+const MOST_OPEN = 200;
 const NOW = '2026-12-08T12:00:00.000Z';
 
 /**
@@ -204,7 +206,8 @@ export class StubAsksV2 implements AsksApiV2 {
           const held = [...store.asks.values()].filter(
             ask => ask.full.from === parsed.from && ask.full.state === 'open',
           ).length;
-          if (held >= 20) throw new AskRefusedError('that ferret already has the most open asks it may (20)', 'full');
+          if (held >= MOST_OPEN)
+            throw new AskRefusedError(`that ferret already has the most open asks it may (${MOST_OPEN})`, 'full');
         }
         store.seq += 1;
         store.version += 1;
@@ -1355,18 +1358,18 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       expect((await other.find({ key: 'shared:key' })).rows.map(row => row.id)).toEqual([theirs]);
     });
 
-    test('a ferret holds at most 20 open asks; a closed one frees a slot', async () => {
+    test('a ferret holds only so many open asks; a closed one frees a slot', async () => {
       const { fixture, input, ferret } = await make();
       const own = fixture.view(ferret);
       const refs: AskRef[] = [];
-      for (let n = 1; n <= 20; n += 1)
+      for (let n = 1; n <= MOST_OPEN; n += 1)
         refs.push(await own.raise(input(n, { raisedBy: 'agent', from: ferret }), { requestId: `c${n}` }));
       expect(
-        await failure(own.raise(input(21, { raisedBy: 'agent', from: ferret }), { requestId: 'c21' })),
+        await failure(own.raise(input(MOST_OPEN + 1, { raisedBy: 'agent', from: ferret }), { requestId: 'one-more' })),
       ).toBeInstanceOf(AskRefusedError);
-      expect((await own.find({ limit: 200 })).rows).toHaveLength(20);
+      expect((await own.find({ limit: 200 })).rows).toHaveLength(MOST_OPEN);
       await own.close(refs[0] as AskRef, { reason: 'withdrawn' }, { requestId: 'c-close' });
-      await own.raise(input(22, { raisedBy: 'agent', from: ferret }), { requestId: 'c22' });
+      await own.raise(input(MOST_OPEN + 2, { raisedBy: 'agent', from: ferret }), { requestId: 'after-the-close' });
     });
 
     test('who answered and the raise key are stored WITH the answer: a restart changes neither', async () => {

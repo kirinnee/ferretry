@@ -4,8 +4,7 @@
  * `tidy` (kind `closed`, what `item`) beside it, in ONE commit. A close with nobody named is what must never happen, so neither write stands alone.
  *
  *  - WHO: the one rule of the join (`mayJoin`): its own ferret, a lead ABOVE it, or the owner. No other ferret, gone or not; a helper never.
- *  - WHAT STAYS: a Request, a question of the program, anything a question of the owner stands on or that waits on it. What the owner wrote or answered
- *    on an item is held for a lead above it (`planOwnerSpoke`): only its ferret or the owner closes that.
+ *  - WHAT STAYS: a Request, a question of the program, anything a question of the owner stands on or that waits on it.
  *  - THE LINE: the lead's name and why stand on the item as the line the owner's page shows beside "withdrawn"; the ferret is told once, quietly.
  *  - UNDO: the same address as the join's. It opens the item as it was, unless something was written on it since.
  */
@@ -26,7 +25,7 @@ import {
   markJoined,
   type Moved,
   mayJoin,
-  refuseOwnersWords,
+  hasOwnersWords,
   refOf,
   isRequest,
   settled,
@@ -90,8 +89,7 @@ export async function closeItem(
       );
     if (((await ctx.deps.store.one<{ n: number }>(planOpenActs(id)))?.n ?? 0) > 0)
       throw refused(`a question that waits for the owner stands on ${item}: only the owner closes it`);
-    // The one rule of who: its ferret, a lead above it or the owner (`mayJoin`); what the owner wrote or answered is held for a lead (`planOwnerSpoke`).
-    await refuseOwnersWords(ctx, by, row);
+    const spoke = await hasOwnersWords(ctx, row);
     const at = ctx.deps.clock.now();
     const byName = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
     const kept: Kept = {
@@ -137,7 +135,7 @@ export async function closeItem(
             [row],
             `item-closed:${String(id)}:${at}`,
             () =>
-              `${item} was closed by ${byName}${why === undefined ? '' : `: ${why}`}. The owner did not dismiss it.`,
+              `${item} was closed by ${byName}${why === undefined ? '' : `: ${why}`}. The owner did not dismiss it.${spoke ? ` They wrote on it, and that still counts: fy agenda show ${idText(id)}` : ''}`,
           ),
       },
     };

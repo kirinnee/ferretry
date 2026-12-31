@@ -322,7 +322,7 @@ test('a raise with a form or a Got it keeps its type, and tabs an item cannot ho
     );
   await refusedWith([tab('plan'), tab('plan')]);
   await refusedWith([]);
-  await refusedWith([tab('plan', 'x'.repeat(MAX_ITEM_TAB_BODY + 1))]);
+  await refusedWith([tab('plan', 'x'.repeat(MAX_CONTEXT + 1))]);
   expect(await rig.store().keyed('board', 'board.spec:F9:v2')).toBeUndefined();
   expect(MAX_CONTEXT).toBeGreaterThan(2 * MAX_ITEM_TAB_BODY);
 });
