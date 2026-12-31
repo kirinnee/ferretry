@@ -16,7 +16,6 @@ import { byText, click, textOf, waitForText } from '../../support/app/dom-helper
 import { mount, must } from '../../support/app/dom.ts';
 import { fakeLessonsDaemon, lesson } from '../../support/app/lessons.ts';
 
-const FERRETS = [{ ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' }];
 
 const halfOver = (daemon: ReturnType<typeof fakeLessonsDaemon>) =>
   must(app.build, 'the app half builder')({ manifest, client: daemon.client as never }) as unknown as {
@@ -52,7 +51,7 @@ describe('the Lessons app half', () => {
   it('S-0130 S-0135 LearningPage with LessonTabs: the board in To review, Accepted, Applied and Rejected', async () => {
     expect(LESSON_TABS.map(tab => tab.label)).toEqual(['To review', 'Accepted', 'Applied', 'Rejected']);
     const daemon = fakeLessonsDaemon([lesson({ ruleText: 'Run the gate before pushing.' })]);
-    const view = await mount(<LessonsPage connection={daemon.connection} ferrets={FERRETS} timeZone="UTC" />);
+    const view = await mount(<LessonsPage connection={daemon.connection} timeZone="UTC" />);
     await waitForText(view.container, 'Run the gate before pushing.');
     const tabs = [...view.container.querySelectorAll('[role="tab"]')].map(tab => textOf(tab));
     for (const label of ['To review', 'Accepted', 'Applied', 'Rejected'])
@@ -68,7 +67,6 @@ describe('the Lessons app half', () => {
     const view = await mount(
       <LessonsPage
         connection={daemon.connection}
-        ferrets={FERRETS}
         timeZone="UTC"
         estimateDelayMs={0}
         scanPollMs={5}
@@ -93,7 +91,7 @@ describe('the Lessons app half', () => {
 
   it('S-0132 S-0501 LearningSettingsSurface and its “Learning defaults”: the machine default and each ferret', async () => {
     const daemon = fakeLessonsDaemon();
-    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} ferrets={FERRETS} />);
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
     await waitForText(view.container, 'Passive lessons for new ferrets');
     await waitForText(view.container, 'Ferrets right now');
     expect(view.container.querySelector('[data-global-lessons]')).not.toBeNull();

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { LessonsPage, type LessonsPageProps } from '../../../app/src/lessons-page.tsx';
 import { interact, mount, must, pressKey } from '../../support/app/dom.ts';
 import {
+  AT,
   evidence,
   type FakeLessonsDaemon,
   fakeLessonsDaemon,
@@ -11,9 +12,10 @@ import {
 } from '../../support/app/lessons.ts';
 import { byText, click, maybeByText, textOf, typeInto, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
 
-const SESSIONS = [
-  { ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' },
-  { ferretId: 'ferret-kofi', name: 'kofi', folder: '/work/home-manager' },
+/** The records of the ferrets, which also name them. */
+const RECORDS: FakeLessonsDaemon['state']['ferrets'] = [
+  { ferretId: 'ferret-hadi', name: 'hadi', passive: false, since: AT, setBy: 'default' },
+  { ferretId: 'ferret-kofi', name: 'kofi', passive: false, since: AT, setBy: 'default' },
 ];
 
 const LESSONS = [
@@ -38,10 +40,10 @@ const LESSONS = [
 ];
 
 const hub = async (daemon: FakeLessonsDaemon, props: Partial<LessonsPageProps> = {}) => {
+  if (daemon.state.ferrets.length === 0) daemon.state.ferrets = [...RECORDS];
   const view = await mount(
     <LessonsPage
       connection={daemon.connection}
-      ferrets={SESSIONS}
       daemon="box-1"
       timeZone="UTC"
       estimateDelayMs={0}
@@ -143,7 +145,7 @@ describe('the Lessons hub', () => {
 
   it('names the session without a link when no machine is on screen', async () => {
     const view = await mount(
-      <LessonsPage connection={fakeLessonsDaemon(LESSONS).connection} ferrets={SESSIONS} timeZone="UTC" />,
+      <LessonsPage connection={fakeLessonsDaemon(LESSONS).connection} timeZone="UTC" />,
     );
     await waitForText(view.container, 'Run the gate before pushing.');
     await open(view.container, 'gate');

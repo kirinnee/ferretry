@@ -10,7 +10,6 @@ import type {
   LessonsApplyPreview,
   ProposalCategory,
   ProposalView,
-  LessonsFerret,
 } from '../../contract/index.ts';
 import { Check, ChevronRight, FileText, Pencil, RotateCcw, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -25,6 +24,7 @@ import {
   lessonSourceLabel,
   lessonTime,
   pickedSentence,
+  type FerretNames,
   STRONG_LESSON_COUNT,
   sessionName,
   strengthLabel,
@@ -44,7 +44,7 @@ export interface LessonRowProps extends LessonActions {
   readonly proposal: ProposalView;
   readonly open: boolean;
   readonly onToggle: () => void;
-  readonly ferrets: ReadonlyMap<string, LessonsFerret>;
+  readonly ferrets: FerretNames;
   /** The machine the lesson is on: a ferret is linked only under it. */
   readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
@@ -64,7 +64,7 @@ function LessonChips({
   ferrets,
 }: {
   readonly proposal: ProposalView;
-  readonly ferrets: ReadonlyMap<string, LessonsFerret>;
+  readonly ferrets: FerretNames;
 }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">

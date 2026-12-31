@@ -924,6 +924,27 @@ describe('the lessons mount', () => {
       should(listed.map(entry => [entry.ferretId, entry.passive])).deepEqual([['s1', true]]);
     });
 
+    it('should answer one ferret’s switch alone when it is named', async () => {
+      // Arrange
+      const subject = lessons();
+      subject.store.sessionLessons = ['s1', 's2'].map(ferretId => ({
+        ferretId,
+        passive: true,
+        since: AT,
+        setBy: 'owner' as const,
+      }));
+
+      // Act
+      const answer = await drive(subject.subsystem, {
+        method: 'GET',
+        path: '/v1/lessons/ferrets',
+        query: [['ferret', 's2']],
+      });
+
+      // Assert
+      should((answer.body as unknown as { ferretId: string }[]).map(entry => entry.ferretId)).deepEqual(['s2']);
+    });
+
     it('should switch a running ferret and tell it with a queued message', async () => {
       // Arrange
       const subject = lessons();

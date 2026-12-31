@@ -13,9 +13,9 @@ import { useState } from 'react';
 import { ActionButton, Button, pageLines } from '@ferretry/app/ui';
 import { plainReading, pressedLine, pressMode } from '@ferretry/plugin-conversation/contract';
 import type { LessonsScanScope } from '../../contract/index.ts';
-import { type LessonsConnection, useLessonsFerrets } from './api.ts';
+import type { LessonsConnection } from './api.ts';
 import { usePassiveLessons } from './passive.tsx';
-import { ScanDialog } from './scan-dialog.tsx';
+import { ScanHost } from './scan-host.tsx';
 import { useLessonsScan } from './use-scan.ts';
 
 export interface FerretLessonsPanelProps {
@@ -29,7 +29,7 @@ export interface FerretLessonsPanelProps {
 }
 
 export function FerretLessonsPanel({ connection, ferretId, onViewLessons, scanPollMs }: FerretLessonsPanelProps) {
-  const lessons = usePassiveLessons(connection);
+  const lessons = usePassiveLessons(connection, { only: ferretId });
   const toggle = async (next: boolean): Promise<void> => {
     const about = { daemon: connection.daemon, ferret: ferretId, act: 'passive-lessons' };
     pageLines.drop(about);
@@ -117,15 +117,13 @@ function FerretScanHost({
   readonly pollMs: number | undefined;
 }) {
   const control = useLessonsScan(connection, pollMs);
-  const ferrets = useLessonsFerrets(connection);
   return (
-    <ScanDialog
+    <ScanHost
       connection={connection}
       control={control}
       initialScope={scope}
       onClose={onClose}
       onView={onView}
-      ferrets={ferrets}
       passive={passive}
     />
   );

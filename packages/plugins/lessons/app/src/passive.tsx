@@ -7,9 +7,8 @@
  */
 
 import type { FerretLessons, FerretLessonsPatchResult } from '../../contract/index.ts';
-import { useRead } from '@ferretry/app';
 import { useCallback, useMemo } from 'react';
-import type { LessonsConnection } from './api.ts';
+import { type LessonsConnection, useLessonsRead } from './api.ts';
 
 /**
  * How often a list that shows the mark re-reads which ferrets learn, while the app is in view.
@@ -34,13 +33,22 @@ export interface PassiveLessonsState {
   readonly look: (ferretId: string) => Promise<boolean>;
 }
 
+const asked = (only: string | undefined) => (only === undefined ? {} : { query: { ferret: only } });
 const NOBODY: ReadonlySet<string> = new Set();
 
 export function usePassiveLessons(
-  { api }: LessonsConnection,
-  pollMs: number = PASSIVE_LESSONS_POLL_MS,
+  connection: LessonsConnection,
+  {
+    only,
+    pollMs = PASSIVE_LESSONS_POLL_MS,
+  }: {
+    /** The one ferret a place is about: the machine is asked for its record alone, for there is one of every ferret ever started. */
+    readonly only?: string;
+    readonly pollMs?: number;
+  } = {},
 ): PassiveLessonsState {
-  const { value, error, set: show } = useRead(call => api.ferrets(call), [api], { every: pollMs });
+  const { api } = connection;
+  const { value, error, set: show } = useLessonsRead(connection, (from, call) => from.ferrets({ ...asked(only), ...call }), { every: pollMs });
   const set = useCallback(
     async (ferretId: string, passive: boolean) => {
       const result = await api.setPassive({ params: { ferretId }, body: { passive } });
@@ -51,11 +59,11 @@ export function usePassiveLessons(
   );
   const look = useCallback(
     async (ferretId: string) => {
-      const now = await api.ferrets();
+      const now = await api.ferrets(asked(only));
       show(() => now);
       return now.some(entry => entry.ferretId === ferretId && entry.passive);
     },
-    [api, show],
+    [api, only, show],
   );
   const passive = useMemo(
     () => (value === undefined ? NOBODY : new Set(value.filter(entry => entry.passive).map(entry => entry.ferretId))),

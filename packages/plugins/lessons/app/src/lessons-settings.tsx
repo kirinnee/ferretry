@@ -8,28 +8,25 @@
  * which re-instructs it.
  */
 
-import type { LessonsFerret } from '../../contract/index.ts';
 import { useMemo } from 'react';
-import { SettingGroup, SettingRow, useAction, useRead } from '@ferretry/app';
+import { SettingGroup, SettingRow, useAction } from '@ferretry/app';
 import { cn, WaitsForYourOk } from '@ferretry/app/ui';
-import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage, useLessonsRead } from './api.ts';
 import { Badge, Button, Loading } from '@ferretry/app/ui';
-import { basename, sessionName } from './model.ts';
+import { sessionName } from './model.ts';
 import { usePassiveLessons } from './passive.tsx';
 import { GlobalLessonsEditor } from './global-lessons.tsx';
 
 export interface LessonsSettingsSurfaceProps {
   readonly connection: LessonsConnection;
-  /** This machine's ferrets, to name the rows; ids are shown when absent. */
-  readonly ferrets?: readonly LessonsFerret[] | null;
 }
 
-export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSettingsSurfaceProps) {
+export function LessonsSettingsSurface({ connection }: LessonsSettingsSurfaceProps) {
   const { api } = connection;
   const lessons = usePassiveLessons(connection);
-  const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
+  const byId = useMemo(() => new Map((lessons.records ?? []).map(view => [view.ferretId, view])), [lessons.records]);
   // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
-  const { value: config, error: unread, set, refresh } = useRead(call => api.config(call), [api]);
+  const { value: config, error: unread, set, refresh } = useLessonsRead(connection, (from, call) => from.config(call));
   const saveDefault = useAction(async (passiveDefault: boolean) => {
     const { held = [], ...inEffect } = await api.configure({ body: { passiveDefault } });
     set(() => inEffect);
@@ -130,13 +127,10 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
             <p className="m-0 text-meta text-muted">No ferrets on this machine yet.</p>
           </li>
         ) : (
-          rows.map(entry => {
-            const cwd = byId.get(entry.ferretId)?.folder;
-            return (
+          rows.map(entry => (
               <SettingRow
                 key={entry.ferretId}
-                name={sessionName(entry.ferretId, byId, entry.name)}
-                {...(cwd === undefined ? {} : { hint: basename(cwd) })}
+                name={sessionName(entry.ferretId, byId)}
                 dataAttributes={{ 'data-lessons-ferret': entry.ferretId }}
                 control={() => (
                   <span className="flex flex-wrap items-center gap-1.5">
@@ -159,8 +153,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
                   </span>
                 )}
               />
-            );
-          })
+          ))
         )}
       </SettingGroup>
       <GlobalLessonsEditor connection={connection} />
