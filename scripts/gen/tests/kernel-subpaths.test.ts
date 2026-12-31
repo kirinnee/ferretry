@@ -105,10 +105,10 @@ describe('context-imports: the kernel wire and session subpaths', () => {
     expect(refusal(edge('connections', 'contract/home-port.ts', specifier))).toBeUndefined();
   });
 
-  test('the request past a no is contract surface by its own subpath, for the command that sends it', () => {
+  test('the request past a no is contract surface by its own subpath, for the CLI that sends it', () => {
     const specifier = '@ferretry/kernel/contract/bypass';
-    expect(edge('cli', 'src/lib/commands/bypass.ts', specifier).toArea).toBe('kernel-contract');
-    expect(refusal(edge('cli', 'src/lib/commands/bypass.ts', specifier))).toBeUndefined();
+    expect(edge('connections', 'contract/index.ts', specifier).toArea).toBe('kernel-contract');
+    expect(refusal(edge('connections', 'contract/index.ts', specifier))).toBeUndefined();
   });
 
   test('the Process bus contract is contract surface by its own subpath, for hosted processes and the plugin SDK', () => {
