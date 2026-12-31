@@ -2,6 +2,13 @@ import type { StatePort } from '@ferretry/kernel/contract';
 import { WARDEN_STUCK_WORK } from '../../contract/stuck-work.ts';
 import type { StuckMemory } from '../lib/stuck-work.ts';
 
+/**
+ * How the last look and the times without one stand in the file: as things of their own, which an older build reads as things that are not
+ * stuck any more and drops. A field of its own would make the whole file unreadable for it.
+ */
+const LAST_LOOK = 'look:last';
+const ASLEEP = 'asleep:';
+
 /** `state/warden/stuck-work.json` over the kernel's state folder: what the way up has seen and done, written before it tells anybody. */
 export class StateStuckWork {
   constructor(private readonly state: StatePort) {}
@@ -10,14 +17,29 @@ export class StateStuckWork {
   async read(): Promise<StuckMemory | undefined> {
     const read = await this.state.read(WARDEN_STUCK_WORK);
     if (!read.ok || read.value === undefined) return undefined;
-    return { firstLook: read.value.firstLook, things: read.value.things };
+    const { [LAST_LOOK]: last, ...rest } = read.value.things;
+    const own = Object.entries(rest);
+    return {
+      firstLook: read.value.firstLook,
+      things: Object.fromEntries(own.filter(([key]) => !key.startsWith(ASLEEP))),
+      ...(last === undefined ? {} : { lastLook: last.since }),
+      asleep: own.flatMap(([key, { since, listed }]) =>
+        key.startsWith(ASLEEP) && listed !== undefined ? [{ from: since, to: listed }] : [],
+      ),
+    };
   }
 
   async write(memory: StuckMemory): Promise<void> {
     const written = await this.state.update(WARDEN_STUCK_WORK, () => ({
       format: 1 as const,
       firstLook: memory.firstLook,
-      things: memory.things,
+      things: {
+        ...memory.things,
+        ...(memory.lastLook === undefined ? {} : { [LAST_LOOK]: { since: memory.lastLook } }),
+        ...Object.fromEntries(
+          (memory.asleep ?? []).map(gap => [`${ASLEEP}${gap.from}`, { since: gap.from, listed: gap.to }]),
+        ),
+      },
     }));
     if (!written.ok) throw new Error(written.error.sentence);
   }

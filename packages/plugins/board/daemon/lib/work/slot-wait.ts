@@ -14,6 +14,10 @@ export const waitsForSlot = (task: Pick<Task, 'dropped' | 'work'>): boolean =>
   task.work.resumeTo === 'work' &&
   task.work.ownerHold === undefined;
 
+/** Whether an open start has waited for room on the computer: only such a one has a next time and no try counted (`reconciler.ts`). */
+export const waitsForRoom = (intent: Task['work']['intent']): boolean =>
+  intent !== undefined && intent.outcome === undefined && intent.attempt === 0 && intent.nextAt !== undefined;
+
 /** The task as it stands without the wait; any other task as it is. */
 export const backAtWork = (task: Task): Task => {
   if (!waitsForSlot(task)) return task;

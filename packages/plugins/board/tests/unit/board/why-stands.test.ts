@@ -88,6 +88,16 @@ describe('why a task stands', () => {
     should(read([task(5 * HOUR)], [liveSession('child'), helper])[1]).equal('Waits for the computer, 2 ahead of it');
   });
 
+  it('should wait for the computer while the Board tries again to start a ferret on it, and only while it does', () => {
+    const intent = (over: object) =>
+      task(5 * HOUR, {
+        work: { kind: 'make', stage: 'work', intent: { id: 'i', key: 'k', kind: 'start', at: ago(5 * HOUR), attempt: 0, ...over } } as never,
+      });
+    should(read([intent({ nextAt: ago(-60_000) })], [])).eql(['idle', 'Waits for the computer, and starts by itself']);
+    for (const over of [{}, { attempt: 2, nextAt: ago(0) }, { nextAt: ago(2 * HOUR) }, { nextAt: ago(0), outcome: { kind: 'done', at: NOW } }])
+      should(read([intent(over)], [])).eql(['orphaned', undefined]);
+  });
+
   it('should take no other start and no other wait for the line', () => {
     should(read([task(5 * HOUR)], [starting()])).eql(['stale', undefined]);
     should(read([task(5 * HOUR)], [starting('a green build')])).eql(['stale', undefined]);
