@@ -1,5 +1,5 @@
 /**
- * A BACKGROUND FERRET OPENS NOTHING FOR THE OWNER (owner, 2026-12-26: "background ferrets should NOT even be allowed to open agendas").
+ * A BACKGROUND FERRET OPENS NOTHING FOR THE OWNER.
  *
  * Two kinds of ferret are refused an item and a notice, before anything is stored:
  * - one that another ferret started (it has a lead), whatever its mode;

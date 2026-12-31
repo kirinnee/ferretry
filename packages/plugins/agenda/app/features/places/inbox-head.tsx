@@ -1,5 +1,5 @@
 /**
- * THE INBOX'S ONE LINE (the owner, 2026-12-25: "make sure all the options take only 1 line"): the filters, which slide sideways when they
+ * THE INBOX'S ONE LINE: the filters, which slide sideways when they
  * must, then the search icon, "…" and the X of the sheet it stands in. The page draws no title of its own and the sheet no bar over it.
  */
 

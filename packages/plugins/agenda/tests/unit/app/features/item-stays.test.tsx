@@ -1,5 +1,5 @@
 /**
- * ANY REPLY MOVES ON (the owner, 2026-12-29: "when i reply to a agenda, shouldn't it move to the next agenda, or close it?"): typed words like a pressed
+ * ANY REPLY MOVES ON: typed words like a pressed
  * option lead to the next item, or back to where the item was opened. One press on "Back to it" opens the answered item again, and what is typed there
  * follows the answer: it is never a second answer. Made-up content.
  */

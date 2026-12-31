@@ -1,5 +1,5 @@
 /**
- * AN ITEM THAT COMES WHILE THE PERSON SITS IN THE FERRET'S CHAT opens too (the owner, 2026-12-28: "if there's an agenda, it should auto open"),
+ * AN ITEM THAT COMES WHILE THE PERSON SITS IN THE FERRET'S CHAT opens too,
  * once, and never over somebody who does something there. Pure: may it stand up now. The hook that watches is `hooks/use-item-comes.ts`; what
  * waits already when the ferret is opened is `lib/first-item.ts`.
  */

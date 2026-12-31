@@ -1,5 +1,5 @@
 /**
- * CLOSING A TOPIC (the owner, 2026-12-26: "allow topics to be closed"). A closed topic is ARCHIVED (the one word every build reads) with a
+ * CLOSING A TOPIC. A closed topic is ARCHIVED (the one word every build reads) with a
  * FACT beside it: who closed it, why and when. The fact is ONE key, `closed`, in the NEWEST `ask_versions` row's content (no new row, no
  * column, nothing in the topic's own words), and it counts only while the topic is archived AND still at the version the closing made
  * (`closed.v = asks.version`): an older build that wakes the topic and archives it again moves the version, so the old fact dies by itself.
@@ -227,7 +227,7 @@ async function mayTidyGone(ctx: TopicsContext, by: string, lead: string, ref: st
 export const DELETING = 'Deleting a topic';
 
 /**
- * WHO MAY CLOSE OR OPEN A TOPIC BY ITSELF (the owner, 2026-12-29: "allow them to close topics"): the owner always; a LEAD ferret for its own
+ * WHO MAY CLOSE OR OPEN A TOPIC BY ITSELF: the owner always; a LEAD ferret for its own
  * topics and those of the ferrets below it (the one lineage, `isLeadOf`). Never a helper (it asks its lead), never another lead's topic (the
  * sentence says whom to write to), never a topic nobody leads, never the project's standing topic (the next plan question is asked on it). A
  * ferret always says why. Answers the ferret that acts, or `undefined` for the owner.

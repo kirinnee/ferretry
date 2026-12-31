@@ -1,5 +1,5 @@
 /**
- * JOINING AGENDA ITEMS (the owner, 2026-12-29: "allow them to ... merge"): `POST /v1/agendas/:id/merge` joins the items named in the body INTO
+ * JOINING AGENDA ITEMS: `POST /v1/agendas/:id/merge` joins the items named in the body INTO
  * the item `:id`, and `POST /v1/agendas/:id/unmerge` takes a join of `:id` back. Strict, since it is written.
  * Who may: the owner, a lead for its own items and those of the ferrets below it, a helper for its own (the daemon decides; a ferret always says why).
  */

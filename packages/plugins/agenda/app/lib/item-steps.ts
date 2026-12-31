@@ -1,5 +1,5 @@
 /**
- * THE ITEM BEFORE AND THE ITEM AFTER (owner, 27 Dec 2026: "moving between agendas < > is gone? that existed in v4"): where an open item stands in
+ * THE ITEM BEFORE AND THE ITEM AFTER: where an open item stands in
  * the list it was opened from, in that list's own order. From a ferret's chat that is this ferret's items (`ferret-order.ts`); from the Inbox it is the Inbox, under
  * the filter the item stands in, over every ferret. An item that stands in no open list (it is over, or a Request) has no neighbours.
  */

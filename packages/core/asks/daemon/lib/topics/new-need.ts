@@ -1,12 +1,11 @@
 /**
- * WHOSE TURN AN ITEM IS AFTER ITS FERRET WROTE ON IT (the owner, 2026-12-25: an item they replied to "should stay slepted … until a new
- * requirement from me comes up"). ONE rule for every write: an item the owner answered comes back only when the round now standing on it ASKS
- * something of them. A result, an update or a Got it is written, and the item goes on sleeping: open, waiting on its ferret, which every list
- * already shows apart from what needs the owner.
+ * WHOSE TURN AN ITEM IS AFTER ITS FERRET WROTE ON IT. ONE rule for every write: an item the owner answered comes back only when the round now
+ * standing on it ASKS something of them. A result, an update or a Got it is written, and the item goes on sleeping: open, waiting on its ferret,
+ * which every list already shows apart from what needs the owner.
  *
- * A Got it waits for a PRESS, and what waits for a press counts (the owner, the same evening: "anything that requires user action (including
- * ack), should be (1)"). So one comes back too when it answers the owner's typed words, once: after the press it sleeps like any other. The
- * result of what they decided by a press waits for none. The ferret may say otherwise (`ack`): "I am on it", or "it could not be done".
+ * A Got it waits for a PRESS, and what waits for a press counts (a press is an act the user must make, an acknowledgment included). So one
+ * comes back too when it answers the owner's typed words, once: after the press it sleeps like any other. The result of what they decided by a
+ * press waits for none. The ferret may say otherwise (`ack`): "I am on it", or "it could not be done".
  */
 import type { AgendaAction, AgendaRound, AnswerInput, ItemPage } from '../../../contract/v2/index.ts';
 import type { AskDb } from '../store/rows.ts';

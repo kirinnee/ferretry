@@ -1,8 +1,7 @@
 /**
  * WHAT WAITS FOR THE PERSON, AT THE CHAT'S MESSAGE BOX. Two things, from the items of this ferret that need the owner:
  *
- * - WHAT IS TYPED IS THE REPLY TO THEM, by itself (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a
- *   reply to agenda, with all info and choices of the agenda included"). It always carries every item that waits. An item is ANSWERED by it, and sleeps,
+ * - WHAT IS TYPED IS THE REPLY TO THEM, by itself. It always carries every item that waits. An item is ANSWERED by it, and sleeps,
  *   only when it is surely that question he answered: it is known to be the only one (`alone`), a question of the ferret's own that is no heavy one, and it
  *   stood there unchanged when he began to write (`cameAt`). In every other case all stay open and the ferret reads what the words are for.
  *   One item is read as the chat opens, for its buttons; of several nothing is, until he writes (`useWaitingTexts`).

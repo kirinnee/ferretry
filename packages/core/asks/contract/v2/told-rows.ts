@@ -1,6 +1,5 @@
 /**
- * DOES THIS NOTICE ONLY TELL? (owner, 25 Dec 2026: "anything that requires user action (including ack), should be (1) / unless notice doesn't
- * require user ack".) With the Agenda on a notice waits for the owner's Got it and counts, unless it stands in this table: then there is
+ * DOES THIS NOTICE ONLY TELL? With the Agenda on a notice waits for the owner's Got it and counts, unless it stands in this table: then there is
  * nothing to do and nothing to press, and it goes by itself once he has seen it.
  *
  * THE PROGRAM SAYS IT, NEVER THE WORDS: by who raised it and its raise key, like `request-rows.ts`. A raiser nobody thought of is not in the

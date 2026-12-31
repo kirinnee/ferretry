@@ -1,6 +1,5 @@
 /**
- * ONE SEND TAKES THE FIELDS, THE WORDS AND THE FILES (Kirin, 2026-12-26: "we can always answer the form AND type in the composer. when sending, it
- * should include the forms answer + the composer answer"), the form has no Send of its own ("the send button of the composer covers it"), and what
+ * ONE SEND TAKES THE FIELDS, THE WORDS AND THE FILES, the form has no Send of its own ("the send button of the composer covers it"), and what
  * was typed for an earlier round stands in the form again or in the message box ("why do we need to quote that?"). Made-up content.
  */
 

@@ -3,7 +3,7 @@
  * (`AskPage`, same parts, same buttons, same real message box). A swipe NEVER answers: left is Skip (nothing sent, the item stays
  * open, the next card), right is Later (the page's own snooze, with Change and Undo). An answer is only ever pressed on the page.
  *
- * AN ANSWER AND A LATER DO NOT WAIT FOR THE MACHINE (Kirin, 2026-12-25: "it should be instant"): the card leaves as soon as the act is on
+ * AN ANSWER AND A LATER DO NOT WAIT FOR THE MACHINE: the card leaves as soon as the act is on
  * this device (`ask-answers.ts`), and one the machine refuses comes back at the END of the deck, with the reason and the owner's words.
  * Undo and Change do wait: they are about a Later that must have arrived first. While an act is being kept, or an Undo or a Change is on
  * its way, the deck holds ONE lock ({item, act}) and every button, key and swipe is off (X excepted). Where this device can keep nothing

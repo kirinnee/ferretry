@@ -1,5 +1,5 @@
 /**
- * JOINING TOPICS (the owner, 2026-12-29: "allow them to ... merge topics"). A lead ferret joins topics it leads (and those of ferrets below
+ * JOINING TOPICS. A lead ferret joins topics it leads (and those of ferrets below
  * it) into one, and the join can be taken back. Nothing is rewritten and nothing is deleted:
  *
  *  - the items of the joined topic change the topic they stand on (`ask_objects.topic_id`), whole, with their answers, the owner's words,

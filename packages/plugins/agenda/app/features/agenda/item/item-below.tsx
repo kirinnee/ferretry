@@ -1,8 +1,8 @@
 /**
- * THE FOLDED PART UNDER AN ITEM (owner, 28 Dec 2026: "link/history too, i think instead of tabs, a collapsed field at the bottom (after the content) makes more
- * sense. its information ppl wanna know sometimes ONLY but should always be associated."): three folded lines under the content of every tab, always in
+ * THE FOLDED PART UNDER AN ITEM: three folded lines under the content of every tab, always in
  * this order, each with its number: Tasks, Links, History. Closed at first. A line with nothing in it is not drawn; with all three empty nothing is drawn, and
- * no gap.
+ * no gap. These three are wanted only sometimes and still belong to the item, so they are folded lines under its
+ * content and not tabs of their own.
  *
  * Nothing here answers anything: no live button stands in the folded part. A press on a line opens it in place and brings its beginning into view; the
  * content above does not move. The Tasks line draws the Board's own row for each task (`reference:&`, `as: 'row'`); a machine with no Board shows the

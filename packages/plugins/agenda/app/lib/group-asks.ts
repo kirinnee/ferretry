@@ -11,7 +11,7 @@
  * - **Later**: an ask the owner put off (nobody's turn until it returns).
  * - **For your information**: a notice that asks for nothing. One the owner has seen stands in no open list: Done holds it.
  *
- * A TOPIC stands in none (owner, 25 Dec 2026: "topic is not an agenda … it doesn't ask for anything"): it is in no list and in no number.
+ * A TOPIC stands in none: it asks for nothing, so it is in no list and in no number.
  */
 
 import { WARDEN_RAISER } from '@ferretry/core-asks/contract/v2';

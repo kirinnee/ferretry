@@ -1,8 +1,7 @@
 import { COMMIT_LABEL, type ItemDocument, needOf, paragraphs } from '../../../contract/v2/index.ts';
 
 /**
- * CAN SOMEBODY WITH NO CLUE READ THIS ITEM? (owner point 112; 2026-12-26: "context should really give the person with NO CLUE what's happening
- * what's happening here"). The schema only sees that `now` says something before what they do; this sees that it is POOR, with plain rules and no model call: a program that costs nothing and answers the same way twice. It returns ONE sentence that says what
+ * CAN SOMEBODY WITH NO CLUE READ THIS ITEM?. The schema only sees that `now` says something before what they do; this sees that it is POOR, with plain rules and no model call: a program that costs nothing and answers the same way twice. It returns ONE sentence that says what
  * is missing, or `undefined` when the item may go. The route sends a poor item back to its ferret ONCE (`SentBack`), then lets it through, so a
  * rule that is wrong costs one more try, never a lost item. What it cannot see: whether the facts are true, or whether the "why now" is a good one.
  */

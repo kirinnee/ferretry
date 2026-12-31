@@ -1,5 +1,5 @@
 /**
- * THE AGENDA NUMBER CALLS (Kirin, 2026-12-26: "icon on the bottom right IS nice, but it should call to attention MORE"): its tone says what
+ * THE AGENDA NUMBER CALLS: its tone says what
  * waits (the ground is the stylesheet's), and ONE gentle movement plays when the number of waiting items GROWS: never when the number is first
  * drawn (opening a chat, a reload), never when it falls. Two names ('a', 'b') for the one movement, so a second rise replays it.
  */

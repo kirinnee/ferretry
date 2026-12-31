@@ -1,6 +1,6 @@
 /**
- * CHANGE ON THE BOARD'S PLAN AND SPEC QUESTION, on an item with no message box (its ferret is gone): the answer opens nothing with a Send of its own
- * (the owner, 2026-12-29: "agenda should never have a send"). Change needs words, so the page's one box asks for them and Change itself gives the
+ * CHANGE ON THE BOARD'S PLAN AND SPEC QUESTION, on an item with no message box (its ferret is gone): the answer opens nothing with a Send of its own.
+ * Change needs words, so the page's one box asks for them and Change itself gives the
  * answer; Approve and Not now stay ONE press, and so does every other raiser's `change`. With a message box: `ask-page-composer.test.tsx`. Made-up content.
  */
 

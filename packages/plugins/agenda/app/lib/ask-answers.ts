@@ -3,7 +3,7 @@
  * optimistic part), kept on this device under its request id, sent through the daemon's existing answer route, and shown as
  * "Sent" when the daemon has it. A refusal puts the ask back where it was, with the daemon's own words.
  *
- * A PRESS NEVER WAITS FOR THE MACHINE (Kirin, 2026-12-25: "it should be instant"): {@link AgendaAnswers.post} is done as soon as the
+ * A PRESS NEVER WAITS FOR THE MACHINE: {@link AgendaAnswers.post} is done as soon as the
  * answer is on this device, so the screen goes on to the next item. What follows needs no screen and outlives a reload: a yes forgets the
  * words that were kept for it, a no puts the item back into the lists with those words and the machine's sentence.
  *

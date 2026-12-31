@@ -1,5 +1,5 @@
 /**
- * THE CARDS OVER THE TABS OF AN ITEM (owner, 28 Dec 2026: "those colored cards ... limit it to up to 3 cards"): up to three, each with its name, its colour by
+ * THE CARDS OVER THE TABS OF AN ITEM: up to three, each with its name, its colour by
  * that name (`lib/item-cards.ts`) and its whole text; never cut, never one inside another. A person's own words stand under "More" alone. Nothing here answers.
  */
 import type { OverviewLine } from '@ferretry/core-asks/contract/v2';

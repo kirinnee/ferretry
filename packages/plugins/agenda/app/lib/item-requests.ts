@@ -1,6 +1,5 @@
 /**
- * THE REQUESTS AN ITEM SHOWS (owner, 28 Dec 2026: "all requests can be cards and be embeded in agenda ... the bottom bottoms can be linked to the request
- * directly"). The machine says which and how each stands (`AgendaRead.requests`): numbers, never words. The card itself is the one every place draws
+ * THE REQUESTS AN ITEM SHOWS. The machine says which and how each stands (`AgendaRead.requests`): numbers, never words. The card itself is the one every place draws
  * (`RequestHere` in the shell), found by its number. PURE.
  */
 import { requestEndedByPerson, type ShownRequest } from '@ferretry/core-asks/contract/v2';

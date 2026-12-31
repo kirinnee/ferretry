@@ -1,5 +1,5 @@
 /**
- * A TOPIC'S TABS WITH PAGES BELOW THEM, PURE (owner, 2026-12-24: "topics should be able to have tabs, subtabs"). It is written in the
+ * A TOPIC'S TABS WITH PAGES BELOW THEM, PURE. It is written in the
  * TITLE and nowhere else: a tab titled "Plan / Costs" lies under "Plan". There is no new field, so a topic stored with it is read by an
  * older build as a flat tab with its whole title, nothing refused and nothing lost.
  *

@@ -96,7 +96,7 @@ import {
   requireSameTopic,
 } from './no-topic.ts';
 
-/** A new `got-it` nobody has to press is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
+/** A new `got-it` nobody has to press is no item: one sentence says where it goes. */
 const SAY_IT = 'if there is an answer or a result to read, leave `ack` out';
 const ASKS_NOTHING = `This got-it asks nothing of the owner (ack: false), so it is not an item: ${SAY_IT}.`;
 const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (ack: false), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_IT}.`;

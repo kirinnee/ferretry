@@ -454,7 +454,7 @@ for (const [width, wide] of [
   );
 
 /**
- * A NOTICE IS NEVER FOLDED (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
+ * A NOTICE IS NEVER FOLDED: "What this is about" and
  * "Context" of a notice (a program's item whose only answer is Got it, no tabs) show all their words, never a max height and never a More, however long: the page
  * rolls, and its Got it stays at the foot of the window, in the flow at the end, so the last line is never under it.
  */

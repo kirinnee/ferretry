@@ -1,5 +1,5 @@
 /**
- * ONE OPEN ASK (owner, 2026-12-23: "agenda is just a smaller view of a convo"): what is asked, over the ferret's REAL composer.
+ * ONE OPEN ASK: what is asked, over the ferret's REAL composer.
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
@@ -222,8 +222,7 @@ export interface AskPageProps {
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
   /**
-   * Where the page of a REQUEST goes, after its answer and by its X, and what that X is called. A Request is no agenda item (Kirin, 2026-12-25:
-   * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
+   * Where the page of a REQUEST goes, after its answer and by its X, and what that X is called. A Request is no agenda item, so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
   /** Goes to another item in place of this one: the one for the newer version of a plan that was rewritten. */
@@ -534,7 +533,7 @@ export function AskPage({
   };
   const words = (): string => (text.trim() !== '' ? text.trim() : boxWords(composer(), takesFiles));
   /**
-   * WHAT STANDS IN THE BOX GOES WITH THE PRESS, always (the owner, 2026-12-29: "pressing any options should include the composer text"): in the
+   * WHAT STANDS IN THE BOX GOES WITH THE PRESS, always: in the
    * answer itself where whoever asks takes it (`inAnswer`) and it has room for them, else as his message about this item, which follows the
    * answer once the machine has that (`counted`); one that is refused leaves them in the box. Words are never a yes, so they never hold one.
    */

@@ -1,5 +1,5 @@
 /**
- * IS THIS ROW A REQUEST? (owner, 25 Dec 2026: "make sure requests and agendas are two different things".) A Request is what a ferret or the
+ * IS THIS ROW A REQUEST? A Request is what a ferret or the
  * machine stands still for until the owner acts: a command to allow, a code, a password, a sign-in, a held setting. Everything else in the
  * store is an item (something to talk about, decide or know) or a notice.
  *
@@ -32,7 +32,7 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   access: ['pair-ask:*'],
   // A login that ended: always a Request, one for each login.
   logins: ['logins.login-ended:*'],
-  // EVERY YES IS A REQUEST (owner, 28 Dec 2026, 1:18 PM: "its login AND perms -- all are requests ... they route to requests"): a ferret that
+  // EVERY YES IS A REQUEST (a sign-in and a permission are Requests too, and all of them route to Requests): a ferret that
   // waits for the yes to a merge, a push or a GitHub command at Ask me stands still for it, so it is a Request with an end and a default of
   // no. (This reverses the earlier rule that kept a merge and a push as an item with no clock.) Each key names the exact act the yes lets
   // through, so one yes never covers another act or another ferret.

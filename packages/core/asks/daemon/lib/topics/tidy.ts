@@ -1,5 +1,5 @@
 /**
- * THE LINE OF A TIDY-UP (the owner, 2026-12-29: "allow them to close topics, delete topics, merge ..."). A ferret that closes, deletes or joins a
+ * THE LINE OF A TIDY-UP. A ferret that closes, deletes or joins a
  * topic by itself leaves ONE fact on the old thing: a single key, `tidy`, in the NEWEST `ask_versions` row's content, beside `closed` (no table,
  * no column, no schema statement: a store whose schema a build does not know is refused whole, so the fact lives in what every build has).
  *

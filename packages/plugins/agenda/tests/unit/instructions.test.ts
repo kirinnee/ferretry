@@ -63,7 +63,7 @@ describe('the Agenda instructions', () => {
       "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
       'the LAST paragraph says what they do now, in one sentence (its own box).',
       '`detail`: what it does',
-      // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
+      // The context is written for somebody who knows nothing of the item yet.
       'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
       // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
       '`now`, what they read first, about 80 words, more in `tabs`',

@@ -1,6 +1,5 @@
 /**
- * WHERE A NOTICE STANDS (owner, 25 Dec 2026: "convert all notifications to agenda", "anything that requires user action (including ack), should be
- * (1)"). A notice waits for the owner's Got it and counts, unless Asks says that it only tells; then it goes by itself once he has seen it.
+ * WHERE A NOTICE STANDS. A notice waits for the owner's Got it and counts, unless Asks says that it only tells; then it goes by itself once he has seen it.
  *
  * SEEN IS A FACT OF ITS OWN, beside the ask: a raiser that keeps a notice current finds it by its key, and a closed one would come back as a new
  * notice every few minutes. Only a notice nobody comes back to is really ended (`endsWhenSeen`). Seen is for the exact words that were drawn, by

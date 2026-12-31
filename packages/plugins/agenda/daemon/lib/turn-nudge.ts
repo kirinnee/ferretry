@@ -152,7 +152,7 @@ export function finishedTurn(
   sends: readonly NudgeSend[] = [],
 ): FinishedTurn | undefined {
   // A message Ferretry queues while the ferret is busy (the Board's triage line, a notice) arrives INSIDE the turn the owner's words opened: it
-  // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (wish 02 ended with no item). The
+  // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (and so ends with no item). The
   // owner's own queued words are still an opener. The Board's send-back line ("You changed files, but &F5 has no plan") opens a turn of its own about
   // the owner's task: that turn is a part of the owner's, so it is no opener either (a helper, an automatic ferret and a peer's message still are).
   const start = events.findLastIndex(

@@ -1,5 +1,5 @@
 /**
- * DELETING A TOPIC (the owner, 2026-12-29: "allow them to ... delete topics"). A deleted topic is out of every list at once and can be brought
+ * DELETING A TOPIC. A deleted topic is out of every list at once and can be brought
  * back for 30 days (`fy topic open`, the Undo on its line). Deleting NEVER deletes an item, a task or an answer: they stand without a topic and
  * go back with it. Bytes of a topic past its day stay in the store, out of reach of every list.
  *

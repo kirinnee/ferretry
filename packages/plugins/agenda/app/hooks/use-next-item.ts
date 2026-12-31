@@ -24,8 +24,8 @@ export const onwardTo = (row: Pick<AskRow, 'title'> | undefined, go: () => void)
   Object.assign(() => go(), { title: row === undefined ? undefined : plainTitle(row.title) });
 
 /**
- * The next item is of ONE ferret: `ferret` (the chat the item was opened from), else the ferret of the item just answered, wherever it was opened from
- * (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret, unless ... quick answer"). Only Answer quickly crosses ferrets.
+ * The next item is of ONE ferret: `ferret` (the chat the item was opened from), else the ferret of the item just answered, wherever it was opened from.
+ * Only Answer quickly crosses ferrets.
  */
 export function useNextItem(
   runtime: AgendaRuntime,

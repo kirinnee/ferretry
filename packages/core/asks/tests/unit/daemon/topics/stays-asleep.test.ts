@@ -1,5 +1,5 @@
 /**
- * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
+ * AN ITEM THE OWNER ANSWERED STAYS ASLEEP: what a
  * ferret writes on it afterwards wakes it only when it waits for the owner: it ASKS something new, or it is a Got it they have to press, and the owner's answer stands exactly once, on what it was given to.
  */
 import { closedWithOthers } from '@ferretry/core-asks/contract/v2';

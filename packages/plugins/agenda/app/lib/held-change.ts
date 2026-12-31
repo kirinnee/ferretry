@@ -1,5 +1,5 @@
 /**
- * A HELD CHANGE (lizzette, 2026-12-23: "a held change is opened, never answered here"). The kernel raises one agenda item for every
+ * A HELD CHANGE. The kernel raises one agenda item for every
  * configuration edit it holds; by its own words that item's Allow and Refuse change nothing, so no page, row or deck offers them.
  * The one button is "Decide", which opens the Request itself in the Requests window, over the page: the yes is said there alone.
  *

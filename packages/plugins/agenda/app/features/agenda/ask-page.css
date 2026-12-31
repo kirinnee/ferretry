@@ -196,7 +196,7 @@
   gap: var(--gap-md);
   min-width: 0;
 }
-/* One column at every width (the owner, 2026-12-26: "left and right"). A group with nothing in it takes no room between two parts. */
+/* One column at every width. A group with nothing in it takes no room between two parts. */
 .fy-item:empty {
   display: none;
 }
@@ -274,7 +274,7 @@
   max-height: 24em;
   overflow: hidden;
 }
-/* A top card is shown WHOLE up to ten lines, at the words' line height of 1.45 (owner, 28 Dec: "dont cut off with elipsis, we want to read the full thing"): only a wall of
+/* A top card is shown WHOLE up to ten lines, at the words' line height of 1.45: only a wall of
    text over ten lines folds, with its "More". The same on a phone and on a wide page, and for words that begin with a quote. */
 .fy-ask-part__text[data-brief][data-top] {
   max-height: 14.5em;
@@ -699,7 +699,7 @@
 /* On a phone the sheet runs to the window's edges, and its head leaves room for the shell's one menu button, which hangs over its start
    on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
 @media (max-width: 767.98px) {
-  /* The item has the whole screen: no frame of empty paper around it (the owner, 2026-12-25: "the majority of the space is the scrollable content AND the composer"). */
+  /* The item has the whole screen: no frame of empty paper around it. */
   .fy-main:has(.fy-ask-page),
   .fy-overlay__body:has(.fy-ask-page) {
     padding: 0 0 var(--safe-bottom, 0px);
@@ -780,7 +780,7 @@
   font-size: var(--text-sm);
 }
 
-/* ---- THE CARDS (ui/segments.tsx, natalie's drawing, Kirin Dec 26 10:06 PM: "colored card with the field of the card"): every part of an item is a named card with its
+/* ---- THE CARDS (ui/segments.tsx): every part of an item is a named card with its
    OWN GROUND in its colour role, a border all round (corner 14 px) and NO stripe at the left; the same in every item, old form or new, and on the topic page (topic-page.css
    uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on ONE quiet line over its words at every width (no column of 248 px any more: the cards were too big and the names too wide). "What I need from you" is the strongest: a 2 px border and larger words.
    DARK: the role 14 % in the surface (need 17 %, choices 8 %). LIGHT, where the same percents look muddy: 9 % (need: the warning 8 % in --warn-bg; choices: --warn-bg 45 % in the surface). ---- */

@@ -44,7 +44,7 @@ export interface AskSectionProps {
   readonly whole?: boolean;
 }
 // Every part that is one of the cards (what I need, about, based on, context, where we are) is drawn as a named card in every item, old form or new: no item is
-// "plain" any more (Kirin, Dec 26 10:06 PM: "where are all the agenda fields?"). A part that is no card (links, a tab's words) keeps its label.
+// "plain" any more, so that every field of an item can be found on it. A part that is no card (links, a tab's words) keeps its label.
 
 export function AskSection({
   part,

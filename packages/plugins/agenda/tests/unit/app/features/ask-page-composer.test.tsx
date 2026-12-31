@@ -1,5 +1,5 @@
 /**
- * THE FERRET'S REAL COMPOSER UNDER AN OPEN ASK (owner, 2026-12-23: "agenda is just a smaller view of a convo"): it is always there, a
+ * THE FERRET'S REAL COMPOSER UNDER AN OPEN ASK: it is always there, a
  * part of the ask can be asked about in it, the words in it travel with an answer once, and a question is answered by its Send.
  * The composer here is a stand-in that registers itself exactly as Conversation's does.
  */
@@ -1510,7 +1510,7 @@ describe('the words left in the message box, named before the press (read 2, blo
 });
 
 /**
- * TYPED WORDS ARE AN ANSWER (the owner, 2026-12-25, after a real test: "after replying one, it doesn't stay slept"): a reply typed on an item a
+ * TYPED WORDS ARE AN ANSWER (a reply typed on an item must answer it, or it stays on the list): a reply typed on an item a
  * ferret raised went out as a chat line, the item was never answered and stayed on the list.
  */
 describe('words typed on an item a ferret raised', () => {

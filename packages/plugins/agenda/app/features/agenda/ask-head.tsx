@@ -1,5 +1,5 @@
 /**
- * THE HEAD OF AN OPEN ASK, ONE LINE (the owner, 2026-12-25: "super compact"): its topic, cut at the end of the line and shown whole on a
+ * THE HEAD OF AN OPEN ASK, ONE LINE: its topic, cut at the end of the line and shown whole on a
  * press, where it stands in its list (`‹ 3 of 8 ›`) or in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
  */
 

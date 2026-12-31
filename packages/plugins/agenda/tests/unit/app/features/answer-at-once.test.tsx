@@ -1,6 +1,5 @@
 /**
- * A PRESS GOES ON AT ONCE (the owner, 2026-12-25: "when replying, it should be instant ... it should close on move on to the next agenda
- * immediately"): the machine has not answered in any of these rows when the next item stands there. What the machine refuses comes back
+ * A PRESS GOES ON AT ONCE: the machine has not answered in any of these rows when the next item stands there. What the machine refuses comes back
  * into the list with the owner's words and the reason, also after a reload.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -202,7 +201,7 @@ describe('a press while the machine has not answered', () => {
   });
 
   it('stays with the ferret of the item when it was not opened from a chat: its next item, else back to the Inbox, never another ferret', async () => {
-    // A1 and A3 are ferret-1's, A2 is ferret-2's: Enter on A1 goes on to A3 (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret").
+    // A1 and A3 are ferret-1's, A2 is ferret-2's: Enter on A1 goes on to A3.
     const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' }), choice(3)]);
     const root = await open(slow, item(1));
     await click(root, '[data-answer="choice-0"]');

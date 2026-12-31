@@ -1,5 +1,5 @@
 /**
- * THE ONE ORDER OF ONE FERRET'S ITEMS (the owner: "it should always be a queue, and it should always be behind"): what the machine did not take first,
+ * THE ONE ORDER OF ONE FERRET'S ITEMS: what the machine did not take first,
  * then the questions, then the Got its; inside each the urgent ones first and then the one that waited longest, so a new item goes behind.
  *
  * The item a ferret opens at, `‹ 1 of 4 ›`, the arrows, the item after an answer, the press on a ferret's number and the lists of one ferret all ask

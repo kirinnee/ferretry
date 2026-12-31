@@ -1200,7 +1200,7 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     await spin();
   };
   const WORDS = 'The first week was long, and the third day was the best one.';
-  /** A reworded question keeps his words in its own field (Kirin, 2026-12-26: "why do we need to quote that?"), and says they are from before. */
+  /** A reworded question keeps his words in its own field, and says they are from before. */
   const inField = (root: ParentNode) => ({
     words: root.querySelector<HTMLTextAreaElement>('[data-section="story"] textarea')?.value,
     marked: root.querySelector('[data-section="story"] [data-from-before]') !== null,

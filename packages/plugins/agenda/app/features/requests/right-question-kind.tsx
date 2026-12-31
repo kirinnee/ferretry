@@ -1,5 +1,5 @@
 /**
- * THE ONE KIND THAT DRAWS A QUESTION WHOSE YES IS A RIGHT (owner, 28 Dec 2026, 1:18 PM: "its login AND perms -- all are requests"): a ferret that
+ * THE ONE KIND THAT DRAWS A QUESTION WHOSE YES IS A RIGHT (a sign-in and a permission are requests as much as a merge is): a ferret that
  * waits to merge, to push, to run a GitHub command that stands at Ask me, or to use a tool is waiting for a Request, so it comes up in the
  * Requests window with its own buttons, not only as a line of the Agenda.
  *

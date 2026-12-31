@@ -1,8 +1,8 @@
 /**
- * THE NEXT ITEM THAT NEEDS THE OWNER (Kirin, 2026-12-25: "it should close on move on to the next agenda immediately"): the one after the
+ * THE NEXT ITEM THAT NEEDS THE OWNER: the one after the
  * item just answered, in the order of its ferret (`ferret-order.ts`), then from the top. A Request is never next: it is no agenda item and stands in its own group.
  *
- * OPENED FROM A FERRET'S CHAT (Kirin, 2026-12-26: "when moving on from an agenda, scope it to the current ferret ONLY"): `ferret` is that chat's ferret, and the
+ * OPENED FROM A FERRET'S CHAT: `ferret` is that chat's ferret, and the
  * next item is one of THIS ferret only; none left means none, and the page goes back to its chat. Opened from the Inbox or the search, `ferret` is the ferret of the item just answered (use-next-item.ts), so it never goes
  * to another ferret; only Answer quickly crosses ferrets.
  */

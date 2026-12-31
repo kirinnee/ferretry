@@ -157,7 +157,7 @@ function AgendaLine({
   const lead = count.shown[0];
   // The big number: only what needs the owner (one source, the "Needs you" group); nothing waits, no badge.
   const badge = needsBadge(groups, cut);
-  // ONE press, not three (lizzette, 2026-12-26: "5.0 comes to 2 presses tonight"): when EXACTLY ONE item of this ferret needs the owner and nothing else
+  // ONE press, not three: when EXACTLY ONE item of this ferret needs the owner and nothing else
   // stands in the list (the list is not cut short, no new answer waits to be read, nothing rests), a list of one row is needless: the press opens THAT
   // item at once, over the chat like a press on its row. Two or more, a cut list or a new answer: the list, as before.
   const only =

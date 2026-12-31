@@ -1,5 +1,5 @@
 /**
- * AN ACT ON AN ITEM (owner, 28 Dec 2026: "embed the approve button"). A part of the program asks for a yes with a question of its own, as ever: its own
+ * AN ACT ON AN ITEM. A part of the program asks for a yes with a question of its own, as ever: its own
  * raise key, version, answer and feed. New is only WHERE it stands: on the open item of the ferret that shows the same thing. There it is no row
  * of its own in any list, and the item draws its button.
  *

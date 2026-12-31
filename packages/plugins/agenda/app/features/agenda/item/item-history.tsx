@@ -1,6 +1,5 @@
 /**
- * HISTORY, the third folded line under an item (owner, 28 Dec 2026: "the said before, it should also show what the agent reply to it, so we can see a full
- * convo for this specific agenda"): the whole talk in order of time, the owner's side as today's "Your answer" card and the ferret's side as prose under its
+ * HISTORY, the third folded line under an item: the whole talk in order of time, the owner's side as today's "Your answer" card and the ferret's side as prose under its
  * name, with the time. READ ONLY WHEN OPENED (this component is only drawn while the line is open) and READ ONLY: no button here answers anything.
  *
  * - A reply he put away (Dismiss, Later) is no answer and is not drawn, as in "Said before".

@@ -1,5 +1,5 @@
 /**
- * JOINING TOPICS (the owner, 2026-12-29: "allow them to ... merge topics"): `POST /v1/topics/:id/merge` joins the topics named in the body
+ * JOINING TOPICS: `POST /v1/topics/:id/merge` joins the topics named in the body
  * INTO the topic `:id`, and `POST /v1/topics/:id/unmerge` takes a join of `:id` back. Strict, since it is written.
  * Who may: the owner, or the lead of both (the daemon decides; a ferret always says why).
  */

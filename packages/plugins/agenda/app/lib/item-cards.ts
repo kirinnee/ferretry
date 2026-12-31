@@ -1,5 +1,5 @@
 /**
- * THE CARDS OVER THE TABS OF AN ITEM (owner, 28 Dec 2026: "limit it to up to 3 cards (everything else needs to go to content tabs)"). The ferret picks them.
+ * THE CARDS OVER THE TABS OF AN ITEM. The ferret picks them.
  * One that picks none gets a good default of what is filled: Context, Where we are, What I need from you. Pure: which cards stand, and what is left for "Now".
  * A card is never cut: what is too long for one stands whole in "Now", so no word of an item is lost.
  */

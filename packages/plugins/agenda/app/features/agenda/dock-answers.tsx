@@ -1,5 +1,5 @@
 /**
- * ONE TO THREE ANSWERS RIGHT ON THE MESSAGE BOX (the owner, 2026-12-26: "quick reply" is "the composer", and "MORE space for content"). The item
+ * ONE TO THREE ANSWERS RIGHT ON THE MESSAGE BOX (a quick reply belongs on the composer, which leaves the item more room for content). The item
  * then only says what each answer means; the buttons stand at one place, whatever the item's length, so nobody scrolls to answer.
  *
  * ONE ROW exactly as wide as the box, equal parts, every answer filled alike (the badge alone says which one is recommended), 44 px high,

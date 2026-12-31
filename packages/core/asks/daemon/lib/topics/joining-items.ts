@@ -1,5 +1,5 @@
 /**
- * JOINING AGENDA ITEMS (the owner, 2026-12-29: "allow them to ... merge"). A ferret joins items of its own (a lead also those of the ferrets
+ * JOINING AGENDA ITEMS. A ferret joins items of its own (a lead also those of the ferrets
  * below it) into one, and the join can be taken back. The old item is never written again:
  *
  *  - it closes (`archived`, the word every build reads) with ONE fact, kind `joined` of the key `tidy` every tidy-up shares (`tidy.ts`), in its newest

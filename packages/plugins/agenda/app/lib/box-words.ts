@@ -1,5 +1,5 @@
 /**
- * THE MESSAGE BOX IS THE ONLY SEND (the owner, 2026-12-29: "pressing any options should include the composer text"): what stands in a ferret's
+ * THE MESSAGE BOX IS THE ONLY SEND: what stands in a ferret's
  * message box goes with the answer that is pressed. How it is read, why it may have to wait, and how it leaves the box is one thing for
  * every screen that draws answers: the item's own page and the answers over the ferret's chat.
  */

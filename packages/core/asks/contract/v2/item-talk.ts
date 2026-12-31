@@ -1,8 +1,7 @@
 import { z } from 'zod';
 
 /**
- * THE TALK OF ONE ITEM ("History" under an item): what its ferret wrote and what the owner replied, in order of time (the owner, 2026-12-28: "it
- * should also show what the agent reply to it, so we can see a full convo for. this specific agenda"). `GET /v1/agendas/:id/talk`, read when History is opened.
+ * THE TALK OF ONE ITEM ("History" under an item): what its ferret wrote and what the owner replied, in order of time. `GET /v1/agendas/:id/talk`, read when History is opened.
  */
 
 /** How many writes of one item keep their words. Past it the oldest go, and the talk says so (`older`). */

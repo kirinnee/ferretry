@@ -1,5 +1,5 @@
 /**
- * `‹ 3 of 8 ›` over an open item (owner, 27 Dec 2026: "moving between agendas < > is gone? that existed in v4"), and the arrow keys that do the
+ * `‹ 3 of 8 ›` over an open item, and the arrow keys that do the
  * same: never while a person types, and what they typed stays with its item.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';

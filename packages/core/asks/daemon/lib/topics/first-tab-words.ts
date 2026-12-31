@@ -1,7 +1,7 @@
 import { ASKED_LINE_WORDS, isAskedLine, type ItemDocument } from '../../../contract/v2/index.ts';
 
 /**
- * THE FIRST TAB OF AN ITEM IS SHORT (owner, 2026-12-27: "at most about 80 words on the first tab"). `now` has about
+ * THE FIRST TAB OF AN ITEM IS SHORT. `now` has about
  * {@link FIRST_TAB_WORDS} words; what the owner looks up stands in a tab. The routes ask this for a write a FERRET sends, new or anew: never
  * for the owner, nor for a daemon part that raises through the service. An item stored before keeps every word and is answered as ever.
  */

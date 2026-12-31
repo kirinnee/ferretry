@@ -18,7 +18,7 @@ export const ASK_REFERENCE_SIGIL_CLASS = `[${ASK_REFERENCE_SIGIL.replace(/[\\\]^
 const LEADING_SIGIL = new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}`, 'u');
 
 /**
- * How a TOPIC is cited: `#T12` (owner, 26 Dec 2026: "topic should use a different sigil"). A topic is kept among the asks under an ask's
+ * How a TOPIC is cited: `#T12`. A topic is kept among the asks under an ask's
  * number, so `#T12` IS `A12` in the store and on the wire. In a text and in a command only `#T12` names it: `^A12` is an item's sign.
  */
 export const TOPIC_REFERENCE_SIGIL = '#';
