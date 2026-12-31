@@ -10,9 +10,9 @@
 
 import type { LessonsFerret } from '../../contract/index.ts';
 import { useMemo } from 'react';
-import { SettingGroup, SettingRow, useAction, useRead } from '@ferretry/app';
+import { SettingGroup, SettingRow, useAction } from '@ferretry/app';
 import { cn, WaitsForYourOk } from '@ferretry/app/ui';
-import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage, useLessonsRead } from './api.ts';
 import { Badge, Button, Loading } from '@ferretry/app/ui';
 import { basename, sessionName } from './model.ts';
 import { usePassiveLessons } from './passive.tsx';
@@ -29,7 +29,7 @@ export function LessonsSettingsSurface({ connection, ferrets = null }: LessonsSe
   const lessons = usePassiveLessons(connection);
   const byId = useMemo(() => new Map((ferrets ?? []).map(view => [view.ferretId, view])), [ferrets]);
   // The default is read when the tab opens; a save answers the settings then in effect, and what waits for the owner.
-  const { value: config, error: unread, set, refresh } = useRead(call => api.config(call), [api]);
+  const { value: config, error: unread, set, refresh } = useLessonsRead(connection, (from, call) => from.config(call));
   const saveDefault = useAction(async (passiveDefault: boolean) => {
     const { held = [], ...inEffect } = await api.configure({ body: { passiveDefault } });
     set(() => inEffect);

@@ -216,6 +216,15 @@ checking the same 200 ms main-loop ceiling. The index guards make every disk wri
 test shows the old behaviour first: a 1,500-row sweep committing on the main thread stalled the loop
 for 1,520 ms; with the writer thread the longest stall was about 85 ms.
 
+## A page stands when its code is there
+
+A plugin's page loads its code at the first opening and stands under a loader until it is there. React draws the end of such a wait
+no sooner than 300 ms after the loader was shown, also when the code came in 20 ms from this device, and a page with a slot in it
+waits twice. So the component that holds the loader asks for an ordinary draw in the moment the code arrives
+(`useDrawWhenLoaded` in `packages/app/src/shell/draw-when-loaded.ts`): every lazy view says through `loading()` in its `app/lazy.ts`
+what it still waits for. Code that comes late still stands under its loader. The guard is `packages/app/tests/unit/shell/draw-when-loaded.test.tsx`,
+and `packages/app/tests/realworld/kept/kept.realworld.test.ts` measures it in the real app, from the press to the words.
+
 ## Safe to share
 
 The report contains no session text, no command arguments, no file contents and no secrets. Each item

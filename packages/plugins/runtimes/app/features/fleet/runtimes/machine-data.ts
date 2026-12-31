@@ -22,6 +22,7 @@ import {
   loginWayOf,
   ProviderPresetCatalogSchema,
 } from '@ferretry/plugin-logins/contract';
+import { keptFirst, sameAnswer } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentCatalog, LayeredProfileCatalog, RuntimeCatalog } from '../../../../contract/index.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
@@ -99,10 +100,14 @@ export function useMachineData(client: LiveRuntimesClient): UseMachineData {
     generation.current += 1;
     const mine = generation.current;
     try {
-      const data = await readMachineData(client);
+      const data = await keptFirst(client, readMachineData, kept => {
+        if (mine !== generation.current) return;
+        last.current ??= kept;
+        setState(drawn => (drawn.kind === 'loading' ? { kind: 'ready', data: kept } : drawn));
+      });
       if (mine !== generation.current) return data;
       last.current = data;
-      setState({ kind: 'ready', data });
+      setState(drawn => (drawn.kind === 'ready' && sameAnswer(drawn.data, data) ? drawn : { kind: 'ready', data }));
       return data;
     } catch (error) {
       if (mine === generation.current)
