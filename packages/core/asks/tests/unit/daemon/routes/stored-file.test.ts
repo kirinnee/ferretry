@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -83,17 +82,14 @@ describe('a file written by the program of today', () => {
     }
   });
 
-  test('a ferret rewrites a stored item with a put that names what it kept; the answer goes in the same write', async () => {
+  test('a ferret rewrites a stored item with a put; the answer goes in the same write', async () => {
     const before = await doc('A2');
     const edited = { ...before, why: 'Rewritten by the new program.', answer: 'It is ready now.' };
     const put = await ask({
       method: 'PUT',
       path: `${base}/A2`,
       headers: agentIn(F) as never,
-      body: JSON.stringify({
-        ...edited,
-        stillTrue: unchangedFields(comparedOfDocument(before as never), comparedOfDocument(edited as never)),
-      }),
+      body: JSON.stringify(edited),
     });
     expect([put.status, put.status === 200 ? '' : JSON.stringify(put.body)].join(' ')).toMatch(/^200 /u);
     expect((await doc('A2')).why).toBe('Rewritten by the new program.');

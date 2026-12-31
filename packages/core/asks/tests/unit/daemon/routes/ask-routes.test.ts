@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
 import type { AskDocument } from '../../../../contract/v2/index.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -70,20 +69,18 @@ const page = async (id: string, query: Record<string, string | undefined>) =>
   );
 
 /**
- * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it,
- * naming every other field that is still true.
+ * The ferret speaks on its item the one way left: it rewrites the item (a different premise each time) and puts its answer with it.
  */
 let spoken = 0;
 const speak = async (ferret: string, id: string, text: string) => {
   const read = jsonBody(await get(ferret, agentIn(ferret), `/${id}/document`)) as { document: AskDocument };
   spoken += 1;
   const document = { ...read.document, why: `${read.document.why} (${spoken})`, answer: text };
-  const unchanged = unchangedFields(comparedOfDocument(read.document), comparedOfDocument(document));
   return await call({
     method: 'PUT',
     path: path(ferret, `/${id}`),
     headers: { ...(agentIn(ferret) as object), 'x-fy-request-id': `speak-${id}-${spoken}` } as never,
-    body: JSON.stringify({ ...document, stillTrue: unchanged }),
+    body: JSON.stringify(document),
   });
 };
 const ADD = {
