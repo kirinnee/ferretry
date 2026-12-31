@@ -1,6 +1,6 @@
 /**
  * WHICH ENGINE A DEVICE DICTATES WITH WHEN NOBODY HAS PICKED ONE — from the on-device speech research
- * of 2026-10-22 (`research-numbers.ts`), and the owner's call of 2026-11-20 ("voice default to parakeet 110M"):
+ * (`research-numbers.ts`):
  *
  *   - EVERY device, phone or computer, defaults to Parakeet TDT 110M: its text arrives 1.7 s after Stop on a
  *     phone-speed CPU, with a download of about 150 MB. Parakeet 0.6B · live (the larger Parakeet 0.6B, run on

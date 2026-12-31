@@ -5,7 +5,7 @@ import type { LiveDraft } from '../../../app/lib/voice-mode/draft.ts';
 import { type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
- * V5 (owner, 2026-12-17): "our message (after we say) should be before they reply us". The grey bubble sits BELOW the whole
+ * V5: the person's own message, once said, stands BEFORE the ferret's reply. The grey bubble sits BELOW the whole
  * chat, so once the turn is sent it must give way to the chat's own row (drawn in place, before the reply) the moment the
  * ledger has the send. Re-keying an earlier reply cannot remove the only copy before that handoff.
  */

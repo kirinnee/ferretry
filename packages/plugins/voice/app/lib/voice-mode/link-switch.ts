@@ -1,5 +1,5 @@
 /**
- * WHICH CLASS THE MACHINE STREAM IS IN, AND WHEN IT MAY CHANGE (V-2, PLAN §3.3; owner call 2026-12-20: "the voice keeps changing").
+ * WHICH CLASS THE MACHINE STREAM IS IN, AND WHEN IT MAY CHANGE (V-2, PLAN §3.3).
  *
  * A class change REOPENS the stream, and the reply's sound at class A (16 kbps) is a different-sounding voice from clean
  * (32 kbps), so the stream OPENS in one class and STAYS there for the whole call. It steps down once, and never back up:

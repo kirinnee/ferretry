@@ -86,7 +86,7 @@ const RAW =
 const openInfo = (panel: HTMLElement): void =>
   (panel.querySelector('[data-setting-row="Speech on this machine"] [data-setting-info]') as HTMLElement).click();
 
-describe('the engine line in Settings › Voice mode (owner, 2026-12-22: "Google\'s speech engine could not start ... libEGL.so.1", in green)', () => {
+describe('the engine line in Settings › Voice mode (an engine that could not start: no raw error in the line, nothing in green)', () => {
   const ready = (runtime: object) => ({
     ...viewWith(false),
     state: 'ready',

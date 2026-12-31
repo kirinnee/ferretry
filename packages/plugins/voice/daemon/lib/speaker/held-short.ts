@@ -1,10 +1,11 @@
 import type { DroppedWindow } from './dropped.ts';
 
 /**
- * A SHORT TURN HELD FOR MORE SPEECH (V2, owner order 2026-12-17: "too short" does not mean don't send, it means hold and wait for a
- * longer sentence). The lock could not judge a turn that scores as the caller's (`bareStopScore` or better) but is too short to be
- * sure; instead of dropping it, the gate keeps what the lock needs to judge it again WITH the next turn: its seconds of speech, its
- * best window, and its windows (which "That was me" teaches the voiceprint if nothing follows and the person claims it).
+ * A SHORT TURN HELD FOR MORE SPEECH (V2): a turn too short to judge is held for the next one, never simply dropped.
+ * The lock could not judge a turn that scores as the caller's (`bareStopScore` or better) but is too short to be sure;
+ * instead of dropping it, the gate keeps what the lock needs to judge it again WITH the next turn: its seconds of
+ * speech, its best window, and its windows (which "That was me" teaches the voiceprint if nothing follows and the
+ * person claims it).
  * In memory only, gone with the stream. Pure: no clock, no words (the words wait in the stream's `HeldWords`).
  */
 

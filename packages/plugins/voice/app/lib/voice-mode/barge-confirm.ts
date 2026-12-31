@@ -24,8 +24,7 @@
  * A pause also waits for the first sound. A pause that never gets words ends by itself after {@link MAX_PAUSE_MS} (a fan that never
  * stops must not hold the reply for ever), and when the reply stops being played.
  *
- * WHEN THE PERSON SPEAKS, THE OLD ANSWER NEVER COMES BACK (owner 2026-12-24: "the moment our voice runs, it SHOULD interrupt and
- * prevent the previous message from being said"). On a slow computer the words come later than {@link RESUME_AFTER_MS}, so a pause
+ * WHEN THE PERSON SPEAKS, THE OLD ANSWER NEVER COMES BACK. On a slow computer the words come later than {@link RESUME_AFTER_MS}, so a pause
  * that resumed on silence let the old answer go on while the person talked. So while the machine has a turn OPEN (heard, or being
  * finished: the snapshot's in-flight turn) whose speech began over the reply (its onset is placed and is at or after the reply's first
  * sound), the pause HOLDS, past {@link RESUME_AFTER_MS} and past {@link MAX_PAUSE_MS}. It ends in one of two ways:

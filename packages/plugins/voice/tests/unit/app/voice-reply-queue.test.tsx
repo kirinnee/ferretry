@@ -11,8 +11,7 @@ import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
- * EVERY AGENT VOICE BLOCK IS SPOKEN, IN ORDER, ONCE (owner call 2026-12-20: "even if it sends a voice block back, it doesn't speak
- * it"): the daemon logged `voice.stream.hush cut:false dropped 1-3` ~0.6 s after each of his next messages, which was the page
+ * EVERY AGENT VOICE BLOCK IS SPOKEN, IN ORDER, ONCE: the daemon logged `voice.stream.hush cut:false dropped 1-3` ~0.6 s after each of his next messages, which was the page
  * hushing the unspoken lines of the reply before it as his message landed. Only the owner cutting in, or a stop, interrupts.
  */
 

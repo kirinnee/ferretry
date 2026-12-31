@@ -2,8 +2,7 @@
  * NEW MACHINE SETUP › "Voice on this machine" (a daemon step: it is asked once for EACH machine, because the speech engine and
  * the reply voice live on the machine, while the first-run "Voice" step configures this browser once).
  *
- * B5-23 and B5-26 (owner: "can the voice mode be setup too?", "make sure its at least default and setup on onboarding a new
- * machine!"). Voice mode listens on the MACHINE only (r11 S3), and Talk starts the speech install itself the first time; this step is where the person does it ahead of time and makes it better:
+ * B5-23 and B5-26. Voice mode listens on the MACHINE only (r11 S3), and Talk starts the speech install itself the first time; this step is where the person does it ahead of time and makes it better:
  *
  *   - the speech engine on the machine: pick, install, and watch the download's progress;
  *   - the reply voice: this machine's (Kokoro, installed here with progress), the phone's own voice, or ElevenLabs;

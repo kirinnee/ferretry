@@ -3,11 +3,11 @@ import { encodeClaimFrame } from '../../../contract/index.ts';
 import { CALLER, OTHER, chat, rig, turn, FakeEmbedder, type Rig } from '../../support/daemon/speaker-rig.ts';
 
 /**
- * V2 (owner, 2026-12-17: 'the "too short" doesn't mean don't send, it means hold, and wait for a longer sentence'): a turn the
- * speaker lock cannot judge because it is short, but whose voice scores as the caller's (`bareStopScore`, 0.40), is HELD. Nothing is
- * sent; the next turn (within the hold) is judged on the evidence of both and the words go as ONE message. Nothing follows: they
- * stay unsent, visible and claimable ("That was me"). Another voice's words never ride along (a confident other voice is dropped as
- * before, never held), and a bare stop is never held.
+ * V2: a turn too short to judge is held for a longer sentence, not simply dropped. A turn the speaker lock cannot
+ * judge because it is short, but whose voice scores as the caller's (`bareStopScore`, 0.40), is HELD. Nothing is sent;
+ * the next turn (within the hold) is judged on the evidence of both and the words go as ONE message. Nothing follows:
+ * they stay unsent, visible and claimable ("That was me"). Another voice's words never ride along (a confident other
+ * voice is dropped as before, never held), and a bare stop is never held.
  */
 
 const STOPS = '[interrupted: the person stopped you and said nothing else.';

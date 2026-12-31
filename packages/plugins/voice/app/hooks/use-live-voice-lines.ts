@@ -4,11 +4,10 @@
  * the voice-mode store (`LiveSink`). While voice mode is on, each line the ferret finishes is handed to the machine at once;
  * while it is off this does nothing at all and forgets everything, so a later voice mode starts from the rows of that moment.
  *
- * ONLY THE NEWEST MESSAGE SPEAKS (owner 2026-12-24, replacing the 2026-12-13/20 "every voice block is spoken, once" and the "older
- * turn goes on" rules). The moment the first closed voice line of a NEWER message is there, or the person's own new message is, everything
- * of the older ones stops with a plain hush (sound, the page's and the machine's queue, an end-of-turn reading; the ferret is told
- * nothing): `looked.newer` / `looked.newTurn` call the sink's `quiet()`. A line is said as it closes. Nothing is held for the end of
- * the turn any more.
+ * ONLY THE NEWEST MESSAGE SPEAKS. The moment the first closed voice line of a NEWER message is there, or the person's
+ * own new message is, everything of the older ones stops with a plain hush (sound, the page's and the machine's queue,
+ * an end-of-turn reading; the ferret is told nothing): `looked.newer` / `looked.newTurn` call the sink's `quiet()`. A
+ * line is said as it closes. Nothing is held for the end of the turn any more.
  *
  * It hands the end-of-turn reading one thing back: `unsaid(pick, again)`, what of the NEWEST message of that reply was not played live (the
  * text itself when nothing of it was, the lines not played when some were, nothing when all were), so a line that failed to play, or
@@ -31,7 +30,7 @@ export interface LiveVoiceLinesInput {
    * "Speak progress" (device setting, off by default in the app). Off: a line is still said as it closes, and only one thing is left
    * out (never said, never read at the end): a line whose message was already followed by a tool call when the line lands, which
    * is narration, not the answer. The first line of the turn (the opener) is never left out. Absent or on: every line is said.
-   * Nothing is HELD any more (owner 2026-12-24: "when the text is already there, the speaking lags quite awhile").
+   * Nothing is HELD any more: lines held for the end of the turn made the voice lag behind the words on screen.
    */
   readonly speakProgress?: boolean;
   /** The ferret is working on a turn (the daemon's `working`): with `turnAt`, what proves the turn ended, so a block left unclosed is the spoken answer. */

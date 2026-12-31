@@ -4,7 +4,7 @@ import { SpeakerLock } from '../../../daemon/lib/speaker/lock.ts';
 import { CALLER, FakeEmbedder, OTHER, chat, rig, started, turn } from '../../support/daemon/speaker-rig.ts';
 
 /**
- * THE SPEAKER PRINT SURVIVES A REOPEN (owner call 2026-12-20: "turn 1 lock 'learning' after each reopen"). A voice-mode session
+ * THE SPEAKER PRINT SURVIVES A REOPEN. A voice-mode session
  * opens a new stream whenever the old one ends; the real `VoiceStream` over a fake embedder is closed and a second one opened
  * for the same device and session, which must be locked at once and still judge another voice as another voice. A NEW session,
  * another device or a stream that waited past the lease learns afresh.

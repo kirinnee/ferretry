@@ -1,6 +1,6 @@
 /**
- * A TURN THE SPEAKER LOCK DID NOT SEND (another voice, or too short to tell), as one small chip ON the composer's top edge
- * (owner 2026-12-21: "the option is too big ... should just not take up vertical space"): the words struck through, why, and
+ * A TURN THE SPEAKER LOCK DID NOT SEND (another voice, or too short to tell), as one small chip ON the composer's top edge:
+ * the words struck through, why, and
  * "That was me", which sends them as the person's own message. It takes no height in the page, leaves by itself after a few
  * seconds (never while it is hovered or holds the focus), and is announced once by the live region it appears in.
  */

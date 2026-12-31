@@ -14,7 +14,7 @@ import { SPEAKER_THRESHOLDS } from '../../../daemon/lib/speaker/thresholds.ts';
 import { CALLER, chat, FakeEmbedder, NEAR, rig, started, turn } from '../../support/daemon/speaker-rig.ts';
 
 /**
- * HOW STRICT THE LOCK IS (owner, 2026-12-26: "for lock sensitivity, can you let us control it too?"): three levels, `normal` being today's
+ * HOW STRICT THE LOCK IS: three levels, `normal` being today's
  * bars byte for byte. The values are REPLAYED measures (PR 3697), never live ones.
  */
 

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 /**
- * VOICE MODE IS MACHINE-ONLY (r11 S3, owner 2026-12-12: "then we dont need phone side transcription at all"). The phone's own
+ * VOICE MODE IS MACHINE-ONLY (r11 S3): voice mode needs no transcription on the phone's side at all. The phone's own
  * recognition (the browser's SpeechRecognition, the on-device dictation engines) is DICTATION's, in the composer; no file that
  * runs voice mode may reach it. This reads the source, so a later import that would bring it back fails here at once.
  */

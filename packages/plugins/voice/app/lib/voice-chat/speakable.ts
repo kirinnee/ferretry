@@ -71,8 +71,7 @@ export interface SpeakableOptions {
   /** The most characters one reading speaks before "There's more on screen." */
   readonly maxCharacters?: number;
   /**
-   * Voice mode: ONLY a `<voice>` block is said, so a reply with none says nothing at all (owner 2026-12-20: "only <voice> block should
-   * be spoken"). Absent: a reply with no block is read whole, as a person's own Read aloud does.
+   * Voice mode: ONLY a `<voice>` block is said, so a reply with none says nothing at all. Absent: a reply with no block is read whole, as a person's own Read aloud does.
    */
   readonly voiceOnly?: boolean;
 }

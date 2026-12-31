@@ -12,8 +12,7 @@ import {
 import { type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
- * V3 (owner, 2026-12-17: "the 'holding' side on the mobile device kinda stack up very quickly, instead of holding there, why not
- * you make it like a 'message' that has not been sent?"): words the machine holds (an unfinished sentence, or a turn too short to
+ * V3: words the machine holds (an unfinished sentence, or a turn too short to
  * tell) are ONE draft-like "not sent yet" bubble that GROWS as more words join. It becomes the normal sent message when it goes,
  * and when it runs out unsent it stays ONE greyed bubble with its reason. Never a stack of chips, one per fragment.
  */

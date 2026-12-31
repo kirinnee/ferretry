@@ -1,6 +1,6 @@
 /**
- * WHO A CALL IS WITH, in words (owner, 2026-12-22: the bar read "Mwbn0003-5e55c4ee"). The rule is the chat's own
- * (`session-chat-page.tsx`): the ferret's callsign, else its task's name, else its id as it is.
+ * WHO A CALL IS WITH, in words: never a bare id where the ferret's callsign or its task's name exists. The rule is the
+ * chat's own (`session-chat-page.tsx`): the ferret's callsign, else its task's name, else its id as it is.
  *
  * The facts come from Ferrets' own record of the ferret (`GET /v1/ferrets/:ferretId`), read over the call's own client, because
  * the bar stands on pages where that chat was never loaded. Only these three fields are read.

@@ -1,6 +1,5 @@
 /**
- * A FILE ATTACHED WHILE VOICE MODE IS ON IS SENT AT ONCE (owner, round 7: "if i add a picture half way speaking it should just
- * send it too"). Voice mode draws no Send button, so nothing would ever press it: the composer holds the file on its tray and
+ * A FILE ATTACHED WHILE VOICE MODE IS ON IS SENT AT ONCE. Voice mode draws no Send button, so nothing would ever press it: the composer holds the file on its tray and
  * the person is left waiting for a button that is not there.
  *
  * This watches the page for the three ways a file reaches the composer (a paste, a drop, the attach control's file input) while

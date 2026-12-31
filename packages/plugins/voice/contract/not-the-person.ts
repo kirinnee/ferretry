@@ -3,9 +3,9 @@
  * Ferretry's own notices (`[attention check] …` about two seconds after a turn, `[board] …`), a hand-off pointer ("Read the queued message
  * file …" for another ferret's long message), another ferret's message, and the machine's `[cut after: …]` note on its own. A call's rows
  * come without the send that would say whose they are (`follow-ferret.ts`), so the voice tells them apart by their wording, and only
- * a row that is NOT one of these begins a new turn for the voice and stops the answer being said (owner 2026-12-24: "the moment our
- * voice runs, it SHOULD interrupt"; castiel 2026-12-26: a notice during the answer must not). In doubt it is the person's: the person's
- * own spoken message already stops the answer by the sent turn (`barge-confirm.ts`).
+ * a row that is NOT one of these begins a new turn for the voice and stops the answer being said: the person's own
+ * voice interrupts the answer, a notice that arrives during it does not. In doubt it is the person's: the person's own
+ * spoken message already stops the answer by the sent turn (`barge-confirm.ts`).
  *
  * READ-ONLY COPY of Conversation's `openedByFerretry` and `ownerPartOf` (`conversation/daemon/turns/lib/owner-words.ts`): a plugin contract
  * does not import another plugin's daemon, so the wording is matched here, as `cleanup/plumbing.ts` does for the pointers.

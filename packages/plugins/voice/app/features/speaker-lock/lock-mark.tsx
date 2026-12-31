@@ -1,6 +1,6 @@
 /**
- * THE SPEAKER LOCK'S MARK (owner 2026-12-21: "should just not take up vertical space"): one small icon in the composer's row
- * beside the call's buttons, with the sentence as its name and tooltip. The panel that reads the machine's snapshots says
+ * THE SPEAKER LOCK'S MARK: one small icon in the composer's row
+ * beside the call's buttons, so it takes no height of its own, with the sentence as its name and tooltip. The panel that reads the machine's snapshots says
  * the state here; the button row draws it. Nothing but the state and our own sentence is held.
  *
  * HOW STRICT (owner 2026-12-26): once locked, the mark carries the word of the level (Loose, Normal, Strict) beside the icon, on a phone

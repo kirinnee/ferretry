@@ -1205,7 +1205,7 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
 });
 
 /**
- * THE CALL SAYS WHO IT IS WITH, NOT THE ID (owner, 2026-12-22: the bar read "Mwbn0003-5e55c4ee" on every call).
+ * THE CALL SAYS WHO IT IS WITH, NOT THE ID (the bar used to show a bare id on every call).
  *
  * Teammate first (the callsign), then the task's name, then the id as it is; one name for the bar, the question before a
  * second call, the lock-screen words and the screen reader, kept on the call board so a page that never loaded that chat

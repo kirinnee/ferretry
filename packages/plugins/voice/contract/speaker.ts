@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * SPEAKER LOCK (owner order 2026-12-15: "Build speaker recognition into voice mode"). A voice-mode call locks onto whoever
+ * SPEAKER LOCK. A voice-mode call locks onto whoever
  * starts it: the machine learns that voice from the first seconds of voiced speech AFTER Talk, and a turn spoken by any other voice (a
  * second person, a video playing in the room) is dropped, never sent as the person's turn. When someone new keeps talking, voice
  * mode ASKS instead of dropping them silently. The voiceprint lives in the machine's memory for the call only: never written to

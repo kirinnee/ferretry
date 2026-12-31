@@ -13,8 +13,7 @@
  * nothing: what closed meanwhile is said once the daemon's own word is back, so a block that closed after the switch-on during a
  * reconnect is never lost.
  *
- * ONLY THE NEWEST MESSAGE SPEAKS (owner 2026-12-24: "the moment our voice runs, it SHOULD interrupt and prevent the previous message
- * from being said"). A MESSAGE is one assistant row (followed by its `speechId`, else its id); several voice blocks of the SAME message are
+ * ONLY THE NEWEST MESSAGE SPEAKS. A MESSAGE is one assistant row (followed by its `speechId`, else its id); several voice blocks of the SAME message are
  * all said, in order. The look in which the first closed voice line of a NEWER message appears says `newer`: whatever the voice still
  * had of an older message (sound, queues, held lines, the end-of-turn reading) stops, and an older message's lines are never offered
  * again. The person's own new message (said, sent or typed) says `newTurn` and stops everything older the same way, so a block that
@@ -24,8 +23,7 @@
  * A LINE IS KNOWN BY ITS ID: its row and its place in the row. Its words are not an identity (a result can open with the very
  * sentence a progress line said), so progress, playback and the end-of-turn reading all follow ids.
  *
- * VOICE MODE SPEAKS ONLY THE `<voice>` BLOCKS THAT ARRIVE AFTER IT WAS TURNED ON (owner call 2026-12-20: "voice mode mid-reply shouldn't
- * cause the old reply and onwards to speak"). What a silent look finds already on screen (the first look, or a copy the daemon has
+ * VOICE MODE SPEAKS ONLY THE `<voice>` BLOCKS THAT ARRIVE AFTER IT WAS TURNED ON. What a silent look finds already on screen (the first look, or a copy the daemon has
  * not confirmed) is HISTORY: its lines are never said live, and the end-of-turn reading never says them either, nor the plain text
  * of a reply that was already under way (only the `<voice>` blocks that closed after the switch-on are owed from it).
  *

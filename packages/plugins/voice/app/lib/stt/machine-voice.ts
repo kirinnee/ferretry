@@ -1,10 +1,11 @@
 /**
  * DICTATION ON THE MACHINE (V-6a) — the engine of last resort, behind `use-dictation.ts` like any other.
  *
- * Owner rule 2026-11-26: "If none loads on a device, that device uses the machine's transcriber … and says so." Dictation runs on
- * THIS device by default and nothing leaves it. A device whose browser cannot run ANY on-device engine (no WebAssembly in a worker,
- * no Cache Storage, too little memory) would otherwise have nothing to dictate with, so it sends its microphone to the machine it is
- * paired with, over the same sealed stream voice mode uses (`purpose: 'dictate'`), and gets the words back.
+ * Where no engine loads on a device, that device dictates through its machine's transcriber, and says so. Dictation
+ * runs on THIS device by default and nothing leaves it. A device whose browser cannot run ANY on-device engine (no
+ * WebAssembly in a worker, no Cache Storage, too little memory) would otherwise have nothing to dictate with, so it
+ * sends its microphone to the machine it is paired with, over the same sealed stream voice mode uses
+ * (`purpose: 'dictate'`), and gets the words back.
  *
  * It is never silent and never a fallback for a CHOICE: {@link shouldDictateOnMachine} says yes only when no engine on this device
  * fits, and never for a person who picked browser voice. When it is used every surface names it (`where-sound-goes.ts`).

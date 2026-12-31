@@ -3,7 +3,7 @@ import { encodeSpeakFrame } from '../../../contract/index.ts';
 import { chat, FakeEmbedder, OTHER, rig, spoken, turn, CALLER } from '../../support/daemon/speaker-rig.ts';
 
 /**
- * SPEAKER LOCK OFF (owner order 2026-12-25: the lock was "WAY too sensitive", so it is off unless the person turns on "Only my voice").
+ * SPEAKER LOCK OFF (the lock reacted too readily, so it is off unless the person turns on "Only my voice").
  * The page then starts the stream with `speaker: 'off'`. Nothing of the lock may judge a turn: every voice and every short phrase is
  * sent, nothing is embedded, no speaker model is needed, and the snapshot never says learning, a question or a dropped turn.
  */

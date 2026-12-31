@@ -1,7 +1,8 @@
 /**
  * THE CLASS OF A VOICE-MODE CALL'S MACHINE STREAM, AND THE ONE STEP DOWN IT MAY TAKE (`lib/voice-mode/link-switch.ts` has the
- * policy; the owner's call 2026-12-20: "the voice keeps changing"). The stream opens in its class and stays there. Only a link that
- * has failed to carry it for a sustained time decides a step down to class A, once, and never back up.
+ * policy). A class change reopens the stream and makes the reply sound like another voice, so the stream opens in its
+ * class and stays there. Only a link that has failed to carry it for a sustained time decides a step down to class A,
+ * once, and never back up.
  *
  * The timer's boundary is a sample of the link and only counts when the stream is READY (it has told its state) and nothing is
  * active (no turn, no reading, no live line): a sample taken at any other time breaks the wait, so two bad samples a minute

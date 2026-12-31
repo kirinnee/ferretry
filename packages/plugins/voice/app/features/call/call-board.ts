@@ -1,5 +1,5 @@
 /**
- * THE PAGE'S ONE VOICE CALL (owner 2026-12-21: "can it be moved to the background and the convo is always there now?").
+ * THE PAGE'S ONE VOICE CALL.
  *
  * A call belongs to the ferret it started with and goes on across the app, like a phone call. The call itself (stream,
  * microphone, speaker lock, reply reading, barge-in) is run by one host per machine, mounted by the shell outside every
@@ -9,10 +9,9 @@
  *
  * ONE CALL AT A TIME. The voice-mode store is per ferret; the board ends any other call the moment one starts.
  *
- * VOICE MODE BELONGS TO ONE FERRET (owner 2026-12-25: "when switching to other ferrets, voice mode should NOT be allowed"; this
- * REPLACES the 2026-12-21 "the call goes on when you leave the chat" for a move to ANOTHER FERRET'S chat only). The call goes on
- * across Home, Settings, Agenda and Board, as before, but the moment another ferret's chat is OPENED (its composer's voice-mode
- * slot mounts: `opened`) the call ends there and then, and that page says so once. Going back does not start it again.
+ * VOICE MODE BELONGS TO ONE FERRET: it is not allowed in another ferret's chat. The call goes on across Home, Settings,
+ * Agenda and Board, as before, but the moment another ferret's chat is OPENED (its composer's voice-mode slot mounts:
+ * `opened`) the call ends there and then, and that page says so once. Going back does not start it again.
  */
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';

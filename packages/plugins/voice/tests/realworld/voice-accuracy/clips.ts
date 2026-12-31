@@ -1,7 +1,7 @@
 /**
  * The accuracy clips: realistic dev-chat sentences spoken by the daemon's own Kokoro voice (synthetic, no real person), 16 kHz
  * mono, plus the existing eSpeak `clip-5s.wav`. One clip has a 1.4 s pause mid-sentence (longer than voice mode's 1.0 s turn
- * end), the shape the owner's real turns split on ("Our budget is" / "Thirty bucks ...").
+ * end): the shape of a real spoken turn, where a pause this long can fall in the middle of a sentence.
  *
  *   bun clips.ts <outDir>        # writes <name>.wav for each clip and refs.json
  */

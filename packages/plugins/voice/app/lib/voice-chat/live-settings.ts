@@ -75,8 +75,7 @@ export interface LiveVoiceSettings {
    */
   readonly voiceModeSounds: boolean;
   /**
-   * Voice mode says the ferret's progress lines too (a short word at a real step while it works). OFF by default (owner
-   * 2026-12-13: "dont make it immediately reply ok"): the opener (before any tool) and the answer are said, the lines between are not.
+   * Voice mode says the ferret's progress lines too (a short word at a real step while it works). OFF by default: the opener (before any tool) and the answer are said, the lines between are not.
    */
   readonly speakProgress: boolean;
   /**
@@ -95,8 +94,8 @@ export interface LiveVoiceSettings {
    */
   readonly replyRoute: 'direct' | 'loopback';
   /**
-   * "Only my voice" (`speaker.ts`): voice mode sends only the voice that started the call. OFF by default (owner 2026-12-25: the lock
-   * was "WAY too sensitive"); sent as the stream's `speaker`. A NEW key on purpose: the old `speakerLock` was ON by default and every write
+   * "Only my voice" (`speaker.ts`): voice mode sends only the voice that started the call. OFF by default, because the lock
+   * reacted too readily; sent as the stream's `speaker`. A NEW key on purpose: the old `speakerLock` was ON by default and every write
    * stored all fields, so a stored `true` was mostly not a choice; that key is no longer read (and no longer written), so a device that
    * had it stored starts OFF too. The format number stays: an older app still reads the record (and finds its own default).
    */

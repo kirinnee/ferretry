@@ -1,7 +1,8 @@
 /**
- * WHICH VOICE RUNS, in the words a person reads (owner, 22 Dec: "Fast voice" or "Slow voice, because ..."). One line for hearing and one
- * for the reply voice, said the same way: no engine, library or file name, no path, no error text. Those wait beside the line as
- * `detail` (behind the (i)) and in the log. Shared by the speech engine and the reply voice, which tell the same story.
+ * WHICH VOICE RUNS, in the words a person reads: "Fast voice", or "Slow voice, because ..." with the one plain reason.
+ * One line for hearing and one for the reply voice, said the same way: no engine, library or file name, no path, no
+ * error text. Those wait beside the line as `detail` (behind the (i)) and in the log. Shared by the speech engine and
+ * the reply voice, which tell the same story.
  */
 
 /** What the person is told when the fast engine runs (whichever fast engine it is). */

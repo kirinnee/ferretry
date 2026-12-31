@@ -27,7 +27,7 @@
  *   - `segment` when a caption begins to be HEARD (its sound arrives up to two seconds before that), `end` once all of it has arrived AND been played, `stopped` after
  *     `stop()` (the person's own "stop", or barge-in).
  *
- * A NEW READING QUEUES BEHIND THE ONE BEING SAID (owner call 2026-12-20: "even if it sends a voice block back, it doesn't speak it").
+ * A NEW READING QUEUES BEHIND THE ONE BEING SAID.
  * Every agent voice block is spoken, in order, once: a reading that arrives while another is still being said waits here, whole,
  * and begins when the one before it is over, so a new block never hushes the unspoken lines of the one before it. Only a stop
  * ends them: `stop()` silences the player, tells the machine to drop what it has not yet spoken, and empties the queue as well.
