@@ -9,6 +9,7 @@ import { App } from '../../../src/shell/app.tsx';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { removeConsequence, silentLine } from '../../../src/shell/dead-computer.tsx';
 import { QuietBook } from '../../../src/shell/quiet.ts';
+import { StaleMark, staleMarkGrace } from '../../../src/ui/stale-mark.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
@@ -90,6 +91,10 @@ const OLDER: Behaviour = {
 const NOW = 1_800_000_000_000;
 
 async function render(options: {
+  /** The silence is "long" after this many ms of the test's clock (default 0: at once). */
+  readonly graceMs?: number;
+  /** The test's own clock (default: a still one). */
+  readonly clock?: () => number;
   /** The computers, in the order they were paired (the last one is the one the app opens on). */
   readonly computers: readonly { readonly id: string; readonly name: string; readonly behaviour: Behaviour }[];
   readonly path: string;
@@ -121,8 +126,8 @@ async function render(options: {
     connect: async paired => transports.get(paired.daemon),
     openingGraceMs: 0,
     // The grace is the test's own: a computer silent for any time at all is "long".
-    quietGraceMs: 0,
-    now: () => NOW,
+    quietGraceMs: options.graceMs ?? 0,
+    now: options.clock ?? (() => NOW),
   });
   go(options.path);
   const view = await mount(
@@ -327,6 +332,8 @@ describe('an overlay of a computer that does not answer', () => {
               <a data-testid="open-same" href="/d/d1/agenda/f9/A7">
                 same
               </a>
+              <StaleMark hangs missing="the chat's own" now={NOW + 3_600_000} refreshed={false} savedAt={NOW} />
+              <StaleMark missing="the list's own" now={NOW + 3_600_000} refreshed={false} savedAt={NOW} />
             </>
           ),
           item: () => <p data-testid="item">item</p>,
@@ -407,6 +414,51 @@ describe('an overlay of a computer that does not answer', () => {
     expect(bars.length).toBe(1);
     expect(bars[0]?.closest('[data-slot="status-float"]')).not.toBeNull();
     expect(document.querySelector('.fy-overlay__body [data-dead-bar]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('a page that asks hangs its "As of" line in the strip over the page; another page\'s stands where it put it', async () => {
+    const was = staleMarkGrace.ms;
+    staleMarkGrace.ms = 0;
+    try {
+      const { view } = await render({
+        computers: [{ id: 'd1', name: 'Maple', behaviour: alive }],
+        path: '/d/d1/page',
+        extra,
+      });
+      const marks = (root: string) => [...document.querySelectorAll(`${root} [data-stale-mark]`)].map(each => each.textContent);
+      expect(marks('[data-slot="status-float"]').join('|')).toContain("the chat's own");
+      expect(marks('[data-slot="status-float"]').join('|')).not.toContain("the list's own");
+      expect(marks('[data-slot="main"]').join('|')).toContain("the list's own");
+      expect(marks('[data-slot="main"]').join('|')).not.toContain("the chat's own");
+      await view.unmount();
+    } finally {
+      staleMarkGrace.ms = was;
+    }
+  });
+
+  test('a page that was away: back in sight it assumes the computer answers, and the 8 s begin only then', async () => {
+    let clock = NOW;
+    const { view, runtime } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: { answer: alive.answer as Answer, feed: false } }],
+      path: '/d/d1/page',
+      extra,
+      graceMs: 8_000,
+      clock: () => clock,
+    });
+    // The silence began at NOW; five minutes of the page being hidden go by, the link dropped meanwhile.
+    expect(runtime.quiet('d1')?.long, 'not long yet').toBe(false);
+    clock += 5 * 60_000;
+    expect(runtime.quiet('d1')?.long, 'without the rule the page would say so at once on waking').toBe(true);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    await interact(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(runtime.quiet('d1')?.long, 'back in sight: assumed to answer').toBe(false);
+    expect(document.querySelector('[data-dead-bar]'), 'no bar at once').toBeNull();
+    clock += 7_999;
+    expect(runtime.quiet('d1')?.long).toBe(false);
+    clock += 1;
+    expect(runtime.quiet('d1')?.long, 'dead for good: after the whole grace').toBe(true);
+    Reflect.deleteProperty(document, 'visibilityState');
     await view.unmount();
   });
 

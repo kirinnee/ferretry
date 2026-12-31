@@ -420,8 +420,9 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
               closeLabel="Close the rules"
               id={listId}
               onClose={() => {
-                // A rule being changed or removed holds the sheet: a tap beside it does not lose the words (its own Cancel and Save end it).
-                if (row !== undefined) return;
+                // A rule being CHANGED holds the sheet: a tap beside it does not lose the words (its own Cancel and Save end it). Only while there is
+                // something to lose: a rule taken away meanwhile (on another device) leaves nothing to hold, and "Remove?" closes with a tap beside it.
+                if (row?.mode === 'edit' && now.rules.some(rule => rule.id === row.id)) return;
                 setOpen(false);
                 setRow(undefined);
                 setRefusal(undefined);
