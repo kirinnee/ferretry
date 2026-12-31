@@ -465,6 +465,11 @@ describe('fy notice, over the routes', () => {
     expect((await take({ notices: [4] })).json<unknown>()).toEqual({ taken: [], over: [], unknown: [4] });
     expect((await take({ notices: [4], waitMinutes: 30 })).status).toBe(400);
     expect((await take({ notices: [] })).status).toBe(400);
+    // Of a task a ferret says it, not a person, and nobody waits for one here.
+    expect((await take({ tasks: ['F1'] })).status).toBe(400);
+    expect((await take({ tasks: ['F1'], waitMinutes: 30, why: 'a' })).status).toBe(400);
+    const mine = await host.request('POST', '/v1/board/notices/take', { headers: as('ferret:f1'), body: { tasks: ['F1'] } });
+    expect(mine.json<unknown>()).toEqual({ taken: [], over: [], unknown: [], tasks: [{ id: 'F1', is: 'unknown' }] });
     await host.stop();
   });
 });

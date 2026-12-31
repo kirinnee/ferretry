@@ -1,6 +1,6 @@
 import type { SitrepLine } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
-import type { TaskView } from '../../../contract/index.ts';
+import { isTake, type TaskView } from '../../../contract/index.ts';
 
 /**
  * THE NEWEST NOTE A FERRET WROTE ON A TASK IT HOLDS, as the one `note` line of its sitrep (`sitrep.lines`; the Pack table's
@@ -13,7 +13,7 @@ export function ownNoteLine(ferret: string, held: readonly TaskView[]): SitrepLi
   let newest: SitrepLine | undefined;
   for (const task of held) {
     for (const event of task.history) {
-      if (event.type !== 'note' || event.actor.kind !== 'ferret' || event.actor.ferret !== ferret) continue;
+      if (event.type !== 'note' || isTake(event) || event.actor.kind !== 'ferret' || event.actor.ferret !== ferret) continue;
       if (newest?.at !== undefined && Date.parse(event.at) <= Date.parse(newest.at)) continue;
       newest = { kind: 'note', text: event.text, at: event.at as Instant };
     }

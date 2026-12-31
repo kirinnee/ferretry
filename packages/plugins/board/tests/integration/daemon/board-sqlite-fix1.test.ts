@@ -69,6 +69,21 @@ async function pile(rig: BoardDbRig, id: string, notes: number): Promise<void> {
 }
 
 describe('H1: a busy card does not take the board down', () => {
+  it('should find the word of a ferret that it has the task in every read, however many notes came after it', async () => {
+    const rig = await open();
+    const { service } = serviceOver(rig);
+    const card = boardTask({ id: 'F1', owner: 'lead' });
+    await put(rig, card);
+    await service.act('F1' as TaskId, { action: 'note', text: 'I have it' }, lead);
+    for (let at = 0; at < 8; at += 1)
+      await service.act('F1' as TaskId, { action: 'note', text: `step ${String(at)}` }, lead);
+    const texts = (task: Task | undefined) =>
+      (task?.history ?? []).flatMap(event => (event.type === 'note' ? [event.text] : []));
+    const wanted = ['I have it', 'step 3', 'step 4', 'step 5', 'step 6', 'step 7'];
+    should(texts(await rig.store.get('F1' as TaskId))).eql(wanted);
+    should(texts((await rig.store.read('open')).cards[0])).eql(wanted);
+  });
+
   it('should page the whole history of that card in pages that fit their cap', async () => {
     // Arrange
     const rig = await open();

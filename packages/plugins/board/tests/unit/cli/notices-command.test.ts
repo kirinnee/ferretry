@@ -118,6 +118,26 @@ describe('fy notice take and wait', () => {
     expect(out.at(-1)).toStartWith('! no notice of yours: 9');
   });
 
+  test('takes tasks beside the numbers, and says what became of each', async () => {
+    const tasks = [
+      { id: 'F12' as never, is: 'taken' as const },
+      { id: 'F13' as never, is: 'over' as const },
+    ];
+    const { client, calls, out, output } = rig(answered({ tasks }));
+    expect(await takeNotices(client, output, ['F12', '&F13', '41'], { json: false })).toBe(0);
+    expect(calls).toEqual([['POST /v1/board/notices/take', { body: { notices: [41], tasks: ['F12', 'F13'] } }]]);
+    expect(out).toEqual([
+      '&F12: you have it, for as long as you work and two hours more',
+      '&F13: over already, nothing to do',
+    ]);
+  });
+
+  test('exits 1 for a task that is not the caller’s', async () => {
+    const { client, out, output } = rig(answered({ tasks: [{ id: 'F9' as never, is: 'unknown' }] }));
+    expect(await takeNotices(client, output, ['F9'], { json: false })).toBe(1);
+    expect(out).toEqual(['! no task of yours, nor of a ferret below you: &F9']);
+  });
+
   test('a wait says for how long and why', async () => {
     const { client, calls, output } = rig(answered());
     await takeNotices(client, output, ['41'], { json: false, wait: { until: '2h', why: 'the release goes first' } });
@@ -129,6 +149,7 @@ describe('fy notice take and wait', () => {
   test.each([
     [[], undefined, 'name the number'],
     [['x1'], undefined, 'not the number of a notice'],
+    [['F12'], { until: '2h', why: 'a' }, 'fy signal waiting'],
     [['41'], { until: '2h', why: ' ' }, '--why'],
     [['41'], { until: '2h', why: undefined }, '--why'],
     [['41'], { until: '25h', why: 'a' }, '--until'],

@@ -16,6 +16,7 @@
  * One roster read serves a whole board read: everything below is a pure function of it.
  */
 import {
+  isTake,
   type Task,
   type TaskId,
   type TaskActivity,
@@ -34,6 +35,7 @@ import type {
   LoopNowReader,
   TaskActivityFacts,
 } from './ports.ts';
+import type { Taker } from './have-it.ts';
 import { restsSinceMs, type StandsQuestion, whyItStands } from './why-stands.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
@@ -179,7 +181,8 @@ const latest = (left: Touch | null, right: Touch | null): Touch | null => {
 /** The task's own touch: its history, its merged PRs and the sessions focused on it. */
 const ownTouch = (task: Task, focused: readonly FerretLiveness[]): Touch | null => {
   let touch: Touch | null = null;
-  for (const event of task.history)
+  // That a ferret says it has the task is nothing that happened on it.
+  for (const event of task.history.filter(each => !isTake(each)))
     touch = latest(touch, { at: event.at, by: event.actor.kind === 'ferret' ? event.actor.ferret : null });
   for (const pr of prHistory(task)) if (pr.mergedAt !== null) touch = latest(touch, { at: pr.mergedAt, by: null });
   for (const session of focused) {
@@ -280,6 +283,20 @@ export const deriveActivities = (
   return activities;
 };
 
+/** A ferret that said it has a task, as it is now. */
+const takerOf = (roster: FerretRoster, id: string, told: LeadToldReader | undefined): Taker => {
+  const ferret = roster.sessions.get(id);
+  const signalAt = ferret === undefined ? undefined : strongSignalAt(ferret);
+  const leadToldAt = told?.about?.(id)?.at;
+  return {
+    presence: presenceOf(roster, id),
+    works: ferret !== undefined && isWorking(ferret),
+    ...(signalAt === undefined ? {} : { signalAt }),
+    ...(ferret?.word === undefined ? {} : { word: ferret.word }),
+    ...(leadToldAt === undefined ? {} : { leadToldAt }),
+  };
+};
+
 const stateOf = (
   task: Task,
   own: Pick<Walked, 'touch' | 'active'>,
@@ -306,6 +323,7 @@ const stateOf = (
     inputs,
     ferret,
     atWork: ferret !== undefined && isWorking(ferret),
+    takerOf: id => takerOf(roster, id, asked.told),
     touchedAtMs: instant(own.touch?.at ?? task.createdAt),
     staleAfterMs: taskStaleAfterMs(task),
   };

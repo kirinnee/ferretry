@@ -13,7 +13,7 @@ import type {
   Progress,
 } from './wire.ts';
 import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
-import type { LeadTold, StandsWhy } from './why-stands.ts';
+import type { LeadTold, LooksTaken, StandsWhy } from './why-stands.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -146,7 +146,7 @@ export interface BoardApi {
    * What the lead of a task was told, named whole by each teller before it looks at the board: while that word holds and nothing changed,
    * the task stands for a reason and is neither stale nor orphaned. Kept in memory. Daemon-only; additive.
    */
-  leadsTold?(teller: string, all: readonly LeadTold[]): void;
+  leadsTold?(teller: string, all: readonly LeadTold[], looks?: LooksTaken): void;
   /**
    * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
    * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read

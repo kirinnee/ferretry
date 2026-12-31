@@ -578,6 +578,7 @@ const RuntimeStateSchema = z.object({
         via: z.enum(['owner', 'list', 'notice']),
         to: z.string().min(1),
         at: Instant,
+        turned: Instant.optional(),
       }),
     )
     .optional(),

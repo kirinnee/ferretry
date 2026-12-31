@@ -31,14 +31,17 @@ describe('the stuck-work state file', () => {
     expect((await subject.read())?.things).toEqual({});
   });
 
-  it('keeps the last look and the times without one, in a shape an older build reads as things that are over', async () => {
+  it('keeps the last look, the times without one and the turn of a lead that was told, in a shape an older build reads as things that are over', async () => {
     const fs = state.createMemoryHostFs();
     const subject = store(fs);
     const at = (hour: number): string =>
       new Date(Date.parse('2026-07-31T00:00:00.000Z') + hour * 3_600_000).toISOString();
     const memory = {
       firstLook: at(0),
-      things: { 'task:F1': { since: at(1) } },
+      things: {
+        'task:F1': { since: at(1) },
+        'task:F2': { since: at(1), lead: at(3), told: 'lead', turned: at(4) },
+      },
       lastLook: at(9),
       asleep: [{ from: at(2), to: at(8) }],
     };
