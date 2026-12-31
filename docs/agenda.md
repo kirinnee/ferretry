@@ -169,9 +169,10 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   The head is the title (one line; one that is too wide slides to its end and back, paused while held, hovered or focused; where motion is
   reduced it is whole and scrolls by hand, never cut with dots; a press shows it whole), the item's number, "…" and the X. On a phone the
   "…" menu holds, in this order, Menu (opens the drawer: the covered title bar's button), "Item 3 of 8", Previous item, Next item, Later,
-  then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys and the swipe still step. A wide head keeps
+  then Skip, Ask about this, Rules (N), What changed, Copy link, Not needed; the arrow keys step (the swipe only in Answer quickly). A closed item (Inbox, Done)
+  keeps the "…" on a phone too, with Menu, its place, Previous, Next, Rules and Copy link. A wide head keeps
   the arrows and the clock beside the title. Rules (N) is also in the ferret's Options menu; it opens the list in a sheet over everything
-  (`publishRulesEntry` / `useRulesEntry`). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
+  (`publishRulesEntry` / `useRulesEntry`: every panel of a ferret puts in an entry of its own, the newest is asked, and a panel that goes takes away only its own; no rules, no sheet; the menu of one rule is drawn beside the sheet, at the body). A page that is no item (the Inbox) keeps a Menu button: in the Inbox it is on the filters' line.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
