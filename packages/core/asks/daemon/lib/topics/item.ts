@@ -5,6 +5,7 @@ import {
   type AskId,
   type ItemDocument,
   type ItemFact,
+  type ItemFactChange,
   type ItemPage,
   MAX_NOW,
   MAX_PART,
@@ -130,8 +131,12 @@ export function itemWithFact(read: AgendaRead, fact: ItemFact): Written | undefi
   if (read.page === undefined && !plain) return undefined;
   const offer = plain ? fact.offer : undefined;
   if (offer === undefined && (line === undefined || read.state === 'answered')) return undefined;
-  const item =
+  const plainItem =
     read.page === undefined ? asItem(read) : itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+  const item =
+    fact.task === undefined || plainItem.links.tasks.length > 0
+      ? plainItem
+      : { ...plainItem, links: { ...plainItem.links, tasks: [fact.task] } };
   const told = [line, offer === undefined ? item.now : withoutGotIt(item.now)].filter(
     part => part !== undefined && part !== '',
   );
@@ -141,6 +146,34 @@ export function itemWithFact(read: AgendaRead, fact: ItemFact): Written | undefi
   if (offer === undefined) return { ...item, now };
   return {
     ...{ ...item, now, type: 'choice', why: offer.why, after: offer.after },
+    options: offer.options.map(option => ({ ...option })),
+    recommended: offer.options[0]?.label,
+  };
+}
+
+/**
+ * An item with a fact of the program changed or taken off (`AsksApiV2.changeFact`). The line is its first paragraph and the question its last one: where either is not
+ * there word for word, somebody wrote since, and nothing is changed.
+ */
+export function itemWithFactChanged(read: AgendaRead, { from, to }: ItemFactChange): Written | undefined {
+  if (read.state !== 'open' || read.answering === true || read.request !== undefined || read.page === undefined)
+    return undefined;
+  const item = itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+  const parts = [...paragraphs(item.now)];
+  if (from.line !== undefined && parts.shift() !== from.line) return undefined;
+  if (from.need !== undefined && (item.type !== 'choice' || parts.pop() !== from.need)) return undefined;
+  const { line, offer } = to;
+  const kept = [...(line === undefined ? [] : [line]), ...parts];
+  // What said nothing but its question is named by its title.
+  const now = [...(kept.length === 0 ? [item.title] : kept), ...(offer === undefined ? [] : [offer.need])].join('\n\n');
+  if (now.length > MAX_NOW) return undefined;
+  if (from.need === undefined) return offer === undefined ? { ...item, now } : undefined;
+  if (offer === undefined) {
+    const { why: _why, options: _options, recommended: _recommended, ...told } = item;
+    return { ...told, now, type: 'got-it', after: 'Nothing more.' };
+  }
+  return {
+    ...{ ...item, now, why: offer.why, after: offer.after },
     options: offer.options.map(option => ({ ...option })),
     recommended: offer.options[0]?.label,
   };

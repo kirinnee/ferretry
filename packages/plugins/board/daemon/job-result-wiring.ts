@@ -1,5 +1,5 @@
 /** How the result of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job's result reaches the owner"). */
-import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner, type ItemFact } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../contract/index.ts';
 import { AsksTaskAskReader } from './adapters/asks.ts';
@@ -7,6 +7,8 @@ import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { BoardDoor } from './board-door.ts';
 import { effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { type OwnItem, parseResultEntry } from './lib/work/job-result.ts';
+import { CommitQuestions } from './lib/work/commit-question-service.ts';
+import type { ShownItem } from './lib/work/one-commit-question.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
 import { TinyDoneService } from './lib/work/tiny-done-service.ts';
 import type { ItemApplied } from './lib/work/no-review-service.ts';
@@ -49,7 +51,7 @@ export interface ResultNeeds {
   readonly whyNoRounds?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
-  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'child' | 'addFact' | 'standingItems'>;
+  readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'child' | 'addFact' | 'changeFact' | 'standingItems'>;
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
   /** The items the Board itself raised before it stopped doing so. */
@@ -246,6 +248,41 @@ export function resultWiring(needs: ResultNeeds) {
       .filter(task => effectiveAssignee(task) === ferret)
       .map(task => task.id);
 
+  /** The open items a ferret raised, the oldest first. One that is asked with another ferret's is not among them: no fact is put on that one. */
+  const shown = async (ferret: string): Promise<readonly ShownItem[]> => {
+    const { rows } = await reads.find({
+      ...{ in: `ferret:${ferret}`, type: ['agenda'], state: 'open', sort: '-at', limit: MAX_ITEMS },
+    });
+    const items: ShownItem[] = [];
+    for (const row of rows.toReversed()) {
+      const read = row.raiser === ferret ? await reads.readAgenda?.(row.id) : undefined;
+      if (read === undefined || read.joinedInto !== undefined) continue;
+      const { title, whereWeAre, rounds, links } = read.agenda;
+      items.push({
+        ...{ id: row.id, by: ferret, title, now: whereWeAre },
+        ...{ action: rounds.at(-1)?.action, tasks: links.tasks },
+      });
+    }
+    return items;
+  };
+
+  const addFact = async (by: string, item: string, fact: ItemFact, key: string): Promise<boolean> =>
+    (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false;
+
+  const { change: gitSays } = needs;
+  const questions =
+    gitSays === undefined
+      ? undefined
+      : new CommitQuestions({
+          ...{ open: shown, above: needs.above, addFact, working, now: needs.now, warn: needs.warn },
+          get: async id => await needs.store.get(id, { tail: HISTORY }),
+          change: async task => await gitSays(task),
+          pressed: async item =>
+            answeredCommit((await reads.readAgenda?.(item as never))?.agenda.rounds.at(-1)).answered,
+          changeFact: async (by, item, change, key) =>
+            (await needs.find.changeFact?.(item as never, change, { by, requestId: `board.fact.${key}` })) ?? false,
+        });
+
   const service = new ResultService({
     get: async id => await needs.store.get(id, { tail: HISTORY }),
     finished: async () => await needs.store.workAt(['built', 'proven', 'done']),
@@ -295,8 +332,10 @@ export function resultWiring(needs: ResultNeeds) {
       own,
       naming: async (...asked) => await naming(...asked),
       known: async entry => (await needs.asks.state(entry)) !== 'none',
-      addFact: async (by, item, fact, key) =>
-        (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
+      addFact,
+      onlyTask: async (ferret, task) =>
+        needs.tinyDone !== undefined && (await heldBy(ferret)).every(held => held === task),
+      shared: async (...asked) => (await questions?.shared(...asked)) ?? false,
     },
     warn: needs.warn,
   });
@@ -312,18 +351,23 @@ export function resultWiring(needs: ResultNeeds) {
           atWork: async () => await needs.store.workAt(['work', 'stalled']),
           heldBy,
           working,
-          sayNotCommitted: async (item, ferret, key) => await service.askCommit(item, ferret, key),
+          sayNotCommitted: async (...asked) => await service.askCommit(...asked),
         });
 
   return {
+    /** What a ferret reads beside a message while an item of its asks about a commit. */
+    besideMessage: async (ferret: string): Promise<string | undefined> => await questions?.beside(ferret),
     moved: service.moved.bind(service),
     turnEnded: async (ferret: string): Promise<void> => {
+      questions?.turnEnded(ferret);
       await service.turnEnded(ferret);
       await tiny?.turnEnded(ferret);
     },
     /** What just ended is told in the same tick: the tasks first, then their results. */
     tidy: async (): Promise<void> => {
       naming = itemsNaming(readOnce(reads));
+      // What is committed or left is no question any more, before anything is asked about a commit.
+      await questions?.tidy();
       await tiny?.tidy();
       await service.tidy();
     },

@@ -483,7 +483,12 @@ export default implementDaemon(manifest, {
               ref,
             ),
           ...(needer.id === 'agenda' ? { endStanding: ref => topics.endStanding(ref) } : {}),
-          ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
+          ...(needer.id === 'board'
+            ? {
+                addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta),
+                changeFact: (ref, change, meta) => topics.changeFact(ref, change, meta),
+              }
+            : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),

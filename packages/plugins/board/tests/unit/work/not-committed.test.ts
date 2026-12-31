@@ -2,7 +2,9 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   isBuiltBefore,
+  isAllCommitted,
   isNotCommitted,
+  LEFT_THERE,
   missingFact,
   NOT_COMMITTED,
   offersCommit,
@@ -31,6 +33,16 @@ describe('whether a change lies in the folder uncommitted', () => {
   });
 });
 
+describe('whether nothing of it lies there any more', () => {
+  it('should be so with no file left, and be claimed by nobody when git cannot tell', () => {
+    should(isAllCommitted(read({ uncommitted: [] }))).be.true();
+    should(isAllCommitted(read({ uncommitted: ['.worktrees/x/'], commits: ['a'.repeat(40)] }))).be.true();
+    should(isAllCommitted(read({ commits: ['a'.repeat(40)] }))).be.false();
+    should(isAllCommitted({ kind: 'later', why: 'git took too long' })).be.undefined();
+    should(isAllCommitted({ kind: 'unread', lacks: 'git', why: 'no git' })).be.undefined();
+  });
+});
+
 describe('whether it was built before the work began', () => {
   const nothing = read({ uncommitted: [] });
   it('should be so when git shows a change from before and none since', () => {
@@ -47,6 +59,9 @@ describe('whether it was built before the work began', () => {
 
 describe('what an item of the ferret still needs', () => {
   const item = (words: string, gotIt = true) => ({ words, gotIt, offersCommit: false });
+  it('should be nothing once he left it there', () => {
+    should(missingFact(item(`${LEFT_THERE}\n\nThe footer says 2026.`))).be.undefined();
+  });
   it('should be the line and the press when it says nothing of it', () => {
     const fact = missingFact(item('Both scripts now read seeds through one file.'));
     should(fact?.line).equal(NOT_COMMITTED);

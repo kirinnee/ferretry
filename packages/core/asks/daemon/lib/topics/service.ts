@@ -153,6 +153,10 @@ export class TopicsService {
     return itemWrites.addFact(this.#ctx, ...args);
   }
 
+  changeFact(...args: Rest<typeof itemWrites.changeFact>) {
+    return itemWrites.changeFact(this.#ctx, ...args);
+  }
+
   tickItem(...args: Rest<typeof itemWrites.tickItem>) {
     return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.tickItem(this.#ctx, ...args));
   }

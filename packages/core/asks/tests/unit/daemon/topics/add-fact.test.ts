@@ -1,6 +1,6 @@
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { ItemFact } from '../../../../contract/v2/index.ts';
+import type { ItemFact, ItemFactChange } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -49,6 +49,7 @@ interface Read {
     readonly premise: string;
     readonly whereWeAre: string;
     readonly context: string;
+    readonly links: { readonly tasks: readonly string[] };
     readonly rounds: readonly {
       readonly action: { readonly type: string; readonly options?: readonly { id: string }[] };
     }[];
@@ -90,7 +91,11 @@ const world = async (over: Record<string, unknown> = {}, plain?: Record<string, 
     asked += 1;
     return await topics.addFact(id as never, fact, { requestId: `fact-${id}-${String(asked)}`, by });
   };
-  return { id, lead, read, reply, add };
+  const change = async (changed: ItemFactChange, by = ferret) => {
+    asked += 1;
+    return await topics.changeFact(id as never, changed, { requestId: `fact-${id}-${String(asked)}`, by });
+  };
+  return { id, lead, read, reply, add, change };
 };
 
 describe('a fact on the item a ferret told its result in', () => {
@@ -112,6 +117,15 @@ describe('a fact on the item a ferret told its result in', () => {
     expect((await w.read()).state).toBe('answered');
     // Once he answered that, nothing is put on it again.
     expect(await w.add()).toBe(false);
+  });
+
+  test('links the task it is about on an item that links none, and leaves the links of any other', async () => {
+    const bare = await world();
+    await bare.add({ ...FACT, task: 'F7' });
+    expect((await bare.read()).agenda.links.tasks).toEqual(['F7']);
+    const linked = await world({ links: { tasks: ['F3'], artifacts: [] } });
+    await linked.add({ ...FACT, task: 'F7' });
+    expect((await linked.read()).agenda.links.tasks).toEqual(['F3']);
   });
 
   test('an item he put away with Got it comes back with it, once', async () => {
@@ -201,5 +215,70 @@ describe('a fact on the item a ferret told its result in', () => {
     const tight = await world({ where: full, need: undefined });
     expect(await tight.add()).toBe(false);
     expect((await tight.read()).agenda.whereWeAre).toBe(full);
+  });
+});
+
+describe('a fact of the program that changes, or is over', () => {
+  const NEED = FACT.offer?.need ?? '';
+  const more = `${NEED} Your answer also covers: the footer year.`;
+  const offer = { ...(FACT.offer as NonNullable<ItemFact['offer']>), need: more };
+
+  test('its question names more, and stays the same question with the same presses', async () => {
+    const w = await world();
+    await w.add();
+    expect(await w.change({ from: { need: NEED }, to: { offer } })).toBe(true);
+    const after = await w.read();
+    expect(after.agenda.whereWeAre).toBe(`${LINE}\n\nBoth scripts read them through one file.\n\n${more}`);
+    expect(after.agenda.rounds).toHaveLength(1);
+    expect(after.agenda.rounds[0]?.action.options?.map(option => option.id)).toEqual(['commit-it', 'leave-it']);
+  });
+
+  test('taken off, the item is the Got it it was, with every word of the ferret', async () => {
+    const w = await world();
+    await w.add();
+    expect(await w.change({ from: { line: LINE, need: NEED }, to: {} })).toBe(true);
+    const after = await w.read();
+    expect(after.agenda.whereWeAre).toBe('Both scripts read them through one file.');
+    expect(after.agenda.rounds.map(round => round.action.type)).toEqual(['got-it']);
+    expect(after.page).toMatchObject({ type: 'got-it' });
+    await w.reply({ type: 'got-it' });
+    expect((await w.read()).state).toBe('answered');
+  });
+
+  test('its line alone is changed and taken off, and a question of the ferret beside it stays', async () => {
+    const w = await world({
+      ...{ type: 'choice', options: [{ label: 'Red' }, { label: 'Blue' }], recommended: 'Red', why: 'It is seen.' },
+      need: 'Pick the color.',
+    });
+    await w.add({ line: LINE });
+    expect(await w.change({ from: { line: LINE }, to: { line: 'You left it there.' } })).toBe(true);
+    expect((await w.read()).agenda.whereWeAre.startsWith('You left it there.\n\n')).toBe(true);
+    expect(await w.change({ from: { line: 'You left it there.' }, to: {} })).toBe(true);
+    const after = await w.read();
+    expect(after.agenda.whereWeAre).toBe('Both scripts read them through one file.\n\nPick the color.');
+    expect(after.agenda.rounds[0]?.action.options?.map(option => option.id)).toEqual(['red', 'blue']);
+    // The question of the ferret is not the program's to take.
+    expect(await w.change({ from: { need: 'Commit it now, or leave it?' }, to: {} })).toBe(false);
+  });
+
+  test('is left alone where the words are others now, where he answered, and on the item of another ferret', async () => {
+    const w = await world();
+    const off: ItemFactChange = { from: { need: NEED }, to: {} };
+    expect(await w.change(off)).toBe(false);
+    await w.add();
+    expect(await w.change({ from: { line: 'Another line.', need: NEED }, to: {} })).toBe(false);
+    expect(await w.change({ from: { line: LINE }, to: { offer } })).toBe(false);
+    expect(await w.change(off, 'f-somebody-else')).toBe(false);
+    const long = { ...offer, need: `${NEED} ${'word '.repeat(480)}` };
+    expect(await w.change({ from: { need: NEED }, to: { offer: long } })).toBe(false);
+    await w.reply({ type: 'choice', choice: 'leave-it' });
+    expect(await w.change(off)).toBe(false);
+  });
+
+  test('an item that said nothing but the question is named by its title afterwards', async () => {
+    const w = await world({ where: '', need: 'Press Got it.' });
+    await w.add({ ...(FACT.offer === undefined ? {} : { offer: FACT.offer }) });
+    expect(await w.change({ from: { need: NEED }, to: {} })).toBe(true);
+    expect((await w.read()).agenda.whereWeAre).toBe('One seed reader');
   });
 });

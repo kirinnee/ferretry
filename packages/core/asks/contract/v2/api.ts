@@ -94,6 +94,8 @@ export class AskQueryError extends Error {
 export interface ItemFact {
   /** One line for the item's first words; left out when they say it already. */
   readonly line?: string;
+  /** The task the fact is about, linked on an item that links none: the task then says that it waits for the owner. One that links a task keeps its links. */
+  readonly task?: string;
   /** What an item that only wants to be read asks for from now on; any other item keeps its own question. */
   readonly offer?: {
     readonly need: string;
@@ -102,6 +104,12 @@ export interface ItemFact {
     readonly why: string;
     readonly after: string;
   };
+}
+
+/** What the program put on an item earlier (`from`, word for word) and what shall stand there instead; nothing in `to` takes it off (see {@link AsksApiV2.changeFact}). */
+export interface ItemFactChange {
+  readonly from: { readonly line?: string; readonly need?: string };
+  readonly to: ItemFact;
 }
 
 /**
@@ -255,6 +263,11 @@ export interface AsksApiV2 {
    * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
    */
   addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
+  /**
+   * Changes such a fact, or takes it off: without its question the item is a Got it again. Only on an open item where it stands word for word as in `from`: a question
+   * the ferret changed, or one that was answered meanwhile, stays as it is. `false`: nothing was written. ONLY the Board's view has this.
+   */
+  changeFact?(ref: AskRef, change: ItemFactChange, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** The handlers of {@link TOPIC_ROUTE_KEYS}: ONLY the Topics plugin's view has them (it mounts them under its own manifest). */
   topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
   /** The handlers of {@link ITEM_JOIN_ROUTE_KEYS}: ONLY the Agenda plugin's view has them (it mounts them under its own manifest). */

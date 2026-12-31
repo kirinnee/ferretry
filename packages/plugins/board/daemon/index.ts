@@ -491,6 +491,7 @@ export default implementDaemon(manifest, {
             id: 'board-news',
             item: { note: async ferret => await world.leadNews.take(ferret), handOver: async () => undefined },
           },
+          { id: 'board-commit', item: { note: world.commitWord, handOver: async () => undefined } },
         ],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
         'launch.parts': () =>

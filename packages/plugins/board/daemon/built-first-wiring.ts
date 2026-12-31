@@ -313,6 +313,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         await results.turnEnded(ferret);
         return await service.turnEnded(ferret);
       }),
+    /** What a ferret reads beside a message while an item of its asks about a commit. */
+    commitWord: async (ferret: string): Promise<string | undefined> => await results.besideMessage(ferret),
     tidy: async (): Promise<void> => {
       await begins.tick();
       await ends.tick();
