@@ -574,20 +574,38 @@
 .fy-status:empty {
   display: none;
 }
-/* THE CONNECTION LINES (the dead-computer bar, the offline line) hang from the top of the columns over the page and take no height of their own, so
-   a line that comes or goes moves nothing under it (the owner: "nothing moves when a banner comes or goes"). Over an open item's sheet too (61: the phone's
-   sheet is 60, the drawer 62). They stand on their own ground, with the shell's rule under them. */
+/* THE CONNECTION LINES (the dead-computer bar, the offline line, a held page's "As of") hang over the page and take no height of their own, so a line
+   that comes or goes moves nothing under it. Over an open item's sheet too (61: the phone's sheet is 60, the drawer 62). On a phone they hang BELOW the head
+   of what is open (the chat's row, an item's title row: `--fy-float-top`), never on its Menu, X or dots. They stand on their own ground, with the shell's rule under them. */
 .fy-columns {
   position: relative;
 }
 .fy-status-float {
   position: absolute;
-  inset: 0 0 auto 0;
+  inset: var(--fy-float-top, 0px) 0 auto 0;
   z-index: 61;
   pointer-events: none;
 }
 .fy-status-float:empty {
   display: none;
+}
+@media (max-width: 767.98px) {
+  /* A chat has no title bar over it: its row (the Menu button and the ferret) is `--chat-head-h` and its tabs one more; an open item's sheet covers
+     both and has its own head of 48 px. */
+  .fy-frame[data-chat-chrome] {
+    --fy-float-top: calc(var(--chat-head-h) * 2);
+  }
+  .fy-frame:has(.fy-ask-head) {
+    --fy-float-top: 3rem;
+  }
+}
+/* A held page's "As of" hangs there too (`ui/stale-mark.tsx`). */
+.fy-status-float > [data-stale-mark] {
+  margin: 0;
+  width: 100%;
+  padding: 4px 12px;
+  box-sizing: border-box;
+  border-bottom: var(--border-width) solid var(--border);
 }
 .fy-status-float > * {
   pointer-events: auto;
