@@ -213,39 +213,36 @@ export const modelFromDowngradeError = (message: string): string | null => {
   return served === undefined ? null : oneMillionVariant(served);
 };
 
-const UNKNOWN_WINDOW_TITLE = 'The daemon couldn’t read the new context window';
+const UNKNOWN_WINDOW_TITLE = 'Ferretry couldn’t read the new context window';
 
 const FAILURE_COPY: Readonly<Record<MoveFailureKind, readonly [title: string, guidance: string]>> = {
   'context-downgrade': [
-    'The daemon refused a smaller context window',
+    'Ferretry refused a smaller context window',
     'Use a larger model, or explicitly accept that this conversation may outgrow the target window.',
   ],
   'preflight-refused': [
-    'The daemon refused this move',
-    'Nothing changed. Let the work finish or stop the ferret deliberately, then run the safety check again.',
+    'This move was refused',
+    'Nothing changed. Let the work finish, or stop the ferret on purpose, then try again.',
   ],
   'conversation-unresumable': [
     'The conversation can’t go with it',
     'Nothing changed. Choose a login that keeps its conversations where Ferretry can find them, or restart this ferret and choose Start fresh.',
   ],
-  'unknown-agent': ['Unknown target account', 'Check the account name against this daemon’s runtimes.'],
-  unavailable: [
-    'Target account unavailable',
-    'Choose an account with headroom and an executable wrapper on this host.',
-  ],
+  'unknown-agent': ['Unknown login', 'Check the name against the logins on this machine.'],
+  unavailable: ['That login is unavailable', 'Choose a login that has room left and can start on this machine.'],
   'wrong-harness': [
-    'That account runs a different CLI',
-    'A move stays on the same CLI. Pick an account of this ferret’s own CLI, or use Move to the other CLI.',
+    'That login is for a different CLI',
+    'A move stays on the same CLI. Pick a login of this ferret’s own CLI, or use Move to the other CLI.',
   ],
   'unservable-model': [
-    'That account can’t serve this model',
-    'Nothing changed. Pick a model the account offers, or leave the model empty for its default.',
+    'That login can’t serve this model',
+    'Nothing changed. Pick a model the login offers, or take the login’s usual model.',
   ],
-  unusable: ['This ferret cannot be moved safely', 'Repair or recover the ferret’s documents before trying again.'],
-  'not-found': ['Ferret not found', 'Refresh this daemon’s ferrets; the ferret may have been removed.'],
-  invalid: ['Invalid ferret identity', 'Return to this daemon’s ferret list and reopen the ferret.'],
-  failed: ['The move did not complete', 'Inspect the ferret and its move report before retrying.'],
-  other: ['The move failed', 'Review the daemon response, then retry when its cause is resolved.'],
+  unusable: ['This ferret cannot be moved safely', 'Repair or recover the ferret’s files before trying again.'],
+  'not-found': ['Ferret not found', 'Refresh the list of ferrets; this one may have been removed.'],
+  invalid: ['Invalid ferret identity', 'Go back to the list of ferrets and open it again.'],
+  failed: ['The move did not complete', 'Look at the ferret and the report of the move before you try again.'],
+  other: ['The move failed', 'Read the reason, then try again once it is fixed.'],
 };
 
 const kindForCode = (code: string | undefined): MoveFailureKind => {

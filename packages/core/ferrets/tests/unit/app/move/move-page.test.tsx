@@ -52,11 +52,11 @@ const show = async (routes: Parameters<typeof scripted>[0], calls: Call[] = []) 
 };
 
 describe('MovePage', () => {
-  it('reads the ferret by id and offers its account move without conversion controls', async () => {
+  it('reads the ferret by id and offers its login move without conversion controls', async () => {
     const calls: Call[] = [];
     const { root } = await show({ 'GET /v1/ferrets/:ferretId': FERRET }, calls);
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId', params: { ferretId: 'f-1' } });
-    expect(text(root)).toContain('Move Hadi');
+    expect(text(root)).toContain('Move Hadi to another login');
     expect(root.querySelector('form')).not.toBeNull();
     expect(root.querySelector('[data-move-mode]')).toBeNull();
     expect(text(root)).not.toContain('Move to Codex');
@@ -73,7 +73,7 @@ describe('MovePage', () => {
     });
     expect(text(must(root.querySelector('[data-move-failed]'), 'failure'))).toContain('the daemon is unreachable');
     await click(control(root, 'Try again'));
-    expect(text(root)).toContain('Move Hadi');
+    expect(text(root)).toContain('Move Hadi to another login');
   });
 
   it('moves onto another account of its CLI and shows the done line, then goes back to the ferret', async () => {
@@ -89,7 +89,7 @@ describe('MovePage', () => {
     await interact(() =>
       must(root.querySelector('form'), 'form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
     );
-    await click(control(root, 'Move and relaunch'));
+    await settle();
     expect(calls.at(-1)).toMatchObject({
       route: 'POST /v1/ferrets/:ferretId/move',
       params: { ferretId: 'f-1' },
@@ -110,7 +110,7 @@ describe('MovePage', () => {
     await interact(() =>
       must(root.querySelector('form'), 'form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
     );
-    await click(control(root, 'Move and relaunch'));
+    await settle();
     expect(text(root)).toContain('this device may not move ferrets');
     expect(root.querySelector('[data-move-done]')).toBeNull();
   });

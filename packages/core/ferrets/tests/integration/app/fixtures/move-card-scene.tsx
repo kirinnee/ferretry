@@ -7,6 +7,8 @@
  *   ?theme=<family>-<mode>   or   ?style=<pack>&palette=<palette>&mode=light|dark
  *   ?items=one|jobs|many|none|long    what the refusal lists (default one)
  *   ?name=<ferret name>
+ *   ?models=none|one|many|long    the models the other login offers (default many)
+ *   ?long=1    long names: the ferret, the logins and the models
  */
 import type { ChosenFerretAccount } from '../../../../contract/index.ts';
 import { createRoot } from 'react-dom/client';
@@ -24,7 +26,8 @@ if (params.has('style')) {
   dataset.theme = `${dataset.palette}-${mode}`;
 } else dataset.theme = params.get('theme') ?? 'studio-light';
 
-const NAME = params.get('name') ?? 'Willow';
+const LONG = params.get('long') === '1';
+const NAME = params.get('name') ?? (LONG ? 'Willow-the-very-patient-ferret-of-the-north-orchard' : 'Willow');
 const ITEMS = params.get('items') ?? 'one';
 
 const plain = (label: string, age: string) => ({
@@ -68,7 +71,7 @@ const SUMMARY = {
   role: 'lead',
   harness: 'claude-code',
   runner: 'tmux',
-  runtime: 'claude-main',
+  runtime: LONG ? 'claude-main-with-a-very-long-login-name-for-checking-wrapping' : 'claude-main',
   model: 'claude-opus-5',
   folder: '/work/example',
   state: 'working',
@@ -95,12 +98,31 @@ const client = {
   },
 } as FerretsClient;
 
+const MODELS_OF: Record<string, ChosenFerretAccount['models']> = {
+  none: [],
+  one: [{ id: 'claude-opus-5', label: 'Opus 5.6', available: true }],
+  many: [
+    { id: 'claude-opus-5', label: 'Opus 5.6', available: true },
+    { id: 'claude-sonnet-5', label: 'Sonnet 5.5', available: true },
+    { id: 'claude-haiku-5', label: 'Haiku 5.5', available: true },
+    { id: 'claude-opus-5-legacy', label: 'Opus 5.2', available: false },
+  ],
+  long: [
+    {
+      id: 'claude-opus-5',
+      label: 'Opus 5.6 (preview of the very long named model, for checking wrapping)',
+      available: true,
+    },
+    { id: 'claude-sonnet-5', label: 'Sonnet 5.5', available: true },
+  ],
+};
+const MODELS = params.get('models') ?? 'many';
 const OTHER: ChosenFerretAccount = {
-  wrapper: 'claude-other',
-  displayName: 'Other login',
+  wrapper: LONG ? 'claude-other-with-a-very-long-login-name-for-checking-wrapping' : 'claude-other',
+  displayName: LONG ? 'Other login with a very long display name for checking wrapping' : 'Other login',
   kind: 'claude-code',
-  defaultModel: null,
-  models: [],
+  defaultModel: MODELS === 'none' ? null : 'claude-opus-5',
+  models: MODELS_OF[MODELS] ?? [],
 };
 const slot = (field: AccountSlotField) => (
   <div className="fy-slot" data-slot="ferrets.move-account">

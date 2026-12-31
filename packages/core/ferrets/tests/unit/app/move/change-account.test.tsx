@@ -100,8 +100,6 @@ const press = async (root: HTMLElement, label: string): Promise<void> => {
   );
   await settle();
 };
-const modelField = (root: HTMLElement): HTMLInputElement =>
-  must(root.querySelector<HTMLInputElement>('input[list]'), 'the model field');
 const setValue = async (input: HTMLInputElement, value: string): Promise<void> => {
   await interact(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -109,6 +107,40 @@ const setValue = async (input: HTMLInputElement, value: string): Promise<void> =
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
+/** The Model drop-down is the app's own select box: a combobox that opens a list in the document body. */
+const modelBox = (root: HTMLElement): HTMLElement =>
+  must(root.querySelector<HTMLElement>('[role="combobox"]'), 'the model drop-down');
+const customBox = (root: HTMLElement): HTMLInputElement | null =>
+  root.querySelector<HTMLInputElement>('input[aria-label="Custom model id"]');
+const labelOf = (option: HTMLElement): string | null | undefined => option.querySelector('[data-label]')?.textContent;
+const openModels = async (root: HTMLElement): Promise<HTMLElement[]> => {
+  await interact(() => modelBox(root).click());
+  return [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+};
+/** What the Model drop-down offers, in order. */
+const modelLabels = async (root: HTMLElement): Promise<(string | null | undefined)[]> => {
+  const labels = (await openModels(root)).map(labelOf);
+  await interact(() => modelBox(root).click());
+  return labels;
+};
+/** Picks a model by its name; one the list does not have goes through "Another model…". */
+const chooseModel = async (root: HTMLElement, model: string): Promise<void> => {
+  const options = await openModels(root);
+  const named = options.find(option => labelOf(option) === model || labelOf(option)?.startsWith(model) === true);
+  if (named !== undefined) {
+    await interact(() => named.click());
+    return;
+  }
+  await interact(() =>
+    must(
+      options.find(option => labelOf(option) === 'Another model…'),
+      'Another model…',
+    ).click(),
+  );
+  await setValue(must(customBox(root), 'the custom box'), model);
+};
+/** The model the form holds, in the words it shows. */
+const shownModel = (root: HTMLElement): string => customBox(root)?.value ?? modelBox(root).textContent ?? '';
 const pickAccount = async (root: HTMLElement, wrapper: string): Promise<void> => {
   await interact(() => must(root.querySelector<HTMLElement>(`[data-account="${wrapper}"]`), wrapper).click());
 };
@@ -119,8 +151,6 @@ const review = async (root: HTMLElement): Promise<void> => {
     ),
   );
 };
-const datalist = (root: HTMLElement): readonly (string | null)[] =>
-  [...root.querySelectorAll('datalist option')].map(option => option.getAttribute('value'));
 
 describe('moveRequestKey', () => {
   it('is stable for one target and distinct for every field a reader can change', () => {
@@ -139,16 +169,63 @@ describe('moveRequestKey', () => {
 });
 
 describe('ChangeAccount', () => {
-  it('renders the daemon-owned safety contract, with Review disabled until something changes', async () => {
+  it('is one card in plain words, with Move disabled until something changes and the rest under Details', async () => {
     const { root } = await show();
-    const inputs = [...root.querySelectorAll<HTMLInputElement>('input')];
-    expect(inputs.map(input => input.value)).toEqual(['gpt-5.6-sol[1m]']);
-    expect(text(root)).toContain('Move safety');
-    expect(text(root)).toContain('nothing changes until you press Move now');
-    expect(text(root)).not.toContain('no force switch');
-    expect(control(root, 'Review move').disabled).toBe(true);
-    // The statements are a real list: the preflight clears `list-style`, so the class is explicit.
-    expect(must(root.querySelector('ul'), 'the safety list').className).toContain('list-disc');
+    const words = text(must(root.querySelector('[data-move-card]'), 'the card'));
+    expect(words).toContain('Login');
+    expect(words).toContain('Model');
+    expect(words).toContain('Its chat goes along. A command it is running now would end.');
+    expect(words).not.toMatch(/daemon|wrapper|\bpane\b|preflight|forensic|force switch|Move safety|Review/iu);
+    expect(modelBox(root).textContent).toContain('gpt-5.6-sol with 1M context');
+    expect(customBox(root)).toBeNull();
+    expect(control(root, 'Move').disabled).toBe(true);
+    // Everything else is folded, as a real list (the preflight clears `list-style`, so the class is explicit).
+    const details = must(root.querySelector<HTMLDetailsElement>('[data-move-details]'), 'Details');
+    expect(details.open).toBe(false);
+    expect(must(details.querySelector('ul'), 'the details list').className).toContain('list-disc');
+    expect(details.textContent).toContain('Now on codex-auto-loge');
+  });
+
+  it('draws the Model as the app’s own drop-down: the login’s usual model first, its models by name, Another model… last', async () => {
+    const named = chosenAccount('codex-auto-acorn', 'codex', {
+      displayName: 'Acorn Codex',
+      defaultModel: 'gpt-5.6-terra',
+      models: [
+        { id: 'gpt-5.6-terra', label: 'GPT 5.6 Terra', available: true },
+        { id: 'gpt-5.6-sol', label: 'GPT 5.6 Sol', available: true },
+        { id: 'gpt-5.5-retiring', label: 'GPT 5.5', available: false },
+      ],
+    });
+    const { root } = await show({ slot: fakeSlot([LOGE, named]), summary: source({ model: 'gpt-5.6-sol' }) });
+    await pickAccount(root, 'codex-auto-acorn');
+
+    expect(root.querySelector('datalist')).toBeNull();
+    expect(root.querySelector('input[list]')).toBeNull();
+    expect(await modelLabels(root)).toEqual([
+      'The login’s usual model (GPT 5.6 Terra)',
+      'GPT 5.6 Terra',
+      'GPT 5.6 Sol',
+      'GPT 5.6 Sol with 1M context',
+      'Another model…',
+    ]);
+  });
+
+  it('draws only “The login’s usual model” and Another model… for a login with no models known', async () => {
+    const { root } = await show({ summary: stopped({ model: undefined }) });
+    await pickAccount(root, 'codex-auto-loge');
+    expect(await modelLabels(root)).toEqual(['The login’s usual model', 'Another model…']);
+  });
+
+  it('opens a text field only from Another model…, and sends what is typed there', async () => {
+    const { root, seen } = await show({ summary: stopped({ model: undefined }) });
+    await pickAccount(root, 'codex-auto-acorn');
+    expect(customBox(root)).toBeNull();
+    await chooseModel(root, 'gpt-5.7-preview');
+    expect(must(customBox(root), 'the custom box').value).toBe('gpt-5.7-preview');
+    await review(root);
+    expect(seen.moves.map(move => move.target)).toEqual([
+      { agent: 'codex-auto-acorn', model: 'gpt-5.7-preview', allowContextDowngrade: false },
+    ]);
   });
 
   it('hands the account slot the ferret’s own harness, and lets the slot propose the wrapper', async () => {
@@ -158,7 +235,6 @@ describe('ChangeAccount', () => {
     expect(log.fields[0]?.value).toBe('codex-auto-loge');
     await pickAccount(root, 'codex-auto-acorn');
     await review(root);
-    await press(root, 'Move and relaunch');
     expect(seen.moves[0]?.target.agent).toBe('codex-auto-acorn');
   });
 
@@ -166,46 +242,45 @@ describe('ChangeAccount', () => {
     const moved = stopped({ runtime: 'codex-auto-acorn' });
     const { root, seen } = await show({ move: async () => moved, summary: stopped() });
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), '   ');
+    await chooseModel(root, 'The login’s usual model');
     await review(root);
-    expect(control(root, 'Relaunch on selected runtime')).toBeDefined();
-    await press(root, 'Relaunch on selected runtime');
 
     expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-acorn', allowContextDowngrade: false }]);
     expect(typeof seen.moves[0]?.requestId).toBe('string');
     expect(seen.moved).toEqual([moved]);
   });
 
-  it('allows an explicitly selected model to be cleared for the same account default', async () => {
+  it('allows an explicitly selected model to be cleared for the login’s usual model', async () => {
     const { root, seen } = await show({ summary: stopped() });
-    await setValue(modelField(root), '   ');
-    expect(control(root, 'Review move').disabled).toBe(false);
+    await chooseModel(root, 'The login’s usual model');
+    expect(control(root, 'Move').disabled).toBe(false);
     await review(root);
-    await press(root, 'Relaunch on selected runtime');
     expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-loge', allowContextDowngrade: false }]);
   });
 
   it('says the window is unknown for a model whose name states none, and never guesses a smaller one', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), 'gpt-5.6-terra');
-    expect(text(root)).toContain('Context window: unknown here');
+    await chooseModel(root, 'gpt-5.6-terra');
+    expect(text(must(root.querySelector('[data-move-details]'), 'Details'))).toContain(
+      'The window of that model is not known here',
+    );
     expect(text(root)).not.toContain('200,000');
     expect(text(root)).not.toContain('This appears to reduce the context window');
-    expect(control(root, 'Review move').disabled).toBe(false);
+    expect(control(root, 'Move').disabled).toBe(false);
   });
 
   it('says nothing about the window when the model stays the same, even though its name states none', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-acorn');
-    expect(text(root)).not.toContain('Context window: unknown');
+    expect(root.querySelector('[data-testid="move-window-unknown"]')).toBeNull();
   });
 
   it('says nothing about the window when both sides state it', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), 'gpt-5.6-terra[1m]');
-    expect(text(root)).not.toContain('Context window: unknown');
+    await chooseModel(root, 'gpt-5.6-terra[1m]');
+    expect(root.querySelector('[data-testid="move-window-unknown"]')).toBeNull();
     expect(text(root)).not.toContain('This appears to reduce');
   });
 
@@ -215,7 +290,6 @@ describe('ChangeAccount', () => {
     expect(typed.placeholder).toBe('claude-default');
     await setValue(typed, 'codex-auto-unpublished');
     await review(root);
-    await press(root, 'Relaunch on selected runtime');
     expect(seen.moves.map(move => move.target)).toEqual([
       { agent: 'codex-auto-unpublished', model: 'gpt-5.6-sol[1m]', allowContextDowngrade: false },
     ]);
@@ -242,11 +316,10 @@ describe('ChangeAccount', () => {
       },
     });
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), 'gpt-5.6-terra');
+    await chooseModel(root, 'gpt-5.6-terra');
     await review(root);
-    await press(root, 'Move and relaunch');
 
-    expect(text(root)).toContain('The daemon refused a smaller context window');
+    expect(text(root)).toContain('Ferretry refused a smaller context window');
     expect(text(root)).toContain('200,000 tokens instead of 1,000,000');
     expect(control(root, 'Move with smaller window').disabled).toBe(true);
     await press(root, 'Move with smaller window');
@@ -269,12 +342,11 @@ describe('ChangeAccount', () => {
       },
     });
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), 'gpt-5.6-terra');
+    await chooseModel(root, 'gpt-5.6-terra');
     await review(root);
-    await press(root, 'Move and relaunch');
     await press(root, 'Use gpt-5.6-terra[1m] instead');
 
-    expect(modelField(root).value).toBe('gpt-5.6-terra[1m]');
+    expect(shownModel(root)).toBe('gpt-5.6-terra[1m]');
     expect(root.querySelector('form')).not.toBeNull();
   });
 
@@ -314,7 +386,6 @@ describe('ChangeAccount', () => {
       });
       await pickAccount(shown.root, 'codex-auto-acorn');
       await review(shown.root);
-      await press(shown.root, 'Move and relaunch');
       return shown;
     };
     /** The card without its folded Details, which is where the daemon's own words belong. */
@@ -414,7 +485,6 @@ describe('ChangeAccount', () => {
       });
       await pickAccount(root, 'codex-auto-acorn');
       await review(root);
-      await press(root, 'Move and relaunch');
       await press(root, 'Move now');
       await interact(() => must(root.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'the box').click());
       await press(root, 'Move with smaller window');
@@ -431,7 +501,7 @@ describe('ChangeAccount', () => {
     });
   });
 
-  it('keeps an actionable typed failure in confirmation and lets the reader return to edit', async () => {
+  it('keeps an actionable typed failure on the form, where the reader can edit', async () => {
     const { root } = await show({
       move: async () => {
         throw refusal('no account named missing', 'unknown_agent');
@@ -439,12 +509,11 @@ describe('ChangeAccount', () => {
     });
     await pickAccount(root, 'codex-auto-acorn');
     await review(root);
-    await press(root, 'Move and relaunch');
 
-    expect(text(root)).toContain('Unknown target account');
-    expect(text(root)).toContain('no account named missing');
-    await press(root, 'Back');
+    // The reason stands on the form itself: there is no second step to go back from.
     expect(root.querySelector('form')).not.toBeNull();
+    expect(text(root)).toContain('Unknown login');
+    expect(text(root)).toContain('no account named missing');
   });
 
   it('says a refusal for a daemon-side reason in the daemon’s own words (a device without the capability)', async () => {
@@ -459,7 +528,6 @@ describe('ChangeAccount', () => {
     });
     await pickAccount(root, 'codex-auto-acorn');
     await review(root);
-    await press(root, 'Move and relaunch');
     expect(text(root)).toContain('this device may not use the fleet capability');
   });
 
@@ -471,7 +539,7 @@ describe('ChangeAccount', () => {
     const { root, seen, rerender } = await show({ move: () => pending });
     await pickAccount(root, 'codex-auto-acorn');
     await review(root);
-    const action = control(root, 'Move and relaunch');
+    const action = control(root, 'Move');
     await interact(() => {
       action.click();
       action.click();
@@ -501,19 +569,16 @@ describe('ChangeAccount', () => {
     });
     await pickAccount(root, 'codex-auto-acorn');
     await review(root);
-    await press(root, 'Move and relaunch');
     await press(root, 'Back');
     await review(root);
-    await press(root, 'Move and relaunch');
 
     expect(seen.moves).toHaveLength(2);
     expect(seen.moves[0]?.requestId).toBe(seen.moves[1]?.requestId);
 
     await press(root, 'Back');
     // A different model is a different decision.
-    await setValue(modelField(root), 'gpt-5.6-terra');
+    await chooseModel(root, 'gpt-5.6-terra');
     await review(root);
-    await press(root, 'Move and relaunch');
     expect(seen.moves).toHaveLength(3);
     expect(seen.moves[2]?.target.model).toBe('gpt-5.6-terra');
     expect(seen.moves[2]?.requestId).not.toBe(seen.moves[0]?.requestId);
@@ -522,19 +587,23 @@ describe('ChangeAccount', () => {
   it('leaves Review disabled when the account chosen is the one already running', async () => {
     const { root } = await show();
     await pickAccount(root, 'codex-auto-loge');
-    expect(control(root, 'Review move').disabled).toBe(true);
+    expect(control(root, 'Move').disabled).toBe(true);
   });
 
   it('offers the chosen account’s available models as suggestions without writing one', async () => {
     const { root, seen } = await show({ summary: stopped({ model: undefined }) });
     await pickAccount(root, 'codex-auto-acorn');
 
-    expect(modelField(root).value).toBe('');
-    expect(datalist(root)).toEqual(['gpt-5.6-terra', 'gpt-5.6-sol']);
+    expect(shownModel(root)).toContain('The login’s usual model');
+    expect(await modelLabels(root)).toEqual([
+      'The login’s usual model (gpt-5.6-terra)',
+      'gpt-5.6-terra',
+      'gpt-5.6-sol',
+      'Another model…',
+    ]);
 
     await review(root);
-    await press(root, 'Relaunch on selected runtime');
-    // Blank stays blank: the daemon resolves the account's own default.
+    // Blank stays blank: Ferretry resolves the login's own default.
     expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-acorn', allowContextDowngrade: false }]);
   });
 
@@ -549,17 +618,17 @@ describe('ChangeAccount', () => {
       },
     });
     await pickAccount(root, 'codex-auto-acorn');
-    expect(datalist(root)).toEqual(['gpt-5.6-terra', 'gpt-5.6-sol']);
+    expect(await modelLabels(root)).toContain('gpt-5.6-terra');
     await interact(() => seenFields.at(-1)?.onValueChange('codex-auto-elsewhere'));
-    expect(datalist(root)).toEqual([]);
+    expect(await modelLabels(root)).toEqual(['The login’s usual model', 'Another model…']);
   });
 
   it('resets its draft when another ferret is shown', async () => {
     const { root, rerender } = await show();
     await pickAccount(root, 'codex-auto-acorn');
-    await setValue(modelField(root), 'something-else');
+    await chooseModel(root, 'something-else');
     await rerender({ summary: source({ id: 'another-ferret', model: 'gpt-5.6-terra' }) });
-    expect(modelField(root).value).toBe('gpt-5.6-terra');
-    expect(control(root, 'Review move').disabled).toBe(true);
+    expect(shownModel(root)).toContain('gpt-5.6-terra');
+    expect(control(root, 'Move').disabled).toBe(true);
   });
 });

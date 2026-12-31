@@ -5,13 +5,21 @@
  * calm card, what runs and what moving now would end, and "Move now" is the person's deliberate press past it: the
  * same `forceInflight` as Restart's "Restart anyway", which the daemon journals and tells the ferret about.
  *
- * The runtime field is the slot `ferrets.move-account`; this form owns the typed wrapper, the model box and the
- * request identity of the move.
+ * The login field is the slot `ferrets.move-account`; this form owns the typed login, the model drop-down and the
+ * request identity of the move. There is no review step: the daemon refuses what is in the way, and what is left to
+ * decide (a command that would end, a smaller window) is asked after the press, where it is true.
  */
 
-import { browserClipboardWriter, type ClipboardWriter, CopyButton, Spinner } from '@ferretry/app/ui';
-import { AlertOctagon, AlertTriangle, ArrowRight, ChevronRight, RefreshCw, ShieldAlert } from 'lucide-react';
-import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  browserClipboardWriter,
+  type ClipboardWriter,
+  CopyButton,
+  type ModelChoice,
+  ModelSelect,
+  Spinner,
+} from '@ferretry/app/ui';
+import { AlertOctagon, ArrowRight, ChevronRight, ShieldAlert } from 'lucide-react';
+import { type FormEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ChosenFerretAccount,
   type ConvertibleHarness,
@@ -32,6 +40,7 @@ import {
   moveModelSuggestions,
   moveTarget,
   oneMillionVariant,
+  withoutOneMillionVariant,
   type MoveCard,
   moveCardOf,
 } from './move-model.ts';
@@ -49,23 +58,50 @@ export type MoveFerret = (target: MoveTarget, requestId: string) => Promise<Ferr
 export const moveRequestKey = (ferret: string, input: MoveTarget): string =>
   JSON.stringify([ferret, input.agent, input.model ?? null, input.allowContextDowngrade, input.forceInflight === true]);
 
-type MovePhase = 'form' | 'confirm' | 'submitting' | 'downgrade' | 'refused';
+type MovePhase = 'form' | 'submitting' | 'downgrade' | 'refused';
 
 const readableNumber = (value: number): string => new Intl.NumberFormat().format(value);
 
-const NO_MODELS: readonly string[] = Object.freeze([]);
+const NO_MODELS: readonly ModelChoice[] = Object.freeze([]);
 
 /**
- * THE ONE THING A CHOSEN ACCOUNT MAY DO TO THE MODEL BOX: SUGGEST. It may not write. Blank means "this account's own
- * default", the daemon resolves that itself, and typing the default in would turn it into a pin the reader never
- * asked for. The wrapper text must still agree with the chosen account: in a control whose typed value is its output,
- * a reader who typed over the wrapper has changed the answer. Unavailable models are left out: the manifest has
- * already said they cannot serve.
+ * THE ONE THING A CHOSEN LOGIN MAY DO TO THE MODEL FIELD: OFFER. It may not write. Blank means "the login's usual model",
+ * the daemon resolves that itself, and writing the default in would turn it into a pin the reader never asked for. The
+ * login text must still agree with the chosen login: a reader who typed over it has changed the answer. Models the login
+ * cannot serve are left out: the manifest has already said they cannot.
  */
-const chosenAccountModels = (chosen: ChosenFerretAccount | null, agent: string): readonly string[] =>
+const chosenAccountModels = (chosen: ChosenFerretAccount | null, agent: string): readonly ModelChoice[] =>
   chosen === null || chosen.wrapper !== agent.trim()
     ? NO_MODELS
-    : chosen.models.filter(model => model.available).map(model => model.id);
+    : chosen.models
+        .filter(model => model.available)
+        .map(model => ({
+          id: model.id,
+          available: true,
+          ...(model.label === undefined ? {} : { label: model.label }),
+          ...(model.fast === undefined ? {} : { fast: model.fast }),
+        }));
+
+/**
+ * The entries of the Model drop-down: what the chosen login really offers, by name; then the current model and its
+ * big-context kind when the login did not list them (moving login and keeping the window is the common move), the
+ * big-context kind as an entry of its own.
+ */
+const modelEntries = (offered: readonly ModelChoice[], currentModel: string): readonly ModelChoice[] => {
+  const nameOf = (id: string): string => offered.find(model => model.id === id)?.label ?? id;
+  const extra = moveModelSuggestions(currentModel)
+    .filter(id => !offered.some(model => model.id === id))
+    .map(
+      (id): ModelChoice => ({
+        id,
+        available: true,
+        ...(id.toLowerCase().includes('[1m]')
+          ? { label: `${nameOf(withoutOneMillionVariant(id))} with 1M context` }
+          : {}),
+      }),
+    );
+  return [...offered, ...extra];
+};
 
 export type AccountMoveSummary = FerretSummary & { readonly harness: ConvertibleHarness };
 export const isAccountMovable = (summary: FerretSummary): summary is AccountMoveSummary =>
@@ -83,10 +119,8 @@ export interface ChangeAccountProps {
 
 export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }: ChangeAccountProps) {
   const headingId = useId().replace(/:/gu, '');
-  const agentHelpId = useId().replace(/:/gu, '');
   const agentFieldId = `${headingId}-agent`;
   const modelId = useId().replace(/:/gu, '');
-  const modelListId = useId().replace(/:/gu, '');
   const currentAgent = summary.runtime ?? '';
   const currentModel = (summary.model ?? '').trim();
   const [agent, setAgent] = useState(currentAgent);
@@ -124,20 +158,19 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
   // not caught here (the daemon refuses it) and a downgrade is judged from the model names alone.
   const context = moveContextDecision({ currentModel, targetModel: model });
   const hasRuntimeChange = moveHasRuntimeChange(currentAgent, currentModel, target);
-  const canReview = target !== null && hasRuntimeChange && !context.conversationTooLarge;
-  // The chosen account's models lead, because they are the ones the reader has just given this daemon's word for; the
-  // current model's own variants stay, because moving account and keeping the window is the common move.
-  const suggestions = useMemo(
-    () => [...new Set([...chosenAccountModels(chosenAccount, agent), ...moveModelSuggestions(currentModel)])],
+  const canMove = target !== null && hasRuntimeChange && !context.conversationTooLarge;
+  // The chosen login's models lead, because they are the ones the reader has just been given its word for; the
+  // current model's own variants stay, because moving login and keeping the window is the common move.
+  const entries = useMemo(
+    () => modelEntries(chosenAccountModels(chosenAccount, agent), currentModel),
     [chosenAccount, agent, currentModel],
   );
-  const terminal = summary.state === 'stopped';
-  const busy = summary.state === 'working' || summary.state === 'starting';
+  const live = chosenAccount !== null && chosenAccount.wrapper === agent.trim() ? chosenAccount : null;
 
   const editAgent = (next: string): void => {
     setAgent(next);
     // The chosen account is deliberately NOT cleared here: `chosenAccountModels` already refuses to offer it once
-    // the text disagrees, and clearing it would additionally lose the choice when a reader types the same wrapper back.
+    // the text disagrees, and clearing it would additionally lose the choice when a reader types the same login back.
     setFailure(null);
     setDowngradeAcknowledged(false);
     setForced(false);
@@ -152,11 +185,9 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
     setPhase('form');
   };
 
-  const review = (event: FormEvent<HTMLFormElement>): void => {
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (!canReview) return;
-    setFailure(null);
-    setPhase('confirm');
+    if (canMove) void performMove(false);
   };
 
   const performMove = async (allowContextDowngrade: boolean, forceInflight = forced): Promise<void> => {
@@ -171,7 +202,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
 
     const submitted = summary.id;
     const input: MoveTarget = { ...target, allowContextDowngrade, ...(forceInflight ? { forceInflight: true } : {}) };
-    // One id per logical target. A repeated confirmation of the SAME target reuses it, so the daemon recognises the
+    // One id per logical target. A repeated press at the SAME target reuses it, so the daemon recognises the
     // second ask as the first one rather than relaunching twice; changing the target mints a new one.
     const key = moveRequestKey(summary.id, input);
     const identity = requestIdentity.current?.key === key ? requestIdentity.current : { key, id: crypto.randomUUID() };
@@ -190,23 +221,11 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
       setFailure(next);
       if (next.kind === 'context-downgrade' && !allowContextDowngrade) setPhase('downgrade');
       else if (next.kind === 'preflight-refused') setPhase('refused');
-      else setPhase('confirm');
+      else setPhase('form');
     } finally {
       if (liveIdentity.current === submitted) submitLock.current = false;
     }
   };
-
-  // One sentence, two fields. It is the target of `aria-describedby` either way, so a reader hears the same account it
-  // names whichever control they are standing in.
-  const accountName = (wrapper: string, className?: string): ReactNode => (
-    <span className={`mono ${className ?? ''}`.trim()}>{wrapper === '' ? 'unknown account' : wrapper}</span>
-  );
-  const agentHelp = (
-    <span id={agentHelpId} className="text-meta leading-base text-muted">
-      Current account: {accountName(currentAgent)}. Moving to the other CLI is its own choice above: Claude and Codex
-      cannot resume each other’s conversation format.
-    </span>
-  );
 
   if (phase === 'submitting') {
     return (
@@ -216,11 +235,9 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
         role="status"
       >
         <Spinner size={28} wait />
-        <p className="m-0 text-title font-semibold text-fg">
-          Moving — running the safety gate, stopping the old pane and relaunching…
-        </p>
+        <p className="m-0 text-title font-semibold text-fg">Moving {summary.name}…</p>
         <p className="m-0 max-w-xl text-ui leading-base text-muted">
-          Keep this page open. A large conversation can take tens of seconds to resume.
+          Keep this page open. A long conversation can take tens of seconds to resume.
         </p>
       </div>
     );
@@ -228,130 +245,136 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
 
   if (phase === 'form') {
     return (
-      <form className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5" noValidate onSubmit={review}>
-        <div className="mx-auto grid w-full max-w-2xl gap-5 py-4">
-          <section aria-labelledby={`${headingId}-account-heading`}>
-            <h2 id={`${headingId}-account-heading`} className="m-0 text-ui font-semibold text-fg">
-              Target account
-            </h2>
-            <p className="mt-1 text-meta leading-base text-muted">
-              Only this daemon’s {harnessProductName(summary.harness)} accounts are offered. A wrapper it has never
-              published is still submitted exactly as typed — the daemon is the thing that accepts or refuses one.
-            </p>
-            {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
-                be re-dispatched at the input and close the panel under the finger. */}
-            <div className="mt-2 grid gap-1.5 text-ui text-fg">
-              <span className="font-semibold" id={`${headingId}-agent-label`}>
-                Agent wrapper
-              </span>
-              <AccountSlot
-                fallbackLabel="Agent wrapper"
-                field={{
-                  harness: summary.harness,
-                  value: agent,
-                  onValueChange: editAgent,
-                  onChosen: setChosenAccount,
-                  fallbackId: agentFieldId,
-                  labelId: `${headingId}-agent-label`,
-                  fallbackPlaceholder: 'claude-default',
-                  noAccounts: (
-                    <p className="m-0 text-ui text-muted" data-move-no-accounts="">
-                      No account on this daemon can run this ferret’s CLI.
-                    </p>
-                  ),
-                }}
-                render={slot}
-              />
-              {agentHelp}
-            </div>
-          </section>
+      <form className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5" noValidate onSubmit={submit}>
+        <div
+          className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-5 rounded-panel border border-border bg-surface-2 p-4"
+          data-move-card=""
+        >
+          {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
+              be re-dispatched at the input and close the panel under the finger. */}
+          <div className="grid gap-1.5 text-ui text-fg">
+            <span className="font-semibold" id={`${headingId}-agent-label`}>
+              Login
+            </span>
+            <AccountSlot
+              fallbackLabel="Login"
+              field={{
+                harness: summary.harness,
+                value: agent,
+                onValueChange: editAgent,
+                onChosen: setChosenAccount,
+                fallbackId: agentFieldId,
+                labelId: `${headingId}-agent-label`,
+                fallbackPlaceholder: 'claude-default',
+                noAccounts: (
+                  <p className="m-0 text-ui text-muted" data-move-no-accounts="">
+                    No login on this machine can run this ferret’s CLI.
+                  </p>
+                ),
+              }}
+              render={slot}
+            />
+          </div>
 
-          <section aria-labelledby={`${headingId}-model-heading`}>
-            <label id={`${headingId}-model-heading`} className="text-ui font-semibold text-fg" htmlFor={modelId}>
+          <div className="grid gap-1.5">
+            <label className="text-ui font-semibold text-fg" htmlFor={modelId}>
               Model
             </label>
-            <input
+            <ModelSelect
+              key={`${summary.id}:${live?.wrapper ?? ''}`}
+              customIds
+              customLabel="Another model…"
+              defaultLabel="The login’s usual model"
+              defaultModel={live?.defaultModel ?? null}
               id={modelId}
-              autoCapitalize="none"
-              autoCorrect="off"
-              className="kt-input mt-2 !min-h-[44px] w-full mono"
-              list={modelListId}
-              onChange={event => editModel(event.target.value)}
-              placeholder={agent.trim() === currentAgent ? 'Enter a different model' : 'Use the account default'}
-              spellCheck={false}
+              models={entries}
+              onChange={editModel}
               value={model}
+              {...(write === undefined ? {} : { write })}
             />
-            <datalist id={modelListId}>
-              {suggestions.map(suggestion => (
-                <option key={suggestion} value={suggestion} />
-              ))}
-            </datalist>
-            <p className="mt-1 text-meta leading-base text-muted">
-              Leave empty to use the account’s default model. Add <span className="mono">[1m]</span> for the
-              million-token context variant.
-            </p>
 
             {context.conversationTooLarge ? (
               <div
-                className="mt-3 rounded-panel border border-err bg-surface-2 p-panel text-ui leading-base text-err"
+                className="mt-2 rounded-panel border border-err bg-surface-2 p-panel text-ui leading-base text-err"
                 role="alert"
               >
                 <div className="flex items-start gap-sm">
                   <AlertOctagon aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
                   <span>
-                    This conversation no longer fits that model’s window. Pick a <span className="mono">[1m]</span>{' '}
-                    variant. The daemon refuses this even with a downgrade acknowledgement.
+                    This conversation no longer fits that model’s window. Pick the 1M context kind of it. Ferretry
+                    refuses this even with a downgrade acknowledgement.
                   </span>
                 </div>
               </div>
             ) : context.isDowngrade && context.currentWindow !== undefined && context.targetWindow !== undefined ? (
-              <div className="mt-3 rounded-panel border border-warn-border bg-surface-2 p-panel">
+              <div className="mt-2 rounded-panel border border-warn-border bg-surface-2 p-panel">
                 <div className="flex items-start gap-sm text-warn">
                   <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
                   <p className="m-0 text-ui leading-base">
                     This appears to reduce the context window from {readableNumber(context.currentWindow)} to{' '}
-                    {readableNumber(context.targetWindow)} tokens. The daemon will verify that and require a separate
-                    acknowledgement before it proceeds.
+                    {readableNumber(context.targetWindow)} tokens. Ferretry checks that before it moves anything and
+                    asks you once more if it is true.
                   </p>
                 </div>
               </div>
-            ) : context.windowUnknown ? (
-              <p className="mt-2 text-meta leading-base text-muted" data-testid="move-window-unknown">
-                Context window: unknown here. The daemon checks the real size before it moves anything, and asks you to
-                accept the move when the new window is smaller or cannot be read.
-              </p>
             ) : null}
-          </section>
+          </div>
 
-          <section aria-labelledby={`${headingId}-safety-heading`}>
-            <h2 id={`${headingId}-safety-heading`} className="m-0 text-ui font-semibold text-fg">
-              Move safety
-            </h2>
-            <p className="mt-1 text-meta leading-base text-muted">
-              The daemon inspects the pane and process tree inside the move request, immediately before any write. A
-              preview here would already be stale by the time the pane is replaced.
-            </p>
-            {/* `list-disc` is explicit: the preflight resets `list-style` on every `ul`, and these three statements
-                are the page's whole account of the safety model — unmarked they read as one run-on paragraph. */}
-            <ul className="mt-2 grid list-disc gap-2 pl-5 text-ui leading-base text-muted">
-              <li>If the ferret is running a command, nothing changes until you press Move now.</li>
-              <li>On success, the daemon writes the forensic report and hands it to the replacement agent.</li>
-            </ul>
-          </section>
+          <p className="m-0 text-ui leading-base text-muted" data-move-line="">
+            Its chat goes along. A command it is running now would end.
+          </p>
+
+          {failure !== null ? (
+            <div className="rounded-panel border border-err bg-surface-2 p-4" role="alert">
+              <h2 className="m-0 text-title font-semibold text-fg">{failure.title}</h2>
+              <p className="mt-2 break-words text-ui leading-base text-err">{failure.message}</p>
+              <p className="mt-2 text-ui leading-base text-muted">{failure.guidance}</p>
+            </div>
+          ) : null}
 
           {!hasRuntimeChange && target !== null ? (
             <p className="m-0 text-ui leading-base text-warn" role="status">
-              Choose another account or enter a different model. Relaunching the same account and model would only
-              destroy the current pane.
+              Choose another login or another model. Moving to the same ones would only restart {summary.name}.
             </p>
           ) : null}
+
+          <details className="group" data-move-details="">
+            <summary className="flex min-h-[44px] w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-medium text-fg-soft hover:text-fg [&::-webkit-details-marker]:hidden">
+              <ChevronRight aria-hidden="true" className="shrink-0 text-muted group-open:rotate-90" size={16} />
+              Details
+            </summary>
+            <ul className="mt-1 grid list-disc gap-2 pl-5 text-ui leading-base text-muted">
+              <li>
+                Now on <span className="mono">{currentAgent === '' ? 'an unknown login' : currentAgent}</span>. Only{' '}
+                {harnessProductName(summary.harness)} logins are offered: the two kinds cannot resume each other’s chat.
+              </li>
+              <li>
+                A login Ferretry has never listed is used exactly as typed; Ferretry accepts or refuses it before it
+                moves anything.
+              </li>
+              <li>
+                Leave the model on “The login’s usual model” to take whatever that login starts with. The 1M kind is the
+                one with the million-token window.
+              </li>
+              {context.windowUnknown ? (
+                <li data-testid="move-window-unknown">
+                  The window of that model is not known here. Ferretry reads the real size before it moves anything, and
+                  asks you when the new window is smaller or cannot be read.
+                </li>
+              ) : null}
+              <li>
+                Ferretry looks at what {summary.name} is running just before it moves. If a command is running you are
+                asked first, and {summary.name} is told which command was cut. A report of it is kept with the chat.
+              </li>
+            </ul>
+          </details>
 
           <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
             <Button className="min-h-[44px]" onClick={onCancel} type="button">
               Cancel
             </Button>
-            <Button className="min-h-[44px]" disabled={!canReview} type="submit" variant="primary">
-              Review move <ArrowRight aria-hidden="true" size={15} />
+            <Button className="min-h-[44px]" disabled={!canMove} type="submit" variant="primary">
+              Move <ArrowRight aria-hidden="true" size={15} />
             </Button>
           </div>
         </div>
@@ -384,12 +407,13 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
     );
   }
 
+  // A smaller window the daemon found: the one thing left to decide, so the one place a second step stands.
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
-      {/* `minmax(0, 1fr)`, not the grid's `auto` track: an auto track grows to its longest unbroken line — a daemon
-          command, a job's argv — and on a phone that pushed the cards past the gutter. */}
+      {/* `minmax(0, 1fr)`, not the grid's `auto` track: an auto track grows to its longest unbroken line — a command,
+          a job's argv — and on a phone that pushed the cards past the gutter. */}
       <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
-        {phase === 'downgrade' && failure ? (
+        {failure ? (
           <section
             aria-labelledby={`${headingId}-downgrade-heading`}
             className="rounded-panel border border-warn-border bg-surface-2 p-4"
@@ -412,7 +436,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
               type="button"
               variant="primary"
             >
-              Use {failure.suggestedModel ? <span className="mono">{failure.suggestedModel}</span> : 'a 1M model'}{' '}
+              Use {failure.suggestedModel ? <span className="mono">{failure.suggestedModel}</span> : 'the 1M kind'}{' '}
               instead
             </Button>
             <label className="mt-3 flex min-h-[52px] items-start gap-sm rounded-panel border border-warn-border p-panel text-ui text-fg">
@@ -425,55 +449,6 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
               <span>I understand this ferret may permanently outgrow the smaller window and become unrecoverable.</span>
             </label>
           </section>
-        ) : (
-          <section
-            aria-labelledby={`${headingId}-confirm-heading`}
-            className="rounded-panel border border-warn-border bg-surface-2 p-4"
-          >
-            <div className="flex items-start gap-sm text-warn">
-              <AlertTriangle aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
-              <div>
-                <h2 id={`${headingId}-confirm-heading`} className="m-0 text-title font-semibold text-fg">
-                  This is a destructive relaunch
-                </h2>
-                <p className="mt-1 text-ui leading-base text-muted">
-                  {terminal
-                    ? `This will relaunch the stopped ferret under ${target?.agent ?? agent}.`
-                    : `Moving relaunches this ferret under ${target?.agent ?? agent}. The daemon will refuse if the current turn cannot be interrupted safely.`}
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        <section aria-labelledby={`${headingId}-target-heading`}>
-          <h2 id={`${headingId}-target-heading`} className="m-0 text-ui font-semibold text-fg">
-            Requested runtime
-          </h2>
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-sm rounded-panel border border-border bg-surface-2 p-panel text-ui">
-            {accountName(currentAgent, 'text-muted')}
-            <ArrowRight aria-hidden="true" className="shrink-0 text-accent" size={15} />
-            {accountName(target?.agent ?? agent.trim(), 'font-semibold text-fg')}
-            <span className="mono break-all text-muted">{target?.model ?? 'account default'}</span>
-          </div>
-        </section>
-
-        {busy ? (
-          <div
-            className="flex items-center gap-sm rounded-panel border border-warn bg-surface-2 p-panel text-ui font-semibold text-warn"
-            role="alert"
-          >
-            <RefreshCw aria-hidden="true" className="shrink-0" size={17} />
-            This ferret is working right now. The daemon’s preflight decides whether it can be interrupted.
-          </div>
-        ) : null}
-
-        {phase === 'confirm' && failure ? (
-          <div className="rounded-panel border border-err bg-surface-2 p-4" role="alert">
-            <h2 className="m-0 text-title font-semibold text-fg">{failure.title}</h2>
-            <p className="mt-2 break-words text-ui leading-base text-err">{failure.message}</p>
-            <p className="mt-2 text-ui leading-base text-muted">{failure.guidance}</p>
-          </div>
         ) : null}
 
         <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
@@ -490,15 +465,11 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
           </Button>
           <ActionButton
             className="min-h-[44px]"
-            disabled={phase === 'downgrade' && !downgradeAcknowledged}
-            onAction={() => performMove(phase === 'downgrade')}
+            disabled={!downgradeAcknowledged}
+            onAction={() => performMove(true)}
             variant="danger"
           >
-            {phase === 'downgrade'
-              ? 'Move with smaller window'
-              : terminal
-                ? 'Relaunch on selected runtime'
-                : 'Move and relaunch'}
+            Move with smaller window
           </ActionButton>
         </div>
       </div>
