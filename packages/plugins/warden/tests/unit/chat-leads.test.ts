@@ -268,6 +268,19 @@ describe('to the parent, then to the parent', () => {
     should(alone.logged).eql(['warden.chat_lead_unheard']);
   });
 
+  it('should drop a word for one lead alone that it did not take: whoever gave it goes to the next one', async () => {
+    const w = world({ ...CHAT, parent: 'upper' }, { id: 'upper', mode: 'interactive' });
+    w.answer = 'no';
+    await w.leads.take({ lead: 'chat', message: 'stuck work', stays: true });
+    await w.later(CHAT_LEAD_WINDOW_MS);
+    await w.later(CHAT_LEAD_UNREAD_MS);
+    w.answer = 'took';
+    await w.later(CHAT_LEAD_WINDOW_MS);
+    await w.later(CHAT_LEAD_WINDOW_MS);
+    should(w.owner).eql([]);
+    should(w.logged).eql([]);
+  });
+
   const MIN = 60_000;
   /** The owner is at the lead: their hold, or their words in its box. */
   const atIt = {
@@ -382,9 +395,11 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, 10);
       const heard = () => w.sent.map(each => each.lead);
       should(heard()).eql(['chat']);
+      should((await w.leads.hangs()).map(({ ferret, to }) => [ferret, to])).eql([['kid', 'chat']]);
       await minutes(w, 4);
       should(heard()).eql(['chat', 'boss']);
       should(w.hung).eql([]);
+      should((await w.leads.hangs()).map(({ ferret, to }) => [ferret, to])).eql([['kid', 'boss']]);
       await minutes(w, 12);
       should(w.hung).eql(['kid hangs']);
       await minutes(w, 120);

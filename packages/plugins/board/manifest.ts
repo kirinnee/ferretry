@@ -319,13 +319,13 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
-      // "I have it", or "I wait on purpose" (`fy notice take`, `fy notice wait`): it moves no task.
+      // "I have it", also of a task, or "I wait on purpose" (`fy notice take`, `fy notice wait`): it moves no task.
       route('POST /v1/board/notices/take', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
         noStore: true,
-        audit: { skip: 'who took a notice, and when, stands in the notice' },
+        audit: { skip: 'who took a notice or a task, and when, stands in the notice or in the story of the task' },
         guard: taskText,
         naturallyIdempotent: 'a take of what is taken only sets its end again',
       }),
@@ -889,8 +889,8 @@ export default definePlugin({
       }),
       verb('notice take', {
         summary:
-          'say that you have what these notices tell you; what is still true an hour later is open again (then 2, 4, 8, 24 hours)',
-        args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
+          'say that you have a task (F12), or what a notice tells you (41): a task while you work and 2 hours more, at most a day; a notice for an hour, then 2, 4, 8, 24',
+        args: [{ name: 'number', help: 'the task (F12) or the number of the notice (41), or several', variadic: true }],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('notice wait', {

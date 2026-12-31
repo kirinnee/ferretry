@@ -11,12 +11,14 @@
  * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory and each board's switch.
  */
 import type {
+  Asleep,
   AskRef,
   BoardChangedEvent,
   BoardProjectId,
   BoardQuarantinedTask,
   BoardSkip,
   CardStage,
+  FerretTold,
   LeadTold,
   StandsWhy,
   Task,
@@ -366,6 +368,10 @@ export interface TaskActivityFacts {
 /** What the lead of a task was told last, by whoever told it (`leads-told.ts`). */
 export interface LeadToldReader {
   of(task: string): Omit<LeadTold, 'task'> | undefined;
+  /** What the lead of a ferret was told last about that ferret. */
+  about?(ferret: string): Omit<FerretTold, 'ferret'> | undefined;
+  /** The times in which nobody looked. */
+  asleep?(): readonly Asleep[];
 }
 
 /** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */

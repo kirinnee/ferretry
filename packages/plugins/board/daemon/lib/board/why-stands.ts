@@ -23,9 +23,10 @@ import { personMovedSince } from '../work/intent.ts';
 import { waitsForRoom, waitsForSlot } from '../work/slot-wait.ts';
 import type { FerretLiveness, FerretWord } from './activity.ts';
 import { blockedBy, danglingBy } from './graph.ts';
+import { dayIsOver, type TakeNow, type Taker, takeThatHolds } from './have-it.ts';
 import type { ActivityInputs, LeadToldReader } from './ports.ts';
 
-/** How long a ferret keeps a task silent by its own word, or by its work on something else: a forgotten one is not silent for ever. */
+/** How long a ferret keeps a task silent by its own word, or by its work on something else, and a lead by its time: a forgotten one is not silent for ever. */
 const BUSY_LIMIT_MS = 24 * 60 * 60_000;
 
 /** What was last looked at longer ago than this says nothing about now: nobody looks at it any more. */
@@ -38,6 +39,8 @@ export interface StandsQuestion {
   /** The ferret it is for, when this machine can read it, and whether that one is at work now. */
   readonly ferret: FerretLiveness | undefined;
   readonly atWork: boolean;
+  /** Any ferret by its id, as the one that said it has the task. */
+  readonly takerOf: (ferret: string) => Taker;
   /** It is being worked, and no ferret of it lives, nor one above or below. */
   readonly nobodyLives: boolean;
   /** The ferrets whose focus this task is. */
@@ -97,22 +100,33 @@ const waitsForTest = ({ task, nowMs }: StandsQuestion): StandsFor | undefined =>
     ? reason('test', 'Waits for the tests at GitHub')
     : undefined;
 
-/**
- * A question about it is open: with the owner, put off by them, or resting with a lead. A task that only says it waits for the owner is
- * believed while a ferret lives that can ask: with none left the owner would never hear of it.
- */
-const waitsForAnswer = ({ task, inputs, nobodyLives }: StandsQuestion): StandsFor | undefined =>
-  inputs.asks.get(task.id) !== undefined || (!nobodyLives && openNonCardBlocks(task).some(isOwnerBlock))
-    ? reason('answer', 'Waits for an answer')
+/** A question about it is open: with the owner, put off by them, or resting with a lead. */
+const waitsForAnswer = ({ task, inputs }: StandsQuestion): StandsFor | undefined =>
+  inputs.asks.get(task.id) === undefined ? undefined : reason('answer', 'Waits for an answer');
+
+/** Somebody lives who can ask, or notice that what it waits for has come; and a day at most after the last touch, for one may forget it. */
+const isLookedAfter = ({ nobodyLives, nowMs, touchedAtMs }: StandsQuestion): boolean =>
+  !nobodyLives && nowMs - touchedAtMs < BUSY_LIMIT_MS;
+
+/** It only says that it waits for the owner, and no question is open: nobody has asked yet. */
+const waitsForOwner = (question: StandsQuestion): StandsFor | undefined =>
+  isLookedAfter(question) && openNonCardBlocks(question.task).some(isOwnerBlock)
+    ? reason('owner', 'Waits for an answer')
     : undefined;
 
-/** It was put off, or waits for something outside, which a ferret has to live for to notice. A time that has come holds nothing. */
-const waitsForWorld = ({ task, nowMs, nobodyLives }: StandsQuestion): StandsFor | undefined => {
+/** It was put off, for as long as that says, or waits for something outside. A time that has come holds nothing. */
+const waitsForWorld = (question: StandsQuestion): StandsFor | undefined => {
+  const { task, nowMs, nobodyLives } = question;
   if (!heldByWorld(task, nowMs)) return undefined;
   const blocks = openNonCardBlocks(task);
+  const putOff = blocks.filter(
+    block => block.kind === SNOOZED_KIND && (block.nudgeAt === undefined || ms(block.nudgeAt) > nowMs),
+  );
   if (blocks.length > 0 && blocks.every(block => block.kind === SNOOZED_KIND))
     return reason('date', 'Put off until a date');
-  return nobodyLives ? undefined : reason('world', 'Waits for something outside the board');
+  return isLookedAfter(question) || (!nobodyLives && putOff.length > 0)
+    ? reason('world', 'Waits for something outside the board')
+    : undefined;
 };
 
 /** An instant as the owner reads it: Pacific. */
@@ -149,14 +163,33 @@ const byItsWord = ({ ferret, nowMs, touchedAtMs }: StandsQuestion): StandsFor | 
   return nowMs < Math.min(until, day) ? reason('on-purpose', wordLine(word)) : undefined;
 };
 
-/** Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it. */
-const leadWasTold = ({ task, told, staleAfterMs, nowMs }: StandsQuestion): StandsFor | undefined => {
+/** Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it, which the teller knows. */
+const leadWasTold = ({ task, told, nowMs }: StandsQuestion): StandsFor | undefined => {
   const last = told?.of(task.id);
-  if (last === undefined) return undefined;
+  if (last?.hasTime !== true) return undefined;
   const at = ms(last.at);
-  if (!Number.isFinite(at) || task.history.some(event => ms(event.at) > at)) return undefined;
-  if (last.whileItLives !== true && (staleAfterMs === null || nowMs - at >= staleAfterMs)) return undefined;
+  if (!(nowMs - at < BUSY_LIMIT_MS) || task.history.some(event => ms(event.at) > at)) return undefined;
   return reason('lead-told', 'Its lead was told');
+};
+
+/** What is asked of the word of a ferret that it has the task. */
+const takeNow = ({ task, takerOf, focused, told, nowMs }: StandsQuestion): TakeNow => {
+  const signals = focused.map(each => ms(each.lastActivityAt)).filter(Number.isFinite);
+  const toldAt = told?.of(task.id)?.at;
+  return {
+    task,
+    takerOf,
+    workedAtMs: Math.max(Number.NEGATIVE_INFINITY, ...signals),
+    ...(toldAt === undefined ? {} : { toldAt }),
+    asleep: told?.asleep?.() ?? [],
+    nowMs,
+  };
+};
+
+/** A ferret said that it has the task, and that still holds. */
+const somebodyHasIt = (question: StandsQuestion): StandsFor | undefined => {
+  const take = takeThatHolds(takeNow(question));
+  return take === undefined ? undefined : reason('has-it', `${displayCallsign(take.name)} has it`);
 };
 
 /** From when the day of {@link BUSY_LIMIT_MS} counts: the last touch, or the word to its lead when that came later. */
@@ -169,22 +202,22 @@ const dayFrom = ({ task, told, touchedAtMs }: StandsQuestion): number => {
 const withinTheDay = (question: StandsQuestion): boolean =>
   question.staleAfterMs !== null &&
   question.staleAfterMs < BUSY_LIMIT_MS &&
-  question.nowMs - dayFrom(question) < BUSY_LIMIT_MS;
+  question.nowMs - dayFrom(question) < BUSY_LIMIT_MS &&
+  !dayIsOver(takeNow(question));
 
 /** Its ferret is at work on something else: this one waits its turn, at most for a day. */
 const ferretIsBusy = (question: StandsQuestion): StandsFor | undefined =>
   question.atWork && withinTheDay(question) ? reason('busy', 'Its ferret works on something else first') : undefined;
 
-/**
- * Every reason, the one that says most first. A ferret's own word that it has the task will stand before all of them: it is kept
- * nowhere yet.
- */
+/** Every reason, the one that says most first. */
 const REASONS: readonly ((question: StandsQuestion) => StandsFor | undefined)[] = [
+  somebodyHasIt,
   waitsForProject,
   waitsForComputer,
   waitsForTask,
   waitsForTest,
   waitsForAnswer,
+  waitsForOwner,
   waitsForWorld,
   byItsWord,
   leadWasTold,
