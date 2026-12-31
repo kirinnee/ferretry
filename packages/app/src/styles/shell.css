@@ -574,6 +574,36 @@
 .fy-status:empty {
   display: none;
 }
+/* THE CONNECTION LINES (the dead-computer bar, the offline line) hang from the top of the columns over the page and take no height of their own, so
+   a line that comes or goes moves nothing under it (the owner: "nothing moves when a banner comes or goes"). Over an open item's sheet too (61: the phone's
+   sheet is 60, the drawer 62). They stand on their own ground, with the shell's rule under them. */
+.fy-columns {
+  position: relative;
+}
+.fy-status-float {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 61;
+  pointer-events: none;
+}
+.fy-status-float:empty {
+  display: none;
+}
+.fy-status-float > * {
+  pointer-events: auto;
+  background: var(--surface-2, var(--bg));
+  box-shadow: var(--shadow-panel);
+}
+.fy-status-float > .fy-settings-offline {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: var(--border-width) solid var(--border);
+}
+/* A line that says nothing draws nothing: no padding, no rule (an empty line was 13 px of nothing under the phone's own line). */
+.fy-status > .fy-shell-line:empty,
+.fy-status-float > :empty {
+  display: none;
+}
 .fy-status > .fy-shell-line {
   margin: 0;
   padding: 6px 12px;
