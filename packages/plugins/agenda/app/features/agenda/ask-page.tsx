@@ -51,6 +51,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { ASKED_ANEW, useAskedAnew } from '../../hooks/use-asked-anew.ts';
+import { useItemCloses } from '../../hooks/use-item-closes.ts';
 import { failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -703,6 +704,15 @@ export function AskPage({
     },
   });
   const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
+  useItemCloses({
+    daemon,
+    shown: deck === undefined ? shown : undefined,
+    round: roundRead,
+    ferret,
+    chat: ferret !== undefined && overOwnChat === `${daemon}/${ferret}` ? links.chat(daemon, ferret) : undefined,
+    box: composer,
+    answering: () => sending || giving.current || away || acts.busy || (phase.kind === 'sent' && phase.maybe),
+  });
   /**
    * A page that was left right at the press never emptied its box. The words that an answered act took are no draft any more: they leave the box as the item is
    * opened again. Words begun on this page are new ones, also when they read the same.
