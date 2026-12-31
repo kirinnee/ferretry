@@ -242,11 +242,12 @@ describe('the Durian parser and the main thread', () => {
         ).toBe(false);
   });
 
-  it('is asked for by the page through one hook, which one component uses: every surface that draws a message (the chat, the agenda and its cards) goes through it', () => {
+  it('is asked for by the page through one hook, which one component reads with and one other starts early: every surface that draws a message (the chat, the agenda and its cards) goes through it', () => {
     // The one component that reads text, and the idle warm-up that only starts the worker (`durian-warmup-host.ts`): it reads nothing and imports no parser.
     expect(importersOf(`${HYPERMEDIA}/use-durian-reading.ts`).sort()).toEqual([
       `${HYPERMEDIA}/durian-warmup-host.ts`,
       `${HYPERMEDIA}/hypermedia-prose.tsx`,
+      `${HYPERMEDIA}/provided-prose.tsx`,
     ]);
     // The surfaces that draw a message reach that component: the transcript row directly, every other one through `shell.prose`.
     const prose = reaching([`${HYPERMEDIA}/hypermedia-prose.tsx`]);

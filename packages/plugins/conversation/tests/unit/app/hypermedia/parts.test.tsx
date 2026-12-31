@@ -7,7 +7,8 @@ import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
-import { HypermediaProse, ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { ProvidedProse } from '../../../../app/hypermedia/provided-prose.tsx';
 import { FEW } from '../../../../app/render/diagram-door.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 

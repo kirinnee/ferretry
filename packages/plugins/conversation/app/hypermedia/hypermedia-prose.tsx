@@ -1,14 +1,6 @@
-import {
-  type ProseProps,
-  type ProseTerm,
-  type ReferenceFences,
-  ReferenceSurfaceProvider,
-  useReferenceSurface,
-} from '@ferretry/app';
+import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-markdown/react/strict';
-import { memo, type ReactNode, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
-import { DIAGRAM_FENCES } from '../render/diagram-door.tsx';
-import { PAGE_FENCES } from '../render/page-fences.ts';
+import { memo, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
@@ -20,7 +12,7 @@ import { proseWords } from './prose-words.ts';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useFileLinks } from './use-file-links.ts';
-import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
+import { useDurianReading } from './use-durian-reading.ts';
 import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { withMergeCards } from './with-merge-cards.ts';
@@ -69,38 +61,6 @@ const INLINES: readonly InlineDef[] = [
   ...LITERAL_CODE_INLINES,
 ];
 
-/**
- * What Conversation hands the shell as `shell.prose`: this, for a surface that is not the chat's (the agenda). A plain
- * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
- * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
- */
-export function ProvidedProse({ postProcessing, illustrations, ...own }: ProseProps) {
-  // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
-  useWarmedDurianReader();
-  const fences = illustrations === 'diagrams' ? DIAGRAM_FENCES : illustrations === true ? PAGE_FENCES : undefined;
-  // Asked FIRST: a stranger's text is lent the door for diagrams or none, never a page's. Its `<voice>` is the text it is: nothing is cut out of it as
-  // a spoken line, and no plugin is handed it.
-  if (own.strangers !== undefined)
-    return (
-      <PageDoor fences={fences === DIAGRAM_FENCES ? fences : undefined}>{<HypermediaDocument {...own} />}</PageDoor>
-    );
-  const prose = <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
-  return <PageDoor fences={fences}>{prose}</PageDoor>;
-}
-
-/** A page that asked to draw illustrations is lent a narrower door, on top of the surface it already has (never the chat's door). */
-function PageDoor({
-  fences,
-  children,
-}: {
-  readonly fences: ReferenceFences | undefined;
-  readonly children: ReactNode;
-}) {
-  const surface = useReferenceSurface();
-  const lent = useMemo(() => (fences === undefined ? surface : { ...surface, fences }), [surface, fences]);
-  return <ReferenceSurfaceProvider surface={lent}>{children}</ReferenceSurfaceProvider>;
-}
-
 export interface HypermediaProseProps {
   readonly text: string;
   readonly className?: string;
@@ -127,7 +87,8 @@ export interface HypermediaProseProps {
   readonly mergeCards?: boolean;
 }
 
-const HypermediaDocument = memo(function HypermediaDocument({
+/** The document alone, with no plugin asked and no voice line cut out of it: what a stranger's text is drawn by (`provided-prose.tsx`). */
+export const HypermediaDocument = memo(function HypermediaDocument({
   text,
   className,
   arriving = false,

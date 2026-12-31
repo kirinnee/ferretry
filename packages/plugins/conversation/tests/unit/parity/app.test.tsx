@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createRef } from 'react';
 import { type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
-import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { withDurianReader } from '../../support/durian-reader.tsx';
 import manifest from '../../../manifest.ts';
 import { HandoffSourceProvider, TURN_FILE_EXPLANATION } from '../../../app/chat/handoff-message.tsx';
@@ -96,12 +96,13 @@ describe('the app surfaces Conversation owns', () => {
       ),
     );
     try {
-      for (let turn = 0; turn < 6; turn += 1) await interact(() => Promise.resolve());
+      const bold = () => view.container.querySelector('.fy-handoff-text strong');
+      await settleUntil(() => bold() !== null, 'the drawn words of the hand-off', interact);
       const handoff = must(view.container.querySelector<HTMLElement>('.fy-handoff'), 'the hand-off');
       expect(handoff.dataset['handoffState']).toBe('read');
       const text = view.container.textContent ?? '';
       expect(text).not.toContain('Read the file');
-      expect(must(view.container.querySelector('.fy-handoff-text strong'), 'the bold word').textContent).toBe('legit');
+      expect(must(bold(), 'the bold word').textContent).toBe('legit');
       expect(text).toContain('See the file.');
       expect(must(view.container.querySelector('.fy-handoff-chip'), 'the file chip').textContent).toBe('elsewhere.pdf');
       const via = must(view.container.querySelector<HTMLButtonElement>('.fy-handoff-via-button'), 'via turn file');

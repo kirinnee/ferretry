@@ -1,4 +1,10 @@
-import { ProvidedProse } from './hypermedia-prose.tsx';
+import { lazyModule } from './lazy-module.ts';
+
+/**
+ * The page's reader with its door comes by `import()`: the transcript's first load holds the chat's reader alone, and the door brings the whole
+ * `fy-render` grammar. Until it is here, and if it never comes, the letter is the text it is.
+ */
+const useProvidedProse = lazyModule(() => import('./provided-prose.tsx'), 'the drawing of a letter');
 
 /**
  * THE WORDS OF A LETTER IN THE CHAT: a message another ferret sent, one this ferret sent, and a long one handed over through a file. A
@@ -9,5 +15,7 @@ import { ProvidedProse } from './hypermedia-prose.tsx';
  * address, a map and a script do not: the letter may come from a ferret of another project, and nobody asked for it in this chat.
  */
 export function LetterWords({ text, className }: { readonly text: string; readonly className: string }) {
-  return <ProvidedProse className={className} illustrations text={text} />;
+  const prose = useProvidedProse(true);
+  if (prose === null) return <div className={`${className} whitespace-pre-wrap`}>{text}</div>;
+  return <prose.ProvidedProse className={className} illustrations text={text} />;
 }
