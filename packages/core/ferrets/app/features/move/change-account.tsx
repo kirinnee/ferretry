@@ -478,10 +478,10 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
 
   return (
     <>
+      {other}
       <div className={phase === 'form' ? 'contents' : undefined} hidden={phase !== 'form'} inert={phase !== 'form'}>
         {formView}
       </div>
-      {other}
     </>
   );
 }
