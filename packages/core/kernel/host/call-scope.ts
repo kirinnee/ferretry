@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Actor } from '../contract/act.ts';
+import type { ApiRequest } from '../contract/http.ts';
 import type { CallStanding } from '../contract/route.ts';
 
 /**
@@ -13,6 +14,8 @@ import type { CallStanding } from '../contract/route.ts';
 export interface CallScope {
   readonly actor: Actor;
   readonly standing?: CallStanding;
+  /** The call itself: an Allow runs the act it was asked for as the person who pressed (`bypass/bypass.ts`). Only on a route's call. */
+  readonly request?: ApiRequest;
 }
 
 const scope = new AsyncLocalStorage<CallScope>();
@@ -30,4 +33,9 @@ export function currentActor(): Actor {
 /** The standing admission put on the call in progress; `undefined` outside a call (a job) and on a member call. */
 export function currentStanding(): CallStanding | undefined {
   return scope.getStore()?.standing;
+}
+
+/** The route call in progress, as it arrived; `undefined` outside one. */
+export function currentRequest(): ApiRequest | undefined {
+  return scope.getStore()?.request;
 }

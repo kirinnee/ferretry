@@ -52,7 +52,7 @@ export function lazyClient(
   };
   return {
     call: async (route, init) => {
-      routeFactsBeforeContact(surfaces, paned, route);
+      routeFactsBeforeContact(surfaces, route);
       return await pluginClient(await deps(), id).call(route, init);
     },
     tool: async (name, input) => {

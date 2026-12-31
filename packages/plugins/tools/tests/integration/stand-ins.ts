@@ -3,13 +3,13 @@
  * hook) and the Vault (an in-memory store, its masking and the handle the kernel opens). Fake values only.
  */
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import type { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { VaultPort, type SecretName } from '@ferretry/core-vault/contract';
-import { FakeRedaction, FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
+import { FakeRedaction, type FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import { ChildEnvironmentPort, RedactionPort } from '@ferretry/kernel/contract';
-import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { definePlugin, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 
 const ferretsManifest = definePlugin({
   id: 'ferrets',
@@ -70,7 +70,12 @@ const asksManifest = definePlugin({
   provides: { asks: AsksPortV2 },
 });
 
-/** The owner's agenda (the stub store the contract ships): what Tools raises, and the owner's answer, are real calls on it. */
+/**
+ * The owner's agenda (the stub store the contract ships): what Tools raises, and the owner's answer, are real calls on it. As with the real
+ * one, whoever asks for it gets its own view: the kernel keeps a source of its own there.
+ */
 export function asksStandIn(store: StubAsksV2Store) {
-  return implementDaemon(asksManifest, { build: () => ({ provides: { asks: store.view('tools') } }) });
+  return implementDaemon(asksManifest, {
+    build: () => ({ provides: { asks: perNeeder(needer => store.view(needer.id)) } }),
+  });
 }
