@@ -1075,7 +1075,7 @@ autoMigrate:
   forceStopBackground: true # after the wait, stop the background jobs that Ferretry does not keep; false: the ferret stays
   waitMinutes: 5 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 3 # 1 to 6, per ferret
-  minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
+  minHeadroomPercent: 3 # 0 to 90: a target must have at least this share of its quota left; 3 by default, so a login is used up to its end
   nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
   nearLimitWorkingPercent: 98 # 50 to 100: the same for its WORKING ferrets, at a break between two steps; 100 = off. By hand only, for the same reason
 ```
