@@ -19,6 +19,7 @@ import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../load
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
+import { useDrawWhenLoaded } from './draw-when-loaded.ts';
 import { LongWait } from './long-wait.tsx';
 import { reloadForNewest } from './newer-app.ts';
 import { isFileFailure } from './part-file.ts';
@@ -188,6 +189,13 @@ interface PluginViewProps {
   readonly onUnavailable?: (reason: string) => void;
 }
 
+/** The view a plugin's half draws in this place; `undefined` while the half is not built, blocked or failed. */
+const viewOf = (runtime: ShellRuntime, daemon: string, plugin: string, section: Section, id: string): unknown => {
+  if (runtime.blockedLine(daemon, plugin) !== undefined) return undefined;
+  const half = runtime.half(daemon, plugin);
+  return half?.kind === 'built' ? half[section][id] : undefined;
+};
+
 export function PluginView({
   daemon,
   plugin,
@@ -228,6 +236,7 @@ export function PluginView({
   );
   const at = `${daemon}\n${plugin}\n${section}\n${id}`;
   const framed = useRef<string | undefined>(undefined);
+  useDrawWhenLoaded([viewOf(runtime, daemon, plugin, section, id)]);
   const loaded = runtime.loading?.plugins(daemon).find(candidate => candidate.entry.id === plugin);
   if (loaded?.resolution.kind === 'fetched') {
     if (runtime.uiHidden(daemon, plugin))
@@ -329,6 +338,7 @@ function DaemonlessScreen({
   );
   const { chooseDaemon, picker } = useDaemonChooser(screen.plugin);
   const View = runtime.daemonlessView(screen.plugin, screen.id);
+  useDrawWhenLoaded([View]);
   if (View === undefined) return <ShellLine>{skeletonSentence(screen.label)}</ShellLine>;
   return (
     <>
@@ -454,6 +464,15 @@ export function PanelSlot({
               !shell.runtime.partClosed(daemon, panel.plugin)),
         )
       : wanted;
+  // The slot's own `Suspense` holds every panel back, so the slot asks for the draw, for the panels that are drawn now.
+  const drawnNow = panels.filter(
+    panel =>
+      panel.walled !== true &&
+      (phone === undefined || mountEarly?.(panel) === true || phone.active === `${panel.plugin}.${panel.id}`),
+  );
+  useDrawWhenLoaded(
+    shell === null ? [] : drawnNow.map(panel => viewOf(shell.runtime, daemon, panel.plugin, 'panels', panel.id)),
+  );
   // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
   const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
   const onShow = phone?.active;
