@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useEffect } from 'react';
 import type { FerretSummary } from '../../../../contract/index.ts';
 import {
   type AccountMoveSummary,
@@ -91,7 +92,9 @@ const show = async (over: Partial<ChangeAccountProps> & { move?: MoveFerret } = 
 const text = (root: HTMLElement): string => root.textContent ?? '';
 const control = (root: HTMLElement, label: string): HTMLButtonElement =>
   must(
-    [...root.querySelectorAll('button')].find(node => (node.textContent ?? '').includes(label)),
+    [...root.querySelectorAll('button')].find(
+      node => (node.textContent ?? '').includes(label) && node.closest('[hidden]') === null,
+    ),
     `the ${label} button`,
   );
 const press = async (root: HTMLElement, label: string): Promise<void> => {
@@ -545,6 +548,40 @@ describe('ChangeAccount', () => {
       expect(calm(root)).not.toContain('may still be running something');
     });
 
+    it('keeps the form and its slot mounted, hidden, while the question is asked: the slot is never built again', async () => {
+      const mounts = { count: 0 };
+      const Probe = () => {
+        useEffect(() => {
+          mounts.count += 1;
+        }, []);
+        return null;
+      };
+      const inner = fakeSlot([LOGE, ACORN]);
+      let attempts = 0;
+      const shown = await show({
+        slot: field => (
+          <>
+            {inner(field)}
+            <Probe />
+          </>
+        ),
+        move: async () => {
+          attempts += 1;
+          if (attempts === 1) throw refusedWith([command('nix develop')]);
+          return stopped();
+        },
+      });
+      await pickAccount(shown.root, 'codex-auto-acorn');
+      await review(shown.root);
+      const hidden = must(shown.root.querySelector('[data-move-card]'), 'the form, still there').closest('[hidden]');
+      expect(hidden).not.toBeNull();
+      expect(hidden?.hasAttribute('inert')).toBe(true);
+      await press(shown.root, 'Back');
+      expect(mounts.count).toBe(1);
+      expect(shown.root.querySelector('[data-move-card]')?.closest('[hidden]')).toBeNull();
+      expect(shown.root.querySelector('[data-account="codex-auto-acorn"]')?.getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('Back returns to the form with nothing moved', async () => {
       const { root, seen } = await asked([command('nix develop')]);
       await press(root, 'Back');
@@ -552,6 +589,32 @@ describe('ChangeAccount', () => {
       expect(root.querySelector('form')).not.toBeNull();
       expect(seen.moves).toHaveLength(1);
     });
+  });
+
+  it('ignores what the hidden slot does while the ferret is being moved: the page stays on "Moving" until it is done', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { root, seen } = await show({
+      move: async () => {
+        await gate;
+        return stopped();
+      },
+    });
+    await pickAccount(root, 'codex-auto-acorn');
+    await review(root);
+    expect(root.querySelector('[data-move-submitting]')).not.toBeNull();
+    await interact(() =>
+      must(root.querySelector('[data-account="codex-auto-loge"]'), 'the hidden slot').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      ),
+    );
+    await settle();
+    expect(root.querySelector('[data-move-submitting]')).not.toBeNull();
+    release();
+    await settle();
+    expect(seen.moved).toHaveLength(1);
   });
 
   it('keeps an actionable typed failure on the form, where the reader can edit', async () => {

@@ -19,7 +19,7 @@ import {
   Spinner,
 } from '@ferretry/app/ui';
 import { AlertOctagon, ArrowRight, ChevronRight, ShieldAlert } from 'lucide-react';
-import { type FormEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ChosenFerretAccount,
   type ConvertibleHarness,
@@ -168,6 +168,8 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
   const live = chosenAccount !== null && chosenAccount.wrapper === agent.trim() ? chosenAccount : null;
 
   const editAgent = (next: string): void => {
+    // The hidden form is still alive while the ferret is being moved: what its list does then must not bring the form back.
+    if (submitLock.current) return;
     setAgent(next);
     // The chosen account is deliberately NOT cleared here: `chosenAccountModels` already refuses to offer it once
     // the text disagrees, and clearing it would additionally lose the choice when a reader types the same login back.
@@ -230,8 +232,147 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
     }
   };
 
-  if (phase === 'submitting') {
-    return (
+  // The form stays in the page while the ferret is being moved and while a question is asked, hidden: the login list keeps
+  // its own choice and knows which login is the ferret's own when the person comes Back or a move did not go through.
+  const formView = (
+    <form className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5" noValidate onSubmit={submit}>
+      <div
+        className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-5 rounded-panel border border-border bg-surface-2 p-4"
+        data-move-card=""
+      >
+        {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
+              be re-dispatched at the input and close the panel under the finger. */}
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 text-ui text-fg">
+          <span className="font-semibold" id={`${headingId}-agent-label`}>
+            Login
+          </span>
+          <AccountSlot
+            fallbackLabel="Login"
+            field={{
+              harness: summary.harness,
+              value: agent,
+              onValueChange: editAgent,
+              onChosen: setChosenAccount,
+              fallbackId: agentFieldId,
+              labelId: `${headingId}-agent-label`,
+              fallbackPlaceholder: 'claude-default',
+              noAccounts: (
+                <p className="m-0 text-ui text-muted" data-move-no-accounts="">
+                  No login on this machine can run this ferret’s CLI.
+                </p>
+              ),
+            }}
+            render={slot}
+          />
+        </div>
+
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+          <label className="text-ui font-semibold text-fg" htmlFor={modelId}>
+            Model
+          </label>
+          <ModelSelect
+            key={`${summary.id}:${live?.wrapper ?? ''}`}
+            customIds
+            customLabel="Another model…"
+            defaultLabel="The login’s usual model"
+            defaultModel={live?.defaultModel ?? null}
+            id={modelId}
+            models={entries}
+            onChange={editModel}
+            value={model}
+            {...(write === undefined ? {} : { write })}
+          />
+
+          {context.conversationTooLarge ? (
+            <div
+              className="mt-2 rounded-panel border border-err bg-surface-2 p-panel text-ui leading-base text-err"
+              role="alert"
+            >
+              <div className="flex items-start gap-sm">
+                <AlertOctagon aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
+                <span>
+                  This conversation no longer fits that model’s window. Pick the 1M context kind of it. Ferretry refuses
+                  this even with a downgrade acknowledgement.
+                </span>
+              </div>
+            </div>
+          ) : context.isDowngrade && context.currentWindow !== undefined && context.targetWindow !== undefined ? (
+            <div className="mt-2 rounded-panel border border-warn-border bg-surface-2 p-panel">
+              <div className="flex items-start gap-sm text-warn">
+                <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
+                <p className="m-0 text-ui leading-base">
+                  This appears to reduce the context window from {readableNumber(context.currentWindow)} to{' '}
+                  {readableNumber(context.targetWindow)} tokens. Ferretry checks that before it moves anything and asks
+                  you once more if it is true.
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <p className="m-0 text-ui leading-base text-muted" data-move-line="">
+          Its chat goes along. A command it is running now would end.
+        </p>
+
+        {failure !== null ? (
+          <div className="rounded-panel border border-err bg-surface-2 p-4" role="alert">
+            <h2 className="m-0 text-title font-semibold text-fg">{failure.title}</h2>
+            <p className="mt-2 break-words text-ui leading-base text-err">{failure.message}</p>
+            <p className="mt-2 text-ui leading-base text-muted">{failure.guidance}</p>
+          </div>
+        ) : null}
+
+        {!hasRuntimeChange && target !== null ? (
+          <p className="m-0 text-ui leading-base text-warn" role="status">
+            Choose another login or another model. Moving to the same ones would only restart {summary.name}.
+          </p>
+        ) : null}
+
+        <details className="group" data-move-details="">
+          <summary className="flex min-h-[44px] w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-medium text-fg-soft hover:text-fg [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden="true" className="shrink-0 text-muted group-open:rotate-90" size={16} />
+            Details
+          </summary>
+          <ul className="mt-1 grid list-disc gap-2 pl-5 text-ui leading-base text-muted">
+            <li>
+              Now on <span className="mono">{currentAgent === '' ? 'an unknown login' : currentAgent}</span>. Only{' '}
+              {harnessProductName(summary.harness)} logins are offered: the two kinds cannot resume each other’s chat.
+            </li>
+            <li>
+              A login Ferretry has never listed is used exactly as typed; Ferretry accepts or refuses it before it moves
+              anything.
+            </li>
+            <li>
+              Leave the model on “The login’s usual model” to take whatever that login starts with. The 1M kind is the
+              one with the million-token window.
+            </li>
+            {context.windowUnknown ? (
+              <li data-testid="move-window-unknown">
+                The window of that model is not known here. Ferretry reads the real size before it moves anything, and
+                asks you when the new window is smaller or cannot be read.
+              </li>
+            ) : null}
+            <li>
+              Ferretry looks at what {summary.name} is running just before it moves. If a command is running you are
+              asked first, and {summary.name} is told which command was cut. A report of it is kept with the chat.
+            </li>
+          </ul>
+        </details>
+
+        <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
+          <Button className="min-h-[44px]" onClick={onCancel} type="button">
+            Cancel
+          </Button>
+          <Button className="min-h-[44px]" disabled={!canMove} type="submit" variant="primary">
+            Move <ArrowRight aria-hidden="true" size={15} />
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+
+  const other: ReactNode =
+    phase === 'form' ? null : phase === 'submitting' ? (
       <div
         className="flex min-h-[240px] flex-1 flex-col items-center justify-center gap-3 px-panel pb-6 text-center"
         data-move-submitting=""
@@ -243,150 +384,7 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
           Keep this page open. A long conversation can take tens of seconds to resume.
         </p>
       </div>
-    );
-  }
-
-  if (phase === 'form') {
-    return (
-      <form className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5" noValidate onSubmit={submit}>
-        <div
-          className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-5 rounded-panel border border-border bg-surface-2 p-4"
-          data-move-card=""
-        >
-          {/* Not a wrapping `<label>`: the rows are inside this control, and a click on one inside a label would
-              be re-dispatched at the input and close the panel under the finger. */}
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 text-ui text-fg">
-            <span className="font-semibold" id={`${headingId}-agent-label`}>
-              Login
-            </span>
-            <AccountSlot
-              fallbackLabel="Login"
-              field={{
-                harness: summary.harness,
-                value: agent,
-                onValueChange: editAgent,
-                onChosen: setChosenAccount,
-                fallbackId: agentFieldId,
-                labelId: `${headingId}-agent-label`,
-                fallbackPlaceholder: 'claude-default',
-                noAccounts: (
-                  <p className="m-0 text-ui text-muted" data-move-no-accounts="">
-                    No login on this machine can run this ferret’s CLI.
-                  </p>
-                ),
-              }}
-              render={slot}
-            />
-          </div>
-
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-            <label className="text-ui font-semibold text-fg" htmlFor={modelId}>
-              Model
-            </label>
-            <ModelSelect
-              key={`${summary.id}:${live?.wrapper ?? ''}`}
-              customIds
-              customLabel="Another model…"
-              defaultLabel="The login’s usual model"
-              defaultModel={live?.defaultModel ?? null}
-              id={modelId}
-              models={entries}
-              onChange={editModel}
-              value={model}
-              {...(write === undefined ? {} : { write })}
-            />
-
-            {context.conversationTooLarge ? (
-              <div
-                className="mt-2 rounded-panel border border-err bg-surface-2 p-panel text-ui leading-base text-err"
-                role="alert"
-              >
-                <div className="flex items-start gap-sm">
-                  <AlertOctagon aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
-                  <span>
-                    This conversation no longer fits that model’s window. Pick the 1M context kind of it. Ferretry
-                    refuses this even with a downgrade acknowledgement.
-                  </span>
-                </div>
-              </div>
-            ) : context.isDowngrade && context.currentWindow !== undefined && context.targetWindow !== undefined ? (
-              <div className="mt-2 rounded-panel border border-warn-border bg-surface-2 p-panel">
-                <div className="flex items-start gap-sm text-warn">
-                  <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={17} />
-                  <p className="m-0 text-ui leading-base">
-                    This appears to reduce the context window from {readableNumber(context.currentWindow)} to{' '}
-                    {readableNumber(context.targetWindow)} tokens. Ferretry checks that before it moves anything and
-                    asks you once more if it is true.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          <p className="m-0 text-ui leading-base text-muted" data-move-line="">
-            Its chat goes along. A command it is running now would end.
-          </p>
-
-          {failure !== null ? (
-            <div className="rounded-panel border border-err bg-surface-2 p-4" role="alert">
-              <h2 className="m-0 text-title font-semibold text-fg">{failure.title}</h2>
-              <p className="mt-2 break-words text-ui leading-base text-err">{failure.message}</p>
-              <p className="mt-2 text-ui leading-base text-muted">{failure.guidance}</p>
-            </div>
-          ) : null}
-
-          {!hasRuntimeChange && target !== null ? (
-            <p className="m-0 text-ui leading-base text-warn" role="status">
-              Choose another login or another model. Moving to the same ones would only restart {summary.name}.
-            </p>
-          ) : null}
-
-          <details className="group" data-move-details="">
-            <summary className="flex min-h-[44px] w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-medium text-fg-soft hover:text-fg [&::-webkit-details-marker]:hidden">
-              <ChevronRight aria-hidden="true" className="shrink-0 text-muted group-open:rotate-90" size={16} />
-              Details
-            </summary>
-            <ul className="mt-1 grid list-disc gap-2 pl-5 text-ui leading-base text-muted">
-              <li>
-                Now on <span className="mono">{currentAgent === '' ? 'an unknown login' : currentAgent}</span>. Only{' '}
-                {harnessProductName(summary.harness)} logins are offered: the two kinds cannot resume each other’s chat.
-              </li>
-              <li>
-                A login Ferretry has never listed is used exactly as typed; Ferretry accepts or refuses it before it
-                moves anything.
-              </li>
-              <li>
-                Leave the model on “The login’s usual model” to take whatever that login starts with. The 1M kind is the
-                one with the million-token window.
-              </li>
-              {context.windowUnknown ? (
-                <li data-testid="move-window-unknown">
-                  The window of that model is not known here. Ferretry reads the real size before it moves anything, and
-                  asks you when the new window is smaller or cannot be read.
-                </li>
-              ) : null}
-              <li>
-                Ferretry looks at what {summary.name} is running just before it moves. If a command is running you are
-                asked first, and {summary.name} is told which command was cut. A report of it is kept with the chat.
-              </li>
-            </ul>
-          </details>
-
-          <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
-            <Button className="min-h-[44px]" onClick={onCancel} type="button">
-              Cancel
-            </Button>
-            <Button className="min-h-[44px]" disabled={!canMove} type="submit" variant="primary">
-              Move <ArrowRight aria-hidden="true" size={15} />
-            </Button>
-          </div>
-        </div>
-      </form>
-    );
-  }
-
-  if (phase === 'refused' && failure) {
-    return (
+    ) : phase === 'refused' && failure ? (
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
         <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
           <RunningCommandCard
@@ -407,76 +405,84 @@ export function ChangeAccount({ summary, slot, move, onCancel, onMoved, write }:
           />
         </div>
       </div>
-    );
-  }
-
-  // A smaller window the daemon found: the one thing left to decide, so the one place a second step stands.
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
-      {/* `minmax(0, 1fr)`, not the grid's `auto` track: an auto track grows to its longest unbroken line — a command,
+    ) : (
+      // A smaller window the daemon found: the one thing left to decide, so the one place a second step stands.
+      <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-panel pb-5">
+        {/* `minmax(0, 1fr)`, not the grid's `auto` track: an auto track grows to its longest unbroken line — a command,
           a job's argv — and on a phone that pushed the cards past the gutter. */}
-      <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
-        {failure ? (
-          <section
-            aria-labelledby={`${headingId}-downgrade-heading`}
-            className="rounded-panel border border-warn-border bg-surface-2 p-4"
-          >
-            <div className="flex items-start gap-sm text-warn">
-              <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
-              <div>
-                <h2 id={`${headingId}-downgrade-heading`} className="m-0 text-title font-semibold text-fg">
-                  {failure.title}
-                </h2>
-                <p className="mt-1 text-ui leading-base text-muted">{failure.guidance}</p>
-              </div>
-            </div>
-            <p className="mt-3 break-words text-ui leading-base text-warn" role="alert">
-              {failure.message}
-            </p>
-            <Button
-              className="mt-3 min-h-[44px] w-full justify-center"
-              onClick={() => editModel(failure.suggestedModel ?? oneMillionVariant(model || currentModel))}
-              type="button"
-              variant="primary"
+        <div className="mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-4 py-4">
+          {failure ? (
+            <section
+              aria-labelledby={`${headingId}-downgrade-heading`}
+              className="rounded-panel border border-warn-border bg-surface-2 p-4"
             >
-              Use {failure.suggestedModel ? <span className="mono">{failure.suggestedModel}</span> : 'the 1M kind'}{' '}
-              instead
-            </Button>
-            <label className="mt-3 flex min-h-[52px] items-start gap-sm rounded-panel border border-warn-border p-panel text-ui text-fg">
-              <input
-                checked={downgradeAcknowledged}
-                className="mt-1 h-4 w-4 shrink-0"
-                onChange={event => setDowngradeAcknowledged(event.target.checked)}
-                type="checkbox"
-              />
-              <span>I understand this ferret may permanently outgrow the smaller window and become unrecoverable.</span>
-            </label>
-          </section>
-        ) : null}
+              <div className="flex items-start gap-sm text-warn">
+                <ShieldAlert aria-hidden="true" className="mt-0.5 shrink-0" size={19} />
+                <div>
+                  <h2 id={`${headingId}-downgrade-heading`} className="m-0 text-title font-semibold text-fg">
+                    {failure.title}
+                  </h2>
+                  <p className="mt-1 text-ui leading-base text-muted">{failure.guidance}</p>
+                </div>
+              </div>
+              <p className="mt-3 break-words text-ui leading-base text-warn" role="alert">
+                {failure.message}
+              </p>
+              <Button
+                className="mt-3 min-h-[44px] w-full justify-center"
+                onClick={() => editModel(failure.suggestedModel ?? oneMillionVariant(model || currentModel))}
+                type="button"
+                variant="primary"
+              >
+                Use {failure.suggestedModel ? <span className="mono">{failure.suggestedModel}</span> : 'the 1M kind'}{' '}
+                instead
+              </Button>
+              <label className="mt-3 flex min-h-[52px] items-start gap-sm rounded-panel border border-warn-border p-panel text-ui text-fg">
+                <input
+                  checked={downgradeAcknowledged}
+                  className="mt-1 h-4 w-4 shrink-0"
+                  onChange={event => setDowngradeAcknowledged(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>
+                  I understand this ferret may permanently outgrow the smaller window and become unrecoverable.
+                </span>
+              </label>
+            </section>
+          ) : null}
 
-        <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
-          <Button
-            className="min-h-[44px]"
-            onClick={() => {
-              setFailure(null);
-              setDowngradeAcknowledged(false);
-              setPhase('form');
-            }}
-            type="button"
-          >
-            Back
-          </Button>
-          <ActionButton
-            className="min-h-[44px]"
-            disabled={!downgradeAcknowledged}
-            onAction={() => performMove(true)}
-            variant="danger"
-          >
-            Move with smaller window
-          </ActionButton>
+          <div className="flex flex-col-reverse gap-sm sm:flex-row sm:justify-end">
+            <Button
+              className="min-h-[44px]"
+              onClick={() => {
+                setFailure(null);
+                setDowngradeAcknowledged(false);
+                setPhase('form');
+              }}
+              type="button"
+            >
+              Back
+            </Button>
+            <ActionButton
+              className="min-h-[44px]"
+              disabled={!downgradeAcknowledged}
+              onAction={() => performMove(true)}
+              variant="danger"
+            >
+              Move with smaller window
+            </ActionButton>
+          </div>
         </div>
       </div>
-    </div>
+    );
+
+  return (
+    <>
+      {other}
+      <div className={phase === 'form' ? 'contents' : undefined} hidden={phase !== 'form'} inert={phase !== 'form'}>
+        {formView}
+      </div>
+    </>
   );
 }
 
