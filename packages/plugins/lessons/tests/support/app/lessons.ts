@@ -102,7 +102,7 @@ export const preview = (overrides: Partial<LessonsApplyPreview> = {}): LessonsAp
   ...overrides,
 });
 
-export const directory: readonly LessonsFerret[] = [
+const directory: readonly LessonsFerret[] = [
   { ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' },
   { ferretId: 'ferret-kofi', name: 'kofi', folder: '/work/other' },
 ];
