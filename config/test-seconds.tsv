@@ -6493,7 +6493,6 @@ int	3.6	packages/app/tests/integration/durian-worker-dev.test.ts
 int	2.1	packages/app/tests/integration/early-arrival/early-arrival.test.ts
 int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
 int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
-int	15.0	packages/app/tests/integration/full-screen-answer.visual.test.ts
 int	24.0	packages/app/tests/integration/full-screen-other.visual.test.ts
 int	24.0	packages/app/tests/integration/full-screen.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
