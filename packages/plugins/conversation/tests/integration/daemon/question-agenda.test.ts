@@ -735,6 +735,14 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     const latest = [...(await ledger(w)).values()];
     expect(latest).toMatchObject([{ outcome: 'accepted', words: { sendId: 'agenda-words:a9' } }]);
     expect(sends).toHaveLength(0);
+    // The pick given again goes through: its receipt reads confirmed, and the next look sends the words, once.
+    await owe(w, 'confirmed');
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
   });
 
   test('a registry that is not whole at the first look is asked again: the words of a ferret that came later arrive once', async () => {

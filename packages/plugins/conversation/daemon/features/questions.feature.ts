@@ -195,13 +195,12 @@ export default {
             kernel.log.warn(
               `conversation could not send the words that went with an answer to the question of ${entry.ferret}`,
             );
-            await answering.closeWords(entry.ferret, entry.requestId, seen);
-            owing.delete(key);
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
           };
           // The pick was refused (withdrawn, failed): nothing was answered, so nothing is sent, and the owner sees there that it did not go.
           if (receipt === 'withdrawn' || receipt === 'failed') {
-            await answering.closeWords(entry.ferret, entry.requestId, seen);
-            owing.delete(key);
+            // A newer receipt of the same id (the pick given again) stays on the list: the next look reads it.
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
             continue;
           }
           // Nobody knows whether the pick landed: the words are not sent, and the owner is told. A person clearing the warning
@@ -233,8 +232,7 @@ export default {
                   .catch(() => 'later' as const);
           entry.tries += 1;
           if (sent === 'taken') {
-            await answering.closeWords(entry.ferret, entry.requestId, seen);
-            owing.delete(key);
+            if (await answering.closeWords(entry.ferret, entry.requestId, seen)) owing.delete(key);
           } else if (sent === 'gone' || entry.tries >= WORDS_TRIES) await lostFor(false);
         }
       } finally {

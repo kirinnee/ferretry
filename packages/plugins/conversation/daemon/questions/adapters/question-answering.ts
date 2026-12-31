@@ -434,17 +434,20 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
       reference: string,
       requestId: string,
       seen: { readonly outcome: AnswerOutcome; readonly sendId: string },
-    ): Promise<void> {
+    ): Promise<boolean> {
       const id = tryParseSessionId(reference);
-      if (id === undefined) return;
+      if (id === undefined) return true;
       // In the ferret's own queue, like every other write of its receipts, and read AGAIN there: a pick given again under the
       // same id in the meantime has its own newer receipt, which an older outcome written last would take back.
-      await deps.serial.run(id, async () => {
+      // Whether nothing is owed any more: false only when a NEWER receipt stands there (the same id given again), which the caller must
+      // keep looking at.
+      return await deps.serial.run(id, async () => {
         const record = await ledger.read(id, requestId);
-        if (record === undefined || record.words === undefined) return;
-        if (record.outcome !== seen.outcome || record.words.sendId !== seen.sendId) return;
+        if (record === undefined || record.words === undefined) return true;
+        if (record.outcome !== seen.outcome || record.words.sendId !== seen.sendId) return false;
         const { words: _owed, ...rest } = record;
         await ledger.append(id, rest);
+        return true;
       });
     },
     async answer(reference: string, request: QuestionAnswerRequest): Promise<SessionView> {
