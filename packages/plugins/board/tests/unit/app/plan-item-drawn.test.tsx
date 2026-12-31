@@ -75,7 +75,7 @@ it('should draw a goal and the whole plan letter for letter', async () => {
 });
 
 it('should draw the plan whole where the board shows it with an Approve: in the item and on the task’s own page', async () => {
-  const markdown = `# Titles\n\n${HIDDEN}\n\n## Steps\n\n${EATEN.join('\n\n')}\n\n:::llm\nand the leek\n:::\n\n\`\`\`mermaid\n%% and the plums\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 | and the kale |\n`;
+  const markdown = `# Titles\n\n${HIDDEN}\n\n## Steps\n\n${EATEN.join('\n\n')}\n\n:::llm\nand the leek\n:::\n\n\`\`\`tierlist\nS: and the plums\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 | and the kale |\n`;
   const task = specTask({}, { spec: { version: 2, bytes: specBytes(markdown), markdown } });
   const store = new DaemonBoardStore(
     fakePort({ card: async () => ({ card: task }), specState: async () => specState() as never }),
@@ -117,13 +117,13 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => words?.removeAttribute('data-fy-hm-pending'));
     await stoodStill();
     expect(yes()?.disabled).toBe(false);
-    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
+    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'and the plums', '2 | and the kale'])
       expect(read()).toContain(each);
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
     expect(drawn.container.querySelector('table')).not.toBeNull();
-    // The diagram is drawn, and all of its source stands open under it while the yes waits.
+    // The list of tiers is drawn, and its source is a press away while the yes waits too.
     expect(drawn.container.querySelectorAll('[data-page-drawing]')).toHaveLength(1);
-    expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('open');
+    expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('folded');
     // A sign that goes from the page takes its part of the page with it: that part stands there as plain code, and THAT is what the yes is for.
     await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
     await settleUntil(

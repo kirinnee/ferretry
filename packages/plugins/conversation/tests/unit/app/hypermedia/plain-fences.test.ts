@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { PART_NAMES } from 'durian-markdown';
+import { closesBox, opensDrawnBox, opensDrawnFence } from '../../../../contract/drawn-parts.ts';
 import { DIAGRAM_WORDS, DRAWN_PART_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
@@ -38,6 +39,43 @@ describe('every part of the installed release', () => {
   it('is drawn: a new one fails here until it is', () => {
     expect(PART_NAMES.filter(name => !DECIDED.has(name))).toEqual([]);
     expect([...DIAGRAM_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
+  });
+});
+
+describe('what a page asks before the text is read', () => {
+  it('names every part by its fence, and no other word', () => {
+    // Boxes, and what a page's author cannot open with a fence. A list of sources is drawn only where the same text cites one, which the reader finds
+    // out by itself; the other three are held as code, or need the files of a repository.
+    const others = [
+      'toc',
+      'human',
+      'llm',
+      'tabs',
+      'accordion',
+      'columns',
+      'codewalk',
+      'references',
+      'svg',
+      'interactive',
+    ];
+    expect(PART_NAMES.filter(name => !opensDrawnFence(name) && !others.includes(name))).toEqual([]);
+    expect(others.filter(name => opensDrawnFence(name))).toEqual([]);
+    for (const info of ['filetree title="The shed"', 'console', 'json explore', 'yaml  explore title=x'])
+      expect(opensDrawnFence(info), info).toBe(true);
+    for (const info of ['', 'ts', 'json', 'mermaid', 'fy-render', 'explore-it', 'Chart', 'tierlists', 'json explorer'])
+      expect(opensDrawnFence(info), info).toBe(false);
+  });
+
+  it('names the boxes that are drawn, and the line that ends one', () => {
+    for (const line of [':::tabs', ':::accordion title="More"']) expect(opensDrawnBox(line), line).toBe(true);
+    for (const line of ['::: tabs', ':::llm', ':::tabset', ' :::tabs', 'tabs'])
+      expect(opensDrawnBox(line), line).toBe(false);
+    expect([closesBox(':::'), closesBox(':::  '), closesBox(':::tabs'), closesBox('words')]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

@@ -128,7 +128,7 @@ function Brief({ call }: { readonly call: PackStartCall }) {
   if (call.brief === '') return null;
   return (
     <Fold label="Brief" preview={firstLine(call.brief)}>
-      <WorkProse illustrations text={call.brief} />
+      <WorkProse text={call.brief} />
     </Fold>
   );
 }
@@ -144,7 +144,7 @@ function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
       {outcome.summary === undefined ? (
         <p className="fy-pack-muted fy-pack-line">It reported no result.</p>
       ) : (
-        <WorkProse className="fy-pack-result-body" illustrations text={outcome.summary} />
+        <WorkProse className="fy-pack-result-body" text={outcome.summary} />
       )}
       {outcome.note === undefined ? null : <p className="fy-pack-muted fy-pack-line">{outcome.note}</p>}
     </>
@@ -331,7 +331,7 @@ function RoutingPrompt({ advice }: { readonly advice: PackAdvice }) {
   return (
     <Fold label="Routing prompt" preview={firstLine(advice.routing)}>
       {advice.source === undefined ? null : <p className="fy-pack-muted fy-pack-line">{advice.source}</p>}
-      <WorkProse illustrations text={advice.routing} />
+      <WorkProse text={advice.routing} />
     </Fold>
   );
 }

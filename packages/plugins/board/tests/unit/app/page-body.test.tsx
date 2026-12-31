@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 const FENCE = '```';
-const DRAWING = `${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% water at noon\n${FENCE}`;
+const DRAWING = `${FENCE}state title="The bed"\ndry -> wet "rain"\nwet -> dry\n${FENCE}`;
 const picture = (path: string, type: DesignPicture['type'] = 'png'): DesignPicture => ({
   path,
   sha: path.replaceAll(/[^a-f0-9]/gu, '0').padEnd(64, '0'),
@@ -86,36 +86,28 @@ const fire = async (element: Element | null, type: string): Promise<void> => {
 };
 
 describe('a drawing on a page of a design', () => {
-  it('has its source open under it while the version waits, whole and with no way to fold it', async () => {
+  it('holds no yes back, and has its source a press away while the version waits too', async () => {
     const { root, told } = await show(`Before.\n\n${DRAWING}\n\nAfter.`);
     expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
     const source = root.querySelector('[data-source]') as HTMLElement;
-    expect(source.dataset.source).toBe('open');
-    expect(source.textContent).toContain('Source, 3 lines');
-    // What the drawing does not show is read here, and the word behind the block's mark too.
-    expect(source.textContent).toContain('%% water at noon');
-    expect(source.textContent).toContain('mermaid');
-    expect(source.querySelector('.fy-page-source__name')?.tagName).toBe('P');
+    expect(source.dataset.source).toBe('folded');
+    expect(source.querySelector('.fy-page-source__name')?.tagName).toBe('BUTTON');
     expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
-  });
-
-  it('holds the yes until its source stands there', async () => {
-    // The first word is said before the look at the source: a drawing alone is not enough.
-    expect((await show(DRAWING)).told).toEqual([
-      { whole: false, missing: [], broken: [] },
-      { whole: true, missing: [], broken: [] },
-    ]);
+    await fire(source.querySelector('button'), 'click');
+    // The word behind the block's mark is read there too.
+    expect(source.textContent).toContain('state title="The bed"');
+    expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
   });
 
   it('has its source a press away when nobody is asked for a yes', async () => {
     const { root, told } = await show(DRAWING, { waits: false });
     const name = root.querySelector('.fy-page-source__name');
-    expect(name?.textContent).toBe('Source, 3 lines');
+    expect(name?.textContent).toBe('Source, 2 lines');
     expect(name?.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelector('[data-source]')?.textContent).not.toContain('water at noon');
+    expect(root.querySelector('[data-source]')?.textContent).not.toContain('dry -> wet');
     expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
     await fire(name, 'click');
-    expect(root.querySelector('[data-source="asked"]')?.textContent).toContain('water at noon');
+    expect(root.querySelector('[data-source="asked"]')?.textContent).toContain('dry -> wet');
     await fire(name, 'click');
     expect(root.querySelector('[data-source="folded"]')).not.toBeNull();
   });

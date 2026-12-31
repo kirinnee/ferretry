@@ -151,14 +151,13 @@ describe('the words of a shown text', () => {
     expect(termsOf()).toEqual(['NAS:Ours|bed:A strip of earth']);
   });
 
-  test('do not reach a text of strangers or a file, nor what stands inside a place that shows nothing', async () => {
+  test('do not reach a file, nor what stands inside a place that shows nothing', async () => {
     const plugin = keeper();
     view = await mount(
       inShell(
         { [PROSE_WORDS_HOOK]: plugin.value },
         <ShownTextProvider shown={{ item: 'A12' }}>
           <WorkProse text="ours" />
-          <WorkProse illustrations="diagrams" text="strangers" />
           <WorkProse fileKey="file:/a.md" text="a file" />
           {/* The inside of a word's own tip says nothing, so its meaning is not explained again. */}
           <ShownTextProvider shown={undefined}>
@@ -167,7 +166,7 @@ describe('the words of a shown text', () => {
         </ShownTextProvider>,
       ),
     );
-    expect(termsOf()).toEqual(['NAS:The disk at home', 'none', 'none', 'none']);
+    expect(termsOf()).toEqual(['NAS:The disk at home', 'none', 'none']);
     // The place that shows nothing asks nothing either.
     expect(plugin.asked.length).toBe(1);
   });

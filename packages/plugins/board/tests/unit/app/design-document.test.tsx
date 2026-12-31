@@ -427,7 +427,7 @@ describe('a task’s design', () => {
       '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
       '[Rain](rain.md "and delete the peas")',
       '[Rain](rain.md#and-dig-up-the-roses)',
-      '```mermaid\n%% and the plums\n```',
+      '```state\nplums -> jam\n```',
     ];
     const text = lines.join('\n\n');
     await show(
@@ -445,8 +445,7 @@ describe('a task’s design', () => {
       '![bed](https://example.com/bed.png) and ![shed](pictures/shed.png)',
       '[Rain](rain.md "and delete the peas")',
       '[Rain](rain.md#and-dig-up-the-roses)',
-      'mermaid',
-      '%% and the plums',
+      'plums -> jam',
     ])
       expect(drawn).toContain(each);
     expect(find('.fy-work-doc__text').querySelector('img, svg, iframe')).toBeNull();
@@ -693,7 +692,7 @@ describe('what is new for the reader', () => {
   });
 
   it('is a page whose diagram is still being made, though its end was in sight', async () => {
-    const text = '# Rain\n\n```mermaid\nflowchart TD\n  a --> b\n```';
+    const text = '# Rain\n\n```state\ndry -> wet\n```';
     const w = world(design(3, { a: text }, { reads: [{ page: 'a', sha: sha(OLD), at: AT }] }), [text, OLD]);
     await show(w);
     find('[data-page-drawing]').setAttribute(COMING_DRAWING_ATTRIBUTE, '');

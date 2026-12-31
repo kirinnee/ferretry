@@ -65,11 +65,10 @@ const PLAN = [
   '</svg>',
 ].join('\n');
 const DRAWING = [
-  '```mermaid',
-  'flowchart TD',
-  '  A[Before sunrise] --> B[Is the bed dry?]',
-  '  B --> C[Water it]',
-  '  %% Never at noon.',
+  '```state title="When to water"',
+  '[start] -> dry',
+  'dry -> wet "before sunrise"',
+  'wet -> dry "a day of sun"',
   '```',
 ];
 const texts = Array.from({ length: PAGES }, (_, index) => {
@@ -257,12 +256,14 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'drawn-390');
   // A diagram is drawn when it comes near the screen, so the reader goes there.
   await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'center' }));
-  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  await page.locator('[data-page-drawing] .scn svg').first().waitFor({ timeout: 60_000 });
   const drawnWidths = await page
     .locator('[data-page-picture] img')
     .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
   expect(drawnWidths).toEqual([320]);
-  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  // What a drawing was made of is a press away, and no yes waits for it.
+  await page.locator('[data-page-drawing] button.fy-page-source__name').click();
+  expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
   expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
     'The bed stands north to south.',
   );

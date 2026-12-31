@@ -105,9 +105,8 @@ message before sending it; nothing runs it for the agent. Its second line is the
 points etc"_). Change it there and here together.
 
 The last line below says where a block draws, and it agrees with the surface table in
-[fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message, that ferret's Queue panel
-(closed, top-level fences) and, through the narrower page door, a tab of an agenda item or a topic and the texts of a task. A Markdown file and PR text draw
-a diagram and a chart alone, and the standalone All-queues page shows a block as code.
+[fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot): a chat message and that ferret's Queue panel
+(closed, top-level fences). Every other place shows such a block as code, and draws every part of Durian Markdown.
 
 ````text
 Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
@@ -410,8 +409,7 @@ repaints them. A `chart` that names a colour is refused, and a Mermaid `%%{init}
 `themeVariables` or `themeCSS` is ignored ([fy-render.md § Charts](fy-render.md#charts)).
 
 **An interactive `html` page looks like the app.** It draws in a chat message and in that ferret's Queue
-panel (the agenda, tasks, the Board, PR text, the standalone All-queues page and the shell's `Markdown` show an
-`fy-render` block as code). It is transparent — it sits on the
+panel (every other place shows an `fy-render` block as code). It is transparent — it sits on the
 chat column's own surface — and gets the app's theme tokens (`var(--fg)`, `var(--accent)`, `var(--viz-1)` …, light and dark,
 following a theme switch live) and a small component kit (`.fy-btn`, `.fy-range`, `.fy-toggle`,
 `.fy-bars`, `.fy-table`, …) inside its sandbox. It grows to its own height and never scrolls inside
@@ -476,11 +474,12 @@ An agenda item's body and tabs, a topic page's tabs and a task's brief, spec, cl
 Durian hypermedia, like the chat: one renderer, `WorkProse` (the shell's `ProseView`, `packages/app/src/prose/work-prose.tsx`),
 so one grammar, one proof before a link and one click behaviour. A surface that shows Work text imports it and no other;
 the board has no renderer of its own. The engine arrives the way it does for the chat (Conversation's lazy view; the
-shell's Markdown is drawn until it loads). Four rules keep a Work surface from being a second chat:
+shell's Markdown is drawn until it loads). **Every place draws every part of Durian Markdown**: the agenda, a topic, a task, a design, a spec, plans, a file, a pull request, a
+Pack's call, a skill. No page asks for it and none is without it; a new place, or a word about what a place may draw, is red in
+`packages/app/tests/unit/prose/every-place-draws.test.ts`. Four rules keep a Work surface from being a second chat:
 
 - **A Markdown file in the Files tab is a Work text too** (owner ask 2026-12-22). Every `.md`, `.mdx` and `.markdown` file is drawn by `WorkProse`
-  (`docKey` and `fileKey` `file:<path>`, `:masked` added for a masked file), the same grammar and proof before a link as the chat, with the door for diagrams alone
-  (`illustrations="diagrams"`): a `mermaid` fence and an `fy-render` chart are drawn, and any other `fy-render` fence in a file is code. A file with private values is drawn too, from the MASKED text the daemon sent, under the note "private
+  (`docKey` and `fileKey` `file:<path>`, `:masked` added for a masked file), the same grammar, parts and proof before a link as the chat. A file with private values is drawn too, from the MASKED text the daemon sent, under the note "private
   values masked — this is not the file"; before it is read every run of four or more `*` (a mask is at least eight) becomes U+2217, so a mask is
   never a rule, an emphasis or part of a link's words. The source view (Raw, a line landing) shows the daemon's text as it came, stars included, and
   editing is unchanged. Four rules are a file's own (review of PR 4301):
@@ -502,24 +501,15 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
   the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` stay containers.
-- **The chat's door is never lent; a page may ask for a narrower one.** A fence that needs a door (`fy-render`, a diagram)
-  stays code unless the page asked (`WorkProse illustrations`): then Conversation's view lends the PAGE door
-  (`render/page-fences.ts`), which draws `mermaid`, `chart`, `svg`, `lottie`, an inline `image` and a static `html` fragment through the
-  chat's own sandbox frame and `<img>` sink, and leaves a `src:` picture, video, recording or PDF (an https one would tell that server who
-  read the page; `media:` and `@path` are read as a ferret, which a page has not), a `map` (tiles from another server), `html` that runs
-  script and a `task`/`board` pointer as code. Blocks draw when near the screen and keep their height (`fy-render-height-memory.ts`), so a page
-  of ten costs nothing at opening. Topic tabs, agenda tabs and the texts of a task ask. A text that
-  anybody may have written (a Markdown file, a pull request's text) asks for less: a diagram and a chart, made by our own renderers out of words and numbers, and
-  no markup or picture of the author's, which could look like a part of the app.
-  [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot). `WorkProse` sets its OWN reference surface: what the reader above
-  it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer too, where a React portal carries the
-  chat's context into the Board.
+- **The chat's door is never lent.** A `mermaid` or `fy-render` fence is a block of ours and no part of Durian Markdown: outside the chat it is the code it is.
+  `WorkProse` sets its OWN reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer
+  too, where a React portal carries the chat's context into the Board.
 - **A changed Markdown file, Rendered, is Durian's own diff viewer, as it is.** In a pull request's files and in a ferret's own changes, `Rendered` on a
   `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
   part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,
   Viewed, fold) and `Code` or `Rendered`. The viewer has a copy of the package's modules of its own, whole
-  (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here. `mermaid` is no Durian part: our
-  renderer draws it in both versions (`md-diff-code.tsx`), four of them by themselves on a page and each further one by a press.
+  (`packages/app/scripts/vite-durian-diff.ts`), so what the chat's build leaves out or holds as code is not left out here. `mermaid` is no Durian part: it is
+  code there too.
   What stays shut, for a stranger's text and a ferret's alike (`md-diff-options.ts`): **no address is fetched**, so a picture, a video, a sound, a PDF and a
   Lottie file say that they are not shown, and a map has no tiles; **no code of an author runs** (an `interactive` part is its still); **a link has its
   address beside its words**, and every one that leads out, a file's Download too, opens the app's own way and never in place of the app. The work is counted and capped by the package's limits for untrusted text, and over 300,000 characters (both sides

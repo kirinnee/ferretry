@@ -75,13 +75,7 @@ export function Prose({
       {docKey === undefined ? (
         taskProse(text)
       ) : (
-        <WorkProse
-          className="fy-seg"
-          docKey={docKey}
-          illustrations
-          text={text}
-          {...(terms === undefined ? {} : { terms })}
-        />
+        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
       )}
     </div>
   );
