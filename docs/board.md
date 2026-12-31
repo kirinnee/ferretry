@@ -1244,13 +1244,13 @@ Two alerts for one ended ferret at the same moment start it once; the second is 
 Activity is attributed to a session's focus task (`config.focusTask`, set by `fy task focus` and by creating a
 task). The first state that applies wins:
 
-| State      | When                                                                                                                                                  |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `active`   | an attributed session is working now                                                                                                                  |
-| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive                                                 |
-| `idle`     | blocked, waiting on another task, or its agenda carries its open task ask: someone else's clock, never stale (`waiting` is deprecated, never derived) |
-| `stale`    | idle past its lane's `staleAfter`                                                                                                                     |
-| `idle`     | none of the above                                                                                                                                     |
+| State      | When                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------- |
+| `active`   | an attributed session is working now                                                                  |
+| `idle`     | it stands for a reason: [why a task stands](#why-a-task-stands)                                       |
+| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive |
+| `stale`    | idle past its lane's `staleAfter`                                                                     |
+| `idle`     | none of the above                                                                                     |
 
 A lane without its own `staleAfter` uses the category default: backlog 3 days, active 2 hours, review 24 hours,
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
@@ -1259,8 +1259,30 @@ A task whose triage put it in Spec, with no word of its plan written and no ferr
 as long as one in Triage, is never `orphaned`, and the owner's start gives it a ferret though its
 lead is alive ([Start a ferret on a task](#start-a-ferret-on-a-task)). It stands in Spec all the same.
 
-**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret whose task it is, or the nearest lead above the one that has it, then the ones above, and that ferret itself only where nobody leads it; not while that ferret said it waits, and not while it is at work, on whatever task: its others wait their turn, and their time counts from the end of its last turn. A task that stood for a day, or for its usual time where that is longer, is told all the same, once, though its ferret takes turn after turn: until then the silence is meant). **Two exceptions, both of a setting the owner makes:** where they set a limit (how many
+**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret whose task it is, or the nearest lead above the one that has it, then the ones above, and that ferret itself only where nobody leads it; not while that ferret said it waits, and never while the task [stands for a reason](#why-a-task-stands)). **Two exceptions, both of a setting the owner makes:** where they set a limit (how many
 ferrets run at once, or what a day may cost), a task at work waits for a free slot and goes on by itself when there is one; and with `dispatch: on` (off by default) a make or watch task at work that nobody holds is written `stalled`, which starts nothing.
+
+### Why a task stands
+
+Before anybody is told that nothing happens on a task, one question is asked, in one place (`packages/plugins/board/daemon/lib/board/why-stands.ts`): is
+somebody on it, or does it wait for something? The first reason that is true is the answer. A task with a reason is never `stale` and never `orphaned`, so
+the Warden's stuck work and its "nobody working on it" stay silent too, and its card and page say the reason in one plain line.
+
+| It stands because                       | The line                                         | Until                                                                                                     |
+| --------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| its project has no free place           | `Waits for a free place in its project`          | there is one: it goes on by itself                                                                        |
+| its ferret stands in the line of starts | `Waits for the computer, 2 ahead of it`          | that ferret starts; its usual time begins then                                                            |
+| another task has to be finished first   | `Waits for another task`                         | that one is finished. A wait that can never end is no such reason                                         |
+| the checks of its pull request run      | `Waits for the tests at GitHub`                  | they end, or nobody has looked at them for an hour                                                        |
+| a question about it is open             | `Waits for an answer`                            | it is answered. With no question open and no ferret left to ask one, it is no reason                      |
+| it was put off                          | `Put off until a date`                           | the date has come                                                                                         |
+| it waits for something else             | `Waits for something outside the board`          | that is freed, and only while a ferret of it lives                                                        |
+| its lead was told                       | `Its lead was told`                              | something changes on the task, or the lead's time is over (one `staleAfter`; of an orphaned task: it ends) |
+| its ferret is at work on something else | `Its ferret works on something else first`       | that ferret rests, and at most a day after the last touch, or after the word to its lead                  |
+
+Only a task that may rest for less than a day waits its turn behind another one of its ferret. When that ferret comes to rest, the task's usual time begins
+with that rest, still within the day.
+What a lead was told is the Warden's: it names it to the Board before each look, and the Board keeps it in memory alone.
 
 The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go
 ahead (below), and that a helper has ended (below). The first sight of a task is a

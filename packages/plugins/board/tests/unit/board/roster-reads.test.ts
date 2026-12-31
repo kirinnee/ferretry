@@ -54,3 +54,21 @@ describe('the board roster', () => {
     expect(counts.reads).toBe(2);
   });
 });
+
+describe('what a ferret of the roster waits for', () => {
+  test('is the words its summary shows, and nothing when it waits for nothing', async () => {
+    const line = 'waits for memory, it is next, starts by itself';
+    const all = [
+      { id: 'nova', state: 'starting', stateAt: 'now', waiting: { since: 'now', condition: line } },
+      { id: 'mara', state: 'idle', stateAt: 'now' },
+    ];
+    const liveness = new FerretsLiveness(
+      { list: async () => all, get: async () => undefined } as never,
+      { focusOfAll: async () => new Map() },
+      { run: async (_key, work) => await work() },
+    );
+    const { sessions } = await liveness.roster();
+    expect(sessions.get('nova')?.waitsFor).toBe(line);
+    expect(sessions.get('mara')).not.toHaveProperty('waitsFor');
+  });
+});

@@ -208,6 +208,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
+      leadsTold: (teller, all) => world.leadsTold.tell(teller, all),
       // The board reminds nobody: there is no reminder to name.
       remindedAt: async () => ({}),
       cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
