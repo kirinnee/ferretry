@@ -2,9 +2,9 @@
  * What Jev did before an LLM investigation, as the one compact line shown beside it — on its act in Recent
  * actions, on the investigation's own row, and in its report. Pure.
  *
- * NEVER AMBIGUOUS. The owner asked "if Jev is enabled, it means Jev executed, right?" — and it did not
- * always: the layer can be off, its cap spent, the flag one Jev never judges, the run forced. Every case
- * has its own words, and a result with no record says so rather than saying nothing.
+ * NEVER AMBIGUOUS. Jev's being enabled does not mean Jev ran: the layer can be off, its cap spent, the
+ * flag one Jev never judges, the run forced. Every case has its own words, and a result with no record
+ * says so rather than saying nothing.
  */
 
 import type { WardenJevBefore } from '../../wire.ts';

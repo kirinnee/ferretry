@@ -90,7 +90,7 @@ describe('the Board instruction', () => {
     );
   });
 
-  // The owner, 25 Dec 2026: "make sure tasks are just tasks, without loops".
+  // A task text speaks of tasks only: loops, the agenda and topics are other plugins' texts.
   test('speaks of tasks alone: of no loop, no agenda and no topic; a ferret may start helpers of its own', () => {
     expect(BOARD_RULE).not.toMatch(/loop|\brounds?\b|agenda|\bitems?\b|topic/iu);
     expect(`${WITH_ITEMS}${WITHOUT_ITEMS}${WITH_TOPICS}`).not.toMatch(/loop|\brounds?\b/iu);

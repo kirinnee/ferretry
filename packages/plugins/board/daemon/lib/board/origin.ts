@@ -5,7 +5,7 @@
  * A task is **human** when the owner asked for it:
  *
  * 1. the owner made it (the Board page, a paired device, the admin CLI);
- * 2. its ask's source names the owner (`owner`, "owner via lead jaeda", "owner (board move)"), whoever wrote
+ * 2. its ask's source names the owner (`owner`, "owner via lead <name>", "owner (board move)"), whoever wrote
  *    the task down;
  * 3. a ferret recorded it from a session the OWNER started (`session:<id>`, or the recording ferret itself
  *    when the source names no session): only the owner talks in such a session.
@@ -73,7 +73,7 @@ export const humanParentOf = (
  * Whether a PERSON asked for this task, for the surfaces that wait on the owner (the Inbox's cards to test): the
  * stricter sibling of {@link taskOrigin}. The task stores the answer ({@link decideAskedBy}, at creation); this
  * reads it from the ask's source alone, which is all a task without a stored one has: a person's only when the source
- * names the owner (the Board page's `owner (board)`, "owner via lead jaeda"). A top-level ferret's own follow-up
+ * names the owner (the Board page's `owner (board)`, "owner via lead <name>"). A top-level ferret's own follow-up
  * (`session:<lead>`, a review finding) reads as `agent` here although `taskOrigin` shows it; it stays on the Board.
  */
 export const taskAskedBy = (task: Pick<Task, 'ask'>): TaskAskedBy =>

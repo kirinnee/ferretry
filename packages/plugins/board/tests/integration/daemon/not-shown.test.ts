@@ -9,8 +9,7 @@ import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
- * The yes to a plan is seen only on an item of the ferret that leads the task (the owner, 29 Dec 2026: "they should all go through the agenda that ferrets
- * create"), over the real Board half: what becomes of a plan no item shows, and of the plan of a task that was put aside.
+ * The yes to a plan is seen only on an item of the ferret that leads the task (an ask reaches the owner as an agenda item that ferret makes itself), over the real Board half: what becomes of a plan no item shows, and of the plan of a task that was put aside.
  */
 const SPEC = [
   '# Spec',

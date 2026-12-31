@@ -1,6 +1,5 @@
 /**
- * THE TABLE (`?view=table`): one line for each task that goes on, and three things on it: its name, its type and its status (the owner, 28 Dec
- * 2026: "<task name> <status> THATS ALL"). The whole line opens the task. What was asked for stands on the task.
+ * THE TABLE (`?view=table`): one line for each task that goes on, and three things on it: its name, its type and its status. The whole line opens the task. What was asked for stands on the task.
  */
 import { SelectBox } from '@ferretry/app/ui';
 import type { ReactElement, ReactNode } from 'react';

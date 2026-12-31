@@ -35,7 +35,7 @@ export const boardTask = (id: string, extra: Record<string, unknown> = {}): Task
   CardViewSchema.parse({
     format: 1,
     id,
-    machineId: 'kirin-box',
+    machineId: 'mara-desk',
     projectId: PROJECT,
     laneId: 'doing',
     lane: 'doing',

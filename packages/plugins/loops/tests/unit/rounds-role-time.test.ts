@@ -1,5 +1,5 @@
 /**
- * A builder gets its 90 minutes and a reviewer its 45 (lizzette, 24 Dec 2026: "a real fault for Work"). The runner takes the
+ * A builder gets its 90 minutes and a reviewer its 45. The runner takes the
  * SMALLER of a role's own time (`ROUND_TIMES`: builder 90, reviewer 45) and the limit adapter's `roleMs`. The adapter used to
  * hand over the project's `run.minutes` even when nobody set it (the schema default, 30), so a builder was stopped at 30 minutes
  * and a reviewer at 30. These tests drive the REAL runner with the REAL limit adapter and a moved clock; the rig's own fake limit

@@ -4,7 +4,7 @@
  *  - `verify`: code-reading only. A verifier tries to turn it into a test or an input within its bound; if it cannot, it is a note.
  *  - `note`: listed, never blocks.
  * A SMALL note: a finding the reviewer weighed `low` is a note whatever its evidence, so no verifier is started for it, it opens no round
- * and it is never a need (the owner: "DONT nit on the reviews ok? only fix things that are truly broken, or have high impact"). Two
+ * and it is never a need: a round is spent on what is really broken or weighs a lot, not on small remarks. Two
  * things the program does not take on the reviewer's word: `goal` evidence (a goal of the plan is missed, at any weight) and the
  * lenses `security` and `data` (a lost record or a leaked secret called "low" is tried out and counts as before).
  * There is NO agreement rule: one reviewer's need is enough. C64 found 0 of 247 blocks resting only on two reviewers

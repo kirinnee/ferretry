@@ -2,10 +2,10 @@
  * WHAT THE WARDEN SEES AND SAYS ABOUT A FERRET THE OWNER DRIVES — and never does anything about.
  *
  * `detectAnomalies` leaves a driven ferret out whole, because its anomalies lead to an investigation that may restart or stop a
- * ferret, and a driven ferret is the owner's. This file is the other half (owner decision 2026-12-24, "everything runs, except the
- * idle family"): the same detector run over the driven ferrets, kept to the kinds the ONE table (`interactive-gate.ts`) lets run
+ * ferret, and a driven ferret is the owner's. This file is the other half: the same detector run over the driven ferrets, kept to the kinds the ONE table (`interactive-gate.ts`) lets run
  * for a driven ferret, and turned into ONE owner notice per ferret and wait. No key is pressed, no ferret is started, stopped or
  * moved, no investigation is raised: it is SEE and TELL, nothing else.
+ * The idle checks are not among them: a ferret a person drives may sit idle as long as its person likes.
  *
  * The table is the only rule: a kind runs here exactly when the row it belongs to says `runs`, so no `mode` check of its own sits
  * here. A driven ferret that DIED or stalled is not here at all: the sweep never hands those over, and the revive (`start-again`)

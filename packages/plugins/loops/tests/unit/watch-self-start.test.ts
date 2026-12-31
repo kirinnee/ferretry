@@ -1,5 +1,5 @@
 /**
- * A WATCH SIMPLY STARTS (owner, 29 Dec 2026: "a watch tasks should be start-able without an approval -- else the user is too invovled"). Nobody is asked: a ferret
+ * A WATCH SIMPLY STARTS. Nobody is asked: a ferret
  * starts one that wakes and runs as itself, on its own task or a task of a ferret below it, whatever runtime it has, however long it runs, however many it
  * holds, and whatever the words of the command say. What stays is not a yes: a stranger's task is refused, the one it wakes is the starter, a person's stop is a
  * stop, the lead's folder can be read, and a look through the person's GitHub account is only on the project's own repository while the person's setting allows it.

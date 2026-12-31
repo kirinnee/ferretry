@@ -138,7 +138,7 @@ const PLAIN = [
   'Log everybody out tonight.',
 ];
 
-/** Near the four and none of them: the owner said "only these four". */
+/** Near the four and none of them: only the four themselves are never tiny. */
 const BESIDE = [
   'Save the notes in a database and not in a file.',
   'Make my garden page visible to everybody and not only to me.',

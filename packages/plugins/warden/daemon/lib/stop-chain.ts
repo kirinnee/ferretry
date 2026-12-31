@@ -1,6 +1,5 @@
 /**
- * NO LOGIN HAS ROOM: EVERYBODY IN THE CHAIN HEARS IT ONCE (owner, 2026-12-25 8:28 AM PST: "bubble up to the top level, notifying
- * everyone in the chain").
+ * NO LOGIN HAS ROOM: EVERYBODY IN THE CHAIN HEARS IT ONCE, UP TO THE TOP LEVEL.
  *
  * A stop that carries a chain key (`tellLeads`) tells every live AUTONOMOUS lead above the first parent ONE passive line, "for your
  * information, no answer needed", at the look it first sees the stop. The parent is not one of them: it is asked the stop's real

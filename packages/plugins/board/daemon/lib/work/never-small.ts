@@ -241,7 +241,7 @@ const MONEY_AMOUNT =
 const MONEY_WORDS =
   /\b(?:pric(?:e|es|ed|ing)|(?<!\bin )charg(?:e|es|ed|ing)|pay(?:s|ing|ments?)?(?! attention)|paid|fees?|billing|invoices?|dollars?|euros?|(?:monthly|yearly|annual|cancel(?:s|led|ling)?(?: \w+)?) subscriptions?|subscriptions? (?:fee|plan|price|per|a (?:month|year)))\b/iu;
 
-/** What a wish speaks of, as a sentence names it. The owner: "Yes, only these four". */
+/** What a wish speaks of, as a sentence names it: exactly these four, and nothing else. */
 export type NeverTiny = 'the sign-in' | 'money' | 'deleting something' | 'going live';
 
 /** A part of a page: "the login page", "the payment button", "delete the notes column" change how it looks or reads. */

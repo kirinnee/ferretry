@@ -15,9 +15,9 @@ import { FindingSchema, type Finding } from './finding.ts';
 import { trackRepeats } from './repeats.ts';
 
 /**
- * The owner's decision of 5 November 2026 (agenda item A394, "hard stop at 6 rounds: Yes"): six rounds, then the loop stops and asks. The one
- * number: the judge and the runner read this constant, never a bare number. No run stores it, so a run without an explicit `roundCap` gets
- * the new number from its next judgement. Do not lower it again without asking the owner.
+ * A hard stop at six rounds: then the loop stops and asks. The one number: the judge and the runner read this constant,
+ * never a bare number. No run stores it, so a run without an explicit `roundCap` gets the current number from its next
+ * judgement. Do not lower it again without asking the owner.
  */
 export const DEFAULT_ROUND_CAP = 6;
 export const SAME_NEEDS_ROUNDS = 3;

@@ -532,8 +532,9 @@ export interface AutoMoveSessionMemory {
   /** Its move was refused because a turn of its own was running: nobody was told, and the next look tries again. */
   readonly atWork?: z.infer<typeof AtWorkSchema>;
   /**
-   * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
-   * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
+   * The owner was asked to approve moving it off `from` (an open or rejected proposal), and a No is never gone around.
+   * Its OWN field, because `held` is overwritten by later holds. This cache follows the live source; Asks remains
+   * authoritative across stays and never expires a No.
    */
   readonly proposed?: {
     readonly at: string;

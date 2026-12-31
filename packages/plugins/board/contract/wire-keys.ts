@@ -1,5 +1,5 @@
 /**
- * THE `task…` WIRE KEYS (O18, owner !A539: "rename all to task"). A Board answer that names a work item says
+ * THE `task…` WIRE KEYS. A Board answer that names a work item says
  * `task`/`tasks` (the `--json` of `fy board` and `fy task show`, the HTTP bodies, the `board.changed` event), where the
  * daemon's own shapes still say `task` until the identifier rename. Two directions, both here and nowhere else:
  *

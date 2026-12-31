@@ -1,6 +1,5 @@
 /**
- * Move a ferret BEFORE its login is cut off (owner, 2026-12-09: "do 95% on weekly and 5hly or the artificial $$ limit";
- * 2026-12-24: "getting close to 5h/weekly quota, move them out").
+ * Move a ferret BEFORE its login is cut off.
  *
  * The rule, all of it pure but for its ports:
  *

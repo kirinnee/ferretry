@@ -1,5 +1,5 @@
 /**
- * LOOP LIMITS (PLAN §14b, the owner's ruling on !A695: "let user control, and it should tie to project"). Two files, each a
+ * LOOP LIMITS (PLAN §14b: the person controls them, and they are tied to a project). Two files, each a
  * config collection, each written as CONFIG VALUES (the defaults live here once, never as code constants elsewhere):
  *
  *  - `config/loops.yaml`: the ONE machine safety ceiling. User-editable; it exists so a misconfigured project cannot run away.

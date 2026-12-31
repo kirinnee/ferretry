@@ -1,7 +1,7 @@
 /**
  * Block kinds and open blocks (work-model.md "Board and scheduling").
  *
- * WHY an open set: the owner wants "a good model, pretty flexible". A kind is just a string a block carries;
+ * WHY an open set: the kinds must stay free to grow. A kind is just a string a block carries;
  * the built-in list only documents which event frees each well-known kind, so a card can be given a new kind
  * (`legal-review`) without a release. The scheduler never switches on a kind to decide whether a card may
  * run: only `open` and `on` matter. The one exception is OWNER_DECISION_KINDS, which is how the owner's

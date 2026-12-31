@@ -3,8 +3,7 @@ import type { TaskId } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 
 /**
- * LOOP OR NO LOOP, AS AN OLDER BUILD KEPT IT (`state/board/loops.json`). A task knows no loop any more (the owner, 25 Dec: "make sure tasks are just tasks,
- * without loops"): its triage asks nothing, and nothing writes the file. It is still READ: the owner's own "no loop" stands, so nobody asks again what was answered.
+ * LOOP OR NO LOOP, AS AN OLDER BUILD KEPT IT (`state/board/loops.json`). A task knows no loop any more: its triage asks nothing, and nothing writes the file. It is still READ: the owner's own "no loop" stands, so nobody asks again what was answered.
  */
 export interface LoopDecisions {
   /** The decision of `task`, `undefined` when none was made, `unreadable` when the file cannot be read (then a review is asked for, as before). */

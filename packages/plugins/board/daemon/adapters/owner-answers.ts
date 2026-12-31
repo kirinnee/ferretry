@@ -125,7 +125,7 @@ export class OwnerAnswers {
   /**
    * His "build it" on the items this ferret raised since `task` was made ({@link HisPress}). The last question on an item counts,
    * and not when he wrote anything after it: those words may change what he said yes to. What he wrote BESIDE the press goes along with it as
-   * part of the order (owner, 2026-12-26: "the ferret will decide what to do").
+   * part of the order.
    */
   async presses(ferret: string, task: Task): Promise<readonly HisPress[]> {
     // One that was withdrawn or dismissed asks nothing any more, whatever he pressed on it before.

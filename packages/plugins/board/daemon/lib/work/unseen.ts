@@ -1,5 +1,5 @@
 /**
- * NOBODY ELSE HAS LOOKED AT ONE OF THE FOUR (sign-in, money, deleting, going live; the owner, 25 Dec: "Yes, only these four"). Where no
+ * NOBODY ELSE HAS LOOKED AT ONE OF THE FOUR (sign-in, money, deleting, going live). Where no
  * loop looks at such a task, no ferret finishes it and neither does the Board by itself: the owner gets one item, and only his answer ends
  * it (docs/board.md "The four, with nobody to look"). This is the ONE question every way to the end asks.
  *

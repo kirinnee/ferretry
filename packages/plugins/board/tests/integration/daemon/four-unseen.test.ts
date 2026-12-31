@@ -12,7 +12,7 @@ import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
- * The Board holds a lead back with nothing (the owner, 29 Dec 2026: "the board is really the ferret's tool"): over the real Board half, a lead moves a
+ * The Board holds a lead back with nothing (the Board is the ferrets' own tool, so what is missing is never a wall for a lead): over the real Board half, a lead moves a
  * task about sign-in, money, deleting or going live that nobody else looked at, and one whose plan nobody approved. What is missing stands in the
  * answer and in the story, never as a yes. A helper reports to its lead.
  */

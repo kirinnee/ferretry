@@ -14,7 +14,7 @@ export const WORK_KINDS = ['find-out', 'make', 'act', 'watch'] as const;
 export const WorkKindSchema = z.enum(WORK_KINDS);
 export type WorkKind = z.infer<typeof WorkKindSchema>;
 
-/** What a person and a ferret read for a kind (the owner, 27 Dec 2026: "Discovery is a task of its own"). The stored word of a Discovery stays `find-out`. */
+/** What a person and a ferret read for a kind. The stored word of a Discovery stays `find-out`. */
 const KIND_WORDS: Readonly<Record<WorkKind, string>> = {
   'find-out': 'Discovery',
   make: 'Make',

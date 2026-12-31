@@ -1444,8 +1444,7 @@ export class SpecService {
         crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
         // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo needs a yes.
         mitigation: work.origin?.kind === 'mitigation',
-        // What the owner wished for needs no second yes when it is tiny and clear, also when a loop wants its three-line plan (the owner, 24 Dec: "if it
-        // thinks its tiny, it IS tiny").
+        // What the owner wished for needs no second yes when it is tiny and clear, also when a loop wants its three-line plan.
         tinyWithLoop: work.kind === 'make' && idea === 'owner' && tinyAndClear(work.triage),
       },
       markdown,

@@ -59,8 +59,8 @@ export const askedAt = (task: Pick<Task, 'history' | 'facts'>): string | undefin
   factsOf(task).askedAt ?? factsFromHistory(task.history).askedAt;
 
 /**
- * The task with what the owner wrote since it was made ADDED to its ask, never in place of the first words: "can we delete the old accounts?" and then "yes,
- * go" is about deleting. A name nobody chose is made anew from the last message that has words enough for one.
+ * The task with what the owner wrote since it was made ADDED to its ask, never in place of the first words: the first words say what the work is, and a
+ * later short yes does not. A name nobody chose is made anew from the last message that has words enough for one.
  */
 export const askedLater = (task: Task, later: readonly HisMessage[], limit: number): Task => {
   if (!forFirstMessage(task) || later.length === 0) return task;

@@ -1,7 +1,7 @@
 /**
  * DISCOVERY: the phase between triage and the spec that nails down what triage only guessed (`work-model.md` "Discovery").
  *
- * It runs one or more INQUIRIES. There are SIX kinds (the owner's open "six or nine" question is decided as six): each
+ * It runs one or more INQUIRIES. There are SIX kinds: each
  * folded kind is a named VARIANT inside its parent's template, so a weaker model has one fewer thing to choose between.
  * It ends `clear`, `inconclusive` or `fanned-out`; it is done when no blocking assumption is left open.
  */

@@ -2,7 +2,7 @@
  * NOBODY CAN TAKE IT: a ferret that is CUT at its login's limit, whose login no other login can replace, is one open stop of the
  * Warden's stops ladder (`contract/stops.ts`): its lead is asked first, then the next above, then the ferret the owner drives,
  * and only then ONE item for the owner, with when the limit resets, what the other logins said and the choices (wait for the
- * reset, move it anyway, stop it). Owner, 2026-12-24: "if cannot move out, propagate to parent etc etc".
+ * reset, move it anyway, stop it). A ferret that cannot be moved off its login is passed up that chain.
  *
  * This file makes that stop and reports it; `auto-move-service.ts` calls it once the episode is known. It decides nothing else:
  * who is asked, for how long and when the owner is due belong to the ladder. A ferret that is only NEAR its limit is not cut and is
