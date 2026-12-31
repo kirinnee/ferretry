@@ -30,6 +30,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** The proposals a sweep at `NOW` raises carry this episode (a limit that shows no reset time: the hour it was seen). */
 const EPISODE = `h${String(Math.floor(NOW / HOUR))}`;
+/** The question for a pair that is not allowed (a switch is off) is marked soft: it is looked at again and goes when the pair is allowed. */
+const SOFT_EPISODE = `${EPISODE}-soft`;
 
 const config = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig => ({
   ...DEFAULT_WARDEN_CONFIG,
@@ -535,7 +537,7 @@ describe('WardenAutoMoveService.run', () => {
         from: 'claude-a-wrapper',
         to: 'claude-b-wrapper',
         trigger: 'rate_limited',
-        episode: EPISODE,
+        episode: SOFT_EPISODE,
         because: 'claude-a-wrapper hit its usage limit',
       },
     ]);
@@ -2436,7 +2438,8 @@ describe('WardenAutoMoveService.run between logins the owner allowed', () => {
     const result = await sweep();
 
     // Assert
-    should(reads).equal(2);
+    // The sweep, the move, and the one read the card is drawn from.
+    should(reads).equal(3);
     should(recorded.moves).deepEqual([]);
     should(recorded.proposed.map(proposal => [proposal.from, proposal.to])).deepEqual([
       ['claude-a-wrapper', 'claude-b-wrapper'],
@@ -5148,7 +5151,7 @@ describe('the No to a question at a full login is kept for the login and its lim
     await later.sweep(NOW + 3 * HOUR, config(), [limited('f2', 'rate_limited', 'claude-a-wrapper', NOW + 8 * HOUR)]);
 
     // Assert
-    should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}`);
+    should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}-soft`);
   });
 
   it('should NOT hold a later limit of the same login behind a No that was given for an earlier one, while the ferret that was asked still stands there', async () => {
@@ -5170,7 +5173,7 @@ describe('the No to a question at a full login is kept for the login and its lim
 
     // Assert: f2 is asked about the new limit; no No was written for it
     should(later.recorded.proposed.map(each => `${each.sessionId}:${each.episode}`)).containEql(
-      `f2:r${String(NOW + 8 * HOUR)}`,
+      `f2:r${String(NOW + 8 * HOUR)}-soft`,
     );
     should(Object.keys((later.recorded.ledger as AutoMoveMemory).loginNo ?? {})).not.containEql(
       `claude-a-wrapper|r${String(NOW + 8 * HOUR)}`,
