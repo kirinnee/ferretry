@@ -40,6 +40,12 @@ const answered = (over: Partial<NoticeTakeResponse> = {}): NoticeTakeResponse =>
   ...over,
 });
 
+/** The board, where no task is named. */
+const NO_TASKS = {
+  gateway: { act: async () => await Promise.reject(new Error('no task was named')) },
+  own: 'nova',
+};
+
 describe('fy notice ls', () => {
   test('says when nothing waits', () => {
     expect(noticeLines({ at: AT, notices: [] })).toEqual(['no pull request waits']);
@@ -107,20 +113,77 @@ describe('fy notice take and wait', () => {
     const { client, calls, out, output } = rig(
       answered({ taken: [notice({ taken: { by: 'x', at: AT, until: LATER } })], over }),
     );
-    expect(await takeNotices(client, output, ['41', 'N40'], { json: false })).toBe(0);
+    expect(await takeNotices(client, output, NO_TASKS, ['41', 'N40'], { json: false })).toBe(0);
     expect(calls).toEqual([['POST /v1/board/notices/take', { body: { notices: [41, 40] } }]]);
     expect(out).toEqual([`41  acme/app#12: taken until ${LATER}`, '40  acme/app#11: over already, nothing to do']);
   });
 
   test('exits 1 for a number that is not the caller’s', async () => {
     const { client, out, output } = rig(answered({ unknown: [9] }));
-    expect(await takeNotices(client, output, ['9'], { json: true })).toBe(1);
+    expect(await takeNotices(client, output, NO_TASKS, ['9'], { json: true })).toBe(1);
     expect(out.at(-1)).toStartWith('! no notice of yours: 9');
+  });
+
+  const tasks = (cards: Readonly<Record<string, object | Error>>) => {
+    const asked: unknown[] = [];
+    const act = async (id: string, request: unknown) => {
+      asked.push([id, request]);
+      const card = cards[id];
+      if (card instanceof Error) throw card;
+      return { card: { id, dropped: null, lane: 'doing', ...card } } as never;
+    };
+    return { asked, own: { gateway: { act }, own: 'nova' } };
+  };
+  const refusal = (code: string) => Object.assign(new Error('the task is not yours'), { code });
+
+  test('takes tasks beside the numbers, with a note in the story of each, and says what became of them', async () => {
+    const { client, calls, out, output } = rig(answered({ unknown: [] }));
+    const { asked, own } = tasks({ F13: { dropped: { reason: 'no' } }, F14: { lane: 'done' } });
+    expect(await takeNotices(client, output, own, ['F12', '&F13', 'F14', 'F12', '41'], { json: false })).toBe(0);
+    expect(asked).toEqual(['F12', 'F13', 'F14'].map(id => [id, { action: 'note', text: 'I have it' }]));
+    expect(calls).toEqual([['POST /v1/board/notices/take', { body: { notices: [41] } }]]);
+    expect(out).toEqual([
+      '&F12: you have it, for as long as you work and two hours more',
+      '&F13: over already, nothing to do',
+      '&F14: over already, nothing to do',
+    ]);
+  });
+
+  test('asks nothing about notices when only tasks are named, and prints them as JSON', async () => {
+    const { client, calls, out, output } = rig(answered());
+    expect(await takeNotices(client, output, tasks({}).own, ['F12'], { json: true })).toBe(0);
+    expect(calls).toEqual([]);
+    expect(JSON.parse(out[0] ?? '')).toMatchObject({ taken: [], tasks: [{ id: 'F12', is: 'taken' }] });
+  });
+
+  test('exits 1 for a task that is not the caller’s, takes the others, and says why', async () => {
+    const { client, out, output } = rig(answered());
+    const { own } = tasks({ F9: refusal('forbidden') });
+    expect(await takeNotices(client, output, own, ['F9', 'F10'], { json: false })).toBe(1);
+    expect(out).toEqual([
+      '&F10: you have it, for as long as you work and two hours more',
+      '! &F9: the task is not yours (forbidden)',
+    ]);
+  });
+
+  test('a failure that is no refusal is no answer', async () => {
+    const { client, output } = rig(answered());
+    const { own } = tasks({ F9: new Error('no daemon') });
+    await expect(takeNotices(client, output, own, ['F9'], { json: false })).rejects.toThrow('no daemon');
+  });
+
+  test('is a word of a ferret: a person is told to give the task to one', async () => {
+    const { client, output } = rig(answered());
+    const { asked, own } = tasks({});
+    await expect(takeNotices(client, output, { ...own, own: undefined }, ['F9'], { json: false })).rejects.toThrow(
+      'fy task assign',
+    );
+    expect(asked).toEqual([]);
   });
 
   test('a wait says for how long and why', async () => {
     const { client, calls, output } = rig(answered());
-    await takeNotices(client, output, ['41'], { json: false, wait: { until: '2h', why: 'the release goes first' } });
+    await takeNotices(client, output, NO_TASKS, ['41'], { json: false, wait: { until: '2h', why: 'the release goes first' } });
     expect(calls).toEqual([
       ['POST /v1/board/notices/take', { body: { notices: [41], waitMinutes: 120, why: 'the release goes first' } }],
     ]);
@@ -129,6 +192,7 @@ describe('fy notice take and wait', () => {
   test.each([
     [[], undefined, 'name the number'],
     [['x1'], undefined, 'not the number of a notice'],
+    [['F12'], { until: '2h', why: 'a' }, 'fy signal waiting'],
     [['41'], { until: '2h', why: ' ' }, '--why'],
     [['41'], { until: '2h', why: undefined }, '--why'],
     [['41'], { until: '25h', why: 'a' }, '--until'],
@@ -137,7 +201,7 @@ describe('fy notice take and wait', () => {
   ])('refuses %p with %p', async (words, wait, said) => {
     const { client, calls, output } = rig(answered());
     await expect(
-      takeNotices(client, output, words, { json: false, ...(wait === undefined ? {} : { wait }) }),
+      takeNotices(client, output, NO_TASKS, words, { json: false, ...(wait === undefined ? {} : { wait }) }),
     ).rejects.toThrow(said);
     expect(calls).toEqual([]);
   });

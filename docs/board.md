@@ -542,7 +542,7 @@ it became true: every look at GitHub hands over the whole truth again (`PullNoti
 - **Who hears it**: the ferret that owns the task; where that one ended for good, its lead, and so on up; for a pull request somebody follows, that ferret. An interactive lead is woken like any other, by a message from Ferretry's Board, never as the
   owner. A ferret that ended by itself is started again for it, one that somebody stopped is not.
 - **One message for everything.** A new notice waits a minute for others of the same ferret.
-- **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the task says to the owner that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
+- **Told is not taken.** `fy notice take 41` says "I have it" (of a task: [A ferret has it](#a-ferret-has-it)); doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the task says to the owner that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
   at most 24 hours. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it, and who has it now (told, told twice, its lead, the owner); a person sees everything.
 - **Who may take**: the ferret it waits for or was told to, those above it, and a person. Any other gets "no notice of yours".
 - **Not taken in time goes one step further** (`daemon/lib/notices/way-up.ts`). The time is `notices.takeWithin` in `config/board.yaml` (10 minutes), counted from the delivery, for a ferret at work from the end of its turn, and never longer than two hours.
@@ -1270,22 +1270,53 @@ the Warden's stuck work and its "nobody working on it" stay silent too, and its 
 
 | It stands because                                | The line                                                         | Until                                                                                                                    |
 | ------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| a ferret said that it has it | `Nova has it` | that word is over (below) |
 | its project has no free place                    | `Waits for a free place in its project`                          | there is one: it goes on by itself. One whose start was refused waits for no place, until somebody moves it              |
 | its ferret stands in the line of starts          | `Waits for the computer, 2 ahead of it`                          | that ferret starts; its usual time begins then                                                                           |
 | the Board tries again to start one               | `Waits for the computer, and starts by itself`                   | there is room. When it has not tried for an hour, it is no reason                                                        |
 | another task has to be finished first            | `Waits for another task`                                         | that one is finished. A wait that can never end is no such reason                                                        |
 | the checks of its pull request run               | `Waits for the tests at GitHub`                                  | they end, or nobody has looked at them for an hour                                                                       |
-| a question about it is open                      | `Waits for an answer`                                            | it is answered. With no question open and no ferret left to ask one, it is no reason                                     |
+| a question about it is open | `Waits for an answer` | it is answered |
+| it says it waits for the owner, and no question is open | `Waits for an answer` | a day after the last touch of the task; then its lead hears that nobody was asked. With no ferret left to ask one, it is no reason |
 | it was put off                                   | `Put off until a date`                                           | the date has come                                                                                                        |
-| it waits for something else                      | `Waits for something outside the board`                          | that is freed, and only while a ferret of it lives                                                                       |
+| it waits for something else | `Waits for something outside the board` | that is freed, and a day at most after the last touch of the task, and only while a ferret of it lives. One that was put off as well waits until that date |
 | its ferret said that it waits, or works for long | `Its ferret waits until Mar 4, 4:00 PM PST`, or for whom or what | that hour, and a day at most after the last touch of the task, also when the word is said again                          |
-| its lead was told                                | `Its lead was told`                                              | something changes on the task, that lead ends, or its time is over (one `staleAfter`; an orphaned task has no such time) |
+| its lead was told                                | `Its lead was told`                                              | something changes on the task, that lead ends, or it had its ten minutes (below) |
 | its ferret is at work on something else          | `Its ferret works on something else first`                       | that ferret rests, and at most a day after the last touch, or after the word to its lead                                 |
 
 Only a task that may rest for less than a day waits its turn behind another one of its ferret. When that ferret comes to rest, the task's usual time begins
 with that rest, still within the day.
 The Warden forgets a task that waits for something: when that is over it counts anew.
 What a lead was told is the Warden's: it names it to the Board before each look, and the Board keeps it in memory alone.
+
+### A ferret has it
+
+`fy notice take F12` says "I have it" of a task; several tasks and the numbers of notices may stand in one line. It is a note in the task's
+story, `I have it`, by that ferret: no new kind of event, so an older build reads it. Whoever may write a note on the task may say it; a person gives the task to a ferret instead.
+While the word holds, nobody is told that nothing happens on the task (`daemon/lib/board/have-it.ts`). It holds for two hours after the last sign of work of that ferret, whatever it works on,
+and it always has an end:
+
+| What happens                                        | What becomes of the word                                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| the ferret ends, whoever ended it                   | over, unless it is back within a minute                                                     |
+| its lead is told that it hangs or rests             | over, until it says it anew                                                                 |
+| it moves to another login                           | stays; when the move fails the ferret has ended                                             |
+| the task goes to another ferret or lead             | over; the new one says it anew. A copy of a ferret does not have it                         |
+| the task moves a stage, is parked, blocked or ended | over                                                                                        |
+| the ferret waits on purpose                         | holds until the hour it named                                                               |
+| it rests                                            | over after two hours                                                                        |
+| a day in which nothing happened on the task         | over, whatever the ferret did, and however many ferrets said it in turn: the day is the task's |
+| Ferretry starts again                               | stays, with the same end                                                                    |
+| the computer sleeps                                 | that time does not count                                                                    |
+
+The word is no touch of the task, and its end is no message. The task goes its usual way: when it stands still, the next lead above the ferret that had it hears it once. After a
+day the lead that was told of it may say it anew, and then a new day begins.
+
+**From lead to lead.** Whoever is told that a task stands has ten minutes of its own time to say that it has it, to give it to a ferret or to drop it. They never end in the middle
+of a turn, begin anew at the end of its first turn after the message, and two hours are the most (`leadTime` in `packages/plugins/warden/daemon/lib/lead.ts`, the one rule for every such message).
+Then the next lead above hears it, each of them once; with none left it is a line of the one item before the owner.
+A lead that was told that a ferret rests or hangs has heard of every task of that ferret (`ferret-letters.ts` there): it gets no second message about them, and when their time comes the lead above it
+is the next. Something that happens on a task, or a ferret that says it has it, begins anew.
 
 The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go
 ahead (below), and that a helper has ended (below). The first sight of a task is a
