@@ -17,8 +17,10 @@
 .fy-item__full-name {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* A name too long for the bar slides sideways, never ends with dots. */
+  overflow-x: auto;
+  scrollbar-width: none;
+  text-overflow: clip;
   white-space: nowrap;
   font-weight: var(--weight-strong);
 }
@@ -54,8 +56,13 @@
   padding-top: 0;
 }
 .fy-frame:has([data-reading-full]) .fy-drawer:not(.fy-drawer--overlay),
-.fy-frame:has([data-reading-full]) .fy-side {
+.fy-frame:has([data-reading-full]) .fy-side,
+.fy-frame:has([data-reading-full]) :is(.fy-ferret-side, .fy-resize--ferret-side) {
   display: none;
+}
+/* The head that went away leaves no room for a design's own row of pages (the board's sticky row reads this number): it sticks right under our bar. */
+.fy-ask-sheet:has([data-reading-full]) {
+  --fy-head-over: 44px !important;
 }
 /* The text stays no wider than is good to read, in the middle, with the answers and the message box under it. */
 .fy-item[data-reading-full] .fy-item__panel,
@@ -63,6 +70,10 @@
   width: 100%;
   max-width: min(var(--ask-measure), 46rem);
   margin-inline: auto;
+}
+/* A design with several pages keeps its list of pages beside the text: there the item's own measure, the whole screen, not the cap of one column. */
+.fy-item[data-reading-full] .fy-item__panel:has(.fy-work-doc[data-pages]) {
+  max-width: var(--ask-measure);
 }
 .fy-ask-sheet:has([data-reading-full]) > :is(.fy-ask-head, .fy-ask-state),
 .fy-ask-sheet:has([data-reading-full]) .fy-item[data-item-type],

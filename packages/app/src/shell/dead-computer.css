@@ -119,19 +119,29 @@
   inset-inline-end: 0;
   display: grid;
   place-items: center;
-  width: var(--target-floor, 44px);
-  height: var(--target-floor, 44px);
+  /* A mouse has no finger floor (the token is 0 there): the X keeps a size of its own, 2 rem at the least. */
+  width: max(var(--target-floor, 44px), 2rem);
+  height: max(var(--target-floor, 44px), 2rem);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--fg-soft);
   cursor: pointer;
 }
-.fy-dead__more {
+.fy-dead__bar .fy-dead__more {
   display: none;
 }
 .fy-dead__short {
   display: none;
+}
+.fy-dead__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.fy-dead__tail {
+  flex: none;
+  white-space: pre;
 }
 /* ON A PHONE the bar is ONE line of 44 px: the sentence (one line), Try again, "More" and the X. The other ways wait behind "More" (a longer bar
    only when asked for), so the bar never grows into a block over the page's own controls. */
@@ -154,7 +164,8 @@
   /* The short words on the one line (nothing cut off with dots: a name too long for the line is clipped, never ended with "…"), the whole sentence
      under "More". */
   .fy-dead__bar:not([data-more]) .fy-dead__short {
-    display: inline;
+    display: flex;
+    max-width: 100%;
   }
   .fy-dead__bar:not([data-more]) .fy-dead__full {
     display: none;
@@ -182,7 +193,7 @@
     flex: none;
     min-height: var(--target-floor, 44px);
   }
-  .fy-dead__more {
+  .fy-dead__bar .fy-dead__more {
     display: inline-flex;
     flex: none;
     align-items: center;
