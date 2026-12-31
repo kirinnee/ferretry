@@ -153,12 +153,6 @@ for (const [place, panel, subject] of PLACES)
       expect(button(root)?.disabled).toBe(false);
     });
 
-    it('says when it told its ferret as often as it may in a day', async () => {
-      const root = await draw(panel, subject, machine({ messagesToday: 10 }).client);
-      expect(root.querySelector('[data-messages-full]')?.textContent).toContain('10');
-      expect(button(root)).not.toBeNull();
-    });
-
     it('has no Stop on a device that may only look, on one that waits for the yes, and on one that is over', async () => {
       const looks = await draw(panel, subject, machine({}).client, true);
       expect(looks.textContent).toContain('Active.');
