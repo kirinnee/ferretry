@@ -13,7 +13,7 @@ import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/
 import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
 import { ActionButton } from '../ui/action-button.tsx';
-import { Loading, useHeldLoading } from '../ui/loading.tsx';
+import { Loading } from '../ui/loading.tsx';
 import { Reported } from '../ui/reported.tsx';
 import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../loading/panels.tsx';
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
@@ -220,11 +220,8 @@ export function PluginView({
   const blocked = runtime.blockedLine(daemon, plugin);
   const page = aside !== true && (section === 'screens' || section === 'settings');
   // Still waiting for the daemon to say what it offers: a loader, not a sentence per view (a page of panels was a stack of
-  // them). Held steady (`useHeldLoading`): never shown for a fast answer, never blinked off and on for a slow one.
+  // them), and it leaves WITH the wait: a page that is there is never kept back for a loader (`loading.tsx`).
   const waiting = blocked !== undefined && runtime.waiting(daemon, plugin);
-  const said = useRef(blocked);
-  if (waiting) said.current = blocked;
-  const held = useHeldLoading(waiting);
   // The view this plugin has ALREADY drawn here. A plugin that has drawn is not swapped for the fallback while its daemon is
   // only QUIET: the swap unmounted the whole view, composer included, and it came back fresh (chips lost, every mount
   // effect run again). Its tree stays in place and the reason is said in a line above it. Only two states are quiet: the
@@ -269,7 +266,7 @@ export function PluginView({
   }
   if (kept === undefined) {
     // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
-    if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
+    if (waiting) return fallback === undefined ? <Waiting page={page} label={blocked ?? 'Loading…'} /> : fallback;
     if (blocked !== undefined) {
       // Only the contract of Updates differs on a computer older than this app: the one page that could update it is a line with no
       // way to do so. The door answers across builds, so the press is drawn here (`UpdatesBehind`).

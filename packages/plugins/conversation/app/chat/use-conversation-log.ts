@@ -6,6 +6,7 @@ import { readConversationAround, readConversationPage, readConversationRecord } 
 import { ConversationBodies } from './conversation-bodies.ts';
 import { readConversationRows } from './conversation-rows.ts';
 import { ConversationProjection } from './conversation-projection.ts';
+import { rowsTogether } from './rows-together.ts';
 
 /**
  * How long after each answer "gone" the log is asked for again; the last one repeats. A machine that has just started says it
@@ -68,16 +69,17 @@ export function useConversationLog(
     history.start();
     if (sync === undefined) return () => history.stop();
     sync.register('conversation', value => readConversationRows(value) !== undefined);
-    const read = (): void => {
-      const object = sync.store.get(id);
-      if (object !== undefined) history.accept(object);
-    };
-    const cancel = sync.store.subscribe(read);
+    const rows = rowsTogether(
+      () => sync.store.get(id),
+      object => history.accept(object),
+    );
+    const cancel = sync.store.subscribe(rows.heard);
     const release = sync.acquire();
     const leave = sync.store.follow(id);
-    read();
+    rows.heard();
     return () => {
       cancel();
+      rows.stop();
       leave();
       release();
       history.stop();
