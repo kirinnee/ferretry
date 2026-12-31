@@ -16,7 +16,8 @@ part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 re
 every example of the guide must pass `fy render check` and draw.
 An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
 own thread, so it is drawn only near the screen, one at a time, and only while the page has time for it (`drawing-room.ts`, which a `chart` stands in too): 1.5 seconds at once,
-filled again at a tenth of the time that passes. One that finds none left is a button, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+filled again at a tenth of the time that passes. One that finds none left keeps its place and is drawn by itself when there is
+time again; where that is more than a second it has a button meanwhile, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **A `compare`, `diff`,
 `sequence`, `stats` or `timeline` fence is drawn by Durian** where it reads as the part with no mistake in it; one that does not (an old message that

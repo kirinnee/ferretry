@@ -26,13 +26,14 @@ function Counted({
 }) {
   const began = room.now();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the drawing of a block is the dear one, once for each block
-  useLayoutEffect(() => room.later(() => took(room.now() - began)), [of]);
+  useLayoutEffect(() => room.later(() => took(room.now() - began), 0), [of]);
   return children;
 }
 
 /**
  * A DRAWING THAT IS DEAR FOR THE PAGE: made when it comes near the screen, one after the other, and only while the page has room for it
- * (`drawing-room.ts`). Until then a place holds about its room; where there is none left, a button makes it.
+ * (`drawing-room.ts`). Until then a place holds about its room. One that has to wait is drawn by itself when there is room again, and has a button
+ * meanwhile, which makes it at once.
  */
 export function DrawnInTurn({
   of,
@@ -49,13 +50,13 @@ export function DrawnInTurn({
 }) {
   const place = useRef<HTMLDivElement | null>(null);
   const turn = useRef<DrawingTurn | null>(null);
-  const [state, setState] = useState<'far' | 'drawn' | 'full'>('far');
+  const [state, setState] = useState<'far' | 'waits' | 'drawn'>('far');
   useEffect(() => () => turn.current?.leave(), []);
   useEffect(() => {
     const element = place.current;
     if (element === null) return undefined;
     const come = (): void => {
-      turn.current ??= room.ask(free => setState(free ? 'drawn' : 'full'));
+      turn.current ??= room.ask(free => setState(free ? 'drawn' : 'waits'));
     };
     if (typeof IntersectionObserver === 'undefined') return come();
     const observer = new IntersectionObserver(
@@ -81,18 +82,22 @@ export function DrawnInTurn({
         {children}
       </Counted>
     );
-  if (state === 'far') return <div className="fy-hm-drawing-far" ref={place} />;
   return (
-    <button
-      className="btn btn-s"
-      data-fy-drawing-full=""
-      onClick={() => {
-        turn.current = null;
-        setState('drawn');
-      }}
-      type="button"
-    >
-      {`Draw the ${what}`}
-    </button>
+    <div className="fy-hm-drawing-far" ref={place}>
+      {state === 'far' ? null : (
+        <button
+          className="btn btn-s"
+          data-fy-drawing-waits=""
+          onClick={() => {
+            turn.current?.leave();
+            turn.current = null;
+            setState('drawn');
+          }}
+          type="button"
+        >
+          {`Draw the ${what}`}
+        </button>
+      )}
+    </div>
   );
 }

@@ -97,31 +97,34 @@ describe('an animation', () => {
   });
 });
 
-/** A room where every drawing takes a second: the clock jumps when the page breathes after one, and not when the next is let in. */
+/** A room where every drawing takes a second: the clock jumps when the page breathes after one, and by what a wait asked for. */
 function slowRoom() {
   let now = 0;
   let drawing = true;
-  const waiting: (() => void)[] = [];
+  const waiting: { readonly run: () => void; readonly ms: number }[] = [];
   const room = drawingRoom(
     () => now,
-    run => void waiting.push(run),
+    (run, ms) => void waiting.push({ run, ms }),
   );
   return {
     room,
-    /** What waits for the page to breathe runs. Whether anything did. */
-    breathe: () => {
-      const run = waiting.shift();
-      if (run === undefined) return false;
-      if (drawing) now += 1_000;
-      drawing = !drawing;
-      run();
-      return true;
+    /** What waits for the page to breathe runs, or what waits for room. How long it waited, or nothing where nothing did. */
+    breathe: (): number | undefined => {
+      const next = waiting.shift();
+      if (next === undefined) return undefined;
+      now += next.ms;
+      if (next.ms === 0) {
+        if (drawing) now += 1_000;
+        drawing = !drawing;
+      }
+      next.run();
+      return next.ms;
     },
   };
 }
 
 describe('the time animations may take of the page', () => {
-  it('lets one in at a time, and those that find no room are the button', async () => {
+  it('lets one in at a time, and those that find no room are drawn by themselves when there is some', async () => {
     const [block] = mustRead(TAP, 'p-').doc.blocks as readonly AnimationBlock[];
     if (block === undefined) throw new Error('no animation was read');
     const { room, breathe } = slowRoom();
@@ -135,65 +138,102 @@ describe('the time animations may take of the page', () => {
     const standing = () => [
       container.querySelectorAll('[data-fy-animation]').length,
       container.querySelectorAll('.fy-hm-drawing-far').length,
-      container.querySelectorAll('[data-fy-drawing-full]').length,
+      container.querySelectorAll('[data-fy-drawing-waits]').length,
     ];
-    expect(standing()).toEqual([1, 4, 0]);
     const breath = async () => {
-      let went = false;
+      let waited: number | undefined;
       await interact(() => {
-        went = breathe();
+        waited = breathe();
       });
-      return went;
+      return waited;
     };
+    expect(standing()).toEqual([1, 4, 0]);
     // The first is counted, and only then the second is let in.
     await breath();
     expect(standing()).toEqual([1, 4, 0]);
     await breath();
     expect(standing()).toEqual([2, 3, 0]);
-    while (await breath());
-    expect(standing()).toEqual([2, 0, 3]);
-    // A press draws it all the same.
-    await interact(() => container.querySelector<HTMLButtonElement>('[data-fy-drawing-full]')?.click());
-    expect(standing()).toEqual([3, 0, 2]);
+    await breath();
+    await breath();
+    // No room for the other three: each keeps its place, and has a button meanwhile.
+    expect(standing()).toEqual([2, 3, 3]);
+    // A press draws one at once.
+    await interact(() => container.querySelector<HTMLButtonElement>('[data-fy-drawing-waits]')?.click());
+    expect(standing()).toEqual([3, 2, 2]);
+    // Nobody presses the others.
+    let longest = 0;
+    for (let waited = await breath(); waited !== undefined; waited = await breath())
+      longest = Math.max(longest, waited);
+    expect(standing()).toEqual([5, 0, 0]);
+    expect(longest).toBeGreaterThan(1_000);
+    expect(longest).toBeLessThanOrEqual(15_001);
     await unmount();
   });
 
-  it('is spent by what was drawn, comes back at a tenth of the time that passes, and is never more than at first', () => {
+  it('is spent by what was drawn, and comes back at a tenth of the time that passes, never more than at first', () => {
     let now = 0;
+    const later: { readonly run: () => void; readonly ms: number }[] = [];
     const room = drawingRoom(
       () => now,
-      run => run(),
+      (run, ms) => (ms === 0 ? run() : void later.push({ run, ms })),
     );
     const asks = () => {
-      let free: boolean | undefined;
-      const turn = room.ask(answer => {
-        free = answer;
-      });
-      return { free: () => free, turn };
+      const told: boolean[] = [];
+      return { told, turn: room.ask(free => void told.push(free)) };
+    };
+    /** Time passes until what waits runs. */
+    const pass = () => {
+      const next = later.shift();
+      now += next?.ms ?? 0;
+      next?.run();
+      return next?.ms;
     };
     const first = asks();
     const second = asks();
-    expect([first.free(), second.free()]).toEqual([true, undefined]);
+    expect([first.told, second.told]).toEqual([[true], []]);
     first.turn.took(1_000);
-    expect(second.free()).toBe(true);
+    expect(second.told).toEqual([true]);
     const third = asks();
+    const fourth = asks();
     second.turn.took(1_000);
-    expect(third.free()).toBe(false);
-    now += 4_900;
-    expect(asks().free()).toBe(false);
-    now += 200;
-    const later = asks();
-    expect(later.free()).toBe(true);
-    // One that goes before it was drawn gives its turn to the next, and one that waits leaves the line.
-    const gone = asks();
-    const next = asks();
-    gone.turn.leave();
-    later.turn.leave();
-    expect([gone.free(), next.free()]).toEqual([undefined, true]);
-    next.turn.leave();
+    expect([third.told, fourth.told]).toEqual([[false], [false]]);
+    // One that leaves the line is told nothing more.
+    third.turn.leave();
+    expect(pass()).toBe(5_001);
+    expect([third.told, fourth.told]).toEqual([[false], [false, true]]);
+    // One that goes while it is drawn gives its turn to the next.
+    const fifth = asks();
+    fourth.turn.leave();
+    expect(fifth.told).toEqual([true]);
+    // A wait of less than a moment is told to nobody.
+    fifth.turn.took(50);
+    const sixth = asks();
+    expect(sixth.told).toEqual([]);
+    expect(pass()).toBeLessThan(1_000);
+    expect(sixth.told).toEqual([true]);
+    sixth.turn.leave();
     now += 1_000_000;
     room.took(1_500);
-    expect(asks().free()).toBe(false);
+    expect(asks().told).toEqual([]);
+    pass();
+  });
+
+  it('counts no more than fifteen seconds of waiting for one drawing, whatever the clock of a page that was put away says', () => {
+    let now = 0;
+    const room = drawingRoom(
+      () => now,
+      (run, ms) => (ms === 0 ? run() : undefined),
+    );
+    const told: boolean[] = [];
+    const ask = () => room.ask(free => void told.push(free));
+    const first = ask();
+    now += 600_000;
+    first.took(600_000);
+    const second = ask();
+    now += 20_000;
+    second.leave();
+    ask();
+    expect(told).toEqual([true, false, true]);
   });
 
   it('is not spent again on a new reading that says the same', async () => {
@@ -201,14 +241,14 @@ describe('the time animations may take of the page', () => {
     const { room, breathe } = slowRoom();
     const view = await mount(inShell(<LateAnimation block={read()} room={room} />) as never);
     await interact(() => {
-      while (breathe());
+      while (breathe() !== undefined);
     });
     const stage = view.container.querySelector('.eng-stage');
     expect(stage).not.toBeNull();
     await view.render(inShell(<LateAnimation block={read()} room={room} />) as never);
     expect(view.container.querySelector('.eng-stage')).toBe(stage);
     // Nothing waits to be counted.
-    expect(breathe()).toBe(false);
+    expect(breathe()).toBeUndefined();
     await view.unmount();
   });
 });

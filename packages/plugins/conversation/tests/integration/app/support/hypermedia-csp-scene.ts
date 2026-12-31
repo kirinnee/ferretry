@@ -558,6 +558,47 @@ export function defineCspSuite(slice: CspSlice): void {
       }, 60_000);
     });
 
+    describe('many charts in one answer (phone)', () => {
+      const FENCE = '`'.repeat(3);
+      const chart = (kind: string, name: string): string =>
+        `${FENCE}chart\nkind: ${kind}\ntitle: ${name}\nx: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]\nseries:\n  - { name: Roses, data: [12, 4, 8, 9, 3, 5, 7] }\n  - { name: Herbs, data: [2, 6, 3, 1, 8, 4, 2] }\n${FENCE}`;
+      const KINDS = ['bar', 'line', 'area', 'pie', 'bar', 'line', 'radar', 'doughnut'];
+      const text = KINDS.map((kind, at) => `Bed ${String(at)}.\n\n${chart(kind, `Water ${String(at)}`)}`).join('\n\n');
+
+      it('are all drawn without a press on a phone four times slower than this computer, scrolled through at once', async () => {
+        const visit = await open('text=');
+        try {
+          const throttle = await visit.page.context().newCDPSession(visit.page);
+          await throttle.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+          await visit.page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            text,
+          );
+          expect(
+            await until(
+              visit.page,
+              "document.querySelectorAll('.fy-hm-drawing-far, .dh-doc .chart').length === 8",
+              30_000,
+            ),
+          ).toBe(true);
+          await visit.page.evaluate(async () => {
+            for (const place of document.querySelectorAll('[data-dh-part="chart"]')) {
+              place.scrollIntoView();
+              await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+            }
+          });
+          const drawn = await until(visit.page, "document.querySelectorAll('.dh-doc .chart svg').length >= 8", 20_000);
+          const left = await visit.page.evaluate(
+            () => document.querySelectorAll('.fy-hm-drawing-far, [data-fy-drawing-waits]').length,
+          );
+          expect({ drawn, left }).toEqual({ drawn: true, left: 0 });
+          await expectClean(visit, 'eight charts');
+        } finally {
+          await visit.close();
+        }
+      }, 90_000);
+    });
+
     describe('the card of a citation in a chat with a composer (phone)', () => {
       const FENCE = '`'.repeat(3);
       const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
