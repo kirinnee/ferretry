@@ -1,45 +1,36 @@
 /**
  * The `conversation.modes` panel `ferret-topics-mode`: the "Topics" switch for one ferret, beside Agenda's and Work's. Read and set through
  * `GET|PATCH /v1/ferrets/:ferretId/topics-mode`; the daemon decides who may set it and its sentence ("from your next message on") is the line under it.
- * A helper follows its lead and shows no switch. A first reading that failed says so and can be asked for again.
+ * A helper follows its lead and shows no switch. A first reading that failed says so and can be asked for again. What this device keeps of both
+ * reads stands at once (`useKeptRead`).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { ActionButton, TopicMark } from '../shell.ts';
+import { ActionButton, TopicMark, useKeptRead } from '../shell.ts';
 import { ModeReadingSchema, pressMode } from '@ferretry/plugin-conversation/contract';
 
 export function createTopicsModePanel(client: PluginClient) {
-  return function TopicsModePanel({ subject }: PanelProps) {
-    const [on, setOn] = useState<boolean | undefined>(undefined);
+  function TopicsSwitch({ subject }: { readonly subject: string }) {
     const [line, setLine] = useState('');
-    const [helper, setHelper] = useState<boolean | undefined>(undefined);
-    const [failed, setFailed] = useState(false);
-    const look = useCallback(async () => {
-      if (subject === undefined) return;
-      await client
-        .call('GET /v1/ferrets/:ferretId/topics-mode', { params: { ferretId: subject } })
-        .then(read => setOn(ModeReadingSchema.parse(read).enabled))
-        .catch(() => setFailed(true));
-    }, [subject]);
-    useEffect(() => {
-      setFailed(false);
-      void look();
-    }, [look]);
-    useEffect(() => {
-      if (subject === undefined) return;
-      (client.call as (key: string) => Promise<unknown>)('GET /v1/ferrets')
-        .then(rows => {
-          const list = (Array.isArray(rows) ? rows : ((rows as { ferrets?: unknown[] }).ferrets ?? [])) as {
-            id: string;
-            parent?: string;
-          }[];
-          setHelper(list.find(row => row.id === subject)?.parent !== undefined);
-        })
-        .catch(() => setHelper(false));
-    }, [subject]);
+    const mode = useKeptRead(
+      client,
+      async (from, call) =>
+        ModeReadingSchema.parse(
+          await from.call('GET /v1/ferrets/:ferretId/topics-mode', { params: { ferretId: subject }, ...call }),
+        ).enabled,
+      [subject],
+    );
+    const helper = useKeptRead(
+      client,
+      async (from, call) =>
+        (await from.call<{ readonly parent?: string }>('GET /v1/ferrets/:ferretId', { params: { ferretId: subject }, ...call }))
+          .parent !== undefined,
+      [subject],
+    );
+    const { value: on, set: setOn } = mode;
+    const failed = mode.error !== undefined;
     const flip = useCallback(
       (next: boolean): void => {
-        if (subject === undefined) return;
         const params = { ferretId: subject };
         void pressMode('Topics', next, {
           write: () =>
@@ -50,14 +41,14 @@ export function createTopicsModePanel(client: PluginClient) {
             }),
           read: () => client.call('GET /v1/ferrets/:ferretId/topics-mode', { params }),
         }).then(({ enabled, says }) => {
-          if (enabled !== undefined) setOn(enabled);
+          if (enabled !== undefined) setOn(() => enabled);
           setLine(says);
         });
       },
-      [subject],
+      [subject, setOn],
     );
-    // Nothing is drawn until it is known whether this ferret is a helper.
-    if (subject === undefined || helper !== false) return null;
+    // Nothing is drawn until it is known whether this ferret is a helper; where that cannot be read the switch is drawn, and the daemon judges.
+    if (helper.value === true || (helper.value === undefined && helper.error === undefined)) return null;
     return (
       <div data-session-action-item="topics">
         <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui">
@@ -76,7 +67,7 @@ export function createTopicsModePanel(client: PluginClient) {
           </span>
         </label>
         {on === undefined && failed ? (
-          <ActionButton className="min-h-[44px]" onAction={look}>
+          <ActionButton className="min-h-[44px]" onAction={mode.reload}>
             Try again
           </ActionButton>
         ) : null}
@@ -84,5 +75,8 @@ export function createTopicsModePanel(client: PluginClient) {
         {line === '' ? null : <p className="px-2 pb-1 text-meta text-muted">{line}</p>}
       </div>
     );
+  }
+  return function TopicsModePanel({ subject }: PanelProps) {
+    return subject === undefined ? null : <TopicsSwitch subject={subject} />;
   };
 }

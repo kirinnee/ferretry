@@ -29,6 +29,7 @@ import {
   LEAD_FERRET,
   appliedAnswers,
   dismissQuestion,
+  plantCrowd,
   plantFerrets,
   raiseLeadBoard,
   raiseQuestion,
@@ -58,6 +59,8 @@ export interface World {
   readonly daemonOrigin: string;
   /** The loopback rendezvous the daemon dials and the app is built to discover (only when asked for). */
   readonly relay: LocalRelay | undefined;
+  /** The shaped link in front of the rendezvous (`shapeRelay`): the app's leg and the daemon's both cross it. */
+  readonly relayShaper: Shaper | undefined;
   readonly daemonId: string;
   readonly boardItems: number;
   /** The talking ferret (started only when the world was asked for it): its id and the transcript the rig writes its replies to. */
@@ -124,11 +127,17 @@ interface RaiseAsInput {
 export const startWorld = async (options: {
   readonly seed: number;
   readonly talk?: boolean;
+  /** Runs the real Tail host beside the daemon: a chat's rows are read through it. */
+  readonly tailHost?: true;
+  /** So many more stopped ferrets on the machine. */
+  readonly crowd?: number;
   /** `false` skips the lead-sized board: a measurement that never reads it need not pay for raising it. */
   readonly board?: boolean;
   readonly voiceModels?: string;
   /** Starts a rendezvous on loopback: the daemon dials it and the app discovers it, so a session can cross a relay. */
   readonly relay?: boolean;
+  /** With `relay`: the rendezvous is reached over a shaped link, so a profile and a cut hold for it too. */
+  readonly shapeRelay?: boolean;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
   readonly daemonBinary?: string;
 }): Promise<World> => {
@@ -139,6 +148,21 @@ export const startWorld = async (options: {
   const harness: FakeHarness | undefined = options.talk === true ? await fakeHarness() : undefined;
   if (harness !== undefined) release.push(() => harness.remove());
   try {
+    const relayShaper =
+      relay === undefined || options.shapeRelay !== true
+        ? undefined
+        : startShaper({
+            label: 'relay',
+            upstream: { hostname: '127.0.0.1', port: Number(new URL(relay.origin).port) },
+            profile: CLEAN,
+            random: seededRandom(options.seed + 2),
+          });
+    if (relayShaper !== undefined) {
+      release.push(() => relayShaper.stop());
+      relay?.advertise(`ws://127.0.0.1:${relayShaper.port}`);
+    }
+    // The daemon tells the app the address it dials itself, and the app dials that one: an address of its own would go round the shaper.
+    const relayAddress = relayShaper === undefined ? relay?.url : `ws://127.0.0.1:${relayShaper.port}`;
     const site = serveSite(built.files);
     release.push(() => site.stop());
     const seedHome = async (home: string): Promise<void> => {
@@ -146,10 +170,11 @@ export const startWorld = async (options: {
         await mkdir(join(home, 'config'), { recursive: true });
         await writeFile(
           join(home, 'config', 'connections.yaml'),
-          `relay:\n  - url: ${relay.url}\n    enabled: true\n    reconnectSeconds: 2\n`,
+          `relay:\n  - url: ${relayAddress}\n    enabled: true\n    reconnectSeconds: 2\n`,
         );
       }
       await plantFerrets(home);
+      if (options.crowd !== undefined) await plantCrowd(home, options.crowd);
       if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
@@ -167,6 +192,7 @@ export const startWorld = async (options: {
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
+        ...(options.tailHost === undefined ? {} : { tailHost: options.tailHost }),
         seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
@@ -250,16 +276,20 @@ export const startWorld = async (options: {
       siteOrigin,
       daemonOrigin,
       relay,
+      relayShaper,
       daemonId: identity.daemonId,
       boardItems,
       talk,
       setProfile: profile => {
         siteShaper.setProfile(profile);
         daemonShaper.setProfile(profile);
+        // An answer crosses the relay's link twice, once on the daemon's leg and once on the app's: each takes half the round trip.
+        relayShaper?.setProfile({ ...profile, rttMs: profile.rttMs / 2 });
       },
       blackout: () => {
         siteShaper.blackout();
         daemonShaper.blackout();
+        relayShaper?.blackout();
       },
       blackoutReplies: () => daemonShaper.blackout('down'),
       ...('host' in daemon
@@ -286,6 +316,7 @@ export const startWorld = async (options: {
       endBlackout: () => {
         siteShaper.endBlackout();
         daemonShaper.endBlackout();
+        relayShaper?.endBlackout();
       },
       counters: () => {
         const s = siteShaper.counters();
@@ -334,6 +365,7 @@ export const startWorld = async (options: {
         for (const context of contexts) await context.close().catch(() => undefined);
         siteShaper.stop();
         daemonShaper.stop();
+        relayShaper?.stop();
         relay?.stop();
         await site.stop();
         if (harness !== undefined) await endPrivateTmux(harness.tmux, daemon.home);

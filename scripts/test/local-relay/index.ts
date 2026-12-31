@@ -69,6 +69,8 @@ export interface LocalRelay {
   readonly url: string;
   /** Sessions currently open on the rendezvous, by role. */
   open(): { readonly daemon: number; readonly client: number };
+  /** From now on the directory names this address instead of the relay's own: a shaped link in front of it. */
+  advertise(url: string): void;
   /** Ends every client socket from the relay's side (a relay that dropped the phone). */
   stop(): void;
 }
@@ -105,6 +107,7 @@ export const startLocalRelay = (): LocalRelay => {
     return held;
   };
   let server: Server<Conn> | undefined;
+  let advertised: string | undefined;
   for (let port = 7480; port <= 7499 && server === undefined; port += 1) {
     try {
       server = Bun.serve<Conn>({
@@ -114,7 +117,7 @@ export const startLocalRelay = (): LocalRelay => {
           const url = new URL(request.url);
           if (url.pathname === '/v1/default-relay')
             return Response.json(
-              { version: 1, relayUrl: `ws://127.0.0.1:${port}` },
+              { version: 1, relayUrl: advertised ?? `ws://127.0.0.1:${port}` },
               { headers: { 'cache-control': 'no-store', 'access-control-allow-origin': '*' } },
             );
           if (!url.pathname.startsWith('/v1/rendezvous/')) return new Response('not found', { status: 404 });
@@ -184,6 +187,9 @@ export const startLocalRelay = (): LocalRelay => {
       daemon: [...roles.values()].filter(role => role === 'daemon').length,
       client: [...roles.values()].filter(role => role === 'client').length,
     }),
+    advertise: url => {
+      advertised = url;
+    },
     stop: () => void bound.stop(true),
   };
 };
