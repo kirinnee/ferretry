@@ -278,6 +278,8 @@ const PIECE_LEDGER: Readonly<Record<string, string>> = {
     'the Files page diff: file bodies, own reading (hide)',
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-file.ts':
     'the Files page: file bodies, own reading (hide)',
+  'packages/core/kernel/host/bypass/words.ts':
+    'registered: a refused call as the owner sees it (asks hiddenValue besides the line rule)',
   'packages/core/kernel/host/config/check.ts': 'the write rule: refuses a file that holds a raw secret',
   'packages/core/kernel/host/config/ferret-ask-settings.ts':
     'a ferret’s ask: refuses a long text that holds a secret (each of its lines is judged as a setting too)',
@@ -331,6 +333,10 @@ const OUTSIDE: readonly { readonly file: string; readonly test: string }[] = [
   {
     file: 'packages/plugins/logins/daemon/lib/provider-probe/environment-view.ts',
     test: 'packages/plugins/logins/tests/unit/provider-probe/environment-view.test.ts',
+  },
+  {
+    file: 'packages/core/kernel/host/bypass/words.ts',
+    test: 'packages/core/kernel/tests/unit/host/bypass/bypass.test.ts',
   },
   {
     file: 'packages/core/kernel/host/config/held-requests.ts',
