@@ -204,7 +204,7 @@ describe('the rules over the real routes', () => {
     const w = world();
     const long = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
       action: 'add',
-      words: 'x'.repeat(241),
+      words: 'x'.repeat(2001),
     });
     expect([long.status, JSON.parse(long.body).code]).toEqual([400, 'rule_too_long']);
     const hidden = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
@@ -223,9 +223,9 @@ describe('the rules over the real routes', () => {
     expect(JSON.parse(done.body).rule.words).toBe("say 'hello' first");
   });
 
-  test('a ferret changes its rules 20 times an hour, then is refused with a sentence; the owner is not counted', async () => {
+  test('a ferret changes its rules as often as it needs: forty changes in the same hour all go through', async () => {
     const w = world();
-    for (let at = 0; at < 10; at++) {
+    for (let at = 0; at < 20; at++) {
       const added = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
         action: 'add',
         words: `note number ${String(at)}`,
@@ -234,19 +234,18 @@ describe('the rules over the real routes', () => {
       const id = JSON.parse(added.body).rule.id as string;
       expect((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id })).status).toBe(200);
     }
-    const refused = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
+    const more = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
       action: 'add',
       words: 'one more note',
     });
-    expect(refused.status).toBe(429);
-    expect(refused.body).toContain('20 times an hour');
+    expect(more.status).toBe(200);
     const read = JSON.parse((await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, ownerStanding('cli'))).body);
-    expect(read.inForce).toEqual([]);
+    expect(read.inForce.map((rule: { words: string }) => rule.words)).toEqual(['one more note']);
   });
 
-  test('the 21st rule is refused, a rule over 240 characters is refused, and an unknown id is refused', async () => {
+  test('the 201st rule is refused, a rule over 2,000 characters is refused, and an unknown id is refused', async () => {
     const w = world();
-    for (let at = 1; at <= 20; at++)
+    for (let at = 1; at <= 200; at++)
       expect(
         (
           await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
@@ -255,16 +254,16 @@ describe('the rules over the real routes', () => {
           })
         ).status,
       ).toBe(200);
-    const twentyFirst = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
+    const overTheLimit = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
       action: 'add',
       words: 'one more',
     });
-    expect(twentyFirst.status).toBe(409);
-    expect(twentyFirst.body).toContain('20 rules are in force: replace or drop one first');
+    expect(overTheLimit.status).toBe(409);
+    expect(overTheLimit.body).toContain('200 rules are in force: replace or drop one first');
     expect(
-      (await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words: 'x'.repeat(241) })).status,
+      (await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words: 'x'.repeat(2001) })).status,
     ).toBe(400);
-    expect((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id: 'R99' })).status).toBe(
+    expect((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id: 'R999' })).status).toBe(
       404,
     );
   });
@@ -564,8 +563,8 @@ describe('the rules over the real routes', () => {
       return { service: new RulesService({ state: port, now: () => new Date().toISOString() }), disk };
     };
 
-    test('a cut file and a file of format 2 are said as damaged, never taken for no rules', async () => {
-      for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":2,"last":0,"rules":[]}\n']) {
+    test('a cut file and a file of format 3 are said as damaged, never taken for no rules', async () => {
+      for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n']) {
         const { service } = real(text);
         expect((await service.read(ME, false)).damaged).toContain('could not be read');
       }
