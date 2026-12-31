@@ -45,7 +45,7 @@ never followed and never reports (`CLAUDE_JOB_DIR`).
 
 ## The Move page
 
-The page is one card on the page's own paper, as wide as its text column: **Login** and **Model** and one line ("Its chat goes
+The page is one panel on the page's own paper, as wide as its text column: **Login** and **Model** and one line ("Its chat goes
 along. A command it is running now would end."), then Cancel and **Move**. There is no review step: what is left to decide (a running
 command, a smaller window) is asked after the press, where it is true. The Model is the app's own drop-down (`ModelSelect`): the
 login's usual model first, the models the chosen login offers by name, the 1M kind as an entry of its own, and "Another model…"
@@ -54,7 +54,7 @@ last, which alone opens a text field. What is checked and told, the current logi
 ## A move that finds the ferret running a command
 
 The move route looks at what the ferret runs immediately before it writes, and refuses (`409 move_refused`, the inventory as
-`inflight`) when something is not known safe to lose. The **Move** page answers that refusal with ONE calm card, never a wall of
+`inflight`) when something is not known safe to lose. The **Move** page answers that refusal with ONE calm panel, never a wall of
 program words:
 
 - The heading names the ferret and counts only what ends ("Willow is still running a command"; a real `fy job` is not counted); under it, from login to login in one line.
@@ -71,7 +71,7 @@ it as a tool shell with the program below it, and that program's own children be
 shell and everything below it ONE item (`describeInflight`): named by the shell's own command, as old as the oldest of them,
 as dangerous as the worst, blocking when any of them does; a Codex command and what it started are one by their parent chain.
 The terminal's table and the report still list every process. Codex's footer line ("N background terminals, all listed above")
-is no command and no count on the card; terminals nothing else names read "a background terminal" / "N background terminals". Part of what
+is no command and no count on the panel; terminals nothing else names read "a background terminal" / "N background terminals". Part of what
 runs that could not be checked, beside commands that were read, adds "There may be more: Ferretry could not check everything."; an
 agent the daemon only knows to be in the middle of its turn says that instead of "could not check".
 
@@ -80,7 +80,7 @@ the daemon journals it (`session.move_forced`) and the replacement agent is told
 notice (`restart-notice.ts`: look at what it did, run it again if you still need it). Two presses are one move (the page locks and
 the id is the same). The press belongs to the target: it rides a smaller-window question that follows, and is forgotten when the
 account or model changes. A helper process of the agent's own and a kept `fy job` never refuse a move. There is no browser-side
-decision about what is safe: the daemon's refusal is what puts the card on screen.
+decision about what is safe: the daemon's refusal is what puts the panel on screen.
 
 ## Who moved it, and a relaunch that fails
 
