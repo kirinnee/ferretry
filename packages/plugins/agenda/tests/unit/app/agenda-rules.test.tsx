@@ -143,4 +143,41 @@ describe('the rules of the Agenda, on an item', () => {
       page = undefined;
     }
   });
+
+  it('what was said of an item that waits is gone once he answered it', async () => {
+    const spec = await open(withSpec());
+    await interact(() => (spec.box.props.onReplied as () => void)());
+    await spin();
+    await spec.press('act:yes');
+    expect(spec.sent()).toEqual([{ type: 'choice', choice: 'approve' }]);
+    expect(spec.root.textContent).not.toContain('This stays open until you answer it.');
+  });
+
+  it('words that went with his yes are no draft any more: they leave the box as the item is opened again', async () => {
+    const WORDS = 'but keep: the grey footer';
+    const answered = {
+      state: 'ended',
+      ended: { said: 'yes', words: `Approve: ${WORDS}`, at: '2026-12-09T10:00:00.000Z' },
+    };
+    const drafts = async (
+      words: string,
+      before: (box: { begunAt?: number; more: boolean }) => void = () => undefined,
+    ) => {
+      const spec = await open(withSpec(answered));
+      before(spec.box);
+      await spec.type(words);
+      await spin();
+      const { draft } = spec.box;
+      await spec.mounted.unmount();
+      spec.release();
+      page = undefined;
+      return draft;
+    };
+    expect(await drafts(WORDS)).toBe('');
+    // Anything else is his: other words, a part of them, the same ones begun on this page, and words with a file.
+    expect(await drafts('And the hours too.')).toBe('And the hours too.');
+    expect(await drafts('the grey footer')).toBe('the grey footer');
+    expect(await drafts(WORDS, box => Object.assign(box, { begunAt: 5 }))).toBe(WORDS);
+    expect(await drafts(WORDS, box => Object.assign(box, { more: true }))).toBe(WORDS);
+  });
 });
