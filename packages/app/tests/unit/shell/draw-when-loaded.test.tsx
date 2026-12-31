@@ -4,9 +4,8 @@
  * after its code, with no timer of React's between the two (the unit tier's guard names such a wait).
  */
 import { afterEach, expect, test } from 'bun:test';
-import { type ReactNode, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { lazyComponent } from '../../../../core/asks/app/lazy.ts';
 import { useDrawWhenLoaded } from '../../../src/shell/draw-when-loaded.ts';
 import { registerDom } from '../../support/dom.ts';
 
@@ -36,10 +35,16 @@ const draw = async (Page: () => ReactNode): Promise<HTMLElement> => {
   return container;
 };
 
-/** A page with one lazy view under a loader; its code arrives when the row says so. */
+/** A page with one lazy view under a loader; its code arrives when the row says so. The view says what it waits for, as a plugin's does. */
 const pageOf = () => {
   const code = Promise.withResolvers<() => ReactNode>();
-  const View = lazyComponent(() => code.promise) as unknown as () => ReactNode;
+  let there = false;
+  const Arriving = lazy(async () => {
+    const view = await code.promise;
+    there = true;
+    return { default: view };
+  });
+  const View = Object.assign(() => <Arriving />, { loading: () => (there ? undefined : code.promise) });
   const Page = (): ReactNode => {
     useDrawWhenLoaded([View]);
     return (
