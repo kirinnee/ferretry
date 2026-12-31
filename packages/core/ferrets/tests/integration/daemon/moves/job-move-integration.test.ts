@@ -278,8 +278,8 @@ describe('a move with a kept job, on a real tmux', () => {
     const rowsOfSleep = report.processes.filter(row => row.argv.includes('sleep 300'));
     should(rowsOfSleep.length).be.aboveOrEqual(2);
     should(card.commands.map(command => [command.label, command.fate])).deepEqual([
-      ['sleep 300', 'ends'],
       ['job build', 'goes-on'],
+      ['sleep', 'ends'],
     ]);
     should(card.ending).equal(1);
   }, 60_000);

@@ -181,7 +181,7 @@ describe('one command is one item', () => {
   const shell: ProcessInfo = {
     pid: 100,
     ppid: 1,
-    argv: "/bin/zsh -c source /home/w/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval 'git clone https://example.test/r.git' < /dev/null && pwd -P >| /tmp/c",
+    argv: "/bin/zsh -c source /home/w/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval 'git clone https://example.test/r.git' < /dev/null && pwd -P >| /tmp/claude-1a2b-cwd",
     startedSecondsAgo: 40,
     verdict: 'unknown',
     toolShell: 100,
