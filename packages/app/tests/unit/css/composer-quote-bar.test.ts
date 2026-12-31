@@ -1,7 +1,7 @@
 /**
- * THE QUOTE IN THE MESSAGE BOX KEEPS ITS BAR (version 4's Markdown style, the owner's last word on the box: the signs stay, faint, AND the look is
- * there). Until Dec 31 one rule in the chat's sheet took the bar from a quote while its ">" was shown, which is the whole default style, so the
- * box showed a bare ">" line. A tidy-up must not bring a rule like it back: no rule for a quote of the live editor sets its left border to nothing,
+ * THE QUOTE IN THE MESSAGE BOX KEEPS ITS BAR. The box draws Markdown as version 4 did: the signs stay, faint, AND the look is there. One rule in
+ * the chat's sheet once took the bar from a quote while its ">" was shown, which is the whole default style, so the box showed a bare ">" line.
+ * A tidy-up must not bring a rule like it back: no rule for a quote of the live editor sets its left border to nothing,
  * and the plain rule that draws the bar is still there. The Chrome row (`tests/realworld/composer-quote-bar.realworld.test.ts`) reads the real
  * thing at night; this one stops it at the pull request.
  */
