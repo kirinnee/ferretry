@@ -1,6 +1,6 @@
 /**
  * A FERRET ASKS FOR A PLUGIN OR A SETTING, A PERSON DECIDES, on the real daemon with "Ferretry settings" switched OFF by the person: the ask is a
- * real Request with an item, no file moves before the yes, and the ferret can neither read the asks nor answer one.
+ * real Request with an item, no file moves before the yes, and the ferret reads the asks and answers none.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -56,10 +56,12 @@ describe('a ferret asks for a plugin', () => {
     expect((await asks())[0]?.phase).toBe('open');
   }, 30_000);
 
-  test('the ferret can neither list the asks, answer one, nor switch a plugin itself', async () => {
+  test('the ferret may read the asks; it can neither answer one nor switch a plugin itself', async () => {
     const [ask] = await asks();
     const before = file();
-    expect((await daemon.call('GET', '/v1/config/asks', undefined, asFerret())).status).toBe(403);
+    const read = await daemon.call('GET', '/v1/config/asks', undefined, asFerret());
+    expect(read.status).toBe(200);
+    expect(read.text).toContain(ask?.id ?? 'no ask');
     for (const answer of ['yes', 'no'])
       expect(
         (await daemon.call('POST', '/v1/config/asks/answer', { id: ask?.id, etag: ask?.etag, answer }, asFerret()))

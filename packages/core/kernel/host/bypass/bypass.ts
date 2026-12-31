@@ -56,8 +56,11 @@ const FILE_CODES: ReadonlySet<string> = new Set([
   'private_folder',
   'pairing_screen',
 ]);
+/** A helper at a door that is open to leads alone: its lead does it, the owner is not asked. */
+export const ASK_LEAD_CODE = 'ask_lead';
 /** A no that a person would hear too, or that asks for the ferret's own credential: a card would change nothing. */
 const SAME_FOR_ALL: ReadonlySet<string> = new Set([
+  ASK_LEAD_CODE,
   'grant_step_up_required',
   'worker_only',
   'worker_not_admitted',
@@ -67,7 +70,8 @@ const SAME_FOR_ALL: ReadonlySet<string> = new Set([
   'ferret_only',
 ]);
 /** The ferret's own prompt: its lead may be let past, the ferret itself waits for the answer. */
-const OWN_PROMPT: ReadonlySet<string> = new Set([
+export const OWN_PROMPT: ReadonlySet<string> = new Set([
+  'POST /v1/ferrets/:ferretId/answer',
   'POST /v1/ferrets/:ferretId/permission',
   'POST /v1/ferrets/:ferretId/dialog',
 ]);
