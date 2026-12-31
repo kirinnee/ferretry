@@ -221,6 +221,10 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { useKeptRead } from './kept/use-kept-read.ts';
+export { andKeep, fromKept, isNotKept, type KeptClient, keptFirst } from './kept/kept-client.ts';
+export { ReadAhead, savesData, useAhead, useQuietMoment, whenQuiet } from './kept/read-ahead.tsx';
+export { sameAnswer } from './kept/same-answer.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 

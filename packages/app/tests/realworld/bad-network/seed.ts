@@ -24,6 +24,12 @@ export const plantFerrets = async (home: string): Promise<void> => {
   await plantFerret(home, ANSWER_FERRET, 'Bea');
 };
 
+/** A crowd of stopped ferrets, as a machine in daily use holds: the list a page reads whole is then as long as a real one. */
+export const plantCrowd = async (home: string, count: number): Promise<void> => {
+  for (let at = 0; at < count; at += 1)
+    await plantFerret(home, `mwbn${String(1000 + at)}-5e55c4ee`, `Crowd${String(at)}`);
+};
+
 const plantFerret = async (home: string, id: string, name: string): Promise<void> => {
   const folder = join(home, 'state', 'ferrets', id);
   await mkdir(folder, { recursive: true, mode: 0o700 });

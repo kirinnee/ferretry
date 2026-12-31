@@ -19,10 +19,9 @@ import type {
   LessonsFerret,
 } from '../../contract/index.ts';
 import { Lightbulb, ScanSearch, X } from 'lucide-react';
-import { useRead } from '@ferretry/app';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { cn, Loading } from '@ferretry/app/ui';
-import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
+import { type LessonsConnection, lessonsErrorMessage, useLessonsRead } from './api.ts';
 import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   emptyTabSentence,
@@ -68,8 +67,8 @@ function LessonsHub({
   timeZone,
 }: LessonsPageProps) {
   const { api } = connection;
-  const { value: proposals, error, refresh, set: setProposals } = useRead(call => api.list(call), [api]);
-  const defaultAgent = useRead(call => api.config(call), [api]).value?.agent;
+  const { value: proposals, error, refresh, set: setProposals } = useLessonsRead(connection, (from, call) => from.list(call));
+  const defaultAgent = useLessonsRead(connection, (from, call) => from.config(call)).value?.agent;
   const [tab, setTab] = useState<ProposalState>('pending');
   const [source, setSource] = useState<SourceFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
