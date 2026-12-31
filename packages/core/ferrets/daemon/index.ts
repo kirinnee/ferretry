@@ -1444,6 +1444,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ferret => registry.get(ferret)?.name,
         ferret => registry.get(ferret)?.state,
         ferret => owedAutoResume(registry.get(ferret)),
+        ferret => registry.get(ferret)?.parent,
       ),
     },
     tools: {
