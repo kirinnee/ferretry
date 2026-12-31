@@ -101,10 +101,14 @@ export type ScrollVerdict = 'detach' | 'reengage' | 'stay';
  * What one scroll event means for follow.
  *
  * DETACH needs all three of: scrollTop actually went backwards (1px of slack, for fractional-DPR
- * metrics); a person did it; and the content did not shrink and the viewport did not change height this frame.
+ * metrics); a person did it; and the layout does not explain it.
  * Each guards a measured false positive — a removed footer, a squeezed viewport, a viewport that GREW (the Jump
  * pill's row leaving, the keyboard closing: the browser clamps `scrollTop` to the new, lower maximum) and the
  * browser's own scroll anchoring all lower `scrollTop` with nobody touching anything.
+ *
+ * CONTENT THAT GOT SHORTER explains no more than its own height: the browser moves `scrollTop` by that much at the
+ * most. Beyond it the reader moved. A wheel over the last message of a run takes the pointer off it, its time line
+ * (shown while hovered) goes in the same frame, and 18 px less content once put every turn of 400 px back at the end.
  *
  * RE-ENGAGE needs the reader inside the band AND not moving up. A finger delivers a drag as many
  * small moves; the first ones of any scroll-up start inside the band, and re-engaging there froze a
@@ -116,9 +120,11 @@ export const scrollVerdict = (
   state: { readonly following: boolean; readonly byReader: boolean },
 ): ScrollVerdict => {
   const movedUp = metrics.scrollTop < memory.lastScrollTop - 1;
-  const resized =
-    metrics.scrollHeight < memory.scrollHeight - 1 || Math.abs(metrics.clientHeight - memory.clientHeight) > 1;
-  if (movedUp && state.byReader && !resized && state.following) return 'detach';
+  const shorter = Math.max(0, memory.scrollHeight - metrics.scrollHeight);
+  const byLayout =
+    memory.lastScrollTop - metrics.scrollTop <= shorter + 1 ||
+    Math.abs(metrics.clientHeight - memory.clientHeight) > 1;
+  if (movedUp && state.byReader && !byLayout && state.following) return 'detach';
   if (!movedUp && !state.following && gapFromBottom(metrics) <= TRANSCRIPT_REENGAGE_PX) return 'reengage';
   return 'stay';
 };

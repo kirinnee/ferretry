@@ -69,10 +69,21 @@ describe('follow decisions', () => {
     // Sub-pixel noise is not movement.
     expect(scrollVerdict({ ...up, scrollTop: 799.5 }, memory, { following: true, byReader: true })).toBe('stay');
     // The content or the viewport got shorter: scrollTop fell by itself.
-    expect(scrollVerdict({ ...up, scrollHeight: 900 }, memory, { following: true, byReader: true })).toBe('stay');
+    expect(
+      scrollVerdict({ ...up, scrollTop: 700, scrollHeight: 900 }, memory, { following: true, byReader: true }),
+    ).toBe('stay');
     expect(scrollVerdict({ ...up, clientHeight: 150 }, memory, { following: true, byReader: true })).toBe('stay');
     // The viewport GREW and the browser clamped scrollTop to the new maximum: still not a person.
     expect(scrollVerdict({ ...up, clientHeight: 250 }, memory, { following: true, byReader: true })).toBe('stay');
+  });
+
+  test('a reader who moves further than the content got shorter has left the end', () => {
+    // Measured in Chrome: a wheel turn of 400 px took the pointer off the last message, whose time line of 18 px went with it.
+    const memory = { lastScrollTop: 14_448, scrollHeight: 15_073, clientHeight: 625 };
+    const turned = { scrollTop: 14_048, scrollHeight: 15_055, clientHeight: 625 };
+    expect(scrollVerdict(turned, memory, { following: true, byReader: true })).toBe('detach');
+    // The browser alone puts it at the new end, and no further.
+    expect(scrollVerdict({ ...turned, scrollTop: 14_430 }, memory, { following: true, byReader: true })).toBe('stay');
   });
 
   test('re-engages inside the band only when not moving up', () => {
@@ -243,6 +254,17 @@ describe('Transcript follow', () => {
     await interact(() => must(pill(view), 'the pill').click());
     expect(element.scrollTop).toBe(2_600);
     expect(pill(view)).toBeNull();
+  });
+
+  test('a wheel turn up leaves the end although the last message got shorter under it', async () => {
+    const { view, element } = await open(rows(4));
+    await scrollTo(element, 1_600);
+    metrics.scrollHeight = 1_982;
+    await readerScroll(element, 1_200);
+    metrics.scrollHeight = 2_600;
+    await view.render(<Transcript daemonId="d" entries={[...rows(4), ...rows(2, 'new')]} sessionId="s" />);
+    expect(element.scrollTop).toBe(1_200);
+    expect(must(pill(view), 'the pill').textContent).toBe('2 new — jump to latest');
   });
 
   test('scrolling back into the band re-engages follow and lands on the tail', async () => {
