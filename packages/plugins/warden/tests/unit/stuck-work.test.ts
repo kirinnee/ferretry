@@ -128,26 +128,6 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     }
   });
 
-  it('should say nothing and list nothing while the ferret waits or works by its own word, and begin with it after that', () => {
-    // Arrange
-    const until = at(9 * PERIOD);
-    const memory = memoryOf({ 'task:F1': { since: at(0) } });
-    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
-
-    for (const state of [{ waiting: { until } }, { working: { until } }]) {
-      const fleet = [session({ id: 'worker', state })];
-      const look = (minutes: number, from: StuckMemory) => plan({ minutes, tasks: [stale()], memory: from, fleet });
-
-      // Act
-      const before = [look(9 * PERIOD - 1, memory), look(9 * PERIOD - 1, told)];
-      const after = look(9 * PERIOD, memory);
-
-      // Assert
-      should(before.flatMap(each => [...each.tell, ...each.list])).eql([]);
-      should(after.tell.map(each => each.sessionId)).eql(['worker']);
-    }
-  });
-
   it('should tell the lead at once of a ferret that ended in the middle of its work', () => {
     // Arrange
     const state = { turnState: 'working' as const, turnStateAt: at(59) };

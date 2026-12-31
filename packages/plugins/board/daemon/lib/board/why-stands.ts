@@ -7,7 +7,8 @@
  *
  * Pure: the task, the board, the ferrets, the open asks and what a lead was told arrive through the arguments.
  */
-import { waitsInLine } from '@ferretry/core-ferrets/contract';
+import { idInWords } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign, waitsInLine } from '@ferretry/core-ferrets/contract';
 import {
   heldByWorld,
   isOwnerBlock,
@@ -19,11 +20,11 @@ import {
 } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { waitsForRoom, waitsForSlot } from '../work/slot-wait.ts';
-import type { FerretLiveness } from './activity.ts';
+import type { FerretLiveness, FerretWord } from './activity.ts';
 import { blockedBy, danglingBy } from './graph.ts';
 import type { ActivityInputs, LeadToldReader } from './ports.ts';
 
-/** How long a ferret that works on something else keeps its other tasks silent: a forgotten one is not silent for ever. */
+/** How long a ferret keeps a task silent by its own word, or by its work on something else: a forgotten one is not silent for ever. */
 const BUSY_LIMIT_MS = 24 * 60 * 60_000;
 
 /** What was last looked at longer ago than this says nothing about now: nobody looks at it any more. */
@@ -105,6 +106,36 @@ const waitsForWorld = ({ task, nowMs, nobodyLives }: StandsQuestion): StandsFor 
   return nobodyLives ? undefined : reason('world', 'Waits for something outside the board');
 };
 
+/** An instant as the owner reads it: Pacific. */
+const TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
+});
+
+/** The most of a ferret's own words the line takes. */
+const WORDS_LIMIT = 200;
+
+/** What a ferret's own word says, in one line: until when, else for whom or what it waits. */
+const wordLine = ({ does, until, forWhom, forWhat }: FerretWord): string => {
+  if (until !== undefined) return `Its ferret ${does} until ${TIME.format(Date.parse(until))}`;
+  if (forWhom !== undefined) return `Its ferret ${does} for ${displayCallsign(forWhom)}`;
+  const what = (forWhat ?? '').replaceAll(/\s+/gu, ' ').trim();
+  if (what === '' || idInWords(what) !== undefined) return `Its ferret ${does} on purpose`;
+  return `Its ferret ${does} for: ${what.length > WORDS_LIMIT ? `${what.slice(0, WORDS_LIMIT - 1)}…` : what}`;
+};
+
+/** Its ferret said that it waits, or that it works for long: until the hour it named, and a day at most. */
+const byItsWord = ({ ferret, nowMs }: StandsQuestion): StandsFor | undefined => {
+  const word = ferret?.word;
+  if (word === undefined) return undefined;
+  const until = word.until === undefined ? Number.POSITIVE_INFINITY : ms(word.until);
+  return nowMs < Math.min(until, ms(word.since) + BUSY_LIMIT_MS) ? reason('on-purpose', wordLine(word)) : undefined;
+};
+
 /** Its lead was told, and nothing has happened on the task since. It ends with the time the lead has for it. */
 const leadWasTold = ({ task, told, staleAfterMs, nowMs }: StandsQuestion): StandsFor | undefined => {
   const last = told?.of(task.id);
@@ -142,6 +173,7 @@ const REASONS: readonly ((question: StandsQuestion) => StandsFor | undefined)[] 
   waitsForTest,
   waitsForAnswer,
   waitsForWorld,
+  byItsWord,
   leadWasTold,
   ferretIsBusy,
 ];

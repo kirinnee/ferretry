@@ -9,6 +9,7 @@ import type {
   FerretNames,
   FerretParents,
   FerretRoster,
+  FerretWord,
   HelperDirectory,
 } from '../lib/board/index.ts';
 import type { SerialRun } from '../lib/projects/serial.ts';
@@ -47,11 +48,27 @@ export class FerretsNames implements FerretNames {
   }
 }
 
+/** Its own word, of a ferret that runs: the wait of one that starts is the line's. */
+const wordOf = ({ state, waiting, working }: FerretSummary): { readonly word?: FerretWord } => {
+  if (state === 'starting' || state === 'stopped') return {};
+  if (waiting !== undefined)
+    return {
+      word: {
+        does: 'waits',
+        since: waiting.since,
+        ...(waiting.until === undefined ? {} : { until: waiting.until }),
+        ...(waiting.peerName === undefined ? {} : { forWhom: waiting.peerName }),
+        ...(waiting.condition === undefined ? {} : { forWhat: waiting.condition }),
+      },
+    };
+  return working === undefined ? {} : { word: { does: 'works', since: working.since, until: working.until } };
+};
+
 const livenessOf = (summary: FerretSummary, focusTask: TaskRef | null): FerretLiveness => ({
   id: summary.id,
   status: summary.state,
   focusCard: focusTask,
-  declaredWait: false,
+  ...wordOf(summary),
   ...(summary.waiting?.condition === undefined ? {} : { waitsFor: summary.waiting.condition }),
   ...(summary.parent === undefined ? {} : { lead: summary.parent }),
   configRead: true,
@@ -61,7 +78,7 @@ const livenessOf = (summary: FerretSummary, focusTask: TaskRef | null): FerretLi
 /**
  * The ferrets as the board's one liveness read. Ferrets reports a state (starting, working, idle, stopped), a parent
  * and when the state last changed; the finer signals today's roster carried (token advance, transcript, subprocess
- * times, a declared wait, the turn state) are not in its contract, so they read as absent and a ferret is judged by
+ * times, the turn state) are not in its contract, so they read as absent and a ferret is judged by
  * its state alone (GAP: see the report).
  */
 export class FerretsLiveness implements FerretLivenessSource, FerretLivenessGuard {

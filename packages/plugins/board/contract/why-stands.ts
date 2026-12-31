@@ -12,6 +12,7 @@ export type StandsWhy =
   | 'answer'
   | 'date'
   | 'world'
+  | 'on-purpose'
   | 'lead-told'
   | 'busy';
 
