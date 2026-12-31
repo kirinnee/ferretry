@@ -91,9 +91,9 @@ describe('the Durian worker chunk', () => {
     expect(has(/decode-named-character-reference\/index\.js$/u).length).toBe(1);
   });
 
-  test('holds no scene compiler (an animation is held as code in a message)', () => {
-    expect(has(/durian-markdown\/src\/(?:core\/(?:diagrams|scene|stage(?!-budget)[\w-]*)|engine\/.*)\.ts$/u)).toEqual(
-      [],
-    );
+  // A state, a class and an entity diagram are READ there (`core/diagrams.ts` makes a scene's text of them); a scene is laid out and drawn on the page.
+  test('holds the reader of a diagram, and nothing that lays a scene out or draws one', () => {
+    expect(has(/durian-markdown\/src\/core\/diagrams\.ts$/u).length).toBe(1);
+    expect(has(/durian-markdown\/src\/(?:core\/(?:scene|stage(?!-budget)[\w-]*)|engine\/.*)\.ts$/u)).toEqual([]);
   });
 });
