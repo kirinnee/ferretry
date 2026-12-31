@@ -1,0 +1,327 @@
+/**
+ * FROM A PRESS TO THE WORDS (docs/performance.md, "Kept and shown at once"): the real signed app, a sandbox daemon and a real Chromium,
+ * straight to the daemon and over a slow rendezvous (150 ms each way). A page a person opens is measured twice: `new` is the first time
+ * on this page load, `again` is after they were somewhere else, which is what a person does all day.
+ *
+ *   FY_KEPT_ONLY=<text>   only the presses whose name holds the text       FY_KEPT_ROADS=direct,relay   FY_KEPT_WIDTHS=390,1280
+ *   FY_KEPT_JUDGE=1       red when a page seen before takes longer than its limit; left out, the walk only measures
+ *   FY_KEPT_OUT=<folder>  where `kept.jsonl` (with every request of a press) and the pictures go
+ */
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
+import { CLEAN, type LinkProfile } from '../../../../../scripts/test/shaper/index.ts';
+import { pageSettled } from '../../support/browser/index.ts';
+import { chatUrl, talkOf } from '../bad-network/chat.ts';
+import { scrubbed } from '../bad-network/phone.ts';
+import { LEAD_FERRET } from '../bad-network/seed.ts';
+import { TALK_FERRET } from '../bad-network/talk.ts';
+import { startWorld, type World } from '../bad-network/world.ts';
+import { openStopwatch, press, type Press, type Timing } from './stopwatch.ts';
+
+setDefaultTimeout(60 * 60_000);
+process.env.FY_BROWSER_LOOPBACK_ONLY ??= '1';
+
+const ONLY = process.env.FY_KEPT_ONLY ?? '';
+const ROADS = (process.env.FY_KEPT_ROADS ?? 'direct,relay').split(',');
+const WIDTHS = (process.env.FY_KEPT_WIDTHS ?? '390,1280').split(',').map(Number);
+const JUDGE = process.env.FY_KEPT_JUDGE === '1';
+const OUT = process.env.FY_KEPT_OUT ?? join(tmpdir(), `kept-${process.pid}`);
+mkdirSync(OUT, { recursive: true });
+
+const SLOW_RELAY: LinkProfile = { name: 'relay', rttMs: 300, kbps: 1500, loss: 0 };
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const shaOf = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+interface Row extends Timing {
+  readonly name: string;
+  readonly asks: number;
+  readonly bytes: number;
+  readonly limitMs: number | undefined;
+}
+const rows: Row[] = [];
+const line = (row: Row): string =>
+  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB`;
+
+/** A long conversation: a thousand messages, every tenth with a table, a list and code. */
+const messages = (count: number): readonly string[] =>
+  Array.from({ length: count }, (_, index) =>
+    index % 10 === 0
+      ? [
+          `## Step ${index + 1}`,
+          '',
+          '| Bed | Water | When |',
+          '| --- | --- | --- |',
+          ...Array.from({ length: 5 }, (_row, at) => `| ${at + 1} | ${at * 3} litres | before sunrise |`),
+          '',
+          '- the **hose** is laid',
+          '- the `clock` is set',
+          '',
+          '```ts',
+          `const bed = ${index};`,
+          '```',
+        ].join('\n')
+      : `Message ${index + 1}: the garden is watered before sunrise and the hose is rolled up again after it.`,
+  );
+
+const DESIGN = Array.from({ length: 10 }, (_, index) =>
+  [
+    `# Bed ${index + 1}`,
+    '',
+    ...Array.from({ length: 25 }, (_line, at) => `Line ${at + 1} of bed ${index + 1}: it is watered before sunrise.\n`),
+  ].join('\n'),
+);
+
+const call = async (world: World, method: string, path: string, body?: unknown): Promise<unknown> => {
+  const answer = await world.adminCall(method, path, body);
+  if (answer.status < 200 || answer.status > 299)
+    throw new Error(`${method} ${path} answered ${answer.status}: ${answer.text.slice(0, 300)}`);
+  return JSON.parse(answer.text);
+};
+
+/** A task whose design waits to be read; answers its number. */
+const plantDesign = async (world: World): Promise<string> => {
+  const made = (await call(world, 'POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: LEAD_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  const task = (made.task ?? made.card)?.id ?? '';
+  await call(world, 'POST', `/v1/board/tasks/${task}/triage`, {
+    triage: {
+      kind: 'find-out',
+      size: 'large',
+      clarity: {
+        answers: {
+          doneCheckable: true,
+          placeKnown: true,
+          approachKnown: false,
+          inputsReachable: true,
+          noBlockingUnknowns: true,
+          easyToUndo: true,
+        },
+        goalUnclear: false,
+      },
+      assumptions: [],
+      discovery: null,
+      risk: { level: 'low', tags: [] },
+      emergency: false,
+    },
+  });
+  const at = `/v1/board/tasks/${task}/design`;
+  for (const text of DESIGN) await call(world, 'PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
+  await call(world, 'PUT', at, {
+    content: {
+      pages: DESIGN.map((text, index) => ({
+        id: `bed-${index + 1}`,
+        title: `Bed ${index + 1}`,
+        sha: shaOf(text),
+        bytes: Buffer.byteLength(text),
+      })),
+      pictures: [],
+    },
+  });
+  return task;
+};
+
+/** A window of the owner's, paired over the clean link, with the app installed on it. */
+const paired = async (world: World): Promise<Page> => {
+  const target = await world.pairTarget();
+  try {
+    const { page } = await world.phone();
+    await page.goto(target.url);
+    await page.evaluate(fragment => {
+      window.location.hash = fragment;
+    }, target.fragment);
+    await pageSettled(page);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.waitForFunction(
+      () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,
+      null,
+      { timeout: 90_000 },
+    );
+    const wave = async (): Promise<void> =>
+      page
+        .getByRole('button', { name: 'Not now' })
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => undefined);
+    await wave();
+    await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
+    await wave();
+    await page.waitForFunction(
+      async () => (await navigator.serviceWorker.getRegistration())?.active != null,
+      null,
+      { timeout: 240_000, polling: 500 },
+    );
+    return page;
+  } catch (error) {
+    throw new Error(`pairing failed: ${scrubbed(error, [target.fragment, target.code]).split('\n')[0]}`);
+  }
+};
+
+for (const road of ROADS)
+  describe(`from a press to the words, ${road}`, () => {
+    let world: World;
+    let page: Page;
+    let task = '';
+    let marker = '';
+    let base = '';
+
+    const watchMs = road === 'relay' ? 9000 : 4000;
+    const measure = async (name: string, width: number, given: Omit<Press, 'watchMs'>, limitMs?: number): Promise<void> => {
+      const full = `${road}-${width}-${name}`;
+      if (!full.includes(ONLY)) return;
+      world.resetCounters();
+      const pressed = Date.now();
+      try {
+        const timing = await press(page, { ...given, watchMs });
+        const asked = world.routeEntries();
+        const row: Row = {
+          name: full,
+          ...timing,
+          asks: asked.length,
+          bytes: asked.reduce((sum, each) => sum + each.bytes, 0),
+          limitMs,
+        };
+        rows.push(row);
+        appendFileSync(
+          join(OUT, 'kept.jsonl'),
+          `${JSON.stringify({ ...row, routes: asked.map(each => [each.route, each.startedAt - pressed, each.endedAt - pressed, each.bytes, each.status]) })}\n`,
+        );
+        console.log(line(row));
+      } catch (error) {
+        console.log(`KEPT ${full} | FAILED ${String(error).split('\n')[0]}`);
+        await page.screenshot({ path: join(OUT, `${full}-failed.png`) }).catch(() => undefined);
+      }
+    };
+    const step = async (path: string, wait = 3500): Promise<void> => {
+      await page.evaluate(href => {
+        const link = document.createElement('a');
+        link.href = href;
+        document.querySelector('.fy-frame')?.append(link);
+        link.click();
+        link.remove();
+      }, path);
+      await sleep(road === 'relay' ? wait * 2 : wait);
+    };
+
+    test('set up', async () => {
+      world = await startWorld({
+        seed: 20261231,
+        board: false,
+        talk: true,
+        ...(road === 'relay' ? { relay: true, shapeRelay: true } : {}),
+      });
+      base = `/d/${encodeURIComponent(world.daemonId)}`;
+      task = await plantDesign(world);
+      marker = `LAST-${road}`;
+      talkOf(world).transcript.append([...messages(1000), `${marker} the ferret is waiting for you`]);
+      page = await paired(world);
+      await openStopwatch(page);
+    });
+
+    for (const width of WIDTHS)
+      test(`the presses at ${width}`, async () => {
+        world.setProfile(CLEAN);
+        await page.setViewportSize({ width, height: width < 600 ? 844 : 800 });
+        await page.goto(chatUrl(world));
+        await page.waitForFunction(text => (document.body?.innerText ?? '').includes(text), marker, { timeout: 90_000 });
+        await sleep(4000);
+        world.setProfile(road === 'relay' ? SLOW_RELAY : CLEAN);
+        await page.goto(`${world.siteOrigin}${base}/ferrets/${LEAD_FERRET}/chat`);
+        await sleep(road === 'relay' ? 12_000 : 6000);
+        if (road === 'relay') expect(world.relay?.open().client).toBeGreaterThan(0);
+
+        // A chat this device holds, first after the page was loaded, then after another one was read, then with new messages in it.
+        const chat = `${base}/ferrets/${TALK_FERRET}/chat`;
+        const lead = `${base}/ferrets/${LEAD_FERRET}/chat`;
+        const words = { region: '.fy-transcript-content', want: marker };
+        await measure('chat new', width, { go: chat, ...words });
+        await page.screenshot({ path: join(OUT, `${road}-${width}-chat.png`) });
+        await step(lead);
+        await measure('chat again', width, { go: chat, ...words }, 300);
+        await step(lead);
+        const fresh = `NEW-${road}-${width}`;
+        talkOf(world).transcript.append([...messages(20), `${fresh} there is more to read`]);
+        await sleep(road === 'relay' ? 8000 : 4000);
+        await measure('chat with news', width, { go: chat, region: words.region, want: fresh }, 300);
+
+        await measure('options new', width, { click: '[data-modes-trigger]', region: '[data-modes-body]' }, 300);
+        await page.screenshot({ path: join(OUT, `${road}-${width}-options.png`) });
+        await page.keyboard.press('Escape');
+        await step(lead);
+        await step(chat);
+        await measure('options again', width, { click: '[data-modes-trigger]', region: '[data-modes-body]' }, 300);
+        await page.keyboard.press('Escape');
+
+        for (const [name, path] of [
+          ['move page', `${base}/ferrets/${TALK_FERRET}/move`],
+          ['new ferret', `${base}/new`],
+          ['settings', `${base}/settings`],
+          ['runtimes', `${base}/settings/runtimes`],
+          ['profiles', `${base}/settings/runtimes/profiles`],
+          ['model sets', `${base}/settings/runtimes/model-sets`],
+          ['agents', `${base}/settings/runtimes/agents`],
+          ['model list', `${base}/settings/feed`],
+          ['accounts', `${base}/settings/accounts`],
+          ['skills', `${base}/settings/skills`],
+          ['mcp', `${base}/settings/mcp/mcp`],
+          ['warden settings', `${base}/settings/warden`],
+          ['budgets', `${base}/settings/usage`],
+          ['lessons settings', `${base}/settings/lessons`],
+          ['warden', `${base}/warden`],
+          ['topics', `${base}/topics`],
+          ['board', `${base}/board`],
+          ['agenda', `${base}/agenda`],
+          ['lessons', `${base}/lessons`],
+          ['status', `${base}/status`],
+        ] as const) {
+          if (!`${road}-${width}-${name} new again`.includes(ONLY.replace(/ (?:new|again)$/u, ''))) continue;
+          await step(lead, 1500);
+          await measure(`${name} new`, width, { go: path, region: 'main' });
+          await page.screenshot({ path: join(OUT, `${road}-${width}-${name.replaceAll(' ', '-')}.png`) });
+          await step(lead, 1500);
+          await measure(`${name} again`, width, { go: path, region: 'main' }, 300);
+        }
+
+        await step(`${base}/task/${task}?tab=history`, 4000);
+        const design = { click: '[role="tab"][data-tab="design"], [role="tab"]:is([id*="design"])', region: 'main', want: 'Line 3 of bed 1' };
+        await page.getByRole('tab', { name: 'Design' }).evaluateAll(all => {
+          for (const each of all) each.setAttribute('data-tab', 'design');
+        });
+        await measure('design tab new', width, design);
+        await page.screenshot({ path: join(OUT, `${road}-${width}-design.png`) });
+        await page.getByRole('tab', { name: 'History' }).click();
+        await sleep(1500);
+        await page.getByRole('tab', { name: 'Design' }).evaluateAll(all => {
+          for (const each of all) each.setAttribute('data-tab', 'design');
+        });
+        await measure('design tab again', width, design, 100);
+      });
+
+    test('put away', async () => {
+      await world?.stop();
+    });
+  });
+
+describe('the table', () => {
+  afterAll(() => {
+    for (const row of rows) console.log(line(row));
+  });
+  test('a page seen before stands at the press', () => {
+    expect(rows.length).toBeGreaterThan(0);
+    if (!JUDGE) return;
+    const slow = rows.flatMap(row => {
+      const took = row.wantedMs ?? row.filledMs;
+      return row.limitMs !== undefined && (took === null || took > row.limitMs)
+        ? [`${row.name}: ${took ?? 'never'} ms, wanted ${row.limitMs}`]
+        : [];
+    });
+    expect(slow).toEqual([]);
+  });
+});
