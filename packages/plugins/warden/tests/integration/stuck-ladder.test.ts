@@ -6,6 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
+import type { QueuedMessage } from '../../daemon/lib/protocol.ts';
 import { WARDEN_STATE } from '../../contract/index.ts';
 import { INTERRUPT_MESSAGE, LADDER_STOP_REASON, REFLEX_NUDGE_MESSAGE } from '../../daemon/lib/index.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
@@ -53,6 +54,8 @@ function world(
     readonly withheld?: boolean;
     /** Mailbox refuses the words typed after Escape (the key itself goes). */
     readonly refuseWords?: boolean;
+    /** What is sent to the ferret stays in Mailbox's own queue, for this reason, and is never typed. */
+    readonly queueWaits?: 'busy' | 'unreadable';
     /** Long work the ferret declared, until this instant. */
     readonly workingUntil?: string;
     /** How Terminals and Browsers answer for the ferret: a person watching one of its terminals, browser pages it holds, or a read that fails. */
@@ -133,6 +136,37 @@ function world(
               error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' },
             }
           : await send(ferret, caller, request);
+  }
+  if (options.queueWaits !== undefined) {
+    const { queueWaits } = options;
+    const send = conversation.send.bind(conversation);
+    const waiting: QueuedMessage[] = [];
+    // As the real Mailbox: what is for a ferret whose turn never ends stays in its queue, with who wrote it.
+    conversation.send = async (ferret, caller, request) => {
+      if (ferret !== ferretId('f1')) return await send(ferret, caller, request);
+      const at = new Date(fake.clock.nowMs()).toISOString() as never;
+      const id = request.sendId ?? `f1-${String(waiting.length)}`;
+      if (!waiting.some(each => each.id === id))
+        waiting.push({
+          v: 1,
+          id,
+          ...(caller.kind === 'warden'
+            ? { sender: 'daemon' as const, by: { kind: 'ferretry' as const, feature: 'Warden' } }
+            : { sender: 'agent' as const, fromName: 'boss' }),
+          text: request.message,
+          attachmentIds: [],
+          enqueuedAt: at,
+          state: 'queued',
+          stateAt: at,
+          revision: 1,
+          waitReason: queueWaits,
+        });
+      return {
+        ok: true,
+        value: { ferret, disposition: 'queued', fate: 'accepted', sendId: id, waitReason: queueWaits },
+      };
+    };
+    conversation.queue = async ferret => ({ messages: ferret === ferretId('f1') ? [...waiting] : [] });
   }
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [
@@ -317,6 +351,14 @@ function world(
           (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
         )
       ).filter(key => key.includes('warden-stops')),
+    /** A word of another ferret for the silent one. */
+    anotherWrites: async () => {
+      await conversation.send(
+        ferretId('f1'),
+        { kind: 'ferret', ferret: ferretId('f2') },
+        { message: 'my part is done' },
+      );
+    },
     /** The lead sends its ferret something. */
     leadSends: async () => {
       const sends = conversation.sends.bind(conversation);
@@ -665,6 +707,41 @@ describe('one ferret that hangs is one case', () => {
     w.panes.samples.f1 = { paneHash: 'works', subprocessAlive: true, subprocessKey: 'pid:2' };
     await watch(w, 10);
     should(await w.items()).eql([]);
+  });
+
+  /** It works for a minute, then its screen stands still. */
+  const freezes = async (w: ReturnType<typeof world>): Promise<void> => {
+    for (const pane of ['reading the files', 'writing the first part']) {
+      w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: false };
+      await w.pass(60);
+    }
+  };
+
+  describe.each(['busy', 'unreadable'] as const)('while the Warden’s own words wait in its queue (%s)', queueWaits => {
+    it('should be ONE letter to the lead', async () => {
+      const w = world({ chats: true, config: quiet, queueWaits });
+      await freezes(w);
+      await watch(w, 50);
+      should(await w.typedTo('boss')).have.length(1);
+      should(await w.items()).have.length(1);
+    });
+
+    it('should be ONE item of the owner where nobody leads', async () => {
+      const w = world({ lead: false, config: quiet, queueWaits });
+      await freezes(w);
+      await watch(w, 50);
+      should(await w.items()).have.length(1);
+      should(await w.buzzes()).equal(1);
+    });
+  });
+
+  it('should still say that a word of another ferret waits in its queue', async () => {
+    const w = world({ chats: true, config: quiet, queueWaits: 'unreadable' });
+    await w.anotherWrites();
+    await watch(w, 50);
+    const typed = await w.typedTo('boss');
+    should(typed.filter(text => text.includes('1 message waiting'))).have.length(1);
+    should(typed).have.length(2);
   });
 
   it('should wait for a lead whose box holds the owner’s words, and be no item of theirs when they send them', async () => {
