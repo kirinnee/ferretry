@@ -1,7 +1,7 @@
 /** What every Lessons screen reads through: the lesson routes of the daemon on screen, and how a failure is said. */
-import { DaemonCallError, daemonOfClient } from '@ferretry/app';
+import { DaemonCallError, daemonOfClient, useRead } from '@ferretry/app';
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { LESSONS_APPLY_CONFLICT_CODE, LessonsEndpoints } from '../../contract/index.ts';
+import { LESSONS_APPLY_CONFLICT_CODE, LessonsEndpoints, type LessonsFerret } from '../../contract/index.ts';
 
 export interface LessonsConnection {
   /** A stable identity for the daemon on screen: a switch of daemon starts a view from nothing. */
@@ -16,6 +16,10 @@ export const lessonsConnection = (key: string, client: Pick<PluginClient, 'call'
   api: endpointsClient(LessonsEndpoints, client),
   daemon: daemonOfClient(client),
 });
+
+/** The ferret directory: `null` until the first read answers, and for a daemon that cannot answer it. */
+export const useLessonsFerrets = ({ api }: LessonsConnection): readonly LessonsFerret[] | null =>
+  useRead(call => api.directory(call), [api]).value ?? null;
 
 /** The daemon refused an apply because the file moved since its preview. */
 export const isApplyConflict = (reason: unknown): boolean =>
