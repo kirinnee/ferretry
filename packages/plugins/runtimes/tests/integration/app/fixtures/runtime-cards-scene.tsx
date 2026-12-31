@@ -60,6 +60,7 @@ const RUNTIMES = [
 ];
 
 const FEED = {
+  at: new Date(NOW).toISOString(),
   stale: false,
   accounts: [
     { agent: 'login-claude-studio', fiveHourPercent: 13, fiveHourResetAt: NOW + 3 * 24 * HOUR },
