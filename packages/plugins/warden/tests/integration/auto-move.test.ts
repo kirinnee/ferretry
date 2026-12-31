@@ -1,7 +1,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { AskRef } from '@ferretry/core-asks/contract/v2';
-import { daemonNotices, wardenAsks } from '../support/asks.ts';
+import { daemonNotices, moveAnswer, wardenAsks } from '../support/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import {
   FerretConfigFile,
@@ -181,7 +181,7 @@ function world(
     proposals: async () =>
       await Promise.all(
         (await findAll(asks, { state: ['open'] }))
-          .filter(ask => ask.type === 'permission')
+          .filter(ask => ask.type === 'permission' || ask.type === 'choice')
           .map(async ask => ({
             ref: ask.id as AskRef,
             title: ask.title,
@@ -190,15 +190,15 @@ function world(
       ),
     /** The owner answers: as the host's admin token, the only caller whose answer the Warden's apply accepts as theirs. */
     approve: async (ref: AskRef, requestId = 'approve-1') =>
-      await store.view('asks').answer(ref, { effect: 'approve' }, { requestId, by: 'host' }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, true), { requestId, by: 'host' }),
     /** The owner says No. */
     reject: async (ref: AskRef, requestId = 'reject-1') =>
-      await store.view('asks').answer(ref, { effect: 'reject' }, { requestId, by: 'host' }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, false), { requestId, by: 'host' }),
     /** What was typed to a ferret. */
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** Anyone else answering the same ask. */
     approveAs: async (ref: AskRef, by: string) =>
-      await store.view('asks').answer(ref, { effect: 'approve' }, { requestId: `as-${by}`, by }),
+      await store.view('asks').answer(ref, await moveAnswer(asks, ref, true), { requestId: `as-${by}`, by }),
     /** A new daemon process: nothing in memory, the same state on disk. */
     restart: () => {
       subsystem = mount();
