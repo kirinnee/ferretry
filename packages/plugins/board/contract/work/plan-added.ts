@@ -18,17 +18,30 @@ const NEW = ' (new)';
 /** A line under the heading that the section is made of: a row, or nothing. */
 const OWN_LINE = /^(?:- .*)?$/u;
 
+/** Which lines of a text are a fence or stand inside a fenced block: a "## " line there is code, never a heading. */
+const fenced = (lines: readonly string[]): boolean[] => {
+  let inside = false;
+  return lines.map(line => {
+    const fence = /^\s*(?:```|~~~)/u.test(line);
+    if (fence) inside = !inside;
+    return inside || fence;
+  });
+};
+
 /**
  * Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. The heading is the plugins' only
  * when the first line under it that is not blank is a row: "## Where it stands" is also a heading a ferret may write itself, and its prose stays
  * as it was written, with its heading.
  */
-const headingAt = (lines: readonly string[]): number =>
-  lines.findIndex(
+const headingAt = (lines: readonly string[]): number => {
+  const code = fenced(lines);
+  return lines.findIndex(
     (line, at) =>
+      !code[at] &&
       [ADDED_SECTION, OLD_ADDED_SECTION].some(name => line.trimEnd() === `## ${name}`) &&
       (lines.slice(at + 1).find(next => next.trim() !== '') ?? '').startsWith('- '),
   );
+};
 const isOwnLine = (line: string | undefined): boolean => OWN_LINE.test((line ?? '').trimEnd());
 
 /** The text without the section: its heading and the rows right under it. Every other line stays as it was written. */
@@ -56,8 +69,9 @@ export function withAdded(markdown: string, lines: readonly PlacePlanLine[]): st
     '',
   ];
   const all = bare.split('\n');
-  const goal = all.findIndex(line => line.trimEnd() === `## ${GOAL_SECTION}`);
-  const next = goal < 0 ? -1 : all.findIndex((line, at) => at > goal && /^## /u.test(line));
+  const code = fenced(all);
+  const goal = all.findIndex((line, at) => !code[at] && line.trimEnd() === `## ${GOAL_SECTION}`);
+  const next = goal < 0 ? -1 : all.findIndex((line, at) => at > goal && !code[at] && /^## /u.test(line));
   if (next < 0) return [bare.trimEnd(), '', ...section].join('\n');
   return [all.slice(0, next).join('\n').trimEnd(), '', ...section, all.slice(next).join('\n')].join('\n');
 }

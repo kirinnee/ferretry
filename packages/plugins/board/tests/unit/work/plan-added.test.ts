@@ -42,6 +42,20 @@ describe('what other plugins add to a plan', () => {
     should(withAdded('## Goal\n\nG\n', [STAYS])).equal(`## Goal\n\nG\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n`);
   });
 
+  it('should stand after a fenced block of the goal that holds a line of "## ", and leave a fenced copy of the section alone', () => {
+    const block = '```md\n## Done when\n- not a heading\n```';
+    const plan = `## Goal\n\nShow the day.\n\n${block}\n\n## Done when\n\n- G1: b\n`;
+    const text = withAdded(plan, [STAYS]);
+    should(text).equal(
+      `## Goal\n\nShow the day.\n\n${block}\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n\n## Done when\n\n- G1: b\n`,
+    );
+    should(withAdded(text, [])).equal(plan);
+    // A copy of the section inside a fence is the ferret's code, not ours: it is neither read nor taken out.
+    const quoted = `## Goal\n\nA\n\n\`\`\`md\n## ${ADDED_SECTION}\n\n- shown as an example\n\`\`\`\n`;
+    should(addedIn(quoted)).eql([]);
+    should(withAdded(quoted, [])).equal(quoted);
+  });
+
   it("should leave a ferret's own prose under the same heading as it was written, with and without lines of ours", () => {
     const own = `## Goal\n\nG\n\n## ${ADDED_SECTION}\n\nToday the button is on two pages.\n\n## Done when\n\n- G1: b\n`;
     should(withAdded(own, [])).equal(own);
