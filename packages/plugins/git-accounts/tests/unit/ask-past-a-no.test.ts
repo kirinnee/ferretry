@@ -207,9 +207,13 @@ describe('gh', () => {
   test('another commit between the question and the yes: nothing is merged, and the ferret is told to ask anew', async () => {
     const w = await asked(['pr', 'merge', '3', '--squash'], closed());
     w.github.body = { state: 'open', head: { sha: NEXT } };
-    const no = JSON.parse((await w.press(ownerStanding())).body) as { refused: string };
+    const no = JSON.parse((await w.press(ownerStanding())).body) as { refused: string; gone?: true };
     expect(no.refused).toContain('it was at 1234567 and is at 89abcde now, so nothing was merged.');
     expect(no.refused).toContain('ask anew');
+    // No later yes can do it, so the question goes; one that only could not be read may be pressed again.
+    expect(no.gone).toBe(true);
+    Object.assign(w.github, { status: 500, body: null });
+    expect(JSON.parse((await w.press(ownerStanding())).body)).not.toHaveProperty('gone');
     expect(w.runs).toEqual([]);
   });
 

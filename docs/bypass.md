@@ -38,7 +38,7 @@ itself. It writes its own line in the security log, with the person's name.
 
 - `gh`: that one command runs, with its rows open for this one run.
 - `gh pr merge`: the pull request is read when the line is offered. Its number and repository stand in the title, its commit under it, and the
-  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged and the ferret is told
+  command that runs is held to that commit. It is read once more right before the send: with another commit nothing is merged, the question goes, and the ferret is told
   to ask anew, which takes the older question away. When it can not be read, or when `--auto` would leave the commit to GitHub, there is no line and
   the refusal says what to do. Where merging is open to ferrets, as it is from the start, none of this happens: the ferret merges.
 - `git push`: nothing runs, for a push needs the ferret's own folder. The yes leaves a pass for that ferret and exactly that push, for ten minutes and

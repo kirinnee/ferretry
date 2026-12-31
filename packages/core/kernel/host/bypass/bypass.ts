@@ -32,6 +32,8 @@ const IN_ALL = 200;
 export const PRESS_WAIT_MS = 15_000;
 /** How often a card is looked at: the owner put it away, or its ferret is gone. */
 export const LOOK_MS = 30_000;
+/** A question that no yes can answer any more goes this soon after the press that showed it: the press itself has to end first. */
+export const GONE_MS = 2_000;
 
 /** The button that runs it. */
 const YES = 'Allow';
@@ -125,9 +127,11 @@ interface Kept {
   running?: Promise<Outcome>;
   /** The press did not wait for its end: the card is answered, whatever comes of it. */
   left?: true;
+  /** Why no yes can do it any more: its question is taken away with these words at the next look. */
+  gone?: string;
 }
 
-type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
+type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left' | 'gone'>;
 
 type Outcome =
   | { readonly kind: 'done'; readonly says?: string; readonly answer?: string }
@@ -137,6 +141,8 @@ type Outcome =
       readonly says: string;
       /** The one who pressed may not do this: nobody allowed anything, and the question stands as before. */
       readonly notTheirs?: true;
+      /** No later yes can do it either. */
+      readonly gone?: true;
     };
 
 export interface BypassSources {
@@ -353,7 +359,8 @@ export function bypass(sources: BypassSources): Bypass {
     }
     const said = bodyOf(response);
     if (response.status < 400) {
-      if (row.yes !== undefined && typeof said.refused === 'string') return { kind: 'no', says: said.refused };
+      if (row.yes !== undefined && typeof said.refused === 'string')
+        return { kind: 'no', says: said.refused, ...(said.gone === true ? { gone: true } : {}) };
       if (row.yes !== undefined && typeof said.told === 'string') return { kind: 'done', says: said.told };
       return { kind: 'done', ...(row.method === 'GET' || row.kind === 'work' ? answerTold(response.body) : {}) };
     }
@@ -394,6 +401,10 @@ export function bypass(sources: BypassSources): Bypass {
       return;
     }
     if (row.left === true) over(row);
+    else if (outcome.kind === 'no' && outcome.gone === true) {
+      row.gone = outcome.says;
+      look(GONE_MS);
+    }
     await tell(
       row.ferret,
       `The owner allowed ${act}, but it did not go through: ${says.replace(/[.!?]$/u, '')}.${words(answer)}`,
@@ -534,13 +545,18 @@ export function bypass(sources: BypassSources): Bypass {
     } while (cursor !== undefined);
   };
 
-  /** A card the owner put away is a no; the card of a ferret that is gone goes. */
+  /** A card the owner put away is a no; the card of a ferret that is gone goes, and one whose thing is gone. */
   const closed = async (asks: HeldRequestAsks): Promise<void> => {
     for (const row of [...kept.values()]) {
       if (row.item === undefined || row.running !== undefined) continue;
-      if (sources.ferrets()?.standingOf?.(row.ferret) === 'gone') {
+      if (row.gone !== undefined || sources.ferrets()?.standingOf?.(row.ferret) === 'gone') {
+        await asks.close?.(
+          row.item,
+          row.gone === undefined ? { reason: 'withdrawn' } : { reason: 'source-gone', note: row.gone },
+          { requestId: `kernel.bypass-gone:${row.item}` },
+        );
+        // Only now: a close that failed is tried again at the next look.
         over(row);
-        await asks.close?.(row.item, { reason: 'withdrawn' }, { requestId: `kernel.bypass-gone:${row.item}` });
       } else if ((await asks.show(row.item))?.closeReason !== undefined && kept.has(row.code)) {
         over(row);
         await tell(
@@ -569,9 +585,10 @@ export function bypass(sources: BypassSources): Bypass {
     }
     await closed(asks);
   };
-  const look = (): void => {
-    if (!running || cancelLook !== undefined) return;
-    cancelLook = sources.after(LOOK_MS, () => {
+  const look = (ms = LOOK_MS): void => {
+    if (!running || (cancelLook !== undefined && ms === LOOK_MS)) return;
+    cancelLook?.();
+    cancelLook = sources.after(ms, () => {
       cancelLook = undefined;
       void again();
     });
