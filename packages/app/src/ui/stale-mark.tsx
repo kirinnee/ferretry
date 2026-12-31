@@ -8,10 +8,18 @@
  * so it needs no timer or hook of its own: the screen re-renders when its read answers, which is when the mark goes.
  */
 
+import { useEffect, useState } from 'react';
 import { viewerClock, type ViewerClock } from '../shared/viewer-time.ts';
 
 /** A held body younger than this is not marked: it was current a moment ago, and a mark would only flicker. */
 export const STALE_AFTER_MS = 10_000;
+
+/**
+ * A computer is connected until it has been silent for a while: the mark waits this long, mounted and with no live answer, before it says
+ * anything. A held body that a computer replaces in a second or two (the ordinary case on a good road) is drawn with no word over it and
+ * nothing moves when the answer lands. `ms` is a holder so a test that wants the mark at once can say so; the app never changes it.
+ */
+export const staleMarkGrace = { ms: 8_000 };
 
 export interface StaleMarkProps {
   /** When the store last saw the daemon say this body (epoch ms), from `peekHeld`. */
@@ -39,7 +47,17 @@ export function staleMarkText(
 
 export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps) {
   const text = staleMarkText(when, clock);
-  if (text === null) return null;
+  const waiting = text !== null;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) {
+      setLate(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setLate(true), staleMarkGrace.ms);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  if (text === null || !late) return null;
   return (
     <p
       aria-live="polite"

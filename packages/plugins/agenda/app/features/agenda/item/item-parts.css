@@ -6,6 +6,41 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* FULL SCREEN for a document: the head, the cards and the tabs give way; one slim bar, the text, the answers and the message box stay. */
+.fy-item__full-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-sm);
+  min-height: 2rem;
+}
+.fy-item__full-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-strong);
+}
+.fy-item__full-button {
+  flex: none;
+  gap: var(--gap-xs);
+}
+.fy-item[data-reading-full] > :not(.fy-item__panel) {
+  display: none;
+}
+.fy-item[data-reading-full] .fy-item__full-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 2px var(--gap-sm);
+  border-bottom: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+.fy-ask-sheet:has([data-reading-full]) > :is(.fy-ask-head, .fy-ask-state),
+.fy-ask-sheet:has([data-reading-full]) .fy-item[data-item-type] {
+  display: none;
+}
 .fy-item__line {
   margin: 0;
   color: var(--muted);
