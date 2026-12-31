@@ -23,8 +23,10 @@ messages written before mean code by them; a formula in dollar signs, a `:spark[
 (`contract/durian-fences.ts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
 Durian's (`mermaid-parse.ts`, `mermaid-slot.tsx`), drawn through the `fy-render` door. A `references` fence is a list of sources **only when
 the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the
-pre-parse limits is not parsed at all: it is shown as plain text under the note "shown as plain text"
-(`app/hypermedia/limits.ts`, `plain-fallback.tsx`). References (`@file`, `:agent`, …) stay owned by
+pre-parse limits (5,000 link openers or 10,000 runs of `*`, `_` or `~` in the WHOLE message, code blocks included) is not parsed at all: it is
+shown as plain text under the note "shown as plain text" (`app/hypermedia/limits.ts`, `plain-fallback.tsx`). Nothing is counted per line or per
+paragraph: a file tree, a table or a diagram is one paragraph, and a count there turned a whole page of ordinary names into plain text. The
+limits bound what is drawn; the reading is bounded by the worker, which is ended after 500 ms. References (`@file`, `:agent`, …) stay owned by
 [docs/reference-standard.md](reference-standard.md); a media `src: @path` uses the same `@path` form
 and the same filesystem proof.
 
@@ -468,7 +470,7 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
   never a rule, an emphasis or part of a link's words. The source view (Raw, a line landing) shows the daemon's text as it came, stars included, and
   editing is unchanged. Four rules are a file's own (review of PR 4301):
   - **The pre-parse limits do not apply to a file.** They guard a chat message; a file is read in the worker under its 500 ms budget and the
-    300,000-byte cap alone (a table of 22 links was enough to turn `CLAUDE.md` into raw text). The chat keeps them.
+    300,000-byte cap alone. The chat keeps them.
   - **A relative link in a file opens that file in Files.** `./other.md`, `../x.ts#L10`, `other.md#heading` are read from the folder of the file they stand in (`file-link.ts`; `#L10` and `#L10-L20` mark lines, a heading fragment opens the file only) through `fileUrlPolicy` (the message door plus a relative path; the chat's door is unchanged). A link is text until a folder listing proves the file, the same proof, grants and fence as an `@file`, and it opens through the surface's own opener, so it stays inside the project (a link that climbs above it, an absolute path or a scheme is never one). A link whose file cannot be opened stays text, struck through, with "(can't open)" after it. That is said for a missing file, a folder (`./packages`), an ignored or denied file, a refused or unreachable folder listing and a lost connection alike, because the proof returns only the files it proved and cannot tell these apart (declared GAP; it is not asked again until the text changes). A link the scan of the text did not see, or a name the grammar will not write as a reference (one ending in a dot), stays its words. One text asks about at most 100 files.
   - **A file over the 300,000-byte cap says why it is plain**, in one line: "Too large to format. Shown as text."
   - **A rewrite of the same file keeps its last drawing until the new one is read** (`fileKey`, `durian-reader.ts`): a ferret changing the open
