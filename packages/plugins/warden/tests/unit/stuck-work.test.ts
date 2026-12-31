@@ -47,6 +47,7 @@ const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
     tasks: [],
     held: [],
     items: [],
+    letters: [],
     fleet: [withParent('lead'), lead],
     memory: undefined,
     now: at(over.minutes),
@@ -120,7 +121,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
       // Assert
       should([soon.tell, soon.list]).eql([[], []]);
       should(due.tell.map(each => [each.sessionId, each.keys])).eql([['worker', ['task:F1', 'task:F2']]]);
-      should(due.tell[0]?.message.split('\n')).have.length(4);
+      should(due.tell[0]?.message.split('\n')).have.length(5);
       should(due.tell[0]?.message).startWith('Tasks of yours stand still:\n- &F1 “');
       should(due.tell[0]?.message).containEql('it has not moved since Jul 30, 5:00 PM PDT (in Doing).');
       should(due.tell[0]?.message).containEql('fy task stage <id> <stage>');
@@ -228,9 +229,11 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should([...woke.tell, ...early.tell]).eql([]);
     should(woke.memory.asleep).eql([{ from: at(160), to: at(760) }]);
     should(due.tell.map(each => each.keys)).eql([['task:F1']]);
-    // The words say the truth, not a time moved by the night, and a gap nothing is older than is forgotten.
+    // The words say the truth, not a time moved by the night, and a gap is forgotten two days after it, when nothing is older.
     should(due.tell[0]?.message).containEql(pacificOf(T0));
-    should(look(765, { ...woke.memory, things: {} }).memory.asleep).eql([]);
+    const later = 760 + 2 * 24 * 60;
+    should(look(765, { ...woke.memory, things: {} }).memory.asleep).have.length(1);
+    should(look(later, { ...woke.memory, things: {}, lastLook: at(later - 5) }).memory.asleep).eql([]);
   });
 
   it('should tell of a real quiet day, looked at all along, once', () => {
@@ -257,19 +260,23 @@ describe('stuck work: the way up for work its ferret did not move', () => {
       'item:A1': { since: at(0), lead: at(9), told: 'lead' },
     });
     const fleet = [session({ id: 'lead', status: 'running' }), session({ id: 'ended', status: 'stopped' })];
-    should(leadsHeard(memory, fleet)).eql([{ task: 'F1', at: at(9) }]);
-    should(leadsHeard(undefined, fleet)).eql([]);
+    should(leadsHeard(memory, fleet, at(10)).told).eql([
+      { task: 'F1', at: at(9), hasTime: true },
+      { task: 'F4', at: at(9) },
+      { task: 'F5', at: at(9) },
+    ]);
+    should(leadsHeard(undefined, fleet, at(10)).told).eql([]);
   });
 
-  it('should list the task of a ferret nobody leads one period after that ferret was told, and say so', () => {
+  it('should list the task of a ferret nobody leads when that ferret had its ten minutes, and say so', () => {
     // Arrange
     const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
     const look = (minutes: number) =>
       plan({ minutes, tasks: [stale()], memory: told, fleet: [session({ id: 'worker', mode: 'interactive' })] });
 
     // Act
-    const waiting = look(3 * PERIOD - 1);
-    const due = look(3 * PERIOD);
+    const waiting = look(2 * PERIOD + 9);
+    const due = look(2 * PERIOD + 10);
 
     // Assert
     should([waiting.tell, waiting.list, due.tell]).eql([[], [], []]);
@@ -277,13 +284,13 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.list[0]?.line).endWith(' It was told at Jul 30, 9:00 PM PDT.');
   });
 
-  it('should tell the lead of a ferret that was told itself by an earlier build one period after that', () => {
+  it('should tell the lead of a ferret that was told itself by an earlier build ten minutes after that', () => {
     // Arrange
     const memory = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
 
     // Act
-    const soon = plan({ minutes: 3 * PERIOD - 1, tasks: [stale()], memory });
-    const due = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory });
+    const soon = plan({ minutes: 2 * PERIOD + 9, tasks: [stale()], memory });
+    const due = plan({ minutes: 2 * PERIOD + 10, tasks: [stale()], memory });
 
     // Assert
     should(soon.tell).be.empty();
@@ -299,13 +306,13 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell[0]?.fallbacks.map(row => row.key)).eql(['task:F1']);
   });
 
-  it('should not tell the lead again once it was told, and list the task one period later', () => {
+  it('should not tell the lead again once it was told, and list the task when it had its ten minutes', () => {
     // Arrange
     const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'lead' } });
 
     // Act
-    const waiting = plan({ minutes: 3 * PERIOD - 1, tasks: [stale()], memory: told });
-    const due = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory: told });
+    const waiting = plan({ minutes: 2 * PERIOD + 9, tasks: [stale()], memory: told });
+    const due = plan({ minutes: 2 * PERIOD + 10, tasks: [stale()], memory: told });
 
     // Assert
     should(waiting.tell).be.empty();
@@ -322,7 +329,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.list[0]?.since).equal(at(0));
   });
 
-  it('should tell the lead above the one that was told, a period later, and the owner only after the last of them', () => {
+  it('should tell the lead above the one that was told, ten minutes later, and the owner only after the last of them', () => {
     // Arrange: worker < lead < top
     const fleet = [withParent('lead'), withParent('top', { id: 'lead' }), session({ id: 'top' })];
     const told = (who: string, minutes: number) =>
@@ -330,9 +337,9 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     const look = (minutes: number, memory: StuckMemory) => plan({ minutes, tasks: [stale()], memory, fleet });
 
     // Act
-    const early = look(3 * PERIOD - 1, told('lead', 2 * PERIOD));
-    const above = look(3 * PERIOD, told('lead', 2 * PERIOD));
-    const last = look(4 * PERIOD, told('top', 3 * PERIOD));
+    const early = look(2 * PERIOD + 9, told('lead', 2 * PERIOD));
+    const above = look(2 * PERIOD + 10, told('lead', 2 * PERIOD));
+    const last = look(2 * PERIOD + 20, told('top', 2 * PERIOD + 10));
 
     // Assert
     should([early.tell, early.list]).eql([[], []]);
@@ -379,7 +386,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(retried.list.map(row => row.key)).eql(['task:F1']);
   });
 
-  it('should tell a lead the owner drives like any other, and list the task a period later', () => {
+  it('should tell a lead the owner drives like any other, and list the task ten minutes later', () => {
     // Arrange
     const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
     const memory = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
@@ -389,8 +396,8 @@ describe('stuck work: the way up for work its ferret did not move', () => {
 
     // Act
     const due = look(3 * PERIOD, memory);
-    const waiting = look(4 * PERIOD - 1, told);
-    const listed = look(4 * PERIOD, told);
+    const waiting = look(3 * PERIOD + 9, told);
+    const listed = look(3 * PERIOD + 10, told);
 
     // Assert
     should(due.tell.map(message => message.sessionId)).eql(['lead']);

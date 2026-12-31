@@ -52,6 +52,7 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     unmoved: async () => [],
     takeTheirTurn: async () => [],
     leadsTold: () => undefined,
+    letters: async () => [],
     fleet: async () => [withParent('worker', 'lead'), session({ id: 'lead', status: 'running' })],
     enabled: async () => true,
     mayNudge: async () => true,

@@ -38,6 +38,7 @@ import { followRoutes } from './routes/follows.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
 import { noticeRoutes } from './routes/notices.ts';
+import { TaskTakes } from './lib/notices/task-takes.ts';
 import { beganLine, waitsLine } from './lib/lead-news/words.ts';
 import { NOTICE_BEAT_MS } from './lib/notices/service.ts';
 import { StartingTasks } from './lib/work/borders.ts';
@@ -209,7 +210,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
-      leadsTold: (teller, all) => world.leadsTold.tell(teller, all),
+      leadsTold: (teller, all, looks) => world.leadsTold.tell(teller, all, looks),
       // The board reminds nobody: there is no reminder to name.
       remindedAt: async () => ({}),
       cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
@@ -449,7 +450,14 @@ export default implementDaemon(manifest, {
         ...onItself(workRoutes(works), world.merges),
         ...followRoutes(world.pulls.looks),
         ...triageNewRoutes(newTask),
-        ...noticeRoutes(world.notices),
+        ...noticeRoutes(
+          world.notices,
+          new TaskTakes({
+            get: async id => await world.store.get(id),
+            note: async (id, text, caller) => await acting.act(id, { action: 'note', text }, caller),
+            nowMs: () => kernel.clock.nowMs(),
+          }),
+        ),
         ...onItself(designRoutes(world.designs), world.merges),
         ...onItself(designCommentRoutes(world.designComments), world.merges),
         ...findRoutes({
