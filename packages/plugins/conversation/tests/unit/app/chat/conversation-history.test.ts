@@ -41,6 +41,19 @@ describe('log history joined with the shared sync store', () => {
     expect(history.get().rows).toEqual([]);
     expect(history.get().heldAt).toBeUndefined();
   });
+  test('a new row leaves the list of gaps the one it was: every row on screen reads it, and would draw again', async () => {
+    const history = new ConversationHistory({ page: () => new Promise(() => undefined) });
+    history.accept(view(['a', 'b']));
+    const none = history.get().holes;
+    history.accept(view(['a', 'b', 'c']));
+    expect(history.get().holes).toBe(none);
+    // A gap that comes is a new list.
+    history.accept(view(['a', 'b', 'c', 'f'], 6));
+    expect(history.get().holes.size).toBe(1);
+    const one = history.get().holes;
+    history.accept(view(['a', 'b', 'c', 'f', 'g'], 7));
+    expect(history.get().holes).toBe(one);
+  });
   test('rows stay on screen while a machine that has just started calls the log gone, and it goes on where it was', () => {
     const history = new ConversationHistory({ page: async () => page([]) });
     history.accept(view(['a', 'b']));
