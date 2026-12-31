@@ -7740,6 +7740,7 @@ int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts
 int	0.6	packages/plugins/runtimes/tests/integration/app/machine-sign-in.visual.test.ts
+int	8.5	packages/plugins/runtimes/tests/integration/app/runtime-cards.visual.test.ts
 int	0.5	packages/plugins/runtimes/tests/integration/app/runtime-picker.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts
 int	0.7	packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts
