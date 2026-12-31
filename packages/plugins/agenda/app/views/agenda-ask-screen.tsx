@@ -22,6 +22,7 @@ import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { AskIdSchema, askReference } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
+import { takeFullEntryOut } from '../features/agenda/item/full-entry.ts';
 import { QuoteSource, topicAddress, useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
@@ -40,15 +41,17 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     const back = useCallback(
       // Over a page (the Agenda is an overlay): one real step back when the list is the entry behind this one, else the overlay's own
       // steps taken out, so the way back never ADDS a step. Anywhere else: back to the ferret's chat, else the place it came from.
-      () => {
-        const list = placeHref(links.agenda(daemon), placeFromSearch(window.location.search));
-        if (closeOverlay !== undefined) {
-          if (previousPath === links.agenda(daemon)) stepBack(list);
-          else closeOverlay();
-          return;
-        }
-        stepBack(chat !== undefined ? links.chat(daemon, chat) : list);
-      },
+      // Full screen's own history step (an answer given in it) is taken out first: one way out is one way out.
+      () =>
+        takeFullEntryOut(() => {
+          const list = placeHref(links.agenda(daemon), placeFromSearch(window.location.search));
+          if (closeOverlay !== undefined) {
+            if (previousPath === links.agenda(daemon)) stepBack(list);
+            else closeOverlay();
+            return;
+          }
+          stepBack(chat !== undefined ? links.chat(daemon, chat) : list);
+        }),
       [stepBack, previousPath, closeOverlay, links, chat],
     );
     // Opened over a chat or another page, not from the Inbox: the list is this ferret's own.
@@ -63,7 +66,9 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     /** Another item in place of this one: the address is replaced, so Back is the way out and not the last item. */
     const goTo = useCallback(
       (row: AskRow) =>
-        navigate(`${links.ask(daemon, boardOf(row), row.id)}${searchForNext(search, ferret)}`, { replace: true }),
+        takeFullEntryOut(() =>
+          navigate(`${links.ask(daemon, boardOf(row), row.id)}${searchForNext(search, ferret)}`, { replace: true }),
+        ),
       [navigate, links, search, ferret],
     );
     const steps = useItemSteps(runtime, ask.success ? ask.data : '', ofFerret, goTo);
