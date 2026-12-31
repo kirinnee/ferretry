@@ -13,6 +13,7 @@ import type {
   Progress,
 } from './wire.ts';
 import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
+import type { LeadTold, StandsWhy } from './why-stands.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -29,6 +30,8 @@ export interface TaskPage {
 /** Every open orphaned task, read from ONE snapshot of the board. */
 export interface OrphanedTasks {
   readonly cards: readonly TaskView[];
+  /** The open tasks that stand for a reason, in the same snapshot, by id (`why-stands.ts`). Absent: a board that says none. */
+  readonly stands?: ReadonlyMap<string, StandsWhy>;
 }
 
 /** The most tasks one {@link BoardApi.family} or {@link BoardApi.tasksOf} answers. */
@@ -139,6 +142,11 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /**
+   * What the lead of a task was told, named whole by each teller before it looks at the board: while that word holds and nothing changed,
+   * the task stands for a reason and is neither stale nor orphaned. Kept in memory. Daemon-only; additive.
+   */
+  leadsTold?(teller: string, all: readonly LeadTold[]): void;
   /**
    * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
    * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read

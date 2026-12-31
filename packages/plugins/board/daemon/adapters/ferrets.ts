@@ -52,6 +52,7 @@ const livenessOf = (summary: FerretSummary, focusTask: TaskRef | null): FerretLi
   status: summary.state,
   focusCard: focusTask,
   declaredWait: false,
+  ...(summary.waiting?.condition === undefined ? {} : { waitsFor: summary.waiting.condition }),
   ...(summary.parent === undefined ? {} : { lead: summary.parent }),
   configRead: true,
   lastActivityAt: summary.stateAt,

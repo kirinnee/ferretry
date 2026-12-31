@@ -17,6 +17,17 @@ export function lineSentence(waitsFor: string, ahead: number): string {
 }
 
 /**
+ * The place in the line that a ferret's wait says, `2 ahead of it` or `it is next`; `undefined` when the words are not those of the
+ * line. Only the line writes words that end so.
+ */
+export function waitsInLine(condition: string | undefined): string | undefined {
+  const tail = `, ${STARTS_BY_ITSELF}`;
+  if (condition?.endsWith(tail) !== true) return undefined;
+  const head = condition.slice(0, -tail.length);
+  return head.slice(head.lastIndexOf(', ') + 2);
+}
+
+/**
  * What `fy new` says of a start that waits, made from the short form a list shows:
  * `nova waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.`
  * `told` is whether the one who reads it IS told: only a start that has a lead is (the line tells its lead). A form that does
