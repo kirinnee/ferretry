@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { GrantTask, MergeGrantFacts } from '../../daemon/lib/merge-grant/port.ts';
 import { type GrantRequest, prUrlOf } from '../../daemon/lib/merge-grant/review-proof.ts';
-import { topicGrant } from '../../daemon/lib/merge-grant/topic-grant.ts';
+import { topicAsks, topicGrant } from '../../daemon/lib/merge-grant/topic-grant.ts';
 
 const HEAD = 'a'.repeat(40);
 const REQUEST: GrantRequest = { ferret: 'lead-1', repo: 'acme/app', number: 12, headSha: HEAD };
@@ -120,5 +120,37 @@ describe('a topic grant covers a pull request only when all of it holds', () => 
       },
     };
     expect(await topicGrant(broken, REQUEST)).toMatchObject({ granted: false });
+  });
+});
+
+describe('the owner’s "Ask me first" is the only word that keeps a merge from the lead', () => {
+  const asks = async (world: World) => await topicAsks(facts(world), REQUEST);
+
+  test('a topic that says ask asks; own, no word, no topic, no task and no board are nothing written', async () => {
+    expect(await asks({ autonomy: { A1: 'ask' } })).toBe('the owner said "Ask me first" on F1’s topic');
+    for (const autonomy of [{ A1: 'own' as const }, { A1: undefined }, {}])
+      expect(await asks({ autonomy })).toBeUndefined();
+    expect(await asks({ tasks: [task('F1', { topic: undefined })] })).toBeUndefined();
+    expect(await asks({ tasks: [] })).toBeUndefined();
+    expect(await asks({ noBoard: true })).toBeUndefined();
+  });
+
+  test('ONE topic that says ask among several is enough', async () => {
+    const tasks = [task('F1'), task('F2', { topic: 'A2' })];
+    expect(await asks({ tasks, autonomy: { A1: 'own', A2: 'ask' } })).toContain('F2’s topic');
+  });
+
+  test('a task that cannot be read, or a read that fails, asks; Topics off for the ferret says nothing', async () => {
+    expect(await asks({ unreadable: true })).toContain('cannot be read');
+    expect(await asks({ unit: ['F7'] })).toBe('F7 cannot be read');
+    expect(await asks({ topicsOff: 'throws' })).toBe('the board or the topic could not be read');
+    expect(await asks({ autonomy: { A1: 'ask' }, topicsOff: ['lead-1'] })).toBeUndefined();
+    const broken: MergeGrantFacts = {
+      ...facts(),
+      autonomy: async () => {
+        throw new Error('asks down');
+      },
+    };
+    expect(await topicAsks(broken, REQUEST)).toBe('the board or the topic could not be read');
   });
 });

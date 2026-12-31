@@ -76,12 +76,14 @@ export type StandingConsent = z.infer<typeof StandingConsentSchema>;
  * topic. Always shown with the merge, never implied.
  */
 export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
-  /** The owner let the topic(s) of the pull request's task(s) run on their own, and the judge passed this head (D18). */
+  /** The owner let the topic(s) of the pull request's task(s) run on their own (D18). */
   z.strictObject({
     kind: z.literal('topic-grant'),
     tasks: z.array(z.string().min(1).max(40)).min(1).max(1_000),
     topics: z.array(z.string().min(1).max(40)).min(1).max(1_000),
   }),
+  /** Nothing the owner wrote asks for his yes (the project and the topic say "Ask me first" nowhere): the lead decided. */
+  z.strictObject({ kind: z.literal('lead') }),
   /** The owner said yes to this one merge (the ask that carried it). */
   z.strictObject({ kind: z.literal('owner-yes'), ask: z.string().min(1).max(40) }),
 ]);

@@ -117,13 +117,18 @@ describe('browser.secure (secure browsing by default)', () => {
 describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
   test('every rise in merge permission is held for the owner, including removing never', () => {
     const loosens = PROJECT_SETTINGS_CONFIG.loosens;
-    expect(loosens(undefined, { consent: { merge: 'always' } })).toHaveLength(1);
+    // Nothing written reads as always, so saying always widens nothing, and taking an explicit ask away does.
+    expect(loosens(undefined, { consent: { merge: 'always' } })).toEqual([]);
+    expect(loosens({ consent: { merge: 'ask' } }, undefined)).toHaveLength(1);
     expect(loosens({ consent: { merge: 'ask' } }, { consent: { merge: 'always' } })).toHaveLength(1);
     expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'always' } })).toHaveLength(1);
     expect(loosens({ consent: { merge: 'never' } }, { consent: { merge: 'ask' } })).toHaveLength(1);
     expect(loosens({ consent: { merge: 'never' } }, undefined)).toHaveLength(1);
     expect(
-      loosens({ defaults: { runtime: 'a' } }, { defaults: { runtime: 'a' }, consent: { merge: 'always' } }),
+      loosens(
+        { defaults: { runtime: 'a' }, consent: { merge: 'ask' } },
+        { defaults: { runtime: 'a' }, consent: { merge: 'always' } },
+      ),
     ).toHaveLength(1);
     // Staying at `always`, or moving to a narrower value, or never saying, widens nothing.
     expect(loosens({ consent: { merge: 'always' } }, { consent: { merge: 'always' }, setup: {} })).toEqual([]);
@@ -163,13 +168,13 @@ describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
     ])
       expect(ProjectSettingsSchema.safeParse(bad).success).toBe(false);
   });
-  test('the port says what each project’s file says, and `ask` for a project with none or one nobody knows', async () => {
+  test('the port says what each project’s file says, and `always` (nothing written: the lead decides) for a project with none or one nobody knows', async () => {
     const host = await start({ [ALPHA]: { consent: { merge: 'never' } }, [BETA]: { consent: { merge: 'always' } } });
     const projects = host.provided(ProjectsPort);
     expect(await projects.mergeConsent(ALPHA as ProjectId)).toBe('never');
     expect(await projects.mergeConsent(BETA as ProjectId)).toBe('always');
-    expect(await projects.mergeConsent('33333333-3333-4333-8333-333333333333' as ProjectId)).toBe('ask');
+    expect(await projects.mergeConsent('33333333-3333-4333-8333-333333333333' as ProjectId)).toBe('always');
     const bare = await start({ [ALPHA]: { defaults: { runtime: 'x' } } });
-    expect(await bare.provided(ProjectsPort).mergeConsent(ALPHA as ProjectId)).toBe('ask');
+    expect(await bare.provided(ProjectsPort).mergeConsent(ALPHA as ProjectId)).toBe('always');
   });
 });
