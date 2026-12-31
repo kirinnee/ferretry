@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, type LosingFerret } from '@ferretry/std';
 import {
   DAEMON_UPDATE_CODES,
   type InstallFacts,
@@ -66,7 +66,7 @@ interface World {
   readonly launched: string[];
   readonly asked: { count: number };
   readonly clock: { now: number };
-  readonly activity: { midTurn: number };
+  readonly activity: { midTurn: number; losing: LosingFerret[] };
   readonly answers: LatestReleaseAnswer[];
   readonly setting: { autoInstall: boolean };
 }
@@ -85,7 +85,7 @@ function world(
   const launched: string[] = [];
   const asked = { count: 0 };
   const clock = { now: NOW };
-  const activity = { midTurn: 0 };
+  const activity: { midTurn: number; losing: LosingFerret[] } = { midTurn: 0, losing: [] };
   const answers = options.answers ?? [{ kind: 'ok', release: LATEST }];
   const setting = { autoInstall: false };
   const serviceOptions: DaemonUpdateServiceOptions = {
@@ -107,7 +107,7 @@ function world(
         return options.launch ?? { kind: 'started' };
       },
     },
-    activity: { midTurn: async () => activity.midTurn },
+    activity: { midTurn: async () => activity.midTurn, losing: async () => activity.losing },
     clock: { now: () => clock.now },
     checks: options.checks ?? true,
     ...(options.intervalMs === undefined ? {} : { checkIntervalMs: options.intervalMs }),
@@ -333,6 +333,15 @@ describe('starting an update', () => {
     const again = await refusal(service.start({ target: '4.29.0', when: 'now' }));
     should(again.code).equal(DAEMON_UPDATE_CODES.inProgress);
     should(again.message).match(/already running/u);
+  });
+
+  it('the view names the running ferrets a restart would cut in their answer, none as an empty list', async () => {
+    const { service, activity } = world();
+    await service.tick();
+    should((await service.view()).losing).deepEqual([]);
+    activity.midTurn = 1;
+    activity.losing = [{ callsign: 'Mara', harness: 'kiro' }];
+    should((await service.view()).losing).deepEqual([{ callsign: 'Mara', harness: 'kiro' }]);
   });
 
   it('updates now with ferrets mid-turn: that is no reason to refuse', async () => {

@@ -732,7 +732,7 @@ directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each 
 outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
 disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
 so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
-saying that ferrets keep working and who loses the answer it is writing (`RESTART_AND_FERRETS` in `packages/std`: "Your ferrets keep working. Only Ferretry itself is away for about a minute.", then the Kiro sentence, which names a Mac too because no place knows the computer; the callsigns of the ferrets that lose their turn need the update view to carry them, and are not said yet).
+saying that ferrets keep working and, only when one would, who loses the answer it is writing (`restartWords` in `packages/std`: "Your ferrets keep working. Only Ferretry itself is away for about a minute.", then "Mara (Kiro) loses the answer it is writing. Its chat stays."). The daemon names them in `losing` of its update view (`ferretsThatLoseTheTurn`: on Linux a Kiro ferret, on a Mac every ferret but Claude Code and Codex); an empty list says no second sentence at all. A page or `fy` that reads no such field (an older computer, the preview question, the Update now door whose form is frozen, the plugins page) says `RESTART_AND_FERRETS`, which names who it can be on either kind of computer.
 
 **The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
 ferret first (`fy stop`), then the daemon.

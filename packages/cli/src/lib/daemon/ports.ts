@@ -1,3 +1,4 @@
+import type { LosingFerret } from '@ferretry/std';
 import type { DaemonManagerKind } from './layout.ts';
 /** What `GET /healthz` says about the serving daemon. `protocol` is any integer: process control never judges it. */
 export interface LocalUpdateHealth {
@@ -303,4 +304,6 @@ export interface ISessionTerminalServerPort {
 /** How many ferrets are mid-turn, for the line a restart says and for `--when-idle`: 0 while the daemon is down, and `MidTurnUnreadableError` while it answers but the count cannot be read. */
 export interface IDaemonTurnsPort {
   midTurn(): Promise<number>;
+  /** The running ferrets a restart would cut in their answer; `undefined` when the daemon does not say (an older build). */
+  losing?(): Promise<readonly LosingFerret[] | undefined>;
 }

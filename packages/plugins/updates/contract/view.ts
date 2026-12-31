@@ -71,6 +71,11 @@ export const DaemonUpdateViewSchema = z.strictObject({
    * ferrets go on through a restart (`RESTART_AND_FERRETS`); `when-idle` and an automatic install wait for zero.
    */
   midTurn: NonNegativeIntegerSchema,
+  /**
+   * The running ferrets that a restart would cut in the answer they are writing, by callsign and the key of their harness (`restartWords` in
+   * `@ferretry/std` says them). Empty: none would. Absent: a computer of an older build, which says nothing about them, so the words name who it can be.
+   */
+  losing: z.array(z.strictObject({ callsign: z.string().min(1), harness: z.string().min(1) })).optional(),
   /** "Install updates automatically when idle" — off unless somebody turned it on. */
   autoInstall: z.boolean(),
   /** On the rolling preview only: whether a newer build is there (`null`: not known yet). Its update is `/v1/update-door`. */

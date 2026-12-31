@@ -41,6 +41,17 @@ describe('Settings › Updates', () => {
     expect(current).toContain('Up to date');
     expect(current).not.toContain('Update when no ferret is mid-turn');
   });
+  test('says what a restart does to the ferrets by what the computer says: nothing named, who loses the answer, or who it can be', () => {
+    const none = html({ midTurn: 0, losing: [] });
+    expect(none).toContain('Your ferrets keep working. Only Ferretry itself is away for about a minute.');
+    expect(none).not.toContain('loses the answer');
+    expect(none).not.toContain('A Kiro ferret');
+    const named = html({ midTurn: 1, losing: [{ callsign: 'Mara', harness: 'kiro' }] });
+    expect(named).toContain('1 mid-turn now. Your ferrets keep working.');
+    expect(named).toContain('Mara (Kiro) loses the answer it is writing. Its chat stays.');
+    // An older computer says nothing of it: the words that name who it can be.
+    expect(html({ midTurn: 1 })).toContain('A Kiro ferret loses the answer it is writing (on a Mac,');
+  });
   test('the automatic-install choice is a switch that says where it stands, and carries the rollback note', () => {
     const off = html();
     expect(off).toContain('role="switch"');

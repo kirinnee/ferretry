@@ -51,6 +51,7 @@ function harness(
     running?: boolean;
     version?: string | undefined;
     midTurn?: (number | undefined)[];
+    losing?: { callsign: string; harness: string }[];
     interactive?: boolean;
     answers?: string[];
     latest?: FakeLatest;
@@ -67,7 +68,7 @@ function harness(
   const out = new CapturedOutput();
   const prompt = new ScriptedPrompt(options.answers);
   const reports = new FakeReports();
-  const view = new FakeUpdateView(options.midTurn ?? [0]);
+  const view = new FakeUpdateView(options.midTurn ?? [0], options.losing);
   const clock = new SteppingClock(1_000);
   const facts = new FakeFacts(kind);
   const latest = options.latest ?? new FakeLatest();
@@ -1594,6 +1595,20 @@ describe('DaemonUpdater — consent', () => {
       /2 ferrets are mid-turn\. Your ferrets keep working\. Only Ferretry itself is away for about a minute\./u,
     );
     should(terminal.report().outcome).equal('succeeded');
+  });
+
+  it('names the ferrets the restart would cut in their answer when the daemon says them, and none when none would be', async () => {
+    const named = harness('homebrew', { midTurn: [2], losing: [{ callsign: 'Mara', harness: 'kiro' }] });
+    await named.run({ report: '/r.json', yes: true });
+    should(named.out.text).containEql(
+      '2 ferrets are mid-turn. Your ferrets keep working. Only Ferretry itself is away for about a minute. Mara (Kiro) loses the answer it is writing. Its chat stays. Ferretry calls',
+    );
+    const none = harness('homebrew', { midTurn: [2], losing: [] });
+    await none.run({ report: '/r.json', yes: true });
+    should(none.out.text).containEql(
+      '2 ferrets are mid-turn. Your ferrets keep working. Only Ferretry itself is away for about a minute. Ferretry calls',
+    );
+    should(none.out.text).not.containEql('loses the answer');
   });
 
   it('waits for idle with --when-idle', async () => {

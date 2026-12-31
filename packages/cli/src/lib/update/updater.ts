@@ -1,4 +1,4 @@
-import { instantFromEpochMs, nixLine } from '@ferretry/std';
+import { instantFromEpochMs, type LosingFerret, nixLine } from '@ferretry/std';
 import {
   serializeUpdateReport,
   classifyInstallMethod,
@@ -517,14 +517,17 @@ export class DaemonUpdater {
 
   /** Ferrets mid-turn keep running through the restart: say so, or wait for idle when asked to. */
   async #passMidTurn(options: DaemonUpdateOptions): Promise<void> {
+    let losing: readonly LosingFerret[] | undefined;
     await passMidTurn(
       {
         midTurn: async () => {
           // Only asked while the daemon is up: a view that is not there is a count that could not be read.
           const view = await this.deps.updateView.view();
           if (view === undefined) throw new MidTurnUnreadableError();
+          losing = view.losing;
           return view.midTurn;
         },
+        losing: async () => losing,
         sleep: ms => this.deps.clock.sleep(ms),
         warn: line => this.deps.out.warn(line),
       },

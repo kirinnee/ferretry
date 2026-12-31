@@ -63,7 +63,7 @@ function serviceWith(launched: string[], midTurn = 0, checks = true): DaemonUpda
         return { kind: 'started' };
       },
     },
-    activity: { midTurn: async () => midTurn },
+    activity: { midTurn: async () => midTurn, losing: async () => [] },
     clock: { now: () => Date.parse('2026-10-18T10:00:00.000Z') },
     checks,
   });

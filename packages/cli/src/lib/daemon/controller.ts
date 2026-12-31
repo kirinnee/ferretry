@@ -260,6 +260,7 @@ export class DaemonController {
       await passMidTurn(
         {
           midTurn: () => turns.midTurn(),
+          ...(turns.losing === undefined ? {} : { losing: () => turns.losing?.() ?? Promise.resolve(undefined) }),
           sleep: ms => this.deps.clock.sleep(ms),
           warn: line => this.deps.out.warn(line),
         },

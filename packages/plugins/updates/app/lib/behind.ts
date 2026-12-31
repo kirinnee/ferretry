@@ -3,6 +3,7 @@
  * The daemon decides what is behind (`available`); the app compares only its own build with the machine's.
  */
 import type { BuildStanding } from '@ferretry/app';
+import type { LosingFerret } from '@ferretry/std';
 import {
   type DaemonUpdateStartRequest,
   type DaemonUpdateView,
@@ -30,7 +31,13 @@ export type UpdateOffer =
       readonly explanation: string;
       readonly steps: readonly { command: string; note?: string }[];
     }
-  | { readonly kind: 'update'; readonly target: string; readonly midTurn: number };
+  | {
+      readonly kind: 'update';
+      readonly target: string;
+      readonly midTurn: number;
+      /** The running ferrets a restart would cut in their answer; absent when this computer does not say. */
+      readonly losing?: readonly LosingFerret[];
+    };
 
 export function updateOffer(view: DaemonUpdateView): UpdateOffer {
   const latest = knownLatestRelease(view.check);
@@ -39,7 +46,12 @@ export function updateOffer(view: DaemonUpdateView): UpdateOffer {
     return { kind: 'busy', sentence: `Waiting for no ferret to be mid-turn, then updating to ${view.job.target}.` };
   if (!view.available || latest === undefined) return { kind: 'none' };
   if (view.plan.kind !== 'self') return { kind: 'steps', explanation: view.plan.explanation, steps: view.plan.steps };
-  return { kind: 'update', target: latest.version, midTurn: view.midTurn };
+  return {
+    kind: 'update',
+    target: latest.version,
+    midTurn: view.midTurn,
+    ...(view.losing === undefined ? {} : { losing: view.losing }),
+  };
 }
 
 export const updateRequest = (target: string, when: DaemonUpdateStartRequest['when']): DaemonUpdateStartRequest => ({

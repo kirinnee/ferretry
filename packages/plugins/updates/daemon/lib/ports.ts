@@ -1,3 +1,4 @@
+import type { LosingFerret } from '@ferretry/std';
 import type { InstallFacts, LatestRelease, UpdateCheck, UpdateReport } from '../../contract/index.ts';
 
 /**
@@ -58,9 +59,10 @@ export interface UpdateLauncher {
   launch(target: string): Promise<UpdateLaunchOutcome>;
 }
 
-/** How many ferrets are mid-turn right now (state `working`). */
+/** How many ferrets are mid-turn right now (state `working`), and which of them a restart would cut in their answer. */
 export interface UpdateActivity {
   midTurn(): Promise<number>;
+  losing(): Promise<readonly LosingFerret[]>;
 }
 
 /** Wall-clock milliseconds. */

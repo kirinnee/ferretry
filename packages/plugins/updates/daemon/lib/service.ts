@@ -182,10 +182,11 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
   }
 
   async view(): Promise<DaemonUpdateView> {
-    const [method, check, midTurn, autoInstall] = await Promise.all([
+    const [method, check, midTurn, losing, autoInstall] = await Promise.all([
       this.#installMethod(),
       this.#loadedCheck(),
       this.#options.activity.midTurn(),
+      this.#options.activity.losing(),
       Promise.resolve(this.#autoInstall()),
     ]);
     const job = await this.#job(midTurn);
@@ -198,6 +199,7 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
       check,
       available: isUpdateAvailable(this.#options.current, knownLatestRelease(check)),
       midTurn,
+      losing,
       autoInstall,
       job,
     };

@@ -1,4 +1,4 @@
-import { RESTART_AND_FERRETS } from '@ferretry/std';
+import { type LosingFerret, restartWords } from '@ferretry/std';
 import { ShellError } from '../errors.ts';
 
 /**
@@ -19,6 +19,8 @@ const MID_TURN_POLL_MS = 5_000;
  */
 export interface MidTurnGate {
   midTurn(): Promise<number>;
+  /** Who a restart would cut in the answer they are writing; absent, or answering `undefined`, when that is not known. */
+  losing?(): Promise<readonly LosingFerret[] | undefined>;
   sleep(milliseconds: number): Promise<void>;
   warn(line: string): void;
 }
@@ -32,8 +34,8 @@ export class MidTurnUnreadableError extends Error {
 const ferretsAre = (count: number): string => (count === 1 ? 'one ferret is' : `${String(count)} ferrets are`);
 
 /** The one line a restart with ferrets mid-turn says. */
-const midTurnNote = (count: number): string =>
-  `${ferretsAre(count)} mid-turn. ${RESTART_AND_FERRETS} Ferretry calls made meanwhile wait for the daemon to come back`;
+const midTurnNote = (count: number, losing: readonly LosingFerret[] | undefined): string =>
+  `${ferretsAre(count)} mid-turn. ${restartWords(losing)} Ferretry calls made meanwhile wait for the daemon to come back`;
 
 /** What `--when-idle` said it would do, and so what was NOT done when it could not tell. */
 const NOT_DONE = { restarting: 'restarted', updating: 'updated' } as const;
@@ -64,7 +66,7 @@ export async function passMidTurn(gate: MidTurnGate, whenIdle: boolean, act: key
     return;
   }
   if (!whenIdle) {
-    gate.warn(midTurnNote(count));
+    gate.warn(midTurnNote(count, await gate.losing?.().catch(() => undefined)));
     return;
   }
   gate.warn(`${ferretsAre(count)} mid-turn; waiting until every ferret is idle before ${act}`);

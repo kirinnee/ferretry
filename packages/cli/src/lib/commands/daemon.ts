@@ -218,6 +218,8 @@ const controlled =
             throw new MidTurnUnreadableError();
           }
         },
+        // Only asked after a count was read, so the daemon answers; an older build has no such field and says `undefined`.
+        losing: async () => DaemonUpdateViewSchema.parse(await ctx.client('updates').call(MID_TURN_ROUTE)).losing,
       },
     });
     await run(built.controller, ctx);

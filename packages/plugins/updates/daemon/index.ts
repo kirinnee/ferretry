@@ -19,6 +19,7 @@ import { configDoorOf } from './lib/config-door.ts';
 import { newestPreview } from './adapters/preview-text.ts';
 import { processSeams } from './adapters/process-seams.ts';
 import { updateHostUsable } from './lib/host.ts';
+import { ferretsThatLoseTheTurn } from './lib/losing.ts';
 import { updateNames } from './lib/names.ts';
 import { PreviewUpdates } from './lib/preview.ts';
 import { copiesRoutes, previewRoutes, updateRoutes } from './lib/routes.ts';
@@ -81,7 +82,14 @@ export default implementDaemon(manifest, {
       documents,
       autoInstall: { current: autoInstall },
       launcher: { launch: async target => await port.launchUpdate(target) },
-      activity: { midTurn: async () => (await needs.ferrets.list({ state: 'working' })).length },
+      activity: {
+        midTurn: async () => (await needs.ferrets.list({ state: 'working' })).length,
+        losing: async () =>
+          ferretsThatLoseTheTurn(
+            await needs.ferrets.list({ state: 'working' }),
+            (await port.executable().catch(() => undefined))?.platform,
+          ),
+      },
       clock,
       // A source run has no release to compare with, and `FY_UPDATE_CHECK=off` keeps a compiled one off GitHub: the
       // kernel folds both into the port, so this plugin never reads the environment.

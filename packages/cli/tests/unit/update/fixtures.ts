@@ -442,7 +442,10 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
 export class FakeUpdateView implements IDaemonUpdateViewPort {
   looks = 0;
 
-  constructor(private readonly midTurn: readonly (number | undefined)[] = [0]) {}
+  constructor(
+    private readonly midTurn: readonly (number | undefined)[] = [0],
+    private readonly losing?: readonly { callsign: string; harness: string }[],
+  ) {}
 
   view(): Promise<DaemonUpdateView | undefined> {
     const midTurn = this.midTurn[Math.min(this.looks, this.midTurn.length - 1)];
@@ -464,6 +467,7 @@ export class FakeUpdateView implements IDaemonUpdateViewPort {
         },
         available: true,
         midTurn,
+        ...(this.losing === undefined ? {} : { losing: this.losing }),
         autoInstall: false,
         job: null,
       }),

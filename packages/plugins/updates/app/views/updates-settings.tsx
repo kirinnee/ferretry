@@ -21,7 +21,7 @@ import {
 } from '@ferretry/app';
 import { Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
-import { RESTART_AND_FERRETS } from '@ferretry/std';
+import { restartWords } from '@ferretry/std';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
   type DaemonUpdateSettingsHeld,
@@ -255,7 +255,11 @@ export function UpdatesView({
         {offer.kind === 'update' ? (
           <SettingRow
             name={`Update to ${offer.target}`}
-            hint={offer.midTurn > 0 ? `${offer.midTurn} mid-turn now. ${RESTART_AND_FERRETS}` : RESTART_AND_FERRETS}
+            hint={
+              offer.midTurn > 0
+                ? `${offer.midTurn} mid-turn now. ${restartWords(offer.losing)}`
+                : restartWords(offer.losing)
+            }
             wide
             control={() => (
               <span className="flex min-w-0 max-w-full flex-wrap gap-2 max-md:[&>button]:w-full [&>button]:h-auto [&>button]:max-w-full [&>button]:whitespace-normal">
