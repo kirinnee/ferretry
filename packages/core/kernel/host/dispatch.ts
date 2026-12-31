@@ -11,7 +11,7 @@ import type {
 } from '../contract/http.ts';
 import { ApiError, errorResponse } from '../contract/http.ts';
 import { BodyTooLargeError } from '../contract/body.ts';
-import type { PluginId } from '../contract/ids.ts';
+import type { FerretId, PluginId } from '../contract/ids.ts';
 import { PUBLIC_DOOR_PLUGINS } from '../contract/ports/public-door.ts';
 import type {
   CallContext,
@@ -25,7 +25,8 @@ import type {
 } from '../contract/route.ts';
 import type { SocketAccept, SocketDescriptor, SocketUpgradeDecision } from '../contract/socket.ts';
 import { SOCKET_CLOSES } from '../contract/socket.ts';
-import type { Bypass } from './bypass/bypass.ts';
+import { ASK_LEAD_CODE, type Bypass } from './bypass/bypass.ts';
+import { doorOf } from './bypass/doors.ts';
 import { DEFAULT_ACTOR, runInCall } from './call-scope.ts';
 import { ferretOfStanding } from './config/agent.ts';
 import {
@@ -48,6 +49,7 @@ import { callerOf, ONCE_CODES } from '../contract/once.ts';
 import type { ExactlyOnce } from './receipts/exactly-once.ts';
 import type { SliceLog } from './pacer.ts';
 import { timedRoute, type WorkFeed } from './work-feed.ts';
+import { PRODUCT_BINARIES } from './binaries.ts';
 
 /** How one plugin is serving right now. Read on every call, so a failure or damage after mount is honoured. */
 export type Serving =
@@ -108,6 +110,10 @@ export interface DispatchBindings {
   readonly slices?: SliceLog;
   /** The way past a no (docs/bypass.md): hears every refusal a ferret gets and adds the line that asks the owner. Absent: refusals go as they are. */
   readonly bypass?: Pick<Bypass, 'offer'>;
+  /** The callsign of the ferret that started this one; undefined for a ferret nobody started. Asked at a door that is open to leads alone. */
+  readonly leadOf?: (ferret: FerretId) => string | undefined;
+  /** The binary's name, for a sentence that names a command. */
+  readonly binary?: string;
 }
 
 /**
@@ -179,6 +185,8 @@ function admit(
   params: ReadonlyMap<string, string>,
   /** The route as the log names it: the declared template, or `null` for a path no route claims (never the caller's text). */
   route: string | null = descriptor.path,
+  /** A ferret's own credential goes through although the route is a person's. */
+  open = false,
 ): AdmissionDecision {
   const named = route ?? undefined;
   const refuse = (response: PlainApiResponse): AdmissionDecision => {
@@ -192,7 +200,7 @@ function admit(
       : refuse(ADMISSION_UNAVAILABLE());
   }
   try {
-    const decision = admission.admit({ table, descriptor, request, params });
+    const decision = admission.admit({ table, descriptor, request, params, ...(open ? { open } : {}) });
     if (decision === undefined || decision === null) return refuse(ADMISSION_UNAVAILABLE());
     if (decision.outcome === 'refused') noteRefusal(bindings, table, named, request, decision.response);
     return decision;
@@ -461,8 +469,30 @@ export class Dispatcher {
   ): Promise<ApiResponse> {
     if (door && (notServing(found.route.owner) !== undefined || found.route.handle === undefined))
       return withVersion(unknownRouteResponse(request.method, request.path), this.bindings.version);
-    const decision = admit(this.bindings, 'route', found.route, request, found.params);
+    const open = doorOf(`${found.route.method} ${found.route.path}`)?.open;
+    const decision = admit(
+      this.bindings,
+      'route',
+      found.route,
+      request,
+      found.params,
+      undefined,
+      open !== undefined && request.arrival.kind !== 'delegated',
+    );
     if (decision.outcome === 'refused') return withVersion(decision.response, this.bindings.version);
+    if (open === 'lead' && found.route.caller !== 'any') {
+      const ferret = ferretOfStanding(decision.standing);
+      const lead = ferret === undefined ? undefined : this.bindings.leadOf?.(ferret);
+      if (lead !== undefined)
+        return withVersion(
+          errorResponse(
+            403,
+            `This acts on other ferrets or on a whole project, so it is for your lead: ${this.bindings.binary ?? PRODUCT_BINARIES.client} send ${lead} "<what to do, and why>"`,
+            ASK_LEAD_CODE,
+          ),
+          this.bindings.version,
+        );
+    }
     const refusal = notServing(found.route.owner);
     const handle = found.route.handle;
     if (refusal !== undefined || handle === undefined)

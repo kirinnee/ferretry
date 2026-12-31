@@ -58,7 +58,10 @@ const FILE_CODES: ReadonlySet<string> = new Set([
   'pairing_screen',
 ]);
 /** A no that a person would hear too, or that asks for the ferret's own credential: a card would change nothing. */
+/** A helper at a door that is open to leads alone: its lead does it, the owner is not asked. */
+export const ASK_LEAD_CODE = 'ask_lead';
 const SAME_FOR_ALL: ReadonlySet<string> = new Set([
+  ASK_LEAD_CODE,
   'grant_step_up_required',
   'worker_only',
   'worker_not_admitted',
