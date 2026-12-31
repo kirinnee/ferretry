@@ -5,9 +5,9 @@ import { registry } from '../../src/generated/commands.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { fakeWorld, inventoryOf, RecordingTransport } from './fakes.ts';
 
-const run = async (words: readonly string[], told: unknown = { told: 'The owner is asked.' }) => {
+const run = async (words: readonly string[], told: unknown = { told: 'The owner is asked.' }, status = 200) => {
   const transport = new RecordingTransport();
-  transport.replies.push({ status: 200, body: told });
+  transport.replies.push({ status, body: told });
   const { world, io } = fakeWorld({
     registry,
     environment: { FY_SESSION_ID: 'ferret-1' },
@@ -40,6 +40,12 @@ describe('fy bypass', () => {
     should(exit).equal(2);
     should(err).containEql('bypass <code> --why');
     should(sent).deepEqual([]);
+  });
+
+  it('should say that the machine has to be updated when its Ferretry does not know the way yet', async () => {
+    const { exit, err } = await run(['a1b2c3', '--why', 'x'], { error: 'no route', code: 'unknown_route' }, 404);
+    should(exit).equal(1);
+    should(err).containEql('older than this fy: update it, then ask again');
   });
 
   it('should fail on an answer it can not read', async () => {

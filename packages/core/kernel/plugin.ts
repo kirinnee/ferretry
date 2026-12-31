@@ -214,6 +214,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'it asks and changes nothing: what an Allow runs is recorded by the route it runs' },
         guard: { none: 'one sentence of ours: that the owner is asked' },
+        ferretOnly: 'a ferret asks past the no it was given, with `fy bypass`, which comes with the daemon',
       }),
       // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
       route('GET /v1/plugins/simple', {

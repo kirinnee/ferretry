@@ -1,5 +1,6 @@
 /**
- * THE WAY PAST A NO (docs/bypass.md): what a ferret sends to ask the owner for a call Ferretry refused it.
+ * THE WAY PAST A NO (docs/bypass.md): what a ferret sends to ask the owner for a call Ferretry refused it. The `fy` command reads this file by its own
+ * door (`@ferretry/kernel/contract/bypass`): it stands in no index a page reads, so a change here closes no open page.
  */
 import { z } from 'zod';
 
