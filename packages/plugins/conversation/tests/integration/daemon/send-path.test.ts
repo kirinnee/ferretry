@@ -467,7 +467,7 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
   });
   test('what a command printed is pointed at as an answer, idle or busy; with a notice under it, or any other letter, as before', async () => {
     const letter = `[ferretry] The owner allowed “run gh issue view 7”. It is done.\n\n${long(700)}`;
-    const printed = 'tell:asks:kernel.bypass:A1:done:printed';
+    const printed = 'tell:kernel:kernel.bypass:A1:done:printed';
     for (const busy of [false, true]) {
       const pointed = async (sendId: string, notice = false) => {
         const w = await conversation(f => {
@@ -490,7 +490,7 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       };
       expect(await pointed(printed)).toBe('answer');
       expect(await pointed(`${printed}~2`)).toBe('answer');
-      expect(await pointed('tell:asks:kernel.bypass:A1:done')).toBe('task');
+      expect(await pointed('tell:kernel:kernel.bypass:A1:done')).toBe('task');
       expect(await pointed('deliver:an_a8e93694')).toBe('task');
       expect(await pointed(printed, true)).toBe('task');
     }

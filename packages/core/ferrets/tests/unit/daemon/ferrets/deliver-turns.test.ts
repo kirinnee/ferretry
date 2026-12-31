@@ -963,7 +963,7 @@ describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes b
     const w = await world();
     const { id, seam } = await live(w);
     const payload = `FIXTURE answer\n${'x'.repeat(600)}`;
-    const ids = ['tell:asks:kernel.bypass:A1:done:printed', 'tell:asks:kernel.bypass:A1:done'];
+    const ids = ['tell:kernel:kernel.bypass:A1:done:printed', 'tell:kernel:kernel.bypass:A1:done'];
     for (const sendId of ids) expect(await seam.queue(payload, { sendId })).toEqual(ok('held'));
     const [printed, plain] = w.runner.queued.map(entry => entry.text);
     const names = await readdir(`${w.folderOf(id)}/channel`);
