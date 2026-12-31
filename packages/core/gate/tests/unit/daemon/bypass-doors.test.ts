@@ -1,0 +1,161 @@
+/**
+ * THE WAY PAST A NO OVER EVERY DOOR (docs/bypass.md): each person-only route the shipped manifests declare, asked by a ferret's own credential
+ * through the kernel's real dispatcher and the REAL `GateAdmission`. Every door says what a ferret can do about its no, and an Allow runs the
+ * very call at every door that can be asked for.
+ */
+import { expect, test } from 'bun:test';
+import {
+  type ApiRequest,
+  headersFrom,
+  jsonResponse,
+  type PluginId,
+  type RouteDescriptor,
+} from '@ferretry/kernel/contract';
+import { bypass, runInCall, scopedLog } from '@ferretry/kernel/host';
+import { DOOR_ROWS, doorOf } from '../../../../kernel/host/bypass/doors.ts';
+import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
+import { carried, declaredRoutes, FERRET_TOKEN, local, request, world } from './support.ts';
+
+const declared = await declaredRoutes();
+const personOnly = [...declared.values()]
+  .filter(route => route.caller === 'person')
+  .map(route => `${route.method} ${route.path}`);
+
+test('every person-only door stands in the table exactly once, and the table names no other door', () => {
+  expect(personOnly.filter(key => doorOf(key) === undefined)).toEqual([]);
+  const keys = DOOR_ROWS.map(([key]) => key);
+  expect(keys.filter((key, at) => keys.indexOf(key) !== at)).toEqual([]);
+  expect(keys.filter(key => declared.get(key)?.caller !== 'person')).toEqual([]);
+});
+
+/** One path a template takes. */
+const pathOf = (template: string): string => template.replace(/\*\w+/u, 'rest').replaceAll(/:\w+/gu, 'one');
+
+function machine() {
+  const w = world();
+  w.enrol('phone');
+  const ran: string[] = [];
+  let apply: Parameters<
+    NonNullable<NonNullable<ReturnType<Parameters<typeof bypass>[0]['asks']>>['registerSource']>
+  >[0]['apply'];
+  const raised: { raiseKey: string }[] = [];
+  const told: string[] = [];
+  let count = 0;
+  const way = bypass({
+    asks: () => ({
+      raise: async (_input, { raiseKey }) => `A${String(raised.push({ raiseKey }))}`,
+      tell: async (_ferret, text) => {
+        told.push(text);
+        return 'queued' as const;
+      },
+      find: async () => ({ rows: [], next: null }),
+      show: async () => undefined,
+      registerSource: source => {
+        apply = source.apply;
+      },
+    }),
+    ferrets: () => undefined,
+    dispatch: async call => await dispatcher.dispatch(call),
+    binary: 'fy',
+    random: () => (++count).toString(36).padStart(6, '0'),
+    after: () => () => undefined,
+    log: scopedLog(() => {}, 'test'),
+  });
+  const dispatcher: Dispatcher = new Dispatcher(
+    {
+      admission: () => w.gate,
+      outputGuard: () => ({ stamp: () => 1, stillShowable: () => true }) as never,
+      version: '5.0.0',
+      bypass: way,
+    },
+    {
+      sockets: [],
+      memberRoutes: [],
+      routes: [...declared.values()]
+        .filter(route => route.caller === 'person')
+        .map(route => ({
+          ...(route as RouteDescriptor),
+          idempotent: undefined as never,
+          owner: { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' as const }) },
+          handle: async ({ request: call }) => {
+            ran.push(`${call.method} ${call.path} ${await call.text()}`);
+            return jsonResponse({ ok: true });
+          },
+        })),
+    },
+  );
+  way.start();
+  const asFerret = async (method: string, path: string) =>
+    await dispatcher.dispatch({
+      ...request({ method, path, bearer: FERRET_TOKEN, arrival: local(true) }),
+      headers: headersFrom({ authorization: `Bearer ${FERRET_TOKEN}` }),
+      text: async () => '{"a":1}',
+    } as ApiRequest);
+  const press = async (ask: string) => {
+    const presser = {
+      ...request({ method: 'POST', path: '/v1/agendas/A1/answer', device: 'phone', arrival: carried() }),
+    };
+    return await runInCall({ actor: 'owner-viewer', request: presser }, () =>
+      apply({ ask, raiseKey: raised.at(-1)?.raiseKey, answer: { effect: 'choose', choice: 'Allow' } }),
+    );
+  };
+  return { w, way, ran, told, raised, asFerret, press, dispatcher };
+}
+
+test('a ferret at every person-only door hears what it can do about the no, and nothing ran', async () => {
+  const m = machine();
+  const without: string[] = [];
+  for (const key of personOnly) {
+    const [method = '', template = ''] = key.split(' ');
+    const door = doorOf(key);
+    // A stranger's plugin answers at the catch-all, whatever its path.
+    const answer = await m.asFerret(method, pathOf(template));
+    const said = JSON.parse(answer.body) as { error: string; code: string; bypass?: string };
+    expect([key, answer.status, said.code]).toEqual([key, 403, 'owner_only']);
+    const canAsk = door?.kind === 'work' || door?.kind === 'asked';
+    expect([key, said.bypass !== undefined]).toEqual([key, canAsk]);
+    if (canAsk) expect(said.error).toContain(`fy bypass ${String(said.bypass)} --why`);
+    else without.push(said.error);
+  }
+  expect(m.ran).toEqual([]);
+  // The doors that can not be asked for say something else than the bare no.
+  for (const error of without) expect(error.length).toBeGreaterThan('only a person does this'.length + 40);
+});
+
+test('Allow at every door that can be asked for runs the very call once, as the device that pressed', async () => {
+  for (const key of personOnly) {
+    const kind = doorOf(key)?.kind;
+    if (kind !== 'work' && kind !== 'asked') continue;
+    const m = machine();
+    const [method = '', template = ''] = key.split(' ');
+    const path = pathOf(template);
+    const { bypass: code } = JSON.parse((await m.asFerret(method, path)).body) as { bypass: string };
+    await m.way.ask(
+      { code, why: 'It is needed.' },
+      'F12' as never,
+      request({ method: 'POST', path: '/v1/bypass', bearer: FERRET_TOKEN }),
+    );
+    const outcome = await m.press('A1').catch((error: unknown) => (error as { code?: string }).code);
+    if (outcome === 'grant_step_up_required') {
+      // The app proves the passkey and sends the same press again: until then nothing ran.
+      expect([key, m.ran]).toEqual([key, []]);
+      continue;
+    }
+    if (outcome !== 'applied') {
+      // A door of the privileged listener alone, or of the host's own token: its own no comes back in words.
+      expect([key, outcome]).toEqual([key, { refused: expect.stringContaining('Not done: ') }]);
+      expect(m.ran).toEqual([]);
+      continue;
+    }
+    expect([key, m.ran]).toEqual([key, [`${method} ${path} ${method === 'GET' ? '' : '{"a":1}'}`]]);
+    expect(m.told).toHaveLength(1);
+    await m.press('A1').catch(() => undefined);
+    expect([key, m.ran.length]).toEqual([key, 1]);
+  }
+});
+
+test('a person who is refused gets the bare no: the line is for ferrets', async () => {
+  const m = machine();
+  const answer = await m.dispatcher.dispatch(request({ method: 'POST', path: '/v1/projects', arrival: carried() }));
+  expect(answer.body).not.toContain('bypass');
+});

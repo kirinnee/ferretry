@@ -1,0 +1,247 @@
+/**
+ * The way past a no (docs/bypass.md) against the REAL Asks daemon (a real asks.sqlite) and the kernel's real dispatcher: a ferret is refused, asks,
+ * the owner's Allow on their device runs that very call once, and it is one Request like every other.
+ */
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import {
+  type Admission,
+  ApiError,
+  type ApiRequest,
+  errorResponse,
+  type FerretId,
+  headersFrom,
+  jsonResponse,
+  type PluginId,
+  queryFrom,
+} from '@ferretry/kernel/contract';
+import { runInCall, scopedLog } from '@ferretry/kernel/host';
+import type { Needer } from '@ferretry/kernel/manifest';
+import { type TestHost, testHost } from '@ferretry/kernel/testing';
+import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
+import { BYPASS_KEY_PREFIX } from '../../../../kernel/contract/bypass.ts';
+import { bypass, type Bypass } from '../../../../kernel/host/bypass/bypass.ts';
+import { type AskFull, AsksPortV2 } from '../../../contract/v2/index.ts';
+import { checkNoticeWords } from '../../../contract/testing/v2.ts';
+import { ANSWER_IN_APP, BYPASS_QUESTION_KEY } from '../../../contract/v2/right-questions.ts';
+import asks from '../../../daemon/index.ts';
+
+const kernel: Needer = { id: 'kernel', permissions: {}, ownedSecretReferences: () => new Set() };
+const FERRET = 'f-1' as FerretId;
+
+/** Who calls stands in a header: the owner's phone, the machine's own token, or the ferret. */
+const admission: Admission = {
+  admit: ({ request, descriptor }: { request: ApiRequest; descriptor: { caller?: string } }) => {
+    const who = request.headers.get('x-who') ?? 'phone';
+    if (who === 'ferret' && descriptor.caller === 'person')
+      return { outcome: 'refused', response: errorResponse(403, 'only a person archives a project', 'owner_only') };
+    const credential =
+      who === 'ferret'
+        ? { kind: 'authenticated', tokenClass: 'ferret', ferret: FERRET }
+        : who === 'phone'
+          ? { kind: 'authenticated', tokenClass: 'device', principal: { holder: 'phone' } }
+          : { kind: 'authenticated', tokenClass: 'admin' };
+    const actor = who === 'ferret' ? 'ferret' : who === 'phone' ? 'device:phone' : 'admin-cli';
+    return { outcome: 'admitted', standing: { actor, credential } as never, actor: 'owner-tools' };
+  },
+  readmit: () => true,
+  inventory: (_request: unknown, entries: unknown) => entries,
+} as unknown as Admission;
+
+const callOf = (path: string, body: unknown, who: string): ApiRequest =>
+  ({
+    method: 'POST',
+    path,
+    query: queryFrom([]),
+    headers: headersFrom({ 'x-who': who, 'content-type': 'application/json' }),
+    arrival: { kind: 'local', privileged: true },
+    text: async () => JSON.stringify(body),
+  }) as unknown as ApiRequest;
+
+let host: TestHost;
+let way: Bypass;
+let table: Dispatcher;
+const ran: string[] = [];
+const told: string[] = [];
+/** The port is the real one; only what a ferret is told is kept here. */
+const tell = async (_ferret: string, text: string) => {
+  told.push(text);
+  return 'queued';
+};
+/** Whether the device's passkey stood a moment ago. */
+let proved = true;
+beforeAll(async () => {
+  host = await testHost({ plugins: [asks], gate: admission, fakes: { gate: new FakeGate() }, everyDirectory: true });
+  const view = host.provided(AsksPortV2, kernel);
+  // The store opens on real time while this clock is driven: one read first, so the raiser's own calls do not time out.
+  await view.find({ state: ['open'], limit: 1 });
+  let count = 0;
+  way = bypass({
+    asks: () =>
+      new Proxy(view, {
+        get: (port, name) => {
+          if (name === 'tell') return tell;
+          const member: unknown = Reflect.get(port, name);
+          return typeof member === 'function' ? member.bind(port) : member;
+        },
+      }) as never,
+    ferrets: () => ({ callsignOf: () => 'wren', standingOf: () => 'here' as const }),
+    dispatch: async request => await table.dispatch(request),
+    binary: 'fy',
+    random: () => `abc${String(++count).padStart(3, '0')}`,
+    // The press waits a moment, never for ever: a call that needs the agenda itself goes on after it.
+    after: (_ms, fn) => {
+      const timer = setTimeout(fn, 400);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    log: scopedLog(() => {}, 'test'),
+  });
+  table = new Dispatcher(
+    { admission: () => admission, outputGuard: () => undefined, version: '5.0.0', bypass: way },
+    {
+      sockets: [],
+      memberRoutes: [],
+      routes: [
+        {
+          method: 'POST',
+          path: '/v1/projects/:id/archive',
+          minimum: 'operator',
+          caller: 'person',
+          audit: { skip: 'test' },
+          guard: { none: 'test' },
+          owner: { plugin: 'projects' as PluginId, title: 'Projects', serving: () => ({ kind: 'serving' as const }) },
+          handle: async ({ request }) => {
+            if (!proved)
+              throw new ApiError(403, 'Confirm with your passkey.', 'grant_step_up_required', undefined, {
+                demand: { capability: 'fleet', axis: 'configure' },
+              });
+            if (request.path.includes('/agenda-')) {
+              // An act of the agenda itself, sent while the agenda still takes the answer.
+              await view.raise(
+                {
+                  kind: 'notice',
+                  title: 'A note',
+                  why: 'Made by the call.',
+                  urgency: 1,
+                  about: { kind: 'machine' },
+                  raisedBy: 'daemon',
+                },
+                { requestId: `note-${request.path}` as never },
+              );
+            }
+            ran.push(`${request.path} ${await request.text()} ${String(request.headers.get('x-who'))}`);
+            return jsonResponse({ ok: true });
+          },
+        },
+      ],
+    },
+  );
+  way.start();
+  await Bun.sleep(50);
+});
+afterAll(async () => await host.stop());
+
+const open = async () =>
+  (await host.provided(AsksPortV2, kernel).find({ keyPrefix: BYPASS_KEY_PREFIX, state: ['open'], limit: 10 })).rows;
+
+/** Refused and asked for: the id of its Request. */
+async function card(project: string): Promise<string> {
+  const refused = JSON.parse(
+    (await table.dispatch(callOf(`/v1/projects/${project}/archive`, { keep: true }, 'ferret'))).body,
+  ) as { bypass: string };
+  await way.ask({ code: refused.bypass, why: 'The project is finished.' }, FERRET, callOf('/v1/bypass', {}, 'ferret'));
+  // A row of a list carries no raise key; the ask read whole does.
+  const asks = host.provided(AsksPortV2, kernel);
+  for (const { id } of await open()) {
+    const full = (await asks.show(id)) as AskFull | undefined;
+    if (full?.raiseKey?.endsWith(refused.bypass) !== true) continue;
+    checkNoticeWords({ title: full.title, why: full.why });
+    return String(id);
+  }
+  throw new Error('the card was not raised');
+}
+
+async function answer(id: string, choice: string, who = 'phone', note?: string, own?: string) {
+  const version = (await host.provided(AsksPortV2, kernel).show(id as never))?.version;
+  const presser = callOf(`/v1/ferrets/${FERRET}/agenda`, {}, who);
+  const response = await runInCall({ actor: 'owner-viewer', request: presser }, () =>
+    host.request('POST', `/v1/ferrets/${FERRET}/agenda`, {
+      body: {
+        action: 'resolve',
+        id,
+        askVersion: version,
+        ...(note === undefined ? {} : { note }),
+        response: own === undefined ? { kind: 'multiple-choice', choice } : { kind: 'other', answer: own },
+      },
+      headers: { 'x-who': who, 'x-fy-request-id': `press-${id}-${crypto.randomUUID()}` },
+    }),
+  );
+  return { status: response.status, body: JSON.parse(response.body as string) as Record<string, unknown> };
+}
+
+test('Allow on the phone runs the refused call once; the Request is gone, a second press finds it closed', async () => {
+  const id = await card('alpha');
+  const { rows } = await host.provided(AsksPortV2, kernel).find({ requests: 'only', limit: 50 });
+  expect(rows.find(row => String(row.id) === id)).toMatchObject({ request: 'own', type: 'choice', raiser: 'kernel' });
+  // The machine's own token is not enough for a yes: everything that runs on the machine can hold it.
+  const byToken = await answer(id, 'Allow', 'host');
+  expect(byToken.body.error).toBe(ANSWER_IN_APP);
+  expect(ran).toEqual([]);
+
+  expect((await answer(id, 'Allow', 'phone', 'thanks')).status).toBe(200);
+  expect(ran).toEqual(['/v1/projects/alpha/archive {"keep":true} phone']);
+  expect(await open()).toEqual([]);
+  expect((await answer(id, 'Allow')).status).not.toBe(200);
+  expect(ran).toHaveLength(1);
+});
+
+test('a door that asks the passkey: the first press gets its question and nothing ran, the press after it runs the call once', async () => {
+  ran.length = 0;
+  const id = await card('gamma');
+  proved = false;
+  const first = await answer(id, 'Allow');
+  expect(first).toMatchObject({
+    status: 403,
+    body: { code: 'grant_step_up_required', demand: { capability: 'fleet', axis: 'configure' } },
+  });
+  expect(ran).toEqual([]);
+  expect(await open()).toHaveLength(1);
+  proved = true;
+  expect((await answer(id, 'Allow')).status).toBe(200);
+  expect(ran).toHaveLength(1);
+  expect(await open()).toEqual([]);
+});
+
+test('No runs nothing', async () => {
+  ran.length = 0;
+  const id = await card('beta');
+  expect((await answer(id, 'No')).status).toBe(200);
+  expect(ran).toEqual([]);
+  expect(await open()).toEqual([]);
+});
+
+test('a call of the agenda itself ends by itself, and is done once', async () => {
+  ran.length = 0;
+  const id = await card('agenda-note');
+  const started = Date.now();
+  expect((await answer(id, 'Allow')).status).toBe(200);
+  expect(Date.now() - started).toBeLessThan(5_000);
+  for (let tries = 0; tries < 50 && ran.length === 0; tries += 1) await Bun.sleep(100);
+  expect(ran).toHaveLength(1);
+  expect(await open()).toEqual([]);
+});
+
+test('an answer in their own words runs nothing, is told as what it is, and closes the card', async () => {
+  ran.length = 0;
+  told.length = 0;
+  const id = await card('delta');
+  expect((await answer(id, '', 'phone', undefined, 'yes, but stop otis first')).status).toBe(200);
+  expect(ran).toEqual([]);
+  expect(await open()).toEqual([]);
+  expect(told.at(-1)).toContain('in their own words, so nothing was run yet. Their words: “yes, but stop otis first”');
+});
+
+test('the key a Request is raised under is the key its yes is guarded by', () => {
+  expect(BYPASS_QUESTION_KEY).toBe(BYPASS_KEY_PREFIX);
+});
