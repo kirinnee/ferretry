@@ -29,7 +29,10 @@ transcript="${dir}/${sid}.jsonl"
 # The daemon sends to a busy pane with Ctrl+X Ctrl+S. On a plain terminal Ctrl+S stops all output, and the daemon then waits
 # for a screen that never comes: here it ends the line, as Enter does.
 stty -ixon eol '^S'
-printf 'Fake Claude ready\n> '
+# A pasted letter comes between two marks and is one message, however many lines it has.
+start="$(printf '\033[200~')"
+end="$(printf '\033[201~')"
+printf '\033[?2004hFake Claude ready\n> '
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
@@ -38,12 +41,21 @@ while :; do
     printf '.'
   )"
   [ "${typed}" != "." ] || break
+  while :; do
+    case "${typed}" in *"${end}"*) break ;; *"${start}"*) ;; *) break ;; esac
+    more="$(
+      dd bs=65536 count=1 2>/dev/null
+      printf '.'
+    )"
+    [ "${more}" != "." ] || break
+    typed="${typed%.}${more}"
+  done
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
-  line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
+  line="$(printf '%s' "${typed%.}" | tr -d '\023\030' | sed "s/$(printf '\033')\[20[01]~//g")"
   n=$((n + 1))
   at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
-  esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk 'NR > 1 { printf "%s", "\\n" } { printf "%s", $0 }')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
   printf 'working\n> '
