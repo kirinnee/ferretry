@@ -88,6 +88,8 @@ interface RefusedCall {
   readonly key: string;
   /** The title of the plugin that owns it. */
   readonly owner: string;
+  /** Said by a door that answers `{refused}` with a 200: a person's own call would go through. */
+  readonly yes?: PersonWouldPass;
 }
 
 interface Kept {
@@ -97,6 +99,8 @@ interface Kept {
   readonly owner: string;
   readonly kind: DoorKind | undefined;
   readonly words?: string;
+  /** Its no is a plain answer, and so is the no of the call that a yes sends. */
+  readonly answers?: true;
   readonly method: string;
   readonly path: string;
   readonly query: ApiRequest['query'];
@@ -113,7 +117,7 @@ interface Kept {
   left?: true;
 }
 
-type Call = Omit<Kept, 'code' | 'tries' | 'act' | 'item' | 'running' | 'left'>;
+type Call = Omit<Kept, 'code' | 'tries' | 'item' | 'running' | 'left'>;
 
 type Outcome =
   | { readonly kind: 'done'; readonly told: string }
@@ -245,10 +249,12 @@ export function bypass(sources: BypassSources): Bypass {
   };
 
   const offer: Bypass['offer'] = async (call, ferret, response) => {
-    if (response.status !== 403) return response;
+    const { yes } = call;
+    if (response.status !== 403 && (yes === undefined || response.status !== 200)) return response;
     const refused = bodyOf(response);
+    const field = response.status === 403 ? 'error' : 'refused';
     const code = typeof refused.code === 'string' ? refused.code : '';
-    if (typeof refused.error !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
+    if (typeof refused[field] !== 'string' || FILE_CODES.has(code) || SAME_FOR_ALL.has(code)) return response;
     const door = doorOf(call.key);
     const own = OWN_PROMPT.has(call.key) && call.request.path.split('/')[3] === ferret;
     const kind = own ? 'answer' : door?.kind;
@@ -258,17 +264,25 @@ export function bypass(sources: BypassSources): Bypass {
     else {
       let body: string;
       try {
-        body = call.request.method === 'GET' ? '' : await call.request.text(BODY_MAX);
+        body =
+          yes?.instead !== undefined
+            ? JSON.stringify(yes.instead.body)
+            : call.request.method === 'GET'
+              ? ''
+              : await call.request.text(BODY_MAX);
       } catch {
         return response;
       }
-      const { method, path, query, headers } = call.request;
+      const { method, path } = yes?.instead ?? call.request;
+      const { query, headers } = call.request;
       const row = keep({
         ferret,
         key: call.key,
         owner: call.owner,
-        kind,
+        kind: yes === undefined ? kind : 'work',
         ...(door?.words === undefined ? {} : { words: door.words }),
+        ...(yes === undefined ? {} : { act: yes.act, answers: true as const }),
+        ...(yes?.words === undefined ? {} : { words: yes.words }),
         method,
         path,
         query,
@@ -278,21 +292,22 @@ export function bypass(sources: BypassSources): Bypass {
         body,
       });
       line = askLine(sources.binary, row.code);
-      extra = { bypass: row.code };
+      // An answer has a shape of its own that its client checks: the line stands in its sentence alone.
+      if (yes === undefined) extra = { bypass: row.code };
     }
     const said = (from: ApiResponse): PlainApiResponse => {
-      const { error, ...rest } = bodyOf(from);
-      const text = String(error).trimEnd();
+      const { [field]: sentence, ...rest } = bodyOf(from);
+      const text = String(sentence).trimEnd();
       return {
         status: from.status,
         headers: from.headers,
-        body: JSON.stringify({ ...rest, ...extra, error: `${text}${/[.!?]$/u.test(text) ? '' : '.'} ${line}` }),
+        body: JSON.stringify({ ...rest, ...extra, [field]: `${text}${/[.!?]$/u.test(text) ? '' : '.'} ${line}` }),
       };
     };
     // The final check stays the door's own: when it says something else at the end, that is what goes.
     const last = (): ReturnType<NonNullable<ApiResponse['late']>> => {
       const now = finalised(response);
-      return now.status === 403 ? publishResponse(said(now)) : (now as PlainApiResponse);
+      return now.status === response.status ? publishResponse(said(now)) : (now as PlainApiResponse);
     };
     return response.late === undefined ? said(response) : { ...last(), late: last };
   };
@@ -324,6 +339,7 @@ export function bypass(sources: BypassSources): Bypass {
     }
     const said = bodyOf(response);
     if (response.status < 400) {
+      if (row.answers === true && typeof said.refused === 'string') return { kind: 'no', says: said.refused };
       const tells = row.method === 'GET' || row.kind === 'work';
       const answer = tells ? answerTold(response.body) : undefined;
       return { kind: 'done', told: answer === undefined ? 'It is done.' : `It is done. The answer: ${answer}` };
@@ -453,7 +469,7 @@ export function bypass(sources: BypassSources): Bypass {
     const asks = sources.asks();
     if (asks?.raise === undefined)
       throw new ApiError(503, 'The owner cannot be asked right now. Try again in a moment.', 'unavailable');
-    const act = actOf(row.key, row.path, await names(row, call));
+    const act = row.act ?? actOf(row.key, row.path, await names(row, call));
     row.act = act;
     row.item = String(
       await asks.raise(questionOf(row, act, input.why), {

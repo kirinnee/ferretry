@@ -740,12 +740,27 @@ describe('what is refused is answered with a sentence, audited as refused, and n
     });
     const said = async (...argv: string[]) => (await world.gh(argv, root)).json<{ refused?: string }>();
     expect((await said('pr', 'comment', '3', '--body', 'x kept-in-the-vault')).refused).toContain('keeps secret');
-    expect((await said('repo', 'create', 'new-thing')).refused).toContain('"Make a repository" is not open');
+    const closed = (await said('repo', 'create', 'new-thing')).refused;
+    expect(closed).toContain('"Make a repository" is not open');
+    // What a person may let through says how to ask for it; a text with a kept value never does.
+    expect(closed).toMatch(/fy bypass [a-z0-9]{6} --why/u);
+    expect((await said('repo', 'create', 'kept-in-the-vault')).refused).not.toContain('fy bypass');
     expect((await said('pr', 'update-branch', '3')).refused).toContain('was not updated');
     expect(world.calls).toHaveLength(0);
     expect((await said('pr', 'ready', '3')).refused).toBeUndefined();
     expect(world.calls.at(-1)?.args).toEqual(['pr', 'ready', '-R', 'acme/app', '3']);
   });
+});
+
+test('a command the owner let through runs at its own door though its row is off, once, and the same command elsewhere stays refused', async () => {
+  const { root } = projectFolder();
+  const world = await boot({ projects: [linked(root)] });
+  const body = { cwd: root, argv: ['project', 'item-add', '1'] };
+  expect((await world.gh(body.argv, root)).json()).toHaveProperty('refused');
+  expect((await world.request('POST', '/v1/git-accounts/gh/let', body)).json()).toMatchObject({ exitCode: 0 });
+  expect(world.calls).toHaveLength(1);
+  expect((await world.gh(body.argv, root)).json()).toHaveProperty('refused');
+  expect(world.calls).toHaveLength(1);
 });
 
 describe('who may ask, and for which folder', () => {

@@ -134,7 +134,9 @@ export class GhAsk {
   constructor(private readonly deps: GhAskDeps) {}
 
   /** The person's answer to this command: raises the question the first time and waits a moment on it. */
-  async decide(command: AskedCommand): Promise<{ readonly allowed: Allowed } | { readonly refused: string }> {
+  async decide(
+    command: AskedCommand,
+  ): Promise<{ readonly allowed: Allowed } | { readonly refused: string; readonly unasked?: true }> {
     const plan = await this.#plan(command);
     if ('refused' in plan) return plan;
     const leave = await this.#leave(command, plan);
@@ -146,6 +148,7 @@ export class GhAsk {
     if (raise === undefined)
       return {
         refused: 'Refused: this command is too long to be shown to the person whole, and it is never shown in part.',
+        unasked: true,
       };
     const identity = this.#identity(command, plan);
     const answer = await this.deps.questions.ask({
@@ -190,6 +193,11 @@ export class GhAsk {
       if (!(await this.#bookOf(command, allowed.identity).use(allowed.ask))) return { refused: USED };
     }
     return { argv: plan.argv, pass: this.deps.passes.make(command.account.id, plan.argv, command.rows) };
+  }
+
+  /** The owner let one refused command through on the card its ferret asked for (docs/bypass.md): its rows open for that very run. */
+  letThrough(account: GitAccountId, argv: readonly string[], rows: readonly GhRow[]): GitRunPass {
+    return this.deps.passes.make(account, argv, rows);
   }
 
   /** What a long yes to this command would open; `undefined`: it is asked every time. */
