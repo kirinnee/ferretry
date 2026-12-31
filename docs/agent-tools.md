@@ -169,8 +169,8 @@ with a ref or selector, at most 4 KiB, stopped after `timeoutMs` (5 s by default
 the value as JSON, or its string when it is not serialisable, clipped to 64 KiB and scrubbed by the vault
 redactor like every other page text. `fy browser page eval <name> <function> [--of <target>]`; `browser_eval` over MCP.
 
-- **Off until the owner turns it on.** It needs "What agents may control › **Page scripts**"
-  (`machine.agentControl.pageScripts`, default `false`) as well as Browsers. Turning it on is a loosening, so
+- **On unless a person turned it off.** It needs "What agents may control › **Page scripts**"
+  (`machine.agentControl.pageScripts`, default `true`) as well as Browsers. Turning it on again after it was written `false` is a loosening, so
   it is **held until the owner confirms it** ([config-files.md](config-files.md)): an agent that edits
   `machine.yaml` itself only ever makes a held edit. The owner turns it on in the app (Settings › a machine ›
   What agents may control › Page scripts), with `fy machine set agent-control scripts on`, or in
@@ -190,7 +190,7 @@ redactor like every other page text. `fy browser page eval <name> <function> [--
   never the function or what it returned.
 - **Honest limit.** Even isolated, a script reads what the page holds: its DOM, its non-HttpOnly cookies and
   its `localStorage`. On the shared agent profile that can include sign-ins to every site the owner signed
-  that profile in to. That is why it is off by default and why turning it on waits for the owner.
+  that profile in to. That is why the switch exists, and why turning it on again after a person wrote `false` waits for the owner.
 - **Still refused.** Raw DevTools access (it reaches every session's pages and the profile's HttpOnly
   cookies); running in the page's own world (a hostile page could tamper with what the agent reads); a
   navigation `initScript` and network route mocking (the same power, persisting across navigations).

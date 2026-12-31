@@ -1384,7 +1384,7 @@ no file holds and no route returns.
 ## Agents
 
 "What agents may control › **Ferretry settings**" decides whether an agent may use the `config.*` tools. It
-is **off by default**, and turning it on from another device needs a passkey like the other controls. It is a
+is **on by default**, and turning it on again from another device, after it was written off, needs a passkey like the other controls. It is a
 kill switch, not a boundary: an agent with plain file access can edit the files too. The real guard is rule
 2 — an agent's loosening waits for the owner either way, and so does a `${secret:NAME}` reference it adds: an
 agent's write is as untrusted as a plugin's own. Every call is recorded in the security log as **Agent settings

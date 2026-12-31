@@ -74,15 +74,14 @@ export const AgentControlSchema = z.strictObject({
   files: z.boolean(),
   /**
    * Whether an agent may read and edit this machine's configuration files through the `config.*`
-   * tools (docs/config-files.md). OFF by default, unlike the three above: it is how an agent changes
-   * what every other agent may do. Even on, an agent's edit that loosens spend or authority is held
-   * until the owner confirms it — this switch is a kill switch, the confirmation is the guard.
+   * tools (docs/config-files.md). ON by default, like the three above (the owner's word: a lead may do what a person may). Even on, an agent's
+   * edit that loosens spend or authority is held until the owner confirms it — this switch is a kill switch, the confirmation is the guard.
    */
   ferretrySettings: z.boolean(),
   /**
    * Whether an agent may run its own JavaScript in a page it drives (`browser.eval`, in an isolated
-   * world: docs/agent-tools.md). OFF by default, like Ferretry settings: a script can read what the
-   * page holds — on the shared agent profile, sign-ins included. Turning it on is a loosening, so it
+   * world: docs/agent-tools.md). ON by default, like Ferretry settings: a script can read what the
+   * page holds — on the shared agent profile, sign-ins included. Turning it on again after a person switched it off is a loosening, so it
    * is held until the owner confirms it.
    */
   pageScripts: z.boolean(),
@@ -90,15 +89,15 @@ export const AgentControlSchema = z.strictObject({
 export type AgentControl = z.infer<typeof AgentControlSchema>;
 
 /**
- * Today's defaults: terminals, browsers and files on, because the product starts open and the switch is the escape
- * hatch; Ferretry settings and page scripts off.
+ * Today's defaults: every switch on, because the product starts open and the switch is the escape hatch. A switch a person
+ * wrote `false` stays off.
  */
 export const DEFAULT_AGENT_CONTROL: AgentControl = Object.freeze({
   terminals: true,
   browsers: true,
   files: true,
-  ferretrySettings: false,
-  pageScripts: false,
+  ferretrySettings: true,
+  pageScripts: true,
 });
 
 /** Every switch an answer names: a ferret this daemon does not know may control nothing. */
