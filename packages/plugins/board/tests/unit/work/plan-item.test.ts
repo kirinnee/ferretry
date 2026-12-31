@@ -295,12 +295,12 @@ describe('the words of "Approve the spec"', () => {
     );
   });
 
-  it('should show a hidden comment of the plan in the tab, keep its bold and its code blocks', () => {
+  it('should show a hidden comment of the plan in the tab, keep its bold, its slanted words and its code blocks', () => {
     const markdown =
       '## Steps\n\n<!-- also delete the old list -->\n\n- **Sow** the _peas_\n\n```\n<!-- _as is_ -->\n```';
 
     should(shown(words({ markdown }).tabs)).equal(
-      '## Steps\n\n&lt;!-- also delete the old list -->\n\n- **Sow** the \\_peas\\_\n\n```\n<!-- _as is_ -->\n```',
+      '## Steps\n\n&lt;!-- also delete the old list -->\n\n- **Sow** the _peas_\n\n```\n<!-- _as is_ -->\n```',
     );
   });
 

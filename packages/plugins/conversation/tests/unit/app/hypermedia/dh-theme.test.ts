@@ -236,9 +236,12 @@ describe('a list a part draws with no marker keeps none', () => {
   for (const name of ['hypermedia.css', 'md-diff.css'])
     it(`${name} leaves every one of them alone`, () => {
       const rules = [
-        ...withoutComments(readFileSync(join(folder, name), 'utf8')).matchAll(/[uo]l:not\(\[class\], :is\(([^)]*)\)/gu),
+        ...withoutComments(readFileSync(join(folder, name), 'utf8')).matchAll(
+          /[uo]l:not\(\s*\[class\],\s*:is\(([^)]*)\)/gu,
+        ),
       ];
       expect(rules).toHaveLength(2);
-      for (const [, named = ''] of rules) expect(boxes.filter(box => !named.split(/,\s*/u).includes(box))).toEqual([]);
+      for (const [, named = ''] of rules)
+        expect(boxes.filter(box => !named.trim().split(/,\s*/u).includes(box))).toEqual([]);
     });
 });

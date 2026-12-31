@@ -448,7 +448,9 @@ describe('a task’s design', () => {
       'plums -> jam',
     ])
       expect(drawn).toContain(each);
-    expect(find('.fy-work-doc__text').querySelector('img, svg, iframe')).toBeNull();
+    // The one picture there is the sign that opens a drawing's source.
+    const pictures = [...find('.fy-work-doc__text').querySelectorAll('img, svg, iframe')];
+    expect(pictures.filter(each => each.closest('.fy-page-source__sign') === null)).toEqual([]);
     // The two that are known to their end are links in the text, with nothing of their address in it.
     expect(drawn).toContain('It is on Rain and how.');
   });

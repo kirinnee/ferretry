@@ -397,7 +397,7 @@
   flex-wrap: wrap;
   grid-column: 1 / -1;
   min-width: 0;
-  padding-block: var(--gap-xs);
+  padding-block: 4px;
 }
 
 .fy-hm .dh-doc code a[data-fy-reference] {

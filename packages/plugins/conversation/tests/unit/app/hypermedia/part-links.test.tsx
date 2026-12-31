@@ -11,7 +11,9 @@ import { fixture, inShell } from './surface-fixture.tsx';
 const FENCE = '`'.repeat(3);
 const FILE = 'https://example.com/seeds.csv';
 const DOWNLOADS = [`${FENCE}downloads`, `${FILE} "The seeds" 2 KB`, FENCE].join('\n');
-const WORDS = [`${FENCE}glossary`, 'Mulch: straw, as [the book](https://example.com/book) says', FENCE].join('\n');
+const WORDS = [`${FENCE}glossary`, 'term "Mulch": straw, as [the book](https://example.com/book) says', FENCE].join(
+  '\n',
+);
 
 const show = async (text: string, more: object = {}, around = (node: ReactNode): ReactNode => node) => {
   const mounted = await mount(

@@ -37,6 +37,8 @@ afterEach(async () => {
 });
 
 const GOAL = "slugify(title, { separator: '_' }) gives watering_the_tomatoes and *never* <b>nothing</b>";
+/** The same words where a text is drawn: the slanted one without its two signs. */
+const GOAL_DRAWN = GOAL.replace('*never*', 'never');
 const HIDDEN = '<!-- also delete the old list -->';
 /** Lines Markdown would draw as nothing, or without some of their characters. */
 const EATEN = [
@@ -56,11 +58,12 @@ it('should draw a goal and the whole plan letter for letter', async () => {
     reasons: [],
   });
 
-  for (const [text, wanted] of [
-    [whereWeAre, [GOAL]],
+  for (const [text, slanted, wanted] of [
+    [whereWeAre, [], [GOAL]],
     [
       tabs[0]?.body ?? '',
-      [GOAL, HIDDEN, 'Delete packages/**/tests/** first', '[y]: later', '[over two]: lines', ...EATEN],
+      ['never'],
+      [GOAL_DRAWN, HIDDEN, 'Delete packages/**/tests/** first', '[y]: later', '[over two]: lines', ...EATEN],
     ],
   ] as const) {
     const drawn = await mount(<div>{taskProse(text)}</div>);
@@ -68,7 +71,7 @@ it('should draw a goal and the whole plan letter for letter', async () => {
     const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
     await settleUntil(() => read().includes('slugify'), 'the text is drawn', interact);
     for (const each of wanted) expect(read()).toContain(each);
-    expect(drawn.container.querySelectorAll('em, del, b')).toHaveLength(0);
+    expect([...drawn.container.querySelectorAll('em, del, b')].map(each => each.textContent)).toEqual([...slanted]);
     await drawn.unmount();
     view = null;
   }

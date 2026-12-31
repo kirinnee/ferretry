@@ -67,7 +67,9 @@ describe('a table in a message', () => {
   });
 
   it('keeps its words whole; a long word or link anywhere else in a message still breaks, or the chat would slide sideways', () => {
-    const rules = sheet('hypermedia/dh-theme.css').match(/[^{}]+\{[^{}]*overflow-wrap:[^;]*;/gu) ?? [];
+    const rules = (sheet('hypermedia/dh-theme.css').match(/[^{}]+\{[^{}]*overflow-wrap:[^;]*;/gu) ?? [])
+      // An address written after a link of strangers breaks anywhere, as every address in a message does.
+      .filter(rule => !rule.includes('data-fy-strangers'));
     expect(rules.map(rule => rule.trim().replace(/\s+/gu, ' '))).toEqual([
       '.fy-hm .dh-doc .table-wrap { overflow-wrap: break-word;',
     ]);
