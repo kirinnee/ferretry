@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ObjectView } from '@ferretry/app';
 import { rowsTogether, TOGETHER_MS } from '../../../../app/chat/rows-together.ts';
-import { pageClock } from '../../../support/app/page-clock.ts';
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 
 const clock = pageClock();
 const log = (rows: readonly string[], patch: Partial<ObjectView> = {}): ObjectView => ({
@@ -70,6 +70,35 @@ test.each([
   expect(draws).toEqual([['a'], next.status === 'live' ? next.value : next.status]);
   await clock.wait(TOGETHER_MS * 2);
   expect(draws).toHaveLength(2);
+});
+
+test('a draw that takes longer than the wait is not followed by one for each row', async () => {
+  const draws: unknown[] = [];
+  let held: ObjectView | undefined;
+  const clockNow = performance.now.bind(performance);
+  let slow = 0;
+  performance.now = () => clockNow() + slow; // the page clock puts the real one back after the test
+  const rows = rowsTogether(
+    () => held,
+    object => {
+      draws.push(object.value);
+      // What React does: the draw itself comes at the end of the turn, and here it is a slow one.
+      queueMicrotask(() => {
+        slow += TOGETHER_MS * 2;
+      });
+    },
+  );
+  const comes = (object: ObjectView): void => {
+    held = object;
+    rows.heard();
+  };
+  comes(log(['a']));
+  await nextTurn();
+  comes(log(['a', 'b']));
+  comes(log(['a', 'b', 'c']));
+  expect(draws).toEqual([['a']]);
+  await clock.wait(TOGETHER_MS);
+  expect(draws).toEqual([['a'], ['a', 'b', 'c']]);
 });
 
 test('nothing is drawn once the chat has left', async () => {
