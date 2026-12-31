@@ -27,31 +27,86 @@ export interface GitSshInvocation {
   readonly argv: readonly string[];
 }
 
-/** Git adds protocol negotiation and an optional port. It cannot replace any pinned identity/host option. */
-export function gitSshInvocation(argv: readonly string[], host: string): GitSshInvocation | undefined {
+/** One ssh command: its options, where, and what runs there. */
+interface SshCall {
+  readonly options: readonly string[];
+  readonly host: string;
+  readonly command: string;
+}
+
+const PORT = (port: string | undefined): boolean =>
+  port !== undefined && /^[0-9]{1,5}$/u.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+
+/** Git adds protocol negotiation and an optional port; no other option is taken. `undefined`: this is no command on a host at all. */
+function readSsh(argv: readonly string[]): SshCall | { readonly option: string } | undefined {
   let at = 0;
   const options: string[] = [];
   while (argv[at]?.startsWith('-')) {
-    const flag = argv[at++];
+    const flag = argv[at++] as string;
     if (flag === '-p') {
       const port = argv[at++];
-      if (port === undefined || !/^[0-9]{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535)
-        return undefined;
-      options.push('-p', port);
-    } else if (flag === '-o' || flag?.startsWith('-o')) {
-      const option = flag === '-o' ? argv[at++] : flag?.slice(2);
+      if (!PORT(port)) return { option: '-p' };
+      options.push('-p', port as string);
+    } else if (flag.startsWith('-o')) {
+      const option = flag === '-o' ? argv[at++] : flag.slice(2);
       if (
         option === undefined ||
         !/^(?:SendEnv=GIT_PROTOCOL|SetEnv=GIT_PROTOCOL=version=2|BatchMode=yes)$/iu.test(option)
       )
-        return undefined;
+        // Its name alone: a value can be anything.
+        return { option: `-o ${/^[A-Za-z]{1,40}/u.exec(option ?? '')?.[0] ?? ''}`.trimEnd() };
       options.push('-o', option);
     } else if (flag === '-4' || flag === '-6') options.push(flag);
-    else return undefined;
+    else return { option: /^-[A-Za-z]/u.exec(flag)?.[0] ?? '-' };
   }
-  if (argv[at]?.toLowerCase() !== `git@${host.toLowerCase()}` || argv.length !== at + 2) return undefined;
-  const command = gitRemoteCommand(argv[at + 1] ?? '');
-  return command === undefined ? undefined : { command, argv: [...options, `git@${host}`, argv[at + 1] as string] };
+  const place = /^(?:[^@\s]+@)?([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)\.?$/u.exec(argv[at] ?? '');
+  if (place === null || argv.length !== at + 2) return undefined;
+  return { options, host: (place[1] as string).toLowerCase(), command: argv[at + 1] as string };
+}
+
+/** The connected account's own host, as Ferretry reaches it. It cannot replace any pinned identity/host option. */
+export function gitSshInvocation(argv: readonly string[], host: string): GitSshInvocation | undefined {
+  const call = readSsh(argv);
+  if (call === undefined || 'option' in call) return undefined;
+  if (argv.at(-2)?.toLowerCase() !== `git@${host.toLowerCase()}`) return undefined;
+  const command = gitRemoteCommand(call.command);
+  return command === undefined ? undefined : { command, argv: [...call.options, `git@${host}`, call.command] };
+}
+
+/** Git's own commands on any host: there a repository can be any path. */
+const GIT_AT_A_HOST =
+  /^(?:(?<pack>git-receive-pack|git-upload-pack|git-upload-archive) '(?<path>[^']+)'|(?:git-lfs-authenticate|git-lfs-transfer) (?:'(?<lfs>[^']+)'|(?<bare>[^\s'"`\\]+)) (?<way>upload|download))$/u;
+
+/**
+ * Why a command is not one to the account's host. `act` is there for ONE of them alone: Git's own command to a host that is not GitHub, which
+ * goes out with the computer's own ssh after a yes. Everything else keeps to GitHub's guards, so its sentence says the way that works.
+ */
+export function notToTheAccount(
+  argv: readonly string[],
+  host: string,
+): { readonly refused: string; readonly act?: string } {
+  const only = `Refused: from this ferret, Git over ssh reaches only ${host}, as the connected account.`;
+  const elsewhere = `${only} A repository on another host is pushed and pulled outside this project’s ferrets: tell the person.`;
+  const call = readSsh(argv);
+  if (call === undefined) return { refused: elsewhere };
+  if ('option' in call)
+    return {
+      refused: `Refused: the ssh option ${call.option} is not taken here, Ferretry sets its own. Run the same command without it (look in GIT_SSH_COMMAND and in core.sshCommand).`,
+    };
+  const own = host.toLowerCase();
+  if (call.host === own || call.host.endsWith(`.${own}`))
+    return gitRemoteCommand(call.command) === undefined
+      ? { refused: elsewhere }
+      : {
+          refused: `Refused: ${call.host} is reached here as git@${own} alone. Use an address that starts with git@${own}: for the remote.`,
+        };
+  const git = /\p{Cc}/u.test(call.command) ? undefined : GIT_AT_A_HOST.exec(call.command)?.groups;
+  if (git === undefined) return { refused: elsewhere };
+  const path = git.path ?? git.lfs ?? git.bare ?? '';
+  // A path nobody could read on a card is left out: the host is what the yes is about.
+  const what = /^[\w./~+-]{1,80}$/u.test(path) ? `${path} on ${call.host}` : `a repository on ${call.host}`;
+  const write = git.pack === 'git-receive-pack' || git.way === 'upload';
+  return { refused: elsewhere, act: `${write ? 'to push to' : 'to read'} ${what}` };
 }
 
 /**

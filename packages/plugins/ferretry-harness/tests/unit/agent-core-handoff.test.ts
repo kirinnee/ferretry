@@ -90,6 +90,14 @@ describe('the file a prompt points at', () => {
     mkdirSync(join(s.own, 'channel'));
     const queued = s.put('channel/queued-ab_1.md', 'A long message.\n');
     should(openHandoff(queuedMessageInstruction(queued), s.folders)).eql({ role: 'user', content: 'A long message.' });
+    // And for the two that call a letter an answer.
+    should(openHandoff(queuedMessageInstruction(queued, true), s.folders)).eql({
+      role: 'user',
+      content: 'A long message.',
+    });
+    should(openHandoff(turnFileInstruction(turn, true), s.folders)).eql(
+      openHandoff(turnFileInstruction(turn), s.folders),
+    );
   });
 
   it('is left as it was typed when it is anywhere else, not there, empty, too long, or not the whole message', () => {

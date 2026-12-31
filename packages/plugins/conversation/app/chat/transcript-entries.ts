@@ -65,6 +65,8 @@ export interface TranscriptEntry {
    *  harness's own event typed into the user channel; `notice` is daemon bookkeeping, shown only as an alert. */
   readonly kind: 'user' | 'assistant' | 'tool' | 'command' | 'notice' | 'system' | 'ledger';
   readonly text: string;
+  /** On a `system` row that Ferretry typed itself: what follows its first paragraph is for the agent and stands behind Show. A note of the agent's own program has none and is read whole. */
+  readonly notice?: true;
   readonly at?: number;
   readonly label?: string;
   /** Consecutive tool calls this row stands for. A `tool` row carrying calls

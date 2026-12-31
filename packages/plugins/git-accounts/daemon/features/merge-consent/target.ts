@@ -170,6 +170,17 @@ export const branchPull = (body: unknown): number | undefined => {
   const only = rows.length === 1 ? rows[0]?.number : undefined;
   return typeof only === 'number' && Number.isSafeInteger(only) && only > 0 ? only : undefined;
 };
+/** The merge a person is asked for past a no: the one pull request, the way they were shown, and never another commit than `sha`. */
+export const pinnedMergeArgs = (
+  act: Exclude<MergeAct, { readonly kind: 'invalid' }>,
+  { repo, number, sha }: { readonly repo: string; readonly number: number; readonly sha: string },
+): string[] =>
+  act.kind === 'api'
+    ? immediateMergeArgs(repo, number, act.method, sha)
+    : [
+        ...['pr', 'merge', String(number), '-R', repo, `--${act.method}`, '--match-head-commit', sha],
+        ...(act.admin ? ['--admin'] : []),
+      ];
 /** Immediate REST merge never silently enables auto-merge or queues another head. */
 export const immediateMergeArgs = (repo: string, number: number, method: MergeMethod, sha: string): string[] => [
   'api',
