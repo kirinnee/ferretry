@@ -659,10 +659,12 @@ export function Composer({
     [scope, setDraftTyped],
   );
   // Drawn: the box shows the draft now, and a key arrives with the truth again.
+  // It hangs on the state OBJECT, not on the text: every write makes a new one, so each draw of a write takes the note away, also when a write and the
+  // key after it give together the very text that was drawn before (then the text does not change, and a note that stayed would make Send ask itself again for ever).
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs after each draw of the draft, which is what it waits for
   useLayoutEffect(() => {
     unpainted.current = null;
-  }, [draft]);
+  }, [draftState]);
   const [sending, setSending] = useState(false);
   /** A press that ended a composition, waiting for the render that holds the word it read (`submit`). */
   const [resubmit, setResubmit] = useState<{ readonly interrupt: boolean } | null>(null);
@@ -1642,7 +1644,7 @@ export function Composer({
         return;
       }
       if (
-        vimMode ||
+        (vimMode && !(vim.mode === 'insert' && event.key.length === 1 && !withModifier)) ||
         withModifier ||
         event.key === 'ArrowUp' ||
         (event.key === 'Enter' && formatting && !event.shiftKey)

@@ -186,6 +186,40 @@ describe('words that replace the box, or empty it, before a key', () => {
   });
 });
 
+describe('the note of the last write', () => {
+  test('is taken away at every draw: a write and a key that give the text drawn before leave no note, and Send comes back', async () => {
+    const sent: string[] = [];
+    const { view, scope } = mount('hello', {
+      api: {
+        send: async (...args: unknown[]) => {
+          sent.push(JSON.stringify(args));
+          return {} as never;
+        },
+      } as never,
+    });
+    run(() => {
+      composerQuoteTarget(scope)?.replaceDraft('hell');
+      key(view, 'helloo');
+    });
+    expect(shown(view)).toBe('hello');
+    const el = { value: 'hello', selectionStart: 5, selectionEnd: 5, setSelectionRange() {}, focus() {} };
+    await runAsync(async () => {
+      view.root.findByType('textarea').props.onKeyDown({
+        key: 'Enter',
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        nativeEvent: { isComposing: false },
+        currentTarget: el,
+        preventDefault() {},
+      });
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('hello');
+  });
+});
+
 describe('the other presses in that moment', () => {
   test('Send sends BOTH texts once the box has the words back: nothing is lost', async () => {
     const sent: string[] = [];
