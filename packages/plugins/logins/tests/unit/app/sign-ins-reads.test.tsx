@@ -83,13 +83,14 @@ const codex = login({
 describe('what is left on a login', () => {
   const read = (at: string | undefined, store = 'ferretry') =>
     login({ store, usage: { fiveHour: { usedPercent: 12 }, weekly: {}, ...(at === undefined ? {} : { at }) } });
-  const age = (container: HTMLElement) => text(container, '[data-login-usage-age]');
+  const bar = (container: HTMLElement) =>
+    container.querySelector('[data-login-usage] [role="img"]')?.getAttribute('aria-label');
 
-  it('says how old a number is once it is an hour old, because nobody reads an idle login', async () => {
-    expect(age((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe('Read 3 days ago');
-    expect(age((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe('Read 1 hour ago');
-    expect(age((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBeUndefined();
-    expect(age((await open([read(undefined)])).container)).toBeUndefined();
+  it('always says how old a number is, and never claims a number with no time is fresh', async () => {
+    expect(bar((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe('5h: 12% used, read 3 days ago');
+    expect(bar((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe('5h: 12% used, read 1 h ago');
+    expect(bar((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBe('5h: 12% used, read 30 min ago');
+    expect(bar((await open([read(undefined)])).container)).toBe('5h: 12% used, read time not known');
   });
 
   /** The page over a list whose every read is answered by hand, in any order, and the way to say `logins.changed`. */
@@ -326,11 +327,10 @@ describe('the Sign-ins list', () => {
     expect(slotRow.querySelector('[data-login-badges]')?.textContent).toBe('Copied slot from laptop');
     expect(slotRow.textContent).toContain('Needs sign-in · Not used yet');
     const halfRow = must(c.querySelector('[data-login-row="claude-half"]'), 'half row');
-    expect(Array.from(halfRow.querySelectorAll('[role="img"]')).map(bar => bar.getAttribute('aria-label'))).toEqual([
-      '5h: 12% used · resets now',
-      'Week: not measured yet',
-    ]);
-    expect(halfRow.textContent).toContain('not measured');
+    const words = Array.from(halfRow.querySelectorAll('[role="img"]')).map(each => each.getAttribute('aria-label'));
+    expect(words[0]).toMatch(/^5h: refilled at .+, not read since$/u);
+    expect(words[1]).toBe('Week: never read');
+    expect(halfRow.textContent).toContain('never read');
     expect(halfRow.querySelector('[data-login-badges]')?.textContent).toBe('');
     expect(c.querySelector('[data-logins-labels-hint]')).toBeNull();
     expect(c.querySelector('[data-logins-group="codex"]')).toBeNull();

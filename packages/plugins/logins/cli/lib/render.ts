@@ -18,6 +18,7 @@ import {
   type SupportedHarnessKey,
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
+import { quotaMeaning, quotaWords } from '../../contract/quota-meaning.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { budgetResetWords } from '../../contract/budget-words.ts';
 import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
@@ -45,8 +46,9 @@ const disabledWords = (disabled: LoginDisabled | undefined): string | undefined 
   return `disabled${why}${until}`;
 };
 
-const window = (name: string, usage: LoginUsageWindow): string =>
-  usage.usedPercent === undefined ? `${name} not measured yet` : `${name} ${Math.round(usage.usedPercent)}% used`;
+/** One window as the one function says it: the percent with the age of its reading, or why there is none (refilled, never read). */
+const window = (name: string, usage: LoginUsageWindow, readAt: string | undefined, now: number): string =>
+  `${name} ${quotaWords(quotaMeaning(usage, readAt, now), now)}`;
 
 /** "today $12.40 of $40.00 trigger, $60.00 hard" — one period of a budget. */
 function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean): string {
@@ -143,7 +145,7 @@ export function renderLoginRow(login: LoginView, binaryName: string, now: number
       ...(off === undefined ? [] : [`Nothing new starts on it. Turn it back on with \`login enable ${login.id}\`.`]),
       login.status.explanation,
       ...(renewal === undefined ? [] : [`Renewal: ${renewal}`]),
-      `Usage: ${window('5-hour', login.usage.fiveHour)} · ${window('weekly', login.usage.weekly)}`,
+      `Usage: ${window('5-hour', login.usage.fiveHour, login.usage.at, now)} · ${window('weekly', login.usage.weekly, login.usage.at, now)}`,
       ...budgetLines(login.budget, binaryName),
       usedByLine(login),
       `Login: ${whereKept(login)}`,
