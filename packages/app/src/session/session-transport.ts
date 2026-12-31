@@ -517,7 +517,7 @@ export class SessionTransport implements DaemonTransport {
   }
 
   request(given: TransportRequest): Promise<TransportAnswer> {
-    return this.#sharing(given);
+    return this.#sharing.request(given);
   }
 
   /**
@@ -670,7 +670,11 @@ export class SessionTransport implements DaemonTransport {
   events(listener: (event: RawEvent) => void, onClose: SocketListeners['onClose'], onOpen?: () => void): () => void {
     const path = this.#options.eventsPath ?? BUS_PATH;
     const stream = this.socket(path, {
-      ...(onOpen === undefined ? {} : { onOpen }),
+      onOpen: () => {
+        // What changed while the line was cut is told by nobody.
+        this.#sharing.changed();
+        onOpen?.();
+      },
       moves: true,
       onFrame: frame => {
         if (typeof frame !== 'string') return;
@@ -682,7 +686,10 @@ export class SessionTransport implements DaemonTransport {
         }
         if (typeof value !== 'object' || value === null) return;
         const { name, payload } = value as { name?: unknown; payload?: unknown };
-        if (typeof name === 'string' && name.length <= 128) listener({ name, payload });
+        if (typeof name !== 'string' || name.length > 128) return;
+        // Whoever hears of it reads again: never by a read that left before.
+        this.#sharing.changed();
+        listener({ name, payload });
       },
       onClose,
     });
