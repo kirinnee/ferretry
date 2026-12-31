@@ -94,6 +94,7 @@ import {
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
+  LeadsTold,
   LivenessActivityDeriver,
   type startOnTask,
   BoardError,
@@ -213,6 +214,7 @@ export interface BoardWiringNeeds {
 export interface BoardWorld {
   /** Where each task's loop is, as Loops told it: the words of the line "now" on a card. */
   readonly loopNow: LoopNowBoard;
+  readonly leadsTold: LeadsTold;
   /** Writes a task's row again so a card is read afresh. */
   readonly relane: (task: string) => Promise<void>;
   /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
@@ -456,7 +458,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   );
   // Where each task's loop is (told by Loops, held in memory, asked again at a boot): the words of the line "now" on its card.
   const loopNow = new LoopNowBoard();
-  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
+  // What the lead of each task was told (named by the Warden, held in memory): a reason for a task to stand.
+  const leadsTold = new LeadsTold();
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow, told: leadsTold });
   const names = new FerretsNames(ferrets);
   // Loop or no loop as an older build kept it (`state/board/loops.json`): nothing asks for it or writes it any more.
   const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
@@ -1155,6 +1159,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     notices,
     othersWords: othersWords({ door, unread }),
     loopNow,
+    leadsTold,
     relane,
     topics: assembleTopics({
       asks,
@@ -1250,10 +1255,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
     orphanedCards: async () => {
-      const { views } = await service.orphanedCards();
+      const { views, stands } = await service.orphanedCards();
       // A ferret's own question about it stands before the owner, or was put off by them (`openAsks`: never one that was answered, or that only
       // tells): the answer wakes that ferret. A plan that waits on no item is named: nothing else brings it to the owner's agenda.
-      return { cards: views.filter(({ openAsks }) => openAsks.length === 0) };
+      return { cards: views.filter(({ openAsks }) => openAsks.length === 0), stands };
     },
     focusCard: async ferret => {
       const ref = await focus.focusOf(ferret);

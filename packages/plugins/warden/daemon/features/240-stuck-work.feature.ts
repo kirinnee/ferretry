@@ -2,7 +2,7 @@ import { milliseconds, minutes } from '@ferretry/std';
 import { StateStuckWork } from '../adapters/stuck-work.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { StuckWorkSweep } from '../lib/stuck-sweep.ts';
-import { cardUnmoved } from '../lib/stuck-unmoved.ts';
+import { cardUnmoved, pastItsTime } from '../lib/stuck-unmoved.ts';
 import { isoFromMs } from '../lib/time.ts';
 import { BINARY } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -23,6 +23,7 @@ export default {
     /** The open cards as the look's one read saw them, by key. */
     let open: ReadonlyMap<string, TaskView> = new Map();
     const sweep = new StuckWorkSweep({
+      leadsTold: told => host.board()?.leadsTold?.('stuck-work', told),
       // ONE read of every open card per look: the stale ones are the first list, and the remembered ones are asked of the
       // same snapshot (`unmoved`), so no card is read one by one.
       staleTasks: async () => {
@@ -50,6 +51,14 @@ export default {
           const card = open.get(task.key);
           return card !== undefined && cardUnmoved(card, task) ? [card] : [];
         }),
+      waitTheirTurn: async () => {
+        const stands = (await host.board()?.orphanedCards())?.stands;
+        return stands === undefined
+          ? []
+          : [...open.values()].filter(
+              card => stands.get(card.id) === 'busy' && pastItsTime(card, kernel.clock.nowMs()),
+            );
+      },
       resting: async () => await agenda.restingItems(),
       fleet: fleetNow,
       extra: async () => await stuckRowSourcesOf(kernel).rows(),

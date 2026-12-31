@@ -1,0 +1,248 @@
+import { describe, it } from 'bun:test';
+import type { Task } from '@ferretry/plugin-board/contract';
+import should from 'should';
+import {
+  BoardIndex,
+  deriveActivities,
+  type FerretLiveness,
+  LeadsTold,
+  type TaskAsks,
+} from '../../../board/daemon/lib/board/index.ts';
+import { boardTask, liveSession, MACHINE, rosterOf } from '../../../board/tests/support/board.ts';
+import {
+  detectOrphanedTasks,
+  leadsToldOf,
+  type OrphanMemory,
+  planOrphanEscalations,
+} from '../../daemon/lib/orphans.ts';
+import { StuckWorkSweep } from '../../daemon/lib/stuck-sweep.ts';
+import { cardUnmoved, pastItsTime } from '../../daemon/lib/stuck-unmoved.ts';
+import type { StuckMemory } from '../../daemon/lib/stuck-work.ts';
+import { taskView } from './board-fixtures.ts';
+import { session } from './sweep-harness.ts';
+
+/**
+ * Is somebody on it? The Board's one answer and the Warden's two readers of it, walked together over hours: who hears what, and when.
+ */
+
+const T0 = Date.parse('2026-07-31T00:00:00.000Z');
+const iso = (minutes: number): string => new Date(T0 + minutes * 60_000).toISOString();
+const HOUR = 60;
+const DAY = 24 * HOUR;
+
+type Ferret = Omit<Partial<FerretLiveness>, 'id'>;
+interface World {
+  ferrets: Readonly<Record<string, Ferret>>;
+  tasks: readonly Task[];
+  asks?: ReadonlyMap<string, TaskAsks>;
+}
+
+const story = (minutes: number): Task['history'] =>
+  [
+    {
+      seq: 1,
+      at: iso(minutes),
+      actor: { kind: 'ferret', name: 'nova', ferret: 'nova' },
+      type: 'created',
+      laneId: 'doing',
+    },
+  ] as never;
+const task = (id: string, over: Parameters<typeof boardTask>[0] = {}): Task =>
+  boardTask({ id, owner: 'boss', assignee: 'nova', laneId: 'doing', createdAt: iso(0), history: story(0), ...over });
+
+const walk = (at: (minutes: number) => World) => {
+  let now = 0;
+  let stuck: StuckMemory | undefined;
+  let orphans: OrphanMemory = {};
+  let told = new LeadsTold();
+  const heard: string[] = [];
+  const rows = new Set<string>();
+  const fleet = () =>
+    Object.entries(at(now).ferrets).map(([id, ferret]) => {
+      const base = session({
+        id,
+        status: ferret.status === 'stopped' ? 'stopped' : 'running',
+        state: {
+          turnState: ferret.status === 'working' ? 'working' : 'your-turn',
+          turnStateAt: ferret.lastActivityAt ?? iso(0),
+        },
+      });
+      return { ...base, config: { ...base.config, ...(ferret.lead === undefined ? {} : { parent: ferret.lead }) } };
+    });
+  const judged = () => {
+    const { ferrets, tasks, asks = new Map() } = at(now);
+    const roster = rosterOf(Object.entries(ferrets).map(([id, ferret]) => liveSession(id, ferret)));
+    const facts = deriveActivities(
+      { cards: tasks, index: new BoardIndex(tasks, MACHINE), asks },
+      roster,
+      T0 + now * 60_000,
+      undefined,
+      told,
+    );
+    const views = tasks.map(each => {
+      const { activity = 'idle', lastTouchedAt = null, loopNow } = facts.get(each.id) ?? {};
+      return taskView(each, { activity, lastTouchedAt, ...(loopNow === undefined ? {} : { loopNow }) } as never);
+    });
+    return { views, stands: new Map([...facts].map(([id, each]) => [id, each.stands])) };
+  };
+  const sweeper = () =>
+    new StuckWorkSweep({
+      leadsTold: all => told.tell('stuck-work', all),
+      staleTasks: async () => judged().views.filter(view => view.activity === 'stale'),
+      unmoved: async asked =>
+        judged().views.filter(view => asked.some(each => each.key === `task:${view.id}` && cardUnmoved(view, each))),
+      waitTheirTurn: async () => {
+        const { views, stands } = judged();
+        return views.filter(view => stands.get(view.id) === 'busy' && pastItsTime(view, T0 + now * 60_000));
+      },
+      resting: async () => [],
+      fleet: async () => fleet(),
+      enabled: async () => true,
+      mayNudge: async () => true,
+      offline: async () => false,
+      read: async () => stuck,
+      write: async memory => {
+        stuck = memory;
+      },
+      nudge: async (ferret, message) => {
+        const ids = [...message.matchAll(/&(F\d+)/gu)].map(found => found[1]).join(' ');
+        heard.push(`${String(now / HOUR)}h ${ferret}: ${ids}`);
+      },
+      sync: async item => {
+        if (item !== undefined) rows.add(item.subject);
+      },
+      now: () => iso(now),
+      clientName: 'fy',
+      log: () => undefined,
+    });
+  let sweep = sweeper();
+  const nobodyOnIt = () => {
+    told.tell('orphans', leadsToldOf(orphans, fleet()));
+    const { views, stands } = judged();
+    const board = { views: views.filter(view => view.activity === 'orphaned'), stands: stands as never };
+    const plan = planOrphanEscalations({
+      orphans: detectOrphanedTasks(board, fleet(), T0 + now * 60_000),
+      board,
+      fleet: fleet(),
+      memory: orphans,
+      enabled: true,
+      clientName: 'fy',
+    });
+    const next: Record<string, OrphanMemory[string]> = { ...plan.memory };
+    for (const each of plan.tell) {
+      heard.push(`${String(now / HOUR)}h ${each.sessionId}: nobody on ${each.taskId}`);
+      next[each.taskId] = { assignee: each.assignee, via: 'owner', to: each.sessionId, at: iso(now) };
+    }
+    for (const row of plan.list) {
+      rows.add(`nobody on ${row.id}`);
+      next[row.id] = { assignee: row.assignee, via: 'list', to: 'machine', at: iso(now) };
+    }
+    orphans = next;
+  };
+  return {
+    heard,
+    rows,
+    /** A look of both readers every five minutes until then. */
+    until: async (minutes: number) => {
+      for (; now <= minutes; now += 5) {
+        await sweep.look();
+        nobodyOnIt();
+      }
+    },
+    /** Ferretry starts again: what is kept in memory is gone, what is on disk stays. */
+    restart: () => {
+      told = new LeadsTold();
+      sweep = sweeper();
+    },
+    line: (id: string) => judged().views.find(view => view.id === id)?.loopNow,
+  };
+};
+
+const boss: Ferret = { lastActivityAt: iso(0) };
+const works = (on: string): Ferret => ({
+  status: 'working',
+  lead: 'boss',
+  focusCard: { id: on },
+  lastActivityAt: iso(0),
+});
+const rests = (from = 0): Ferret => ({ lead: 'boss', lastActivityAt: iso(from) });
+const gone: Ferret = { status: 'stopped', lead: 'boss', lastActivityAt: iso(0) };
+
+describe('is somebody on it, over hours', () => {
+  it('should say nothing of three tasks while their ferret works on a fourth, and tell its lead once after a day', async () => {
+    const tasks = ['F1', 'F2', 'F3', 'F4'].map(id => task(id));
+    const world = walk(() => ({ ferrets: { boss, nova: works('F1') }, tasks }));
+    await world.until(DAY - 10);
+    should(world.heard).eql([]);
+    should(world.line('F2')).equal('Its ferret works on something else first');
+    await world.until(DAY + 20 * HOUR);
+    should(world.heard).eql(['24h boss: F2 F3 F4']);
+    should([...world.rows]).eql([]);
+  });
+
+  it('should say nothing of a start that waits five hours in the line, and count its usual time from its start', async () => {
+    const waiting: Ferret = {
+      status: 'starting',
+      lead: 'boss',
+      waitsFor: 'waits for memory, 2 ahead of it, starts by itself',
+      lastActivityAt: iso(0),
+    };
+    const world = walk(now => ({
+      ferrets: { boss, nova: now < 5 * HOUR ? waiting : rests(5 * HOUR) },
+      tasks: [task('F1')],
+    }));
+    await world.until(4 * HOUR);
+    should(world.line('F1')).equal('Waits for the computer, 2 ahead of it');
+    await world.until(7 * HOUR);
+    should(world.heard).eql([]);
+    should([...world.rows]).eql([]);
+    await world.until(12 * HOUR);
+    should(world.heard).have.length(1);
+  });
+
+  it('should say nothing for four days while the project is full, and nothing when the place comes free', async () => {
+    const full = task('F1', { work: { kind: 'make', stage: 'stalled', resumeTo: 'work' } as never });
+    const world = walk(now => ({
+      ferrets: { boss, nova: now < 4 * DAY ? gone : works('F1') },
+      tasks: [now < 4 * DAY ? full : task('F1')],
+    }));
+    await world.until(4 * DAY + HOUR);
+    should(world.heard).eql([]);
+    should([...world.rows]).eql([]);
+  });
+
+  it('should tell the lead of a task with none of the reasons once, and nothing anew after a restart', async () => {
+    const world = walk(() => ({ ferrets: { boss, nova: rests() }, tasks: [task('F1')] }));
+    await world.until(7 * HOUR);
+    should(world.heard).have.length(1);
+    world.restart();
+    await world.until(7 * HOUR + 30);
+    should(world.heard).have.length(1);
+  });
+
+  it('should tell the ferret whose task it is once that nobody works on it, also over a restart, and list nothing while it lives', async () => {
+    const ferrets = { boss, nova: { status: 'stopped', lastActivityAt: iso(0) } as Ferret };
+    const world = walk(() => ({ ferrets, tasks: [task('F1')] }));
+    await world.until(HOUR);
+    should(world.line('F1')).equal('Its lead was told');
+    world.restart();
+    await world.until(DAY);
+    should(world.heard).eql(['0h boss: nobody on F1']);
+    should([...world.rows]).eql([]);
+  });
+
+  it('should tell nobody that nobody works on a task that waits for another one', async () => {
+    const waits = task('F1', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] as never });
+    const other = task('F2', { assignee: 'mara' });
+    const world = walk(now => ({
+      ferrets: {
+        boss,
+        nova: { status: 'stopped' },
+        mara: { status: 'working', focusCard: { id: 'F2' }, lastActivityAt: iso(now) },
+      },
+      tasks: [waits, other],
+    }));
+    await world.until(DAY);
+    should(world.heard).eql([]);
+  });
+});
