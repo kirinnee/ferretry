@@ -26,6 +26,9 @@ const IN_THE_BOX = 'In the message box: ';
 /** Said last when the owner answered a form in words alone: the fields are not answered, none counts as picked, and the ferret decides. */
 export const FORM_NOT_FILLED_IN = '(The form is not filled in: these words are the whole answer.)';
 
+/** How the head says that the owner typed an answer of their own. Before, it said `clarify`, which a ferret took for a word of the owner's; a chat keeps such heads. */
+export const OWN_WORDS = 'in their own words';
+
 export function deliveryText(
   ref: string,
   title: string,
@@ -130,7 +133,9 @@ function told(
       ? 'chose'
       : answer.effect === 'done' && steps !== undefined && steps.open.length > 0
         ? 'sent, not everything is done'
-        : answer.effect;
+        : answer.effect === 'clarify'
+          ? OWN_WORDS
+          : answer.effect;
   const words = (list: readonly string[]): string => list.map(each => `«${lineOf(each)}»`).join(', ');
   const ticks =
     steps === undefined

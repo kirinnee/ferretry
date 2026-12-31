@@ -187,7 +187,8 @@ for (const [name, item, replyOf] of CASES)
     ]);
     // Only words alone may have been meant for something else; what asked nothing does not come back.
     const tail = reply.type !== 'words' ? undefined : item.type === 'got-it' ? TOLD_TAIL : ASKED_TAIL;
-    for (const each of [ASKED_TAIL, TOLD_TAIL]) expect(ours?.text.includes(`(${each}): clarify`)).toBe(each === tail);
+    for (const each of [ASKED_TAIL, TOLD_TAIL])
+      expect(ours?.text.includes(`(${each}): in their own words`)).toBe(each === tail);
   });
 
 test('a repeat of the request, and the same reply from another device, hear the same ferret; a Later names none', async () => {

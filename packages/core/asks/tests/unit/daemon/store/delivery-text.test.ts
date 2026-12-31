@@ -205,10 +205,10 @@ test('fields that came from an earlier round and were not touched are named, by 
 
 test('a form answered in words alone says so: no field is answered and nothing counts as picked', () => {
   expect(deliveryText('^A5', 'Night', { effect: 'clarify', text: 'Neither, wait.' }, 'host', FORM)).toBe(
-    'The owner answered ^A5 (Night): clarify\nNeither, wait.\n(The form is not filled in: these words are the whole answer.)',
+    'The owner answered ^A5 (Night): in their own words\nNeither, wait.\n(The form is not filled in: these words are the whole answer.)',
   );
   // words on a choice or a Got it have no form to speak of
   expect(deliveryText('^A5', 'Night', { effect: 'clarify', text: 'Why?' }, 'host')).toBe(
-    'The owner answered ^A5 (Night): clarify\nWhy?',
+    'The owner answered ^A5 (Night): in their own words\nWhy?',
   );
 });

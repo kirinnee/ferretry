@@ -618,7 +618,7 @@ describe('the owner’s own words instead of a press', () => {
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%' LIMIT 5");
     expect(told.ok ? told.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : told).toEqual([
-      `The owner answered ^${id} (Paint the bench?) (${ASKED_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
+      `The owner answered ^${id} (Paint the bench?) (${ASKED_TAIL}): in their own words\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);

@@ -85,7 +85,7 @@ test('two lines written one after the other reach the ferret of that item in tha
     expect(jsonBody(await send('POST', path, human, { more }))).toEqual({ added: true, told: WREN });
 
   expect(await delivered()).toEqual([
-    `${WREN}: The owner answered ^${id} (Paint the fence) (${TOLD_TAIL}): clarify\nGreen, please.\n\nWhat you asked: Press Got it.`,
+    `${WREN}: The owner answered ^${id} (Paint the fence) (${TOLD_TAIL}): in their own words\nGreen, please.\n\nWhat you asked: Press Got it.`,
     `${WREN}: ^${id} And the gate too.`,
     `${WREN}: ^${id} Not the hinges.`,
   ]);

@@ -720,7 +720,7 @@ answer one of them, act on them and settle it; if they are a wish of their own, 
 One item alone says there that it only waited while the words were written; one that takes only a press, that a press alone answers it. Words written ON an item say none of this: they are about it. With several, each question begins with its sign (`What you asked: ^A5: …`, and
 `^A6 (only a press on it counts): …` where that is so), in the order of the list until about 6,000 letters are full; from there on an item goes by its sign and title alone. Every line below the head is one that a reader of a single item knows too, so an older computer gives
 none of it back as the owner's words. The chat shows the words and the titles.
-**An answer in the owner's own words** (`clarify`) carries the like behind its title (`ASKED_TAIL`): they may be a wish that only came while the item waited, and then the question is put on the same item again, with a new last paragraph of `now` (word for word the same is refused). A Got it asked nothing, so nothing comes back (`TOLD_TAIL`).
+**An answer in the owner's own words** is told as `in their own words` (a chat keeps older ones that say `clarify`, and both read the same) and carries the like behind its title (`ASKED_TAIL`): they may be a wish that only came while the item waited, and then the question is put on the same item again, with a new last paragraph of `now` (word for word the same is refused). A Got it asked nothing, so nothing comes back (`TOLD_TAIL`).
 
 - **What a ferret wrote is one line each** (title, question, choice, a form's field names, a to-do's steps) and never
   nothing (`(no text)`): no line break, U+2028 or U+2029 can start a line of ours, and a line of ours starts after LF alone.

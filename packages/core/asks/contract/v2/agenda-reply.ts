@@ -18,7 +18,7 @@
  */
 
 import { parseAgendaMessage } from '../snapshot/agenda-message.ts';
-import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
+import { FORM_NOT_FILLED_IN, OWN_WORDS } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
@@ -189,7 +189,7 @@ const readForm = (form: string): ReadForm | undefined => {
   const match = DELIVERED.exec(form);
   if (match === null) return undefined;
   const bodyAt = form.length - (match[4]?.length ?? 0);
-  const effect = match[3] as string;
+  const effect = match[3] === OWN_WORDS ? 'clarify' : (match[3] as string);
   const item = { id: match[1] as string, title: titleAnswered(match[2] as string, effect) };
   const lines = match[4] === undefined ? [] : match[4].split('\n');
   if (effect === 'chose' && lines.length > 0) {

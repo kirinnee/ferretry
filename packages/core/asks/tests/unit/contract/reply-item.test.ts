@@ -53,7 +53,7 @@ describe('the text of a reply that holds the item', () => {
       deliveryText('^A5', 'Which bed first', { effect: 'clarify', text }, by, undefined, undefined, undefined, BEDS);
     expect(typed('the footer says 2025')).toBe(
       [
-        'The owner answered ^A5 (Which bed first) (if the words answer it, also with something it did not offer, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits: put it on this same item again with the same choices, and say in the last paragraph of now that it is still open; if it is not clear, ask): clarify',
+        'The owner answered ^A5 (Which bed first) (if the words answer it, also with something it did not offer, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own, and this question still waits: put it on this same item again with the same choices, and say in the last paragraph of now that it is still open; if it is not clear, ask): in their own words',
         'the footer says 2025',
         '',
         'What you asked: Which bed shall I water first?',
@@ -84,14 +84,14 @@ describe('the text of a reply that holds the item', () => {
       got,
     );
     expect(onGotIt.split('\n')[0], 'it asked nothing, so nothing comes back').toBe(
-      'The owner answered ^A5 (Which bed first) (if the words are about it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own; if it is not clear, ask): clarify',
+      'The owner answered ^A5 (Which bed first) (if the words are about it, act on them; if they are a wish of their own, they are no part of it: what they lead to goes on an item of its own; if it is not clear, ask): in their own words',
     );
     expect(readOwnerReply(onGotIt)?.parts[0]).toMatchObject({
       items: [{ id: 'A5', title: 'Which bed first' }],
       words: 'the footer says 2025',
     });
     // An answer of before reads the same, and a lead's words are no wish of the owner's.
-    const before = typed('hello').replace(/ \(if the words[^\n]*\): clarify/u, ': clarify');
+    const before = typed('hello').replace(/ \(if the words[^\n]*\): in their own words/u, ': clarify');
     expect(before.split('\n')[0]).toBe('The owner answered ^A5 (Which bed first): clarify');
     expect(readOwnerReply(before)).toEqual(readOwnerReply(typed('hello')));
     expect(typed('hello', 'ferret-9')).not.toContain('wish of their own');
