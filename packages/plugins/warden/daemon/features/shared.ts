@@ -30,9 +30,12 @@ import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
+import { stillHangs } from '../lib/hang-case.ts';
+import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
+import type { ChatLeads } from '../lib/chat-leads.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
@@ -125,6 +128,8 @@ export interface WardenBindings {
   monitorOn: () => boolean;
   leadMemory: StateLeadTold;
   leadTeller: WardenLeadTeller;
+  /** The words for leads the owner chats with, kept until each lead has them (`022-chat-leads.feature.ts`). */
+  chatLeads: ChatLeads;
   revive: WardenReviveService;
   spawner: WardenSpawner;
   agents: WardenAgentInventory;
@@ -168,6 +173,26 @@ export interface WardenBindings {
   /** What every key in a ferret the owner drives needs: the screen proof, a durable one-key-per-message memory, the Activity line (`080-prompts.feature.ts`). */
   driven: DrivenAssist;
 }
+
+/** Whether a ferret that was told of as hanging still does, from the Warden's memory and the ferret itself. Throws when either cannot be read. */
+export const hangsNow =
+  (state: { read(): Promise<unknown> }, ferrets: Pick<WardenHost['ferrets'], 'get'>) =>
+  async (ferret: string): Promise<boolean> => {
+    const found = await ferrets.get(ferret as FerretId);
+    return stillHangs(
+      parseWardenRuntimeState(await state.read()),
+      ferret,
+      found !== undefined && found.state !== 'stopped',
+    );
+  };
+
+/** Whether a lead sent its ferret something since an instant, from the ferret's own sends. */
+export const leadSent =
+  (conversation: Pick<WardenHost['conversation'], 'sends'>) =>
+  async (lead: string, ferret: string, sinceMs: number): Promise<boolean> =>
+    (await conversation.sends(ferret as FerretId)).sends.some(
+      send => send.senderSessionId === lead && Date.parse(send.acceptedAt) >= sinceMs,
+    );
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
@@ -240,6 +265,7 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    chatLead: async word => await late.chatLeads.take(word),
     // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
     gate: () => late.outage,
   });

@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { NOTICE_BUZZ_URGENCY } from '@ferretry/core-asks/contract/v2';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -11,6 +12,7 @@ import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
+import { likeMailbox } from '../support/like-mailbox.ts';
 
 /**
  * The stuck ladder through the real subsystem: a fake harness that ignores Escape and every word typed to it is nudged,
@@ -43,6 +45,10 @@ function world(
     readonly lateAfterFirstCheck?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
     readonly lead?: boolean;
+    /** The lead is one the owner chats with; `'deaf'`: Mailbox can hand it nothing. */
+    readonly chats?: true | 'deaf';
+    /** The lead works alone and is at rest. */
+    readonly rests?: true;
     /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
     readonly withheld?: boolean;
     /** Mailbox refuses the words typed after Escape (the key itself goes). */
@@ -63,7 +69,8 @@ function world(
     start: '2026-12-18T18:00:00.000Z',
   });
   const ferrets = new FakeFerrets();
-  if (options.lead !== false) ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+  if (options.lead !== false)
+    ferrets.add({ id: ferretId('boss'), mode: options.chats === undefined ? 'auto' : 'interactive', state: 'working' });
   ferrets.add({
     id: ferretId('f1'),
     mode: 'auto',
@@ -74,7 +81,9 @@ function world(
   });
   // Both are mid-turn with nothing asked of anyone; the model last wrote long ago.
   ferrets.setPrompt(ferretId('f1'), { turnState: 'working' });
-  ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+  ferrets.setPrompt(ferretId('boss'), {
+    turnState: options.chats === undefined && options.rests === undefined ? 'working' : 'your-turn',
+  });
   ferrets.handle = async id =>
     (await ferrets.get(id))?.state === 'stopped' ? undefined : (ferrets.launchOf(id) as never);
   const stop = ferrets.stop.bind(ferrets);
@@ -104,6 +113,16 @@ function world(
       throw Error('folder read failed');
     };
   const conversation = fakeConversation();
+  likeMailbox(conversation, ferrets);
+  /** Whether the owner holds the lead's screen, or has words of theirs in its box. */
+  const atLead = { held: false, words: false };
+  if (options.chats !== undefined) {
+    const send = conversation.send.bind(conversation);
+    conversation.send = async (ferret, caller, request) =>
+      ferret === ferretId('boss') && (atLead.words || options.chats === 'deaf')
+        ? { ok: false, error: { code: atLead.words ? 'composer_occupied' : 'session_launching', message: 'not typed' } }
+        : await send(ferret, caller, request);
+  }
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [
       { kind: 'message', role: 'assistant', text: 'working', timestamp: at as never },
@@ -206,7 +225,7 @@ function world(
   const boot = () =>
     createWardenSubsystem({
       kernel: fake.kernel,
-      accounts: () => ({ ownerHold: () => hold.held }) as never,
+      accounts: () => ({ ownerHold: (id: string) => hold.held || (id === 'boss' && atLead.held) }) as never,
       ferrets,
       conversation,
       asks,
@@ -272,6 +291,11 @@ function world(
           (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
         )
       ).filter(key => key.includes('warden-lead-report.unanswered')),
+    /** Everything open on the owner's agenda, by title. */
+    items: async () => (await findAll(asks, { state: ['open'] })).map(ask => ask.title),
+    /** How many of them buzzed the phone. */
+    buzzes: async () =>
+      (await findAll(asks, { state: ['open'] })).filter(ask => ask.urgency >= NOTICE_BUZZ_URGENCY).length,
     /** The owner's ONE joint item for the stops that need them (the stop ladder's). */
     stopItems: async () =>
       (
@@ -281,6 +305,7 @@ function world(
       ).filter(key => key.includes('warden-stops')),
     pressed,
     hold,
+    atLead,
     /** The machine as the Kernel reports it: set `hold` to change what the next look reads. */
     machine,
     asked,
@@ -564,6 +589,85 @@ describe('a ferret that ignores Escape', () => {
       // Assert
       should(w.pressed).eql([]);
       should(w.ferrets.stops).eql([]);
+    }
+  });
+});
+
+describe('one ferret that hangs is one case', () => {
+  const quiet = { enabled: true, layers: { jev: false, llm: false }, mayActAlone: { kill: false } };
+  const watch = async (w: ReturnType<typeof world>, minutes: number): Promise<void> => {
+    for (let at = 0; at < minutes; at += 5) {
+      await w.pass(5 * 60);
+      await w.sweep();
+    }
+  };
+
+  it('should be one ordinary message to the lead the owner chats with, and nothing on the agenda for thirty minutes', async () => {
+    const w = world({ chats: true, config: quiet });
+    await watch(w, 45);
+    should(w.pressed).eql(['f1']);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    should(await w.items()).eql([]);
+  });
+
+  it('should be ONE item when the lead has the word, does nothing for thirty minutes and nobody is above', async () => {
+    for (const chats of [true, undefined] as const) {
+      const w = world({ ...(chats === undefined ? { rests: true as const } : { chats }), config: quiet });
+      await watch(w, 75);
+      should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+      should(await w.items()).have.length(1);
+      should(await w.buzzes()).equal(0);
+    }
+  });
+
+  it('should be ONE item when that lead does not take it for thirty minutes and nobody is above, gone once the ferret works again', async () => {
+    const w = world({ chats: 'deaf', config: quiet });
+    await watch(w, 45);
+    should(await w.items()).eql([]);
+    await watch(w, 25);
+    const items = await w.items();
+    should(items).have.length(1);
+    should(items[0]).endWith('does not answer');
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
+
+    w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
+    w.panes.samples.f1 = { paneHash: 'works', subprocessAlive: true, subprocessKey: 'pid:2' };
+    await watch(w, 10);
+    should(await w.items()).eql([]);
+  });
+
+  it('should wait for a lead whose box holds the owner’s words, and be no item of theirs when they send them', async () => {
+    const w = world({ chats: true, config: quiet });
+    w.atLead.words = true;
+    await watch(w, 65);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).eql([]);
+    should(await w.items()).eql([]);
+    w.atLead.words = false;
+    await watch(w, 15);
+    should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
+    should(await w.items()).eql([]);
+  });
+
+  it('should be one item after two hours when the owner still holds the only lead', async () => {
+    const w = world({ chats: true, config: quiet });
+    w.atLead.held = true;
+    await watch(w, 120);
+    should(await w.items()).eql([]);
+    await watch(w, 35);
+    should(await w.items()).have.length(1);
+  });
+
+  it('should go to the lead first also where the Warden may not nudge, and be one item for a ferret nobody leads', async () => {
+    const mayNot = { ...quiet, mayActAlone: { kill: false, nudge: false } };
+    const led = world({ chats: true, config: mayNot });
+    await watch(led, 40);
+    should((await led.typedTo('boss')).filter(text => text.includes('The Warden did nothing to it'))).have.length(1);
+    should(await led.items()).eql([]);
+    for (const config of [quiet, mayNot]) {
+      const alone = world({ lead: false, config });
+      await watch(alone, 40);
+      should(await alone.items()).have.length(1);
+      should(await alone.buzzes()).equal(1);
     }
   });
 });

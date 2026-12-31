@@ -87,6 +87,7 @@ const factsOf = (facts: Partial<OldNoticeFacts> = {}): OldNoticeFacts => ({
   listedForMove: async () => new Set(['s1', 's2', 's3']),
   waitsForLogin: async () => false,
   breakerUntilMs: async () => null,
+  stillHangs: async () => true,
   ferretRuns: async () => undefined,
   ...facts,
 });
@@ -427,6 +428,17 @@ describe('the notice of a ferret that died ends when it runs again', () => {
     should(await openTitles(asks)).containEql('Sub 2-2');
     should(await pass(agenda, { ferretRuns: async () => true })).equal(1);
     should(await openTitles(asks)).not.containEql('Sub 2-2');
+  });
+
+  it('should keep the notice of a ferret that hangs until it was read that it works again', async () => {
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.notice(ferret, { sourceRef: 'warden-lead-report.unanswered.abc123', subject: 'Sub 2-2', ...words });
+    const unread = async () => Promise.reject(new Error('no memory'));
+    should(await pass(agenda, { ferretRuns: async () => true })).equal(0);
+    should(await pass(agenda, { stillHangs: unread })).equal(0);
+    should(await pass(agenda, { stillHangs: async () => false })).equal(1);
+    should(await openTitles(asks)).eql([]);
   });
 
   it('should close all of them in one pass, not a few at a time', async () => {

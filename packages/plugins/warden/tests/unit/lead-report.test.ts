@@ -604,6 +604,7 @@ describe('the commands a lead is offered', () => {
   const source = declared(
     'core/ferrets/manifest/actions',
     'plugins/logins/manifest/actions',
+    'plugins/conversation/manifest/actions',
     'plugins/packs/manifest.ts',
   );
 

@@ -252,9 +252,9 @@ touched. A raise that still waits for the owner's confirmation changes nothing h
 the key (`login|period|start`) are not carried over (the owner is told once more at an update, at worst, and the file is never reset), so an old key never hides a later, different limit; an open item of an earlier build (no amount in its key) closes as soon as the item of this build stands for the same period. A usage.yaml that is not in effect (no file) closes nothing, and one that is broken with no version ever accepted skips the tick (the budget keeps what it holds).
 Known limit: raising a limit and then going back to the earlier one in the same period does not tell the earlier hit again.
 
-**What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live autonomous
+**What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live
 lead ONE line per lead per login per period per hard limit, naming that lead's stopped ferrets, the limit and the reset (the Warden's
-lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
+lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, a
 lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
 
 **What the stop says.** Each ferret is stopped with the reason `login spend limit: "<login>" is past its hard limit of $B this

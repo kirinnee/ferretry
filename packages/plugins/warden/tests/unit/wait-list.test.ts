@@ -53,11 +53,10 @@ describe('wait deadlines and loop routing', () => {
       expect(waitNotices([wait], [a, b, top], NOW)).toEqual([]);
     expect(waitNotices([edge()], [a, b, top], NOW)).toHaveLength(2);
   });
-  it('never falls back to the owner when a lead is absent, interactive or has no live monitor', () => {
+  it('never falls back to the owner when a lead is absent or has no live monitor, and tells one the owner chats with', () => {
     for (const fleet of [
       [a, ferret('b')],
       [a, b],
-      [a, b, { ...top, config: { ...top.config, mode: 'interactive' as const } }],
       [a, b, { ...top, hasLiveMonitor: false }],
     ])
       expect(
@@ -65,6 +64,11 @@ describe('wait deadlines and loop routing', () => {
           .filter(notice => notice.to !== undefined)
           .map(notice => notice.step),
       ).toEqual(['nudge']);
+    const chat = { ...top, config: { ...top.config, mode: 'interactive' as const } };
+    expect(waitNotices([edge()], [a, b, chat], NOW).map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['lead', 'top'],
+    ]);
   });
   it('reports a two-ferret loop within one sweep, to the shared lead, without a deadline', () => {
     const waits = [edge(), edge('b', 'a')];
@@ -462,7 +466,7 @@ describe('peer waits are one message per step (people case 3, #peer)', () => {
     expect(notices[0]!.message).not.toContain('p2');
     expect(notices[0]!.compose([notices[0]!.members[0]!])).toBe(notices[0]!.message);
   });
-  it('sends nested peers to the top-most live lead, and nobody when no lead is live or autonomous', () => {
+  it('sends nested peers to the top-most live lead, one the owner chats with too, and nobody when no lead is live', () => {
     const nested = [
       ferret('x', 'm1'),
       ferret('m1', 'top'),
@@ -481,8 +485,8 @@ describe('peer waits are one message per step (people case 3, #peer)', () => {
       ['nudge', 'y'],
       ['top', undefined],
     ]);
-    const quiet = [{ ...top, config: { ...top.config, mode: 'interactive' as const } }, ...peerLane, b];
-    expect(toldAt(peerWaits, quiet, 60).filter(([step]) => step === 'top')).toEqual([['top', undefined]]);
+    const chat = [{ ...top, config: { ...top.config, mode: 'interactive' as const } }, ...peerLane, b];
+    expect(toldAt(peerWaits, chat, 60).filter(([step]) => step === 'top')).toEqual([['top', 'top']]);
   });
   it('treats a lead and its descendants as the ordinary wait, and never tells a lead about its own wait', () => {
     const line = [ferret('child', 'parent'), ferret('parent', 'grand'), ferret('grand')];

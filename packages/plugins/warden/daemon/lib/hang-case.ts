@@ -1,0 +1,46 @@
+/**
+ * A FERRET THAT HANGS IS ONE CASE, told one way: to its lead, then the lead above, and at the very end ONE quiet notice for the owner
+ * (`lead-teller.ts`, `chat-leads.ts`). The sweep sees the same ferret as a flag (`agent_frozen`, `sus_*`) and would tell the owner a
+ * second time, and first; this says when it does not.
+ *
+ * Pure: the state and the clock arrive as arguments.
+ */
+import type { WardenAnomaly, WardenAnomalyKind } from './detect.ts';
+import type { WardenRuntimeState } from './state.ts';
+import { instantMs } from './time.ts';
+
+/** The flags that all say of a ferret in the middle of a turn: it shows no sign of life. */
+const HANG_KINDS: ReadonlySet<WardenAnomalyKind> = new Set(['agent_frozen', 'sus_thinking', 'sus_subprocess']);
+
+/** How long after its last act the stuck ladder may still be busy with a ferret it has told nobody about. Later the flag speaks again. */
+export const LADDER_BUSY_MS = 30 * 60_000;
+
+type Seen = Pick<WardenAnomaly, 'sessionId' | 'kind' | 'fleetKey'>;
+
+/** Whether the flag says of one ferret that it hangs. */
+export const saysItHangs = (flag: Seen): boolean => flag.fleetKey === undefined && HANG_KINDS.has(flag.kind);
+
+/** Whether the stuck ladder has this case: it told the lead (or the owner, where nobody leads), or it acted on it a short while ago. */
+export function ladderHasCase(state: Pick<WardenRuntimeState, 'recoveryEpisodes'>, flag: Seen, nowMs: number): boolean {
+  if (!saysItHangs(flag)) return false;
+  const row = state.recoveryEpisodes?.[flag.sessionId];
+  if (row === undefined) return false;
+  if (row.told === true) return true;
+  const acted = instantMs(row.lastActAt ?? row.pressedAt ?? row.at);
+  return acted !== undefined && nowMs - acted < LADDER_BUSY_MS;
+}
+
+/**
+ * Whether a ferret that was told of as hanging still is: the ladder keeps its case, or the last sweep saw it frozen. One that does not run
+ * hangs no more; only what became of the Warden's own stop or restart of it is still news.
+ */
+export const stillHangs = (
+  state: Pick<WardenRuntimeState, 'recoveryEpisodes' | 'recoveryNotes' | 'lastAnomalies'>,
+  ferret: string,
+  runs: boolean,
+): boolean =>
+  runs
+    ? state.recoveryEpisodes?.[ferret] !== undefined ||
+      state.recoveryNotes?.[ferret] !== undefined ||
+      (state.lastAnomalies ?? []).some(flag => flag.kind === 'agent_frozen' && flag.sessionId === ferret)
+    : !['pressed', 'intended', undefined].includes(state.recoveryEpisodes?.[ferret]?.phase);

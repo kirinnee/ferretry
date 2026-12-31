@@ -109,6 +109,10 @@ function register({
         said('no live lead');
         return true;
       }
+      if (await late.chatLeads.take({ lead, message: `${sessionId}: ${sentence}`, id: sendId, leadOnly: true })) {
+        said('sent');
+        return true;
+      }
       const sent = await conversation.send(
         lead as FerretId,
         { kind: 'warden', delivery: 'live-lead' },
