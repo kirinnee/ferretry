@@ -188,6 +188,12 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   grace) begin anew and a connection that is back within the grace is never seen to have gone. **Still open:** the lines of plugins in the status strip (a relay line, parts closed,
   a passkey wanted) still push the page; "is offline" on Settings pages and an empty list still comes after 3 s; the bar for ANOTHER computer inside an open item is still in the flow;
   the bad-network walk (`warm-return.ts`) reads the mark at the first draw and will say "not shown to be held".
+- **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button. In it the item's head, its cards,
+  its row of tabs and, wide, the list of ferrets give way: one slim bar of 44 px (the page's name, "3 of 18" where the item stands in a list, and "Back" at least 44 px wide), the
+  text (no wider than is good to read, in the middle), the answers in one row and the message box. Back is the bar's button, Escape (a menu or window that is open takes the
+  first Escape) and the phone's back (going in adds one history entry; the address does not change); nothing is unmounted, so what was typed and the place read stay, and Approve
+  stays pressable where it stood. A tab that is no document has no button, and full screen ends with its item (another item never opens full by itself). The connection lines hang
+  below this bar.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
