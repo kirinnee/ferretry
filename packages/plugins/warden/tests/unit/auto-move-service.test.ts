@@ -5268,6 +5268,29 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(r.recorded.proposed).deepEqual([]);
     should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper']);
   });
+
+  it('should go by itself to an allowed login nobody has read yet, and ask nothing about a login the owner took out, whatever its number', async () => {
+    // Arrange: the ferret's login is marked; one login is taken out (no mark) with a good number; the other is marked and was never read
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-a'), runtime('claude-out'), runtime('claude-b')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-out-login', { usage: { fiveHour: { usedPercent: 5 }, weekly: {} } }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: {}, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = subject({ facts: async () => both, refresh: () => undefined });
+    r.recorded.agents.set('f1', 'claude-a-wrapper');
+
+    // Act
+    await r.sweep(NOW, config(), fleetOf('f1'));
+
+    // Assert: it goes to the allowed login by itself and nobody is asked
+    should(r.recorded.proposed).deepEqual([]);
+    should(r.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper']);
+  });
 });
 
 describe('WardenAutoMoveService: the move is counted BEFORE it is made', () => {
