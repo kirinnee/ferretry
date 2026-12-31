@@ -47,10 +47,9 @@ const NOW_MS = Date.parse('2026-12-22T12:00:00.000Z');
 const FILE = 'limits.yaml';
 const ROUTE = 'PATCH /v1/ferrets/agent-control';
 
-/** In effect: nothing stated. A ferret then wrote `files: true` beside it (a switch that is ON by default needs a different one: see below). */
-// The two switches that are off by choice of the person: a ferret's raise of either is a loosening and is held.
+/** In effect: the person wrote the two switches that start on as off, so a ferret's raise of either is a loosening and is held. */
 const IN_EFFECT = 'enabled: true\nagentControl:\n  ferretrySettings: false\n  pageScripts: false\n';
-const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\n';
 
 type Who = 'host-admin' | 'unlocked-phone' | 'fresh-phone' | 'limited-device' | 'no-grant-device' | 'ferret' | 'warden';
 
@@ -255,7 +254,7 @@ async function machineFor(who: Who, setup: Setup = {}): Promise<Machine> {
 }
 
 /** `a RAISE` of the one switch that is off by default, by whichever route. */
-const RAISE_TEXT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+const RAISE_TEXT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n  pageScripts: false\n';
 
 describe('1) the new route sees the same caller as PUT /v1/config/file: never weaker', () => {
   // `route`: what this route answers where it differs. It asks for the passkey BEFORE it writes; the file route writes and holds.
@@ -304,7 +303,12 @@ describe('1) the new route sees the same caller as PUT /v1/config/file: never we
     ] as const) {
       const viaPut = await machineFor(who);
       const viaRoute = await machineFor(who);
-      const a = classOf(await viaPut.put(who, 'enabled: true\nagentControl:\n  browsers: false\n'));
+      const a = classOf(
+        await viaPut.put(
+          who,
+          'enabled: true\nagentControl:\n  browsers: false\n  ferretrySettings: false\n  pageScripts: false\n',
+        ),
+      );
       const b = classOf(await viaRoute.patch(who, { browsers: false }));
       expect([who, b.split(' ').slice(0, 2).join(' ')]).toEqual([who, a.split(' ').slice(0, 2).join(' ')]);
       expect(viaRoute.inEffect().browsers).toBe(viaPut.inEffect().browsers);
