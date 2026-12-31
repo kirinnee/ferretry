@@ -30,6 +30,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** The proposals a sweep at `NOW` raises carry this episode (a limit that shows no reset time: the hour it was seen). */
 const EPISODE = `h${String(Math.floor(NOW / HOUR))}`;
+/** The question for a pair that is not allowed (a switch is off) is marked soft: it is looked at again and goes when the pair is allowed. */
+const SOFT_EPISODE = `${EPISODE}-soft`;
 
 const config = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig => ({
   ...DEFAULT_WARDEN_CONFIG,
@@ -535,7 +537,7 @@ describe('WardenAutoMoveService.run', () => {
         from: 'claude-a-wrapper',
         to: 'claude-b-wrapper',
         trigger: 'rate_limited',
-        episode: EPISODE,
+        episode: SOFT_EPISODE,
         because: 'claude-a-wrapper hit its usage limit',
       },
     ]);
