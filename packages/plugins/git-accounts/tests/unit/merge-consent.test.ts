@@ -70,6 +70,8 @@ interface World {
   lineage: Lineage;
   /** Whether the owner's topic grant covers the pull request; the rule itself is `topic-grant.test.ts`. */
   granted: boolean;
+  /** The sentence of a topic that says "Ask me first" (or cannot be read); `undefined`: nothing written. */
+  topicSays: string | undefined;
   /** Whether the Topics plugin is on; off, no refusal names a topic. */
   topics: boolean;
   /** The commit the judge passed; `undefined`: none. The rule itself is `review-proof.test.ts`. */
@@ -96,6 +98,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     state: 'open',
     lineage: { kind: 'lead' } as Lineage,
     granted: false,
+    topicSays: undefined as string | undefined,
     topics: true,
     passed: HEAD as string | undefined,
     asked: [] as unknown[],
@@ -133,6 +136,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
           ? { granted: true, tasks: ['F1'], topics: ['A1'] }
           : { granted: false, why: 'F1 is on no topic' };
       },
+      topicAsks: async () => w.topicSays,
       topicsLive: () => w.topics,
       claim: (identity, ask) => new MergeClaims(state).claim(identity, ask),
       claimed: (identity, ask) => new MergeClaims(state).claimed(identity, ask),
@@ -193,12 +197,56 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
     expect(w.store.asks.size).toBe(1);
   });
 
-  test('the project setting `always` allows nothing by itself: the lead is still asked', async () => {
+  test('nothing written asks for his yes (the project says always): the lead decides, nothing is asked or read', async () => {
     const w = world();
     w.setting = 'always';
-    const verdict = await w.consent.decide(target());
-    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
-    expect(w.store.asks.size).toBe(1);
+    expect(await w.consent.decide(target())).toEqual({ allowed: true, source: { kind: 'lead' } });
+    expect(await w.consent.decide(target(), { standingOnly: true })).toEqual({
+      allowed: true,
+      source: { kind: 'lead' },
+    });
+    expect(w.store.asks.size).toBe(0);
+    expect(w.reads).toEqual([]);
+  });
+
+  test('a topic that says "Ask me first", or a topic that cannot be read, asks even where the project says always', async () => {
+    for (const said of ['the owner said "Ask me first" on F1’s topic', 'the board or the topic could not be read']) {
+      const w = world();
+      w.setting = 'always';
+      w.topicSays = said;
+      expect(await w.consent.decide(target())).toMatchObject({
+        allowed: false,
+        sentence: expect.stringContaining('Still waiting'),
+      });
+      expect(w.store.asks.size).toBe(1);
+      expect(await w.consent.decide(target(), { standingOnly: true })).toMatchObject({
+        allowed: false,
+        reason: 'no-grant',
+      });
+    }
+  });
+
+  test("a topic the owner let run on its own merges where the project says ask, and the lead's own decision is named lead", async () => {
+    const w = world();
+    await w.grant();
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'topic-grant' } });
+    w.setting = 'always';
+    w.granted = false;
+    expect(await w.consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'lead' } });
+  });
+
+  test('the last look: a lead\'s own decision stands until the owner writes "Ask me first"; never beats it', async () => {
+    const w = world();
+    w.setting = 'always';
+    const source = { kind: 'lead' as const };
+    expect(await w.consent.verify(target(), source)).toEqual({ allowed: true, source });
+    w.topicSays = 'the owner said "Ask me first" on F1’s topic';
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
+    w.topicSays = undefined;
+    w.setting = 'ask';
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
+    w.setting = 'never';
+    expect(await w.consent.verify(target(), source)).toMatchObject({ allowed: false, reason: 'no-grant' });
   });
 
   test('a CLAUDE.md or AGENTS.md line allows nothing by itself: the lead is still asked', async () => {
@@ -1579,6 +1627,18 @@ describe('a direct push to the default branch asks the owner about that push (D1
     const ask = [...w.store.asks.values()].at(-1);
     await w.store.view('agenda').answer(ask!.full.id, said, { requestId: `push-${ask!.full.id}`, by: 'device:phone' });
   };
+
+  test("a push to the default branch is the lead's own decision where the project says always, and asked where it says ask", async () => {
+    const w = world();
+    w.setting = 'always';
+    expect(await w.consent.decidePush(push())).toEqual({ allowed: true, source: { kind: 'lead' } });
+    expect(w.store.asks.size).toBe(0);
+    w.setting = 'never';
+    expect(await w.consent.decidePush(push())).toMatchObject({ allowed: false, reason: 'never' });
+    w.setting = 'ask';
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    expect(await w.consent.decidePush(push())).toMatchObject({ allowed: false, reason: 'helper' });
+  });
 
   test('a topic grant does not cover a push: the owner is asked, and the call does not wait', async () => {
     let slept = 0;

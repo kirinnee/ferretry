@@ -286,6 +286,9 @@ describe('the push → PR → CI launch part', () => {
       expect(text).toBe(`${PR_FLOW_INSTRUCTION}\n${MERGE_CARD_INSTRUCTION}`);
       expect(MERGE_CARD_INSTRUCTION).not.toContain('\n');
     }
+    // The lead decides when to merge; only "Ask me first" on the project or the topic makes Ferretry ask the owner for it.
+    expect(PR_FLOW_INSTRUCTION).toContain('Ask me first');
+    expect(PR_FLOW_INSTRUCTION).not.toContain('unasked');
     expect(await said(async () => 'never')).toBe(PR_FLOW_INSTRUCTION);
     expect(await said(async () => Promise.reject(new Error('unread')))).toBe(PR_FLOW_INSTRUCTION);
   });

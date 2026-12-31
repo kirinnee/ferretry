@@ -82,6 +82,8 @@ export const MergeConsentSourceSchema = z.discriminatedUnion('kind', [
     tasks: z.array(z.string().min(1).max(40)).min(1).max(1_000),
     topics: z.array(z.string().min(1).max(40)).min(1).max(1_000),
   }),
+  /** Nothing the owner wrote asks for his yes (the project and the topic say "Ask me first" nowhere): the lead decided. */
+  z.strictObject({ kind: z.literal('lead') }),
   /** The owner said yes to this one merge (the ask that carried it). */
   z.strictObject({ kind: z.literal('owner-yes'), ask: z.string().min(1).max(40) }),
 ]);

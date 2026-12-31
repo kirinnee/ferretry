@@ -922,7 +922,7 @@ describe('ProjectSettings: the home profile', () => {
     await mounted.unmount();
   });
 
-  it('a held merging choice says it waits: standing consent keeps its "lets no ferret merge by itself" sentence, never gets a tick', async () => {
+  it('a held merging choice says it waits: Always keeps its "merge without asking you" sentence, never gets a tick', async () => {
     const held = (call: Call) => ({ path: (call.body as { path: string }).path, etag: 'e2', outcome: 'pending' });
     const { client } = daemon({ [PUT]: held });
     const mounted = await mount(screen(client));
@@ -930,7 +930,7 @@ describe('ProjectSettings: the home profile', () => {
     const radio = (index: number) =>
       c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
     await settleUntil(() => radio(2) !== null, 'the choices', interact);
-    // Always (standing consent) keeps its "lets no ferret merge by itself" sentence; Never has only the shared words.
+    // Always keeps its "merge without asking you" sentence; Never has only the shared words.
     for (const [index, choice] of [
       [1, 'always'],
       [2, 'never'],
@@ -944,7 +944,7 @@ describe('ProjectSettings: the home profile', () => {
       );
       expect(c.querySelector('[data-saved="merging"]')).toBeNull();
     }
-    expect(heldWords('always')).toContain('lets no ferret merge by itself');
+    expect(heldWords('always')).toContain('merge without asking you');
     expect(heldWords('never')).toBe(HELD_SAVE_WORDS);
     await mounted.unmount();
   });

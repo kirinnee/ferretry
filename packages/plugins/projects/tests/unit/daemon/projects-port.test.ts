@@ -100,8 +100,8 @@ describe('projectsPort', () => {
     const { port } = harness();
     expect(await port.settings(WORK)).toBe(settings);
     expect(await port.settings(BARE)).toBeUndefined();
-    expect(await port.mergeConsent(WORK)).toBe('ask');
-    expect(await port.mergeConsent(BARE)).toBe('ask');
+    expect(await port.mergeConsent(WORK)).toBe('always');
+    expect(await port.mergeConsent(BARE)).toBe('always');
     expect(await port.homeProfileOf(WORK)).toBe('work');
     expect(await port.homeProfileOf(BARE)).toBeUndefined();
   });

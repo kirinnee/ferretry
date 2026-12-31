@@ -6,17 +6,20 @@
  * 1. the project's setting `consent.merge` is `never`: refused;
  * 2. the ferret has a lead (it is a helper): refused, and told to hand the pull request to that lead;
  * 3. the owner let the pull request's TOPIC run on its own (source `topic-grant`; `lib/merge-grant/topic-grant.ts`);
- * 4. else the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (`owner-yes`).
+ * 4. NOTHING the owner wrote asks for his yes (the project does not say "Ask me first" and no topic of the pull request says it):
+ *    the lead decides (source `lead`), with or without a task on the board;
+ * 5. else the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (`owner-yes`).
  *
  * The judge's pass on the head is NOT a condition of any of it: the rounds are a tool a lead may use, and `reviewed` only says
  * for the merge card whether they passed (`lib/merge-grant/review-proof.ts`).
  *
  * A push straight to the default branch is a merge with no pull request: no task and no topic, so
- * it is 1, 2 and then the owner's yes to THAT push (bound to the branch and the two commits).
+ * it is 1, 2, then the lead's own decision unless the project says "Ask me first", and then the owner's yes to THAT push (bound to
+ * the branch and the two commits).
  *
- * `consent.merge: always` and a "may merge" line in CLAUDE.md or AGENTS.md ON THE DEFAULT BRANCH (never a file in a
- * ferret's folder, which the ferret can edit) are STANDING consent: shown to the owner, but they allow nothing by
- * themselves. That is a tightening, so it applies at once.
+ * A project with nothing written, or `consent.merge: always`, leaves the decision to the lead; `ask` is "Ask me first". A "may merge"
+ * line in CLAUDE.md or AGENTS.md ON THE DEFAULT BRANCH (never a file in a ferret's folder, which the ferret can edit) is shown to the
+ * owner and changes nothing.
  *
  * Nothing here holds a token: GitHub is read through the account seam. A read that fails is "no standing consent", never a
  * yes, so every doubt falls to the owner's question.
@@ -78,6 +81,8 @@ export interface MergeConsentDeps {
   readonly reviewProof: (request: GrantRequest) => Promise<ReviewProof>;
   /** Whether the owner's word on the pull request's topic covers this merge now (D18). Never rejects. */
   readonly topicGrant: (request: GrantRequest) => Promise<TopicGrant>;
+  /** The sentence when a topic of the pull request says "Ask me first" (or cannot be read); `undefined`: nothing written. Never rejects. */
+  readonly topicAsks: (request: GrantRequest) => Promise<string | undefined>;
   /** Whether the Topics plugin is on, asked at each refusal: off, the words name no topic. Absent: on. */
   readonly topicsLive?: () => boolean;
   /** Atomic durable claim of one yes for one merge or push; absent means one-time consent cannot dispatch. */
@@ -219,6 +224,9 @@ export class MergeConsent {
     const grant = await this.deps.topicGrant(target);
     if (grant.granted)
       return { allowed: true, source: { kind: 'topic-grant', tasks: [...grant.tasks], topics: [...grant.topics] } };
+    // Nothing the owner wrote asks for his yes: the lead decides.
+    const wording = await this.#asksFirst(target);
+    if (wording === undefined) return { allowed: true, source: { kind: 'lead' } };
     if (options.standingOnly === true)
       return {
         allowed: false,
@@ -248,6 +256,12 @@ export class MergeConsent {
       : answer;
   }
 
+  /** Why the owner is asked about this merge (the project or a topic says "Ask me first", or it cannot be read), or `undefined`: the lead decides. */
+  async #asksFirst(target: MergeTarget): Promise<string | undefined> {
+    if ((await this.deps.setting(target.project)) === 'ask') return 'the project says "Ask me first"';
+    return await this.deps.topicAsks(target);
+  }
+
   /**
    * Whether this ferret may push straight to the default branch now. There is no pull request, so no topic covers it: the
    * same two refusals, then the owner's yes to this one push, spent by this answer. It never waits: the push is holding a
@@ -256,6 +270,8 @@ export class MergeConsent {
   async decidePush(push: PushTarget): Promise<MergeVerdict> {
     const refused = await this.refusal({ ferret: push.ferret, project: push.project });
     if (refused !== undefined) return refused;
+    // Nothing written asks for his yes: the lead decides, as for a merge.
+    if ((await this.deps.setting(push.project)) !== 'ask') return { allowed: true, source: { kind: 'lead' } };
     const branch = push.ref.replace(/^refs\/heads\//u, '');
     const where = `a direct push to ${branch} of ${push.repo}`;
     const identity = pushIdentity(push);
@@ -375,6 +391,13 @@ export class MergeConsent {
         allowed: false,
         reason: 'no-grant',
         sentence: 'The topic grant no longer covers this pull request; check consent again.',
+      };
+    if (source.kind === 'lead' && (await this.#asksFirst(target)) !== undefined)
+      return {
+        allowed: false,
+        reason: 'no-grant',
+        sentence:
+          'The owner now wants to be asked first about this pull request, so it was not merged. Run the merge again to ask.',
       };
     if ((await this.deps.setting(target.project)) === 'never')
       return { allowed: false, reason: 'never', sentence: 'This project is now set to never let ferrets merge.' };

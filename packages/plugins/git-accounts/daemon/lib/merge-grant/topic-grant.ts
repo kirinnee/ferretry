@@ -37,6 +37,25 @@ async function judge(facts: MergeGrantFacts, request: GrantRequest): Promise<Top
   return { granted: true, tasks: linked.tasks.map(task => task.id), topics: [...topics] };
 }
 
+/**
+ * Whether the owner SAID "Ask me first" on the topic of a task that links the pull request, or something that might say so cannot be read:
+ * the sentence for the lead then, else `undefined` (nothing written, so the lead decides). A topic with no word, no topic, no task and no
+ * board are nothing written. Never rejects: a read that fails asks.
+ */
+export const topicAsks = async (facts: MergeGrantFacts, request: GrantRequest): Promise<string | undefined> => {
+  try {
+    if (!(await facts.topicsOn(request.ferret))) return undefined;
+    const linked = await linkedTasks(facts, request);
+    if (linked.tasks === undefined) return linked.nobody === true ? undefined : linked.why;
+    for (const task of linked.tasks)
+      if (task.topic !== undefined && (await facts.autonomy(task.topic)) === 'ask')
+        return `the owner said "Ask me first" on ${task.id}’s topic`;
+    return undefined;
+  } catch {
+    return UNREAD;
+  }
+};
+
 /** Whether the owner's topic grant covers this merge now. Never rejects: a read that fails is no grant. */
 export const topicGrant = async (facts: MergeGrantFacts, request: GrantRequest): Promise<TopicGrant> =>
   await judge(facts, request).catch(() => no(UNREAD));

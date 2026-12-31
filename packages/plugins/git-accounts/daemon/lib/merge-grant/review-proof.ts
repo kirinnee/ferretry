@@ -25,7 +25,7 @@ type Linked =
   | { readonly tasks: readonly GrantTask[]; readonly why?: undefined }
   | { readonly why: string; readonly nobody?: true; readonly tasks?: undefined };
 
-export const UNREAD = 'the board, the topic or the judge could not be read';
+export const UNREAD = 'the board or the topic could not be read';
 
 export const prUrlOf = (repo: string, number: number): string => `https://github.com/${repo}/pull/${String(number)}`;
 

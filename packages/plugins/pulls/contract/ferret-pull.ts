@@ -106,7 +106,7 @@ export const PR_FLOW_INSTRUCTION = [
   'To ship work: `git push -u origin HEAD`, then `gh pr create --head <branch> --title "…" --body "…"`, then `fy pr status` (or `gh pr checks --watch`).',
   '`fy project status` shows every repository of the project: CI of its main branch and its open PRs.',
   'If a check is red: `fy pr logs` shows the failed job (or `gh run view --job <id> --log-failed`); fix, commit, push, and look again.',
-  'Merging needs the owner’s consent: do not run `gh pr merge` unasked.',
+  'When the work is ready you decide when to merge it: `gh pr merge <number> --match-head-commit <the commit you looked at>`. Only where the owner wrote "Ask me first" on the project or the topic does Ferretry ask them for you and tell you.',
   'A push or `gh` refusal that names the repository or account means this folder is the wrong repository or account: stop and say so.',
 ].join('\n');
 
