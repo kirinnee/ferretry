@@ -568,6 +568,8 @@ export interface AutoMoveSessionMemory {
     readonly tries: number;
     readonly others: number;
     readonly oldAskId?: string;
+    /** The program of the login PROVED ended at its start: only then the login is struck off and the words say it did not start. */
+    readonly struck?: true;
     readonly subject: {
       readonly id: string;
       readonly agent: string;
@@ -836,6 +838,7 @@ const AutoMoveMemorySchema = z.object({
           tries: z.number().int().nonnegative(),
           others: z.number().int().nonnegative(),
           oldAskId: z.string().min(1).optional(),
+          struck: z.literal(true).optional(),
           subject: z.object({
             id: z.string().min(1),
             agent: z.string().min(1),
