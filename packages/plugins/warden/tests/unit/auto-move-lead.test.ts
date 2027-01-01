@@ -81,6 +81,18 @@ const nowhere = facts({
   tools: [tool('claude', true)],
 });
 
+/** Nothing can take it, and a second runtime of its own login is among the logins that were looked at (it shares the quota). */
+const sharedLogin = facts({
+  now: FACTS_NOW,
+  runtimes: [
+    runtime('claude-a'),
+    runtime('claude-a2', { credential: { id: 'claude-a-login', store: 'ferretry' } }),
+    runtime('claude-b', { disabled: { source: 'runtime' } }),
+  ],
+  credentials: [credential('claude-a-login'), credential('claude-b-login')],
+  tools: [tool('claude', true)],
+});
+
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
 /** The owner approved this one: the approval path carries it out. */
@@ -946,7 +958,7 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
   it("should raise no stop, and tell nobody, for a ferret that ENDED on a login that did not start (the revive's road): the login's item says it", async () => {
     // Arrange: claude-a is struck off (a ferret moved there gave no sign of life), this one stands dead on it, and no other login can take it
     const door1 = door();
-    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: strikeOfA });
+    const r = rig({ facts: async () => sharedLogin, stops: door1.port, ledger: strikeOfA });
     const dead = { ...named(), state: { status: 'failed' } } as WardenSessionView;
 
     // Act: two looks
@@ -960,6 +972,8 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(r.told[0]).containEql({ ownerFallback: false, leadOnly: true });
     should(JSON.stringify(r.told[0]?.cause)).containEql('claude-a-wrapper did not start');
     should(JSON.stringify(r.told[0]?.cause)).not.containEql('usage limit');
+    // The whole letter: of a login that did not start nobody reads that it "ran out"
+    should(JSON.stringify(r.told[0]?.cause)).not.containEql('ran out');
   });
 
   for (const [name, extra] of [
