@@ -65,10 +65,10 @@ export interface PacedTurnPorts extends SessionTurnPorts {
   agreed?(id: SessionId, state: SessionTurnState, since: string): void;
   /**
    * Told when a turn began and ended between two looks: the transcript proves it, no look saw it at work, and the recorded turn is
-   * `your-turn` before and after, so no change says it. Once per turn; two such turns in one wait are told as one. `at` is this look's instant:
-   * a follower moved after it (a launch) must not take it. Absent: a quick turn is told to nobody.
+   * `your-turn` before and after, so no change says it. Once per turn; two such turns in one wait are told as one. `over` is when the
+   * turn ended: a follower that moved since (a launch, or an end already told) must not take it. Absent: a quick turn is told to nobody.
    */
-  passed?(id: SessionId, at: string): void;
+  passed?(id: SessionId, over: string): void;
 }
 
 /** The frame identity a look carries: its digest, `absent` for no pane, `undefined` when the runner gave none. */
@@ -296,9 +296,9 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       frame: wokenSince ? undefined : frame,
       facts,
     });
-    if (step.passed === true) {
+    if (step.passed !== undefined) {
       try {
-        this.ports.passed?.(session.id, new Date(nowMs).toISOString());
+        this.ports.passed?.(session.id, new Date(step.passed).toISOString());
       } catch {}
     } else if (change === undefined) {
       this.tellAgreed(session, step.observation, before, nowMs, lookedBeforeMs);

@@ -60,7 +60,7 @@ function toldAt(looks: readonly Look[]): number[] {
     if (launched !== undefined) facts = { ...facts, launchedAt: stamp(launched) };
     const step = stepTurn(facts, seen, { transcript: sees, pane, nowMs: T + at * 1_000 });
     seen = step.observation;
-    if (step.passed === true) told.push(at);
+    if (step.passed !== undefined) told.push(at);
     if (step.change !== undefined) facts = { ...facts, turnState: step.change.to };
   }
   return told;
@@ -106,6 +106,17 @@ describe('a turn no look saw at work is told once, at the look after it', () => 
         { at: 12, sees: turn(3) },
       ],
       [10],
+    ],
+    [
+      'a quick one after a turn that was seen at work with no transcript to read',
+      [
+        { at: 0, sees: undefined },
+        { at: 2, sees: undefined, pane: BUSY },
+        { at: 6, sees: undefined },
+        { at: 16, sees: [...turn(1), ...turn(9)] },
+        { at: 18, sees: [...turn(1), ...turn(9)] },
+      ],
+      [16],
     ],
     [
       'one after the other, each in a wait of its own',
@@ -176,6 +187,27 @@ describe('and never a second time, nor for what is no news', () => {
         { at: 2, sees: [...OLD, asks(1)], pane: BUSY },
         { at: 6, sees: [...OLD, asks(1), says(3), asks(4), says(5), ends(5)] },
         { at: 8, sees: [...OLD, asks(1), says(3), asks(4), says(5), ends(5)] },
+      ],
+    ],
+    [
+      'the first turn of a new ferret, seen at work, whose transcript is proved to be its own only when it is over',
+      [
+        { at: 0, sees: undefined },
+        { at: 2, sees: undefined, pane: BUSY },
+        { at: 4, sees: undefined, pane: BUSY },
+        { at: 6, sees: undefined },
+        { at: 10, sees: turn(1) },
+        { at: 12, sees: turn(1) },
+      ],
+    ],
+    [
+      'seen at work while its transcript could not be read for a while',
+      [
+        { at: 0, sees: OLD },
+        { at: 4, sees: undefined, pane: BUSY },
+        { at: 8, sees: undefined },
+        { at: 10, sees: [...OLD, ...turn(3)] },
+        { at: 12, sees: [...OLD, ...turn(3)] },
       ],
     ],
     [
@@ -279,6 +311,23 @@ describe('and never a second time, nor for what is no news', () => {
     const recorded = stepTurn(facts('working'), before, quick);
     expect([recorded.passed, recorded.change?.to]).toEqual([undefined, 'your-turn']);
     expect(stepTurn(facts('your-turn'), recorded.observation, quick).passed).toBeUndefined();
-    expect(stepTurn(facts('your-turn'), before, quick).passed).toBe(true);
+    // Alone it is a quick one, and says when it was over.
+    expect(stepTurn(facts('your-turn'), before, quick).passed).toBe(T + 4_000);
+  });
+
+  test('it says when the turn was over: the last of its ends, and the look itself where none is written', () => {
+    const over = (...events: TranscriptEvent[]) => {
+      const facts: TurnFacts = { status: 'running', turn: 1, turnState: 'your-turn' };
+      const look = (at: number, transcript: readonly TranscriptEvent[]) => ({
+        transcript,
+        pane: PROMPT,
+        nowMs: T + at * 1_000,
+      });
+      const before = stepTurn(facts, undefined, look(0, OLD)).observation;
+      return ((stepTurn(facts, before, look(10, [...OLD, ...events])).passed ?? 0) - T) / 1_000;
+    };
+    expect(over(asks(3), says(4), ends(4), says(7), ends(7))).toBe(7);
+    expect(over(...turn(3), ...turn(6), asks(8))).toBe(7);
+    expect(over(asks(3), says(4), { harness: 'claude', kind: 'turn', role: 'system', state: 'completed' })).toBe(10);
   });
 });

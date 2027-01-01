@@ -31,6 +31,7 @@ async function world(registryState: 'working' | 'idle' | 'stopped' = 'idle') {
   let saves = 0;
   let ticks = 0;
   let records: readonly HarnessTailRecord[] = turn(-60);
+  let proved = true;
   let service: FerretsService | undefined;
   const now = () => instantFromEpochMs(START + ticks * TURN_WATCH_INTERVAL_MS);
   const fleet = await fleetOf(
@@ -40,11 +41,11 @@ async function world(registryState: 'working' | 'idle' | 'stopped' = 'idle') {
     {
       registry: 'idle',
       turnObserved: async (ferret, seen) => await service?.turnObserved(ferret, seen),
-      turnPassed: async (ferret, looked) => await service?.turnPassed(ferret, looked),
+      turnPassed: async (ferret, over) => await service?.turnPassed(ferret, over),
     },
   );
   Object.assign(fleet.harness, {
-    transcriptTail: async () => ({ kind: 'read' as const, records }),
+    transcriptTail: async () => (proved ? { kind: 'read' as const, records } : { kind: 'unresolved' as const }),
   });
   const id = [...fleet.records.keys()][0] as unknown as FerretId;
   const held = fleet.records.get(id);
@@ -83,6 +84,11 @@ async function world(registryState: 'working' | 'idle' | 'stopped' = 'idle') {
     looks: () => fleet.runner.looked.length,
     writes: (added: readonly HarnessTailRecord[]) => {
       records = [...records, ...added];
+      fleet.harness.grow(id);
+    },
+    /** Whether the transcript is known to be this ferret's: a new one's is not at first. */
+    proves: (is: boolean) => {
+      proved = is;
       fleet.harness.grow(id);
     },
     ticks: async (count: number) => {
@@ -131,13 +137,34 @@ describe('a turn that began and ended between two looks', () => {
     expect(w.announced()).toEqual([BEGAN, ENDED, BEGAN, ENDED]);
   });
 
+  test('the end of a launch’s first turn, told before its transcript could be read, is not told again when it can', async () => {
+    const w = await world();
+    w.proves(false);
+    await w.ticks(1);
+    // The launch settles: the registry says `working`, and the whole first turn lies between two looks.
+    const held = w.registry.get(w.id);
+    if (held === undefined) throw new Error('the fixture has its ferret');
+    w.registry.put({ ...held, state: 'working', stateAt: at(0.2) });
+    w.writes(turn(0.5));
+    await w.ticks(3);
+    expect(w.announced()).toEqual([ENDED]);
+
+    w.proves(true);
+    await w.ticks(QUIET);
+    expect(w.announced()).toEqual([ENDED]);
+
+    w.writes(turn(QUIET * 2 + 1));
+    await w.ticks(QUIET);
+    expect(w.announced()).toEqual([ENDED, BEGAN, ENDED]);
+  });
+
   test('a ferret the registry already says is at work (a launch) only ends', async () => {
     const w = await world('working');
     await w.service.turnPassed(w.id, at(0));
     expect(w.announced()).toEqual([ENDED]);
   });
 
-  test('a stopped ferret, one that is gone and one that moved on after the look are left as they are', async () => {
+  test('a stopped ferret, one that is gone and one that moved on since the turn was over are left as they are', async () => {
     const stopped = await world('stopped');
     await stopped.service.turnPassed(stopped.id, at(0));
     await stopped.service.turnPassed(ferretId('gone'), at(0));

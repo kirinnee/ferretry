@@ -2652,8 +2652,8 @@ export class FerretsService
   }
 
   /** The turn watch found a turn that began and ended between two looks (`turns.ts`). */
-  async turnPassed(ferret: FerretId, at: string): Promise<void> {
-    await turnPassed(this.core, ferret, at);
+  async turnPassed(ferret: FerretId, over: string): Promise<void> {
+    await turnPassed(this.core, ferret, over);
   }
 
   async move(

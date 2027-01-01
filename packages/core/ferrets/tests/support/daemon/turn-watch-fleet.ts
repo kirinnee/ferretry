@@ -96,7 +96,7 @@ export interface FleetOptions {
   readonly openTurn?: boolean;
   readonly turnObserved?: (ferret: FerretId, turn: 'working' | 'your-turn' | 'needs-input') => Promise<void>;
   /** Who hears of a turn no look saw at work. */
-  readonly turnPassed?: (ferret: FerretId, at: string) => Promise<void>;
+  readonly turnPassed?: (ferret: FerretId, over: string) => Promise<void>;
 }
 
 export async function fleetOf(

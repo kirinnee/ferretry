@@ -61,7 +61,7 @@ export interface TurnWatchDeps {
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
   /** A turn nobody saw at work has ended (`FerretsService.turnPassed`). Absent: it is announced to nobody. */
-  readonly turnPassed?: (ferret: FerretId, at: string) => Promise<void>;
+  readonly turnPassed?: (ferret: FerretId, over: string) => Promise<void>;
   readonly tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
@@ -400,8 +400,8 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
           },
           // A turn that began and ended between two looks moved no recorded turn and no registry state: whoever acts at a turn's end
           // (the phone's ring for an item, the agenda's reminder, the Board's check) hears of it from here alone.
-          passed: (id: SessionId, at: string) =>
-            void deps.turnPassed?.(id as unknown as FerretId, at).catch((error: unknown) =>
+          passed: (id: SessionId, over: string) =>
+            void deps.turnPassed?.(id as unknown as FerretId, over).catch((error: unknown) =>
               deps.log.warn("a ferret's quick turn could not be announced", {
                 ferret: id,
                 ...turnWatchFailureFields(error),
