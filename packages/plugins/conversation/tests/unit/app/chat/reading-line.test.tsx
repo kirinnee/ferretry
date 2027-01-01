@@ -207,6 +207,9 @@ test('a press beside the messages leaves the line as it was', async () => {
 });
 
 test('a chat in which words are marked is not written to: some browsers would let go of them', async () => {
+  const other = document.createRange();
+  other.selectNodeContents(document.head);
+  window.getSelection()?.addRange(other);
   await readsAt(700);
   const marked = document.createRange();
   marked.selectNodeContents(must(messages()[3], 'the line'));
