@@ -6,6 +6,7 @@
  * (`startDaemon`'s `seed`), and the items are raised through the daemon's own agenda route as that ferret, so the daemon
  * validates, stores and serves them as it serves any board.
  */
+import { Database } from 'bun:sqlite';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -16,6 +17,9 @@ export const ANSWER_FERRET = 'mwbn0002-5e55c4ee';
 /** The first board item and the one the answer runs answer: a two-choice question, always open. */
 const ANSWER_CHOICES = ['Yes', 'No'] as const;
 
+/** One of the archived ones of a crowd: its owner stopped it, and the line that says so is in its folder. */
+export const ARCHIVED_FERRET = 'mwbna5c1-5e55c4ee';
+
 const AT = '2026-12-02T10:00:00.000Z';
 
 /** Writes the two ferret records, as a daemon that had started them left them. */
@@ -24,11 +28,67 @@ export const plantFerrets = async (home: string): Promise<void> => {
   await plantFerret(home, ANSWER_FERRET, 'Bea');
 };
 
-const plantFerret = async (home: string, id: string, name: string): Promise<void> => {
+/**
+ * A crowd of ferrets that ended, as a machine in daily use holds. Nine of ten are helpers that were archived: their folders are there and they stand
+ * in no list. The tenth is a person's own, which is never archived.
+ */
+export const plantCrowd = async (home: string, count: number): Promise<void> => {
+  // No two alike in id, name, folder or time, as on a real machine: a list of them is not smaller than it would be there.
+  const next = stream(count);
+  const letters = (length: number): string =>
+    Array.from({ length }, () => Math.floor(next() * 36).toString(36)).join('');
+  const ferrets = Array.from({ length: count }, () => ({
+    id: `mw${letters(6)}-${letters(8).replaceAll(/[^0-9a-f]/gu, '7')}`,
+    name: `${letters(1).toUpperCase()}${letters(4 + Math.floor(next() * 5))}`,
+    folder: join(home, 'work', letters(7)),
+    at: new Date(Date.parse(AT) - Math.floor(next() * 9e9)).toISOString(),
+  }));
+  if (ferrets[1] !== undefined) ferrets[1] = { ...ferrets[1], id: ARCHIVED_FERRET, name: 'Cleo' };
+  for (const each of ferrets) await plantFerret(home, each.id, each.name, each.folder, each.at);
+  if (ferrets[1] !== undefined)
+    await writeFile(
+      join(home, 'state', 'ferrets', ARCHIVED_FERRET, 'causes.jsonl'),
+      `${JSON.stringify({ format: 1, at: ferrets[1].at, act: 'stop', actor: { kind: 'owner' }, reason: 'for the night', bootId: 'boot-1' })}\n`,
+      { mode: 0o600 },
+    );
+  // The first boot made this file; who is archived is written there alone.
+  const lineage = new Database(join(home, 'state', 'ferrets', 'lineage.sqlite'), { readwrite: true });
+  try {
+    const row = lineage.query(
+      "INSERT INTO lineage (id, parent, mode, state, created_at, ended_at, archived) VALUES (?1, NULL, 'auto', 'stopped', ?2, ?2, 1)",
+    );
+    const info = lineage.query(
+      'INSERT INTO archive_info (id, archived_at, name, config_created_at, config_updated_at, last_sequence, updated_at) VALUES (?1, ?2, ?3, ?4, ?4, 0, ?4)',
+    );
+    lineage.transaction(() => {
+      for (const [index, each] of ferrets.entries()) {
+        if (index % 10 === 0) continue;
+        row.run(each.id, Date.parse(each.at));
+        info.run(each.id, Date.parse(each.at), each.name, each.at);
+      }
+    })();
+  } finally {
+    lineage.close();
+  }
+  // Each was started once, so Lessons holds a record of it.
+  await mkdir(join(home, 'state', 'lessons'), { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(home, 'state', 'lessons', 'state.json'),
+    `${JSON.stringify({ format: 1, ferrets: ferrets.map(({ id, name, at }) => ({ ferretId: id, name, passive: false, since: at, setBy: 'default' })) })}\n`,
+    { mode: 0o600 },
+  );
+};
+
+const plantFerret = async (
+  home: string,
+  id: string,
+  name: string,
+  // The ferret's working folder: an empty one inside the sandbox home, so no panel lists anything of the machine's.
+  workFolder: string = join(home, 'work'),
+  at: string = AT,
+): Promise<void> => {
   const folder = join(home, 'state', 'ferrets', id);
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  // The ferret's working folder: an empty one inside the sandbox home, so no panel lists anything of the machine's.
-  const workFolder = join(home, 'work');
   await mkdir(workFolder, { recursive: true, mode: 0o700 });
   const record = {
     format: 1,
@@ -40,8 +100,8 @@ const plantFerret = async (home: string, id: string, name: string): Promise<void
     runtime: 'claude-default',
     folder: workFolder,
     state: 'stopped',
-    createdAt: AT,
-    stateAt: AT,
+    createdAt: at,
+    stateAt: at,
   };
   await writeFile(join(folder, 'ferret.json'), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 };
