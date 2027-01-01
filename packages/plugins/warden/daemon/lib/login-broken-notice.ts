@@ -17,8 +17,8 @@ export class LoginBrokenNotices {
     private readonly zone: () => string | undefined = () => undefined,
   ) {}
 
-  /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again. */
-  async raise(login: string, wrapper: string, untilMs: number): Promise<void> {
+  /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again; `ferret` is the one that was moved there. */
+  async raise(login: string, wrapper: string, untilMs: number, ferret?: string): Promise<void> {
     const title = `${wrapper} did not start`;
     // One member, the login at this strike: without a member Asks counts nothing as news and raises NOTHING. A later strike of the same
     // login (after its hour) is a new episode, so it is news again even when the owner closed the earlier one.
@@ -27,8 +27,8 @@ export class LoginBrokenNotices {
       {
         title,
         subject: title,
-        why: `A ferret the Warden moved to ${wrapper} gave no sign of life at its start.`,
-        context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. The ferret that was moved there does not work.`,
+        why: `${ferret ?? 'A ferret'} was moved to ${wrapper} by the Warden and gave no sign of life at its start.`,
+        context: `The Warden leaves ${wrapper} alone until ${dayTimeOf(untilMs, this.zone() ?? OWNER_ZONE)}; ferrets that hit a limit go to other logins meanwhile. ${ferret ?? 'The ferret that was moved there'} has stopped; the Warden moves it on to another login as soon as one can take it.`,
         howToResolve: `Nothing to answer. Check ${wrapper} or sign in to it again. You can still move a ferret there yourself.`,
         waitingSince: this.nowIso(),
         premise: 'The owner let the Warden move ferrets that hit a limit to another login.',
