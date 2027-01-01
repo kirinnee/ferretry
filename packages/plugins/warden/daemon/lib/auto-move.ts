@@ -547,6 +547,8 @@ export interface AutoMoveSessionMemory {
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
+    /** A card drawn where the ferret stands after a move that failed on the new login: the login the limit was on (the others stand there, and the Yes for all is kept under it). */
+    readonly limitLogin?: string;
     /** An owner Reject or Clear, read from Asks with its actor. */
     readonly rejected?: true;
   };
@@ -780,6 +782,7 @@ const AutoMoveMemorySchema = z.object({
           at: Instant,
           trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
           from: z.string().min(1),
+          limitLogin: z.string().min(1).optional(),
           rejected: z.literal(true).optional(),
           askId: z.string().min(1).optional(),
           raiseKey: z.string().min(1).optional(),
@@ -804,11 +807,11 @@ export function parseAutoMoveMemory(value: unknown): AutoMoveMemory | undefined 
   return parsed.success ? (parsed.data as AutoMoveMemory) : undefined;
 }
 
-/** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
 /** What is left of a login, in percent, or none when it is not known. */
 export const leftPercentOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): number | undefined =>
   quotaOfRuntime(runtime, facts).leftPercent;
 
+/** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
 export function roomWords(runtime: FleetRuntimeView, facts: PackFleetFacts): string {
   const quota = quotaOfRuntime(runtime, facts);
   if (quota.state === 'unknown') {

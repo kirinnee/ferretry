@@ -128,6 +128,20 @@ const CARDS = [
       { label: 'Leave it here', description: 'It stays on claude-a-wrapper.' },
     ],
   },
+  {
+    // More logins than a card may hold: twelve lines, the two fixed ones first, and the line that says how many are left out.
+    state: 'many',
+    title: 'Move Willow to claude-01-wrapper?',
+    why: `${STANDING}\n4 more logins are on the Move page.`,
+    options: [
+      ...Array.from({ length: 9 }, (_, at) => ({
+        label: `claude-${String(at + 1).padStart(2, '0')}-wrapper`,
+        description: at === 0 ? 'Most room · 90% left' : `${String(80 - at * 7)}% left`,
+      })),
+      { label: 'claude-01-wrapper and the other 2 ferrets', description: '2 other ferrets on claude-a-wrapper follow it there.' },
+      { label: 'Leave it here', description: 'It stays on claude-a-wrapper.' },
+    ],
+  },
 ] as const;
 
 test('the move card: every login is a press inside the window, the marks and the reason are read, at 390 and 1280', async () => {
@@ -139,7 +153,7 @@ test('the move card: every login is a press inside the window, the marks and the
       await open.waitFor({ timeout: 90_000 });
       await open.click();
       await page.getByText(card.options[0].label, { exact: true }).first().waitFor({ timeout: 60_000 });
-      await pageSettled(page);
+      await page.waitForLoadState('networkidle').catch(() => undefined);
       const seen = await page.evaluate(
         labels => {
           const press = labels.map(label => {
