@@ -576,6 +576,8 @@ Pack's call, a skill. No page asks for it and none is without it; a new place, o
 - **A link that a part draws itself** (a source, the meaning of a word, the Download of a file at an address) opens the app's own way and never in place of the app
   (`app/hypermedia/part-links.ts`); only a file the page made itself is saved by the browser. In a text of strangers its address follows its words, as beside a link in prose.
   No address of the web is fetched for a picture, a sound, a film or a PDF, and a film in pieces (`.m3u8`) is refused, since its list could name such addresses.
+- **What a mark of a chart opens on a phone is in sight whole**, its numbers as well as its note: at the foot of the text until its own place under the chart is in sight, and over the
+  answers that stick there (`--fy-foot-over`, written by `use-foot-over.ts` of the Board and of the Agenda). The marks themselves stay under every bar of the page.
 - **A changed Markdown file, Rendered, is Durian's own diff viewer, as it is.** In a pull request's files and in a ferret's own changes, `Rendered` on a
   `.md` or `.dh.md` file shows `durian-markdown/diff`: its marks of what changed, its head, its controls (Rendered or Raw, Unified or Split, White space, a
   part's steps), its styles, and EVERY part Durian has, drawn in the old version and in the new. Ours is only the row of the file above it (its name,

@@ -373,6 +373,16 @@
 .dh-doc .part :is(.dh-cbox, .dx-body, .cal-body, .cmp-wrap) {
   isolation: isolate;
 }
+/* ON A PHONE AN OPEN CARD IS IN SIGHT WHOLE. Durian keeps it at the lower edge only when its place in the text would pass the edge of the SCREEN; here the text ends
+   higher, over the answers and the message box, and a card that opened between the two lay under them. So an open one always sticks to the edge of the box that
+   scrolls, over the row that sticks there itself (`--fy-foot-over`, `use-foot-over.ts` of the Board and the Agenda), and stands in its own place as soon as that
+   is in sight. */
+.dh-doc .part .dh-pop-slot:has(> .dh-pop-slotted) {
+  position: sticky;
+  bottom: var(--fy-foot-over, calc(var(--fy-doc-under, 0px) * -1));
+  z-index: 6;
+  background: var(--surface);
+}
 /* The text scrolls under it, and it is about to go (`cards-go-on-scroll.ts`). */
 .dh-doc .dh-pop[data-fy-card-going] {
   visibility: hidden;

@@ -5,12 +5,15 @@
  * - an item's own page: its title bar, and in full screen the one slim bar; a chat: the message box under it. The text is scrolled in small steps, and at each one
  *   the bar is asked, point by point, what lies on top there. The row counts how often a button or a mark was behind the bar, so it cannot be green for nothing;
  * - a note of a chart opened beside the bar is whole: nothing of the page lies over it; the numbers of a bar under a resting pointer go when the text scrolls;
+ * - on a phone the numbers of a tapped bar, and a tapped note, are whole at once, wherever their place in the text is: over the answers of an item, of a design and
+ *   of a spec, and over the message box of a chat; a tap closes them, and the answers can be pressed;
  * - a spec that waits for a yes draws a picture of its ferret's, with the words and the address of it under it.
  *
  * The chat and the spec's picture need the compiled program (FY_FACE_FYD, as `reply-card-in-chat.realworld.test.ts`): a daemon run from its source reads no transcript here.
  * Every word is made up. With FY_MARKS_SHOTS_DIR set it saves pictures.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -36,6 +39,8 @@ const TEXT = [
   ...WORDS,
   ...WORDS,
 ].join('\n\n');
+/** The same without its heading, for a section of a spec. */
+const IN_A_SECTION = TEXT.split('\n\n').slice(1).join('\n\n');
 /** A picture of beds in two greens, 480 by 300. */
 const BEDS = ((): Buffer => {
   const [wide, high] = [480, 300];
@@ -67,6 +72,8 @@ const contexts: BrowserContext[] = [];
 const pages = new Map<number, Page>();
 let page: Page;
 let item = '';
+/** An item with two yeses, each at the foot of its own tab. */
+let both = '';
 let task = '';
 
 const call = async (method: string, path: string, body?: unknown, by?: string): Promise<unknown> => {
@@ -151,7 +158,7 @@ beforeAll(async () => {
     ['Goal', 'The beds are wet by eight, and nobody waits.\n\n![the bed in June](media:bed.png)'],
     ['Done when', '- G1: the beds are wet'],
     ['Fits with the open work', 'nothing fits: it stands alone'],
-    ['Approach', 'A hose for each bed.'],
+    ['Approach', `A hose for each bed.\n\n${IN_A_SECTION}`],
     ['Decisions', '- as it was [rule]'],
     ['Not doing', 'No new tap.'],
     ['Risk', 'A hose can leak.'],
@@ -190,6 +197,58 @@ beforeAll(async () => {
     TALK_FERRET,
   )) as { id: string };
   item = shown.id;
+
+  const found = (await call('POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: TALK_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  const design = (found.task ?? found.card)?.id ?? '';
+  await call('POST', `/v1/board/tasks/${design}/triage`, {
+    triage: {
+      kind: 'find-out',
+      size: 'large',
+      clarity: { answers: { ...answers, approachKnown: false }, goalUnclear: false },
+      assumptions: [],
+      discovery: null,
+      risk: { level: 'low', tags: [] },
+      emergency: false,
+    },
+  });
+  const sheets = [TEXT, '# The shed\n\nIt stays.'].map((text, at) => ({
+    text,
+    id: `page-${String(at + 1)}`,
+    title: ['Overview', 'The shed'][at],
+    sha: createHash('sha256').update(text).digest('hex'),
+    bytes: Buffer.byteLength(text),
+  }));
+  for (const { sha, text } of sheets)
+    await call('PUT', `/v1/board/tasks/${design}/design/parts/${sha}`, { kind: 'page', text });
+  await call('PUT', `/v1/board/tasks/${design}/design`, {
+    content: { pages: sheets.map(({ text: _text, ...page }) => page), pictures: [] },
+  });
+  both = (
+    (await call(
+      'POST',
+      '/v1/agendas',
+      {
+        item: {
+          topic: topic.id,
+          title: 'Read how the shed gets its tap',
+          type: 'got-it',
+          overview: [{ label: 'The question', text: 'A tap beside the shed door, or one behind it' }],
+          now: 'A drawing and a written plan stand side by side.',
+          after: 'The plumber comes on Friday.',
+          tabs: [
+            { id: 'design', 'from-work': 'design', task: design },
+            { id: 'spec', 'from-work': 'spec', task },
+          ],
+        },
+      },
+      TALK_FERRET,
+    )) as { id: string }
+  ).id;
 
   const phone = await world.phone();
   const wide = await phone.context.browser()?.newContext({ viewport: { width: 1280, height: 844 } });
@@ -263,7 +322,9 @@ const lookOver = (bar: string): Promise<Looked> =>
   }, bar);
 
 const openTab = async (name: string): Promise<void> => {
-  await page.locator('[data-item-tab]').filter({ hasText: name }).first().click({ timeout: 60_000 });
+  const tab = page.locator('[data-item-tab]').filter({ hasText: name }).first();
+  await there(tab, `tab-${name}`);
+  await tab.click({ timeout: 60_000 });
 };
 /** Waits for it; when it does not come, what stands there instead is said and kept as a picture. */
 const there = async (what: Locator, name: string): Promise<void> => {
@@ -291,6 +352,113 @@ const isUnder = (looked: Looked, where: string): void => {
   expect(looked.graph, `${where}: the graph's buttons were behind the bar`).toBeGreaterThan(0);
   expect(looked.chart, `${where}: the chart's marks were behind the bar`).toBeGreaterThan(0);
 };
+
+/** Taps a bar of the chart, or the mark of its note, with the chart's top edge at `top`, and counts the points of what opened that something else covers. */
+const coveredAfterTap = async (
+  top: number,
+  what: '[data-pop-id]' | '.chart-mark-ann' = '[data-pop-id]',
+): Promise<{ readonly points: number; readonly covered: number; readonly overTheMark: boolean }> => {
+  const chart = page.locator('.dh-doc .part-chart').filter({ visible: true }).first();
+  const stands = (): Promise<number> => chart.evaluate(each => Math.round(each.getBoundingClientRect().top));
+  // A chat that has just opened goes to its end once more, so the place is asked for until the chart stands there.
+  for (let tries = 0; tries < 8 && (tries === 0 || Math.abs((await stands()) - top) > 2); tries += 1) {
+    await chart.evaluate((each, want) => {
+      let scroller: HTMLElement | null = each.parentElement;
+      while (scroller !== null && !/auto|scroll/u.test(getComputedStyle(scroller).overflowY))
+        scroller = scroller.parentElement;
+      if (scroller === null) return;
+      // A chat stays where it is only when a person scrolled it: a wheel says so.
+      scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+      scroller.scrollTop += each.getBoundingClientRect().top - want;
+    }, top);
+    await page.waitForTimeout(600);
+  }
+  expect(Math.abs((await stands()) - top), `the chart stands at ${String(top)}`).toBeLessThanOrEqual(2);
+  const spot = await chart.evaluate((each, marks) => {
+    for (const mark of each.querySelectorAll(marks)) {
+      const r = mark.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      for (let y = r.top + 4; y < r.bottom; y += 8) if (mark.contains(document.elementFromPoint(x, y))) return { x, y };
+    }
+    return undefined;
+  }, what);
+  if (spot === undefined) throw new Error(`no bar in sight with the chart at ${String(top)}`);
+  const card = page.locator('.dh-doc .dh-pop-slot > .dh-pop').filter({ visible: true }).first();
+  for (let tries = 0; tries < 4 && !(await card.isVisible()); tries += 1) {
+    await page.touchscreen.tap(spot.x, spot.y);
+    await card.waitFor({ timeout: 3_000 }).catch(() => undefined);
+  }
+  await card.waitFor({ timeout: 3_000 });
+  await page.waitForTimeout(300);
+  expect(Math.abs((await stands()) - top), 'a tap moves nothing').toBeLessThanOrEqual(2);
+  return card.evaluate((each, at) => {
+    const r = each.getBoundingClientRect();
+    const seen = { points: 0, covered: 0, overTheMark: each.contains(document.elementFromPoint(at.x, at.y)) };
+    for (let x = r.left + 6; x < r.right - 4; x += 10)
+      for (let y = r.top + 4; y < r.bottom - 3; y += 6) {
+        seen.points += 1;
+        if (!each.contains(document.elementFromPoint(x, y))) seen.covered += 1;
+      }
+    return seen;
+  }, spot);
+};
+
+/** The chart's words are closed by a tap beside them, and then every button of the row at the foot can be pressed: nothing lies over it. */
+const closesAgain = async (): Promise<{ readonly covered: readonly string[]; readonly free: readonly string[] }> => {
+  const title = page.locator('.dh-doc .part-chart .chart-title').filter({ visible: true }).first();
+  await title.tap();
+  await page
+    .locator('.dh-doc .dh-pop-slot > .dh-pop')
+    .filter({ visible: true })
+    .first()
+    .waitFor({ state: 'hidden', timeout: 5_000 });
+  return page.evaluate(() => {
+    const covered: string[] = [];
+    const free: string[] = [];
+    for (const button of document.querySelectorAll<HTMLElement>(
+      '.fy-item__foot button, .fy-work-doc__actions button',
+    )) {
+      const r = button.getBoundingClientRect();
+      // One further down the page is not on the screen.
+      if (r.width === 0 || r.bottom > innerHeight) continue;
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (button.contains(top)) free.push(button.textContent ?? '');
+      else
+        covered.push(
+          `${button.textContent ?? ''} at ${String(Math.round(r.top))}, under ${top?.tagName ?? 'nothing'} ${top?.getAttribute('class') ?? ''}`,
+        );
+    }
+    return { covered, free };
+  });
+};
+
+/** `Look` has its answers under the box that scrolls; a design and a spec that wait for a yes have theirs at the foot of the text itself. */
+for (const tab of ['Look', 'Design', 'Spec'] as const)
+  for (const full of [false, true])
+    test(`390: the numbers of a tapped bar, and a tapped note, are whole over the answers: ${tab}${full ? ', in full screen' : ''}`, async () => {
+      use(390);
+      for (const what of ['[data-pop-id]', '.chart-mark-ann'] as const)
+        for (const top of [230, 330, 420, 500]) {
+          await page.goto(at(`/agenda/${TALK_FERRET}/${tab === 'Look' ? item : both}`));
+          // The tab of another task's document has the title of that task.
+          await openTab(tab === 'Design' ? 'Water the garden' : tab);
+          if (full) {
+            await page.locator('[data-item-full]').filter({ visible: true }).first().click();
+            await page.locator('[data-item-full="on"]').waitFor();
+          }
+          await partsDrawn();
+          const where = `${tab}${full ? ' in full screen' : ''}, ${what}, chart at ${String(top)}`;
+          const seen = await coveredAfterTap(top, what);
+          await shot(`whole-${tab}-${full ? 'full-' : ''}${what === '.chart-mark-ann' ? 'note-' : ''}${String(top)}`);
+          say(`whole, ${where}: ${JSON.stringify(seen)}`);
+          expect(seen.points).toBeGreaterThan(40);
+          expect(seen.covered, `covered, ${where}`).toBe(0);
+          const { covered, free } = await closesAgain();
+          if (tab === 'Design') expect(free).toContain('Approve this design');
+          if (covered.length > 0) await shot(`covered-${tab}`);
+          expect(covered, `under something, ${where}: ${covered.join('; ')}`).toEqual([]);
+        }
+    });
 
 for (const width of [390, 1280]) {
   test(`${String(width)}: the title bar of an item, and its bar in full screen, lie over every button and mark of a part`, async () => {
@@ -534,3 +702,18 @@ for (const width of [390, 1280]) {
     },
   );
 }
+
+test.skipIf(!COMPILED)('390: the numbers of a tapped bar are whole over the message box of a chat', async () => {
+  use(390);
+  await page.goto(at(`/ferrets/${TALK_FERRET}/chat`));
+  await partsDrawn();
+  for (const top of [230, 420, 520]) {
+    const seen = await coveredAfterTap(top);
+    await shot(`whole-chat-${String(top)}`);
+    say(`whole in the chat, chart at ${String(top)}: ${JSON.stringify(seen)}`);
+    expect(seen.points).toBeGreaterThan(100);
+    expect(seen.covered, `covered with the chart at ${String(top)}`).toBe(0);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+  }
+});
