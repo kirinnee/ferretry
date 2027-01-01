@@ -111,10 +111,12 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
 /** A command that writes one of the owner's rules down, and the reads that go with it. Chained to another command it is more than that. */
 const RULE_COMMAND = /\bagenda["',\s]+rule["',\s]+(?:add|replace|drop)\b/u;
 const AGENDA_READ = /\bagenda["',\s]+(?:rules|all|guide|show)\b/u;
+/** Words handed to a command on its standard input (`<<EOF … EOF`), as they stand in the JSON of the call: whatever is in them is no command. */
+const HANDED_WORDS = /<<-?\s*(?:\\"|')?(\w+)(?:\\"|')?\\n.*?\\n\1/gsu;
 const isCommand = (event: TranscriptEvent, command: RegExp): boolean => {
   if (event.kind !== 'tool-call') return false;
-  const input = JSON.stringify(event.call.input);
-  return command.test(input) && !/&&|;/u.test(input);
+  const input = JSON.stringify(event.call.input).replaceAll(HANDED_WORDS, '');
+  return command.test(input) && !/&&|[;|]|\\n/u.test(input);
 };
 
 /** Whether a turn did nothing but write the owner's rules down: one write at least went through, and every other call only read the agenda. */

@@ -1103,6 +1103,28 @@ describe('an answer that stands only in the chat', () => {
       'It is written down. I also looked through the list and found four dates that are wrong.',
       1,
     ],
+    ['work on the next line', RULE, [call('Bash', { command: 'fy agenda rule add "x"\nmake dates' })], 'Done.', 1],
+    [
+      'work behind a pipe',
+      RULE,
+      [call('Bash', { command: 'fy agenda rules | make dates' }, 'look'), keeps],
+      'Done.',
+      1,
+    ],
+    [
+      'the words on more than one line, a semicolon in them',
+      RULE,
+      [call('Bash', { command: "fy agenda rule add - <<'EOF'\nday, month, year; always\nin every list\nEOF" })],
+      'It is written down.',
+      0,
+    ],
+    [
+      'work after the words',
+      RULE,
+      [call('Bash', { command: "fy agenda rule add - <<'EOF'\nday, month, year\nEOF\nmake dates" })],
+      'Done.',
+      1,
+    ],
     ['a rule that was refused', RULE, [keeps, result('rule', true)], 'It is written down.', 1],
   ])('%s', async (_name, order, calls, reply, checks) => {
     const { sent } = await run({
