@@ -144,6 +144,7 @@ export interface WardenAutoMovePorts {
       ferret?: string,
       more?: number,
       again?: number,
+      waits?: boolean,
     ): Promise<void>;
     clear(login: string, why: string): Promise<void>;
   };
