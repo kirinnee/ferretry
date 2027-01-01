@@ -938,23 +938,55 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     return { ...view, config: { ...view.config, teammate: 'ada' } } as WardenSessionView;
   };
 
-  it("should raise no stop, and tell nobody, for a ferret that waits on a login that did not start: the login's item says it", async () => {
-    // Arrange: claude-a is struck off (a ferret moved there gave no sign of life), and no other login can take this one
+  const strikeOfA: AutoMoveMemory = {
+    ...EMPTY_AUTO_MOVE_MEMORY,
+    loginFailed: { 'claude-a-login': { at: new Date(NOW - MINUTE).toISOString(), reason: 'did not start' } },
+  };
+
+  it("should raise no stop, and tell nobody, for a ferret that ENDED on a login that did not start (the revive's road): the login's item says it", async () => {
+    // Arrange: claude-a is struck off (a ferret moved there gave no sign of life), this one stands dead on it, and no other login can take it
     const door1 = door();
-    const struck: AutoMoveMemory = {
-      ...EMPTY_AUTO_MOVE_MEMORY,
-      loginFailed: { 'claude-a-login': { at: new Date(NOW - MINUTE).toISOString(), reason: 'did not start' } },
-    };
-    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: struck });
+    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: strikeOfA });
+    const dead = { ...named(), state: { status: 'failed' } } as WardenSessionView;
 
     // Act: two looks
-    await r.run([named(NOW + 2 * HOUR)]);
-    await r.run([named(NOW + 2 * HOUR)], config(), NOW + MINUTE);
+    await r.service.goOn(dead, config(), NOW);
+    await r.service.goOn(dead, config(), NOW + MINUTE);
 
     // Assert
     should(door1.reports).have.length(0);
     should(r.told).have.length(0);
     should(r.notices).have.length(0);
+  });
+
+  it('should raise no stop for a ferret that the Warden moved onto a login that did not start, though the sweep finds it with the limit of its OLD login', async () => {
+    // Arrange: claude-a did not start for this ferret (its move there was the strike), and the ferret still reads as cut at a limit
+    const door1 = door();
+    const landed: AutoMoveMemory = {
+      ...strikeOfA,
+      sessions: { s1: { moves: [new Date(NOW - MINUTE).toISOString()] } },
+    };
+    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: landed });
+
+    // Act
+    await r.run([named(NOW + 2 * HOUR)]);
+
+    // Assert: the login's item says it, and nowhere does it say that this login hit a usage limit
+    should(door1.reports).have.length(0);
+    should(r.notices).have.length(0);
+  });
+
+  it('should still raise the stop of a ferret that lived on a login and truly reaches its limit there, though the login refuses new starts: nobody stands still without a word', async () => {
+    // Arrange: the same struck login, and a ferret that works on it and is cut at its limit (the sweep finds it)
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port, ledger: strikeOfA });
+
+    // Act
+    await r.run([named(NOW + 2 * HOUR)]);
+
+    // Assert: as on a login that starts
+    should(new Set(door1.reports.map(stop => stop.key)).size).equal(1);
+    should(door1.reports[0]?.sentence).containEql('hit its usage limit');
   });
 
   it('should report ONE stop through the door before anybody is told, and tell the lead nothing by the old route', async () => {

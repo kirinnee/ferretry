@@ -208,7 +208,7 @@ function subject(
     /** The code the refusal carries (default `ended_at_start`, the move's proof that the new program ended; `failed` for every other end). */
     readonly landsCode?: string;
     /** The login's own item cannot be raised (Asks is away): the item does not stand. */
-    readonly brokenRaiseFails?: boolean;
+    readonly brokenRaiseFails?: () => boolean;
     /** The refusal came from BEFORE the pane was let go (default: after it). */
     readonly refusedBeforeLetGo?: boolean;
     /** What the Asks port answers a proposal with (default: it is raised). */
@@ -394,7 +394,7 @@ function subject(
         }),
     loginBroken: {
       raise: async (login, wrapper, untilMs, ferret, more, _again, waits) => {
-        if (options.brokenRaiseFails === true) throw new Error('Asks is away');
+        if (options.brokenRaiseFails?.() === true) throw new Error('Asks is away');
         recorded.brokenRaised.push({
           login,
           wrapper,
@@ -7480,7 +7480,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
   // The words of the login's item are made from who waits NOW: the ferret that found it while it still waits, a count of the others, and
   // once it has gone on nothing that says a ferret has stopped.
-  const twoWaitingThenRoom = () => {
+  const twoWaitingThenRoom = (extra: Parameters<typeof subject>[0] = {}) => {
     const full = facts({
       runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
       credentials: [
@@ -7491,7 +7491,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
       tools: [tool('claude', true)],
     });
     const room = { open: false };
-    const r = subject({ facts: async () => (room.open ? fleet() : full), landsThenFails: brokenB });
+    const r = subject({ facts: async () => (room.open ? fleet() : full), landsThenFails: brokenB, ...extra });
     return { r, room };
   };
   const wordsOf = (r: { recorded: { brokenRaised: { ferret?: string; more?: number; waits?: boolean }[] } }) =>
@@ -7558,6 +7558,20 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
     should(r.recorded.agents.get('s2')).equal('claude-c-wrapper');
     should(wordsOf(r).at(-1)).deepEqual(['s1', 0, true]);
+  });
+
+  it('should try the same words again when Asks was away at the raise, and not take them for told', async () => {
+    const asks = { away: true };
+    const { r } = twoWaitingThenRoom({ brokenRaiseFails: () => asks.away });
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    should(r.recorded.brokenRaised).have.length(0);
+
+    // Act: Asks is back, and the ferret is looked at again
+    asks.away = false;
+    await r.service.goOn(limited('s1', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    should(wordsOf(r)).deepEqual([['s1', 0, true]]);
   });
 
   it('should count who waits at a look that found nobody held too (a ferret that a person moved on is no more in the words)', async () => {
@@ -7646,7 +7660,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     });
     const standing = subject({ facts: async () => fleet(), landsThenFails: brokenB, approvals });
     standing.recorded.agents.set('s1', 'claude-a-wrapper');
-    const away = subject({ facts: async () => fleet(), landsThenFails: brokenB, approvals, brokenRaiseFails: true });
+    const away = subject({ facts: async () => fleet(), landsThenFails: brokenB, approvals, brokenRaiseFails: () => true });
     away.recorded.agents.set('s1', 'claude-a-wrapper');
 
     await standing.service.approve(yes, config(), NOW, 'A1');
