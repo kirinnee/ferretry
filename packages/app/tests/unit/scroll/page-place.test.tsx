@@ -383,6 +383,17 @@ describe('a page whose chart above the reader is drawn later', () => {
     expect(box().scrollTop).toBe(at);
   });
 
+  test('leaves another hand its place when the page grows before that move was heard', async () => {
+    const memory = new ScrollMemory(storage());
+    await isHeld(memory);
+    // A browser says that a box moved at the next frame: what is drawn in between comes first.
+    box().scrollTop = 500;
+    await draws(memory, 900);
+    expect(box().scrollTop).toBe(500);
+    expect(box().style.overflowAnchor).toBe('');
+    expect(memory.page('design')).toMatchObject({ around: 500 });
+  });
+
   test.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('is the reader’s again at the first %s', async type => {
     const memory = new ScrollMemory(storage());
     await isHeld(memory);
