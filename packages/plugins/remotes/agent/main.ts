@@ -60,15 +60,27 @@ const flag = (args: readonly string[], name: string): string | undefined => {
   return at < 0 ? undefined : args[at + 1];
 };
 
+/** Timers of one piece of work. A limit left standing after the answer would hold the program open until it runs out. */
+function limits() {
+  const standing = new Set<ReturnType<typeof setTimeout>>();
+  return {
+    after: (delayMs: number, run: () => void): void => void standing.add(setTimeout(run, delayMs)),
+    drop: (): void => {
+      for (const limit of standing) clearTimeout(limit);
+    },
+  };
+}
+
 async function registerCommand(link: string, env: Env): Promise<number> {
   const directory = keyDirectory(env);
   // Starting refuses an exposed key file before anything else happens (a readable key is a key that may be gone).
   const existing = loadIdentity(directory);
+  const limit = limits();
   const message = await register(link, {
     discoverRelay: async () =>
       await readHostedRelayFallback({ directoryUrl: HOSTED_RELAY_DIRECTORY_ORIGIN, fetcher: fetch }),
-    dial: (address, daemonId) => directDial({ address, daemonId, openSocket, after }),
-    pair: pairOnLeg(crypto, after),
+    dial: (address, daemonId) => directDial({ address, daemonId, openSocket, after: limit.after }),
+    pair: pairOnLeg(crypto, limit.after),
     newKey: async () => await generateDeviceKey(globalThis.crypto.subtle, crypto),
     appSession: () => toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
     identity: {
@@ -79,7 +91,7 @@ async function registerCommand(link: string, env: Env): Promise<number> {
     },
     machineName: env.FYW_NAME ?? hostname(),
     now: () => new Date(),
-  });
+  }).finally(limit.drop);
   console.log(message);
   return 0;
 }
