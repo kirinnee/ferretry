@@ -4,7 +4,8 @@
  * ONLY ITS OWN: an item belongs to its ferret, and two ferrets that ask the same are two questions. Nothing here reads a store, a clock or a network.
  *
  * - The very same open question, word for word ({@link openTwin}): the new words go onto that one, and the ferret is told.
- * - The very same question that the owner answered or put away in the last days ({@link askedAlready}): it is not asked a second time.
+ * - The very same question that the owner answered or put away in the last days: it is not asked a second time. {@link askedAlready} finds by title and ask
+ *   which ones it may be; whoever refuses compares the rest (`refusedAsAsked`), for two questions may share a title.
  * - What only looks alike is made, and the ferret is told of its own other one ({@link likeOpen}, {@link answeredLike}), judged by `alikeTo` of `@ferretry/std`.
  */
 import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
@@ -130,10 +131,10 @@ export function answeredLike(created: NearNew, open: readonly NearCandidate[]): 
   return best?.item;
 }
 
-/** The one the owner answered that asks the very same, or that they put away as not needed when the new one says nothing new. What only tells asks nothing. */
-export function askedAlready(created: NearNew, open: readonly NearCandidate[]): NearCandidate | undefined {
-  if (created.tells === true) return undefined;
-  return open.find(
+/** Those the owner answered that by title and ask may be the very same, or that they put away as not needed when the new one says nothing new there. What only tells asks nothing. */
+export function askedAlready(created: NearNew, open: readonly NearCandidate[]): readonly NearCandidate[] {
+  if (created.tells === true) return [];
+  return open.filter(
     item =>
       item.answered === true &&
       (sameQuestion(created, item) || (item.putAway === true && saysNothingNew(created, item))),
@@ -162,14 +163,8 @@ export function likeSentence(made: string, item: NearCandidate, binary = 'fy'): 
 export const oneLine = (words: string): string =>
   words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
 
-/** The refusal of a question the owner answered already, or `undefined`. */
-export function askedRefusal(created: NearNew, open: readonly NearCandidate[]): string | undefined {
-  const item = askedAlready(created, open);
-  return item === undefined ? undefined : askedSentence(item);
-}
-
 /** What a ferret reads when it asks again what the owner answered: where their answer is, and where what came of it goes. */
-function askedSentence(item: NearCandidate, binary = 'fy'): string {
+export function askedSentence(item: NearCandidate, binary = 'fy'): string {
   const show = `${binary} ${item.page === true ? 'agenda' : 'agenda doc'} show ${item.id}`;
   const what = `^${item.id} «${oneLine(item.title)}»`;
   return item.putAway === true

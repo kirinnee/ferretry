@@ -203,6 +203,77 @@ describe('one yes never stands for two questions', () => {
     expect(JSON.stringify(jsonBody(await send('GET', '/v1/topics', human)))).not.toContain('Merges of today');
   });
 
+  const answerYes = async (id: string) => {
+    const { etag } = jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string };
+    const reply = { type: 'choice', choice: 'yes' };
+    expect((await send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply })).status).toBe(200);
+  };
+  const refusedFor = async (who: object, item: object): Promise<string> => {
+    const said = await send('POST', '/v1/agendas', who, { item });
+    return said.status === 400 ? (jsonBody(said) as { error: string }).error : `${String(said.status)}`;
+  };
+  const NEXT = { now: 'Pull request 5200 deletes the old orders table.\n\nSay whether I merge it.' };
+
+  test('a question that shares only its title with one the owner answered is asked; the very same is not, also after a result stands on it', async () => {
+    const who = asker();
+    const first = await post(who, { item: question() });
+    await answerYes(first.id);
+    const second = await post(who, { item: question(NEXT) });
+    expect([second.id === first.id, second.existing]).toEqual([false, undefined]);
+    expect(second.hint).toContain(`${second.id} looks like ^${first.id} «May I merge this?», which the owner answered`);
+    expect(await refusedFor(who, question())).toStartWith(`The owner answered ^${first.id} «May I merge this?»`);
+    // Another answer, tab, box or thing that follows is another question too: with its words of before it would pass for the old yes.
+    for (const over of [
+      { options: [{ label: 'Yes' }, { label: 'Delete all' }] },
+      { tabs: [{ id: 'plan', title: 'Plan', body: 'Merge, then delete.' }] },
+      { after: 'The table is gone.' },
+    ])
+      expect((await post(who, { item: question(over) })).id).not.toBe(first.id);
+
+    const { etag } = jsonBody(await send('GET', `/v1/agendas/${first.id}`, human)) as { etag: string };
+    const result = {
+      title: 'May I merge this?',
+      type: 'got-it',
+      now: 'It is merged.',
+      after: 'Nothing else.',
+      ack: false,
+    };
+    const put = await send('PUT', `/v1/agendas/${first.id}`, who, { etag, item: result });
+    expect([put.status, put.status === 200 ? '' : JSON.stringify(put.body)]).toEqual([200, '']);
+    expect(await refusedFor(who, question())).toStartWith(`The owner answered ^${first.id} «May I merge this?»`);
+  });
+
+  test('of two answered ones with one title the refusal names the very same, not the newer', async () => {
+    const who = asker();
+    const first = await post(who, { item: question() });
+    await answerYes(first.id);
+    const second = await post(who, { item: question(NEXT) });
+    await answerYes(second.id);
+    expect(await refusedFor(who, question())).toStartWith(`The owner answered ^${first.id} `);
+    expect(await refusedFor(who, question(NEXT))).toStartWith(`The owner answered ^${second.id} `);
+  });
+
+  test('one put away as not needed comes back only with something else in it', async () => {
+    const who = asker();
+    const first = await post(who, { item: question() });
+    await rig
+      .service()
+      .close('asks', first.id as never, { reason: 'dismissed' }, { requestId: 'away-two', by: 'device:phone' });
+    expect(await refusedFor(who, question())).toStartWith(`The owner put ^${first.id} «May I merge this?» away`);
+    expect((await post(who, { item: question(NEXT) })).id).not.toBe(first.id);
+  });
+
+  test('the same again in more haste goes onto the first, and the ferret is told that it stays as urgent as it was', async () => {
+    const who = asker();
+    const first = await post(who, { item: question({ urgency: 2 }) });
+    const more = await post(who, { item: question({ urgency: 0 }) });
+    expect(more).toMatchObject({ id: first.id, existing: true });
+    expect(more.hint).toContain(
+      `It keeps urgency 2 there, not 0: fy agenda show ${first.id} --yaml > f; change urgency to 0; fy agenda put ${first.id} --file f.`,
+    );
+    expect((await post(who, { item: question({ urgency: 3 }) })).hint).not.toContain('urgency');
+  });
+
   test('a Request (an end, a default, a yes that carries something out) is always its own, before and after a plain one of the same words', async () => {
     const who = asker();
     const topic = await topicOf(who, 'Merges with an end');

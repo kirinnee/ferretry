@@ -40,7 +40,7 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { answeredLike, askedRefusal, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
+import { answeredLike, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
 import { askedAgain, unchangedFields, unchangedLine } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -74,7 +74,7 @@ import { followedTopic } from './joining.ts';
 import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { ownOpen } from './own-open.ts';
 import { createTopic, likeTopic, nearTopics, nearOpen } from './topic-writes.ts';
-import { ontoItsTwin } from './twin.ts';
+import { ontoItsTwin, refusedAsAsked } from './twin.ts';
 import { madeItsTopic, projectedOf } from './agenda-writes.ts';
 import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
@@ -222,8 +222,8 @@ async function itemCreatedOf(
         'full',
       );
     const sketch = projectItem(item, { topic: 'A1', tabTitles: {} });
-    fitsOrRefuse(ctx, {
-      kind: 'agenda',
+    const drawn = {
+      kind: 'agenda' as const,
       title: item.title,
       premise: sketch.premise,
       context: sketch.context,
@@ -235,8 +235,9 @@ async function itemCreatedOf(
       },
       topicId: 0,
       urgency: item.urgency ?? 1,
-    });
-    const refused = near && parsed.newItem === undefined ? askedRefusal(asked, await nearOpen(ctx, by)) : undefined;
+    };
+    fitsOrRefuse(ctx, drawn);
+    const refused = near && parsed.newItem === undefined ? await refusedAsAsked(ctx, by, asked, drawn) : undefined;
     if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
   }
   const topic: AskId | undefined =
@@ -292,7 +293,7 @@ async function itemCreatedOf(
           near: {
             isNew: parsed.newItem !== undefined || newTopic !== undefined,
             reason: parsed.newItem?.reason,
-            sentence: async () => askedRefusal(asked, await nearOpen(ctx, by)),
+            sentence: async () => await refusedAsAsked(ctx, by, asked, write),
           },
         }
       : {}),
@@ -333,7 +334,7 @@ export async function finishAgenda(
   result: string,
   meta: RequestMeta & { readonly by: string },
   ack?: boolean,
-): Promise<{ readonly finished: boolean }> {
+): Promise<{ readonly finished: boolean; readonly hint?: string }> {
   const text = result.trim();
   if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
   if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
@@ -403,7 +404,16 @@ export async function finishAgenda(
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
   if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
   await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
-  return { finished: true };
+  // It may have done the rest since and said so: the line is the program's, so it is told that it stands, and how it goes.
+  const stands = open.length === 0 && undone !== '' && !text.endsWith(undone);
+  return {
+    finished: true,
+    ...(stands
+      ? {
+          hint: `${askReference(ref as AskId)} still says under your result: ${undone.trim()} If that is done by now, take the line out: fy agenda show ${ref} --yaml > f; change now${words.length > MAX_PART ? ' and the tab' : ''}; fy agenda put ${ref} --file f.`,
+        }
+      : {}),
+  };
 }
 
 const overviewKept = (read: AgendaRead) => {
@@ -510,7 +520,7 @@ export async function replaceItem(
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
   const detailChanged: string[] = [];
-  const said: { line?: string | undefined; place?: string } = {};
+  const said: { line?: string | undefined } = {};
   const replaced = await replacedOf(
     ctx,
     by,
@@ -534,15 +544,6 @@ export async function replaceItem(
         );
       if (object.topic_id === null) throw new AskRefusedError('the topic of an item cannot change', 'invalid');
       const topic = idText(object.topic_id);
-      const named = await followedTopic(ctx, item.topic);
-      // What the owner says on an item counts for the work of its topic, so a rewrite never moves it: the words are written, and the ferret is told.
-      if (named !== undefined && named !== topic) {
-        const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(topic)}`}`;
-        said.place =
-          (await ctx.deps.store.ask(numberOf(named)))?.kind === 'topic'
-            ? `${stays}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`
-            : `${stays}: ${named} is no topic.`;
-      }
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       const projection = await projectedOf(
@@ -682,8 +683,27 @@ export async function replaceItem(
     ...replaced,
     ...(hadTicked.length === 0 ? {} : { hadTicked: [...hadTicked] }),
     ...(detailChanged.length === 0 ? {} : { detailChanged: [...detailChanged] }),
-    ...hintOf([said.place, replaced.changed ? said.line : undefined]),
+    ...hintOf([
+      // Read after the write, so a repeat whose first answer was lost hears it too. The words are written: what cannot be read now takes nothing back.
+      await staysWhere(ctx, ref, item.topic).catch(() => undefined),
+      replaced.changed ? said.line : undefined,
+    ]),
   };
+}
+
+/**
+ * What the owner says on an item counts for the work of its topic, so a rewrite never moves it: the words are written, and a file that names another topic is told
+ * where the item stays.
+ */
+async function staysWhere(ctx: TopicsContext, ref: AskRef, wanted: AskId | undefined): Promise<string | undefined> {
+  const named = await followedTopic(ctx, wanted);
+  if (named === undefined) return undefined;
+  const object = await objectOf(ctx, numberOf(ref));
+  if (object.topic_id === null || named === idText(object.topic_id)) return undefined;
+  const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(idText(object.topic_id))}`}`;
+  return (await ctx.deps.store.ask(numberOf(named)))?.kind === 'topic'
+    ? `${stays}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`
+    : `${stays}: ${named} is no topic.`;
 }
 
 const hintOf = (lines: readonly (string | undefined)[]): { readonly hint?: string } => {

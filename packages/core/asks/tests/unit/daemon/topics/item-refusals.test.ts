@@ -190,15 +190,16 @@ describe('rewriting an item', () => {
     expect([bare.status, jsonBody(bare)]).toMatchObject([200, { changed: true }]);
     const topicNow = async () => (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { topic: string }).topic;
     expect(await topicNow()).toBe(topic);
-    const moved = await send('PUT', `/v1/agendas/${id}`, lead, {
-      etag: await etagOf(id),
-      item: item(other, 'Stays here', { where: 'Moved.' }),
-    });
+    const body = { etag: await etagOf(id), item: item(other, 'Stays here', { where: 'Moved.' }) };
+    const once = { ...lead, 'x-fy-request-id': 'stays-once' };
+    const moved = await send('PUT', `/v1/agendas/${id}`, once, body);
     // The words are written, the item stays, and the ferret reads where.
     expect([moved.status, jsonBody(moved)]).toMatchObject([
       200,
       { changed: true, hint: expect.stringContaining(`^${id} stays on #T${topic.slice(1)}, not #T${other.slice(1)}`) },
     ]);
+    // The answer may be lost on its way: the same request again says it too.
+    expect(jsonBody(await send('PUT', `/v1/agendas/${id}`, once, body))).toEqual(jsonBody(moved));
     expect(await topicNow()).toBe(topic);
     expect(JSON.stringify(jsonBody(await send('GET', `/v1/agendas/${id}`, human)))).toContain('Moved.');
   });

@@ -124,7 +124,7 @@ export interface AskRouteContext {
     result: string,
     meta: { requestId: string; by: string },
     ack?: boolean,
-  ) => Promise<unknown>;
+  ) => Promise<{ readonly hint?: string }>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
@@ -824,9 +824,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
-        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
-          await ctx.finishAgenda(ref, request.result, meta, request.ack);
-        else if (request.ack !== undefined)
+        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined) {
+          const { hint } = await ctx.finishAgenda(ref, request.result, meta, request.ack);
+          if (hint !== undefined) told.push(hint);
+        } else if (request.ack !== undefined)
           throw new NoEffectError(
             400,
             'an item of the older kind takes no --ack or --no-ack: raise what the owner must see as an item (fy agenda add --file f)',

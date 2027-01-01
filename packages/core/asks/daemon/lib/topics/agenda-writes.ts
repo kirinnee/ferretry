@@ -48,7 +48,6 @@ import {
   whichRequest,
 } from '../../../contract/v2/index.ts';
 import { planFerretsOfRequest, planWaitingRequests } from '../hung/statements.ts';
-import { askedRefusal } from '../near.ts';
 import { askedAgain } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
@@ -65,7 +64,7 @@ import {
 } from './write-parts.ts';
 import { endOf, followedTopic } from './joining.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
-import { ontoItsTwin } from './twin.ts';
+import { ontoItsTwin, refusedAsAsked } from './twin.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import { NO_TOPIC, type NewObjectWrite, requireSameTopic } from './no-topic.ts';
@@ -165,7 +164,7 @@ export async function createAgenda(
             near: {
               isNew: parsed.newItem !== undefined,
               reason: parsed.newItem?.reason,
-              sentence: async () => askedRefusal(asked, await nearOpen(ctx, by)),
+              sentence: async () => await refusedAsAsked(ctx, by, asked, write),
             },
           }
         : {}),

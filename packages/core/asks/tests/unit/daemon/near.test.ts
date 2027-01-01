@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   askedAlready,
-  askedRefusal,
+  askedSentence,
   likeOpen,
   type NearCandidate,
   openTwin,
@@ -63,7 +63,7 @@ describe('the very same question that the owner answered', () => {
   for (const [name, old, fresh, oldAsk, freshAsk] of passes)
     it(`a new question passes: ${name}`, () => {
       const item = answered(old, oldAsk === undefined ? {} : { ask: oldAsk });
-      should(askedAlready(made(fresh, freshAsk), [item])).be.undefined();
+      should(askedAlready(made(fresh, freshAsk), [item])).deepEqual([]);
     });
   const caught: readonly [string, string, string, string?, string?][] = [
     ['the same number', 'Merge PR 5143?', 'Merge PR 5143?'],
@@ -80,29 +80,28 @@ describe('the very same question that the owner answered', () => {
   for (const [name, old, fresh, oldAsk, freshAsk] of caught)
     it(`the same question does not: ${name}`, () => {
       const item = answered(old, oldAsk === undefined ? {} : { ask: oldAsk });
-      should(askedAlready(made(fresh, freshAsk), [item])).equal(item);
+      should(askedAlready(made(fresh, freshAsk), [item])).deepEqual([item]);
     });
 
   it('one that is open is none, and what only tells asks nothing', () => {
-    should(askedAlready(made('Merge PR 5143?'), [open('A1', 'Merge PR 5143?')])).be.undefined();
-    should(askedAlready({ ...made('Merge PR 5143?'), tells: true }, [answered('Merge PR 5143?')])).be.undefined();
+    should(askedAlready(made('Merge PR 5143?'), [open('A1', 'Merge PR 5143?')])).deepEqual([]);
+    should(askedAlready({ ...made('Merge PR 5143?'), tells: true }, [answered('Merge PR 5143?')])).deepEqual([]);
   });
 
   it('one put away counts also when the new one says nothing new', () => {
     const title = 'Garden fence posts for spring';
     const away = answered(title, { ask: 'Which wood do we buy for the posts?', putAway: true });
-    should(askedAlready(made('Garden fence posts'), [answered(title)])).be.undefined();
-    should(askedAlready(made('Garden fence posts'), [away])).equal(away);
-    should(askedAlready(made('Garden fence posts again'), [away])).be.undefined();
-    should(askedAlready(made('Garden fence posts', 'Now?'), [away])).be.undefined();
+    should(askedAlready(made('Garden fence posts'), [answered(title)])).deepEqual([]);
+    should(askedAlready(made('Garden fence posts'), [away])).deepEqual([away]);
+    should(askedAlready(made('Garden fence posts again'), [away])).deepEqual([]);
+    should(askedAlready(made('Garden fence posts', 'Now?'), [away])).deepEqual([]);
   });
 
   it('the refusal says where the answer is, where what came of it goes, and how to ask another question', () => {
-    should(askedRefusal(made('Merge PR 5143?'), [])).be.undefined();
-    should(askedRefusal(made('Merge PR 5143?'), [answered('Merge PR 5143?', { page: true })])).equal(
+    should(askedSentence(answered('Merge PR 5143?', { page: true }))).equal(
       'The owner answered ^A12 «Merge PR 5143?»: fy agenda show A12. What came of it goes on it: fy agenda done A12 --result "<what came out>". If yours is another question: add it with --new.',
     );
-    const away = askedRefusal(made('Merge PR 5143?'), [answered('Merge PR 5143?', { putAway: true })]);
+    const away = askedSentence(answered('Merge PR 5143?', { putAway: true }));
     should(away).containEql('put ^A12 «Merge PR 5143?» away as not needed: fy agenda doc show A12');
     should(away).not.containEql('agenda done');
   });

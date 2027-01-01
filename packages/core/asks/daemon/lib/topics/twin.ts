@@ -7,12 +7,13 @@
  * answer, one tab or one link is another question: it is made, and the ferret is told of the one it looks like.
  */
 import { type AskId, askReference, etagOf } from '../../../contract/v2/index.ts';
-import { type NearNew, openTwin } from '../near.ts';
+import { askedAlready, askedSentence, type NearNew, openTwin } from '../near.ts';
 import type { TopicsContext } from './context.ts';
 import { JOINED_TAB } from './joined-words.ts';
 import { joinItems, type Side, sideOf } from './joining-items.ts';
-import { topicOf } from './no-topic.ts';
-import { numberOf } from './service-parts.ts';
+import { lastAnswered, planWordsAtRound } from './new-need.ts';
+import { type NewObjectWrite, topicOf } from './no-topic.ts';
+import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { nearOpen } from './topic-writes.ts';
 import { type Made, objectOf } from './write-parts.ts';
 
@@ -27,29 +28,89 @@ export interface OntoTwin extends Made {
 
 const oneSpace = (words: string): string => words.trim().replaceAll(/\s+/gu, ' ');
 
+/** The words of an item, as they are stored, stood once, or are about to be written. */
+interface Words {
+  readonly why: string;
+  readonly context: string | null;
+  readonly document: StoredAgenda;
+}
+
 /**
- * All of an item that a person reads or can press, as one text to compare: title, boxes, the first text, tabs, steps, sections, fields, the answers with their
- * details, what follows, its links and its topic. Left out: the ferret's pick and its reason (the question stays the same; {@link pickOf}), and a tab an earlier
- * join put there. Nothing for a Request: it has an end, says what happens without an answer, and its yes carries something out, so each is its own question.
+ * All of an item that a person reads or can press under its title and its ask, as one text to compare: boxes, the first text, tabs, steps, sections, fields, the
+ * answers with their details, what follows and its links. Left out: the ferret's pick and its reason (the question stays the same; {@link pickOf}), and a tab an
+ * earlier join put there. `bareAsk`: without the words of the first box, which are the ask.
  */
-const shownOf = ({ row, stored, object }: Side): string | undefined => {
-  if (object.request_json !== null) return undefined;
-  const { page } = stored;
-  const last = stored.rounds.at(-1);
+const restOf = ({ context, document }: Words, bareAsk = false): string => {
+  const { page } = document;
+  const last = document.rounds.at(-1);
   const action = last?.action;
+  const boxes = bareAsk ? page?.overview?.map((box, at) => (at === 0 ? { ...box, text: '' } : box)) : page?.overview;
+  return JSON.stringify([
+    document.whereWeAre.trim(),
+    page === undefined
+      ? (context ?? '').trim()
+      : [
+          page.type,
+          boxes,
+          page.tabs.filter(tab => !JOINED_TAB.test(tab.id)),
+          page.steps,
+          page.sections,
+          page.need,
+          page.basis,
+          page.around,
+        ],
+    action?.type === 'choice' ? action.options : action,
+    last?.after,
+    document.links,
+  ]);
+};
+
+const wordsOf = ({ row, stored }: Side): Words => ({ why: row.why, context: row.context, document: stored });
+
+/**
+ * All of it with its title, its ask and its topic. Nothing for a Request: it has an end, says what happens without an answer, and its yes carries something out,
+ * so each is its own question.
+ */
+const shownOf = (side: Side): string | undefined => {
+  const { row, object } = side;
+  if (object.request_json !== null) return undefined;
   return JSON.stringify([
     oneSpace(row.title),
     oneSpace(row.why),
-    stored.whereWeAre.trim(),
-    page === undefined
-      ? (row.context ?? '').trim()
-      : [page.type, page.overview, page.tabs.filter(tab => !JOINED_TAB.test(tab.id)), page.steps, page.sections],
-    action?.type === 'choice' ? action.options : action,
-    last?.after,
-    stored.links,
+    restOf(wordsOf(side)),
     object.topic_id === row.id ? null : object.topic_id,
   ]);
 };
+
+/**
+ * The refusal of a question the owner answered or put away already, or `undefined`. Two questions may share a title ("May I merge this?"), so it is the very same
+ * only when ALL of it is: what stood there when they answered, whatever its ferret wrote on it since. One they put away may come back turned round in title and ask
+ * and is still the same. What is no more in the store is no proof, and then it is asked: a real question is never swallowed.
+ */
+export async function refusedAsAsked(
+  ctx: TopicsContext,
+  by: string,
+  asked: NearNew,
+  write: Pick<NewObjectWrite, 'premise' | 'context' | 'document'>,
+): Promise<string | undefined> {
+  const mine: Words = { why: write.premise, context: write.context, document: write.document as StoredAgenda };
+  for (const item of askedAlready(asked, await nearOpen(ctx, by))) {
+    const id = numberOf(item.id as AskId);
+    const side = await sideOf(ctx, id);
+    // The answer just given is filed with its round only when something is written after it: until then the words of now are the ones they answered.
+    const answered = side.row.state === 'answered' ? 0 : lastAnswered(side.stored.rounds);
+    const kept =
+      answered === 0 ? undefined : await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, answered));
+    if (answered > 0 && kept === undefined) continue;
+    const then = kept === undefined ? wordsOf(side) : (JSON.parse(kept.content_json) as Words);
+    const same =
+      item.putAway === true
+        ? restOf(mine, true) === restOf(then, true)
+        : oneSpace(mine.why) === oneSpace(then.why) && restOf(mine) === restOf(then);
+    if (same) return askedSentence(item);
+  }
+  return undefined;
+}
 
 /** The pick a person reads over the answers, and its reason. */
 const pickOf = ({ stored }: Side): { readonly label?: string | undefined; readonly words: string } => {
@@ -87,15 +148,23 @@ export async function ontoItsTwin(
   const row = await ctx.deps.store.ask(numberOf(joined.into));
   // The person reads the pick of the first: a ferret that gave it up is told so, and how to change it.
   const [picked, then] = [pickOf(mine), pickOf(twin.side)];
+  const change = (what: string): string =>
+    `fy agenda show ${joined.into} --yaml > f; change ${what}; fy agenda put ${joined.into} --file f.`;
   const pick =
     picked.words === then.words
       ? ''
-      : ` There the owner still reads ${then.label === undefined ? 'no pick of yours' : `your pick «${then.label}» and its reason`}, not the new one: fy agenda show ${joined.into} --yaml > f; change recommended and why; fy agenda put ${joined.into} --file f.`;
+      : ` There the owner still reads ${then.label === undefined ? 'no pick of yours' : `your pick «${then.label}» and its reason`}, not the new one: ${change('recommended and why')}`;
+  // The smaller number is the more urgent. One that is asked again with less haste, or with no word of it, takes nothing from the first.
+  const [now, before] = [mine.row.urgency, twin.side.row.urgency];
+  const haste =
+    now < before
+      ? ` It keeps urgency ${String(before)} there, not ${String(now)}: ${change(`urgency to ${String(now)}`)}`
+      : '';
   return {
     id: joined.into,
     existing: true,
     etag: etagOf(joined.into, row?.version ?? 1),
     topic: topicOf(await objectOf(ctx, numberOf(joined.into))) ?? joined.into,
-    hint: `${askReference(joined.into)} asks this already, word for word, so nothing new stands before the owner: this one is a tab there.${pick} Another question after all? fy agenda merge --undo ${made.id}`,
+    hint: `${askReference(joined.into)} asks this already, word for word, so nothing new stands before the owner: this one is a tab there.${pick}${haste} Another question after all? fy agenda merge --undo ${made.id}`,
   };
 }

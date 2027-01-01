@@ -164,11 +164,15 @@ describe('a question the owner answered or put away', () => {
     const second = itemIn(again.out);
     expect(second).not.toBe(oven);
     await ran('owner', 'agenda', 'dismiss', second, '--session', 'fx-cedar');
-    const stopped = await add('oven-third', 'Buy the second oven?', 'Heat');
+    const stopped = await add('oven-third', 'Buy the second oven?', 'Baking');
     expect(stopped.code).not.toBe(0);
     expect(stopped.err + stopped.out).toContain(
       `The owner put ^${second} «Buy the second oven?» away as not needed: fy agenda show ${second}. If yours is another question: add it with --new.`,
     );
+
+    // The same title over other words is another question.
+    const heat = await add('oven-heat', 'Buy the second oven?', 'Heat');
+    expect([heat.code, heat.err]).toEqual([0, '']);
 
     const next = await add('oven-next', 'Buy the second oven used, for half the price?', 'Used things');
     expect([next.code, next.err]).toEqual([0, '']);
