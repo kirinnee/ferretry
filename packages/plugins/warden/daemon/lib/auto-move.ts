@@ -594,7 +594,7 @@ export interface AutoMoveMemory {
    */
   readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
   /**
-   * The logins a move LANDED on and failed on, by login (its runtime wrapper): the Warden moves nobody there by itself, whichever ferret, for an hour
+   * The logins a move LANDED on and failed on, by login (its credential id, so two runtimes of one login are one): the Warden moves nobody there by itself, whichever ferret, for an hour
    * or until a move there works. A person may still pick it. Absent: none.
    */
   readonly loginFailed?: Readonly<Record<string, { readonly at: string; readonly reason: string }>>;

@@ -133,6 +133,12 @@ export interface WardenAutoMovePorts {
    */
   agentOf(sessionId: string): Promise<string | undefined>;
   /**
+   * Whether the ferret's program has ENDED (its pane is gone, or the pane stands with no program in it), read live after a move
+   * that landed and failed. `false`: it lives (a slow start, a turn not handed to it, typing on hold): nothing is struck off.
+   * `undefined`: it could not be read, and that strikes nothing off either. Absent: the same.
+   */
+  paneEnded?(sessionId: string): Promise<boolean | undefined>;
+  /**
    * The model (its exact selector, `[1m]` included) and the effort the ferret runs on NOW, read live; `undefined` when they
    * cannot be established (none recorded and none its runtime is known to launch with, the ferret is gone). A failed read throws. Every move is refused without it.
    */

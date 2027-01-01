@@ -195,6 +195,10 @@ function subject(
     readonly move?: () => Promise<void> | void;
     /** The move LANDS (the ferret is on the new login) and then fails, as the real port answers it: a refusal coded "failed", the pane let go. */
     readonly landsThenFails?: (agent: string) => string | undefined;
+    /** Whether the ferret's program has ended after such a move (default: it has); `'unreadable'` for a pane that cannot be read. */
+    readonly paneAfterLanding?: 'ended' | 'lives' | 'unreadable';
+    /** The refusal came from BEFORE the pane was let go (default: after it). */
+    readonly refusedBeforeLetGo?: boolean;
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
       proposal: MoveProposal,
@@ -319,7 +323,8 @@ function subject(
       recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
       const lands = options.landsThenFails?.(request.agent);
-      if (lands !== undefined) throw new MovePreflightRefusal({ code: 'failed', reason: lands }, true);
+      if (lands !== undefined)
+        throw new MovePreflightRefusal({ code: 'failed', reason: lands }, options.refusedBeforeLetGo !== true);
     },
     ...(options.waits === undefined
       ? {}
@@ -369,6 +374,10 @@ function subject(
             return options.sayFate ?? 'sent';
           },
         }),
+    paneEnded: async () => {
+      if (options.paneAfterLanding === 'unreadable') throw new Error('the pane cannot be read');
+      return options.paneAfterLanding !== 'lives';
+    },
     agentOf: async sessionId => {
       agentReads += 1;
       if (options.agentOfThrowsFrom !== undefined && agentReads >= options.agentOfThrowsFrom)
@@ -6886,7 +6895,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     await r.sweep(NOW + MINUTE, config(), []);
 
     should(r.recorded.notices).have.length(1);
-    should(r.recorded.notices[0]?.subject).containEql('claude-b-wrapper did not start');
+    should(r.recorded.notices[0]?.subject).containEql('claude-b-wrapper gave no sign of life at its start');
     should(r.recorded.notices[0]?.subject).containEql('stands on claude-b-wrapper now');
     should((r.recorded.ledger as AutoMoveMemory).loginFailed?.['claude-b-login']).not.equal(undefined);
 
@@ -6896,6 +6905,75 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     await again.sweep(NOW + 2 * MINUTE, config(), ferrets(['s9']));
 
     should((again.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual(['claude-c-wrapper']);
+  });
+
+  it.each(['lives', 'unreadable'] as const)(
+    'should strike nothing off, tell nobody and send the next ferret there again when the program %s after the move (a start that is only slow)',
+    async pane => {
+      const r = subject({ facts: async () => fleet(), landsThenFails: brokenB, paneAfterLanding: pane });
+      const ids = ['f1', 'f2'];
+      for (const id of ids) r.recorded.agents.set(id, 'claude-a-wrapper');
+
+      await r.sweep(NOW, config(), ferrets(ids));
+
+      should(r.recorded.notices).have.length(0);
+      should((r.recorded.ledger as AutoMoveMemory).loginFailed).equal(undefined);
+      should((r.recorded.moves as { agent: string }[]).map(move => move.agent)).deepEqual([
+        'claude-b-wrapper',
+        'claude-b-wrapper',
+      ]);
+    },
+  );
+
+  it('should never call a refusal from before the pane was let go a landing, wherever the ferret stands (a person moved it there)', async () => {
+    const r = subject({ facts: async () => fleet(), landsThenFails: brokenB, refusedBeforeLetGo: true });
+
+    await r.sweep(NOW, config(), ferrets(['s1']));
+
+    should((r.recorded.ledger as AutoMoveMemory).loginFailed).equal(undefined);
+    should(JSON.stringify(r.recorded.notices)).not.containEql('gave no sign of life');
+  });
+
+  it('should tell somebody, once, when B is struck off and C refuses every move without a landing (no silence)', async () => {
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    const r = subject({
+      facts: async () => fleet(),
+      ledger: struck.recorded.ledger,
+      move: () => {
+        throw new MovePreflightRefusal({ code: 'refused', reason: 'no' }, false);
+      },
+    });
+    r.recorded.agents.set('s2', 'claude-a-wrapper');
+
+    await r.sweep(NOW + MINUTE, config(), ferrets(['s2']));
+    await r.sweep(NOW + 2 * MINUTE, config(), ferrets(['s2']));
+
+    should(r.recorded.notices.length).equal(1);
+  });
+
+  it('should name a struck-off login and until when in what the owner is told, and not say that no other login is set up', async () => {
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    const only = subject({
+      facts: async () =>
+        facts({
+          runtimes: [runtime('claude-a'), runtime('claude-b')],
+          credentials: [
+            credential('claude-a-login', { allowAutoMove: true }),
+            credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+          ],
+          tools: [tool('claude', true)],
+        }),
+      ledger: struck.recorded.ledger,
+    });
+    only.recorded.agents.set('s2', 'claude-a-wrapper');
+
+    await only.sweep(NOW + MINUTE, config(), ferrets(['s2']));
+
+    const told = JSON.stringify(only.recorded.notices);
+    should(told).containEql('claude-b-wrapper (a ferret moved there gave no sign of life, left alone until');
+    should(told).not.containEql('No other login');
   });
 
   it('should count the move that landed (it did happen), and not take it back out of the hour', async () => {

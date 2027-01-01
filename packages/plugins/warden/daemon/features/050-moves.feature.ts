@@ -269,6 +269,10 @@ function register({
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
+    paneEnded: async sessionId => {
+      const seen = await (await ferrets.harness?.(sessionId as FerretId))?.observe?.().catch(() => undefined);
+      return seen?.ok === true ? seen.value.dead || !seen.value.alive : undefined;
+    },
     launchOf: async sessionId => {
       return await ferrets.moveKeep?.(sessionId as FerretId).catch(() => undefined);
     },
