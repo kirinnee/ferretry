@@ -100,7 +100,7 @@ afterAll(async () => {
 const CARDS = [
   {
     state: 'list',
-    title: 'Move Willow to claude-b-wrapper?',
+    title: 'Where should Willow go?',
     why: STANDING,
     options: [
       { label: 'claude-b-wrapper', description: 'Most room · 90% left' },
@@ -115,7 +115,7 @@ const CARDS = [
   },
   {
     state: 'failed',
-    title: 'Move Willow to claude-d-wrapper?',
+    title: 'Where should Willow go? (after a failure)',
     why: FAILED,
     options: [
       { label: 'claude-d-wrapper', description: 'Most room · 40% left' },
@@ -123,6 +123,23 @@ const CARDS = [
       { label: 'claude-b-wrapper', description: '90% left · just failed' },
       {
         label: 'claude-d-wrapper and the other 2 ferrets',
+        description: '2 other ferrets on claude-a-wrapper follow it there.',
+      },
+      { label: 'Leave it here', description: 'It stays on claude-a-wrapper.' },
+    ],
+  },
+  {
+    // More logins than a card may hold: twelve lines, the two fixed ones first, and the line that says how many are left out.
+    state: 'many',
+    title: 'Where should Willow go? (many logins)',
+    why: `${STANDING}\n4 more logins are on the Move page.`,
+    options: [
+      ...Array.from({ length: 9 }, (_, at) => ({
+        label: `claude-${String(at + 1).padStart(2, '0')}-wrapper`,
+        description: at === 0 ? 'Most room · 90% left' : `${String(80 - at * 7)}% left`,
+      })),
+      {
+        label: 'claude-01-wrapper and the other 2 ferrets',
         description: '2 other ferrets on claude-a-wrapper follow it there.',
       },
       { label: 'Leave it here', description: 'It stays on claude-a-wrapper.' },
@@ -139,7 +156,7 @@ test('the move card: every login is a press inside the window, the marks and the
       await open.waitFor({ timeout: 90_000 });
       await open.click();
       await page.getByText(card.options[0].label, { exact: true }).first().waitFor({ timeout: 60_000 });
-      await pageSettled(page);
+      await page.waitForLoadState('networkidle').catch(() => undefined);
       const seen = await page.evaluate(
         labels => {
           const press = labels.map(label => {

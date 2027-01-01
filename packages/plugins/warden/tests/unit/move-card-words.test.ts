@@ -40,7 +40,7 @@ describe('the question "Move X to Y?" with the logins in it', () => {
     should(words.options?.map(option => option.label)).deepEqual(['claude-b-wrapper', 'claude-c-wrapper', LEAVE_HERE]);
     should(words.options?.[0]?.description).equal('Most room · 90% left');
     should(words.options?.[1]?.description).equal('no fresh number, last read 25 h ago · taken out of automatic moves');
-    should(words.title).startWith('Move ');
+    should(words.title).startWith('Where should ');
   });
 
   it('should say no command line and no queue of other ferrets, and at most three short lines', () => {
