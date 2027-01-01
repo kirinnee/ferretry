@@ -150,7 +150,7 @@ export async function createPasskey(
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
   const fields = credentialFields(
-    await ceremony(() => port.create({ publicKey, ...(signal === undefined ? {} : { signal }) })),
+    await passkeyCredential(() => port.create({ publicKey, ...(signal === undefined ? {} : { signal }) })),
     ['clientDataJSON', 'attestationObject'],
   );
   if (fields === undefined) throw new PasskeyCeremonyError('unreadable');
@@ -192,7 +192,7 @@ export async function assertPasskey(
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
   const fields = credentialFields(
-    await ceremony(() => port.get({ publicKey, ...(signal === undefined ? {} : { signal }) })),
+    await passkeyCredential(() => port.get({ publicKey, ...(signal === undefined ? {} : { signal }) })),
     ['clientDataJSON', 'authenticatorData', 'signature'],
   );
   if (fields === undefined) throw new PasskeyCeremonyError('unreadable');
@@ -208,7 +208,7 @@ export async function assertPasskey(
  * The credential the browser (or a passkey manager standing in for it) resolved with, or the error it threw as a
  * {@link PasskeyCeremonyError}. Its SHAPE is read by `credential-bytes.ts`, never assumed here.
  */
-async function ceremony(run: () => Promise<Credential | null>): Promise<unknown> {
+export async function passkeyCredential(run: () => Promise<Credential | null>): Promise<unknown> {
   let credential: Credential | null;
   try {
     credential = await run();

@@ -27,6 +27,7 @@ export const PLUGIN_ICONS: Readonly<Record<string, string>> = {
   registry: 'share-2',
   relocate: 'arrow-left-right',
   remotes: 'server',
+  'worker-access': 'code-xml',
   runtimes: 'bot',
   search: 'search',
   shells: 'monitor',

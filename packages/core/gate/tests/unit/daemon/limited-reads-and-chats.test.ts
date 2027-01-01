@@ -54,6 +54,12 @@ const ANSWER_DOORS = [
   'PATCH /v1/ferrets/:ferretId/agenda-mode',
   'PATCH /v1/ferrets/:ferretId/work-mode',
   'PATCH /v1/ferrets/:ferretId/topics-mode',
+  // A ferret's question to run commands on a worker computer, what that computer reaches, and ending it. The passkey is the worker's to check.
+  'POST /v1/worker-access/asks/:ask/press',
+  'POST /v1/worker-access/asks/:ask/answer',
+  'POST /v1/worker-access/workers/:worker/press',
+  'POST /v1/worker-access/workers/:worker/reaches',
+  'DELETE /v1/worker-access/grants/:worker/:ferret',
 ] as const;
 
 /** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
@@ -65,6 +71,11 @@ const OWNERS_ALONE: readonly string[] = [
   'POST /v1/requests/:id/later',
   'POST /v1/requests/:id/put-away',
   'POST /v1/agendas/:id/show-button',
+  'POST /v1/worker-access/asks/:ask/press',
+  'POST /v1/worker-access/asks/:ask/answer',
+  'POST /v1/worker-access/workers/:worker/press',
+  'POST /v1/worker-access/workers/:worker/reaches',
+  'DELETE /v1/worker-access/grants/:worker/:ferret',
 ];
 const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 

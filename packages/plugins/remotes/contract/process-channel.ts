@@ -5,7 +5,8 @@ import { z } from 'zod';
  * run (today: one remote browser), carried as two streams of text, so the daemon drives it exactly as it drives a child it
  * started itself. Frames are length-prefixed JSON over the link's bus bytes; the daemon numbers the channels.
  *
- * The daemon never sends a path, a command or an environment: a channel names a KIND the worker offered in its hello, and
+ * On THESE channels the daemon never sends a path, a command or an environment (commands have a lane and a rule of their own,
+ * `command-wire.ts`): a channel names a KIND the worker offered in its hello, and
  * the worker's own program for that kind decides what to run. `launch` is the one opaque text that kind's program reads.
  */
 
