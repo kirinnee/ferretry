@@ -72,6 +72,8 @@ export interface LoginChoice {
   readonly best?: true;
   /** The login with the most left of all on the card ("Most room" is said only where it is true). */
   readonly mostRoom?: true;
+  /** The login the ferret came from, when a move landed and then failed: "put it back" is a pick of it, and stands where "Leave it here" would leave a dead ferret. */
+  readonly back?: true;
 }
 
 /** The last option of a move card: the ferret stays where it is (a No). */
@@ -200,11 +202,12 @@ export function proposalWords(
         ];
   return {
     because,
-    title: `Move ${who} to ${to}?`,
+    // A list of logins asks where the ferret goes; only a plain yes or no asks about the one login. What to do stands once, in the way to resolve it.
+    title: options === undefined ? `Move ${who} to ${to}?` : `Where should ${who} go?`,
     why:
       options === undefined
         ? `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`
-        : `${LEAD[proposal.trigger]} Pick the login it goes to, or leave it here.`,
+        : LEAD[proposal.trigger],
     ...(options === undefined ? {} : { options }),
     details:
       options === undefined
@@ -229,11 +232,15 @@ export function proposalWords(
         ? `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`
         : logins?.some(login => login.best === true) === true
           ? `Move it to ${clipAtWord(proposal.to, 60)}.`
-          : `Pick a login, or leave it here.`,
+          : logins?.some(login => login.back === true) === true
+            ? 'Pick a login, or put it back.'
+            : `Pick a login, or leave it here.`,
     howToResolve:
       options === undefined
         ? `Approve to move it now. Reject to leave it on ${clipAtWord(proposal.from, 60)}.`
-        : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(proposal.from, 60)}.`,
+        : logins?.some(login => login.back === true) === true
+          ? 'Pick a login to move it now, or put it back on the login it came from.'
+          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(proposal.from, 60)}.`,
   };
 }
 
@@ -275,11 +282,13 @@ const optionsOf = (
 ): { readonly options: NonNullable<MoveProposalWords['options']>; readonly leftOut: number } | undefined => {
   if (logins === undefined || logins.length === 0) return undefined;
   const best = logins.find(login => login.best === true);
-  // Asks takes twelve lines at most: the two fixed ones (the switch for the others, "Leave it here") come first, the logins fill the rest, the best first.
-  const fixed = (best === undefined || others < 1 ? 0 : 1) + 1;
-  const shown = logins.slice(0, Math.max(1, CARD_LINES - fixed));
+  const backs = logins.filter(login => login.back === true);
+  const main = logins.filter(login => login.back !== true);
+  // Asks takes twelve lines at most: the fixed ones (the switch for the others, "Leave it here" or "put it back") come first, the logins fill the rest, the best first.
+  const fixed = (best === undefined || others < 1 ? 0 : 1) + (backs.length === 0 ? 1 : backs.length);
+  const shown = main.slice(0, Math.max(1, CARD_LINES - fixed));
   const options = [
-    ...shown.map(login => ({
+    ...[...shown, ...backs].map(login => ({
       label: login.wrapper.slice(0, 120),
       description: [login.mostRoom === true ? 'Most room' : undefined, login.room, login.mark]
         .filter((part): part is string => part !== undefined)
@@ -295,9 +304,10 @@ const optionsOf = (
             description: `${String(others)} other ferret${others === 1 ? '' : 's'} on ${from.slice(0, 80)} follow${others === 1 ? 's' : ''} it there.`,
           },
         ]),
-    { label: LEAVE_HERE, description: `It stays on ${from.slice(0, 120)}.` },
+    // A ferret that stands on a login its move just failed on is not "left here": that would leave it dead. It is put back.
+    ...(backs.length > 0 ? [] : [{ label: LEAVE_HERE, description: `It stays on ${from.slice(0, 120)}.` }]),
   ];
-  return { options, leftOut: logins.length - shown.length };
+  return { options, leftOut: main.length - shown.length };
 };
 
 /** The episode of a question without the mark of why it was asked ({@link SOFT_MARK}): what a Yes, a No and a wait are kept under, so they hold for the end or the limit and not for the way it was asked. */
