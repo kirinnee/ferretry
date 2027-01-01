@@ -237,6 +237,8 @@ export interface ReviveSubject {
   readonly busyMs?: number;
   readonly awayMs?: number;
   readonly offMs?: number;
+  /** Time it waited for a login that did not start (struck off by a move of the Warden's): no age, for as long as the strike stood. */
+  readonly struckMs?: number;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
@@ -310,7 +312,12 @@ export interface ReviveState {
   readonly lastPassAt?: string;
 }
 
+/** The most a death may have waited for a struck-off login that is not counted as its age: a strike is an hour, a login may be struck again. */
+export const STRUCK_CAP_MS = 6 * 60 * MINUTE_MS;
+
 export interface HeldTime {
+  /** Waited for a login that did not start (struck off by a move of the Warden's); not its age. */
+  readonly struck?: number;
   /** Of `gap`, the part spent with the internet down while the daemon was up (so the word names the real reason). */
   readonly off?: number;
   readonly busy?: number;
@@ -575,7 +582,8 @@ export function planRevives(
       subject.cause.kind !== 'reboot' && (subject.busyMs ?? 0) >= HELD_BUSY_CAP_MS
         ? 'held_too_long'
         : subject.cause.kind !== 'reboot' &&
-            nowMs - diedMs - (subject.busyMs ?? 0) - (subject.awayMs ?? 0) > config.windowMinutes * MINUTE_MS
+            nowMs - diedMs - (subject.busyMs ?? 0) - (subject.awayMs ?? 0) - (subject.struckMs ?? 0) >
+              config.windowMinutes * MINUTE_MS
           ? 'too_old'
           : breakerOpen
             ? 'breaker_open'
