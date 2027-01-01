@@ -2,6 +2,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 
 export * from './endpoints.ts';
 export * from './state.ts';
+export * from './terminal-line.ts';
 export * from './told.ts';
 export * from './wire.ts';
 
