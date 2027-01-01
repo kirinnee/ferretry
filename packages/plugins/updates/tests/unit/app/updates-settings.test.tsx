@@ -140,6 +140,59 @@ describe('Settings › Updates › This app', () => {
   });
 });
 
+describe('Settings › Updates › the public versions of the test build', () => {
+  const hold = (behind: boolean) =>
+    ({
+      press: () => {},
+      view: {
+        door: {
+          door: 1,
+          can: 'press',
+          way: 'installer',
+          behind,
+          running: false,
+          last: null,
+          runs: { number: '69.12', at: '2026-12-31T20:00:00.000Z' },
+          newest: { number: behind ? '69.13' : '69.12', at: '2027-01-01T20:00:00.000Z' },
+        },
+        phase: 'open',
+        down: false,
+        slow: false,
+        ours: false,
+        note: undefined,
+      },
+    }) as UpdateDoorHold;
+  const shown = (behind: boolean, follows = true) =>
+    renderToStaticMarkup(
+      <UpdatesView
+        view={view({ current: '5.0.0', available: false, check: { state: 'never' }, ...(follows ? { previewBehind: behind } : {}) })}
+        appVersion="5.0.0"
+        appBuild={{ number: '69.14', at: '2027-01-02T20:00:00.000Z' }}
+        door={hold(behind)}
+        note={null}
+        readError={null}
+        onStart={() => {}}
+        onAutoInstall={() => {}}
+      />,
+    );
+  test('the one that runs, the one that waits and this app, each by its number and when it was made', () => {
+    const markup = shown(true);
+    expect(markup).toContain('>69.12<');
+    expect(markup).toContain('data-updates-newest="">69.13<');
+    expect(markup).toContain('>69.14<');
+    expect(new Set(markup.match(/Made [^.]+\./gu)).size).toBe(3);
+    expect(markup).toContain('A test build of 5.0.0. Installed via');
+  });
+  test('nothing waits: no second version is named', () => {
+    expect(shown(false)).not.toContain('Newest version');
+  });
+  test('a computer that does not follow the test build goes by its release number', () => {
+    const markup = shown(true, false);
+    expect(markup).toContain('>5.0.0<');
+    expect(markup).not.toContain('69.12');
+  });
+});
+
 describe('Settings › Updates › while the page cannot be read yet (a locked browser, or one that never made a passkey)', () => {
   const door = (can: 'press' | 'line', behind: boolean | null, phase: UpdateDoorHold['view']['phase'] = 'open') =>
     ({

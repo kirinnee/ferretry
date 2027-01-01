@@ -90,8 +90,17 @@ const recentChangelog = readFileSync(fileURLToPath(new URL('../../Changelog.md',
  */
 const releaseTag = process.env.FY_RELEASE_TAG ?? '';
 
+/**
+ * THE PUBLIC VERSIONS, newest first, for Updates and "What's new" (`plugins/updates/app/lib/public-versions.ts`). The test build only: a
+ * release is told apart by its own number.
+ */
+const publicVersions = /^v\d+\.\d/u.test(releaseTag)
+  ? ''
+  : readFileSync(fileURLToPath(new URL('../../config/public-versions.txt', import.meta.url)), 'utf8');
+
 export default defineConfig({
   define: {
+    __FY_PUBLIC_VERSIONS__: JSON.stringify(publicVersions),
     __FY_RELEASE_TAG__: JSON.stringify(releaseTag),
     __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
