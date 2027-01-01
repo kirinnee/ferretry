@@ -1,0 +1,170 @@
+/** REAL git, ssh-keygen and ssh-agent read the settings file of a ferret while it "runs": one environment, and only the file changes. */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type FerretGit, FerretSettings, ferretSettingsName } from '../../../daemon/features/launch/ferret-settings.ts';
+import { REFUSE_TO_SIGN_TEXT, signingProgramText } from '../../../daemon/features/launch/signing-programs.ts';
+import { gitSettingsText } from '../../../daemon/lib/git-settings-text.ts';
+
+const base = mkdtempSync(join(tmpdir(), 'fs-'));
+const agents: number[] = [];
+afterAll(() => {
+  // Only the agents this file started, each by its own number.
+  for (const pid of agents) process.kill(pid);
+  rmSync(base, { recursive: true, force: true });
+});
+const PATH = process.env['PATH'] ?? '';
+const run = (program: string, argv: readonly string[], env: Record<string, string> = {}, cwd = base) => {
+  const done = spawnSync(program, [...argv], {
+    cwd,
+    encoding: 'utf8',
+    env: { PATH, HOME: join(base, 'home'), ...env },
+  });
+  return { code: done.status, out: done.stdout.trim(), err: done.stderr.trim() };
+};
+mkdirSync(join(base, 'home'));
+const gh = join(base, 'gh');
+mkdirSync(gh, { mode: 0o700 });
+const program = (name: string, text: string): string => {
+  writeFileSync(join(gh, name), text);
+  chmodSync(join(gh, name), 0o700);
+  return join(gh, name);
+};
+const refuseToSign = program('refuse', REFUSE_TO_SIGN_TEXT);
+const sshHelper = program('helper', "#!/bin/sh\necho 'Refused: no Git account' >&2\nexit 1\n");
+
+/** An account with a key in an agent of its own; the program Git signs with names that agent. */
+function person(name: string): { readonly git: FerretGit; readonly publicKey: string } {
+  const key = join(base, name);
+  run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', key]);
+  const socket = `${key}.sock`;
+  const started = run('ssh-agent', ['-a', socket]);
+  agents.push(Number(/SSH_AGENT_PID=(\d+)/u.exec(started.out)?.[1]));
+  run('ssh-add', ['-q', key], { SSH_AUTH_SOCK: socket });
+  rmSync(key);
+  return {
+    publicKey: readFileSync(`${key}.pub`, 'utf8').trim(),
+    git: {
+      kind: 'account',
+      ssh: true,
+      settings: [
+        ['user.name', name],
+        ['user.email', `${name}@example.com`],
+        ['gpg.format', 'ssh'],
+        ['user.signingkey', `${key}.pub`],
+        ['commit.gpgsign', 'true'],
+        ['gpg.ssh.program', program(`${name}-sign`, signingProgramText(socket))],
+        ['core.sshCommand', sshHelper],
+      ],
+    },
+  };
+}
+const ann = person('ann');
+const bob = person('bob');
+writeFileSync(join(base, 'allowed'), `ann@example.com ${ann.publicKey}\nbob@example.com ${bob.publicKey}\n`);
+
+const settings = new FerretSettings({
+  folder: {
+    path: gh,
+    isPrivate: async () => true,
+    read: async name => (existsSync(join(gh, name)) ? readFileSync(join(gh, name), 'utf8') : undefined),
+    publish: async (name, text, mode) => {
+      writeFileSync(join(gh, `.${name}`), text, { mode });
+      renameSync(join(gh, `.${name}`), join(gh, name));
+    },
+    remove: async name => rmSync(join(gh, name), { force: true }),
+  },
+  tools: async () => ({ sshHelper, refuseToSign }),
+  person: async () => ({ rules: [], transports: new Map() }),
+  log: { warn: message => void expect(message).toBe('no warning') },
+});
+
+let made = 0;
+/** A ferret's own repository, with the person's own name in it, and its environment for life. */
+async function ferret(git: FerretGit) {
+  made += 1;
+  const id = `f${String(made)}`;
+  const work = join(base, id);
+  mkdirSync(work);
+  run('git', ['init', '-q'], {}, work);
+  run('git', ['config', 'user.name', 'person'], {}, work);
+  run('git', ['config', 'user.email', 'person@example.com'], {}, work);
+  const env = { ...(await settings.start(id, git))?.env };
+  const git_ = (...argv: string[]) => run('git', argv, env, work);
+  return {
+    id,
+    git: git_,
+    commit: (...more: string[]) => {
+      const done = git_('commit', '-q', '--allow-empty', '-m', 'x', ...more);
+      if (done.code !== 0) return done.err;
+      return run(
+        'git',
+        ['-c', `gpg.ssh.allowedSignersFile=${join(base, 'allowed')}`, 'log', '-1', '--format=%an <%ae> %G? %GS'],
+        {},
+        work,
+      ).out;
+    },
+    push: () => git_('push', 'https://github.com/o/r.git', 'HEAD:refs/heads/x').err,
+  };
+}
+
+describe('one environment for life, and only the file changes', () => {
+  test('started without an account Git is the person’s; an account that comes signs at once; the next one leaves nothing of it', async () => {
+    const f = await ferret({ kind: 'none' });
+    expect(f.commit()).toBe('person <person@example.com> N');
+    for (const other of [{ kind: 'none' }, { kind: 'no-identity' }, { kind: 'closed', file: '/x' }] as FerretGit[]) {
+      const before = f.git('config', '--list').out;
+      await settings.renew(f.id, other);
+      expect(f.git('config', '--list').out).toBe(before);
+    }
+    await settings.renew(f.id, ann.git);
+    expect(f.commit()).toBe('ann <ann@example.com> G ann@example.com');
+    await settings.renew(f.id, bob.git);
+    expect(f.commit()).toBe('bob <bob@example.com> G bob@example.com');
+  });
+  test('taken away: the last name, unsigned; -S is refused in a sentence and takes no key of the person; a push is refused by the helper', async () => {
+    const f = await ferret(ann.git);
+    f.commit();
+    await settings.renew(f.id, { kind: 'none' });
+    expect(f.commit()).toBe('ann <ann@example.com> N');
+    expect(f.commit('-S')).toContain('Ferretry: this ferret has no Git account here');
+    expect(f.push()).toContain('Refused: no Git account');
+    await settings.start(f.id, { kind: 'none' });
+    expect(f.push()).toContain('Refused: no Git account');
+  });
+  test('the file gone under a ferret that had an account: no push at all, never the person’s', async () => {
+    const f = await ferret(ann.git);
+    f.commit();
+    rmSync(join(gh, ferretSettingsName(f.id)));
+    expect(f.push()).toContain("transport 'https' not allowed");
+  });
+  test('a name and a nickname of strangers: Git reads exactly our settings and those words, not one more', async () => {
+    const odd = 'Ann "x" \\ # boss; [core] sshCommand = evil';
+    const given = [
+      ['user.name', `${odd}\n[core]\n\tsshCommand = evil`],
+      [`url.ssh://git@github.com/.insteadOf`, `git@we"ird\\host#;:`],
+      [`url.ssh://a"]\n[core]/.insteadOf`, 'b'],
+    ] as const;
+    writeFileSync(join(base, 'odd'), gitSettingsText(given));
+    expect(
+      run('git', ['config', '--file', join(base, 'odd'), '--list', '-z'])
+        .out.split('\0')
+        .filter(Boolean),
+    ).toEqual([
+      `user.name\n${odd} [core]  sshCommand = evil`,
+      `url.ssh://git@github.com/.insteadof\ngit@we"ird\\host#;:`,
+      `url.ssh://a"] [core]/.insteadof\nb`,
+    ]);
+  });
+});

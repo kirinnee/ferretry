@@ -91,7 +91,8 @@ export class GitSshCheck {
     const project = projects.find(each => each.id === found?.project);
     if (account === undefined || project === undefined)
       return {
-        refused: 'Refused: this ferret’s project has no connected Git account. Restart it after project setup.',
+        refused:
+          'Refused: this ferret’s project has no Git account in Ferretry now, so nothing was sent. Tell the person: when they link an account to the project, push again, no restart is needed.',
       };
     return { account, project, accounts };
   }
