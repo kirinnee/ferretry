@@ -444,7 +444,7 @@ describe('No, and what else ends a card', () => {
     await Bun.sleep(1);
     expect(before.shelf.rows[0]?.open).toBe(false);
     expect(after.told[0]).toMatchObject({ ferret: FERRET });
-    expect(after.told[0]?.text).toContain('ask anew');
+    expect(after.told[0]?.text).toContain('run the same command again now');
   });
 
   test('a ferret on its way back hears it when it is there; until then the press says what happened', async () => {

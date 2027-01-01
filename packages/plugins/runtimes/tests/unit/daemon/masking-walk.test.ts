@@ -274,6 +274,8 @@ const PLACES: readonly Place[] = [
 
 /** Every production file that uses a piece of the old rule, and why it is not a place that shows a value beside its name. */
 const PIECE_LEDGER: Readonly<Record<string, string>> = {
+  'packages/core/ferrets/daemon/lib/ferrets/top-level-start.ts':
+    'a ferret’s brief for a top-level ferret: refuses one that holds a secret, before the owner is shown it',
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-diff.ts':
     'the Files page diff: file bodies, own reading (hide)',
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-file.ts':

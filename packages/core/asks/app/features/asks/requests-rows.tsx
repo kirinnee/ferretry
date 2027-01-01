@@ -324,7 +324,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         kind: control.kind === 'reply' ? 'secret' : control.kind === 'permission' ? 'permission' : 'question',
         title: headingOf(ask.item),
         who: callsignWords(ask.ferret.name),
-        card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} />,
+        card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} readParts={asks.parts} />,
         onCard: onCard(ask.item.id),
       };
     }),

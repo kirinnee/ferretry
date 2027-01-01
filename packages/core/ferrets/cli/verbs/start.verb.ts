@@ -45,7 +45,14 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
     // switch (`true`), which `text()` drops: say so here, before anything is read or sent, instead of starting without it.
     if (typed(invocation, 'compact-at') && text(invocation, 'compact-at') === undefined)
       throw new SessionCommandError('--compact-at: needs a value. Use auto, or a token count like 250k or 250000.');
-    const mode = text(invocation, 'mode') ?? 'auto';
+    const topLevel = role === 'new' && on(invocation, 'top-level');
+    const why = role === 'new' ? text(invocation, 'why')?.trim() : undefined;
+    if (!topLevel && why !== undefined) throw new SessionCommandError('--why goes with --top-level');
+    if (topLevel && typed(invocation, 'parent'))
+      throw new SessionCommandError('--top-level starts it with no lead: leave --parent out');
+    const mode = text(invocation, 'mode') ?? (topLevel ? 'interactive' : 'auto');
+    if (topLevel && mode !== 'interactive')
+      throw new SessionCommandError('a --top-level ferret is interactive: leave --mode out');
     if (mode !== 'auto' && mode !== 'interactive') throw new SessionCommandError('--mode is auto or interactive');
     const agent = text(invocation, 'agent', 'a', 'runtime');
     const teammate = text(invocation, 'teammate');
@@ -77,6 +84,10 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       );
     // v4 checked only a folder that was NAMED: `--cwd`, or a person's own (a ferret's helper otherwise runs in its parent's).
     const insideFerret = (env?.FY_SESSION_ID ?? '').trim() !== '';
+    if (topLevel && insideFerret && (why === undefined || why === ''))
+      throw new SessionCommandError(
+        'a top-level start asks the owner: say why in one sentence with --why "<one sentence>"',
+      );
     const allowScratch =
       role !== 'new'
         ? undefined
@@ -118,6 +129,8 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       ...(compactAt === undefined ? {} : { compactAt }),
       ...(harnessFlags.length === 0 ? {} : { harnessFlags }),
       ...(auto ? { auto: true } : {}),
+      ...(topLevel ? { topLevel: true } : {}),
+      ...(why === undefined || why === '' ? {} : { why }),
       ...(allowScratch === undefined ? {} : { allowScratch }),
       ...Object.fromEntries(Object.entries(numbers).filter(([, value]) => value !== undefined)),
       ...(agent === undefined ? {} : { agent }),

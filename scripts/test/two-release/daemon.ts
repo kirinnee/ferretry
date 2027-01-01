@@ -25,7 +25,7 @@ import {
 import { PRODUCT_BINARIES } from '../../../packages/core/kernel/host/binaries.ts';
 import { contractHashOf, type Release } from './releases.ts';
 import { finalised } from '../../../packages/core/kernel/contract/http.ts';
-import type { ApiRequest, ApiResponse } from '../../../packages/core/kernel/contract/http.ts';
+import type { ApiRequest } from '../../../packages/core/kernel/contract/http.ts';
 
 /** The client binary name the host's sentences use (the generated fact, never a literal); the rig never runs one. */
 const BINARY = PRODUCT_BINARIES.client;
@@ -269,22 +269,26 @@ const LOG_TAIL = 6000;
 /** The newest entries kept: a rig that never resets must not grow without bound. */
 const METER_KEEP = 20_000;
 
-/** Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. */
-function meterRoutes(host: RunningHost): RouteMeter {
+/**
+ * Wraps the host's dispatcher (the one object the session layer and the listener both call) so each carried request is metered. Whatever else a
+ * call hands over goes on with it: the owner's yes to a held call is one, and without it a press would run the plain call (docs/bypass.md).
+ */
+export function meterRoutes(host: { readonly dispatcher: Pick<RunningHost['dispatcher'], 'dispatch'> }): RouteMeter {
   let entries: RouteEntry[] = [];
-  const dispatcher = host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  const { dispatcher } = host;
   const dispatch = dispatcher.dispatch.bind(dispatcher);
-  dispatcher.dispatch = async request => {
-    if (request.arrival.kind === 'local') return await dispatch(request);
+  dispatcher.dispatch = async (request, ...rest) => {
+    if (request.arrival.kind === 'local') return await dispatch(request, ...rest);
     let matched: string | undefined;
     const startedAt = Date.now();
-    const response = await dispatch({
+    const metered: ApiRequest = {
       ...request,
       onRoute: route => {
         matched = route;
         request.onRoute?.(route);
       },
-    });
+    };
+    const response = await dispatch(metered, ...rest);
     const answer = finalised(response);
     entries.push({
       route: matched ?? `${request.method} ${request.path}`,

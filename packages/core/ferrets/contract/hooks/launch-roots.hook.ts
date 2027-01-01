@@ -23,6 +23,8 @@ export interface LaunchRootsSource {
    * (docs/browser-mode.md, "Secure mode"). `false` when no project holds it or the project says nothing.
    */
   secureBrowser?(folders: readonly string[]): Promise<boolean>;
+  /** What the registered project holding `folder` (or its real path) is called; none when no project holds it. */
+  projectName?(folders: readonly string[]): Promise<string | undefined>;
 }
 
 /** The one key `launch.roots` is provided under. */
