@@ -121,6 +121,8 @@ export const WatchRowSchema = z.strictObject({
   note: z.string().max(400).optional(),
   /** True when the lead started this watch itself and nobody said yes (`approvedBy` is `self`): it stands on its task, and nobody was asked. */
   startedAlone: z.boolean().optional(),
+  /** Sent by a computer one version older, which counted a watch's messages; nothing reads it. Kept so that a newer app still opens Watches there. */
+  messagesToday: z.number().int().min(0).optional(),
   /** The newest checks first: the Log, bounded. */
   recent: z.array(WatchCheckRowSchema).max(20),
 });
