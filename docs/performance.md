@@ -240,6 +240,9 @@ than sixteen pieces only the part near the reader is ever drawn.
 
 The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
 (`hold-line.tsx`).
+The place a chat is left at is kept as the rows that stood in view and how far under the top edge each began
+(`packages/plugins/conversation/app/chat/rows-in-view.ts`), with the pixels only for when none of them is there: a chat that was left while
+older pieces still had an estimated room would open again at another line.
 
 ## A new message draws itself alone
 
