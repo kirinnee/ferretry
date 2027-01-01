@@ -20,6 +20,7 @@ import { pacedMask } from '../../seams/paced-mask.ts';
 import {
   afterOf,
   aroundOf,
+  newestAfterOf,
   olderOf,
   type OlderDeps,
   searchOf,
@@ -122,13 +123,17 @@ export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
       const beforeId = idQuery(call, 'beforeId');
       const afterId = idQuery(call, 'afterId');
       const max = wholeQuery(call, 'max', 1, MAX_ROWS, MAX_ROWS);
+      const newest = queryValue(call.request, 'newest');
+      if (newest !== undefined && (newest !== 'true' || (after === undefined && afterId === undefined)))
+        throw invalid('query parameter "newest" is "true", beside "after" or "afterId"');
       const up = before === undefined ? undefined : cursorOf('before', before);
       const down = after === undefined ? undefined : cursorOf('after', after);
       const ferret = await known(call);
       // Reading DOWN (`after`, `afterId`) is the mirror image of reading up: the same log and budget, the far side cut.
+      // With `newest` what does not fit one page is answered by the newest page instead.
       if (down !== undefined || afterId !== undefined) {
         const read = await masking(masks =>
-          afterOf(
+          (newest === undefined ? afterOf : newestAfterOf)(
             reads,
             ferret,
             { max, ...(down === undefined ? {} : { after: down }), ...(afterId === undefined ? {} : { afterId }) },
