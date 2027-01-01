@@ -3,6 +3,7 @@
  * shell's `connector` and sealed sessions, Connections' socket walk, and the REAL kernel session layer, with a paired
  * device the kernel admits. Only the network and the timers are scripted. Shared by the router's suites.
  */
+import { onTestFinished } from 'bun:test';
 import type { PairedDaemon } from '@ferretry/app';
 import { connector, fakeDeviceClaims, WebCryptoRelayCrypto } from '@ferretry/app/testing';
 import type { BrowserSocket } from '../../app/adapters/browser-relay-dial.ts';
@@ -104,4 +105,21 @@ export const promptBusyRetries = (timers: HandTimers, random = 0.5): Partial<Car
     random: () => random,
     after: (ms, run) => (waits.includes(ms) ? void setTimeout(run, 0) : timers.after(ms, run)),
   };
+};
+
+/**
+ * Waits until `done` holds, or the test is over (then it says what it was waiting for). A fixed `pause()` is a guess about how
+ * long sealing and delivery take, and a busy server outlasts it.
+ */
+export const until = async (done: () => boolean, what: string): Promise<void> => {
+  let over = false;
+  onTestFinished(() => {
+    over = true;
+  });
+  while (!over && !done()) await new Promise(resolve => setTimeout(resolve, 1));
+  if (over && !done()) console.warn(`router-rig: the test ended while waiting for ${what}`);
+};
+/** True once a deadline of exactly `ms` is armed `count` times: the walk is parked on it. */
+export const armed = (timers: { pending: readonly { ms: number }[] }, ms: number, count = 1): (() => boolean) => {
+  return () => timers.pending.filter(timer => timer.ms === ms).length >= count;
 };

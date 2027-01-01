@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Mounted } from '@ferretry/app/testing';
-import { fakeReachRow, interact } from '@ferretry/app/testing';
+import { fakeReachRow, installManualClock, interact } from '@ferretry/app/testing';
 import {
   bundleOf,
   CIPHER_MARKER,
@@ -372,18 +372,26 @@ describe('(c) send and save', () => {
 
 describe('an offer lives five minutes', () => {
   it('runs out while the person waits: the page says so at that moment and drops the sealed copy', async () => {
-    const { world } = await toSend({
-      target: { [OPEN]: offerOf({ expiresAt: new Date(Date.now() + 120).toISOString() }) },
-    });
-    await click(q('[data-copy-press="1"] button'));
-    expect(q('[data-copy-press="2"]')).not.toBeNull();
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 250));
-    });
-    await settle();
-    expect(q('[data-copy-step="stopped"]')?.textContent).toContain('It ran out at');
-    expect(world.target.calls.map(c => c.route)).not.toContain(FILE);
-    expect(buttonByText('Start again')).not.toBeNull();
+    // The clock is moved by hand: however slow the machine is, the offer lives its five minutes and not one more.
+    const clock = installManualClock();
+    try {
+      const life = 5 * 60_000;
+      const { world } = await toSend({
+        target: { [OPEN]: offerOf({ expiresAt: new Date(Date.now() + life).toISOString() }) },
+      });
+      await click(q('[data-copy-press="1"] button'));
+      await interact(() => clock.advance(life - 1));
+      await settle();
+      expect(q('[data-copy-press="2"]')).not.toBeNull();
+      expect(q('[data-copy-step="stopped"]')).toBeNull();
+      await interact(() => clock.advance(100));
+      await settle();
+      expect(q('[data-copy-step="stopped"]')?.textContent).toContain('It ran out at');
+      expect(world.target.calls.map(c => c.route)).not.toContain(FILE);
+      expect(buttonByText('Start again')).not.toBeNull();
+    } finally {
+      clock.restore();
+    }
   });
 });
 
