@@ -6964,8 +6964,7 @@ describe('WardenAutoMoveService: a pick that did not take comes back as the same
     // Act: the owner picks; it fails
     const refused = await r.service.approve(first, config(), NOW, 'A1', 'claude-c-wrapper');
     for (const action of r.recorded.afters.splice(0)) action();
-    await new Promise<void>(done => setImmediate(done));
-    await r.sweep(NOW + MINUTE);
+    for (let turn = 0; turn < 30; turn += 1) await new Promise<void>(done => setImmediate(done));
 
     // Assert
     should(typeof refused === 'object' && 'refused' in refused).equal(true);
@@ -7037,5 +7036,73 @@ describe('WardenAutoMoveService: the switch "and the other ferrets on this login
 
     // Assert: it is asked about on its own, and not moved
     should(next.recorded.moves).deepEqual([]);
+  });
+});
+
+describe('WardenAutoMoveService: "and the other ferrets" holds for every ferret, whatever the spread says', () => {
+  const marks = () =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c'), runtime('claude-d')],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login', 'claude-d-login'].map(id =>
+        credential(id, {
+          ...(id === 'claude-a-login' ? { allowAutoMove: true } : {}),
+          ...(id === 'claude-a-login'
+            ? {}
+            : { usage: { fiveHour: { usedPercent: { 'claude-b-login': 10, 'claude-c-login': 11, 'claude-d-login': 12 }[id] }, weekly: {} } }),
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+  const RESET_AT = NOW + 5 * HOUR;
+
+  it('should move all four ferrets to the login that was picked, with ONE question in all, when three logins are nearly alike', async () => {
+    // Arrange: four ferrets at one limit, one question; the owner picks the best login for all
+    const ids = ['f1', 'f2', 'f3', 'f4'];
+    const r = subject({ facts: async () => marks() });
+    for (const id of ids) r.recorded.agents.set(id, 'claude-a-wrapper');
+    const fleet = ids.map(id => limited(id, 'rate_limited', 'claude-a-wrapper', RESET_AT));
+    await r.sweep(NOW, config(), fleet);
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper', true);
+
+    // Act
+    const next = subject({ facts: async () => marks(), ledger: r.recorded.ledger, approvals: async () => ({ open: 0, rejected: false }) });
+    for (const id of ids.slice(1)) next.recorded.agents.set(id, 'claude-a-wrapper');
+    await next.sweep(
+      NOW + MINUTE,
+      config(),
+      ids.slice(1).map(id => limited(id, 'rate_limited', 'claude-a-wrapper', RESET_AT)),
+    );
+
+    // Assert: each of the others went to the SAME login, none was asked
+    should(next.recorded.moves.map(move => move.agent)).deepEqual(['claude-b-wrapper', 'claude-b-wrapper', 'claude-b-wrapper']);
+    should(next.recorded.proposed).deepEqual([]);
+  });
+});
+
+describe('WardenAutoMoveService: a refusal about the ferret is said, and the card stays', () => {
+  it('should not mark a login "just failed" nor take the card back when the owner has something open on the ferret', async () => {
+    const marksOff = () =>
+      facts({
+        runtimes: [runtime('claude-a'), runtime('claude-b')],
+        credentials: ['claude-a-login', 'claude-b-login'].map(id =>
+          credential(id, {
+            ...(id === 'claude-a-login' ? { allowAutoMove: true } : { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+          }),
+        ),
+        tools: [tool('claude', true)],
+      });
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => marksOff(), holdFor: () => 'a card of yours is open on it' });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+
+    const refused = await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+
+    should(typeof refused === 'object' && 'refused' in refused).equal(true);
+    should(r.recorded.afters).have.length(0);
+    should(r.recorded.withdrawn).have.length(0);
   });
 });

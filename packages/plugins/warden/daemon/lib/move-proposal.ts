@@ -149,7 +149,12 @@ export function proposalWords(
   /** The logins the owner may pick in the card (best first). Given: the card is a choice, with no command line and no queue of other ferrets. */
   logins?: readonly LoginChoice[],
 ): MoveProposalWords {
-  const options = optionsOf(logins, proposal.from, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
+  const card = optionsOf(logins, proposal.from, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
+  const options = card?.options;
+  const leftOut =
+    card === undefined || card.leftOut < 1
+      ? []
+      : [`${String(card.leftOut)} more login${card.leftOut === 1 ? ' is' : 's are'} on the Move page.`];
   const who = clipAtWord(ferretInTitle(ferret), 22);
   const to = clipAtWord(proposal.to, 18);
   // A login that ended is ONE question for every ferret that stands on it: a Yes moves them all, each once, a No leaves them all.
@@ -213,6 +218,7 @@ export function proposalWords(
             proposal.trigger === 'verdict'
               ? 'This proposed move needs your approval, even between logins marked allowed.'
               : askedLine(reading, why),
+            ...leftOut,
           ],
     recommendation:
       options === undefined
@@ -240,6 +246,9 @@ const readyWords = (login: string, reading: string | undefined): string =>
     ? `\`${login}\` is ready and has room.`
     : `\`${login}\` is ready, but it has ${reading}, so it is not known how much room it has.`;
 
+/** Asks takes twelve lines on a card at most (its MAX_OPTIONS): a row over the real Asks holds the two numbers together. */
+const CARD_LINES = 12;
+
 const OTHERS_TOO = ' and the other ';
 
 /** The label of the press that moves this ferret AND the others standing on its login (one switch on the card). */
@@ -257,11 +266,14 @@ const optionsOf = (
   logins: readonly LoginChoice[] | undefined,
   from: string,
   others: number,
-): MoveProposalWords['options'] | undefined => {
+): { readonly options: NonNullable<MoveProposalWords['options']>; readonly leftOut: number } | undefined => {
   if (logins === undefined || logins.length === 0) return undefined;
   const best = logins.find(login => login.best === true);
-  return [
-    ...logins.map(login => ({
+  // Asks takes twelve lines at most: the two fixed ones (the switch for the others, "Leave it here") come first, the logins fill the rest, the best first.
+  const fixed = (best === undefined || others < 1 ? 0 : 1) + 1;
+  const shown = logins.slice(0, Math.max(1, CARD_LINES - fixed));
+  const options = [
+    ...shown.map(login => ({
       label: login.wrapper.slice(0, 120),
       description: [login.best === true ? 'Most room' : undefined, login.room, login.mark]
         .filter((part): part is string => part !== undefined)
@@ -279,6 +291,7 @@ const optionsOf = (
         ]),
     { label: LEAVE_HERE, description: `It stays on ${from.slice(0, 120)}.` },
   ];
+  return { options, leftOut: logins.length - shown.length };
 };
 
 /** The episode of a question without the mark of why it was asked ({@link SOFT_MARK}): what a Yes, a No and a wait are kept under, so they hold for the end or the limit and not for the way it was asked. */

@@ -16,7 +16,7 @@ const logins = [
   { wrapper: 'claude-c-wrapper', room: '60% left', mark: 'taken out of automatic moves' },
 ];
 
-async function card() {
+async function card(others = 0) {
   const rig = await asksRig({ now: () => new Date(START).toISOString() });
   const api = rig.service().view('warden');
   const owner = rig.service().view('agenda');
@@ -28,7 +28,7 @@ async function card() {
       'Willow',
       'claude-a-wrapper hit its usage limit',
       undefined,
-      0,
+      others,
       undefined,
       { code: 'off' },
       logins,
@@ -76,6 +76,44 @@ describe('the move question is a choice card with the logins in it', () => {
       const seen = await w.agenda.moveApprovals('f1', 'claude-a-wrapper', 0);
       expect(seen.rejected).toBe(true);
       expect(seen.answeredYes).toBeUndefined();
+    } finally {
+      await w.rig.dispose();
+    }
+  });
+});
+
+describe('the move card over the real Asks', () => {
+  const many = Array.from({ length: 14 }, (_, at) => ({
+    wrapper: `claude-${String(at)}-wrapper`,
+    room: '50% left',
+    ...(at === 0 ? { best: true as const } : {}),
+  }));
+
+  test('14 logins and 3 other ferrets are ONE open card, not a refusal', async () => {
+    const rig = await asksRig({ now: () => new Date(START).toISOString() });
+    try {
+      const api = rig.service().view('warden');
+      const agenda = new AsksWardenAgenda(api, new NoticeEntries());
+      await agenda.proposeMove(
+        proposal,
+        proposalWords(proposal, 'Willow', 'claude-a-wrapper hit its usage limit', undefined, 3, undefined, { code: 'off' }, many),
+      );
+      expect((await api.find({ state: ['open'] })).rows).toHaveLength(1);
+    } finally {
+      await rig.dispose();
+    }
+  });
+
+  test('a pick "and the other ferrets" names the LOGIN it goes to', async () => {
+    const w = await card(2);
+    try {
+      await w.owner.answer(
+        w.id,
+        { effect: 'choose', choice: 'claude-b-wrapper and the other 2 ferrets' },
+        { requestId: 'pick-all', by: 'host' },
+      );
+      const seen = await w.agenda.moveApprovals('f1', 'claude-a-wrapper', 0, w.id);
+      expect(seen.answeredYes?.chose).toBe('claude-b-wrapper');
     } finally {
       await w.rig.dispose();
     }
