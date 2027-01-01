@@ -11,7 +11,7 @@
  * - The first notice is silent. It buzzes at {@link BUZZ_AT_MS} (10 minutes) left for each unresolved login.
  */
 
-import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 
 export const ASK_AHEAD_MS = 30 * 60 * 1_000;
 export const BUZZ_AT_MS = 10 * 60 * 1_000;
@@ -75,11 +75,10 @@ export function askWords(
   endsAt: string,
 ): { readonly title: string; readonly premise: string } {
   const first = items.toSorted((a, b) => a.expiresAt - b.expiresAt)[0]?.label ?? '';
+  // Short on purpose: the name has what is left of the title, which is thirty characters either way.
+  const rest = items.length === 1 ? "'s sign-in ends soon" : ` and ${String(items.length - 1)} more: sign in`;
   return {
-    title:
-      items.length === 1
-        ? `${clipAtWord(first, 30)}'s sign-in ends soon`
-        : `${clipAtWord(first, 20)} and ${String(items.length - 1)} more sign-in${items.length === 2 ? '' : 's'} end soon`,
+    title: `${clipAtWord(first, NOTICE_TITLE_LENGTH - rest.length)}${rest}`,
     premise: `Sign in again before ${endsAt} so ferrets keep working.`,
   };
 }
