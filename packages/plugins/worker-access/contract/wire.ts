@@ -29,13 +29,16 @@ const MinutesSchema = z.number().int().min(1).max(YES_MAX_MINUTES);
 const Sentence = z.string().min(1).max(600);
 const Ms = z.number().int().min(0);
 
-/** What a worker says of itself. Its own words: `reaches` is the person's line, kept there. */
+/** A worker as a person and a ferret are told of it. Its own words but for `name`: `reaches` is the person's line, kept there. */
 export const WorkerCardSchema = z.strictObject({
   id: PairedDeviceIdSchema,
+  /** The name it was ADDED under, which it can not change: what it is called everywhere, and found by. This machine's word, and not signed. */
   name: z.string(),
+  /** What it calls itself today. This one stands in the signed words, so a page shows it wherever it is not `name`. */
+  itself: z.string(),
   user: z.string(),
   reaches: z.string(),
-  /** The end of its id, when another connected computer bears the same name. */
+  /** The end of its id, when another connected computer bears one of its two names. */
   sign: z.string().max(8).optional(),
 });
 export type WorkerCard = z.infer<typeof WorkerCardSchema>;
@@ -178,10 +181,19 @@ export const ViewAnswerSchema = z.strictObject({
 });
 export type ViewAnswer = z.infer<typeof ViewAnswerSchema>;
 
+/** What a worker says of itself to one press, sign for sign: the words that are signed. */
+export const WorkerSaysSchema = z.strictObject({
+  id: PairedDeviceIdSchema,
+  name: z.string(),
+  user: z.string(),
+  reaches: z.string(),
+});
+export type WorkerSays = z.infer<typeof WorkerSaysSchema>;
+
 /** One press: the worker draws a number for it and says what it is. */
 export const PressRequestSchema = z.strictObject({ press: OnceSchema });
 export const PressAnswerSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('number'), number: OnceSchema, worker: WorkerCardSchema }),
+  z.strictObject({ kind: z.literal('number'), number: OnceSchema, worker: WorkerSaysSchema }),
   RefusedSchema,
 ]);
 export type PressAnswer = z.infer<typeof PressAnswerSchema>;

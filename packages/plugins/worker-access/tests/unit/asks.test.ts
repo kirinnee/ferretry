@@ -52,6 +52,8 @@ describe('the question on the agenda', () => {
         relay: true,
       })),
     );
+    // And the longest name one can be added under.
+    for (const id of [OFFICE, LAB]) given.addedAs[id] = 'a'.repeat(100);
     await given.access.start();
     // The stub refuses words that break a rule, so an answer of this kind is the proof.
     for (const ferret of [OTHER, WILLOW]) {
