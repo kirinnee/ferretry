@@ -124,7 +124,8 @@ line, and before this a launch brief was typed into the hook review.
 every 10 seconds. In each round, after the looks that are due, the computer asks tmux one question for all its terminals: when
 did each last draw? A quiet one that drew since its last look is looked at in that round, so a permission prompt or a dialog of a ferret that stood quiet is
 known on the next round, and a structured question, which a second look reads, a round or two later. No screen is read for
-this. When tmux does not answer within half a second, or keeps no such time, the 10 seconds stay, and the log says so once. A
+this. A terminal that only repaints the same picture brings five such looks in a row and then waits its 10 seconds like a still
+one, until the picture changes or it stands still. When tmux does not answer within half a second, or keeps no such time, the 10 seconds stay, and the log says so once. A
 ferret with no tmux terminal is not in that answer: its turn is looked at as before.
 
 ## Answering

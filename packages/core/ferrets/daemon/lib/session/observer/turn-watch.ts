@@ -23,12 +23,19 @@ export function nextLookDelayMs(delayMs: number, quiet: boolean): number {
   return Math.min(TURN_WATCH_QUIET_MAX_MS, Math.max(TURN_WATCH_INTERVAL_MS, delayMs) + TURN_WATCH_INTERVAL_MS);
 }
 
+/** So many looks a pane that drew may bring while its picture stays the same; then it waits like a still one until that changes. */
+const REPAINTS_MAX = 5;
+
 /** What a session's pace remembers: how long it waits, when it is next due, the frame and facts it last saw. */
 interface Pace {
   readonly delayMs: number;
   readonly dueMs: number;
   readonly frame: string | undefined;
   readonly facts: string;
+  /** How many looks in a row were brought by a pane that drew and showed the same picture again. */
+  readonly repaints: number;
+  /** Whether the pane drew since its last look and was left to its wait all the same. */
+  readonly drew: boolean;
 }
 
 /** The ports the paced watch reads through: today's turn ports, plus the hand-back to the loop and the failure sink. */
@@ -112,7 +119,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
  * whose look decided nothing waits one tick longer before its next look, up to 10 s; a recorded fact that moves — a
  * recorded turn, a send that recorded `working` — brings it back to 2 s at once. So does a pane that DREW since its last
  * look, when the host can say so for all panes in one question ({@link PacedTurnPorts.drewAt}), asked after the looks that are
- * due: a ferret that stood quiet and asks is looked at on the next tick. Where nobody can say, a redraw is seen at the next look
+ * due: a ferret that stood quiet and asks is looked at on the next tick. One that only repaints the same picture is left to its
+ * wait after {@link REPAINTS_MAX} such looks, until the picture changes or it stands still for a whole wait. Where nobody can say, a redraw is seen at the next look
  * that is due. A short turn that starts and ends inside a wait is never SEEN at work, but it is told once at the look after it,
  * from the transcript ({@link PacedTurnPorts.passed}); GAP(observer): only for a harness whose transcript is read here.
  * A session the tick could not decide (a damaged document) waits the full 10 s, not one tick. A pane that is drawing (a spinner, a
@@ -157,9 +165,9 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     const sessions = await this.ports.sessions();
     const changed = new Map<SessionId, TurnStateChange>();
     const failures = new Map<SessionId, string>();
-    const look = async (session: TurnWatchSession): Promise<void> => {
+    const look = async (session: TurnWatchSession, drew: boolean): Promise<void> => {
       try {
-        const change = await this.watch(session);
+        const change = await this.watch(session, drew);
         if (change !== undefined) changed.set(session.id, change);
       } catch (error) {
         failures.set(session.id, message(error));
@@ -170,12 +178,12 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     const waiting: TurnWatchSession[] = [];
     for (const session of sessions) {
       if (this.waits(session)) waiting.push(session);
-      else await look(session);
+      else await look(session, false);
       await this.ports.yieldToLoop();
     }
     // Only now who drew is asked: a slow answer never holds up a look that is due.
     for (const session of await this.drewAmong(waiting)) {
-      await look(session);
+      await look(session, true);
       await this.ports.yieldToLoop();
     }
     const roster = new Set(sessions.map(session => session.id));
@@ -200,7 +208,8 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
 
   /**
    * The waiting sessions whose pane drew at or after the SECOND of its last look. The times are whole seconds, so a pane that
-   * drew in the very second it was looked at counts too: it is looked at once more, and never missed.
+   * drew in the very second it was looked at counts too: it is looked at once more, and never missed. One that only repaints
+   * the same picture ({@link REPAINTS_MAX}) is left to its wait.
    */
   private async drewAmong(waiting: readonly TurnWatchSession[]): Promise<readonly TurnWatchSession[]> {
     if (this.ports.drewAt === undefined || waiting.length === 0) return [];
@@ -208,7 +217,11 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     return waiting.filter(({ id }) => {
       const drewAt = times?.get(id);
       const lookedMs = this.lookedAt.get(id);
-      return drewAt !== undefined && lookedMs !== undefined && drewAt >= Math.floor(lookedMs / 1_000);
+      if (drewAt === undefined || lookedMs === undefined || drewAt < Math.floor(lookedMs / 1_000)) return false;
+      const pace = this.paces.get(id);
+      if (pace === undefined || pace.repaints < REPAINTS_MAX) return true;
+      this.paces.set(id, { ...pace, drew: true });
+      return false;
     });
   }
 
@@ -243,6 +256,8 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       dueMs: nowMs + TURN_WATCH_QUIET_MAX_MS - TURN_WATCH_INTERVAL_MS / 2,
       frame: previous?.frame,
       facts: factsKey(session.state),
+      repaints: previous?.repaints ?? 0,
+      drew: false,
     });
   }
 
@@ -296,7 +311,7 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     } catch {}
   }
 
-  private async watch(session: TurnWatchSession): Promise<TurnStateChange | undefined> {
+  private async watch(session: TurnWatchSession, drew: boolean): Promise<TurnStateChange | undefined> {
     const live = isTurnStatus(session.state.status);
     const nowMs = Date.parse(this.ports.clock.now());
     const facts = factsKey(session.state);
@@ -336,6 +351,9 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       dueMs: nowMs + delayMs - TURN_WATCH_INTERVAL_MS / 2,
       frame: wokenSince ? undefined : frame,
       facts,
+      // A look whose time had come, with nothing drawn since the one before: the pane stood still, so the count starts anew.
+      repaints: !quiet ? 0 : drew ? pace.repaints + 1 : pace.drew ? pace.repaints : 0,
+      drew: false,
     });
     if (step.passed !== undefined) {
       try {
