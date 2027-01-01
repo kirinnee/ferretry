@@ -9,7 +9,7 @@ import { useLayoutMode } from '@ferretry/app/ui';
 import { useContext, useRef, useState } from 'react';
 import { AskStepsContext, stepEntries } from './ask-steps.tsx';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
-import { Button, ContextMenu, useRulesEntry, useSheetMenu } from '../../shell.ts';
+import { Button, ContextMenu, useSheetMenu } from '../../shell.ts';
 import type { WaitOffer } from '../../../contract/index.ts';
 
 interface AskToolsProps {
@@ -34,8 +34,6 @@ interface AskToolsProps {
   readonly onNotNeeded?: (() => void) | undefined;
   /** The answer is on its way: nothing else is pressed. */
   readonly disabled: boolean;
-  /** The ferret whose item this is: "Rules (N)" in the menu opens its rules. */
-  readonly ferret?: string | undefined;
 }
 
 export function AskTools({
@@ -51,7 +49,6 @@ export function AskTools({
   onChanges,
   onNotNeeded,
   disabled,
-  ferret,
 }: AskToolsProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ readonly x: number; readonly y: number } | null>(null);
@@ -59,7 +56,6 @@ export function AskTools({
   const phone = useLayoutMode() === 'drawer';
   const openMenu = useSheetMenu();
   const steps = useContext(AskStepsContext);
-  const rules = useRulesEntry(ferret);
   const items = [
     ...(!phone || openMenu === undefined ? [] : [{ key: 'menu', label: 'Menu', onSelect: openMenu }]),
     ...(phone ? stepEntries(steps) : []),
@@ -85,7 +81,6 @@ export function AskTools({
               }))),
         ]),
     ...(onAskAbout === undefined ? [] : [{ key: 'ask', label: 'Ask about this', onSelect: onAskAbout }]),
-    ...(rules === undefined ? [] : [{ key: 'rules', label: `Rules (${String(rules.count)})`, onSelect: rules.open }]),
     ...(onChanges === undefined ? [] : [{ key: 'changes', label: 'What changed', onSelect: onChanges }]),
     { key: 'link', label: 'Copy link', onSelect: onCopyLink },
     ...(onNotNeeded === undefined
