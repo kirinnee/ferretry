@@ -371,7 +371,7 @@ export class WatchTimer {
       if ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' || !(await this.readsAllowed(row)))
         return false;
       // A runtime with walls runs only the bounded look: a command is never spawned for it outside them. What cannot be read now is no check this time.
-      if ((await this.wallsOf(row)).walls !== 'open') {
+      if ((await this.wallsOf(row, folder)).walls !== 'open') {
         if (!isLook(row.spec, folder)) return false;
         stands = 'look';
       }
@@ -386,10 +386,10 @@ export class WatchTimer {
     return same && stands;
   }
 
-  /** The walls this watch runs behind: a look at GitHub goes through Ferretry's account, never a shell, so it has none. */
-  private async wallsOf(row: WatchRecord): Promise<Awaited<ReturnType<typeof wallsOfBoth>>> {
+  /** The walls this watch runs behind: a look at GitHub goes through Ferretry's account, never a shell, so it has none. Only a command goes on with a starter nobody can read. */
+  private async wallsOf(row: WatchRecord, folder: string): Promise<Awaited<ReturnType<typeof wallsOfBoth>>> {
     if (row.spec.probe.kind === 'github') return { walls: 'open', of: 'woken' };
-    return await wallsOfBoth(this.deps.walled, row.lead as FerretId, row.creator, true);
+    return await wallsOfBoth(this.deps.walled, row.lead as FerretId, row.creator, !isLook(row.spec, folder));
   }
 
   /** Can this approved row run now? A lead that is gone stops its watch here (nothing to wake); everything else that stops it is silent. */
@@ -454,7 +454,7 @@ export class WatchTimer {
         return false;
       }
     }
-    const { walls, of } = await this.wallsOf(row);
+    const { walls, of } = await this.wallsOf(row, folder);
     // What cannot be read now is no check this time for a command, and nothing is written; a look needs no shell and goes on.
     if (walls === 'unknown' && !isLook(row.spec, folder)) return false;
     if (walls === 'walls' && !isLook(row.spec, folder)) {

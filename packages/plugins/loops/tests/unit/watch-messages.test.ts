@@ -260,6 +260,85 @@ describe('a watch that finds something at every check, once a minute for an hour
     expect(broken()[1]?.message).toContain('It came back once since you were last told of it.');
   });
 
+  /** The messages of three hours, one check a minute, to a lead that is done with each at once. */
+  const threeHours = async (
+    watch: Parameters<typeof spec>[0],
+    seen: (n: number) => Parameters<typeof quiet>[1],
+    filters?: NonNullable<Parameters<typeof timerRig>[0]>['filters'],
+  ) => {
+    const r = await timerRig(filters === undefined ? {} : { filters });
+    await r.start('F1', spec({ everySec: 60, ...watch }), true);
+    let n = 0;
+    r.script(() => {
+      n += 1;
+      return { startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, seen(n)) };
+    });
+    for (let i = 0; i < 180; i += 1) {
+      await r.fire();
+      r.time.advance(60_000);
+    }
+    return r;
+  };
+
+  test('a check that cannot say is one message a day, one an hour when it comes and goes, and says what to do', async () => {
+    const over = { rules: [{ kind: 'threshold' as const, op: 'above' as const, limit: 500 }] };
+    const never = await threeHours(over, () => ({ text: 'no number' }));
+    expect(never.woke).toHaveLength(1);
+    expect(never.woke[0]?.message).toContain(
+      'start the watch again with a rule that fits, or let the check print less.',
+    );
+    expect(never.woke[0]?.message).toContain('fy watch heard F1');
+    const cut = await threeHours({ rules: [{ kind: 'contains', text: 'ERROR', ignoreCase: false }] }, () => ({
+      text: 'long',
+      truncated: true,
+    }));
+    expect(cut.woke).toHaveLength(1);
+    const unsteady = await threeHours(over, n => (n % 2 === 0 ? { value: 1 } : { text: 'x' }));
+    expect(unsteady.woke).toHaveLength(3);
+    expect(unsteady.woke[1]?.message).toContain('It came back 30 times since you were last told of it.');
+    // Heard: told again at once.
+    await heard(never, 'heard-doubt');
+    await never.fire();
+    expect(never.woke).toHaveLength(2);
+    // A limit that is passed is another thing than an answer without a number.
+    never.script(() => ({
+      startedAtMs: never.time.clock.nowMs(),
+      observation: quiet(never.time.clock, { value: 600 }),
+    }));
+    never.time.advance(60_000);
+    await never.fire();
+    expect(never.woke).toHaveLength(3);
+  });
+
+  test('an API or a model that says "wake" at every check is one message an hour, with how often it said so', async () => {
+    const api = await threeHours(
+      { rules: [], decisionApi: true },
+      () => ({ text: 'x' }),
+      async () => ({
+        api: { verdict: 'wake', confidence: 0.95 },
+      }),
+    );
+    expect(api.woke).toHaveLength(3);
+    expect(api.woke[0]?.message).not.toContain('since you were last told');
+    expect(api.woke[1]?.message).toContain('It said so 59 times more since you were last told.');
+    expect(api.woke[1]?.message).toContain('once an hour at most');
+    const model = await threeHours(
+      { rules: [], modelFilter: true },
+      () => ({ text: 'x' }),
+      async () => ({
+        model: { verdict: 'wake', confidence: 0.95 },
+      }),
+    );
+    expect(model.woke).toHaveLength(3);
+    // The next hour's message, then "heard": the next one is told at once.
+    await api.fire();
+    expect(api.woke).toHaveLength(4);
+    await heard(api, 'heard-api');
+    api.time.advance(60_000);
+    await api.fire();
+    expect(api.woke).toHaveLength(5);
+  });
+
   test('a lead that never ends its turn hears what was kept after an hour, as one message', async () => {
     const r = await hour('changed', 1_000, n => ({ text: String(n) }));
     expect(r.woke).toHaveLength(1);

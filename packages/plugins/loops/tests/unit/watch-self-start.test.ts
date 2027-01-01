@@ -784,6 +784,26 @@ describe('a watch that wakes a ferret below its starter runs behind the walls of
     expect((await r.store.get('F1'))?.state).toBe('active');
   });
 
+  for (const [kind, target] of [
+    ['file', 'logs/shop.txt'],
+    ['http', 'https://example.com/shop'],
+  ] as const)
+    test(`a look (${kind}) stays a look while its starter has walls or can not be read: it is never read without bounds`, async () => {
+      const r = await rig({ above, walled: ['fy-other'] });
+      await r.service.start(OTHER, 'q1', 'F1', {
+        spec: { ...within(), probe: { kind, target, timeoutSec: 10 } } as never,
+      });
+      const row = (await r.store.get('F1'))!;
+      expect(row.approvedBy).toBe('self');
+      const folder = r.folderOf()!;
+      const approved = { task: 'F1', spec: row.spec, lead: row.lead, folder, generation: row.generation } as never;
+      const stands = async (walls: 'walls' | 'unknown' | 'open') => {
+        r.setWalls(walls, 'fy-other');
+        return await r.timer.stillApproved(approved, folder);
+      };
+      expect([await stands('walls'), await stands('unknown'), await stands('open')]).toEqual(['look', 'look', 'free']);
+    });
+
   test('at the start a starter that can not be read waits for the yes, and so does a check while the one it wakes can not be read', async () => {
     const r = await rig({ above, unreadable: 'fy-other' });
     await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
