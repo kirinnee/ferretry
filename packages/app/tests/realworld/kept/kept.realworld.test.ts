@@ -55,7 +55,7 @@ interface Row extends Timing {
 }
 const rows: Row[] = [];
 const line = (row: Row): string =>
-  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB`;
+  `KEPT ${row.name} | first ${row.firstMs ?? '-'} | filled ${row.filledMs ?? '-'} | wanted ${row.wantedMs ?? '-'} | loader ${row.loaderMs} | shift ${row.shift} | asks ${row.asks} | ${Math.round(row.bytes / 1024)} KB${row.drawn === '' ? '' : ` | drawings ${row.drawn}`}`;
 
 /** A long conversation: a thousand messages, every tenth with a table, a list and code. */
 const messages = (count: number): readonly string[] =>
@@ -98,6 +98,8 @@ const plainMessages = (count: number): readonly string[] =>
 /** What the chat is made of. */
 const someMessages = HEAVY.has('plain') ? plainMessages : HEAVY.has('drawn') || HEAVY.has('long') ? drawnMessages : messages;
 const talkOfLength = (): readonly string[] => someMessages(HEAVY.has('long') ? 4000 : 1000);
+/** The drawing of a chart part. */
+const CHART = '[class*="chart"] svg';
 /** How often a chat with 20 new messages is opened again, for a comparison of two versions. */
 const TIMES = Number(process.env.FY_REALWORLD_KEPT_TIMES ?? 0);
 
@@ -354,7 +356,7 @@ for (const road of ROADS)
           const last = `NEW-${road}-${width}-${time}`;
           talkOf(world).transcript.append([...someMessages(20), `${last} there is more to read`]);
           await sleep(4000);
-          await measure(`news time ${time}`, width, { go: chat, region: words.region, want: last }, 300);
+          await measure(`news time ${time}`, width, { go: chat, region: words.region, want: last, drawings: CHART }, 300);
         }
         if (TIMES === 0 && (`${road}-${width}-chat`.includes(ONLY) || ONLY.includes('chat'))) {
           // Somebody who reads further up stays at their line while twenty more come in below.

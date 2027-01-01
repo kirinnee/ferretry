@@ -14,6 +14,8 @@ interface Look {
 }
 
 interface Watched {
+  /** How many drawings stood in the region, each time the number changed, until the watch ended. */
+  readonly drawings: readonly { readonly at: number; readonly count: number }[];
   readonly before: string;
   readonly looks: readonly Look[];
   readonly shifts: readonly { readonly at: number; readonly value: number }[];
@@ -31,6 +33,8 @@ export interface Timing {
   /** Layout shift after the first words. */
   readonly shift: number;
   readonly words: string;
+  /** When each drawing stood, press to frame, as `count@ms`; empty where none was looked for. */
+  readonly drawn: string;
 }
 
 export interface Press {
@@ -40,6 +44,8 @@ export interface Press {
   /** Where the answer stands; the last visible match. */
   readonly region: string;
   readonly want?: string;
+  /** What a drawing is, as a selector: when each stood there is said beside the words. */
+  readonly drawings?: string;
   readonly watchMs: number;
 }
 
@@ -55,6 +61,7 @@ const install = (): void => {
   (globalThis as Record<string, unknown>).__fyPress = (given: Press): Promise<Watched> =>
     new Promise((resolve, reject) => {
       const looks: Look[] = [];
+      const drawings: { at: number; count: number }[] = [];
       const read = (): { text: string; loaders: number } => {
         const region = visible(given.region).at(-1) as HTMLElement | undefined;
         if (region === undefined) return { text: '', loaders: 0 };
@@ -76,6 +83,11 @@ const install = (): void => {
       observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
       const look = (): void => {
         const at = performance.now() - zero;
+        if (given.drawings !== undefined && changed) {
+          const count = visible(given.region).at(-1)?.querySelectorAll(given.drawings).length ?? 0;
+          if (count !== drawings.at(-1)?.count) drawings.push({ at, count });
+          if (found) changed = false;
+        }
         if (changed && !found) {
           changed = false;
           const now = read();
@@ -89,7 +101,7 @@ const install = (): void => {
         if (at < given.watchMs) requestAnimationFrame(look);
         else {
           observer.disconnect();
-          resolve({ before, looks, shifts });
+          resolve({ before, looks, shifts, drawings });
         }
       };
       if (given.click !== undefined) {
@@ -121,7 +133,7 @@ const steady = (text: string): string =>
     .replace(/\s+/gu, ' ')
     .trim();
 
-export const timingOf = ({ before, looks, shifts }: Watched, want?: string): Timing => {
+export const timingOf = ({ before, looks, shifts, drawings }: Watched, want?: string): Timing => {
   let filled: number | null = null;
   let previous = steady(before);
   for (const look of looks) {
@@ -142,6 +154,7 @@ export const timingOf = ({ before, looks, shifts }: Watched, want?: string): Tim
         shifts.filter(each => first !== undefined && each.at > first.at).reduce((sum, each) => sum + each.value, 0) * 1e4,
       ) / 1e4,
     words: steady(looks.at(-1)?.text ?? '').slice(0, 160),
+    drawn: drawings.map(each => `${String(each.count)}@${String(Math.round(each.at))}`).join(' '),
   };
 };
 
