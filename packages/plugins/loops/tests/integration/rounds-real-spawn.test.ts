@@ -5,7 +5,7 @@
  * repository. The decisions the runner makes on these answers are the unit tier's; this file proves the answers are real.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RootHandle } from '@ferretry/kernel/contract';
@@ -197,6 +197,27 @@ describe('a checkpoint runs on the exact commit, whatever the folder does', () =
     await snapshot.value.close();
     expect(git(folder, 'worktree', 'list')).not.toContain('fy-round-check');
   });
+
+  test.each(['a hook', 'a watcher'])(
+    '%s the repository names does not run when Ferretry makes the checkout',
+    async kind => {
+      const { commands, folder } = fixture();
+      const sha = commit(folder);
+      const mark = join(folder, 'ran');
+      const program = join(folder, '.git', kind === 'a hook' ? 'hooks/post-checkout' : 'watcher');
+      mkdirSync(join(folder, '.git', 'hooks'), { recursive: true });
+      writeFileSync(program, `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 });
+      if (kind === 'a watcher') git(folder, 'config', 'core.fsmonitor', program);
+      // It is a real one: git runs it for a checkout that is not ours.
+      git(folder, 'worktree', 'add', '-q', '--detach', join(folder, 'theirs'), sha);
+      expect(existsSync(mark)).toBe(true);
+      rmSync(mark);
+      const snapshot = await commands.open('fy-lead', folder, sha);
+      if (!snapshot.ok) throw new Error(snapshot.error);
+      expect(existsSync(mark)).toBe(false);
+      await snapshot.value.close();
+    },
+  );
 
   test('a commit that is not in the repository is a sentence, never a run on something else', async () => {
     const { commands, folder } = fixture();
