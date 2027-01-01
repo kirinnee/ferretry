@@ -17,7 +17,7 @@
  * crossing, not on every intermediate pixel of a drag.
  */
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 export type LayoutMode = 'drawer' | 'rail' | 'full';
 
@@ -36,23 +36,49 @@ export const layoutModeForWidth = (width: number): LayoutMode => {
 const readLayoutMode = (): LayoutMode =>
   typeof window === 'undefined' ? 'full' : layoutModeForWidth(window.innerWidth);
 
-export function useLayoutMode(): LayoutMode {
-  const [mode, setMode] = useState<LayoutMode>(readLayoutMode);
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
+/**
+ * ONE ANSWER FOR THE WHOLE WINDOW, read when the first component asks and again only on a crossing. To say how wide a window is, a browser lays the
+ * page out first; every component that read the width itself at its mount made a page that had just been drawn be laid out once more.
+ */
+const listeners = new Set<() => void>();
+let known: LayoutMode | undefined;
+let leave: (() => void) | undefined;
+
+const crossed = (): void => {
+  const mode = readLayoutMode();
+  if (mode === known) return;
+  known = mode;
+  for (const listener of [...listeners]) listener();
+};
+
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  if (leave === undefined && typeof window !== 'undefined' && window.matchMedia) {
     const queries = [
       window.matchMedia(`(max-width: ${DRAWER_MAX - 1}px)`),
       window.matchMedia(`(max-width: ${RAIL_MAX - 1}px)`),
     ];
-    const onCrossing = () => setMode(readLayoutMode());
-    for (const query of queries) query.addEventListener('change', onCrossing);
-    // One read after mount: a hard load at a width the initial state guessed
-    // from `window.innerWidth` is already correct, but a restored window size
-    // is not.
-    onCrossing();
-    return () => {
-      for (const query of queries) query.removeEventListener('change', onCrossing);
+    for (const query of queries) query.addEventListener('change', crossed);
+    leave = () => {
+      for (const query of queries) query.removeEventListener('change', crossed);
     };
-  }, []);
-  return mode;
-}
+    // A window whose size was restored since the first read.
+    crossed();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    leave?.();
+    leave = undefined;
+    known = undefined;
+  };
+};
+
+const current = (): LayoutMode => {
+  // Without a crossing to be told of, nothing is kept: each look is a read.
+  if (leave === undefined) return readLayoutMode();
+  known ??= readLayoutMode();
+  return known;
+};
+
+export const useLayoutMode = (): LayoutMode => useSyncExternalStore(subscribe, current, () => 'full');
