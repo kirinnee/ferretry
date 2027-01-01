@@ -10,6 +10,7 @@ import {
   REACHES_REFUSED,
   REMOTES_PROTOCOL,
   type SignedWords,
+  type YesAllows,
   type YesKey,
   yesKeyText,
 } from '../../../contract/index.ts';
@@ -25,7 +26,7 @@ const SELF = { worker: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA', name: 'office-box'
 const ASK = { ferret: 'mabc1234-0011aabb', minutes: 240, why: 'Read why the database is slow.' };
 const PRESS = 'press00000000001';
 
-async function worker(self = SELF) {
+async function worker(self = SELF, can: readonly YesAllows[] = ['run', 'terminal']) {
   const passkey = await ownerPasskey();
   const now = { ms: 1_000 };
   let keys: readonly YesKey[] = [passkey.key];
@@ -34,6 +35,7 @@ async function worker(self = SELF) {
     new OwnersYes({
       self: who,
       keys: () => keys,
+      can,
       check: checkYes,
       random: () => {
         drawn += 1;
@@ -99,6 +101,55 @@ describe('the owner’s yes at the worker', () => {
     world.keep([]);
     expect(world.owner.stillKnown(world.passkey.key)).toBe(false);
     expect(await pressed(world)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ['all the card said, in its order', ['run', 'terminal'], ['run', 'terminal'], true],
+    ['less than this worker can', ['run'], ['run'], true],
+    ['more than was signed', ['run'], ['run', 'terminal'], false],
+    ['less than was signed', ['run', 'terminal'], ['run'], false],
+    ['no list, where one was signed', ['run', 'terminal'], undefined, false],
+    ['the same in another order', ['terminal', 'run'], ['terminal', 'run'], false],
+    ['a name twice', ['run', 'run'], ['run', 'run'], false],
+    ['nothing', [], [], false],
+    ['a name this worker does not know', ['run', 'sing'], ['run', 'sing'], false],
+  ] as const)('what it allows is what was signed: %s', async (_case, signed, sent, holds) => {
+    const { owner, passkey } = await worker();
+    const own = await owner.number(PRESS);
+    const proof = await passkey.sign({
+      for: 'use',
+      worker: SELF.worker,
+      ...own,
+      ...ASK,
+      allows: signed as readonly YesAllows[],
+    });
+    const verdict = await owner.run(PRESS, sent === undefined ? ASK : { ...ASK, allows: sent }, proof);
+    expect(verdict).toMatchObject(holds ? { ok: true, allows: sent } : { ok: false, sentence: expect.any(String) });
+  });
+
+  test('a list with something this worker was not started for is refused whole, and says so', async () => {
+    const { owner, passkey } = await worker(SELF, ['run']);
+    const allows = ['run', 'terminal'] as const;
+    const proof = await passkey.sign({
+      for: 'use',
+      worker: SELF.worker,
+      ...(await owner.number(PRESS)),
+      ...ASK,
+      allows,
+    });
+    expect(await owner.run(PRESS, { ...ASK, allows }, proof)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('was not started for'),
+    });
+  });
+
+  test('a yes from before there was a list allows commands alone, and can not be sent as one with a list', async () => {
+    const { owner, passkey } = await worker();
+    const sign = async () =>
+      await passkey.sign({ for: 'run', worker: SELF.worker, ...(await owner.number(PRESS)), ...ASK });
+    expect(await owner.run(PRESS, ASK, await sign())).toMatchObject({ ok: true, allows: ['run'] });
+    for (const allows of [['run'], ['run', 'terminal']] as const)
+      expect(await owner.run(PRESS, { ...ASK, allows }, await sign())).toMatchObject({ ok: false });
   });
 
   test('what an unlock signs, 32 bytes of a daemon’s choosing, is no yes', async () => {

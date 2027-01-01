@@ -249,6 +249,16 @@ describe('this side of the commands', () => {
     expect(commands.workers()[0]?.reaches).toBe('office');
   });
 
+  test('what a yes allows goes to the worker as it was signed, and an older worker is sent no such field', () => {
+    const { commands, link } = world();
+    const far = link();
+    const yes = { press: 'press00000000001', ferret: 'f1', minutes: 60, why: 'look', proof };
+    void commands.yes('w1', yes);
+    expect(far.heard.at(-1)).toEqual({ t: 'yes', ...yes });
+    void commands.yes('w1', { ...yes, press: 'press00000000002', allows: ['run', 'terminal'] });
+    expect(far.heard.at(-1)).toEqual({ t: 'yes', ...yes, press: 'press00000000002', allows: ['run', 'terminal'] });
+  });
+
   test('a press nobody answers is not known, and an answer of another kind is no yes', async () => {
     const { commands, link, clock } = world();
     const far = link();

@@ -28,17 +28,18 @@ export class CommandLog {
   ): Promise<{ readonly rows: CommandRow[]; readonly more: boolean }> {
     const lines = (await this.#lines(worker)).slice(-TAIL_LINES);
     const ends = new Map(lines.flatMap(line => (line.line === 'over' ? [[line.run, line.end] as const] : [])));
-    const sent = lines.flatMap(line => (line.line === 'sent' ? [line] : [])).reverse();
+    const sent = lines.flatMap(line => (line.line === 'over' ? [] : [line])).reverse();
     const from = before === undefined ? 0 : sent.findIndex(line => line.run === before) + 1;
     return {
-      rows: sent.slice(from, from + most).map(({ run, at, ferret, ferretName, command, dir }) => {
+      rows: sent.slice(from, from + most).map(line => {
+        const { run, at, ferret, ferretName, dir } = line;
         const end = ends.get(run);
         return {
           run,
           at,
           ferret,
           ferretName,
-          command,
+          ...(line.line === 'sent' ? { command: line.command } : { command: [], terminal: line.terminal }),
           ...(dir === undefined ? {} : { dir }),
           ...(end === undefined ? {} : { end }),
         };

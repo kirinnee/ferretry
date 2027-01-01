@@ -114,7 +114,7 @@ describe('the worker’s end of the commands', () => {
     world.link.stop();
     await settle();
     expect(world.ended.map(({ prefix }) => prefix)).toContain('own.f1.1.');
-    expect(world.server.running).toBe(0);
+    expect(world.server.running.run).toBe(0);
     expect(world.server.grantOf('f1')).toBeDefined();
   });
 
@@ -129,6 +129,65 @@ describe('the worker’s end of the commands', () => {
     // One second at most: the last output of what just ended may still come.
     await world.pass(1_000);
     expect(world.timersLeft()).toBe(0);
+  });
+
+  test('what else runs under a yes: only what it covers, and every end there is reaches it', async () => {
+    const world = commandWorker();
+    const { server } = world;
+    const far = world.link();
+    const begin = (id: string, what: 'run' | 'terminal' = 'terminal') => {
+      const ends = { count: 0 };
+      const end = (): void => {
+        ends.count += 1;
+      };
+      return { ends, under: server.begin('f1', what, id, end) };
+    };
+    expect(server.refusal('f1', 'terminal')).toContain('knows of no yes');
+    far.tell(yesFrame('f1', 60));
+    await settle();
+    // A yes with no list is one for commands.
+    expect(server.refusal('f1', 'run')).toBeUndefined();
+    expect(server.refusal('f1', 'terminal')).toContain('does not cover terminals');
+    expect(begin('terminal00000001').under).toBeUndefined();
+
+    far.tell(yesFrame('f1', 60, ['run', 'terminal']));
+    await settle();
+    expect(world.said.at(-1)).toContain('60 minutes: commands, terminals.');
+    const [one, two] = [begin('terminal00000002'), begin('terminal00000003')];
+    expect(one.under?.mark).toMatch(/^own\.f1\.\d+\.terminal00000002$/u);
+    expect(begin('terminal00000002').under).toBeUndefined();
+    one.under?.hold(77);
+    expect(world.state.held).toEqual([77]);
+    two.under?.done();
+
+    // While nothing would end it if this worker were killed, nothing new begins.
+    world.state.ready = false;
+    expect(server.refusal('f1', 'run')).toContain('not ready yet');
+    expect(begin('terminal00000006').under).toBeUndefined();
+    world.state.ready = true;
+
+    // A newer yes that covers less ends what it does not cover, and leaves the commands.
+    far.tell(runFrame());
+    await settle();
+    far.tell(yesFrame('f1', 60));
+    await settle();
+    expect([one.ends.count, two.ends.count]).toEqual([1, 0]);
+    expect(one.under?.stands()).toBe(false);
+    expect(world.ended).toEqual([]);
+
+    for (const [id, over] of [
+      ['terminal00000004', () => server.over('f1')],
+      ['terminal00000005', () => far.stop()],
+    ] as const) {
+      far.tell(yesFrame('f1', 60, ['run', 'terminal']));
+      await settle();
+      const three = begin(id);
+      expect(three.under?.stands()).toBe(true);
+      over();
+      expect(three.ends.count).toBe(1);
+      // Also after the link's end, which leaves the grant.
+      expect(three.under?.stands()).toBe(false);
+    }
   });
 
   test('a stop ends that one command alone', async () => {
@@ -228,6 +287,6 @@ describe('the worker’s end of the commands', () => {
     await settle();
     link.raw.write(new TextEncoder().encode('{"t":"open"}\n'.repeat(40)));
     await settle();
-    expect(server.running).toBe(0);
+    expect(server.running.run).toBe(0);
   });
 });

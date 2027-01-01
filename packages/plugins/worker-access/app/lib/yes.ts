@@ -1,6 +1,6 @@
 import { PasskeyCeremonyError, passkeySentence } from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { isReachesLine, REACHES_REFUSED } from '@ferretry/plugin-remotes/contract';
+import { isReachesLine, REACHES_REFUSED, yesWords } from '@ferretry/plugin-remotes/contract';
 import { type OpenAsk, PersonEndpoints, type WorkerCard, type WorkerSays, wordsSeen } from '../../contract/index.ts';
 import type { YesPasskeyPorts } from './kept-passkey.ts';
 import { type SignedYes, signYes } from './sign-yes.ts';
@@ -47,20 +47,19 @@ export async function sayYes(
   if (drawn.kind === 'refused') return drawn;
   if (!same(ask.worker, drawn.worker)) return moved(ask.worker);
   const { id, name, user, reaches } = drawn.worker;
-  const signed = await signYes(passkeys, {
-    for: 'run',
-    worker: id,
-    number: drawn.number,
-    name,
-    user,
-    reaches,
-    ferret: ask.ferret,
-    minutes,
-    why: ask.why,
-  });
+  // The list the card shows. A worker that takes commands alone may be older than lists, and is asked as ever.
+  const { can } = ask.worker;
+  const allows = can.every(each => each === 'run') ? {} : { allows: can };
+  const signed = await signYes(
+    passkeys,
+    yesWords(
+      { worker: id, number: drawn.number, name, user, reaches },
+      { ferret: ask.ferret, minutes, why: ask.why, ...allows },
+    ),
+  );
   const answered = await api.answer({
     params: { ask: ask.ask },
-    body: { say: 'yes', press: once, minutes, proof: signed.proof },
+    body: { say: 'yes', press: once, minutes, ...allows, proof: signed.proof },
   });
   if (answered.kind === 'refused') return notTaken(answered, signed);
   if (answered.kind !== 'allowed') return { kind: 'gone' };

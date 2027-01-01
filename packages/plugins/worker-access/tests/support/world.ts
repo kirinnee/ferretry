@@ -4,6 +4,8 @@ import type {
   RemoteCommandEnd,
   RemoteCommandEvents,
   RemoteCommandSpec,
+  RemoteTerminalSpec,
+  YesAllows,
 } from '@ferretry/plugin-remotes/contract';
 import { type CommandLine, EMPTY_LEDGER, type Ledger } from '../../contract/index.ts';
 import { CommandLog } from '../../daemon/lib/log.ts';
@@ -65,6 +67,15 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     end: (end: RemoteCommandEnd) => void;
     stopped: number;
   }[] = [];
+  const opened: {
+    worker: string;
+    spec: RemoteTerminalSpec;
+    say: RemoteCommandEvents['output'];
+    end: (end: RemoteCommandEnd) => void;
+    typed: string[];
+    sizes: string[];
+    stopped: number;
+  }[] = [];
   const over: string[] = [];
   const told: { ferret: string; text: string }[] = [];
   const raised: (AskWords & { id: string })[] = [];
@@ -122,6 +133,39 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
             one.stopped += 1;
             end({ kind: 'ended', code: null, signal: 'SIGTERM', dropped: 0 });
           },
+          ended,
+        };
+      },
+      terminal: (to, spec, events, allowed) => {
+        state.beforeSend();
+        if (!allowed())
+          return {
+            stop: () => undefined,
+            write: () => undefined,
+            resize: () => undefined,
+            ended: Promise.resolve({ kind: 'refused', sentence: 'Not any more.' }),
+          };
+        let end = (_end: RemoteCommandEnd): void => undefined;
+        const ended = new Promise<RemoteCommandEnd>(done => {
+          end = done;
+        });
+        const one = {
+          worker: to,
+          spec,
+          say: events.output,
+          end,
+          typed: [] as string[],
+          sizes: [] as string[],
+          stopped: 0,
+        };
+        opened.push(one);
+        return {
+          stop: () => {
+            one.stopped += 1;
+            end({ kind: 'ended', code: null, signal: 'SIGHUP', dropped: 0 });
+          },
+          write: bytes => void one.typed.push(new TextDecoder().decode(bytes)),
+          resize: (cols, rows) => void one.sizes.push(`${cols}x${rows}`),
           ended,
         };
       },
@@ -226,11 +270,16 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
   const host = { kind: 'host' } as const;
   const phone = { kind: 'device', deviceId: PHONE } as const;
   /** A ferret asks and the owner says yes from a phone. */
-  const allow = async (ferret: FerretId = WILLOW, to = 'office-box', minutes = 240) => {
+  const allow = async (
+    ferret: FerretId = WILLOW,
+    to = 'office-box',
+    minutes = 240,
+    more: { allows?: YesAllows[] } = {},
+  ) => {
     state.yes = { kind: 'ok', leftMs: minutes * 60_000 };
     const asked = await access.ask(ferret, { worker: to, minutes, why: 'Read why the database is slow.' });
     if (asked.kind !== 'asked') throw new Error(JSON.stringify(asked));
-    return await access.answer(asked.ask, { say: 'yes', press: PRESS, minutes, proof }, phone);
+    return await access.answer(asked.ask, { say: 'yes', press: PRESS, minutes, proof, ...more }, phone);
   };
   let runs = 0;
   const run = async (ferret: FerretId = WILLOW, over: object = {}) => {
@@ -251,6 +300,7 @@ export function world(ledger: Ledger = EMPTY_LEDGER, asks?: WorkerAccessPorts['a
     linked,
     names,
     newLines,
+    opened,
     over,
     parents,
     pass,

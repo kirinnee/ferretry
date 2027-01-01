@@ -35,6 +35,10 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
       hear = listener;
       return () => undefined;
     },
+    terminalLine: async file => {
+      carried.push(file);
+      return 0;
+    },
   });
   const call = async (verb: keyof typeof verbs, words: string[], options: Record<string, unknown> = {}) =>
     await verbs[verb]({
@@ -109,7 +113,8 @@ describe('fy remote mine, with computers', () => {
     const mine = { comingBack: ['attic'], workers: [{ ...box, stands: 'not-asked' }] };
     const { call, out } = cli({ [MINE]: [mine], [RUNS]: [{ runs }] });
     expect(await call('remote mine', [], { json: true })).toBe(0);
-    expect(JSON.parse(out())).toEqual({ ...mine, runs });
+    const workers = [{ ...box, can: ['run'], stands: 'not-asked' }];
+    expect(JSON.parse(out())).toEqual({ ...mine, workers, runs });
   });
 });
 
