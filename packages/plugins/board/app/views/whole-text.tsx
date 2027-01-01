@@ -73,7 +73,9 @@ function Pieces({ text, live, docKey, terms, onShown }: Drawn & { readonly text:
   const whole = pieces.every((_, at) => standing.has(at));
   const told = useRef(onShown);
   told.current = onShown;
-  useLayoutEffect(() => told.current?.(whole), [whole]);
+  useLayoutEffect(() => {
+    told.current?.(whole);
+  }, [whole]);
   return pieces.map((piece, at) => (
     <Piece
       at={at}
