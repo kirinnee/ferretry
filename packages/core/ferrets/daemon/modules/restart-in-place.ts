@@ -141,6 +141,9 @@ const RELAUNCH_FAILED = 'the relaunch failed before it could be completed; the m
 
 function relaunchRefusal(error: unknown, afterwards = ''): never {
   // A refusal's sentence is written to be shown. Anything else is a fault whose message can carry paths and internals.
+  // Its new program ENDED at its start (proved): its own code, so that a caller can tell it from a program that is only slow.
+  if (error instanceof ResumeRefused && error.endedAtStart)
+    throw new SessionMoveError('ended_at_start', error.message + afterwards);
   if (error instanceof ResumeRefused) throw new SessionMoveError('refused', error.message + afterwards);
   throw new SessionMoveError('failed', RELAUNCH_FAILED + afterwards);
 }

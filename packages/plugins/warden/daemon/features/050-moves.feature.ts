@@ -9,6 +9,7 @@ import { StateMachineMembers, StateAutoMoveLedger, StateApprovedWaits } from '..
 import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
+import { LoginBrokenNotices } from '../lib/login-broken-notice.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { movedSinceReset, sayNowOrTakeBack } from '../request-coach.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
@@ -159,6 +160,7 @@ function register({
       settle: async (key, why) => await late.stopLadder?.settle(key, why),
     },
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
+    loginBroken: new LoginBrokenNotices(machineNotices, nowIso, () => host.usage()?.reportedTimeZone?.()),
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
     // A ferret Ferrets itself reports as STOPPED (a crashed one, a third death in a row) has no screen a person can hold, so its

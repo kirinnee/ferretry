@@ -13,6 +13,8 @@ interface ResumingService {
     message: string | undefined,
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>>;
+  /** Whether the last relaunch of `ferret` failed because its new program ENDED at its start (proved, read and cleared here). */
+  endedAtStart?(ferret: FerretId): boolean;
 }
 
 /**
@@ -66,7 +68,7 @@ export function ferretsRestartResume(
       ...(target === undefined ? {} : { target }),
       ...(request.actor === undefined ? {} : { actor: request.actor }),
     });
-    if (!resumed.ok) throw new ResumeRefused(resumed.error.reason);
+    if (!resumed.ok) throw new ResumeRefused(resumed.error.reason, service.endedAtStart?.(ferret) === true);
     const after = recordOf(ferret);
     return {
       target: {

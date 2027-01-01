@@ -855,6 +855,12 @@ export class FerretsService
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
   private readonly stopFirst = new StopFirst();
+  /** Ferrets whose last relaunch failed because the new program ENDED at its start (read once by the move). */
+  private readonly endedAtStartOf = new Set<FerretId>();
+  /** Whether the last relaunch of `ferret` failed because its new program ended at its start; reading clears it. */
+  endedAtStart(ferret: FerretId): boolean {
+    return this.endedAtStartOf.delete(ferret);
+  }
   /** Ferrets whose unsent first message is being handed over at this moment. */
   private readonly handing = new Set<FerretId>();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
@@ -2125,6 +2131,8 @@ export class FerretsService
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
     await this.ports.ready?.();
+    // A mark from an EARLIER relaunch (a plain resume or a revive whose program ended) is nobody's to read: this relaunch starts clean.
+    this.endedAtStartOf.delete(ferret);
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
@@ -3446,6 +3454,15 @@ export class FerretsService
    * a bounded number of times ({@link typePointer}, today's revive); one that never takes it leaves the ferret running with
    * its turn counted and its document on disk, and the next revive takes the next number. The failure is said, never quoted.
    */
+  /**
+   * PROVED ended: asked by the ferret's name, its pane is gone or holds only a dead program. NOT the runner's own word `exited`: a
+   * wrapper that is still in its shell is called "no longer live" by a pane guard too, and a good login must never be struck off for
+   * a shell that is slow. Not known is no.
+   */
+  private async programEnded(runner: Runner, ferret: FerretId): Promise<boolean> {
+    return (await runner.paneOf?.(ferret).catch(() => undefined)) === 'gone';
+  }
+
   private async deliverTurn(
     ferret: FerretId,
     runner: Runner,
@@ -3471,6 +3488,17 @@ export class FerretsService
       if (handle !== undefined && mayHaveTyped(error))
         tellCarried(carried, { text: turn.instruction, turn: turn.turn, file: turn.file });
       if (error instanceof CalledOffByStop) return failed('failed', STOPPED_BEFORE_TYPED);
+      // Whether its new program ENDED, asked anew here whatever the runner's own word was (a Claude that ends after 3 s is reported
+      // as 'busy' at the last try). A person's Stop in these seconds also leaves no pane and is no end at its start.
+      this.endedAtStartOf.delete(ferret);
+      // Only while the record still holds the SAME pane it typed into: another is somebody else's start, and says nothing of this one.
+      if (
+        !this.stopFirst.stopping(ferret) &&
+        this.registry.get(ferret)?.handle === handle &&
+        (await this.programEnded(runner, ferret)) &&
+        !this.stopFirst.stopping(ferret)
+      )
+        this.endedAtStartOf.add(ferret);
       return failed(
         'failed',
         'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again',
