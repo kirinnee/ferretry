@@ -14,7 +14,8 @@ import {
   footButtons,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { NOT_HERE_WORDS, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
+import { NOT_HERE_WORDS, RequestBody, type RequestKind, STOOD_STILL, useRequestKinds } from '@ferretry/app';
+import { useState } from 'react';
 import {
   MOST_CARDS,
   RightQuestionCard,
@@ -233,6 +234,39 @@ describe('the card', () => {
     expect(mounted.container.querySelector('[data-right-question-sent]')?.textContent).toBe('Sent: No');
     expect(mounted.container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
     expect(sent).toHaveLength(1);
+  });
+
+  it('with its answers at the foot of the window, what was sent stands there too, never behind the words that scroll', async () => {
+    const took = { answers: { give: async () => 'sent' } } as never;
+    const [card] = await rightQuestionKind('made-up', scripted([GH]).client as never, took).list();
+    if (card === undefined) throw new Error('no card');
+    const Window = () => {
+      const [foot, setFoot] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <main>
+            <RequestBody
+              buttonsAt={foot}
+              card={card}
+              live
+              onDone={never}
+              onRefresh={never}
+              stillMs={0}
+              surface="window"
+            />
+          </main>
+          <footer ref={setFoot} />
+        </>
+      );
+    };
+    mounted = await mount(<Window />);
+    const { container } = mounted;
+    const no = container.querySelector<HTMLButtonElement>('footer [data-right-question-answer="No"]');
+    expect(no).not.toBeNull();
+    await interact(() => no?.click());
+    expect(container.querySelector('footer [data-right-question-sent]')?.textContent).toBe('Sent: No');
+    expect(container.querySelector('main [data-right-question-sent]')).toBeNull();
+    expect(container.querySelectorAll('[data-right-question-answer]')).toHaveLength(0);
   });
 
   it('every card the kind lists leaves by itself a few seconds after it was decided', async () => {
