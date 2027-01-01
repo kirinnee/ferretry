@@ -24,9 +24,9 @@ test('time moved by 500 reads as 500, also when the real clock stood between two
   const clock = installManualClock();
   try {
     clock.advance(500);
-    const from = performance.now();
+    const from = performance.now(); // not-a-budget: the clock moved by hand, not a speed limit
     clock.advance(500);
-    expect(performance.now() - from).toBe(500);
+    expect(performance.now() - from).toBe(500); // not-a-budget: the clock moved by hand, not a speed limit
   } finally {
     clock.restore();
     if (real === undefined) Reflect.deleteProperty(performance, 'now');
