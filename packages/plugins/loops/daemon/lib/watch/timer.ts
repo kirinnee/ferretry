@@ -357,7 +357,7 @@ export class WatchTimer {
       if ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' || !(await this.readsAllowed(row)))
         return false;
       // A runtime with walls runs only the bounded look: a command is never spawned for it outside them. What cannot be read now is no check this time.
-      if ((await this.wallsOf(row)) !== 'open') {
+      if ((await this.wallsOf(row)).walls !== 'open') {
         if (!isLook(row.spec, folder)) return false;
         stands = 'look';
       }
@@ -373,9 +373,9 @@ export class WatchTimer {
   }
 
   /** The walls this watch runs behind: a look at GitHub goes through Ferretry's account, never a shell, so it has none. */
-  private async wallsOf(row: WatchRecord): Promise<'walls' | 'open' | 'unknown'> {
-    if (row.spec.probe.kind === 'github') return 'open';
-    return await wallsOfBoth(this.deps.walled, row.lead as FerretId, row.creator);
+  private async wallsOf(row: WatchRecord): Promise<Awaited<ReturnType<typeof wallsOfBoth>>> {
+    if (row.spec.probe.kind === 'github') return { walls: 'open', of: 'woken' };
+    return await wallsOfBoth(this.deps.walled, row.lead as FerretId, row.creator, true);
   }
 
   /** Can this approved row run now? A lead that is gone stops its watch here (nothing to wake); everything else that stops it is silent. */
@@ -440,13 +440,13 @@ export class WatchTimer {
         return false;
       }
     }
-    const walls = await this.wallsOf(row);
+    const { walls, of } = await this.wallsOf(row);
     // What cannot be read now is no check this time for a command, and nothing is written; a look needs no shell and goes on.
     if (walls === 'unknown' && !isLook(row.spec, folder)) return false;
     if (walls === 'walls' && !isLook(row.spec, folder)) {
       await this.endStanding(
         row,
-        'your runtime asks inside walls now, so this command can no longer run unasked, and it is ended. Start it again if you still need it; the owner is asked:',
+        `${of === 'starter' ? 'the runtime of the ferret that started it' : 'your runtime'} asks inside walls now, so this command can no longer run unasked, and it is ended. Start it again if you still need it; the owner is asked:`,
       );
       return false;
     }

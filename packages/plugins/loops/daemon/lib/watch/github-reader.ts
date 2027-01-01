@@ -99,7 +99,7 @@ export const githubReader = (deps: GithubReaderDeps): GithubReader => {
       if (setting !== 'on') return undefined;
       const runs = await deps.pulls()?.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
       return runs?.kind === 'unknown' && runs.why.includes(CANNOT_RESOLVE)
-        ? `Ferretry reads the checks of the repositories of a project, and ${parsed.owner}/${parsed.name} is not one of this ferret's: start the watch from a ferret of that project`
+        ? `Ferretry reads the checks of the repositories of a project through its GitHub account, and ${parsed.owner}/${parsed.name} is not one of this ferret's project, or no GitHub account is linked to it: start the watch from a ferret of that project, or ask the owner to link an account`
         : undefined;
     },
   };

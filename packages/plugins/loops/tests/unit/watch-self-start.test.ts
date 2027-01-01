@@ -762,6 +762,35 @@ describe('a watch that wakes a ferret below its starter runs behind the walls of
     await r.fire();
     expect(row?.lead).toBe('fy-lead');
     expect(r.ran).toEqual([]);
+    // The one it wakes reads whose runtime it is, and never that it is its own.
+    const said = r.woke.map(each => each.message).join('\n');
+    expect(said).toContain('the runtime of the ferret that started it asks inside walls now');
+    expect(said).not.toContain('your runtime');
+  });
+
+  test('a starter that can not be read any more, deleted or renamed, never leaves the watch standing without a look', async () => {
+    const r = await rig({ above });
+    await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    r.setWalls('unknown', 'fy-other');
+    for (let hour = 0; hour < 5; hour += 1) {
+      r.time.advance(60 * 60_000);
+      await r.fire();
+    }
+    expect(r.ran.length).toBeGreaterThanOrEqual(5);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+  });
+
+  test('at the start a starter that can not be read waits for the yes, and so does a check while the one it wakes can not be read', async () => {
+    const r = await rig({ above });
+    r.setWalls('unknown', 'fy-other');
+    await r.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
+    const woken = await rig({ above });
+    await woken.service.start(OTHER, 'q1', 'F1', { spec: within() });
+    woken.setWalls('unknown', 'fy-lead');
+    woken.time.advance(60 * 60_000);
+    await woken.fire();
+    expect(woken.ran).toEqual([]);
   });
 });
 
