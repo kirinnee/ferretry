@@ -32,8 +32,8 @@ import { type BundleSize, measureBundle } from './support/bundle-size.ts';
  * Perf-tier rules (`scripts/ci/perf-tier.sh`): report-only on a pull request, blocking on `main`, one process on its own runner.
  */
 const BASE_FIRST_LOAD_GZ = 199_136;
-/** The plan's allowance over the base (110 KB, 24 more since the first load was counted again), kept to say how the measurement stands against it. */
-const PLAN_ALLOWANCE_GZ = 134_000;
+/** The plan's allowance over the base (110 KB, 27 more since the first load was counted again), kept to say how the measurement stands against it. */
+const PLAN_ALLOWANCE_GZ = 137_000;
 /**
  * The first load as measured at this change, and the room above it for tool noise. r12 H13 (Durian 0.6.2) re-measured it: the same
  * entry on the commit before was 260,499 B (the parser has been in the worker since H11, so the page holds only its renderer), and
@@ -45,8 +45,10 @@ const PLAN_ALLOWANCE_GZ = 134_000;
  * And with every place drawing the same: 326.3 KB, 1.0 KB more, a person's own words and the letters read as a message, and the links a part draws.
  * And with every part of a release drawn: 332.6 KB, for a formula and a small line of numbers in a sentence, and the second try of a slow reading.
  * Durian's own movement of a chart adds nothing to it.
+ * And with a code walk drawn: 335.2 KB, most of it the walk, which Durian keeps in one file with the terminal and the editor, so a chunk of its own would save next to
+ * nothing. Its colours are the ones the app has already, with no library for them.
  */
-const MEASURED_FIRST_LOAD_GZ = 332_600;
+const MEASURED_FIRST_LOAD_GZ = 335_200;
 const MEASURED_LAZY_GZ = 1_782_700;
 const HEADROOM_GZ = 5_000;
 const FIRST_LOAD_BUDGET_GZ = MEASURED_FIRST_LOAD_GZ + HEADROOM_GZ;

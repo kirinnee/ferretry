@@ -7,6 +7,8 @@ import { refusalSentence } from '../lib/phone-model.ts';
 
 /** The daemon pushes no phone events, so the list is read on a slow beat while the page is on screen. */
 const PHONE_LIST_POLL_MS = 5_000;
+/** How many of those beats lie between two reads behind another tab: the list is read there only to keep the tab row honest. */
+const BACKGROUND_BEATS = 3;
 
 export interface Phones {
   /** `undefined` until the first read answers. */
@@ -20,7 +22,8 @@ export interface Phones {
   readonly setHolder: (phone: PhoneAddress, act: 'take-over' | 'hand-back') => Promise<boolean>;
 }
 
-export function usePhones(client: PluginClient, pollMs = PHONE_LIST_POLL_MS): Phones {
+/** `looked`: the Phones tab is the one on show. It is read at once when it comes on show. */
+export function usePhones(client: PluginClient, looked: boolean, pollMs = PHONE_LIST_POLL_MS): Phones {
   const [phones, setPhones] = useState<readonly PhoneView[]>();
   const [problem, setProblem] = useState<string | null>(null);
   const visible = useDocumentVisible();
@@ -46,9 +49,9 @@ export function usePhones(client: PluginClient, pollMs = PHONE_LIST_POLL_MS): Ph
   useEffect(() => {
     if (!visible) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), pollMs);
+    const timer = setInterval(() => void refresh(), looked ? pollMs : pollMs * BACKGROUND_BEATS);
     return () => clearInterval(timer);
-  }, [refresh, visible, pollMs]);
+  }, [refresh, visible, looked, pollMs]);
 
   const act = useCallback(
     async (run: () => Promise<unknown>): Promise<boolean> => {

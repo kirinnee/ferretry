@@ -6,9 +6,8 @@
  * reads it, and drawn by `HypermediaProse` in a DOM):
  *
  *  1. WHERE A PART'S BODY IS. An interactive part's code is handed on as the reader took it: a tab and white space at a line's end are still in it.
- *  2. WHAT A HELD PART IS. A code walk is held as code before Durian reads it (`held-fence-parse.ts`), by Durian's OWN
- *     line scan, which the engine does not touch. Whatever the Markdown reader makes of a fence's surroundings, no `codewalk`
- *     part may come out of any spelling of one.
+ *  2. WHAT A MISREAD PART IS. A code walk with no step is the code it is, found by Durian's OWN line scan, which the engine does not touch.
+ *     Whatever the Markdown reader makes of a fence's surroundings, no `codewalk` part may come out of any spelling of one.
  *  3. THAT A MESSAGE IS STILL READ AS BEFORE where the CHANGELOG says a line is plain text (a one-tilde pair, `<name>`): a reference
  *     beside it still becomes a reference.
  */
@@ -52,7 +51,7 @@ const markdownCode = (nodes: readonly MdBlock[]): number =>
     return sum;
   }, 0);
 
-describe('no spelling of a code-walk fence is a part', () => {
+describe('no spelling of a code walk with no step is a part', () => {
   const body = ['kind: line', 'series:', '  - name: s', '    data: [1, 2]'];
   const SPELLINGS = [
     ['top level', '', ''],
@@ -69,11 +68,11 @@ describe('no spelling of a code-walk fence is a part', () => {
       expect(parts).not.toContain('codewalk');
     });
 
-  it('Durian reads a fence at any indent as a part, so an indented code walk is the HELD host block, and one behind a list marker is Markdown code', () => {
+  it('is code when it is indented, as Durian reads a fence at any indent, and behind a list marker', () => {
     const held = mustRead([`  ${FENCE}codewalk`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
-    const hosts: string[] = [];
-    walk(held.doc.blocks, block => (block.type === 'host' ? hosts.push(block.name) : undefined));
-    expect(hosts).toEqual(['fy-codewalk-held']);
+    expect(held.doc.blocks.map(block => (block.type === 'markdown' ? markdownCode(block.md) : block.type))).toEqual([
+      1,
+    ]);
     const behindMarker = mustRead(['- item', `- ${FENCE}codewalk`, '  kind: line', `  ${FENCE}`].join('\n'), 'p-');
     const code = behindMarker.doc.blocks.reduce(
       (sum, block) => sum + (block.type === 'markdown' ? markdownCode(block.md) : 0),

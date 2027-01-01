@@ -60,6 +60,31 @@ describe('fy agenda', () => {
     expect(renderOpen({ sessions: [] })).toBe('Nothing is waiting on you.');
   });
 
+  test('a ferret whose asks come in several groups is one heading with its real number, and one entry of the JSON', async () => {
+    const asks = Array.from({ length: 23 }, (_, at) => summary(`A${at + 1}`, `Boat ${at + 1}`));
+    const answers = {
+      'GET /v1/agenda/open': {
+        sessions: [
+          { sessionId: 'f1', items: asks.slice(0, 20) },
+          { sessionId: 'f1', items: asks.slice(20) },
+          { sessionId: 'f2', items: [summary('A40', 'Paint')] },
+        ],
+      },
+    };
+    const read = world(answers);
+    await read.verb('agenda');
+    const page = read.out.join('');
+    expect(page.match(/^f\d \(.*\)$/gmu)).toEqual(['f1 (23 asks)', 'f2 (1 ask)']);
+    expect(page).toContain('^A23 [task] Boat 23');
+    const json = world(answers);
+    await json.verb('agenda open', { options: { json: true } });
+    const { sessions } = JSON.parse(json.out.join('')) as { sessions: { sessionId: string; items: unknown[] }[] };
+    expect(sessions.map(group => [group.sessionId, group.items.length])).toEqual([
+      ['f1', 23],
+      ['f2', 1],
+    ]);
+  });
+
   test('follows every page for `agenda` and one page for `agenda open`', async () => {
     let served = 0;
     const answers = {
