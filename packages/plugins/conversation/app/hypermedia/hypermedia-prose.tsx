@@ -2,6 +2,7 @@ import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-markdown/react/strict';
 import { memo, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
+import { useCardsGoOnScroll } from './cards-go-on-scroll.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
@@ -129,6 +130,7 @@ export const HypermediaDocument = memo(function HypermediaDocument({
   const { rich, box, line } = usePluginProse(carded, plugins, arriving);
   const message = useRef<HTMLDivElement | null>(null);
   useWideTables(message, rich?.doc);
+  useCardsGoOnScroll();
   // One box, two that need it: the plugins' "seen on screen", and the tables.
   const { ref: seenRef } = box;
   const messageRef = useCallback(
