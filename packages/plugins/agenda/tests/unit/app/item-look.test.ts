@@ -46,6 +46,16 @@ describe('the line that says what is asked', () => {
   });
 });
 
+describe('full screen', () => {
+  it('draws no line about the answer before it and keeps it to be heard; what was refused stays', () => {
+    const answered = ".fy-ask-parts[data-full-inside] > [data-agenda-answered][role='status']";
+    expect(rule(item, answered)).toContain('clip-path: inset(50%);');
+    expect(rule(item, answered)).not.toContain('display: none');
+    expect(rule(item, `${answered} > .kt-btn`)).toContain('display: none;');
+    expect(item).not.toContain("[data-agenda-answered][role='alert']");
+  });
+});
+
 describe('the number in a row', () => {
   it('stands over the cover that opens the whole row, so a mouse finds its card', () => {
     const number = rule(list, '.fy-ask-row__open [data-number-card-within]');
