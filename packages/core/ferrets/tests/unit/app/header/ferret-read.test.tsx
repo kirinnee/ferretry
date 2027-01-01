@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
+import { keepsAnswers } from '@ferretry/app/testing';
 import type { LiveFerretsClient } from '../../../../app/lib/client.ts';
-import { useFerret, useHeldFerret } from '../../../../app/lib/ferret-read.ts';
+import { type UseFerret, useFerret, useHeldFerret } from '../../../../app/lib/ferret-read.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 import { ferretSummary } from './support.ts';
 
@@ -40,6 +41,37 @@ const shown = async (client: LiveFerretsClient, ...subject: [string | undefined]
 it('a ferret the daemon answers is ready', async () => {
   expect(await shown(answering(() => ferretSummary('a1')))).toBe('ready');
 });
+
+for (const [machine, then] of [
+  ['the same', 'keeps the ferret it has'],
+  ['another name', 'takes the new one'],
+] as const)
+  it(`what this device keeps of a ferret stands first, and the machine saying ${machine} ${then}`, async () => {
+    const answer = Promise.withResolvers<unknown>();
+    const client = { call: () => answer.promise } as unknown as LiveFerretsClient;
+    await keepsAnswers(client)('GET /v1/ferrets/:ferretId', { ferretId: 'a1' }, ferretSummary('a1', { name: 'ada' }));
+    const seen: UseFerret['read'][] = [];
+    const Reader = () => {
+      seen.push(useFerret(client, 'a1').read);
+      return null;
+    };
+    mounted = await mount(<Reader />);
+    await interact(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const kept = seen.at(-1);
+    expect(kept).toMatchObject({ kind: 'ready', kept: true, ferret: { name: 'ada' } });
+    await interact(async () => {
+      answer.resolve(ferretSummary('a1', { name: machine === 'the same' ? 'ada' : 'bea' }));
+      for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const now = seen.at(-1);
+    expect(now).toMatchObject({ kind: 'ready', ferret: { name: machine === 'the same' ? 'ada' : 'bea' } });
+    expect(now).not.toHaveProperty('kept');
+    // The same object: whatever is drawn from it is not drawn again.
+    if (kept?.kind !== 'ready' || now?.kind !== 'ready') throw new Error('a ferret was read');
+    expect(now.ferret === kept.ferret).toBe(machine === 'the same');
+  });
 
 it('a refusal with a status is a failure that keeps the status and the daemon sentence', async () => {
   const refused = Object.assign(new Error('no such ferret'), { status: 404 });
