@@ -17,6 +17,24 @@ const edge: ImportEdge = {
   typeOnly: false,
 };
 
+const worker = {
+  name: '@ferretry/plugin-worker-access',
+  dir: '/repo/packages/plugins/worker-access',
+  kind: 'plugin',
+} as WorkspacePackage;
+
+test('and the scene of a yes for a worker computer, which no other file of that plugin is', () => {
+  const its: ImportEdge = {
+    ...edge,
+    from: `${worker.dir}/tests/integration/app/fixtures/ask-card-scene.tsx`,
+    fromPkg: worker,
+    specifier: '../../../../../../core/asks/app/features/requests/requests-host.tsx',
+  };
+  expect(refusal(its)).toBeUndefined();
+  expect(refusal({ ...its, from: `${worker.dir}/tests/integration/app/fixtures/yes-page.tsx` })).toBeDefined();
+  expect(refusal({ ...its, fromArea: 'app' })).toBeDefined();
+});
+
 test('only the scene of a request that takes a value reaches the Requests window of Asks, and only that window', () => {
   expect(refusal(edge)).toBeUndefined();
   expect(refusal({ ...edge, from: `${vault.dir}/tests/realworld/fixtures/other-scene.tsx` })).toBeDefined();
