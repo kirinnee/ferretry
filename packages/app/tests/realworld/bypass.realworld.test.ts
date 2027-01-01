@@ -234,5 +234,5 @@ test('a start with no lead: what the owner answers for stands in the first view 
     'in this order',
   ).toEqual(ends);
   await page.locator('[data-right-question-answer="Not now"]').click();
-  await until('the ferret is told', async () => (await heard()).includes('said no'));
+  await until('the ferret is told', async () => /said no to “[^”]*top-level ferret/u.test(await heard()));
 });
