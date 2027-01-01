@@ -5,8 +5,11 @@ import { homeRefusal } from './state-home-marker.ts';
 /** How this program was installed, as the updates plugin's classifier says (read through the one install-facts adapter). */
 type InstallMethod = Awaited<ReturnType<typeof classifyOwnInstall>>;
 
-/** The Ferretry 4 release a person goes back to: the last one that has the guard and ships the way back. */
-const FOUR_RELEASE = 'v4.297.4';
+/**
+ * The Ferretry 4 release a person goes back to: the newest one. A newer 4.x is named here AND on the page below and the release's own
+ * page (a row holds the three together), or whoever goes back lands on a version without its repairs.
+ */
+const FOUR_RELEASE = 'v4.298.1';
 
 /**
  * The page that walks a person from 4 to 5 on purpose (the same order, the same words). Part E writes it; this is its address.

@@ -248,7 +248,7 @@ The plain cask stays on version 4 and 5 comes only as `ferretry@5` (leads' pick,
 
 Step 2 cuts from the **slot's head, not from `rebuild/5.0-after`**. On purpose: the slot has a merge commit of its own, so `merge-check.sh` says "NOT an ancestor" for `rebuild/5.0-after` itself. That is expected; do not "repair" it.
 
-Why `Casks/` from `main`: the cask files on the 5.0 tree say 4.291.18 and `main`'s say 4.297.4. Homebrew calls a cask
+Why `Casks/` from `main`: the cask files on the 5.0 tree say an older 4.x than `main`'s. Homebrew calls a cask
 outdated when the version is _different_, so old files on `main` would send version 4 users **back** on the next `brew upgrade`.
 
 After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made before this guard**: it runs the OLD workflow and would put the plain cask, `ferretry@4` and apt/dnf back. Make a new release instead.
@@ -264,15 +264,20 @@ After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made befo
 - **A Nix computer follows the branch, not the page.** Once the tag's app run is green, move `rebuild/preview` to the release's commit: `git push origin v5.0.0^{commit}:refs/heads/rebuild/preview` (a fast-forward; a job's token may not do it). That push deploys nothing. Such an entry goes on following the branch: repeat it for each later 5.x release, or have it installed anew from `main`.
 - A test build that goes on beside the release needs an address of its own. That is not built yet.
 
+### The newest version 4
+
+Three places send a person to one version 4 release by its number: `FOUR_RELEASE` in `packages/cli/src/adapters/daemon/foreign-home.ts` (what `fy` prints), the
+[4-to-5 page](../../migration/v4-to-v5-prompt.md) and the release page of 5.0.0. When a newer 4.x is out before the merge, name it in all three: a row fails when they differ.
+
 ### What to look at afterwards
 
 Only after step 9, so a good-looking version 4 channel cannot hide a release that never came:
 
 1. GitHub has the release `v5.0.0` with its files, and `Casks/ferretry@5.rb` is on `main`.
-2. GitHub's latest release is **not** 5.x (still 4.297.4 until the later switch).
+2. GitHub's latest release is **not** 5.x (still the newest 4.x until the later switch).
 3. The plain cask `Casks/ferretry.rb` on `main` still says a 4.x version.
 4. Nothing 5.x was pushed to Gemfury: apt and dnf still offer 4.x.
-5. The version 4 app (`https://ferretry.pages.dev`) still serves 4.297.4.
+5. The version 4 app (`https://ferretry.pages.dev`) still serves the newest 4.x.
 6. The 5.0 app (the address below) serves the matching release once it has been published; the app follows releases through its own workflow.
 7. Right after the merge, signed out: [the 4-to-5 page](https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md) opens. Version 4 and every refusal of 5.0 link it, and it answers 404 until then.
 
