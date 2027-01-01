@@ -906,6 +906,10 @@ export class WardenAutoMoveService {
         return { kind: 'not_struck' as const };
       if ((await this.ports.agentOf(subject.id)) !== subject.agent)
         return { kind: 'held' as const, reason: 'it is no longer on that login' };
+      // The owner is asked where it goes (a pick of theirs landed and failed): nobody moves it meanwhile.
+      const asked = sessionMemory(stored, subject.id);
+      if (asked.landed !== undefined || (asked.proposed?.askId !== undefined && asked.proposed.rejected !== true))
+        return { kind: 'held' as const, reason: 'the owner is asked where it goes' };
       const memory = observeStay(stored, subject.id, subject.agent, nowMs);
       const result = await this.guarded(subject, config, memory, nowMs);
       if (!sameMemory(result.memory, stored))
@@ -3431,13 +3435,17 @@ export class WardenAutoMoveService {
       // The move LANDED and then failed (the claude ended at its start, its turn could not be typed): the ferret stands on the new login, and a
       // dead ferret is no place to leave it. The card with the logins is drawn from where it stands now, and nothing moves it meanwhile.
       const landedOn = standsOn;
-      if (landedNow && landedOn !== undefined) {
+      // ONLY a move the OWNER picked is asked again from where the ferret stands: the Warden's own move goes on by itself to the next login
+      // (the struck-off login's ferrets are moved on at the revive), and the login's one item tells the owner.
+      if (landedNow && landedOn !== undefined && approved) {
         const reason = failureMessage(error);
         const others = Math.max(0, (this.lookAtLimit.get(subject.agent) ?? this.lastAtLimit.get(subject.agent) ?? 1) - 1);
         const short = clipAtWord(reason, 160);
-        // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look, and the login is marked for every ferret.
-        const held = withLoginFailed(
-          withSession(start, subject.id, entry => ({
+        // ONLY a program that PROVED ended at its start strikes the login off for every ferret (a slow start or a turn that could not be typed strikes nothing off).
+        const struckHere = error instanceof MovePreflightRefusal && error.refusal.code === 'ended_at_start';
+        const struckBeforeHere = loginFailedNow(start, target.credential.id, nowMs);
+        // Written down WITH the hold: a miss (the facts did not answer, Ferretry started again) is tried again at the next look.
+        const marked = withSession(start, subject.id, entry => ({
             ...entry,
             held: autoMoveHoldKey(subject, 'failed'),
             landed: {
@@ -3460,13 +3468,24 @@ export class WardenAutoMoveService {
                 ...(subject.resetAt === undefined ? {} : { resetAt: subject.resetAt }),
               },
             },
-          })),
-          // the strike is keyed by the login's credential, as everywhere else (the wrapper is only what the card names)
-          target.credential.id,
-          short,
-          nowMs,
-        );
+          }));
+        // the strike is keyed by the login's credential, as everywhere else (the wrapper is only what the card names)
+        const held = struckHere ? withLoginFailed(marked, target.credential.id, short, nowMs) : marked;
         this.afterLanded(subject.id, config, nowMs);
+        // The owner's ONE item for the login, once per strike: it names the ferret and counts the others that wait on it.
+        if (struckHere && !struckBeforeHere) {
+          this.waitingOnStruck.set(target.credential.id, {
+            first: subject.name ?? subject.id,
+            firstId: subject.id,
+            ids: new Set([subject.id]),
+            untilMs: nowMs + HOUR_MS,
+            lookMs: nowMs,
+            told: 0,
+          });
+          await this.ports.loginBroken
+            ?.raise(target.credential.id, target.wrapper, nowMs + HOUR_MS, subject.name ?? subject.id)
+            .catch(() => undefined);
+        }
         const landed = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${reason}. It stands on ${landedOn} now; the Warden asks you where it goes.`;
         return {
           memory: held,
