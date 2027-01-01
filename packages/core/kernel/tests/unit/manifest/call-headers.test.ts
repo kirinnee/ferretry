@@ -37,6 +37,14 @@ describe('the headers a plugin half may set', () => {
   });
 });
 
+describe('the ferret a start is made as', () => {
+  it('should keep one id, and drop anything of another shape', () => {
+    should(allowedCallHeaders({ 'x-ferretry-session-id': 'kai-1' })).deepEqual({ 'x-ferretry-session-id': 'kai-1' });
+    for (const bad of ['', 'kai 1', 'kai-1, wren-1', 'kai\r\nx: y', 'k'.repeat(65), 5])
+      should(allowedCallHeaders({ 'x-ferretry-session-id': bad } as unknown as PluginCallHeaders)).be.undefined();
+  });
+});
+
 describe('the range a half may ask for', () => {
   it('should keep one bytes range of two whole numbers', () => {
     should(allowedCallHeaders({ range: 'bytes=0-4194303' })).deepEqual({ range: 'bytes=0-4194303' });
