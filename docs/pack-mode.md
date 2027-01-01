@@ -458,6 +458,7 @@ start, and the daemon looks up **whose hand the terminal is in at that moment**:
 - **A job** is in the hand of whoever started it ([jobs.md](jobs.md)), for as long as it is kept: nobody can take one over.
 - **A command Ferretry runs for a ferret** (`fy secret use`, `fy tool run`, the command of a secure copy, a server it has checked with
   `fy mcp check`, and for the lead a round's `Built check` and a watch's check you said yes to) has such a name too, and is that ferret's.
+  Every file of the daemon that starts a program stands in `config/program-starts.tsv`, and a test is red for one that does not.
 - **A terminal that is gone** is in its last known hand: the last 200 are remembered until the program starts again, and what a ferret opened is
   written down. Where nobody knows it any more, nothing starts and the answer says where to start it. That also meets a `tmux` of a person's
   own that was begun in such a terminal and outlived it.

@@ -1,0 +1,140 @@
+# EVERY FILE OF THE DAEMON THAT STARTS A PROGRAM. packages/core/kernel/tests/unit/host/program-starts.test.ts is red for a start that is not here.
+# A program whose words a FERRET can choose carries that ferret's name (docs/pack-mode.md), so a ferret it starts is the ferret's helper.
+# Columns, by tab: file | starts in it | whose words | note | git
+#   ours   the words are Ferretry's own, or a person chose them
+#   named  a ferret can choose the words; the note is the file that gives the name (several: by space)
+#   none   it starts no command that a ferret gave Ferretry to run; the note says what it starts
+# git: how a file that runs git keeps to what it asks: 'closed list' (HARDENED_GIT_ARGUMENTS) or a few words; '-' where no git runs.
+packages/core/ferrets/contract/pinned-archive.ts	5	ours	-	-
+packages/core/ferrets/contract/pinned-program.ts	1	ours	-	-
+packages/core/ferrets/contract/which-harness.ts	1	ours	-	-
+packages/core/ferrets/daemon/adapters/causes/host-boot-id.ts	1	ours	-	-
+packages/core/ferrets/daemon/adapters/git/new-commit.ts	1	ours	-	closed list
+packages/core/ferrets/daemon/adapters/git/runner.ts	1	ours	-	closed list
+packages/core/ferrets/daemon/adapters/moves/process-inventory.ts	1	ours	-	-
+packages/core/ferrets/daemon/adapters/safe-trash.ts	1	ours	-	-
+packages/core/ferrets/daemon/adapters/session/lifecycle/process-incarnation.ts	2	ours	-	-
+packages/core/ferrets/daemon/adapters/worktrees/kernel-host-io.ts	1	ours	-	-
+packages/core/ferrets/daemon/index.ts	1	ours	-	-
+packages/core/kernel/host/adapters/home-copies.ts	1	ours	-	-
+packages/core/kernel/host/adapters/process-table.ts	1	ours	-	-
+packages/core/kernel/host/adapters/process.ts	2	ours	-	-
+packages/core/kernel/host/adapters/tied-watch.ts	2	ours	-	-
+packages/core/kernel/host/adapters/update-host.ts	1	ours	-	-
+packages/core/kernel/host/hosted/adapters/reading.ts	2	ours	-	-
+packages/core/kernel/host/hosted/adapters/scope.ts	1	ours	-	-
+packages/core/kernel/host/hosted/lib/supervisor.ts	1	ours	-	-
+packages/core/kernel/host/link/adapters/linked-ferrets-real.ts	3	ours	-	-
+packages/core/vault/daemon/adapters/secrets/kernel-secret-child-runner.ts	1	named	packages/core/vault/daemon/index.ts packages/core/vault/daemon/lib/secrets/use.ts	-
+packages/core/vault/daemon/adapters/secrets/keychain-finder.ts	1	ours	-	-
+packages/plugins/accounts/daemon/adapters/agent-processes.ts	1	ours	-	-
+packages/plugins/accounts/daemon/adapters/ssh-tools.ts	2	ours	-	-
+packages/plugins/accounts/daemon/lib/ssh-agents/agents.ts	3	ours	-	-
+packages/plugins/accounts/daemon/lib/ssh-keys/grant-agents.ts	1	ours	-	-
+packages/plugins/accounts/daemon/ssh.ts	1	ours	-	-
+packages/plugins/acp/daemon/adapters/process-groups.ts	1	ours	-	-
+packages/plugins/acp/daemon/runner.ts	1	none	the ferret’s own program: it has its own credential	-
+packages/plugins/antigravity/daemon/harness.ts	1	ours	-	-
+packages/plugins/antigravity/daemon/lib/sign-in-child.ts	1	ours	-	-
+packages/plugins/antigravity/daemon/lib/usage-child.ts	1	ours	-	-
+packages/plugins/board/daemon/adapters/change-read.ts	1	ours	-	closed list
+packages/plugins/board/daemon/adapters/github.ts	2	ours	-	asks only for the address and the branch
+packages/plugins/board/daemon/adapters/projects/git-repository-probe.ts	2	ours	-	asks only where the repository is
+packages/plugins/browsers/daemon/index.ts	1	ours	-	-
+packages/plugins/browsers/daemon/leftovers.ts	1	ours	-	-
+packages/plugins/browsers/daemon/open-url/launcher.ts	1	ours	-	-
+packages/plugins/browsers/daemon/worker/adapters/host-main.ts	2	ours	-	-
+packages/plugins/browsers/daemon/worker/control/adapters/login-runtime.ts	3	ours	-	-
+packages/plugins/browsers/daemon/worker/engine.ts	1	ours	-	-
+packages/plugins/browsers/daemon/worker/launcher.ts	1	ours	-	-
+packages/plugins/browsers/daemon/worker/tied-command.ts	2	ours	-	-
+packages/plugins/claude-code/daemon/adapters/claude-harness.ts	1	ours	-	-
+packages/plugins/claude-code/daemon/adapters/running-from.ts	1	ours	-	-
+packages/plugins/claude-code/daemon/adapters/update-ports.ts	3	ours	-	-
+packages/plugins/claude-code/daemon/harness/parts/deliver.ts	1	ours	-	-
+packages/plugins/claude-code/daemon/harness/parts/dialogs.ts	1	ours	-	-
+packages/plugins/codex/daemon/adapters/app-server-catalog.ts	1	ours	-	-
+packages/plugins/codex/daemon/adapters/app-server-link.ts	1	none	the ferret’s own program: it has its own credential	-
+packages/plugins/codex/daemon/adapters/host-programs.ts	1	ours	-	-
+packages/plugins/codex/daemon/adapters/package-run.ts	1	ours	-	-
+packages/plugins/codex/daemon/adapters/probe.ts	1	ours	-	-
+packages/plugins/codex/daemon/adapters/report-hooks-check.ts	1	ours	-	-
+packages/plugins/codex/daemon/harness/parts/context.ts	1	ours	-	-
+packages/plugins/codex/daemon/harness/parts/home.ts	1	ours	-	-
+packages/plugins/codex/daemon/harness/parts/inject.ts	1	ours	-	-
+packages/plugins/codex/daemon/lib/pinned.ts	1	ours	-	-
+packages/plugins/connections/daemon/adapters/tunnel/ferretry-cloudflared.ts	2	ours	-	-
+packages/plugins/copilot/daemon/harness.ts	1	ours	-	-
+packages/plugins/dsh/daemon/lib/install.ts	2	ours	-	-
+packages/plugins/dsh/daemon/lib/verify.ts	2	ours	-	-
+packages/plugins/ferretry-harness/agent/modes/free/adapters/bash-runner.ts	1	none	inside the ferret’s own program: it has its own credential	-
+packages/plugins/ferretry-harness/agent/tools/bash.ts	1	none	inside the ferret’s own program: it has its own credential	-
+packages/plugins/ferretry-harness/agent/tools/search.ts	1	none	inside the ferret’s own program: it has its own credential	-
+packages/plugins/git-accounts/daemon/adapters/agent-processes.ts	1	ours	-	-
+packages/plugins/git-accounts/daemon/adapters/ancestry.ts	1	ours	-	asks only for the order of two commits
+packages/plugins/git-accounts/daemon/adapters/checkout.ts	1	ours	-	asks only where the repository is
+packages/plugins/git-accounts/daemon/adapters/push-rules.ts	1	ours	-	asks only for settings, in no repository
+packages/plugins/git-accounts/daemon/features/copy/disk.ts	3	ours	-	its own settings (copy/environment.ts)
+packages/plugins/git-accounts/daemon/features/gpg-keys/signer.ts	1	ours	-	-
+packages/plugins/git-accounts/daemon/features/own-gh/own-gh.ts	2	ours	-	-
+packages/plugins/git-accounts/daemon/lib/service.ts	2	none	gh, and only a closed list of its own commands	-
+packages/plugins/kiro/daemon/harness.ts	2	ours	-	-
+packages/plugins/kiro/daemon/lib/install.ts	1	ours	-	-
+packages/plugins/kiro/daemon/lib/sign-in-child.ts	1	ours	-	-
+packages/plugins/logins/daemon/adapters/credentials/token-refresh.ts	1	ours	-	-
+packages/plugins/logins/daemon/adapters/harness-login/login-child.ts	1	ours	-	-
+packages/plugins/logins/daemon/adapters/harness-login/port-holders.ts	1	ours	-	-
+packages/plugins/logins/daemon/adapters/token-login/pty-child.ts	1	ours	-	-
+packages/plugins/logins/daemon/features/20-credentials.feature.ts	1	ours	-	-
+packages/plugins/loops/daemon/lib/rounds/adapters.ts	5	named	packages/plugins/loops/daemon/lib/rounds/adapters.ts	its own settings win over the repository’s
+packages/plugins/loops/daemon/lib/watch/probes.ts	1	named	packages/plugins/loops/daemon/lib/watch/probes.ts	-
+packages/plugins/mcp/daemon/adapters/git-repo-facts.ts	1	ours	-	closed list
+packages/plugins/mcp/daemon/adapters/probe.ts	1	named	packages/plugins/mcp/daemon/index.ts	-
+packages/plugins/mcp/daemon/adapters/wrapper-process.ts	1	ours	-	-
+packages/plugins/mcp/tail/adapters/wrapper-child.ts	1	ours	-	-
+packages/plugins/onboarding/daemon/adapters/kernel-probe.ts	1	ours	-	-
+packages/plugins/onboarding/daemon/adapters/nix-gear.ts	8	ours	-	-
+packages/plugins/onboarding/daemon/adapters/tools-system.ts	5	ours	-	-
+packages/plugins/opencode/daemon/adapters/session-store.ts	1	ours	-	-
+packages/plugins/opencode/daemon/harness.ts	1	ours	-	-
+packages/plugins/plugin-host/daemon/adapters/bun-bundler.ts	1	ours	-	-
+packages/plugins/plugin-host/daemon/adapters/bun-launcher.ts	1	ours	-	-
+packages/plugins/plugin-host/daemon/adapters/limited-launcher.ts	1	ours	-	-
+packages/plugins/projects/daemon/adapters/clone-into.ts	2	ours	-	a clone into a new folder
+packages/plugins/projects/daemon/adapters/clone-progress.ts	1	ours	-	a clone into a new folder
+packages/plugins/projects/daemon/adapters/folder-tools.ts	1	ours	-	closed list
+packages/plugins/projects/daemon/adapters/folders.ts	2	ours	-	closed list
+packages/plugins/projects/daemon/features/files/pins.ts	1	ours	-	closed list
+packages/plugins/projects/daemon/features/folders/adapter.ts	1	ours	-	-
+packages/plugins/projects/daemon/features/repos/ssh-alias.ts	1	ours	-	-
+packages/plugins/relocate/daemon/lib/checkout.ts	1	ours	-	closed list
+packages/plugins/relocate/daemon/lib/git-bundle.ts	1	ours	-	closed list
+packages/plugins/remotes/agent/commands/child.ts	1	none	a command on another computer	-
+packages/plugins/remotes/agent/commands/keeper.ts	1	ours	-	-
+packages/plugins/remotes/agent/commands/user.ts	1	ours	-	-
+packages/plugins/remotes/agent/drivers/android/system.ts	2	ours	-	-
+packages/plugins/remotes/agent/drivers/apple/system.ts	1	ours	-	-
+packages/plugins/remotes/agent/drivers/browser/child.ts	1	ours	-	-
+packages/plugins/remotes/agent/main.ts	1	ours	-	-
+packages/plugins/runtimes/daemon/adapters/host-platform.ts	1	ours	-	-
+packages/plugins/runtimes/daemon/adapters/package-run.ts	1	ours	-	-
+packages/plugins/runtimes/daemon/lib/generic-runtime.ts	1	ours	-	-
+packages/plugins/shells/daemon/adapters/nix.ts	4	none	nix builds in its own sandbox; the hook of a shell runs in the ferret’s pane	-
+packages/plugins/shells/daemon/lib/nix-locator.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/cgroups/spawn-cgroup-commands.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/held-pipes/files.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/session/processes/process-incarnation.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/session/processes/process-tree.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/terminal/system-login-shell.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/tmux/bounded.ts	3	ours	-	-
+packages/plugins/terminals/daemon/adapters/tmux/kernel-tmux-process.ts	1	named	packages/plugins/terminals/daemon/adapters/jobs/tmux-job-runtime.ts packages/plugins/terminals/daemon/adapters/terminal/tmux-terminal-runtime.ts	-
+packages/plugins/terminals/daemon/adapters/tmux/pane-process-host.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/tmux/server-launch.ts	1	ours	-	-
+packages/plugins/terminals/daemon/adapters/tmux/tmux-release-reader.ts	1	ours	-	-
+packages/plugins/terminals/daemon/index.ts	3	ours	-	-
+packages/plugins/terminals/tail/runner.ts	4	ours	-	-
+packages/plugins/tools/daemon/adapters/nix-facts.ts	1	ours	-	-
+packages/plugins/tools/daemon/adapters/nix-programs.ts	3	ours	-	-
+packages/plugins/tools/daemon/lib/run-command.ts	1	named	packages/plugins/tools/daemon/lib/run-command.ts	-
+packages/plugins/updates/daemon/adapters/install-facts.ts	1	ours	-	-
+packages/plugins/voice/daemon/adapters/voice-host-client.ts	1	ours	-	-
