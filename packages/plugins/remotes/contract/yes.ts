@@ -21,6 +21,12 @@ export const YES_NUMBER_LIVES_MS = 5 * 60_000;
 export const YES_MAX_MINUTES = 24 * 60;
 /** The owner's line about what a worker reaches. */
 export const REACHES_MAX = 160;
+/** No control sign, no sign that is not seen, no second line: what a hello may hold. */
+export const SEEN_SIGNS_ONLY = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u;
+/** THE ONE SHAPE OF THAT LINE, for the page, the worker that keeps it and the hello that carries it: a line a hello refuses would keep the worker out. */
+export const isReachesLine = (text: string): boolean =>
+  text === '' || (text.length <= REACHES_MAX && SEEN_SIGNS_ONLY.test(text));
+export const REACHES_REFUSED = `Write it in one line of ${REACHES_MAX} signs at most, without signs that can not be seen. Some emoji hold one.`;
 export const WHY_MAX = 300;
 /** How many keys may say yes to one worker (a person's phones). */
 export const YES_KEYS_MAX = 8;

@@ -26,7 +26,7 @@ import type { OwnersYes } from './owner.ts';
 /** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
 const WAITING_MAX_BYTES = 1_048_576;
 const WAIT_MS = 20;
-/** How long the last output of a command may still come once it has ended. */
+/** How long the last output of a command may still come once it has ended. Time in which WE hold it back for the link is not counted. */
 const LAST_OUTPUT_MS = 1_000;
 /** How often the clocks are read. */
 const CLOCK_EVERY_MS = 1_000;
@@ -59,7 +59,9 @@ interface Grant {
   key: YesKey;
   forwardEnd: number;
   wallEnd: number;
-  readonly groups: Set<number>;
+  /** What runs under it since it was last ended: part of every mark, so an end that still looks never touches what was started after it. */
+  round: number;
+  groups: Set<number>;
   cancelClock: () => void;
 }
 
@@ -69,12 +71,28 @@ interface Running {
   readonly end: () => void;
 }
 
+/** The output of one command. */
+interface Output {
+  sent: number;
+  /** Printed and not sent: past the bound, or cut off at the end. */
+  dropped: number;
+  /** How many of its two streams wait for the link now. */
+  held: number;
+  /** One of them waited since this was last looked at. */
+  waited: boolean;
+  /** Nothing more is sent: what still comes is counted. */
+  cut: boolean;
+  /** Its end was told: what still comes is let go. */
+  told: boolean;
+}
+
 /** One per program: the grants, what ran and what runs are the worker's, not one link's. */
 export class CommandServer {
   readonly #grants = new Map<string, Grant>();
   readonly #ran = new Set<string>();
   readonly #links = new Set<ServedLink>();
   running = 0;
+  #rounds = 0;
 
   constructor(readonly ports: CommandServerPorts) {}
 
@@ -102,7 +120,7 @@ export class CommandServer {
     const known = this.#grants.get(ferret);
     if (known !== undefined) Object.assign(known, ends);
     else {
-      const grant: Grant = { ...ends, groups: new Set(), cancelClock: () => undefined };
+      const grant: Grant = { ...ends, round: this.#nextRound(), groups: new Set(), cancelClock: () => undefined };
       this.#grants.set(ferret, grant);
       const look = (): void => {
         this.ports.processes.forgetEmpty(grant.groups);
@@ -138,7 +156,10 @@ export class CommandServer {
   /** Ends the processes of a grant and leaves the grant. */
   endWhatRuns(ferret: string, grant: Grant): void {
     for (const link of this.#links) link.endOf(ferret);
-    void this.ports.processes.end(this.markOf(ferret), grant.groups).then(all => {
+    const [mark, groups] = [this.markOf(ferret, grant), grant.groups];
+    grant.round = this.#nextRound();
+    grant.groups = new Set();
+    void this.ports.processes.end(mark, groups).then(all => {
       if (!all) this.ports.say('Something a command started runs on as another user; this worker may not end it.');
     });
   }
@@ -148,8 +169,13 @@ export class CommandServer {
     for (const [ferret, grant] of this.#grants) this.endWhatRuns(ferret, grant);
   }
 
-  markOf(ferret: string): string {
-    return `${this.ports.own}.${ferret}.`;
+  markOf(ferret: string, grant: Pick<Grant, 'round'>): string {
+    return `${this.ports.own}.${ferret}.${grant.round}.`;
+  }
+
+  #nextRound(): number {
+    this.#rounds += 1;
+    return this.#rounds;
   }
 
   firstTime(id: string): boolean {
@@ -253,10 +279,15 @@ class ServedLink {
     if (this.#running.has(ch) || !server.firstTime(id))
       return refuse('This command was sent before. It is never run twice.');
 
-    const mark = `${server.markOf(ferret)}${id}`;
+    const mark = `${server.markOf(ferret, grant)}${id}`;
+    const { groups } = grant;
     let group: number | undefined;
     let asked = false;
     let ending: Promise<boolean> | undefined;
+    let tellEnd = (): void => undefined;
+    const toldToEnd = new Promise<void>(done => {
+      tellEnd = done;
+    });
     let cannotEnd: (exit: CommandExit) => void = () => undefined;
     // What may not be signalled is not waited for either: its end is told as it is.
     const beyondUs = new Promise<CommandExit>(done => {
@@ -264,6 +295,7 @@ class ServedLink {
     });
     const end = (): void => {
       asked = true;
+      tellEnd();
       if (group === undefined) return;
       ending ??= processes.end(mark, [group]).then(all => {
         if (!all) cannotEnd({ code: null });
@@ -277,14 +309,14 @@ class ServedLink {
       if (!started.ok) return refuse(started.sentence);
       const { child } = started;
       group = child.group;
-      grant.groups.add(group);
+      groups.add(group);
       this.#frames.send({ t: 'started', ch });
       // Ended while it was being started: a stop, the time, the link.
       if (asked || this.#over || server.grantOf(ferret) !== grant) end();
-      const count = { sent: 0, dropped: 0, told: false };
+      const count: Output = { sent: 0, dropped: 0, held: 0, waited: false, cut: false, told: false };
       const pumps = Promise.all([this.#pump(ch, 1, child.stdout, count), this.#pump(ch, 2, child.stderr, count)]);
       const exit = await Promise.race([child.exited, beyondUs]);
-      await Promise.race([pumps, this.#pause(LAST_OUTPUT_MS)]);
+      await this.#lastOutput(pumps, count, () => asked, toldToEnd);
       const all = ending === undefined ? undefined : await ending;
       const left = all === undefined ? processes.left(mark, group) : all ? undefined : 'theirs';
       count.told = true;
@@ -302,22 +334,50 @@ class ServedLink {
     }
   }
 
-  /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
-  async #pump(
-    ch: number,
-    fd: 1 | 2,
-    stream: AsyncIterable<Uint8Array>,
-    count: { sent: number; dropped: number; told: boolean },
+  /**
+   * The last output of a command that has ended. All it printed is sent, however slow the link; what it left running may hold the streams
+   * open, so a second in which nothing of ours waits is enough. One that was ENDED is not waited for: what the link has not taken by then
+   * is counted and not sent.
+   */
+  async #lastOutput(
+    pumps: Promise<unknown>,
+    count: Output,
+    wasEnded: () => boolean,
+    ending: Promise<void>,
   ): Promise<void> {
+    let done = false;
+    void pumps.then(() => {
+      done = true;
+    });
+    for (;;) {
+      const ended = wasEnded();
+      if (ended && count.held > 0) break;
+      count.waited = count.held > 0;
+      await Promise.race([pumps, this.#pause(LAST_OUTPUT_MS), ...(ended ? [] : [ending])]);
+      if (done || this.#over) return;
+      // Ended in this second: looked at anew, and what it still prints at its end has a second of its own.
+      if (!ended && wasEnded()) continue;
+      if (ended || !count.waited) break;
+    }
+    if (count.held === 0) return;
+    count.cut = true;
+    await Promise.race([pumps, this.#pause(LAST_OUTPUT_MS)]);
+  }
+
+  /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
+  async #pump(ch: number, fd: 1 | 2, stream: AsyncIterable<Uint8Array>, count: Output): Promise<void> {
     try {
       for await (const chunk of stream) {
         if (count.told) continue;
-        const kept = chunk.subarray(0, Math.max(0, COMMAND_OUTPUT_MAX_BYTES - count.sent));
+        const kept = chunk.subarray(0, count.cut ? 0 : Math.max(0, COMMAND_OUTPUT_MAX_BYTES - count.sent));
         count.sent += kept.length;
         count.dropped += chunk.length - kept.length;
         for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
-          while (!this.#over && this.#frames.waitingBytes > WAITING_MAX_BYTES) await this.#pause(WAIT_MS);
-          if (count.told) break;
+          await this.#room(count);
+          if (count.cut) {
+            count.dropped += kept.length - at;
+            break;
+          }
           const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
           this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
         }
@@ -325,6 +385,15 @@ class ServedLink {
     } catch {
       // The stream broke: what came before it was sent.
     }
+  }
+
+  /** Waits until the link takes more. */
+  async #room(count: Output): Promise<void> {
+    if (this.#frames.waitingBytes <= WAITING_MAX_BYTES) return;
+    count.held += 1;
+    count.waited = true;
+    while (!this.#over && !count.cut && this.#frames.waitingBytes > WAITING_MAX_BYTES) await this.#pause(WAIT_MS);
+    count.held -= 1;
   }
 
   #pause(ms: number): Promise<void> {

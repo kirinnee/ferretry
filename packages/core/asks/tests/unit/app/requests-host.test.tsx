@@ -564,7 +564,7 @@ describe('the Requests modal', () => {
       }
     });
 
-    // Another card waits behind it: with none waiting the window closes at once, whatever stands in the box.
+    // Another card waits behind it: with none waiting and no press here the window closes at once, whatever stands in the box.
     it('gives way on a second open page, where nobody pressed, although the name the card brought itself stands in its box', async () => {
       const world = rig([question('a'), card('b')]);
       const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
@@ -1412,6 +1412,29 @@ describe('the Requests modal', () => {
         await interact(() => clock.advance(2_000));
         await settle();
         expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('the only card, answered here and dropped before its answer, stays, says what came of it, and then leaves by itself', async () => {
+      const world = rig([card('a', { leaveAfterMs: 4_000 })]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => world.drop('a'));
+        await settle();
+        expect([shown(), document.body.querySelector('[data-requests-elsewhere]')]).toEqual(['a', null]);
+        await click(document.body.querySelector('[data-fake-done]'));
+        await settle();
+        await interact(() => clock.advance(3_000));
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(2_000));
+        await settle();
+        expect(dialogs()).toBe(0);
       } finally {
         await mounted.unmount();
       }

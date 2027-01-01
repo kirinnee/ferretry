@@ -329,7 +329,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     });
     // The open window's card left the list (and not because a PAGE began to draw it): the daemon dropped it, so its answer is on
     // its way. Nothing else opens by itself from now on, and when another card would take its place and nobody chose that (no
-    // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it.
+    // tap, no Next), the window keeps this one, as last read, until its answer comes or the owner closes it. With no other card it is kept
+    // where an answer was pressed HERE: what came of it is said on the card.
     const kept = now.kept;
     if (
       now.currentKey !== undefined &&
@@ -341,7 +342,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       !list.some(card => card.key === now.currentKey) &&
       (kept.ask === undefined || !now.onScreen.has(kept.ask))
     ) {
-      if (key !== undefined && key !== now.currentKey) {
+      if (key === undefined ? now.pressedKey === now.currentKey : key !== now.currentKey) {
         now.leftKey = now.currentKey;
         return;
       }

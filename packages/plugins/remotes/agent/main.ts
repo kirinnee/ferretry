@@ -3,7 +3,7 @@ import { startBrowserProgram } from './drivers/browser/child.ts';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname, userInfo } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
@@ -14,8 +14,9 @@ import { advertise } from './advertise.ts';
 import { checkYes } from './commands/check.ts';
 import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
 import { KEEPER_COMMAND, keep, kept, startKeeper } from './commands/keeper.ts';
-import { addYesKey, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
+import { addYesKey, keysToChange, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
 import { CommandServer } from './commands/serve.ts';
+import { userHere } from './commands/user.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
 import { browserCommand } from './drivers/browser/program.ts';
@@ -97,12 +98,7 @@ const LOOK_FOR_KEY_MS = 3_000;
 async function yesFromCommand(text: string, env: Env): Promise<number> {
   const places = { directory: keyDirectory(env) };
   if (text === '--remove') {
-    const gone = removeYesKeys(places);
-    console.log(
-      gone === undefined
-        ? 'Nobody could say yes here.'
-        : `Taken back: ${gone} is gone, and what ran on such a yes ends now.`,
-    );
+    console.log(removeYesKeys(places));
     return 0;
   }
   const key = readYesKey(text);
@@ -111,8 +107,10 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
     throw new InstallRefusal(
       'Nobody is here to compare the signs with the app, so nothing was kept. Run it in a terminal.',
     );
+  // Before anybody compares signs for a key that could not count.
+  keysToChange(places, text);
   console.log(`The app must show exactly these signs:  ${await yesKeyMark(key)}`);
-  console.log(`Ferrets that its owner says yes to can then run any command here as the user ${userInfo().username}.`);
+  console.log(`Ferrets that its owner says yes to can then run any command here as the user ${userHere()}.`);
   const answer = (prompt('Does it show them? [y/N]') ?? '').trim().toLowerCase();
   if (answer !== 'y' && answer !== 'yes') {
     console.log('Nothing was kept.');
@@ -126,7 +124,7 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
 function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
   const own = createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
   const say = (line: string): void => console.log(line);
-  const user = userInfo().username;
+  const user = userHere();
   const keys = () => yesKeys({ directory });
   const owner = new OwnersYes({
     self: { worker: deviceId, name, user },

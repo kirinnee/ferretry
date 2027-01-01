@@ -1,4 +1,4 @@
-import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import type { AuditActor } from '@ferretry/core-gate/contract';
 import type { Cancel, FerretId } from '@ferretry/kernel/contract';
 import type { CommandWorker } from '@ferretry/plugin-remotes/contract';
@@ -17,9 +17,12 @@ import {
   type RunAnswer,
   type RunRequest,
   type RunsAnswer,
+  calledOf,
   clockTime,
+  comingBackTold,
   commandLine,
   spanWords,
+  typedFor,
   type ViewAnswer,
   WORKER_AUDIT,
   type WorkerCard,
@@ -38,6 +41,7 @@ type EndedBy = 'owner' | 'time' | 'ferret' | 'device' | 'worker' | 'restart';
 /** How often what may have been missed is looked at again: an end that was not heard, a question that was closed elsewhere. */
 const LOOK_EVERY_MS = 60_000;
 const COMMANDS_PAGE = 50;
+const SIGN_LENGTH = 6;
 
 const ENDED: Readonly<Record<EndedBy, string>> = {
   owner: 'The owner ended it.',
@@ -49,7 +53,18 @@ const ENDED: Readonly<Record<EndedBy, string>> = {
 };
 
 const refused = (sentence: string) => ({ kind: 'refused', sentence }) as const;
+const notTaken = ({ kind, sentence }: { readonly kind: 'denied' | 'away' | 'lost'; readonly sentence: string }) =>
+  ({ ...refused(sentence), ...(kind === 'denied' ? { byWorker: true as const } : {}) }) as const;
 const line = wordsSeen;
+
+const TITLE_MAX = 50;
+/** The title of the question: shorter words when the name does not fit whole, and only then a cut name, never a cut sign. */
+const titleOf = (ferret: string, { name, sign }: WorkerCard): string => {
+  const said = (does: string, computer: string): string => `${ferret} ${does} ${calledOf({ name: computer, sign })}`;
+  const whole = said('wants to run commands on', name);
+  if (whole.length <= TITLE_MAX) return whole;
+  return said('asks for', clipAtWord(name, Math.max(1, TITLE_MAX - said('asks for', '').length)));
+};
 
 /**
  * WHO MAY RUN COMMANDS ON WHICH WORKER, as this side knows it.
@@ -90,6 +105,7 @@ export class WorkerAccess {
 
   mine(ferret: FerretId): MineAnswer {
     return {
+      comingBack: this.ports.commands.comingBack().map(({ name }) => line(name)),
       workers: this.#linked().map(worker => {
         const card = this.#card(worker);
         const grant = this.#grantFor(ferret, worker.id);
@@ -124,10 +140,14 @@ export class WorkerAccess {
       const ask = await this.ports.asks.raise({
         ferret,
         once: this.ports.once(),
-        title: `${name} wants to run commands on ${card.name}`,
-        why: `For ${spanWords(request.minutes)}, as the user ${card.user} there. ${name} writes: ${why}`.slice(0, 300),
+        title: titleOf(name, card),
+        // One line of a notice. All of it stands below, and on the request in the app.
+        why: clipAtWord(
+          `For ${spanWords(request.minutes)}, as the user ${card.user} there. ${name} writes: ${why}`,
+          160,
+        ),
         context: [
-          `The computer: ${card.name}, where commands run as the user ${card.user}.`,
+          `The computer: ${calledOf(card)}, where commands run as the user ${card.user}.`,
           card.reaches === ''
             ? 'You have not written what it reaches.'
             : `What it reaches, in your words: ${card.reaches}`,
@@ -312,7 +332,7 @@ export class WorkerAccess {
         // No answer came: it may hold one all the same, and this side knows nothing of it.
         if (said.kind === 'lost' && this.#grantOf(ferret, worker.id) === undefined)
           this.ports.commands.over(worker.id, ferret);
-        return refused(said.sentence);
+        return notTaken(said);
       }
       const now = this.ports.nowMs();
       const lasts = Math.min(said.leftMs, minutes * 60_000);
@@ -348,7 +368,7 @@ export class WorkerAccess {
       await this.#tell(
         ferret,
         `The owner said yes: you, and the ferrets you start, may run commands on ${line(worker.name)} until ${clockTime(grant.until)}. ` +
-          `fy remote run ${line(worker.name)} -- <command>`,
+          `fy remote run ${typedFor(worker)} -- <command>`,
       );
       return { kind: 'allowed', until: grant.until };
     });
@@ -359,17 +379,22 @@ export class WorkerAccess {
     change: { readonly press: string; readonly next: string; readonly proof: Proof },
   ): Promise<ReachesAnswer> {
     const said = await this.ports.commands.reaches(worker, change);
-    if (said.kind !== 'ok') return refused(said.sentence);
+    if (said.kind !== 'ok') return notTaken(said);
     this.ports.changed();
     return { kind: 'kept' };
   }
 
   /** The owner takes a yes back. It needs no passkey: it only takes away. */
   async endFor(worker: string, ferret: string, actor: AuditActor): Promise<boolean> {
+    // What runs there ends now. Only the paper waits its turn, behind a yes that may still be on its way.
+    const now = this.#grantOf(ferret, worker);
+    if (now !== undefined) this.#endThere(now, 'owner');
     return await this.#inTurn(async () => {
       const grant = this.#grantOf(ferret, worker);
       if (grant === undefined) return false;
-      await this.#end(grant, 'owner', actor);
+      // Another one than the one ended above is a yes that came in between: it goes too.
+      if (grant.until !== now?.until) this.#endThere(grant, 'owner');
+      await this.#takeOff(grant, 'owner', actor);
       return true;
     });
   }
@@ -411,8 +436,12 @@ export class WorkerAccess {
   }
 
   async #workerEnded(worker: string, ferret: string): Promise<void> {
+    // The one it speaks of is the one that stands NOW: a yes that is being taken while this waits its turn is a newer one.
+    const until = this.#grantOf(ferret, worker)?.until;
+    if (until === undefined) return;
     await this.#inTurn(async () => {
-      const grant = this.#grantOf(ferret, worker);
+      const held = this.#grantOf(ferret, worker);
+      const grant = held?.until === until ? held : undefined;
       // The worker's clock may be a moment ahead of this one.
       if (grant !== undefined) await this.#end(grant, this.#leftMs(grant) > 5_000 ? 'restart' : 'time');
     });
@@ -436,14 +465,22 @@ export class WorkerAccess {
     });
   }
 
-  async #end(grant: Grant, by: EndedBy, actor?: AuditActor): Promise<void> {
-    const key = this.#key(grant);
+  #endThere(grant: Grant, by: EndedBy): void {
     for (const run of this.runs.all())
       if (run.worker.id === grant.worker && run.grant === grant.ferret) run.endsBecause(ENDED[by]);
+    this.ports.commands.over(grant.worker, grant.ferret);
+  }
+
+  async #end(grant: Grant, by: EndedBy): Promise<void> {
+    // First what runs there, then the paper. Away, the worker hears at its next link that this one is not named any more.
+    this.#endThere(grant, by);
+    await this.#takeOff(grant, by);
+  }
+
+  async #takeOff(grant: Grant, by: EndedBy, actor?: AuditActor): Promise<void> {
+    const key = this.#key(grant);
     this.#ledger = { ...this.#ledger, grants: this.#ledger.grants.filter(each => this.#key(each) !== key) };
     this.#forwardEnd.delete(key);
-    // First what runs there, then the paper. Away, the worker hears at its next link that this one is not named any more.
-    this.ports.commands.over(grant.worker, grant.ferret);
     await this.#save(this.#ledger);
     await this.#secure({
       event: WORKER_AUDIT.ended,
@@ -536,12 +573,17 @@ export class WorkerAccess {
     return this.ports.commands.workers().filter(worker => worker.relay);
   }
 
-  readonly #card = ({ id, name, user, reaches }: CommandWorker): WorkerCard => ({
-    id: id as WorkerCard['id'],
-    name: line(name),
-    user: line(user),
-    reaches: line(reaches),
-  });
+  readonly #card = ({ id, name, user, reaches }: CommandWorker): WorkerCard => {
+    const bears = (other: string): string => line(other).toLowerCase();
+    const twin = this.ports.commands.workers().some(other => other.id !== id && bears(other.name) === bears(name));
+    return {
+      id: id as WorkerCard['id'],
+      name: line(name),
+      user: line(user),
+      reaches: line(reaches),
+      ...(twin ? { sign: id.slice(-SIGN_LENGTH) } : {}),
+    };
+  };
 
   /** A linked worker by its device id, or by its name when exactly one has it. */
   #find(reference: string): CommandWorker | ReturnType<typeof refused> {
@@ -557,6 +599,10 @@ export class WorkerAccess {
       .workers()
       .some(({ id, name, relay }) => !relay && (id === reference || line(name).toLowerCase() === wanted));
     if (direct) return refused(`${reference} did not come through the relay, and commands are sent on no other link.`);
+    const back = this.ports.commands
+      .comingBack()
+      .find(({ id, name }) => id === reference || line(name).toLowerCase() === wanted);
+    if (back !== undefined) return refused(comingBackTold(line(back.name)));
     return refused(
       linked.length === 0
         ? 'No worker computer that takes commands is connected.'
@@ -583,7 +629,7 @@ export class WorkerAccess {
 
   async #secure(entry: Parameters<WorkerAccessPorts['security']>[0]): Promise<void> {
     await this.ports
-      .security({ ...entry, subject: line(entry.subject).slice(0, 160) || 'a worker computer' })
+      .security({ ...entry, subject: clipAtWord(line(entry.subject), 160) || 'a worker computer' })
       .catch(error => this.ports.warn(`the security log could not be written: ${String(error)}`));
   }
 
