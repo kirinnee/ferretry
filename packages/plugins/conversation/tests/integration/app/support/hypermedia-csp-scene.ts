@@ -760,6 +760,45 @@ export function defineCspSuite(slice: CspSlice): void {
         }, 60_000);
     });
 
+    describe('a chart just above what stands when a page is opened', () => {
+      const FENCE = '`'.repeat(3);
+      const lines = (from: number, many: number): string =>
+        Array.from({ length: many }, (_, at) => `Line ${String(from + at)} about the garden.`).join('\n\n');
+      const text = `${lines(100, 40)}\n\n${FENCE}chart\nkind: bar\nx: [North, East]\nseries:\n  - { name: Beds, data: [3, 1] }\n${FENCE}\n\n${lines(200, 28)}`;
+
+      it('is drawn by itself, and not before the words stand and the page is at rest', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const seen = await page.evaluate(
+            said =>
+              new Promise<{ above: number; after: number }>(tell => {
+                let words = 0;
+                let above = 0;
+                const look = (): void => {
+                  const place = document.querySelector('.fy-hm-drawing-far')?.getBoundingClientRect();
+                  if (place !== undefined) above = Math.round(place.bottom);
+                  const last = [...document.querySelectorAll('.dh-doc p')].at(-1)?.textContent ?? '';
+                  if (words === 0 && last.startsWith('Line 227 ')) words = performance.now();
+                  const chart = document.querySelector('.dh-doc .chart svg') !== null;
+                  if (words > 0 && (chart || performance.now() - words > 5_000))
+                    tell({ above, after: chart ? performance.now() - words : Infinity });
+                  else requestAnimationFrame(look);
+                };
+                look();
+                (window as unknown as { fyStream: (text: string) => void }).fyStream(said);
+              }),
+            text,
+          );
+          expect(seen.above).toBeWithin(-600, 0);
+          expect(seen.after).toBeWithin(400, 5_000);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+    });
+
     describe('an interactive part a person used', () => {
       const FENCE = '`'.repeat(3);
       const lines = Array.from({ length: 90 }, (_, at) => `Line ${String(at)} about the garden.`).join('\n\n');

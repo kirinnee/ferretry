@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { watchNear } from '../watch-near.ts';
 import { readingBox } from './reading-box.ts';
 
 /**
@@ -34,8 +35,8 @@ function Turn({ over, children }: { readonly over: () => void; readonly children
 }
 
 /**
- * A PART THAT DURIAN LAYS OUT ON THE PAGE'S OWN THREAD is drawn when it comes near the screen, so a long text costs its opening nothing, and two that
- * come near at once are drawn in two goes. Nobody waits for it and nobody is asked: until then a place holds about its room.
+ * A PART THAT DURIAN LAYS OUT ON THE PAGE'S OWN THREAD is drawn when it comes near the screen, after the words of a page that opens, so a long text
+ * costs its opening nothing, and two that come near at once are drawn in two goes. Nobody waits for it and nobody is asked: until then a place holds about its room.
  */
 export function DrawnNearScreen({ children }: { readonly children: ReactNode }) {
   const place = useRef<HTMLDivElement | null>(null);
@@ -45,25 +46,15 @@ export function DrawnNearScreen({ children }: { readonly children: ReactNode }) 
   useEffect(() => {
     const element = place.current;
     if (element === null) return over;
-    const come = (): void => {
+    let came = false;
+    const leave = watchNear(element, { box: readingBox(element), ahead: NEAR }, near => {
+      if (!near || came) return;
+      came = true;
       coming.push(draw);
       next();
-    };
-    if (typeof IntersectionObserver === 'undefined') {
-      come();
-      return over;
-    }
-    const observer = new IntersectionObserver(
-      entries => {
-        if (!entries.some(entry => entry.isIntersecting)) return;
-        observer.disconnect();
-        come();
-      },
-      { root: readingBox(element), rootMargin: NEAR },
-    );
-    observer.observe(element);
+    });
     return () => {
-      observer.disconnect();
+      leave();
       over();
     };
   }, [draw, over]);
