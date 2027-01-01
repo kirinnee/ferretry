@@ -7560,6 +7560,66 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(wordsOf(r).at(-1)).deepEqual(['s1', 0, true]);
   });
 
+  it('should count who waits at a look that found nobody held too (a ferret that a person moved on is no more in the words)', async () => {
+    const { r } = twoWaitingThenRoom();
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+    await r.sweep(NOW, config(), ferrets(['s1']));
+    for (const id of ['s2', 's3']) r.recorded.agents.set(id, 'claude-b-wrapper');
+    for (const id of ['s1', 's2', 's3']) await r.service.goOn(limited(id, 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    // Act: two looks in which nobody is held (the ferrets were moved on by a person)
+    await r.sweep(NOW + 2 * MINUTE, config(), []);
+    await r.sweep(NOW + 3 * MINUTE, config(), []);
+
+    should(wordsOf(r).at(-1)).deepEqual(['s1', 0, true]);
+  });
+
+  it("should not raise the login's item again beside the question while a question hides it, whoever is found waiting", async () => {
+    const asks = { open: 1 };
+    const full = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 99 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    // A second ferret stands dead on B and its question is asked; a first ferret then finds B does not start
+    const r = subject({
+      facts: async () => full,
+      landsThenFails: brokenB,
+      approvals: (_id: string, _from: string, _since?: number, askId?: string) =>
+        askId === undefined ? { open: 0, rejected: false } : { open: asks.open, rejected: false },
+      ledger: {
+        ...EMPTY_AUTO_MOVE_MEMORY,
+        sessions: {
+          s2: {
+            moves: [],
+            proposed: { at: new Date(NOW).toISOString(), trigger: 'rate_limited' as const, from: 'claude-b-wrapper', askId: 'A9' },
+          },
+        },
+      },
+    });
+    r.recorded.agents.set('s1', 'claude-a-wrapper');
+    await r.sweep(NOW, config(), [...ferrets(['s1']), limited('s2', 'failed', 'claude-b-wrapper')]);
+    await r.sweep(NOW + MINUTE, config(), [limited('s2', 'failed', 'claude-b-wrapper')]);
+    should(r.recorded.brokenCleared).deepEqual(['claude-b-login']);
+    const before = r.recorded.brokenRaised.length;
+
+    // Act: another ferret is found waiting on B while the question stands
+    r.recorded.agents.set('s3', 'claude-b-wrapper');
+    await r.service.goOn(limited('s3', 'failed', 'claude-b-wrapper'), config(), NOW + MINUTE);
+
+    should(r.recorded.brokenRaised).have.length(before);
+
+    // The question is answered: the item comes back at the next look, with the words of who waits now
+    asks.open = 0;
+    await r.sweep(NOW + 2 * MINUTE, config(), [limited('s2', 'failed', 'claude-b-wrapper')]);
+    should(r.recorded.brokenRaised).have.length(before + 1);
+    should(r.recorded.brokenRaised.at(-1)).containEql({ login: 'claude-b-login', ferret: 's1' });
+  });
+
   it("should leave an owner's Yes to the login's ONE item when it stands, and keep the line of the failed move when it does not", async () => {
     const yes = {
       sessionId: 's1',
@@ -7585,8 +7645,12 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
 
     await standing.service.approve(yes, config(), NOW, 'A1');
     await away.service.approve(yes, config(), NOW, 'A1');
+    // A second owner's Yes onto the same login counts its ferret in the same item, and says nothing of its own
+    standing.recorded.agents.set('s2', 'claude-a-wrapper');
+    await standing.service.approve({ ...yes, sessionId: 's2' }, config(), NOW + MINUTE, 'A1');
 
-    should(standing.recorded.brokenRaised).have.length(1);
+    should(standing.recorded.brokenRaised).have.length(2);
+    should(standing.recorded.brokenRaised.at(-1)).containEql({ ferret: 's1', more: 1 });
     should(standing.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
     should(away.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
   });
