@@ -707,6 +707,16 @@
   font-size: var(--text-sm);
 }
 
+/* The pieces of a text that is drawn piece by piece (whole-text.tsx). Each is a text of its own, which keeps no room over its first line: what stands
+   between two paragraphs, and over a heading, is said here. */
+[data-shown-whole='pieces'] > [data-shown-whole] + [data-shown-whole] {
+  margin-top: var(--flow-paragraph);
+}
+[data-shown-whole='pieces']
+  > [data-shown-whole]
+  + [data-shown-whole]:has(:is(.dh-doc, .md) > :is(h1, h2, h3, h4):first-child) {
+  margin-top: 1.6em;
+}
 /* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
 .fy-page-drawing,
 .fy-page-picture {

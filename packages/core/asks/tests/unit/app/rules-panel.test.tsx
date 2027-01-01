@@ -3,20 +3,22 @@
  * request id per press, Remove asks once, a refusal is drawn as the daemon wrote it, and a tab without rules or without an answer says so.
  * The client is scripted (the routes are `rule-routes.ts`); the shapes are `contract/rules.ts`.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { forgetStoodPress, STOOD_STILL } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
-import {
-  isOwners,
-  pacific,
-  refusalText,
-  RulesPanel,
-  shownWords,
-  whoWrote,
-} from '../../../app/features/asks/rules-panel.tsx';
+import { RulesPanel } from '../../../app/features/asks/rules-panel.tsx';
+import { pacific, refusalText, shownWords, whoWrote } from '../../../app/features/asks/rules-boxes.tsx';
 
 let mounted: Mounted | undefined;
+const stoodStill = STOOD_STILL.ms;
+// An Approve counts at once here; `item-rules.test.tsx` has the rows about a press by chance.
+beforeEach(() => {
+  STOOD_STILL.ms = 0;
+  forgetStoodPress();
+});
 afterEach(async () => {
+  STOOD_STILL.ms = stoodStill;
   await mounted?.unmount();
   mounted = undefined;
 });
@@ -57,6 +59,9 @@ interface Call {
   readonly quiet?: boolean;
 }
 
+/** What the daemon answers, with the list a row leaves out as an empty one. */
+const both = (answer: unknown): unknown => ({ inForce: [], waiting: [], ...(answer as object) });
+
 /** A client that answers the two routes from a script; `post` may throw (the daemon's refusal). */
 function scripted(read: () => unknown, post: (body: unknown) => unknown = () => ({ inForce: [] })) {
   const calls: Call[] = [];
@@ -68,8 +73,8 @@ function scripted(read: () => unknown, post: (body: unknown) => unknown = () => 
     }) as unknown as RulesClient['subscribe'],
     call: (async (route: string, options?: Omit<Call, 'route'>) => {
       calls.push({ route, ...options });
-      if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return read();
-      if (route === 'POST /v1/ferrets/:ferretId/agenda-rules') return post(options?.body);
+      if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return both(read());
+      if (route === 'POST /v1/ferrets/:ferretId/agenda-rules') return both(post(options?.body));
       throw new Error(`no route ${route}`);
     }) as RulesClient['call'],
   };
@@ -188,42 +193,88 @@ describe('Rules you gave', () => {
     expect(root.querySelector('[data-rule-refused]')?.textContent).toBe('not saved');
   });
 
-  it('draws two lists: the rules that are the owner’s, and apart the ferret’s own notes, which allow nothing', async () => {
-    const { client, calls } = scripted(() => ({ inForce: [RULE_1, RULE_2, RULE_3] }));
+  it('draws two lists: on top what waits for the owner’s yes, and under it what is in force', async () => {
+    const { client, calls } = scripted(() => ({ waiting: [RULE_3], inForce: [RULE_1, RULE_2] }));
     const root = await show(client);
-    const owners = must(root.querySelector('[data-rules-owners]'), 'the owner’s list');
-    const notes = must(root.querySelector('[data-rules-notes]'), 'the notes list');
-    expect([...owners.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R1', 'R2']);
-    expect([...notes.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R3']);
-    expect(owners.querySelector('h3')?.textContent).toBe('Rules you gave');
-    expect(notes.querySelector('h3')?.textContent).toBe('The ferret’s own notes');
-    expect(notes.textContent).toContain('Not confirmed by you. They allow nothing.');
-    expect(owners.textContent).not.toContain('Not confirmed');
-    const rows = [...root.querySelectorAll('[data-rule]')].map(row => row.textContent);
-    expect(rows[0]).toStartWith('Stop asking me before small fixes.');
-    expect(rows[0], 'the number stands small under the words, never before them').toContain('R1 · In your words');
-    expect(rows[0]).toContain('Dec 24, 2026');
+    const waiting = must(root.querySelector('[data-rules-waiting]'), 'what waits');
+    const inForce = must(root.querySelector('[data-rules-in-force]'), 'what is in force');
+    const numbers = (of: Element) => [...of.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'));
+    expect([numbers(waiting), numbers(inForce), numbers(root)]).toEqual([['R3'], ['R1', 'R2'], ['R3', 'R1', 'R2']]);
+    expect(waiting.querySelector('h3')?.textContent).toBe('New, waits for your yes');
+    expect(waiting.textContent).toContain('The ferret wrote these down itself. You have not confirmed them.');
+    expect(inForce.querySelector('h3')?.textContent).toBe('Already in force');
+    const said = (id: string) => root.querySelector(`[data-rule="${id}"]`)?.textContent ?? '';
+    expect(said('R1')).toStartWith('Stop asking me before small fixes.');
+    expect(said('R1'), 'the number stands small under the words, never before them').toContain('R1 · In your words');
+    expect(said('R1')).toContain('Dec 24, 2026');
     expect(root.querySelector('[data-rule="R1"] time')?.getAttribute('title')).toBe('Dec 24, 2026, 2:30 PM PST');
-    expect(rows[0]).toContain('In your words');
-    expect(rows[1]).toContain('Set by you');
-    expect(rows[2]).toContain('By the ferret');
+    expect(said('R2')).toContain('Set by you');
+    expect(said('R3'), 'the card says it itself: its heading may have scrolled away').toContain(
+      'R3 · Waits for your yes',
+    );
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId/agenda-rules', params: { ferretId: 'f1' } });
     expect(pacific('not a date')).toEqual({ day: 'not a date', time: 'not a date' });
-    expect(isOwners(RULE_1 as never)).toBe(true);
-    expect(isOwners(RULE_2 as never)).toBe(true);
-    expect(isOwners(RULE_3 as never)).toBe(false);
-    expect(isOwners({ ...RULE_3, source: 'something-new' } as never)).toBe(false);
-    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('By the ferret');
+    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('Approved by you');
   });
 
-  it('a rule the owner changed moves to the owner’s list, and with only notes no owner’s list is drawn', async () => {
-    const { client } = scripted(() => ({ inForce: [RULE_3, { ...RULE_3, id: 'R4', writtenBy: 'owner' }] }));
+  it('Approve sends that one rule, and the card moves down with Change and Remove and no Approve', async () => {
+    const { client, calls } = scripted(
+      () => ({ waiting: [RULE_3], inForce: [RULE_1] }),
+      () => ({ inForce: [RULE_1, RULE_3] }),
+    );
     const root = await show(client);
-    expect(root.querySelector('[data-rules-owners] [data-rule="R4"]')).not.toBeNull();
-    expect(root.querySelector('[data-rules-notes] [data-rule="R3"]')).not.toBeNull();
-    await mounted?.unmount();
-    const only = scripted(() => ({ inForce: [RULE_3] }));
-    expect((await show(only.client)).querySelector('[data-rules-owners]')).toBeNull();
+    const acts = (id: string) =>
+      [...root.querySelectorAll(`[data-rule="${id}"] [data-rule-acts] button`)].map(each => each.textContent?.trim());
+    expect([acts('R3'), acts('R1')]).toEqual([
+      ['Approve', 'Change', 'Remove'],
+      ['Change', 'Remove'],
+    ]);
+    expect(root.querySelector('[data-rules-approve-all]'), 'one rule needs no button for all').toBeNull();
+    await press(root, 'Approve');
+    const posts = calls.filter(call => call.route.startsWith('POST'));
+    expect(posts.map(post => post.body)).toEqual([{ action: 'approve', ids: ['R3'] }]);
+    expect(posts[0]?.headers?.['x-fy-request-id']).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(root.querySelector('[data-rules-in-force] [data-rule="R3"]')).not.toBeNull();
+    expect(root.querySelector('[data-rules-waiting]')).toBeNull();
+    expect(acts('R3')).toEqual(['Change', 'Remove']);
+    expect(document.activeElement, 'the keyboard goes along with the rule').toBe(
+      must(actOf(root, 'R3', 'Change'), 'its Change'),
+    );
+  });
+
+  it('Approve all takes only the rules that were on the screen; one that is gone approves none and shows the list as it is now', async () => {
+    const late = { ...RULE_3, id: 'R5', words: 'Written down a moment later.' };
+    let waiting: unknown[] = [RULE_3, { ...RULE_3, id: 'R4', words: 'Call the branch by its task.' }];
+    const { client, calls } = scripted(
+      () => ({ waiting }),
+      () => {
+        throw Object.assign(new Error('R4 was changed or removed since you looked'), { code: 'rule_moved' });
+      },
+    );
+    const root = await show(client);
+    waiting = [RULE_3, late];
+    await press(root, 'Approve all 2');
+    const posts = calls.filter(call => call.route.startsWith('POST'));
+    expect(posts.map(post => post.body)).toEqual([{ action: 'approve', ids: ['R3', 'R4'] }]);
+    expect(root.querySelector('[data-rules-refused]')?.textContent).toBe(
+      'Nothing was approved: a rule changed since you looked. This is the list now.',
+    );
+    expect([...root.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R3', 'R5']);
+  });
+
+  it('a rule that would take the place of one in force says of which, with its words', async () => {
+    const root = await show(
+      scripted(() => ({
+        waiting: [
+          { ...RULE_3, replaces: 'R1' },
+          { ...RULE_3, id: 'R4', replaces: 'R9' },
+        ],
+        inForce: [RULE_1],
+      })).client,
+    );
+    const instead = (id: string) => root.querySelector(`[data-rule="${id}"] [data-rule-instead]`)?.textContent;
+    expect(instead('R3')).toBe('If you approve, this replaces R1: Stop asking me before small fixes.');
+    expect(instead('R4'), 'the old rule is gone already').toBeUndefined();
   });
 
   it('reads the rules again when the ferret’s asks change, and lets go of the feed when the panel goes away', async () => {
@@ -278,13 +329,13 @@ describe('Rules you gave', () => {
     expect([...root.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R2', 'R3']);
   });
 
-  it('the box holds 240 characters, and Save waits for words that are new and not empty', async () => {
+  it('the box holds 2,000 characters, and Save waits for words that are new and not empty', async () => {
     const { client } = scripted(() => ({ inForce: [RULE_1] }));
     const root = await show(client);
     await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     const box = must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
-    expect(box.maxLength).toBe(240);
+    expect(box.maxLength).toBe(2000);
     // The old words live in the box only: the card does not print them a second time above it.
     expect(root.querySelector('[data-rule="R1"] [data-rule-words]')).toBeNull();
     expect(root.querySelector('[data-rule="R1"]')?.textContent).not.toContain('Stop asking me before small fixes.R1');
@@ -334,7 +385,7 @@ describe('Rules you gave', () => {
   });
 
   it('draws a refusal as the daemon wrote it, with the rule it is about, and keeps the list', async () => {
-    const sentence = 'A rule is one sentence, 240 characters at most: only the part that is the rule.';
+    const sentence = 'A rule is one plain line, 2000 characters at most: only the part that is the rule.';
     const { client } = scripted(
       () => ({ inForce: [RULE_1, RULE_2] }),
       () => {
@@ -421,17 +472,17 @@ describe('Rules you gave', () => {
   it('words a refusal for the owner by its CODE, never by the daemon’s words: words over the limit say how long a rule may be, every other refusal is drawn as the daemon wrote it', async () => {
     const coded = (code: string, message: string): Error => Object.assign(new Error(message), { code });
     expect(
-      refusalText(coded('rule_too_long', 'a rule is one sentence, 240 characters at most: the owner’s own words')),
-    ).toBe('Not saved. Write one sentence of at most 240 characters.');
+      refusalText(coded('rule_too_long', 'a rule is one plain line, 2000 characters at most: the owner’s own words')),
+    ).toBe('Not saved. Write one plain line of at most 2000 characters.');
     // the same words under another code are NOT reworded: the page chooses by the code
-    expect(refusalText(coded('refused', 'a rule is one sentence, 240 characters at most: the owner’s own words'))).toBe(
-      'a rule is one sentence, 240 characters at most: the owner’s own words',
-    );
+    expect(
+      refusalText(coded('refused', 'a rule is one plain line, 2000 characters at most: the owner’s own words')),
+    ).toBe('a rule is one plain line, 2000 characters at most: the owner’s own words');
     expect(refusalText(new Error('plain'))).toBe('plain');
     const { client } = scripted(
       () => ({ inForce: [RULE_1, RULE_2] }),
       () => {
-        throw coded('rule_too_long', 'a rule is one sentence, 240 characters at most');
+        throw coded('rule_too_long', 'a rule is one plain line, 2000 characters at most');
       },
     );
     const root = await show(client);
@@ -440,7 +491,7 @@ describe('Rules you gave', () => {
     await type(root, 'New words for rule R1', 'Something else.');
     await press(root, 'Save');
     expect(root.querySelector('[data-rule="R1"] [data-rule-refused]')?.textContent).toBe(
-      'Not saved. Write one sentence of at most 240 characters.',
+      'Not saved. Write one plain line of at most 2000 characters.',
     );
   });
 });

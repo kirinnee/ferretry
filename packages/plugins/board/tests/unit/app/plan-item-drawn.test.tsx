@@ -127,14 +127,30 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     // The list of tiers is drawn, and its source is a press away while the yes waits too.
     expect(drawn.container.querySelectorAll('[data-page-drawing]')).toHaveLength(1);
     expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('folded');
-    // A sign that goes from the page takes its part of the page with it: that part stands there as plain code, and THAT is what the yes is for.
-    await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
+    // A sign that goes from the page takes the page apart, and the text is drawn piece by piece. One that goes from a piece takes that piece alone: it
+    // stands there as plain code, every other stays a page, and THAT is what the yes is for.
+    const loseATitle = () =>
+      interact(() => drawn.container.querySelector('[data-shown-whole="page"] :is(h1, h2, h3, h4)')?.remove());
+    await loseATitle();
+    await settleUntil(
+      () => drawn.container.querySelectorAll('[data-shown-whole="pieces"] [data-shown-whole="page"]').length > 1,
+      'the pieces stand',
+      interact,
+    );
+    await stoodStill();
+    expect(drawn.container.querySelector('[data-shown-whole="code"]')).toBeNull();
+    expect(yes()?.disabled).toBe(false);
+    await loseATitle();
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
       interact,
     );
-    expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(`# Titles\n\n${HIDDEN}`);
+    expect([...drawn.container.querySelectorAll('[data-shown-whole="code"]')].map(each => each.textContent)).toEqual([
+      '# Titles',
+    ]);
+    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
+    expect(read()).toContain(HIDDEN);
     await stoodStill();
     expect(yes()?.disabled).toBe(false);
     await drawn.unmount();

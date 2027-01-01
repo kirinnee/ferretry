@@ -10,7 +10,7 @@ import {
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
 import { readTask, readTopicTree } from '@ferretry/plugin-board/contract';
-import { MAX_WATCH_MESSAGES, type WatchRow, WatchEndpoints } from '../../contract/index.ts';
+import { type WatchRow, WatchEndpoints } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 
 const OK = 0;
@@ -85,10 +85,6 @@ const statusOf = (row: WatchRow): string => {
     : `WAITING FOR THE OWNER: only the owner approves this, on its agenda item or by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
 };
 
-const spent = (row: WatchRow): boolean => (row.messagesToday ?? 0) >= MAX_WATCH_MESSAGES;
-const messagesWords = (row: WatchRow): string =>
-  `${String(row.messagesToday ?? 0)} of ${String(MAX_WATCH_MESSAGES)} today${spent(row) ? ': what the checks find next waits in the Log' : ''}`;
-
 /** The lead of the topic a task is on, or the sentence that says why there is none to wake. */
 const topicLead = async (
   client: PluginClient,
@@ -130,7 +126,6 @@ function renderWatch(row: WatchRow): string {
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${waits(row) ? 'not watching' : row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
-    ...(row.messagesToday === undefined ? [] : [`messages: ${messagesWords(row)}`]),
     `digest: ${row.digest}`,
     ...(row.note === undefined ? [] : [`note: ${printable(row.note)}`]),
   ];
@@ -207,9 +202,7 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       io.out(
         has(invocation, 'json')
           ? `${JSON.stringify(row)}\n`
-          : spent(row)
-            ? `${row.task}'s watch starts fresh, but it sent ${messagesWords(row)}.\n`
-            : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
+          : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
       );
       return OK;
     },

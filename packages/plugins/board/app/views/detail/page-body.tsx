@@ -13,6 +13,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
 import { svgHoldsWords } from '../../lib/svg-words.ts';
+import { WholeText } from '../whole-text.tsx';
 
 export interface PageStands {
   readonly whole: boolean;
@@ -282,7 +283,15 @@ export function PageBody({
       );
     if (part.kind === 'text')
       return (
-        <ShownWhole key={key} live={live} onShown={onPart} plain={everySignSeen(part.plain)} written={part.written}>
+        <WholeText
+          docKey={key}
+          key={key}
+          live={live}
+          onShown={onPart}
+          plain={part.plain}
+          terms={terms}
+          written={part.written}
+        >
           <WorkProse
             by="ferret"
             className="fy-seg"
@@ -291,7 +300,7 @@ export function PageBody({
             text={part.written}
             {...(terms === undefined ? {} : { terms })}
           />
-        </ShownWhole>
+        </WholeText>
       );
     if (part.kind === 'file')
       return (

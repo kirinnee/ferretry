@@ -53,8 +53,8 @@ async function chatOf(answer: () => unknown, places: readonly string[] = ['rules
 describe('the watch over a ferret’s rules', () => {
   it('draws nothing and opens no tab while the rules can be read, are none, or the computer does not answer', async () => {
     for (const answer of [
-      () => ({ inForce: [RULE] }),
-      () => ({ inForce: [] }),
+      () => ({ inForce: [RULE], waiting: [] }),
+      () => ({ inForce: [], waiting: [] }),
       () => {
         throw new Error('404 not found');
       },
@@ -68,7 +68,10 @@ describe('the watch over a ferret’s rules', () => {
   });
 
   it('a damaged file, or a rule this app cannot read, puts the Rules tab there with an error mark, without going to it', async () => {
-    for (const wrong of [{ inForce: [], damaged: 'damaged' }, { inForce: [RULE, { nonsense: true }] }]) {
+    for (const wrong of [
+      { inForce: [], waiting: [], damaged: 'damaged' },
+      { inForce: [RULE], waiting: [{ nonsense: true }] },
+    ]) {
       const { tabs } = await chatOf(() => wrong);
       expect(tabs.list()).toEqual([{ key: 'asks.rules', panel: 'asks.rules', label: 'Rules', status: 'error' }]);
       expect(tabs.active(), 'the person stays where they are').toBe('');
@@ -78,15 +81,15 @@ describe('the watch over a ferret’s rules', () => {
   });
 
   it('the mark goes when the file is mended, and the tab stays', async () => {
-    let answer: unknown = { inForce: [], damaged: 'damaged' };
+    let answer: unknown = { inForce: [], waiting: [], damaged: 'damaged' };
     const { tabs, changed } = await chatOf(() => answer);
-    answer = { inForce: [RULE] };
+    answer = { inForce: [RULE], waiting: [] };
     await changed();
     expect(tabs.list()).toEqual([{ key: 'asks.rules', panel: 'asks.rules', label: 'Rules' }]);
   });
 
   it('a layout without the Rules tab gets no tab that leads nowhere', async () => {
-    const { tabs } = await chatOf(() => ({ inForce: [], damaged: 'damaged' }), ['ferret-info']);
+    const { tabs } = await chatOf(() => ({ inForce: [], waiting: [], damaged: 'damaged' }), ['ferret-info']);
     expect(tabs.list()).toEqual([]);
   });
 });

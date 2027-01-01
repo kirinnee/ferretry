@@ -245,6 +245,13 @@ The place a chat is left at is kept as the rows that stood in view and how far u
 older pieces still had an estimated room would open again at another line. Of a chat too long to be drawn whole, the part around those rows is
 drawn first.
 
+Nor does it move when a message above it gets another height. On a page loaded anew every message first stands as plain text and is laid out
+again once it is read, and somebody who had gone up at once saw their line go down by more than a screen. The chat looks where the line stands
+after each scroll and each layout, and puts it back before the picture is drawn (`reading-line.ts`). It looks too when the mouse comes to rest
+on another message, for the time under a message goes with the mouse. After a press in a message that message is the line until the next scroll:
+what was opened in it grows where the person looks, and the next one makes room. Nothing is put back while the chat still moves, a finger is on
+it or words in it are marked, and there is nothing to do in a browser that holds the line by itself.
+
 ## A page that was open before stands at the press
 
 A page of settings or options asks the machine for each of its answers, one way there and back at the least, and on a slow link seconds. So
@@ -263,7 +270,9 @@ person comes back to. A reload forgets what was opened. A ferret that works by i
 browser asks to save data gets nothing ahead (`packages/plugins/conversation/app/chat/ready-chats.ts`).
 
 Each new row of a followed chat is a message on the way to the page, and the relay counts messages. So the six are followed only while the page
-is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new.
+is seen: what came stays and is shown at once, and when somebody looks again the same chats are followed again and bring what is new. They are
+asked for one after the other there too, each when the one before has its news: a person who takes up the phone and presses at once waits behind
+one other chat at most, and the rest wait for the one that was pressed, also when it is one that is never kept ready.
 
 ## A design that was read before stands at the press
 
