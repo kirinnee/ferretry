@@ -648,6 +648,28 @@ describe('tabs', () => {
     expect(root.textContent).toContain('See the spec of');
     expect(root.textContent).toContain('F12');
   });
+
+  it('over a document of a task ONE bar holds "Open task" and "Full screen" as icons, right before the document; full screen says Back in words', async () => {
+    const { root } = await draw(withTabs([...TABS, { id: 'own', title: 'Own notes', body: 'Fern notes.' }]));
+    await click(root, '[data-item-tab="spec"]');
+    const bar = () => root.querySelector('[data-item-full-bar]');
+    const names = () => [...(bar()?.querySelectorAll('button') ?? [])].map(each => each.getAttribute('aria-label'));
+    expect(root.querySelectorAll('[data-item-full-bar]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-open-task]')).toHaveLength(1);
+    expect(names()).toEqual(['Open task', 'Full screen']);
+    expect(bar()?.textContent).toBe('');
+    expect(bar()?.hasAttribute('data-over-doc')).toBe(true);
+    expect(bar()?.nextElementSibling?.textContent).toContain('See the spec of');
+    await click(root, '[data-item-full]');
+    expect(names()).toEqual(['Open task', 'Back to the item']);
+    expect(text(root, '[data-item-full]')).toBe('Back');
+    await click(root, '[data-item-full]');
+    // A page the ferret wrote itself has no task and no version: its one button keeps its words.
+    await click(root, '[data-item-tab="own"]');
+    expect(names()).toEqual(['Full screen']);
+    expect(text(root, '[data-item-full]')).toBe('Full screen');
+    expect(bar()?.hasAttribute('data-over-doc')).toBe(false);
+  });
 });
 
 describe('a tick that is refused goes back to what the machine last confirmed', () => {
