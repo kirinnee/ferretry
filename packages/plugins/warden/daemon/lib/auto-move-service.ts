@@ -3091,7 +3091,10 @@ export class WardenAutoMoveService {
         const leadFirst =
           landedNow && !approved ? await this.toLead(subject.id, leadKey, failure).catch(() => undefined) : undefined;
         const ledByLead = leadFirst === 'lead' || leadFirst === 'pending' || leadFirst === 'already';
-        if (!ledByLead)
+        // A login the Warden has just struck off is the owner's ONE line, whether another login can take the ferret or not: the item names the
+        // ferret and counts the others that wait. A line of the ferret beside it, standing ten seconds and ringing a phone, is one too many.
+        const itemSaysIt = struck && !approved;
+        if (!ledByLead && !itemSaysIt)
           await this.tell(subject, `Moving ${subject.id} failed`, detail, undefined, {
             kind: 'failed',
             ...(landedNow ? { landed: true as const } : {}),
