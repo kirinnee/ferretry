@@ -18,7 +18,7 @@ export type LivenessSignal =
   | 'paneChange'
   | 'meaningfulPane';
 
-const LEDGER_FIELDS: Readonly<Record<LivenessSignal, keyof WardenLivenessLedger>> = {
+const LEDGER_FIELDS: Readonly<Record<LivenessSignal, Exclude<keyof WardenLivenessLedger, 'commandHeld'>>> = {
   transcript: 'lastTranscriptAt',
   counterAdvance: 'lastCounterAdvanceAt',
   tokenAdvance: 'lastTokenAdvanceAt',
