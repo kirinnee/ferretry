@@ -1033,7 +1033,13 @@ export class WardenAutoMoveService {
           `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
         );
       const moves = movesInLastHour(memory, sessionId, nowMs);
-      const because = request.because ?? verdictWords(source.agent);
+      let because = request.because ?? verdictWords(source.agent);
+      // A login the Warden struck off (its program ended at its start): the question says that, and not that the ferret "keeps dying".
+      if (anyStruckNow(memory, nowMs)) {
+        const known = await this.ports.facts().catch(() => undefined);
+        const own = known?.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
+        if (own !== undefined && loginFailedNow(memory, own.credential.id, nowMs)) because = `${source.agent} did not start`;
+      }
       if (moves >= config.autoMove.maxMovesPerHour) {
         await this.toLead(sessionId, `${source.agent}->${named}:cap`, {
           kind: 'move_rejected',

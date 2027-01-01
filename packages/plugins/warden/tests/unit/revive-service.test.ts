@@ -550,6 +550,25 @@ describe('auto-revive of a session that died', () => {
       should(h.journal.map(entry => entry.type)).containEql('fleet.warden_revive_move_proposed');
     });
 
+    it('should tell only the lead of the death when the question is asked: the question is the owner\'s one line, with no "died" item and no "a stop needs you" beside it', async () => {
+      // Arrange: the third death in a row; the move is proposed to the owner
+      const h = harness({ a: [gone()] }, { moveLogin: proposed });
+
+      // Act
+      await run(h, [view('a', { agent: 'work' })], third());
+
+      // Assert: the lead hears of it; nothing is left for the owner's list
+      should(h.leads.map(lead => lead.ownerFallback)).deepEqual([false]);
+    });
+
+    it('should still tell the owner of the death when the question could not be asked', async () => {
+      const h = harness({ a: [gone()] }, { moveLogin: () => ({ kind: 'held', reason: 'the logins are busy' }) });
+
+      await run(h, [view('a', { agent: 'work' })], third());
+
+      should(h.leads.map(lead => lead.ownerFallback)).deepEqual([undefined]);
+    });
+
     describe('a ferret that died on a login the Warden struck off', () => {
       it('should be moved on by itself: not started there, no question, no notice of its death, the death not asked about again', async () => {
         // Arrange
