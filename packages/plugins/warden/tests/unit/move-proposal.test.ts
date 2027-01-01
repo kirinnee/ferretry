@@ -52,6 +52,16 @@ describe('the key of a move proposal', () => {
 });
 
 describe('the words of a move proposal', () => {
+  it('should say in its first line that the login did not start, and keep the usual line for any other reason', () => {
+    const verdict: MoveProposal = { ...proposal, trigger: 'verdict' };
+
+    const struck = proposalWords(verdict, 'Kenzo', 'claude-a-wrapper did not start');
+    const stuck = proposalWords(verdict, 'Kenzo', 'it died 3 times in a row on claude-a-wrapper');
+
+    should(struck.why).equal('claude-a-wrapper did not start. It moves to claude-b-wrapper once you approve.');
+    should(stuck.why).equal('It looks stuck on its login. It moves to claude-b-wrapper once you approve.');
+  });
+
   it('should give the actual investigation approval rule without claiming the logins are unmarked', () => {
     const words = proposalWords({ ...proposal, trigger: 'verdict' }, 'Planner', 'investigation');
     should((words.details ?? []).join('\n')).containEql('This proposed move needs your approval');

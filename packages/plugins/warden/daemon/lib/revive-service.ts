@@ -191,6 +191,11 @@ export interface WardenRevivePorts {
   ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }>;
   /** Whether the login this ferret stands on is struck off right now (a move's program ended at its start there). Total. Absent: never. */
   loginStruck?(view: WardenSessionView, config: WardenConfig, nowMs: number): Promise<boolean>;
+  /**
+   * Whether the login a ferret stands on is struck off now, whether automatic moves are on or not (the wait above is counted only with them on).
+   * Absent or unreadable: no. Such a ferret's deaths are told to its lead alone: the login's own item and the question are the owner's line.
+   */
+  loginBroken?(view: WardenSessionView, nowMs: number): Promise<boolean>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenReviveNotice): Promise<void>;
   /**
@@ -766,6 +771,7 @@ export class WardenReviveService {
     doubt?: 'start_unknown' | 'not_told',
     key?: string,
     listed = false,
+    asked = false,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -782,7 +788,11 @@ export class WardenReviveService {
         ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
-      ...(outcome.status === 'left' &&
+      // The owner's line for it is the question, or the login's own item: the lead hears the death, and the teller writes the owner's item for
+      // a ferret nobody leads unless it is told BOTH flags (a caller's boolean alone is not evidence).
+      ...(asked ? { ownerFallback: false, leadOnly: true as const } : {}),
+      ...(!asked &&
+      outcome.status === 'left' &&
       (outcome.why.code === 'hourly_cap' ||
         // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
         outcome.why.code === 'breaker_open' ||
@@ -1029,7 +1039,15 @@ export class WardenReviveService {
       to: attempt.agent,
       crash: planned.crash,
     });
-    await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: why } });
+    // The question IS the owner's one line for it: the lead may hear it, but no "died" item and no "a stop needs you" beside the question.
+    await this.tellDied(
+      planned,
+      { status: 'left', why: { code: 'refused', reason: why } },
+      undefined,
+      undefined,
+      false,
+      true,
+    );
     return { outcome: 'held', detail: `Not started again on ${from}: ${why}.` };
   }
 
@@ -1262,7 +1280,10 @@ export class WardenReviveService {
       attempt: attempts,
       wave: planned.wave,
     });
-    await this.tellDied(planned, { status: 'revived' }, outcome.doubt);
+    // A ferret on a login that did not start: its deaths are the lead's to hear; the owner's line is the login's own item (or the question).
+    const seen = input.fleet.find(entry => entry.config.id === planned.id);
+    const broken = seen !== undefined && (await this.ports.loginBroken?.(seen, nowMs).catch(() => false)) === true;
+    await this.tellDied(planned, { status: 'revived' }, outcome.doubt, undefined, false, broken);
     return {
       state: {
         ...state,

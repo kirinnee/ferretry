@@ -498,6 +498,8 @@ export interface Harness extends HarnessBackground {
   discover(): Promise<HarnessInstall | HarnessMissing>;
   /** Why this host cannot honour an AUTO launch. Absent: no known refusal; rejection refuses AUTO only. */
   autoLaunchRefusal?(): Promise<string | undefined>;
+  /** Whether a ferret it starts now asks before a risky step (`true`), or does everything by itself. Absent: this harness can not say. */
+  asksFirst?(): boolean;
   update?(): Promise<UpdateResult>;
   /** Which login kinds it can spend. */
   readonly accepts: readonly LoginKindKey[];

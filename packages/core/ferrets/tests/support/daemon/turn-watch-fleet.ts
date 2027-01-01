@@ -97,6 +97,8 @@ export interface FleetOptions {
   readonly turnObserved?: (ferret: FerretId, turn: 'working' | 'your-turn' | 'needs-input') => Promise<void>;
   /** Who hears of a turn no look saw at work. */
   readonly turnPassed?: (ferret: FerretId, over: string) => Promise<void>;
+  /** The runner's one answer which of its panes drew (`Runner.drewAt`); absent: this runner cannot say. */
+  readonly drewAt?: () => Promise<ReadonlyMap<RunnerHandle, number> | undefined>;
 }
 
 export async function fleetOf(
@@ -107,7 +109,11 @@ export async function fleetOf(
 ) {
   const { storage } = await memoryStorage({ clock: { now: () => new Date(RECORD_T0).toISOString() } });
   cleanups.push(async () => await storage.close());
-  const runner = Object.assign(new FakeRunner(), { requireFerret: true });
+  const runner = Object.assign(new FakeRunner(), {
+    requireFerret: true,
+    ...(options.drewAt === undefined ? {} : { drewAt: options.drewAt }),
+  });
+  const log = new RecordingLog();
   const harness = new TailHarness(options.openTurn);
   const transcripts = new HarnessTranscript(
     () => harness,
@@ -147,7 +153,9 @@ export async function fleetOf(
       await new Promise<void>(resolve => queueMicrotask(resolve));
       hooks.resumed?.();
     },
-    log: new RecordingLog(),
+    // Its bound passes at once: an answer that is there already still wins.
+    sleep: async () => await new Promise<void>(resolve => setImmediate(resolve)),
+    log,
   });
   const tick = async (frame: (handle: RunnerHandle, tick: number) => void, n: number) => {
     for (const record of records.values()) frame(record.handle as RunnerHandle, n);
@@ -156,6 +164,7 @@ export async function fleetOf(
     nowMs += TURN_WATCH_INTERVAL_MS;
   };
   return {
+    log,
     runner,
     harness,
     records,

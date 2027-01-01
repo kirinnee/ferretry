@@ -265,6 +265,7 @@ export function antigravityHarness(
       },
       models: async () => antigravityModels(),
     },
+    asksFirst: () => config().permissionMode === 'auto',
     discover,
     homeFor: homes.homeFor,
     prepareHome: homes.prepareHome,

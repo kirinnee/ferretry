@@ -84,7 +84,7 @@ import { ferretsPort } from './lib/ferrets/port.ts';
 import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task-recovery-log.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
-import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
+import { deadlineOn, startDefaultModel, startModelRefusal } from './lib/ferrets/model-refusal.ts';
 import { AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './lib/ferrets/auto-words.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
@@ -698,6 +698,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return { allow: true };
     },
   });
+  /** What a runtime serves: Runtimes alone answers, within the time its other answers have. */
+  const catalogOfRuntime = async (runtime: string) => {
+    const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
+    return found === 'unavailable' ? undefined : await found.catalog?.(runtime);
+  };
+  const startDeadline = deadlineOn((delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire));
   const servicePorts = {
     machineHold: () => kernel.loop?.machineHold?.(),
     launchEnvironment,
@@ -802,13 +808,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // Whether the model a start names is one its runtime serves: Runtimes alone answers (its catalogue), bounded on the
     // kernel clock like its other answers; with no provider the runtime cannot say, and the start goes on as it was.
-    modelRefusal: startModelRefusal(
-      async runtime => {
-        const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
-        return found === 'unavailable' ? undefined : await found.catalog?.(runtime);
-      },
-      deadlineOn((delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire)),
-    ),
+    modelRefusal: startModelRefusal(catalogOfRuntime, startDeadline),
+    defaultModel: startDefaultModel(catalogOfRuntime, startDeadline),
     // The machine's default runtime, for a start that chose nothing: Runtimes alone answers; with no provider there is none.
     defaultRuntime: async () => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
@@ -962,6 +963,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       }
       hooks.observe(FerretChanged, payload);
       late.ferretChanged?.(payload);
+      // A prompt that appeared, was followed by another or went away under a ferret at rest moves nothing the registry keeps, so
+      // the registry tells no page of it. Told here, once per recorded turn, or a card waits for the page's next slow read.
+      if (payload.change === 'state' && payload.previous === payload.state) {
+        generation += 1;
+        announcements.push({ ferret: payload.ferret, state: payload.state, generation });
+      }
     },
     stopping: ferret => {
       hooks.observe(FerretStopping, { ferret });
@@ -1192,6 +1199,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return await found.secureBrowser([folder, ...real]);
   };
 
+  /** What the project holding `folder` is called, for a card the owner reads; none when nobody can say. */
+  const projectNameOf = async (folder: string): Promise<string | undefined> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.projectName === undefined) return undefined;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.projectName([folder, ...real]).catch(() => undefined);
+  };
+
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */
   const agentMayReach = (call: CallContext, target: FerretId): void => {
     if (!callerIsAgent(call)) return;
@@ -1366,6 +1382,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     body,
     stateHomeReach,
     knownLaunchRoots,
+    projectNameOf,
     publishChanged,
     isArchived,
     reviveArchived,
