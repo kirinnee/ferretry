@@ -107,6 +107,30 @@ describe('Settings › Lessons', () => {
     }
   });
 
+  it('says that no ferret has ended, and when the ended ones could not be read', async () => {
+    for (const [refused, sentence] of [
+      [false, 'No ferret has ended on this machine.'],
+      [true, 'The ferrets that ended could not be read.'],
+    ] as const) {
+      const daemon = fakeLessonsDaemon();
+      daemon.state.ferrets = [{ ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' }];
+      const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
+      try {
+        await waitForText(view.container, 'Hadi');
+        if (refused)
+          daemon.once('GET /v1/lessons/ferrets', {
+            refuse: { status: 500, code: 'internal', message: 'the machine is busy' },
+          });
+        await click(byText(view.container, 'button', 'Show them'));
+        await waitForText(view.container, sentence);
+        // The one that runs is there as before, and can still be switched.
+        expect(view.container.querySelectorAll('[data-lessons-ferret="ferret-hadi"]')).toHaveLength(1);
+      } finally {
+        await view.unmount();
+      }
+    }
+  });
+
   it('B5-24 shows the default switch and a ferret’s Turn on/off as working while the daemon answers', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.state.ferrets = [{ ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' }];
