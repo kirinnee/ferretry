@@ -200,16 +200,23 @@ test('a start with no lead: what the owner answers for stands in the first view 
   const brief = Array.from({ length: 20 }, (_, line) => `Look after bed ${String(line + 1)} of the garden.`).join('\n');
   const why = ['--why', 'The garden is work of its own, for weeks.'];
   const words = ['new', '--top-level', '--runtime', 'claude-default', '--fast', '--name', 'gardener', ...why, brief];
-  // The owner is asked only for what this machine could start: the daemon finds a program of that name, and nothing runs it here.
+  // The owner is asked only for what this machine could start: the daemon finds a program of that name, and nothing runs it here. It remembers
+  // for ten seconds that there was none, so the ferret asks until it has looked again.
   const programs = join(world.daemon.home, '..', 'programs');
   await mkdir(programs, { recursive: true });
   await writeFile(join(programs, 'claude'), '#!/bin/sh\nexec sleep 600\n', { mode: 0o755 });
   const path = process.env.PATH ?? '';
   process.env.PATH = `${programs}:${path}`;
-  const asked = await fy(words).finally(() => {
-    process.env.PATH = path;
-  });
-  expect([asked.exit, asked.err]).toEqual([0, '']);
+  let said = '';
+  await until('the owner is asked', async () => {
+    const asked = await fy(words);
+    said = asked.err;
+    return asked.exit === 0;
+  })
+    .catch(() => expect(said).toBe(''))
+    .finally(() => {
+      process.env.PATH = path;
+    });
   const start = page.locator('[data-right-question-answer="Start"]');
   await shows(start.and(page.locator(':enabled')));
   await page.emulateMedia({ colorScheme: 'light' });
