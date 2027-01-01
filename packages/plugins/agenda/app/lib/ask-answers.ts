@@ -265,7 +265,7 @@ export class AgendaAnswers {
       // A move picked on two devices: the first one counts, and the other is told which.
       if (entry.stays !== undefined && failure instanceof DaemonResponseError && failure.status === 409) {
         const closed = await readAsk(client, id).catch(() => undefined);
-        const counted = closed === undefined ? undefined : pickedBefore(entry.stays.title, closed);
+        const counted = closed === undefined ? undefined : pickedBefore(entry.stays.title, closed, sentChoiceOf(body));
         if (counted !== undefined) throw new DaemonResponseError(failure.status, counted, failure.code);
       }
       if (tooOldForLater(body, failure)) throw new DaemonResponseError(failure.status, TOO_OLD_FOR_LATER, failure.code);

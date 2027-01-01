@@ -55,16 +55,18 @@ const partsOf = (pick: string, title: string, name: string) => {
 
 /**
  * What counted when a pick came too late: the question was answered already, and the closed item says with what. `undefined` when it does not say a
- * pick; then the computer's own words stand.
+ * pick; then the computer's own words stand. The same pick as this device's own is never said to be another's: it may be its own first try.
  */
 export const pickedBefore = (
   title: string,
   closed: Pick<AskFull, 'state' | 'answer' | 'answeredBy'>,
+  own?: string,
 ): string | undefined => {
   const { effect, choice } = (closed.answer ?? {}) as { readonly effect?: unknown; readonly choice?: unknown };
   if (closed.state === 'open' || effect !== 'choose' || typeof choice !== 'string') return undefined;
   const name = /^Where should (.+) go\?$/u.exec(title)?.[1] ?? 'This ferret';
-  const where = closed.answeredBy?.startsWith('device:') === true ? 'picked on another device' : 'picked already';
+  const other = choice !== own && closed.answeredBy?.startsWith('device:') === true;
+  const where = other ? 'picked on another device' : 'picked already';
   if (choice === LEAVE_HERE) return `${name} stays where it is, ${where}.`;
   const { who, goes, login } = partsOf(choice, title, name);
   return `${who} ${goes} to ${login}, ${where}.`;
