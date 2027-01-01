@@ -79,8 +79,7 @@ export const isLongDiff = (oldText: string | undefined, newText: string | undefi
 const hasLineOver = (text: string, most: number): boolean => {
   for (let from = 0; from + most < text.length; ) {
     const end = text.indexOf('\n', from);
-    if ((end === -1 ? text.length : end) - from > most) return true;
-    if (end === -1) return false;
+    if (end === -1 || end - from > most) return true;
     from = end + 1;
   }
   return false;
