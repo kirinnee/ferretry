@@ -58,6 +58,3 @@ verb	daemon update	fy update
 verb	round design	fy task note <task> '<opinion>'
 verb	task loop	fy task show <task>
 route	POST /v1/rounds/:task/design	fy task note <task> '<opinion>'
-route	GET /v1/renders/:id	fy render guide
-route	GET /v1/renders/:id/meta	fy render guide
-route	POST /v1/renders	fy render guide

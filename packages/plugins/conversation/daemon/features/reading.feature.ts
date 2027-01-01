@@ -11,7 +11,7 @@ import { buildReading } from '../reading.ts';
 import type { ConversationFeature } from './types.ts';
 
 /**
- * Part b of Conversation's daemon half: the transcript reader, links, attachments and work search, built over
+ * Part b of Conversation's daemon half: the transcript reader, links, attachments, renders and work search, built over
  * the same ports. The questions feature reads a Codex ferret's question from its transcript, and the queue feature
  * hands the Mailbox its stored originals, both through `f.late.reading`.
  */
@@ -46,6 +46,10 @@ export default {
         'GET /v1/search',
         'POST /v1/search/related',
       ],
+      // Fields a masked route serves as they are stored, beyond bytes and digests. A render's `payload` is the picture
+      // itself, named by its sha256 (its id and its etag): a mask would change what that id names and break the picture,
+      // and today never masked renders. Its `meta` (the alt text) is masked, exactly as `GET /v1/renders/:id/meta` masks it.
+      verbatimFields: { 'GET /v1/renders/:id': ['payload'] },
       hooks: () => ({
         // The files a start was given (`fy start -f`): decoded, bounded and worded here, written and appended by Ferrets.
         // The one provider of this security-path hook (`takers: ['conversation']`), under its one key.

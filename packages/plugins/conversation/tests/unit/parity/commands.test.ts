@@ -100,9 +100,6 @@ describe('the verbs Conversation owns', () => {
     expect(await t.verb('render guide')).toBe(0);
     expect(t.calls).toEqual([]);
     expect(t.out.join('').length).toBeGreaterThan(0);
-    const bare = run();
-    expect(await bare.verb('render')).toBe(0);
-    expect(bare.out).toEqual(t.out);
   });
 
   test('fy render check reads the message through the shell’s own file reader and needs no daemon', async () => {

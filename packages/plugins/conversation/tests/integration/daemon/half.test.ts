@@ -214,5 +214,7 @@ describe('the merged half', () => {
     expect(links.json()).toMatchObject({ conversations: [], matched: 0, skipped: 0 });
     const preview = await host.request('GET', '/v1/links/conversations/claude-code/abc/preview', { as: owner() });
     expect(preview.status).toBe(404);
+    const unknown = await host.request('GET', '/v1/renders/rd_000000000000000000000000/meta', { as: owner() });
+    expect([400, 404]).toContain(unknown.status);
   });
 });

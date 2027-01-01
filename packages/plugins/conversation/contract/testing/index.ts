@@ -174,6 +174,10 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
     unlockAttachment: async () => noHarness(),
     relockAttachment: async () => noHarness(),
 
+    saveRender: async () => noHarness(),
+    renderMeta: async () => undefined,
+    render: async () => undefined,
+
     draft: async (ferret, slot) => ({
       v: 1,
       ferret,

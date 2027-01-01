@@ -132,6 +132,24 @@ describe("the owner's shared draft is served raw, so its positional edits land w
 });
 
 describe('the daemon masks its secrets-guarded answers', () => {
+  test("a render's alt text is masked on its body route as on its meta route; its payload is the picture, served as stored", async () => {
+    const host = await ownersConversation();
+    const payload = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><desc>${SECRET}</desc></svg>`;
+    const saved = await host.request('POST', '/v1/renders', {
+      as: owner(),
+      body: { kind: 'svg', alt: `a chart of ${SECRET}`, payload },
+    });
+    expect(saved.status).toBe(201);
+    const { id } = saved.json<{ id: string }>();
+    const masked = 'a chart of ' + '*'.repeat(SECRET.length);
+    const body = await host.request('GET', `/v1/renders/${id}`, { as: owner() });
+    expect(body.status).toBe(200);
+    expect(body.json<{ meta: { alt: string }; payload: string }>()).toMatchObject({ meta: { alt: masked }, payload });
+    const meta = await host.request('GET', `/v1/renders/${id}/meta`, { as: owner() });
+    expect(meta.json<{ alt: string }>().alt).toBe(masked);
+    await host.stop();
+  });
+
   test('an attachment named with a pasted secret is served masked, its bytes untouched', async () => {
     const ferrets = new FakeFerrets();
     const F1 = ferretId('f1');

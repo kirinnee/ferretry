@@ -279,13 +279,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       );
     }),
 
-    /** `fy render` with nothing after it is the guide, as it always was; with a file it says what to write, for nothing is saved any more. */
-    render: guarded(async invocation => {
-      if (invocation.args.length === 0) return await guide(invocation);
-      throw new Usage(
-        `no picture is saved any more: write a chart, a graph or an interactive part in your text, or show a file of yours with ![what it shows](media:name.png); see ${BIN} render guide`,
-      );
-    }),
+    /** `fy render` with nothing after it is the guide, as it always was. */
+    render: guide,
     'render guide': guide,
     'render check': renderCheck,
 

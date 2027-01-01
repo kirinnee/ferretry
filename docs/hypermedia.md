@@ -35,8 +35,7 @@ and a `codewalk`, which reads the files of a repository, are the code they are, 
 dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are (but for [a live task](reference-standard.md))
 (`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A ferret that writes one of the two old fences is told what to
 write instead: in the answer of the command that took its item, task, spec, design, plan, comment or topic, which keeps the text as it is
-(`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). No command saves a picture any more: `fy render <file>` answers in one line what to write
-instead, and what an older program kept under `state/renders` in the home stays there, untouched and unread. The [`interactive`](#the-interactive-part) part is the one
+(`packages/cli/src/lib/old-drawings-line.ts`), and once in its chat ([a note that goes with the next message](message-delivery.md#a-note-that-goes-with-the-next-message)). The [`interactive`](#the-interactive-part) part is the one
 whose code runs. A `references` fence is a list of sources **only when
 the same text cites one of its ids** (`[@smith2020]`); otherwise both stay as written (`contract/cited-references.ts`). And a message over the
 pre-parse limits (5,000 link openers or 10,000 runs of `*`, `_` or `~` in the WHOLE message, code blocks included) is not parsed at all: it is

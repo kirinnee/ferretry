@@ -90,7 +90,7 @@ conversation:links.json	json	1	0	f6ac3ed175831d7bba5316a6724ce2606579dbb7800888a
 conversation:queue-carry/*.json	json	1	0	f02e914dcafa15619eddee4b087155f65c9373c92909be0dc8eb5006c00c502f	initial
 conversation:queue-shards/*.json	json	1	0	d4ee303ec5026eda3cfd6b240104c4b74e11a2051cf74c10402671b248dcca64	initial
 conversation:relay-day.json	json	1	0	4697f8ab3ba6fa9c0b3ac0bd9809f1b1d93294ebf3e400a7bfabbbff29332597	initial
-conversation:renders/*.json	deleted	0	0	-	no picture is saved any more; what a person has stays on their disk
+conversation:renders/*.json	json	1	0	1728f57b78f4cc8eccb6f1828602c48a2aaf3b1309430aea6ce0fe4fb0197cb8	initial
 copilot:bindings/*.json	json	1	0	e62fc5580e4a9fdd68df8c2aa8daeb86424b10477821ecaf1e77e3ee0f47580f	initial
 create:avatar-jobs.jsonl	jsonl	1	0	422a593aea0b00503e24a863eb7e63b63456057de49abdc1c0c7f790448aafa0	initial
 create:jobs.jsonl	jsonl	1	0	49e1b208b49df2dc5d955a9a2ebd7053da6803c6fc78366b7298bbd17b4d95a3	initial

@@ -11,7 +11,9 @@ import {
   INBOX_STATE,
   OUTBOX_STATE,
   QUESTION_STATE,
+  RENDER_META_STATE,
   SENDS_STATE,
+  type StoredRenderMeta,
 } from '../../../contract/index.ts';
 import { ClockSendScheduler } from '../../../../../core/mailbox/daemon/adapters/clock-send-scheduler.ts';
 import { StateSendChannel } from '../../../daemon/delivery/adapters/state-send-channel.ts';
@@ -33,6 +35,7 @@ import {
   MessageTokenKeyError,
   messageTokenCodec,
 } from '../../../daemon/reader/adapters/message-token-key.ts';
+import { StateRenderRepository } from '../../../daemon/renders/adapters/render-store.ts';
 import { KeyedSerialExecutor } from '../../../daemon/seams/keyed-serial-executor.ts';
 import type { SessionId } from '../../../daemon/seams/ferret-id.ts';
 import type { SharedDraftSnapshot } from '../../../daemon/seams/protocol.ts';
@@ -614,6 +617,43 @@ describe('question.json, the one writer and its readers', () => {
       },
     } as unknown as StatePort;
     expect(await readAskedQuestion(throwing, 'f1', TRANSCRIPT)).toBeUndefined();
+  });
+});
+
+describe('the renders a ferret saved', () => {
+  const meta = (id: string, over: Partial<StoredRenderMeta> = {}): StoredRenderMeta => ({
+    v: 1,
+    id,
+    kind: 'svg',
+    alt: 'a picture',
+    bytes: 3,
+    sha256: 'a'.repeat(64),
+    createdAt: AT,
+    author: {},
+    ...over,
+  });
+
+  test('a render is written payload then meta, listed, and its payload read back', async () => {
+    const renders = new StateRenderRepository(world());
+
+    await renders.write(meta('abcd23'), '<svg/>');
+
+    expect((await renders.listMetas()).map(each => each.id)).toEqual(['abcd23']);
+    expect(await renders.readPayload('abcd23')).toBe('<svg/>');
+    expect(await renders.readPayload('zzzz23')).toBeUndefined();
+  });
+
+  test('an id that is not an id never becomes a name, and a meta that is not a render is skipped', async () => {
+    const state = world();
+    const renders = new StateRenderRepository(state);
+    await renders.write(meta('abcd23'), 'one');
+    state.folder.plant(RENDER_META_STATE, JSON.stringify(meta('abcd24')), 'abcd25');
+    state.folder.plant(RENDER_META_STATE, '{ not json', 'abcd26');
+    state.folder.plant(RENDER_META_STATE, JSON.stringify(meta('abcd23')), 'illegal');
+
+    expect((await renders.listMetas()).map(each => each.id)).toEqual(['abcd23']);
+    await expect(renders.readPayload('../etc')).rejects.toThrow('not a render id');
+    await expect(renders.write(meta('ILL'), 'x')).rejects.toThrow('not a render id');
   });
 });
 

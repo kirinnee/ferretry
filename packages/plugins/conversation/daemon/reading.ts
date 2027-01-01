@@ -15,6 +15,8 @@ import {
   type LaunchRecord,
   type PendingToolUse,
   pendingToolUseIn,
+  type RenderBody,
+  type RenderMeta,
 } from '../contract/index.ts';
 import { buildAttachments } from './attachments/index.ts';
 import { AttachmentError } from './attachments/lib/index.ts';
@@ -32,6 +34,8 @@ import { registerReader } from './reader/index.ts';
 import { TranscriptReadError, type TranscriptReadRedactor } from './reader/lib/reads.ts';
 import type { TranscriptParser } from './reader/lib/transcript/types.ts';
 import { messageTokenCodec } from './reader/adapters/message-token-key.ts';
+import { buildRenders } from './renders/index.ts';
+import { RenderError } from './renders/lib/types.ts';
 import { buildSearch, WORK_SEARCH_WARM_DELAY_MS, type WorkSource } from './search/index.ts';
 import { QUESTION_TAIL_EVENTS } from './questions/lib/watch.ts';
 import { tryParseSessionId } from './seams/ferret-id.ts';
@@ -106,6 +110,7 @@ export function readRedactor(kernel: KernelPorts): TranscriptReadRedactor {
 
 const refusalOf = (error: unknown): ConversationRefusal => {
   if (error instanceof AttachmentError) return { code: error.failure, message: error.message };
+  if (error instanceof RenderError) return { code: error.code, message: error.message };
   if (error instanceof ApiError) return { code: error.code ?? 'failed', message: error.message };
   // No transcript this daemon can prove is the ferret's reads as "no such transcript"; the rest keep their own word.
   if (error instanceof ContextEventsError)
@@ -135,6 +140,9 @@ type ReadingApi = Pick<
   | 'attachment'
   | 'unlockAttachment'
   | 'relockAttachment'
+  | 'saveRender'
+  | 'renderMeta'
+  | 'render'
   | 'searchWork'
   | 'related'
   | 'links'
@@ -190,7 +198,7 @@ export interface ReadingHalf {
 }
 
 /**
- * Part b's slices (reader, links, attachments, work search) over the kernel's ports and the declared needs. A
+ * Part b's slices (reader, links, attachments, renders, work search) over the kernel's ports and the declared needs. A
  * ferret's transcript is read from its harness's proved bytes (Ferrets' `transcriptBytes`). What only a harness plugin
  * can still say (the conversations a harness holds, starting a ferret from one) refuses with the sentence at
  * {@link HARNESS_PENDING} until Ferrets offers it.
@@ -323,6 +331,7 @@ export function buildReading(deps: {
     clock: kernel.clock,
     ferrets,
   });
+  const renders = buildRenders({ state: kernel.state, clock: kernel.clock });
   const search = buildSearch({
     asks,
     redaction: kernel.redaction,
@@ -459,6 +468,18 @@ export function buildReading(deps: {
       await guarded(async () => attachments.scoped.unlock(ferret, id, password)),
     relockAttachment: async (ferret, id) => await guarded(async () => attachments.scoped.lock(ferret, id)),
 
+    saveRender: async (ferret, request) => await guarded(async () => renders.service.save(request, ferret)),
+    renderMeta: async id =>
+      await renders.service.meta(id).then(
+        (meta: RenderMeta) => meta,
+        () => undefined,
+      ),
+    render: async id =>
+      await renders.service.body(id).then(
+        (body: RenderBody) => body,
+        () => undefined,
+      ),
+
     // read-scoped: none — the work search service scrubs every hit through the kernel redaction before it leaves.
     searchWork: async query => await search.service.search(query),
     related: async request => await search.service.related(request),
@@ -491,6 +512,7 @@ export function buildReading(deps: {
       ...reader.routes,
       ...links.routes,
       ...attachments.routes,
+      ...renders.routes,
       ...search.routes,
     },
     tools: search.tools,
