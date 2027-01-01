@@ -246,15 +246,20 @@ form of it, the page shows the same, and a person compares them once; with nobod
 the worker checks:
 
 1. The press asks the worker for a number. It is used once and lives five minutes.
-2. The page signs, in one passkey prompt: the worker's id, its name, its user, what it reaches, the ferret, the minutes, the ferret's sentence
+2. The page signs, in one passkey prompt: the worker's id, the name it calls itself, its user, what it reaches, the ferret, the minutes, the ferret's sentence
    and the number. When the worker says something else of itself than the page shows, nothing is signed and the page reads it again.
 3. The worker checks the signature against the words as IT knows them, the address of the page, that the passkey asked for the finger or the
    face, and that no other page framed it. Only then is there a grant, and the grant is the worker's.
 
 - "What it reaches" is one line of 160 signs at most that can all be seen; some emoji hold a hidden one, and the page says so before it asks for
   the passkey.
-- When two connected computers bear one name, the request and Settings › Machines show the end of each one's id beside it.
-- **The name and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
+- **A computer is called by the name it was added under**, which it cannot change: on the request, in the question, in what a ferret is told, and
+  `fy remote … <computer>` finds it by that name or its id only. Where it calls itself something else today, the request and Settings › Machines
+  say so right under it ("It calls itself … today"). The name it was added under comes from this machine and is NOT signed: a daemon that was
+  taken over could show another one. What is signed is the worker's id and the name it calls itself, so a
+  yes for one computer is refused by every other one, whatever either is called.
+- When two connected computers bear one name, in either of these two ways, the end of each one's id stands beside it.
+- **The name it calls itself and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
   test computer out of an office one.
 - **24 hours at most, checked at the worker.** It counts the time by two clocks and takes the earlier.
 - **An unlock is never such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, the page's ordinary passkey

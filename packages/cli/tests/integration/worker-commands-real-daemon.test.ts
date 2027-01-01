@@ -155,7 +155,8 @@ beforeAll(async () => {
       PATH: process.env.PATH ?? '',
       HOME: root,
       FYW_HOME: keys,
-      FYW_NAME: 'office-box',
+      // Not the name it was added under: every line below still calls it, and finds it by, that one.
+      FYW_NAME: 'build-07',
       FYW_TEST_RELAY_PORT: new URL(relay.url).port,
     },
     stdin: 'ignore',
@@ -180,6 +181,7 @@ describe('a ferret, a person and a worker computer', () => {
   test('before the yes nothing runs; the ferret is told how to ask', async () => {
     const [mine, refused] = await Promise.all([daemon.fy(LEAD, ['remote', 'mine']), remote(LEAD, 'touch', 'never')]);
     expect([mine.code, mine.out]).toEqual([0, expect.stringContaining('you: not asked')]);
+    expect(mine.out).toContain(`office-box  (${WORKER})\n  calls itself: build-07\n`);
     expect(refused.code).toBe(125);
     expect(refused.err).toContain('Nothing ran on office-box');
     expect(refused.err).toContain('fy remote ask office-box');

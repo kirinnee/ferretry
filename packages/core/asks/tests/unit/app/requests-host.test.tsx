@@ -1454,6 +1454,8 @@ describe('the Requests modal', () => {
 
     it.each([
       ['refused', true, false],
+      // No word of the card, and no button at work: nothing is on its way.
+      ['refused, and the card does not say so', false, false],
       ['refused, another card waits', true, true],
       ['only a choice was made', undefined, false],
       ['only a choice was made, another card waits', undefined, true],
