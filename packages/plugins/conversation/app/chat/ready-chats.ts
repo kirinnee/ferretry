@@ -9,6 +9,9 @@
  * - Over the one connection of the machine (Device Sync), which sends only what is new. No request is made for it, and nothing is kept
  *   that an opened chat does not keep: the same copy, under the same bounds, wiped by the same wipe.
  * - From a quiet moment on, and never for somebody who asked their browser to save data.
+ * - Only while the page is seen. Each new row of a followed chat is a message on the way here, which a relay counts, and a page left open behind
+ *   another would bring six ferrets at work all night. What came stays and is shown at once; seen again, the same chats are followed again at once
+ *   and bring only what is new.
  */
 import {
   type BackgroundViewProps,
@@ -18,7 +21,7 @@ import {
   useQuietMoment,
 } from '@ferretry/app';
 import { FerretIdSchema, FleetRowSchema, fromFleetRow, type ListedFerret } from '@ferretry/core-ferrets/contract';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { readConversationRows } from './conversation-rows.ts';
 
 /** How many chats stand ready. */
@@ -30,12 +33,24 @@ const LET_GO_AFTER = READY_CHATS * 2;
 
 const FLEET = 'fleet:rows';
 
+type FleetRow = NonNullable<ReturnType<typeof FleetRowSchema.safeParse>['data']>;
+/** What a row said, by the row: a list that comes anew holds the rows that did not change as the same objects, and each is read once. */
+const said = new WeakMap<object, FleetRow | null>();
+const rowOf = (raw: unknown): FleetRow | null => {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const known = said.get(raw);
+  if (known !== undefined) return known;
+  const row = FleetRowSchema.safeParse(raw).data ?? null;
+  said.set(raw, row);
+  return row;
+};
+
 /** The ferrets of the list that a chat is kept for, the one that moved last first. */
 function talkedWith(document: unknown): readonly string[] {
   if (typeof document !== 'object' || document === null) return [];
   const ferrets = Object.entries(document).flatMap(([id, raw]): ListedFerret[] => {
-    const row = FleetRowSchema.safeParse(raw);
-    return row.success && FerretIdSchema.safeParse(id).success ? [fromFleetRow(id, row.data)] : [];
+    const row = rowOf(raw);
+    return row !== null && FerretIdSchema.safeParse(id).success ? [fromFleetRow(id, row)] : [];
   });
   return ferrets
     .filter(ferret => ferret.mode === 'interactive' && ferret.state !== 'stopped')
@@ -48,7 +63,7 @@ const readable = (document: unknown): boolean =>
   typeof document === 'object' &&
   document !== null &&
   !Array.isArray(document) &&
-  (Object.keys(document).length === 0 || Object.values(document).some(row => FleetRowSchema.safeParse(row).success));
+  (Object.keys(document).length === 0 || Object.values(document).some(row => rowOf(row) !== null));
 
 /** The chats opened before come first, in the order they were opened last; the rest stay as they are. */
 const openedFirst = (ferrets: readonly string[], opened: readonly string[]): readonly string[] => {
@@ -90,15 +105,20 @@ export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[]
       const waits = before.some(id => order.includes(id) && !ready.has(id));
       if (waits && ready.size >= READY_CHATS) letGo(order.filter(id => ready.has(id)).at(-1));
     }
-    // One at a time: what a person presses meanwhile does not wait behind six pages.
-    if (ready.size >= READY_CHATS || store.connection() !== 'live' || !standing()) return;
-    const id = order.slice(0, READY_CHATS).find(each => !ready.has(each));
-    if (id === undefined) return;
-    try {
-      ready.set(id, store.follow(`conversation:${id}`));
-    } catch (error) {
-      // The device follows as many objects as it may: what is on screen goes first, and this chat is read when it is opened.
-      if (!(error instanceof RangeError)) throw error;
+    // One at a time: what a person presses meanwhile does not wait behind six pages. A chat whose rows this device still holds makes nobody wait.
+    while (ready.size < READY_CHATS && store.connection() === 'live' && standing()) {
+      const id = order.slice(0, READY_CHATS).find(each => !ready.has(each));
+      if (id === undefined) return;
+      // Noted before it is followed: of a chat that was gone the store says inside that call that it is asked for anew, and that is heard here.
+      ready.set(id, () => undefined);
+      try {
+        ready.set(id, store.follow(`conversation:${id}`));
+      } catch (error) {
+        ready.delete(id);
+        // The device follows as many objects as it may: what is on screen goes first, and this chat is read when it is opened.
+        if (error instanceof RangeError) return;
+        throw error;
+      }
     }
   };
   const cancel = store.subscribe(look);
@@ -123,6 +143,13 @@ const ferretOf = (route: object | undefined): string | undefined => {
   return 'ferret' in route.params && typeof route.params.ferret === 'string' ? route.params.ferret : undefined;
 };
 
+const watchSeen = (look: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', look);
+  return () => document.removeEventListener('visibilitychange', look);
+};
+/** Does anybody have this page in front of them? */
+const isSeen = (): boolean => document.visibilityState !== 'hidden';
+
 /** Mounted once for each paired machine; it draws nothing, and does something for the one on screen alone. */
 export function ReadyChatsHost({ daemon }: BackgroundViewProps): null {
   const route = useOptionalRouter()?.route;
@@ -135,10 +162,10 @@ export function ReadyChatsHost({ daemon }: BackgroundViewProps): null {
   }, [ferret]);
   const sync = useDeviceSync(shown ? daemon : undefined);
   const quiet = useQuietMoment(daemon);
-  useEffect(
-    () =>
-      quiet && sync !== undefined && sync.mode() === 'sync' ? keepChatsReady(sync, () => opened.current) : undefined,
-    [quiet, sync],
-  );
+  const seen = useSyncExternalStore(watchSeen, isSeen);
+  useEffect(() => {
+    if (!quiet || !seen || sync === undefined || sync.mode() !== 'sync') return undefined;
+    return keepChatsReady(sync, () => opened.current);
+  }, [quiet, seen, sync]);
   return null;
 }
