@@ -16,7 +16,8 @@ import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/chi
 import { KEEPER_COMMAND, keep, kept, startKeeper } from './commands/keeper.ts';
 import { addYesKey, keysToChange, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
 import { CommandServer } from './commands/serve.ts';
-import { userHere } from './commands/user.ts';
+import { startTerminal } from './commands/terminal.ts';
+import { loginShell, userHere } from './commands/user.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
 import { browserCommand } from './drivers/browser/program.ts';
@@ -133,7 +134,7 @@ async function yesFromCommand(text: string, env: Env): Promise<number> {
 }
 
 /** What a yes to this worker can allow. The hello says it and a yes is held against it. */
-const CAN: readonly YesAllows[] = ['run'];
+const CAN: readonly YesAllows[] = ['run', 'terminal'];
 
 /** Everything that runs commands here, or nothing when this worker was not started for them. */
 function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
@@ -157,6 +158,7 @@ function commandsHere(env: Env, directory: string, deviceId: string, name: strin
     processes: kept(
       {
         start: async spec => await startCommand(spec, env, env.HOME ?? homedir()),
+        open: async spec => await startTerminal(spec, env, env.HOME ?? homedir(), loginShell()),
         end: endMarked,
         left: whatIsLeft,
         forgetEmpty,
