@@ -238,6 +238,8 @@ describe('one press on a machine that is behind', () => {
     expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
     // Before the press the person reads which ferrets go on and which lose their turn.
     expect(updateNowWords(store.view())).toEndWith(RESTART_AND_FERRETS);
+    // The minute is said once, by the words of the restart, not again before them.
+    expect(updateNowWords(store.view()).split('about a minute')).toHaveLength(2);
     await store.press();
     expect(store.view()).toMatchObject({ phase: 'updating', down: false });
     world.answer = GONE;

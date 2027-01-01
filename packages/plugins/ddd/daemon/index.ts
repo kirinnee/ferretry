@@ -30,10 +30,12 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true, delay: milliseconds(0) },
       run: async () => await book.warm(),
     });
+    // Made once: it remembers which projects it told that they have no contexts file, and that is once each, not after every verb.
+    const placeSource = dddPlaces(things, files, kernel.identity.binaries.client);
     return {
       routes: dddRoutes(book, things, files),
       hooks: {
-        places: () => [{ id: 'ddd', item: dddPlaces(things, files, kernel.identity.binaries.client) }],
+        places: () => [{ id: 'ddd', item: placeSource }],
         'ul.spaces': () => [{ id: 'ddd', item: ulNames(things, book) }],
       },
     };

@@ -1198,11 +1198,6 @@ button.fy-receipt {
   color: var(--fy-muted);
   padding-left: 9px;
 }
-/* One sign of a quote is enough: where its ">" is shown (Markdown), the bar is not. */
-.fy-live-editor [data-block='quote']:has(> [data-md-marker='quote']:not([data-md-hidden])) {
-  border-left: 0;
-  padding-left: 0;
-}
 .fy-live-editor [data-block='code'],
 .fy-live-editor [data-block='fence'] {
   background: var(--code-bg, var(--fy-surface-2));
@@ -2725,7 +2720,7 @@ button.fy-context-ring::after {
 }
 /* J23: a Ferretry note that has more to say ("Show") is ONE quiet line: its first line is cut after the line with an ellipsis, the label and
    "Show" never leave it, and "Show" opens the WHOLE text below. A note that is only its headline wraps as it always did: nothing is hidden
-   that has no way to be read. The text says `data-system-more` itself (agent-message-rows.tsx) when it draws "Show": no `:has()`. */
+   that has no way to be read. What the owner said to a request wraps too, with or without "Show": they read all of what they did. The text says `data-system-more` itself (agent-message-rows.tsx) when it draws "Show": no `:has()`. */
 .fy-system-text[data-system-more] {
   align-items: baseline;
   display: flex;

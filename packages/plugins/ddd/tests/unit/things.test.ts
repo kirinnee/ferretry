@@ -160,4 +160,32 @@ describe('what ddd adds in the general places', () => {
     ]);
     files = { contexts: known, notes: [] };
   });
+
+  test('a project with no file is told once, a file that cannot be read after that is told once, and then nothing is told again', async () => {
+    const source = places();
+    const say = async (project: string) =>
+      await source.says?.({
+        verb: 'triage',
+        stage: 'triage',
+        task: { ...thing('task', 'F3'), project },
+        ferret: HELPER,
+      });
+    const NONE = 'This project names no contexts.';
+    const BROKEN = 'This project’s CONTEXTS.yaml is not readable, so no context is known here.';
+    files = { contexts: [], notes: [NONE] };
+    const none = [await say('shop'), await say('shop')];
+    files = { contexts: [], notes: [BROKEN] };
+    const broken = [await say('shop'), await say('shop'), await say('garden'), await say('garden')];
+    files = { contexts: [], notes: [NONE] };
+    const again = [await say('shop'), await say('garden')];
+    files = { contexts: [], notes: [] };
+    const nothing = [await say('shop')];
+    expect([none, broken, again, nothing]).toEqual([
+      [NONE, undefined],
+      [BROKEN, undefined, BROKEN, undefined],
+      [undefined, NONE],
+      [undefined],
+    ]);
+    files = { contexts: known, notes: [] };
+  });
 });
