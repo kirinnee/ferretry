@@ -209,7 +209,7 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
             )) as number;
           await openViewer(page, scene.origin(), foreign);
           const mine = FIXTURES.filter((_each, index) => index % PAGES === part);
-          const linked: typeof mine = [];
+          const linked: { name: string; text: string; held: number }[] = [];
           for (const { name, text } of mine) {
             const ms = await draw(text);
             slow.push({ name, ms: Math.round(ms) });
@@ -222,19 +222,22 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
               if (list.length > 0) faults.push(`${name}: ${kind}: ${[...new Set(list)].slice(0, 4).join(' | ')}`);
             foreign.length = 0;
             opened.length = 0;
-            if ((await page.locator('[data-md-diff] a[href]').count()) > 0) linked.push({ name, text });
+            const held = await page.locator('[data-md-diff] a[href]').count();
+            if (held > 0) linked.push({ name, text, held });
           }
           // What the last button opened is there by now; and from here on a page may open, but for a link that was pressed.
           await page.waitForTimeout(500);
           if (opened.length > 0) faults.push(`${mine.at(-1)?.name}: opened: ${opened.join(' | ')}`);
           opened.length = 0;
           const pressedTo = new Set<string>();
-          for (const { name, text } of linked) {
+          for (const { name, text, held } of linked) {
             await draw(text);
             await page.waitForTimeout(150);
             // A link may stand there only after a button: a tab, a slide, a folded part.
             await page.evaluate(press);
             await page.waitForTimeout(150);
+            const here = await page.locator('[data-md-diff] a[href]').count();
+            if (here < held) faults.push(`${name}: ${held - here} of ${held} links are not there to be pressed`);
             const at = page.url();
             const to = await pressLinks(page).catch(() => []);
             links += to.length;
