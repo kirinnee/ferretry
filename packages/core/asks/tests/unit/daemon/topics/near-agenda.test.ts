@@ -260,6 +260,10 @@ describe('one yes never stands for two questions', () => {
       .service()
       .close('asks', first.id as never, { reason: 'dismissed' }, { requestId: 'away-two', by: 'device:phone' });
     expect(await refusedFor(who, question())).toStartWith(`The owner put ^${first.id} «May I merge this?» away`);
+    // Title and first box turned round, with no new word, is what they did not want to be asked.
+    const turned = { title: 'This: may I merge?', overview: [{ label: 'Context', text: 'Since noon it waits.' }] };
+    expect(await refusedFor(who, question(turned))).toStartWith(`The owner put ^${first.id} «May I merge this?» away`);
+    expect((await post(who, { item: question({ ...turned, ...NEXT }) })).id).not.toBe(first.id);
     expect((await post(who, { item: question(NEXT) })).id).not.toBe(first.id);
   });
 
