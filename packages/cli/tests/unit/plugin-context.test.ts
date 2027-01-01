@@ -202,7 +202,7 @@ describe('the context every plugin cli half is handed', () => {
         probeManifest,
         'h-probe',
         implementCli(probeManifest, {
-          build: ctx => ({
+          build: (ctx: CliContext<Manifest>) => ({
             verbs: {
               probe: async (invocation: { args: readonly string[] }) => {
                 if (invocation.args[0] === '-') await ctx.readText?.('-');

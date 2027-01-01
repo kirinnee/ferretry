@@ -200,10 +200,13 @@ const playAndSeek = async (tab: Page, selector: string) =>
     const startedAt = media.currentTime;
     await new Promise(resolve => setTimeout(resolve, 600));
     const advanced = media.currentTime - startedAt;
+    // Seeked while it stands: a busy machine reads the place late, and a recording that plays has gone on by then.
+    media.pause();
     const seeked = once('seeked');
     media.currentTime = target;
     await seeked;
     const landed = media.currentTime;
+    await media.play();
     await new Promise(resolve => setTimeout(resolve, 600));
     const after = media.currentTime;
     const seekable = media.seekable.length > 0 ? media.seekable.end(media.seekable.length - 1) : 0;
