@@ -192,14 +192,19 @@ const playAndSeek = async (tab: Page, selector: string) =>
         const timer = setTimeout(() => reject(new Error(`no ${name} within ${ms} ms`)), ms);
         media.addEventListener(name, () => (clearTimeout(timer), resolve()), { once: true });
       });
+    /** Where it is once it has played on by more than 0.3 s: by its own place, never by our clock, for a busy machine starts it late. */
+    const playedOn = async (from: number, ms = 20_000): Promise<number> => {
+      for (const end = performance.now() + ms; media.currentTime <= from + 0.3 && performance.now() < end; )
+        await new Promise(resolve => setTimeout(resolve, 50));
+      return media.currentTime;
+    };
     if (media.readyState < 1) await once('loadedmetadata');
     const duration = media.duration;
     const target = Math.floor(duration / 2);
     media.muted = true;
     await media.play();
     const startedAt = media.currentTime;
-    await new Promise(resolve => setTimeout(resolve, 600));
-    const advanced = media.currentTime - startedAt;
+    const advanced = (await playedOn(startedAt)) - startedAt;
     // Seeked while it stands: a busy machine reads the place late, and a recording that plays has gone on by then.
     media.pause();
     const seeked = once('seeked');
@@ -207,8 +212,7 @@ const playAndSeek = async (tab: Page, selector: string) =>
     await seeked;
     const landed = media.currentTime;
     await media.play();
-    await new Promise(resolve => setTimeout(resolve, 600));
-    const after = media.currentTime;
+    const after = await playedOn(landed);
     const seekable = media.seekable.length > 0 ? media.seekable.end(media.seekable.length - 1) : 0;
     media.pause();
     return { advanced, after, duration, error: media.error?.code ?? null, landed, seekable, target };
