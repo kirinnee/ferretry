@@ -149,7 +149,8 @@ const useAttachmentCache = (): { cache: DaemonAttachmentBlobCache; load: Attachm
 };
 
 /**
- * True once the element is near the viewport. A DOM without
+ * True once the element is near what is read: measured around the chat's own box, whose soft edge cuts
+ * the distance off when it is measured around the window. Outside a chat it is the window. A DOM without
  * `IntersectionObserver` (and the eager case) reports visible immediately
  * rather than never loading anything.
  */
@@ -170,7 +171,7 @@ const useNearViewport = (ref: RefObject<HTMLElement | null>, eager: boolean): bo
           observer.disconnect();
         }
       },
-      { rootMargin: '320px' },
+      { root: element.closest('.fy-transcript'), rootMargin: '320px' },
     );
     observer.observe(element);
     return () => observer.disconnect();

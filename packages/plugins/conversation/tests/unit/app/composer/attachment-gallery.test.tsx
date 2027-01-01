@@ -492,6 +492,31 @@ describe('the image thumbnail', () => {
     }
   });
 
+  it('is read 320 px ahead, around the chat’s own box', async () => {
+    const original = globalThis.IntersectionObserver;
+    const around: unknown[] = [];
+    globalThis.IntersectionObserver = class {
+      constructor(_: unknown, { root, rootMargin }: IntersectionObserverInit) {
+        around.push([(root as Element | null)?.className, rootMargin]);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const view = await mount(
+        <div className="fy-transcript">
+          <AttachmentGalleryProvider urls={countingUrls()} load={async () => new Blob(['x'], { type: 'image/png' })}>
+            <TranscriptAttachmentGallery daemon={daemon} images={[attachment()]} />
+          </AttachmentGalleryProvider>
+        </div>,
+      );
+      expect(around).toEqual([['fy-transcript', '320px']]);
+      await view.unmount();
+    } finally {
+      globalThis.IntersectionObserver = original;
+    }
+  });
+
   it('loads eagerly in a DOM that has no IntersectionObserver at all', async () => {
     const original = globalThis.IntersectionObserver;
     delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;

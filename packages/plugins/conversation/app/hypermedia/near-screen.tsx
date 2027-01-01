@@ -1,9 +1,9 @@
-import { scrollerOf } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { readingBox } from './reading-box.ts';
 
 /**
  * How near to what is read a part is drawn: out of sight, so the browser holds the line that is read while the part takes its real height. It is
- * measured around the box that scrolls. Around the window it is lost: the chat's box has a soft edge (a mask), which cuts off all that lies outside.
+ * measured around the box the text is scrolled in (`reading-box.ts`).
  */
 const NEAR = '600px';
 
@@ -59,7 +59,7 @@ export function DrawnNearScreen({ children }: { readonly children: ReactNode }) 
         observer.disconnect();
         come();
       },
-      { root: scrollerOf(element), rootMargin: NEAR },
+      { root: readingBox(element), rootMargin: NEAR },
     );
     observer.observe(element);
     return () => {
