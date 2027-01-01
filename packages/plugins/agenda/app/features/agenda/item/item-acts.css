@@ -76,6 +76,14 @@
   color: var(--accent);
   font-size: var(--text-sm);
 }
+/* What its yes can do that matters: a line of its own under the name. */
+.fy-act__warning {
+  flex: 1 0 100%;
+  order: 1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
 .fy-act__row[data-done] .fy-act__state {
   color: var(--muted);
 }

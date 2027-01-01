@@ -22,7 +22,7 @@ import { AskedElsewhere } from './asked-elsewhere.tsx';
 import { ItemTopicLine } from './item-topic-line.tsx';
 import { type ItemRequests, requestTabName } from '../../../lib/item-requests.ts';
 import { RequestOnItem, RequestsTodo, useRequestNames } from './item-requests.tsx';
-import { ActFoot, ActNote, ActSeen, ActsTodo, actsLeft } from './item-acts.tsx';
+import { ActFoot, ActSeen, ActsTodo, ActWarning, actsLeft } from './item-acts.tsx';
 import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -33,11 +33,10 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** The first tab, "Now"; `todo`, `ferret`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
+  /** The first tab, "Now"; `todo`, `ferret`, `go` and `onOpen` as `ItemPartsProps` says. */
   readonly children?: ReactNode;
   readonly todo?: ItemPartsProps['todo'];
   readonly ferret?: ItemPartsProps['ferret'];
-  readonly overPlan?: ItemPartsProps['overPlan'];
   readonly go?: ItemPartsProps['go'];
   readonly onOpen?: ItemPartsProps['onOpen'];
   /** What is approved on this item (`use-item-acts.ts`), and the way to one of its tabs. */
@@ -49,8 +48,6 @@ export interface ItemRoundProps {
   readonly onRequestAnswered?: ((request: string, only?: 'yes') => void) | undefined;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
-  /** Told where the document a yes is for stands (`ItemPartsProps.onPlanTab`). */
-  readonly onPlanTab?: ItemPartsProps['onPlanTab'];
   /** Goes to another item; absent where the page belongs to a frame that goes on by itself. */
   readonly onItem?: ((row: AskRow) => void) | undefined;
 }
@@ -169,11 +166,9 @@ function Parts({
   children,
   todo,
   ferret,
-  overPlan,
   go,
   onOpen,
   plan,
-  onPlanTab,
   onItem,
   acts,
   requests,
@@ -197,6 +192,8 @@ function Parts({
   const daemon = runtime.connection.daemonId;
   const nameOf = useRequestNames(daemon);
   const left = (several === undefined ? 0 : actsLeft(several)) + inTabs.filter(each => each.state === 'open').length;
+  // One yes alone has no list: what it can do that matters stands first in "Now".
+  const single = acts?.several === false ? acts.each.find(each => each.state !== 'ended') : undefined;
   // Beside a question of the item's own, one yes that waits is said by its name and opened at once.
   const [only] = several?.each.filter(each => each.state !== 'ended') ?? [];
   const lone = left === 1 && read.action.type !== 'got-it' ? only : undefined;
@@ -213,9 +210,7 @@ function Parts({
       daemon={runtime.connection.daemonId}
       go={go}
       ferret={ferret}
-      onPlanTab={onPlanTab}
       onOpen={onOpen}
-      overPlan={overPlan}
       plan={plan}
       renderRequest={
         inTabs.length === 0
@@ -255,8 +250,8 @@ function Parts({
         const act = acts?.each.find(
           each => each.kind === asked.kind && each.thing === asked.task && each.version === asked.version,
         );
-        // The yes is pressed on this very item: nothing leads elsewhere, and what to look at before it stands here.
-        if (act !== undefined) return <ActNote act={act} runtime={runtime} />;
+        // The yes is pressed on this very item: nothing leads elsewhere.
+        if (act !== undefined) return null;
         return <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />;
       }}
       task={taskOfItem(read, plan?.plan.task)}
@@ -265,7 +260,7 @@ function Parts({
           todo
         ) : (
           <>
-            {several === undefined ? null : <ActsTodo acts={several} onOpen={openAct} />}
+            {several === undefined ? null : <ActsTodo acts={several} onOpen={openAct} runtime={runtime} />}
             {inTabs.length === 0 ? null : <RequestsTodo daemon={daemon} onOpen={openRequestTab} requests={inTabs} />}
             {todo}
           </>
@@ -274,7 +269,11 @@ function Parts({
       todoLeft={left}
       // The first line of "Now": an answer to the item's own question is no yes to these, so he hears of them before he gives it.
       overNow={
-        left === 0 ? null : (
+        left === 0 ? (
+          single === undefined ? null : (
+            <ActWarning act={single} runtime={runtime} />
+          )
+        ) : (
           <button
             className="fy-ask-need__below"
             data-acts-to-list=""

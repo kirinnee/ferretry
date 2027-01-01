@@ -307,11 +307,10 @@ const open = async (
 };
 
 describe('a merge box on an item with an act', () => {
-  it('may stand in what the ferret says under "Now", and never in the note over the yes to a document, nor in History', async () => {
+  it('may stand in what the ferret says under "Now", and never in History', async () => {
     const token = '%merge:octo-fake/garden#7';
     const page = await open(['F1'], [act('F1')], {
       boxes: true,
-      note: token,
       now: token,
       over: { talk: 1 },
       talk: {
@@ -328,10 +327,6 @@ describe('a merge box on an item with an act', () => {
     await settle();
     const said = page.find('[data-item-talk-ferret] [data-probe-boxes]');
     expect([said?.textContent, said?.dataset.probeBoxes]).toEqual([token, 'never']);
-    await page.tab('The work of F1');
-    await settle();
-    const note = page.find('[data-act-note="F1"] [data-probe-boxes]');
-    expect([note?.textContent, note?.dataset.probeBoxes]).toEqual([token, 'never']);
   });
 });
 
@@ -356,11 +351,11 @@ describe('one act: the bottom button', () => {
     expect(page.find('[data-dock-act]')?.textContent).toContain('✓ Approved');
     expect(page.find('[data-answer="act:yes"]')).toBeNull();
   });
-  it('stands under the text with nothing to read to its end, and what to look at first stands over the document', async () => {
+  it('stands under the text with nothing to read to its end, and no words stand over the document', async () => {
     const page = await open(['F1'], [act('F1')]);
     await page.tab('The work of F1');
-    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('a grey box stands there');
-    expect(page.find('[data-act-note="F1"]')?.textContent).toContain('Work starts.');
+    expect(page.root.textContent).not.toContain('a grey box stands there');
+    expect(page.root.textContent).not.toContain('Work starts.');
     await page.ripen();
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(false);
   });
@@ -377,18 +372,46 @@ describe('one act: the bottom button', () => {
     const page = await open(['F1'], [act('F1')], { says: { asks: undefined } });
     await page.tab('The work of F1');
     await page.ripen();
-    expect(page.root.textContent).toContain('Look first: a grey box stands there.');
     expect(page.root.textContent).not.toContain('on the page of');
     await click(page.root, '[data-answer="act:yes"]');
     await settle();
     expect(page.pressed.map(each => each.id)).toEqual(['A10']);
   });
-  it('what to look at first could not be read: its place says so, and the yes stands', async () => {
+  it('whether it needs care could not be read: "Now" says so, and the yes stands', async () => {
     const page = await open(['F1'], [act('F1')], { note: 'fails' });
-    await page.tab('The work of F1');
     await page.ripen();
-    expect(page.find('[data-act-note-failed]')).not.toBeNull();
+    expect(page.find('[data-item-pane="item:now"] [data-act-warning]')?.textContent).toContain('Couldn’t read');
     expect(page.find('[data-answer="act:yes"]')?.disabled).toBe(false);
+  });
+  const CARE =
+    'It waits.\n\n**Before you say yes:** It touches sign-in or security. It changes stored data. It can spend money. It is hard to undo. The spec makes a decision, in its own words:\n\n- It can spend money twice.';
+  const KEPT = 'It changes stored data. It can spend money. It is hard to undo.';
+  it('says first in "Now" what matters most about it, and nothing else of the note', async () => {
+    const page = await open(['F1'], [act('F1')], { note: CARE });
+    expect(page.find('[data-item-pane="item:now"] [data-act-warning="F1"]')?.textContent).toBe(KEPT);
+    await page.becomes([act('F1', ended('yes'))]);
+    expect(page.find('[data-act-warning]')).toBeNull();
+  });
+  it('among several it stands beside the name of its document in "To do", and is gone once that is answered', async () => {
+    const page = await open(['F1', 'F2'], [act('F1'), act('F2')], { note: CARE });
+    expect(page.find('[data-act-row="F1"] [data-act-warning]')?.textContent).toBe(KEPT);
+    expect(page.find('[data-item-pane="item:now"] [data-act-warning]')).toBeNull();
+    await page.becomes([act('F1', ended('yes')), act('F2')]);
+    expect(page.find('[data-act-row="F1"] [data-act-warning]')).toBeNull();
+    expect(page.find('[data-act-row="F2"] [data-act-warning]')).not.toBeNull();
+  });
+  it('the tab of a document holds its own buttons alone: those of the question of the item wait in "Now"', async () => {
+    const page = await open(['F1'], [act('F1')], { action: CHOICE });
+    const own = () => page.root.querySelectorAll('.fy-ask-foot [data-answer]').length;
+    expect(own()).toBe(2);
+    await page.tab('The work of F1');
+    expect(page.find('[data-act="F1"] [data-act-yes]')).not.toBeNull();
+    expect(own()).toBe(0);
+    // Also after the yes: nothing else comes up under the finger that gave it.
+    await page.becomes([act('F1', ended('yes'))]);
+    expect(own()).toBe(0);
+    await page.tab('Now');
+    expect(own()).toBe(2);
   });
   it('says no at once, without the spec', async () => {
     const page = await open(['F1'], [act('F1')]);

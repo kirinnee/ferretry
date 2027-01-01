@@ -102,7 +102,7 @@ const listed = (text: string): string =>
 
 /**
  * How the paragraph begins that says what to look at before a yes, for a spec and for a design. The Agenda's page finds it by these words
- * (`before-yes.tsx`) and leads back to it from the buttons.
+ * (`yes-warnings.ts`): of a yes among several it says in "To do" what changes stored data, spends money or is hard to undo.
  */
 export const noteBeforeYes = (sentences: readonly string[]): string => `**Before you say yes:** ${sentences.join(' ')}`;
 

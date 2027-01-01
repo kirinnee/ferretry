@@ -7,11 +7,10 @@ import type { SpecSeen } from '../../../../contract/slots.ts';
 import type { ActState, ActsOnPage } from '../../../hooks/use-item-acts.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { actEnd, actName, actNoun, type ItemAct } from '../../../lib/item-acts.ts';
+import { yesWarnings } from '../../../lib/yes-warnings.ts';
 import { Button } from '../../../shell.ts';
 import { useAgendaRound } from '../agenda-round.tsx';
 import type { AskChoice } from '../ask-need.tsx';
-import { AskSection } from '../ask-section.tsx';
-import { MergeCardsHere } from '../merge-cards-here.tsx';
 import { ItemFoot } from './item-foot.tsx';
 import './item-acts.css';
 
@@ -42,44 +41,6 @@ function ActEnded({ act }: { readonly act: ItemAct }) {
       {act.ended?.said === 'yes' ? '✓ ' : ''}
       {actEnd(act)}
     </p>
-  );
-}
-
-/**
- * What the program says to look at before this yes, and what the yes brings: over the document, as on the question's own page.
- */
-export function ActNote({ runtime, act }: { readonly runtime: AgendaRuntime; readonly act: ItemAct }) {
-  const read = useAgendaRound(runtime, act.id, true, String(act.asked));
-  const here = read.kind === 'ready' && read.round.id === act.id;
-  if (read.kind === 'failed')
-    return (
-      <p className="fy-act__line" data-act-note-failed="" role="alert">
-        Couldn’t read what to look at before the yes.{' '}
-        <Button onClick={read.retry} size="sm" type="button" variant="quiet">
-          Try again
-        </Button>
-      </p>
-    );
-  if (!here) return null;
-  const { agenda } = read.round;
-  const after = agenda.rounds.at(-1)?.after;
-  return (
-    <div className="fy-act" data-act-note={act.thing}>
-      {agenda.whereWeAre === undefined ? null : (
-        // The program's words over the yes to a document: no second thing to press stands in them, whosever item this is.
-        <MergeCardsHere when={false}>
-          <AskSection
-            docKey={`agenda:${act.id}:where`}
-            label="Before you say yes"
-            ownName
-            part="where"
-            text={agenda.whereWeAre}
-            whole
-          />
-        </MergeCardsHere>
-      )}
-      {after === undefined ? null : <p className="fy-act__line">{after}</p>}
-    </div>
   );
 }
 
@@ -138,8 +99,32 @@ export function ActSeen({
   return null;
 }
 
+/** What this yes can do that matters most, beside its document's name: it is read from the question itself, which stands on another page. */
+export function ActWarning({ runtime, act }: { readonly runtime: AgendaRuntime; readonly act: ItemAct }) {
+  const read = useAgendaRound(runtime, act.id, true, String(act.asked));
+  const words =
+    read.kind === 'failed'
+      ? 'Couldn’t read whether this yes needs care.'
+      : read.kind === 'ready' && read.round.id === act.id
+        ? yesWarnings(read.round.agenda.whereWeAre)
+        : undefined;
+  return words === undefined ? null : (
+    <span className="fy-act__warning" data-act-warning={act.thing}>
+      {words}
+    </span>
+  );
+}
+
 /** "To do": one line for each act, ticked by the machine alone, also when it was settled elsewhere. A press on a line opens its tab. */
-export function ActsTodo({ acts, onOpen }: { readonly acts: ActsOnPage; readonly onOpen: OpenAct }) {
+export function ActsTodo({
+  acts,
+  onOpen,
+  runtime,
+}: {
+  readonly acts: ActsOnPage;
+  readonly onOpen: OpenAct;
+  readonly runtime: AgendaRuntime;
+}) {
   return (
     <section aria-label="To do" className="fy-act__todo" data-acts-todo="">
       <ul className="fy-item__stepList">
@@ -158,6 +143,7 @@ export function ActsTodo({ acts, onOpen }: { readonly acts: ActsOnPage; readonly
               </span>
               <button className="fy-act__open" onClick={() => onOpen(act)} type="button">
                 <span className="fy-act__name">{actName(act)}</span>
+                {act.state === 'ended' ? null : <ActWarning act={act} runtime={runtime} />}
                 <span className="fy-act__state">{end ?? 'Read and approve'}</span>
               </button>
             </li>
