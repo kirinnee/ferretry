@@ -23,6 +23,10 @@
  * of anchoring until the region has been quiet for {@link SCROLL_RESTORE_QUIET_MS}, and the saved
  * offset, which was taken over the finished page, is what the reader sees once it is finished again.
  *
+ * QUIET IS NOT DONE while the line stands and the box does not stand where it stood with that line: something above it is not there yet. A
+ * chart that came later than the quiet pushed the line down by its whole height, and the browser's anchoring does not help there, for it
+ * holds what begins at the top edge, over the chart. So the line stays held, to the end of the patience or the reader's first touch.
+ *
  * The chat transcript is NOT restored here: it has its own follow model (`useStickToBottom`) and a
  * position per session rather than per entry, so this hook ignores it, and anything else marked
  * `data-scroll-memory="off"`.
@@ -75,20 +79,23 @@ export function useRouteScrollMemory(
         entry: () => keyRef.current,
         putting: () => putting.current,
       });
-    const queued = new Set<Element>();
+    // The offset is read when the scroll is heard: by the next frame the same box may hold the next page.
+    const queued = new Map<Element, { readonly key: string; readonly top: number }>();
     let frame: number | null = null;
     const flush = (): void => {
       frame = null;
-      for (const element of queued) {
+      for (const [element, { key, top }] of queued) {
         const path = elementPath(region, element);
-        if (path !== null) memory.rememberPage(keyRef.current, path, element.scrollTop);
+        if (path !== null) memory.rememberPage(key, path, top);
       }
       queued.clear();
     };
     const onScroll = (event: Event): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(SCROLL_MEMORY_IGNORED) !== null) return;
-      queued.add(target);
+      // The next page already scrolls the box of the one before: that one's place is written first.
+      if (queued.has(target) && queued.get(target)?.key !== keyRef.current) flush();
+      queued.set(target, { key: keyRef.current, top: target.scrollTop });
       frame ??= requestAnimationFrame(flush);
     };
     region.addEventListener('scroll', onScroll, { capture: true, passive: true });
@@ -97,6 +104,7 @@ export function useRouteScrollMemory(
       place.current = null;
       region.removeEventListener('scroll', onScroll, { capture: true });
       if (frame !== null) cancelAnimationFrame(frame);
+      flush();
     };
   }, [memory, regionRef]);
 
@@ -134,8 +142,27 @@ export function useRouteScrollMemory(
       else pending.set(AROUND, saved[AROUND] ?? 0);
       return true;
     };
+    /** Where the box stood, and how high its page was, when that was quiet with something above the line still missing. */
+    let waits: { readonly top: number; readonly high: number } | undefined;
+    /** Nobody touched the page, and still another hand than this one moved the box: what is searched in a page, a Tab from beside it, or a page that follows its own end. A page that became shorter moves the box too, and is none. */
+    const movedByOthers = (): boolean =>
+      around !== null &&
+      waits !== undefined &&
+      Math.abs(around.scrollTop - waits.top) >= 1 &&
+      (around.scrollHeight >= waits.high || around.scrollTop + around.clientHeight < around.scrollHeight - 1);
+    /** At once, not at the next change of the page: from here on the box is heard as the reader's. */
+    const onMoved = (event: Event): void => {
+      if (event.target === around && movedByOthers()) stop();
+    };
+    const standsAt = (box: HTMLElement) => ({ top: box.scrollTop, high: box.scrollHeight });
     const attempt = (final: boolean): void => {
+      if (movedByOthers()) {
+        stop();
+        place.current?.note();
+        return;
+      }
       const byLine = toTheLine();
+      if (waits !== undefined && around !== null) waits = standsAt(around);
       const isShort = final && pending.has(AROUND);
       for (const [path, top] of pending) {
         if (byLine && path === AROUND) continue;
@@ -157,15 +184,22 @@ export function useRouteScrollMemory(
       () => attempt(true),
       pending.has(AROUND) ? AROUND_PATIENCE_MS : SCROLL_RESTORE_PATIENCE_MS,
     );
+    /** The line stands, and above it the page is not as high as it was. */
+    const isUnfinished = (): boolean =>
+      around !== null &&
+      offTheLine(region, around, saved) !== undefined &&
+      Math.abs(around.scrollTop - (saved[AROUND] ?? around.scrollTop)) >= 1;
     /** It stands: the place as it is now, for the page may have another height than when it was left. */
     const rested = (): void => {
       const stands = around !== null && held.has(around);
-      stop();
+      if (around !== null && isUnfinished()) waits = standsAt(around);
+      else stop();
       if (stands) place.current?.note();
     };
     /** Nothing is put back any more. */
     function release(): void {
       unwatch();
+      around?.removeEventListener('scroll', onMoved, { capture: true });
       clearTimeout(deadline);
       if (quiet !== null) clearTimeout(quiet);
       for (const [element, anchoring] of held) element.style.overflowAnchor = anchoring;
@@ -182,6 +216,7 @@ export function useRouteScrollMemory(
     }
     const unwatch = watchGrowth(region, () => attempt(false));
     for (const type of READER_INPUT) hand.addEventListener(type, stop, { capture: true, passive: true });
+    around?.addEventListener('scroll', onMoved, { capture: true, passive: true });
     attempt(false);
     return stop;
   }, [entryKey, memory, regionRef]);

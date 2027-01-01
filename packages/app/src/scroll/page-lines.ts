@@ -4,7 +4,8 @@
  *
  * A line is an element of the page, by its path from the page root, with the LENGTH of its text and how far under the top edge it began. The
  * length says whether the same element stands there again; no word of the text is kept. Several lines are kept, so one that has changed
- * costs nothing: the chat's own way (`rows-in-view.ts` of the conversation plugin), for a page, whose parts have no names. They are filed beside the offsets of the page, each under one key: `line:<path>:<length>`.
+ * costs nothing: the chat's own way (`rows-in-view.ts` of the conversation plugin), for a page, whose parts have no names. Each is filed
+ * beside the offsets of the page, under `line:<path>:<length>`.
  */
 import { elementAtPath, elementPath, LINE, type PageScroll } from './scroll-memory.ts';
 
