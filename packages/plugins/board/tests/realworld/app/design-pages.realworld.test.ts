@@ -197,4 +197,26 @@ describe('a document of several pages', () => {
         expect(run.errors).toEqual([]);
       });
   });
+
+  it('has its version and its title on one line; in a narrow view a title that does not fit gives way', async () => {
+    for (const [width, title] of [
+      [732, 'visible'],
+      [390, 'hidden'],
+    ] as const)
+      await scene.open({ width, scheme: 'light' }, async (page, run) => {
+        await run.goto('/?theme=studio-light&open=when');
+        await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+        await settled(page);
+        const seen = await page.evaluate(() => {
+          const box = (what: string): DOMRect => (document.querySelector(what) as HTMLElement).getBoundingClientRect();
+          const middle = (what: string): number => box(what).y + box(what).height / 2;
+          return {
+            title: getComputedStyle(document.querySelector('.fy-work-doc__title') as HTMLElement).visibility,
+            apart: Math.round(Math.abs(middle('.fy-work-state .kt-badge') - middle('.fy-work-doc__title'))),
+          };
+        });
+        expect(seen.title, `at ${String(width)}`).toBe(title);
+        expect(seen.apart, 'px between the middles of the two').toBeLessThanOrEqual(4);
+      });
+  });
 });

@@ -238,11 +238,61 @@
   overflow-y: auto;
   gap: 0 var(--gap-md);
 }
+/* The version, the title beside it, and under both what is said of the version. */
+.fy-work-doc__head:has(> .fy-work-doc__title) {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
 .fy-work-doc__title {
-  margin: 0 0 var(--gap-xs);
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
   font-size: var(--text-display);
   font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+}
+.fy-work-doc__title-words {
+  display: inline-block;
+}
+.fy-work-doc__said {
+  flex: 1 0 100%;
+}
+/* Narrow: a title that does not fit gives way (its place stays, so nothing moves). */
+@container (max-width: 639.98px) {
+  .fy-work-doc__title[data-runs] {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-work-doc__title[data-runs] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+  }
+  .fy-work-doc__title[data-runs] > .fy-work-doc__title-words {
+    animation: fy-work-doc-title var(--fy-run-seconds, 12s) ease-in-out infinite alternate;
+  }
+  .fy-work-doc__title[data-runs]:hover > .fy-work-doc__title-words {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-work-doc__title {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+@keyframes fy-work-doc-title {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(calc(-1 * var(--fy-run-distance, 0px)));
+  }
 }
 /* The end of a page's text (it takes no room), and the line beside a part that changed since it was read: over the edge, so nothing moves. */
 .fy-work-doc__end {
