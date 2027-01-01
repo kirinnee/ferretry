@@ -171,6 +171,38 @@ describe('renderLoginRow — the refresher’s renewal line', () => {
     ).containEql('  Renewal: Needs you to sign in again before it runs out.');
   });
 
+  const due = { word: 'refresh_due', reason: 'access_expired_refreshable', explanation: 'It renews itself.' };
+
+  it('an idle Claude login with its renewal token rests: no brown sentence, even beside an old needs_you mark', () => {
+    const lines = renderLoginRow(
+      login({
+        status: { ...due, label: 'Refresh due', lastCheckInconclusive: false },
+        renewal: { nextAt: '2026-12-19T19:50:00.000Z', last: { at: '2026-12-19T19:50:00.000Z', result: 'needs_you' } },
+      }) as LoginView,
+      'fz',
+      NOW,
+    );
+    should(lines).containEql('  Renewal: Resting. It renews itself when a ferret uses it.');
+    should(lines[0]).endWith('— Resting');
+    should(lines.join('\n')).not.containEql('Needs you to sign in');
+  });
+
+  it('a Codex login that is due keeps its own words', () => {
+    const lines = renderLoginRow(
+      login({
+        id: 'codex-you',
+        harness: 'codex',
+        harnesses: ['codex'],
+        status: { ...due, label: 'Refresh due', lastCheckInconclusive: false },
+        renewal: { nextAt: '2026-12-19T20:30:00.000Z' },
+      }) as LoginView,
+      'fz',
+      NOW,
+    );
+    should(lines[0]).endWith('— Refresh due');
+    should(lines).containEql('  Renewal: Next renewal in 30 min.');
+  });
+
   it('a login the refresher does not look after has no renewal line', () => {
     should(rowOf({}).some(line => line.includes('Renewal:'))).be.false();
   });
@@ -189,5 +221,35 @@ describe('renderLoginRow — a login that gives one of its tools no key', () => 
       sentence,
     );
     should(rowOf({ store: 'environment', environment }).join('\n')).not.containEql(sentence);
+  });
+});
+
+describe('renderLoginRow — the last quota of a resting login', () => {
+  const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+  const usageOf = (word: string): string | undefined =>
+    renderLoginRow(
+      login({
+        status: {
+          word,
+          label: 'x',
+          reason: 'access_expired_refreshable',
+          explanation: 'x',
+          lastCheckInconclusive: false,
+        },
+        usage: {
+          at: '2026-12-19T11:00:00.000Z',
+          fiveHour: { usedPercent: 18, resetsAt: '2026-12-19T14:00:00.000Z' },
+          weekly: { usedPercent: 99, resetsAt: '2026-12-22T14:00:00.000Z' },
+        },
+      }) as LoginView,
+      'fz',
+      NOW,
+    ).find(line => line.includes('Usage:'));
+
+  it('says its age, and no old number of a window that refilled since; any other login is as it was', () => {
+    should(usageOf('refresh_due')).equal(
+      '  Usage: 5-hour refilled since, as far as we know · weekly 99% used (read 9 hours ago)',
+    );
+    should(usageOf('ready')).equal('  Usage: 5-hour 18% used · weekly 99% used');
   });
 });

@@ -77,6 +77,9 @@ describe('accountHealthView', () => {
   it('paints each status word in its own tone, and offers sign-in only where it can help', () => {
     const refresh = accountHealthView(health({ word: 'refresh_due', label: 'Refresh due' }), NOW);
     expect(refresh).toMatchObject({ label: 'Refresh due', tone: 'warn', offersSignIn: false });
+    // the daemon's own word for a Claude login that renews itself: no warning tone
+    const resting = accountHealthView(health({ word: 'refresh_due', label: 'Resting' }), NOW);
+    expect(resting).toMatchObject({ label: 'Resting', tone: 'muted', offersSignIn: false });
     const signIn = accountHealthView(
       health({ word: 'needs_sign_in', label: 'Needs sign-in', reason: 'not_signed_in' }),
       NOW,
