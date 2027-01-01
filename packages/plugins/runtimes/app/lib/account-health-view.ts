@@ -15,7 +15,7 @@
  * tick in the client without anything claiming a fresh check happened.
  */
 
-import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
+import { type LoginStatusWord, RESTING_LABEL } from '@ferretry/plugin-logins/contract';
 import { type CredentialStore, terminalSignInWords } from '../../contract/index.ts';
 import type { PickerAccountHealth } from './account-picker-catalog.ts';
 
@@ -82,7 +82,8 @@ export function accountHealthView(
     ...(health.lastCheckInconclusive && checkedAt !== null
       ? { secondary: `The check ${relativeInstantLabel(checkedAt, now)} was inconclusive.` }
       : {}),
-    tone: WORD_TONE[health.word],
+    // A resting Claude login (the daemon's own word for it) renews itself: no warning tone.
+    tone: health.label === RESTING_LABEL ? 'muted' : WORD_TONE[health.word],
     offersSignIn: health.word === 'needs_sign_in',
   };
 }
