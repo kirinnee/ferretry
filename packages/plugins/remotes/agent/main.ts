@@ -202,6 +202,9 @@ const browserProgram = (env: Env): ReturnType<typeof browserCommand> =>
     which: name => Bun.which(name) ?? undefined,
   });
 
+const NO_BROWSER_OFFERED =
+  'This computer does not offer browser: its worker was not started for it, or had no browser program when it connected.';
+
 const sleep = (delayMs: number, signal: AbortSignal): Promise<void> =>
   new Promise(done => {
     const timer = setTimeout(done, delayMs);
@@ -263,11 +266,12 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
           say: line => console.log(line),
         }),
       servePhones: phoneLane({ environment: env, timer, now: Date.now, say: line => console.log(line) }),
-      serve: pipe =>
+      serve: (pipe, offers) =>
         serveBrowserChannels(
           {
             identities: browserIdentities,
-            command: () => browserProgram(env),
+            // Looked at here, whatever the daemon asks for: this worker serves only what it was started for.
+            command: () => (offers.includes('browser') ? browserProgram(env) : NO_BROWSER_OFFERED),
             spawn: command => startBrowserProgram(command, env),
             after: (delayMs, run) => {
               const handle = setTimeout(run, delayMs);

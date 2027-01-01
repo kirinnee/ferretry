@@ -9,6 +9,7 @@ import { agendaCall, DaemonResponseError, requestIdHeaders } from '../lib/agenda
 import { type AgendaRound, goesWithWords, readAgendaRound } from '../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AGENDA_ANSWER } from '../lib/agenda-wire.ts';
+import { yesWarnings } from '../lib/yes-warnings.ts';
 import { actStands, type ItemAct, type ItemActs, itemActsOf } from '../lib/item-acts.ts';
 import { useMayAnswer } from './use-may-answer.ts';
 
@@ -36,6 +37,9 @@ export interface ActState {
   readonly refused: string | undefined;
   /** The yes may be pressed now: it has stood there for a moment, and nothing newer is known. */
   readonly ready: boolean;
+  /** What its yes can do that matters, in the program's words; `unread`: its question could not be read. */
+  readonly care: string | undefined;
+  readonly unread: boolean;
 }
 
 export interface ActsOnPage extends ItemActs {
@@ -43,6 +47,8 @@ export interface ActsOnPage extends ItemActs {
   /** Told what the Board's view shows of the document of an act. */
   readonly onSeen: (act: ItemAct, seen: SpecSeen | null) => void;
   readonly press: (act: ItemAct, what: ActPress) => void;
+  /** Reads the questions that could not be read once more. */
+  readonly readQuestions: () => void;
   /** Something is on its way: every button of the item is off. */
   readonly busy: boolean;
   /** This device may press them; where it may not there is only the way to read. */
@@ -122,22 +128,33 @@ export function useItemActs(
    * at the press itself, for a page that is left a moment later has no box any more.
    */
   const questions = useRef(new Map<string, AgendaRound>());
+  /** What each says of its yes; `null`: it could not be read. */
+  const [care, setCare] = useState<Readonly<Record<string, string | undefined | null>>>({});
+  const [tries, setTries] = useState(0);
   const asking = acts.each
     .filter(act => act.state !== 'ended')
     .map(act => `${act.id} ${keyOf(act)}`)
     .join('\n');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tries` asks again for those that could not be read
   useEffect(() => {
     if (asking === '') return;
+    const told = (key: string, words: string | undefined | null): void => {
+      if (live.current) setCare(held => (key in held && held[key] === words ? held : { ...held, [key]: words }));
+    };
     for (const each of asking.split('\n')) {
       const [id = '', key = ''] = each.split(' ');
       if (questions.current.has(key)) continue;
       readAgendaRound(client, id).then(
-        question => question !== undefined && questions.current.set(key, question),
+        question => {
+          if (question !== undefined) questions.current.set(key, question);
+          told(key, question === undefined ? null : yesWarnings(question.agenda.whereWeAre));
+        },
         // Not known: the words follow as a message.
-        () => undefined,
+        () => told(key, null),
       );
     }
-  }, [client, asking]);
+  }, [client, asking, tries]);
+  const readQuestions = useCallback(() => setTries(count => count + 1), []);
   const press = useCallback(
     (act: ItemAct, what: ActPress): void => {
       if (giving.current) return;
@@ -183,6 +200,7 @@ export function useItemActs(
     ...acts,
     onSeen,
     press,
+    readQuestions,
     busy: pressing !== undefined,
     may,
     stateOf: act => {
@@ -193,6 +211,8 @@ export function useItemActs(
         pressing: pressing?.key === key ? pressing.what : undefined,
         refused: refused[thingOf(act)],
         ready: act.state !== 'ended' && stands === 'press' && ripeNow.has(key),
+        care: act.state === 'ended' ? undefined : (care[key] ?? undefined),
+        unread: act.state !== 'ended' && care[key] === null,
       };
     },
   };

@@ -236,7 +236,12 @@ fy remote read <run>  ·  fy remote stop <run>
 ```
 
 **Nothing is on by itself.** A worker takes commands only when it was started with `--offer terminal` (`fyw install --offer
-browser,terminal`) AND it knows whose yes to take. Without the second it does not offer them and its log says what to do.
+terminal`) AND it knows whose yes to take. Without the second it does not offer them and its log says what to do. **With `browser` offered
+too, pages of the owner's own browser identities open there without a yes**; the lines the app shows for commands leave it out. A computer that was added with both keeps both until `fyw install --offer terminal` is run
+there once more; whoever wants their own browser identities on it leaves it as it is.
+
+**A worker serves only what it was started for.** It looks itself, at what its hello of this link offered, whatever the daemon asks: an
+`open` for a browser it did not offer is refused with a sentence and starts nothing. That is the worker's own program, so it holds where `fyw` was updated and started again.
 
 ### The worker checks the owner's yes itself
 
