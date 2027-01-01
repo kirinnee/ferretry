@@ -9,6 +9,7 @@
  * - IT NEVER RENEWS A KEY. A Claude login nobody used since its access key ran out is not asked about: its last number stays, with its age,
  *   until a ferret uses it, and the pages are told once when a new number is there. Codex logins are renewed by the first group.
  * - Not the terminal's own sign-in (`store: host`) and not a login that is switched off: `logins` leaves both out.
+ * - A login that cannot be read at all (its file, its maker, a fault of ours) is left alone for a round, so it never keeps the others waiting.
  * - A maker that says "too often" (429) is left alone for as long as it says, else 15, 30, then 60 minutes, and the pass ends there.
  *
  * What it knows is in memory: after a restart the kept numbers (`state/logins/record.json`) say which login is due.
@@ -63,7 +64,7 @@ export class QuotaClock implements RenewalGroup {
     let left = Math.ceil(ids.length / (QUOTA_ROUND_MS / MINUTE_MS));
     for (const id of due) {
       if (left === 0 || signal.aborted) return;
-      const answer = await this.ports.read(id);
+      const answer = await this.ports.read(id).catch((): ClockRead => ({ kind: 'asked' }));
       // A login whose key has run out costs nothing and takes nobody's turn.
       if (answer.kind === 'run-out') this.#runOut.add(id);
       if (answer.kind === 'run-out' || answer.kind === 'not-asked') continue;
@@ -81,7 +82,7 @@ export class QuotaClock implements RenewalGroup {
     for (const id of ids) {
       const hold = this.#holds.get(id);
       if (hold !== undefined && now >= hold.since && now < hold.until) continue;
-      const readAt = (await this.ports.readAt(id)) ?? Number.NEGATIVE_INFINITY;
+      const readAt = await this.#readAt(id);
       // A reading from the future (a clock set back) is no reason to wait.
       if (readAt <= now && now - readAt < QUOTA_ROUND_MS) {
         // Brought by a ferret at work, which renewed the key itself.
@@ -91,6 +92,11 @@ export class QuotaClock implements RenewalGroup {
       due.push({ id, readAt: Math.min(readAt, now) });
     }
     return due.toSorted((a, b) => (a.readAt === b.readAt ? 0 : a.readAt - b.readAt)).map(login => login.id);
+  }
+
+  /** When its number was read; one never read, or whose time cannot be had, is the oldest of all. */
+  async #readAt(id: string): Promise<number> {
+    return (await this.ports.readAt(id).catch(() => undefined)) ?? Number.NEGATIVE_INFINITY;
   }
 
   #backAgain(id: string): void {

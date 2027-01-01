@@ -101,12 +101,15 @@ describe('the read the clock asks for', () => {
   const clocked = (harness: 'claude' | 'codex', file: () => string, limited?: { readonly retryAfterMs?: number }) => {
     const clock = { now: NOW };
     const counts = { requests: 0, renewals: 0 };
+    /** Holds the maker's answers back until it is opened. */
+    const gate = { wait: Promise.resolve() };
     const facts = () => localCredentialFacts(harness, { outcome: 'found', blob: file() }, 'fp');
     const status = new CredentialStatusService({
       local: async () => facts(),
       passiveUsage: async () => undefined,
       activeUsage: async () => {
         counts.requests += 1;
+        await gate.wait;
         return {
           result:
             limited === undefined
@@ -125,8 +128,17 @@ describe('the read the clock asks for', () => {
       now: () => clock.now,
       usageIntervalMs: 60_000,
     });
-    const subject = { id: 'work', resolution: { ...RESOLUTION, harness } as StoredCredentialResolution };
-    return { clock, counts, status, subject, read: () => status.readByClock(subject) };
+    const resolution: StoredCredentialResolution =
+      harness === 'claude'
+        ? RESOLUTION
+        : {
+            harness,
+            store: 'ferretry',
+            canonicalFile: '/fy/fleet/credentials/work/auth.json',
+            ownedDirectory: '/fy/fleet/credentials/work',
+          };
+    const subject = { id: 'work', resolution };
+    return { clock, counts, gate, status, subject, read: () => status.readByClock(subject) };
   };
   const claudeKey = (expiresAt: number) => () =>
     JSON.stringify({ claudeAiOauth: { accessToken: 'fake', refreshToken: 'fake', expiresAt } });
@@ -162,6 +174,59 @@ describe('the read the clock asks for', () => {
       ]);
     });
   }
+
+  /** The clock's read under way and not answered; `open` lets the maker answer. */
+  const underWay = async (harness: 'claude' | 'codex', file: () => string) => {
+    const w = clocked(harness, file);
+    const held = Promise.withResolvers<void>();
+    w.gate.wait = held.promise;
+    const reading = w.read();
+    while (w.counts.requests === 0) await Bun.sleep(1);
+    w.gate.wait = Promise.resolve();
+    return { ...w, reading, open: held.resolve };
+  };
+
+  it('a login the clock is reading never looks as if it were being checked', async () => {
+    const w = await underWay('claude', claudeKey(NOW + HOUR));
+    should((await w.status.view(w.subject)).status.word).equal('ready');
+    w.open();
+    should(await w.reading).deepEqual({ kind: 'asked' });
+  });
+
+  it('a press, a move and a pass that meet the clock wait for its number, and nobody asks a second time', async () => {
+    const w = await underWay('claude', claudeKey(NOW + HOUR));
+    const others = [w.status.checkNow(w.subject), w.status.readForMove(w.subject), w.status.observe(w.subject)];
+    w.open();
+    for (const view of await Promise.all(others)) should(view.usage.fiveHour.usedPercent).equal(10);
+    should(w.counts).deepEqual({ requests: 1, renewals: 0 });
+  });
+
+  it('a Codex key that is due is still renewed by a press and by a start that meet the clock', async () => {
+    const nearlyDue = codexKey(NOW + 2 * 60_000);
+    const pressed = await underWay('codex', nearlyDue);
+    const press = pressed.status.checkNow(pressed.subject);
+    pressed.open();
+    await press;
+    should(pressed.counts.renewals).equal(1);
+
+    const started = await underWay('codex', nearlyDue);
+    const renewing = started.status.renewCodex(started.subject, new AbortController().signal);
+    started.open();
+    await renewing;
+    should(started.counts.renewals).equal(1);
+  });
+
+  it('comes back later when somebody is at the login already', async () => {
+    const w = clocked('claude', claudeKey(NOW + HOUR));
+    const held = Promise.withResolvers<void>();
+    w.gate.wait = held.promise;
+    const press = w.status.checkNow(w.subject);
+    while (w.counts.requests === 0) await Bun.sleep(1);
+    should(await w.read()).deepEqual({ kind: 'not-asked' });
+    held.resolve();
+    await press;
+    should(w.counts.requests).equal(1);
+  });
 
   it('shares the half minute with everybody, and says so', async () => {
     const w = clocked('claude', claudeKey(NOW + HOUR));

@@ -1054,9 +1054,24 @@ export class CredentialStatusService {
 
   constructor(private readonly ports: CredentialStatusPorts) {}
 
-  /** Whether a check or refresh of this credential is in flight now. */
+  /**
+   * Whether a check or refresh of this credential is in flight now. A read by the clock is not one: nobody asked for it, and a login that
+   * works must not read "Checking" (which a move takes for "not usable") because its number is being renewed.
+   */
   busy(id: string): boolean {
-    return this.#flight.busy(id);
+    return this.#flight.busy(id) && !this.#clockReads.has(id);
+  }
+
+  /** The reads the clock has under way, by login: each ends, whatever it came to. */
+  readonly #clockReads = new Map<string, Promise<void>>();
+
+  /**
+   * Whoever else wants something of a login waits for the clock's read of it first and then does its OWN work: joined, a press or a start
+   * would take the clock's answer for its own, and a Codex key that was due would not be renewed. Nothing to wait for answers `undefined`,
+   * so no caller loses a turn to it.
+   */
+  #afterClock(id: string): Promise<void> | undefined {
+    return this.#clockReads.get(id);
   }
 
   /**
@@ -1115,6 +1130,8 @@ export class CredentialStatusService {
    * from, and a pass with no free read decides from the facts kept for an unchanged store.
    */
   async observe(subject: CredentialSubject): Promise<CredentialStatusView> {
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       let local: LocalCredentialFacts | undefined;
@@ -1134,6 +1151,8 @@ export class CredentialStatusService {
    * observed rather than repeated — then the free read for usage.
    */
   async checkNow(subject: CredentialSubject): Promise<CredentialStatusView> {
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     // An automatic renewal is already refreshing this login: that refresh is SHARED (never a second one), and this explicit
     // Check now then runs its own authorized usage read once, after it.
     const renewing = this.#renewing.get(subject.id);
@@ -1235,6 +1254,8 @@ export class CredentialStatusService {
    */
   async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await clock;
     return await this.#flight.run(subject.id, async () => {
       // A move is let through as a Check now is: when the last read of this login brought no number, the hold would be taken by the
       // Warden for a real try that nobody made.
@@ -1251,8 +1272,10 @@ export class CredentialStatusService {
   async readByClock(subject: CredentialSubject): Promise<ClockRead> {
     const resolution = stored(subject.resolution);
     if (resolution === undefined || subject.resolution.store !== 'ferretry') return { kind: 'not-asked' };
+    // Somebody is at this login already: the clock has nothing to add, and comes back in a minute.
+    if (this.#flight.busy(subject.id)) return { kind: 'not-asked' };
     let answer: ClockRead = { kind: 'not-asked' };
-    await this.#flight.run(subject.id, async () => {
+    const reading = this.#flight.run(subject.id, async () => {
       const local = await this.#local(resolution, true);
       if (!keyStillGood(local, this.ports.now())) {
         answer = { kind: 'run-out' };
@@ -1264,6 +1287,18 @@ export class CredentialStatusService {
           asked.result.limited === undefined ? { kind: 'asked' } : { kind: 'too-often', ...asked.result.limited };
       return await this.#view(subject, false, asked?.local ?? local);
     });
+    this.#clockReads.set(
+      subject.id,
+      reading.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    try {
+      await reading;
+    } finally {
+      this.#clockReads.delete(subject.id);
+    }
     return answer;
   }
 
@@ -1278,6 +1313,8 @@ export class CredentialStatusService {
     if (subject.resolution.store !== 'ferretry' || 'unavailable' in subject.resolution) return 'not_owned';
     const resolution = stored(subject.resolution);
     if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
+    const clock = this.#afterClock(subject.id);
+    if (clock !== undefined) await refreshStep(signal, () => clock);
     let outcome: RenewOutcome = 'unchanged';
     const joined = this.#flight.busy(subject.id);
     // A deadline-scoped renewal must never adopt work whose child it cannot cancel. No new refresh is started.

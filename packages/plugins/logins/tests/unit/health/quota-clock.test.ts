@@ -14,14 +14,23 @@ function world(ages: Readonly<Record<string, number | undefined>>) {
   const readAt = new Map(Object.entries(ages).map(([id, age]) => [id, age === undefined ? undefined : NOW - age]));
   const ids = { now: Object.keys(ages) };
   const answers = new Map<string, ClockRead>();
+  /** Logins whose read, or whose last time, cannot be had. */
+  const broken = new Set<string>();
   const asked: string[] = [];
   const again: string[] = [];
   const quota = new QuotaClock(
     {
       logins: async () => ids.now,
-      readAt: async id => readAt.get(id),
+      readAt: async id => {
+        if (broken.has(`${id}'s time`)) throw new Error('no time');
+        return readAt.get(id);
+      },
       read: async id => {
         const answer = answers.get(id) ?? { kind: 'asked' };
+        if (broken.has(id)) {
+          asked.push(id);
+          throw new Error('no read');
+        }
         if (answer.kind === 'asked' || answer.kind === 'too-often') asked.push(id);
         if (answer.kind === 'asked') readAt.set(id, clock.now);
         return answer;
@@ -44,7 +53,7 @@ function world(ages: Readonly<Record<string, number | undefined>>) {
     for (let gone = 1; gone <= 2_000; gone += 1) if ((await minute()).includes(id)) return gone;
     throw new Error(`never asked: ${id}`);
   };
-  return { clock, readAt, ids, answers, again, pass, minute, minutesUntilAsked };
+  return { clock, readAt, ids, answers, broken, again, pass, minute, minutesUntilAsked };
 }
 
 describe('the quota clock', () => {
@@ -113,6 +122,18 @@ describe('the quota clock', () => {
     expect(await w.pass()).toEqual(['ada']);
     w.readAt.set('ada', undefined);
     expect(await w.minutesUntilAsked('ada')).toBe(15);
+  });
+
+  it('a login that cannot be read never keeps the others waiting, and is tried again a round later', async () => {
+    const w = world({ bad: undefined, worse: undefined, bo: 2 * QUOTA_ROUND_MS, cy: QUOTA_ROUND_MS });
+    w.broken.add('bad').add("worse's time");
+    expect([await w.pass(), await w.minute(), await w.minute(), await w.minute()]).toEqual([
+      ['bad'],
+      ['worse'],
+      ['bo'],
+      ['cy'],
+    ]);
+    expect(await w.minutesUntilAsked('bad')).toBe(12);
   });
 
   it('a login whose key has run out takes nobody’s turn, and the pages are told once when a ferret brought its number', async () => {
