@@ -151,7 +151,13 @@ export const orphanListed = (assignee: string, at: string): OrphanTold => ({
 /** Every orphaned task the Warden has told somebody about, keyed by task id. */
 export type OrphanMemory = Readonly<Record<string, OrphanTold>>;
 
-/** Whether the lead that was told lives and still has its time, and the end of its first turn since. Time asleep does not count. */
+/** A lead that was told has its time no longer than this by the plain clock. */
+const TOLD_HOLDS_MS = 24 * 60 * 60_000;
+
+/**
+ * Whether the lead that was told lives and still has its time, and the end of its first turn since. Time asleep does not count, for a day
+ * at most: it is read from the looks for stuck work, and when those fail all time would read as asleep, and the next lead would never hear.
+ */
 const timeOf = (
   told: OrphanTold,
   lead: WardenSessionView | undefined,
@@ -160,7 +166,8 @@ const timeOf = (
 ) => {
   const word = { at: instantMs(told.at) ?? 0, turned: instantMs(told.turned) };
   const { turned, has } = leadTime(lead, word, fromMs => awakeMs(fromMs, nowMs, asleep));
-  return { turned, has: has && lead !== undefined && !isTerminalStatus(lead.state.status) };
+  const holds = has && nowMs - word.at < TOLD_HOLDS_MS;
+  return { turned, has: holds && lead !== undefined && !isTerminalStatus(lead.state.status) };
 };
 
 /** The leads that were told, as the board is told of them: while one lives and has its time, its task stands for that reason. */

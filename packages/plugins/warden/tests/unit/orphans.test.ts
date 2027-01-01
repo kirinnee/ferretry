@@ -345,6 +345,23 @@ describe('planOrphanEscalations', () => {
       ]);
     });
 
+    it('should go on to the next lead after a day though no look since counts as awake', () => {
+      const fleet = [worker, under('lead', 'boss'), under('boss', undefined)];
+      const board = boardOf(orphanView());
+      const toldAgo = (minutes: number) => {
+        const at = new Date(NOW - minutes * 60_000).toISOString();
+        const memory = told('owner', 'lead', 'worker', at);
+        const asleep = [{ from: at, to: new Date(NOW).toISOString() }];
+        return {
+          next: plan({ board, fleet, memory, asleep }).tell.map(tell => tell.sessionId),
+          hasTime: leadsToldOf(memory, fleet, NOW, asleep).map(one => one.hasTime ?? false),
+        };
+      };
+
+      should(toldAgo(24 * 60 - 1)).eql({ next: [], hasTime: [true] });
+      should(toldAgo(24 * 60)).eql({ next: ['boss'], hasTime: [false] });
+    });
+
     it('should not tell a lead twice in one episode while it is alive', () => {
       const fleet = [worker, under('lead', 'boss', 'stopped'), under('boss', undefined)];
 
