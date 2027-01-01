@@ -21,6 +21,7 @@ import tailwindConfig from './tailwind.config.ts';
 import { getStartedPagePlugin } from './scripts/get-started-page.ts';
 import { textScalePostcss } from './scripts/text-scale-postcss.ts';
 import { prefetchViewChunks } from './scripts/prefetch-view-chunks.ts';
+import { preloadRest } from './scripts/preload-rest.ts';
 import { entityDecoderTrustedTypes } from './scripts/trusted-types-plugins.ts';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../plugins/connections/contract/hosted-directory.ts';
 import { durianBuild } from '../plugins/conversation/app/vite-durian.ts';
@@ -125,6 +126,7 @@ export default defineConfig({
       },
     },
     getStartedPagePlugin({ version: release.version, tag: releaseTag }),
+    preloadRest(),
     prefetchViewChunks(),
   ],
   // POSTCSS IS CONFIGURED HERE, not in a sibling `postcss.config.js` (as today): the Tailwind config is a TypeScript

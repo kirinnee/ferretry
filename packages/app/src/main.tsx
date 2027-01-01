@@ -11,18 +11,14 @@
 import './security/zod-jitless.ts'; // FIRST: zod's JIT is off before any schema below is built (it would probe `new Function`)
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { connector, type DirectDial, pairOverCarriers, pairOverDirect } from './connect/connector.ts';
-import { directoryFetch } from './connect/directory.ts';
+import { connect, daemons, now, registered, sessionPorts, storage } from './early.ts';
 import { setMemberCarriers } from './connect/member.ts';
-import { registeredConnect, registeredDaemonless, registeredPasskey, withHostedRelay } from './connect/provides.ts';
-import { DaemonList } from './daemons/daemon-list.ts';
+import { registeredDaemonless, registeredPasskey, withHostedRelay } from './connect/provides.ts';
 import { generated } from './generated/surfaces.ts';
 import { DeviceLayoutStore } from './layout/device-layout.ts';
 import { browserOpens } from './shell/browser-opens.ts';
 import { ScrollMemory } from './scroll/scroll-memory.ts';
 import { trustedWorkerUrl } from './security/trusted-types.ts';
-import { directDial, type SocketLike } from './session/direct-dial.ts';
-import { WebCryptoRelayCrypto } from './session/webcrypto.ts';
 import { App } from './shell/app.tsx';
 import { createBrowserInstallPrompt } from './shell/install-prompt.ts';
 import { ShellRuntime } from './shell/runtime.ts';
@@ -38,15 +34,6 @@ import './ui/design-system.css';
 
 const host = document.getElementById('root');
 if (!host) throw new Error('missing #root — the host document is not this app’s index.html'); // never a silent fallback
-/** This origin's localStorage, or `null` where the browser refuses it (a private window, a sandbox). */
-function localStore(): KeyValueStore | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** This tab's sessionStorage (the router trail and scroll memory), or `null` where refused. */
 function tabStore(): KeyValueStore | null {
   try {
@@ -56,50 +43,6 @@ function tabStore(): KeyValueStore | null {
   }
 }
 
-/** IndexedDB, or `null` where refused. Only the plugins that keep keys open it (`fy-<id>`, §9.4). */
-function databases(): IDBFactory | null {
-  try {
-    return window.indexedDB ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/** The build-time relay directory origin (`vite.config.ts`), the same value the daemon discovers from. */
-declare const __FY_RELAY_DIRECTORY__: string | undefined;
-const directory = directoryFetch(typeof __FY_RELAY_DIRECTORY__ === 'string' ? __FY_RELAY_DIRECTORY__ : undefined);
-
-const storage = localStore();
-const crypto = new WebCryptoRelayCrypto();
-const now = (): number => Date.now();
-const openSocket = (url: string): SocketLike => new WebSocket(url) as unknown as SocketLike;
-const after = (delayMs: number, run: () => void): void => void window.setTimeout(run, delayMs);
-const direct: DirectDial = target =>
-  directDial({ address: target.address, daemonId: target.daemon, openSocket, after });
-
-const daemons = new DaemonList({
-  storage,
-  now,
-  // The device key goes with its pairing (Access keeps it).
-  forget: daemon => registered.claims?.forget(daemon).catch(() => {}),
-});
-
-// The session layer's parts and the pairing walk (R582: direct first, then the one discovered rendezvous).
-const sessionPorts = {
-  crypto,
-  subtle: window.crypto.subtle,
-  indexedDB: databases(),
-  now,
-  after,
-  daemons,
-  pairDirect: pairOverDirect(crypto, direct),
-  pair: pairOverCarriers(crypto, direct, after, () => registered.pairing),
-};
-const registered = registeredConnect(generated.surfaces, {
-  ...sessionPorts,
-  openSocket,
-  ...(directory === undefined ? {} : { directory }),
-});
 setMemberCarriers(registered.member); // only this composition may install them: the barrel has no setter
 const daemonless = registeredDaemonless(generated.surfaces, withHostedRelay(sessionPorts, registered)); // no daemon client
 for (const failure of [...registered.failures, ...daemonless.failures])
@@ -122,7 +65,7 @@ const runtime = new ShellRuntime({
   appVersion: generated.appVersion,
   surfaces: generated.surfaces,
   daemons,
-  connect: connector({ crypto, claims: registered.claims, carriers: registered.carriers, direct }),
+  connect,
   passkey: () => passkey.passkey,
   daemonless: { views: daemonless.views, location: () => window.location.href },
   ...browserDeviceStores(window, now), // sealed held reads, Device Sync's copy and unsaved file drafts, one store per daemon (none where IndexedDB is refused)
