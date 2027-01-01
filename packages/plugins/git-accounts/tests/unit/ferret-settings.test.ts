@@ -112,7 +112,7 @@ describe('a start', () => {
     expect((await r.settings.start('f1', NONE))?.env['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
   });
   test.each([
-    ['there is no file', async () => undefined],
+    ['there is no file', async (): Promise<undefined> => undefined],
     ['nobody can tell', async (): Promise<undefined> => Promise.reject(new Error('refused'))],
   ] as const)(
     'never an account as far as we know, in a folder that is not private (%s): as before there were files',
