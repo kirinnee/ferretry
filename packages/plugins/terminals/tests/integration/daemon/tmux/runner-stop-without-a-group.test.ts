@@ -87,6 +87,13 @@ async function world(apart: boolean, own = false, browser = false) {
     [
       '#!/bin/sh',
       'trap "" HUP INT TERM',
+      // tmux lets the pane begin after about a second even when its group is not there yet: a helper born before it stays in the old one. So the
+      // agent waits for the group (10 s, for a tmux that makes none) where the row compares the two.
+      ...(browser
+        ? [
+            'n=0; until grep -q /tmux-spawn- "/proc/$$/cgroup" || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done',
+          ]
+        : []),
       `sh -c 'trap "" HUP INT TERM; echo $$ > "${root}/helper-$1"; while :; do sleep 0.2; done' sh "$1" &`,
       // A program that puts itself in a group of its own, as a server started for the person might.
       ...(own
