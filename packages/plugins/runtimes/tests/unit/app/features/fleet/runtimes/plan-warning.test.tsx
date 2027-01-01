@@ -152,7 +152,7 @@ describe('an account’s page: Use it with', () => {
 });
 
 describe('a runtime’s own page, under the account', () => {
-  const pageOf = async (login: Record<string, unknown>, harness: string) => {
+  const pageOf = async (login: Record<string, unknown>, harness: string, more: Record<string, unknown> = {}) => {
     const made = runtime({
       name: 'plan-agent',
       harness: harness as 'copilot',
@@ -166,7 +166,7 @@ describe('a runtime’s own page, under the account', () => {
     window.location.hash = '#machines/studio-mac/runtimes/plan-agent';
     const view = await mount(
       <RuntimesTab
-        client={scripted(READS(data), [])}
+        client={scripted({ ...READS(data), ...more }, [])}
         machineName="studio-mac"
         machine={TOOLS}
         online
@@ -186,5 +186,18 @@ describe('a runtime’s own page, under the account', () => {
     expect(warned.container.querySelector('[data-runtime-page="plan-agent"]')).not.toBeNull();
     expect(said(warned.container)).toEqual([GLM_LINE]);
     expect(said((await pageOf(GLM, 'opencode')).container)).toEqual([]);
+  });
+
+  it('says under the account that the quota could not be read', async () => {
+    const unread = {
+      'GET /v1/usage': () => {
+        throw new Error('unreachable');
+      },
+    };
+    const view = await pageOf(GLM, 'opencode', unread);
+    expect(view.container.querySelector('[data-runtime-quota-unread]')?.textContent).toContain('Quota could not be read');
+    const read = { 'GET /v1/usage': { stale: false, accounts: [] } };
+    const fine = await pageOf(GLM, 'opencode', read);
+    expect(fine.container.querySelector('[data-runtime-quota-unread]')).toBeNull();
   });
 });
