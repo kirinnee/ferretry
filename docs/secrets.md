@@ -3799,7 +3799,8 @@ signing-only socket in front of it then refuses. The socket is at a stable path 
 **A key that cannot be started is said in the pane, and the pane is given no identity.** When the account has a key
 Ferretry made (a push key or a signing-only one) but its agent cannot be served for a launch (the agent fails to start,
 or the recorded key's sealed entry is gone), the ferret still starts, with one instruction sentence that its Git account
-key is unavailable; no error text is put in it. The pane's environment is then given the no-identity ssh command (no
+key is unavailable; no error text is put in it. Its settings file says "no identity" (above) with the account's own name, and ssh is the
+managed helper, so a push works as soon as the key does. Only where that file cannot be written, the pane's environment is given the no-identity ssh command (no
 agent, no default key file, no password) as `GIT_SSH_COMMAND` AND as `core.sshCommand`, and `https://github.com/` is
 rewritten to ssh so a host credential helper is not used; signing is switched off: every Git setting that makes Git
 sign by default (`commit.gpgsign`, `tag.gpgsign`, `tag.forceSignAnnotated` and `push.gpgSign`, the four git-config(1)

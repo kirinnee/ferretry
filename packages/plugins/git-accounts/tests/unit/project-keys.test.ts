@@ -166,6 +166,8 @@ interface BootOptions {
   readonly watch?: boolean;
   /** A test's own process table for the boot sweep. */
   readonly table?: AgentProcessTable;
+  /** The ferrets that run, each with its folder. */
+  readonly running?: Readonly<Record<string, string>>;
 }
 
 async function boot(
@@ -219,6 +221,14 @@ async function boot(
     fakes: { sealed, gate },
     uses: {
       sshAgents: lent,
+      ...(options.running === undefined
+        ? {}
+        : {
+            ferrets: {
+              list: async () => Object.keys(options.running ?? {}).map(id => ({ id })),
+              workFolder: async (id: string) => ({ folder: options.running?.[id] }),
+            },
+          }),
       projects: {
         list: async () => {
           if (projects.down) throw new Error('projects is not answering');
@@ -227,7 +237,7 @@ async function boot(
       },
     },
     fetch: github.keyFetch,
-    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy']),
+    ...ghHost('/usr/bin', ['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/fy', '/usr/bin/git']),
     spawn: (program, args, options) => rec.fakeRun(baseName(program), args, options),
     start: (program, args) => rec.fakeStart(baseName(program), args),
     config: { 'git-accounts.yaml': { providers: { github: { clientId: CLIENT } } } },
@@ -511,7 +521,8 @@ describe('a project that goes', () => {
 });
 
 describe('a launch gets the project’s key', () => {
-  const spec = (folder: string) => ({ folder }) as object;
+  // Each folder has a ferret of its own: what one was given stays with it.
+  const spec = (folder: string) => ({ ferret: folder.replaceAll('/', '-'), folder }) as object;
   const envOf = (parts: readonly LaunchPart[]) =>
     (parts.find(part => part.kind === 'pane-env') as { env: Record<string, string> } | undefined)?.env;
 
@@ -536,8 +547,54 @@ describe('a launch gets the project’s key', () => {
       // git's ssh is Ferretry's checked helper; the daemon answers it with this project's agent (push-check.test.ts).
       expect(env?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     }
-    expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
-    expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+    for (const folder of ['/elsewhere', '/work-worktrees/other-99999999/x']) {
+      const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
+      // The line to a file that is not there, and nothing else: Git stays the person's own.
+      expect(Object.keys(env ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
+      expect(env?.['GIT_CONFIG_PARAMETERS']).toMatch(/^'include\.path'='[^']+\.gitconfig'$/u);
+    }
+  });
+
+  test('a ferret that runs: its file comes with the account, says no identity when the link goes, and stays when Projects cannot be asked', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app()], new SpySealed(), { running: { f1: '/work/app', f2: '/elsewhere' } });
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    const file = (ferret: string) => world.host.rootText('agent-homes', `gh/ferret-${ferret}.gitconfig`);
+    const says = async (word: string) => {
+      const mine = token;
+      while (!mine.over && file('f1')?.includes(word) !== true) {
+        await world.host.settle();
+        await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      return file('f1') ?? '';
+    };
+    const start = async () => (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app' })) ?? [];
+    expect(Object.keys(envOf(await start()) ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
+    expect(file('f1')).toBeUndefined();
+
+    (world.projects.list[0] as Project).accounts = [A];
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    const linked = await says('name = "octo-fake"');
+    expect(linked).toContain(`sshCommand = "${world.runFolder.path}/shims/git-ssh"`);
+    expect(linked).toContain(`program = "${world.runFolder.path}/${agentKey(P1, A)}.ssh-sign"`);
+    expect(linked).not.toMatch(/PRIVATE|\.sock/u);
+    expect(file('f2')).toBeUndefined();
+
+    world.projects.down = true;
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    await world.host.settle();
+    expect(file('f1')).toBe(linked);
+    world.projects.down = false;
+
+    (world.projects.list[0] as Project).accounts = [];
+    world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+    const gone = await says('git-refuse-to-sign');
+    expect(gone).toContain('name = "octo-fake"');
+    expect(gone).not.toContain('.ssh-sign');
+    const again = await start();
+    expect(again.some(part => part.kind === 'instruction' && part.id === 'git-accounts-account-gone')).toBe(true);
+    expect(envOf(again)?.['GIT_CONFIG_PARAMETERS']).toStartWith("'protocol.ssh.allow'='never' ");
+    expect(file('f1')).toBe(gone);
   });
 
   test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {
@@ -613,8 +670,12 @@ describe('a launch gets the project’s key', () => {
     await world.until(each => each.problems.length === 1);
     const parts = (await world.held.source?.parts(spec('/work/app'))) ?? [];
     expect(parts.some(part => part.kind === 'instruction' && part.id === 'git-accounts-key-unavailable')).toBe(true);
-    expect(envOf(parts)?.['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
+    // The managed helper, which asks at each push: it refuses now, and lets the push through once the key is there.
+    expect(envOf(parts)?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     expect(envOf(parts)?.['SSH_AUTH_SOCK']).toBeUndefined();
+    const file = world.host.rootText('agent-homes', 'gh/ferret--work-app.gitconfig');
+    expect(file).toContain('name = "octo-fake"');
+    expect(file).toContain('git-refuse-to-sign');
   });
 
   test('the same project key is what the port hands any other caller (the push check asks the same function)', async () => {
