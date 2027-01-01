@@ -115,16 +115,27 @@ describe('a chat at rest', () => {
     expect(silent.times('ferret', last + 36_000)).toHaveLength(18);
   });
 
-  test('a wake-up is read at once and again on each of the next beats, for a stop is told before it is written', async () => {
+  test('a line of the journal is read at once and again on each of the next beats, for a stop is told before it is written', async () => {
     const woken = chat();
     await woken.pass(60_000, woken.control.heard);
     const from = woken.at();
-    woken.control.nudge();
+    woken.control.told();
     woken.settle();
     await woken.flush();
     expect(woken.times('ferret', from - 1).filter(at => at === from).length).toBeGreaterThan(0);
     await woken.pass(12_000, woken.control.heard);
     expect(woken.times('ferret', from)).toEqual([3_000, 6_000, 9_000, 12_000].map(ms => from + ms));
+  });
+
+  test('a chat that is not at rest asks no more than its beats, however many lines the journal gets', async () => {
+    const busy = chat();
+    await busy.pass(60_000, () => {
+      busy.control.heard();
+      for (let line = 0; line < 5; line += 1) busy.control.told();
+      busy.settle();
+    });
+    expect(busy.times('ferret')).toHaveLength(20);
+    expect(busy.times('sends')).toHaveLength(20);
   });
 
   test('a prompt, a ferret or a question that could not be read keeps the quick beat', async () => {
@@ -204,7 +215,7 @@ describe('the stream of a ferret tells its chat to read', () => {
     expect(readLiveFrame(JSON.stringify({ kind: 'event' }), 'F1')).toEqual({ kind: 'ignored' });
   });
 
-  test('a new question wakes the chat at once, and a stream that ends is said to be lost', () => {
+  test('a new question is told to the chat at once, and a stream that ends is said to be lost', () => {
     let listeners: { onFrame(data: string): void; onClose(reason: string, code?: number): void } | undefined;
     const client = {
       socket: (_key: string, _params: unknown, given: typeof listeners) => {
@@ -212,17 +223,19 @@ describe('the stream of a ferret tells its chat to read', () => {
         return { send: () => undefined, close: () => undefined };
       },
     } as unknown as PluginClient;
-    let woken = 0;
+    let moved = 0;
+    let told = 0;
     let lost = 0;
     const close = openLiveFerretStream(client, 'F1', createLiveActivityHub<FerretLiveActivity>(), {
-      transcript: () => (woken += 1),
+      transcript: () => (moved += 1),
       draft: () => undefined,
+      told: () => (told += 1),
       lost: () => (lost += 1),
     });
     listeners?.onFrame(event('F1'));
-    expect({ woken, lost }).toEqual({ woken: 1, lost: 0 });
+    expect({ moved, told, lost }).toEqual({ moved: 0, told: 1, lost: 0 });
     listeners?.onClose('gone', 4403);
-    expect({ woken, lost }).toEqual({ woken: 1, lost: 1 });
+    expect({ moved, told, lost }).toEqual({ moved: 0, told: 1, lost: 1 });
     close();
   });
 });

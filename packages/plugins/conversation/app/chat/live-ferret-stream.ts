@@ -89,7 +89,7 @@ export const readLiveFrame = (data: string | Uint8Array, ferretId: string): Live
     const skipped = (frame as { readonly reset?: { readonly sessionId?: unknown } }).reset;
     return skipped?.sessionId === ferretId ? { kind: 'reset' } : { kind: 'ignored' };
   }
-  // A line of the ferret's own journal: its turn changed, or it stands on a new question. The words are read, never taken from here.
+  // A line of the ferret's own journal: its turn changed, it stands on a new question, or a letter moved. The words are read, never taken from here.
   if (kind === 'event') {
     const told = (frame as { readonly event?: { readonly sessionId?: unknown } }).event;
     return told?.sessionId === ferretId ? { kind: 'event' } : { kind: 'ignored' };
@@ -119,6 +119,8 @@ export interface LiveStreamListeners {
    * words never leave because their message could not come.
    */
   readonly heard?: (ms: number) => void;
+  /** A line of the ferret's own journal came: its turn changed, it stands on a new question, or a letter moved. */
+  readonly told?: () => void;
   /** The stream ended, whatever the reason: nothing is told until it is heard again. */
   readonly lost?: () => void;
 }
@@ -182,8 +184,8 @@ export function openLiveFerretStream(
             }, RESUMED_DRAFT_MS);
           unconfirmed = false;
           if (frame.kind === 'live') hub.publish(frame.live);
-          else if (frame.kind === 'transcript' || frame.kind === 'reset' || frame.kind === 'event')
-            listeners.transcript();
+          else if (frame.kind === 'transcript' || frame.kind === 'reset') listeners.transcript();
+          else if (frame.kind === 'event') listeners.told?.();
           else if (frame.kind === 'draft') setDraft(reduceDraft(draft, frame.draft, heard));
         },
         onClose: (_reason, code) => {
@@ -236,6 +238,7 @@ export function useLiveFerretStream(
   onDraft?: (draft: HeldDraft | null) => void,
   onHeard?: (ms: number) => void,
   onLost?: () => void,
+  onTold?: () => void,
 ): LiveActivityFeed<FerretLiveActivity> {
   // One hub per client and ferret, so a sample can never be read as another ferret's.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the client and the ferret are what the hub is FOR.
@@ -248,6 +251,8 @@ export function useLiveFerretStream(
   latestHeard.current = onHeard;
   const latestLost = useRef(onLost);
   latestLost.current = onLost;
+  const latestTold = useRef(onTold);
+  latestTold.current = onTold;
   useEffect(() => {
     if (client.socket === undefined) return;
     latestDraft.current?.(null);
@@ -256,6 +261,7 @@ export function useLiveFerretStream(
       draft: draft => latestDraft.current?.(draft),
       heard: ms => latestHeard.current?.(ms),
       lost: () => latestLost.current?.(),
+      told: () => latestTold.current?.(),
     });
   }, [client, ferretId, hub]);
   return hub;

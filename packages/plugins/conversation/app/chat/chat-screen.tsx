@@ -240,6 +240,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       if (endedAt !== undefined && ms - endedAt >= DRAFT_LINGER_MS) setLingered(endedAt);
     },
     () => refreshControl.current?.lost(),
+    () => refreshControl.current?.told(),
   );
 
   /**

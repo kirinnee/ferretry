@@ -31,6 +31,8 @@ export interface ChatCompanionControl {
   readonly heard: () => void;
   /** That stream is gone: the ferret is asked on every beat again. */
   readonly lost: () => void;
+  /** A line of the ferret's own journal: a chat at rest reads at once, and one that is not reads on its next beat, as ever. */
+  readonly told: () => void;
   /** Something the page still waits for: the beats stay quick for a while, and nothing is asked now. */
   readonly stir: () => void;
   readonly stop: () => void;
@@ -163,16 +165,17 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
         : now !== undefined && (queueAt === undefined || now - queueAt >= 30_000));
     void read(false, withQueue, !atRest(now));
   };
-  /** Nothing moved for a while, a stream that is still heard would have told, and the last answer is young. */
-  const atRest = (now: number | undefined): boolean =>
+  /** Nothing moved for a while, and a stream that is still heard would have told. */
+  const still = (now: number | undefined): now is number =>
     now !== undefined &&
     input.questionShown?.() !== true &&
     heardAt !== undefined &&
     now - heardAt < HEARD_MS &&
     movedAt !== undefined &&
-    now - movedAt >= REST_AFTER_MS &&
-    sessionAt !== undefined &&
-    now - sessionAt < REST_MS;
+    now - movedAt >= REST_AFTER_MS;
+  /** It is still, and the last answer is young. */
+  const atRest = (now: number | undefined): boolean =>
+    still(now) && sessionAt !== undefined && now - sessionAt < REST_MS;
   const interval = env.setInterval(tick, 3_000);
   const visibility = env.onVisibility(() => void refresh());
   function stop(): void {
@@ -207,6 +210,10 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
     },
     lost: () => {
       heardAt = undefined;
+    },
+    told: () => {
+      if (still(env.now?.())) nudge();
+      else stir();
     },
     stir,
     watchQueue: () => {
