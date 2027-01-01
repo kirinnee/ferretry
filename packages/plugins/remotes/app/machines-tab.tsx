@@ -40,6 +40,7 @@ async function revokeMachine(client: MachinesClient, id: string): Promise<void> 
 const sentence = (cause: unknown): string => (cause instanceof Error ? cause.message : 'The machine did not answer.');
 
 export interface MachinesTabProps {
+  readonly daemon?: string;
   readonly client: MachinesClient;
   /** Now, supplied so a test moves the countdown. */
   readonly now?: () => number;
@@ -49,7 +50,7 @@ export interface MachinesTabProps {
  * Settings › Machines: the live panel. A failed read is a stated reason, never an empty list (a person told "no machines" over a
  * daemon the browser could not read would think their Mac was gone). The code lives in this component's state and nowhere else.
  */
-export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
+export function MachinesTab({ daemon, client, now = Date.now }: MachinesTabProps) {
   const [machines, setMachines] = useState<readonly Machine[] | null>(null);
   // Two failures, two lifetimes: a failed READ is gone when the next read works; a failed ACT stays until the owner's next act, so
   // the 10 s refresh never wipes a sentence before it is read.
@@ -130,6 +131,7 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
     <>
       {toConfirm ? <ConfirmToLookAgain onConfirm={confirm} /> : null}
       <MachinesCard
+        {...(daemon === undefined ? {} : { daemon })}
         machines={machines}
         nowMs={nowMs}
         busy={busy}

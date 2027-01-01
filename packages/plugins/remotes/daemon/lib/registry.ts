@@ -21,6 +21,10 @@ export interface LiveWorker {
   readonly name: string;
   readonly capabilities: Hello['capabilities'];
   readonly counts?: Hello['counts'];
+  /** What it said about commands, when it was started to take them. Not in {@link WorkerRegistry.list}: that is every page's list. */
+  readonly commands?: Hello['commands'];
+  /** Whether the KERNEL says this link came through the relay. */
+  readonly relay: boolean;
   readonly linkedAt: string;
   /** The bytes of this worker's process bus, as a byte link over the stream's `data` frames. */
   readonly bytes: ByteLink;

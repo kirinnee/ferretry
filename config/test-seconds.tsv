@@ -6553,6 +6553,7 @@ int	0.1	packages/cli/tests/integration/update/release-adapters.test.ts
 int	3.4	packages/cli/tests/integration/update/standalone-transaction.test.ts
 int	0.2	packages/cli/tests/integration/update/v4-home-refusal.test.ts
 int	5.0	packages/cli/tests/integration/vault-key-birth-real-daemon.test.ts
+int	17.0	packages/cli/tests/integration/worker-commands-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/world-wiring.test.ts
 int	1.4	packages/cli/tests/integration/world.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/agenda-context.test.ts
@@ -7704,6 +7705,9 @@ int	0.0	packages/plugins/remotes/tests/integration/apple-system.test.ts
 int	3.8	packages/plugins/remotes/tests/integration/browser-driver.test.ts
 int	4.0	packages/plugins/remotes/tests/integration/browser-tree-retirement.test.ts
 int	0.3	packages/plugins/remotes/tests/integration/channels.test.ts
+int	22.0	packages/plugins/remotes/tests/integration/command-ends.test.ts
+int	11.0	packages/plugins/remotes/tests/integration/commands-link.test.ts
+int	11.0	packages/plugins/remotes/tests/integration/commands.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/count-plumbing.test.ts
 int	6.0	packages/plugins/remotes/tests/integration/kept-line.test.ts
 int	0.3	packages/plugins/remotes/tests/integration/link-session.test.ts
@@ -7711,7 +7715,7 @@ int	0.0	packages/plugins/remotes/tests/integration/main-process-emulator.test.ts
 int	2.1	packages/plugins/remotes/tests/integration/main-process.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/process-fault.test.ts
 int	0.2	packages/plugins/remotes/tests/integration/register.test.ts
-int	0.4	packages/plugins/remotes/tests/integration/stay-connected.test.ts
+int	0.8	packages/plugins/remotes/tests/integration/stay-connected.test.ts
 int	0.6	packages/plugins/remotes/tests/integration/worker-parent-death.test.ts
 int	4.4	packages/plugins/runtimes/tests/integration/account-materialise-apply.test.ts
 int	0.2	packages/plugins/runtimes/tests/integration/adapters-host.test.ts
@@ -8035,6 +8039,7 @@ int	0.0	packages/plugins/warden/tests/integration/trusted-prompt-folder.test.ts
 int	0.2	packages/plugins/warden/tests/integration/wait-list.test.ts
 int	0.0	packages/plugins/warden/tests/integration/work-folders-adapter.test.ts
 int	10.3	packages/plugins/warden/tests/integration/worktree-trash-proof.test.ts
+int	11.0	packages/plugins/worker-access/tests/integration/app/yes-in-chrome.test.ts
 int	0.0	packages/plugins/writing/tests/integration/announce-on-disk.test.ts
 int	0.0	packages/plugins/writing/tests/integration/config-on-disk.test.ts
 scripts	0.0	scripts/ci/browser-tests.test.ts

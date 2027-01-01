@@ -27,6 +27,8 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'loops→board', // W0a: a loop file names its board project and its card; the contract reads the board's own id and lane schemas
   'rounds→loops', // the switch and door of loops: its routes carry the schemas of the rows the loops plugin owns, and are never a second copy of them
   'devices→remotes', // W8: a phone's shape, keys and tree rows are the worker channel's own schemas (Remotes owns the channel; Devices reads them, never copies)
+  'worker-access→remotes', // commands on a worker: the bounds of a yes and its signed words are the worker's own (Remotes owns them; no second copy)
+  'worker-access→access', // the device id of a worker is Access's own schema, as it is in Remotes
   'skills→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
 ]);
 

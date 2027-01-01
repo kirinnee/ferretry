@@ -173,8 +173,7 @@
         "packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx",
         "packages/core/vault/",
         "packages/plugins/acp/",
-        "packages/plugins/registry-mcp/",
-        "packages/plugins/remotes/"
+        "packages/plugins/registry-mcp/"
       ],
       "folderDefault": true
     },
@@ -385,11 +384,14 @@
       "job": "d",
       "prefixes": [
         "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
+        "packages/cli/tests/integration/worker-commands-real-daemon.test.ts",
         "packages/plugins/chatgpt-signin/",
         "packages/plugins/dsh/",
         "packages/plugins/lessons/",
         "packages/plugins/opencode/",
-        "packages/plugins/proxies/"
+        "packages/plugins/proxies/",
+        "packages/plugins/remotes/",
+        "packages/plugins/worker-access/"
       ]
     },
     {

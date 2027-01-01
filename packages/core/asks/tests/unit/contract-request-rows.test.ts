@@ -32,6 +32,7 @@ describe('requestMark', () => {
       ['git-accounts', 'git-accounts.signed-out:g1:17'],
       ['mcp', 'mcp.sign-in:linear'],
       ['mcp', 'mcp.evening:2026-12-25'],
+      ['worker-access', 'worker-access.ask:0a1b2c'],
       ['kernel', 'config-held:warden.yaml:abc'],
       ['kernel', 'config-held-set:f1'],
       ['kernel', 'ferret-ask:0a1b2c'],
