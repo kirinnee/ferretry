@@ -1,4 +1,4 @@
-/** What ran on one computer: whole commands, newest first. What looks like a key was hidden before it was written down. */
+/** What ran on one computer: whole commands and live terminals, newest first. What looks like a key was hidden before it was written down. */
 import { viewerTime } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -55,7 +55,7 @@ export function CommandsList({ client, worker }: { readonly client: WorkerAccess
               data-worker-command={row.run}
             >
               <code className="min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg">
-                {commandLine(row.command)}
+                {row.terminal === undefined ? commandLine(row.command) : `A live terminal, ${row.terminal}`}
               </code>
               <span className="text-meta text-faint">
                 {row.ferretName} · {viewerTime(instantFromEpochMs(row.at))} · {endWords(row)}
@@ -70,7 +70,8 @@ export function CommandsList({ client, worker }: { readonly client: WorkerAccess
         </Button>
       ) : null}
       <p className="m-0 pb-2 text-meta text-faint">
-        What looks like a key or a password is hidden. One that looks like an ordinary word is not.
+        What looks like a key or a password is hidden. One that looks like an ordinary word is not. What was typed in a
+        live terminal is not kept.
       </p>
     </details>
   );
