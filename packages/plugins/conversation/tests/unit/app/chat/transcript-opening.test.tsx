@@ -1,5 +1,6 @@
 /** An opening draws the newest pieces of a chat and the older ones behind them; the line a person reads stays where it is meanwhile. */
 import { afterEach, expect, test } from 'bun:test';
+import type { ChatScroll, ChatScrollSlot } from '@ferretry/app';
 import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
@@ -197,6 +198,43 @@ test('steps that fold into a few lines do not count as a full window: older rows
   view = await mount(<Transcript daemonId="d" sessionId="s" entries={steps} />);
   expect(view.container.textContent).toContain('Invented 199.');
   expect(view.container.textContent).not.toContain('Invented 5.');
+});
+
+test('a chat left before its older rows were drawn opens again at the line that was read, not at the pixel', async () => {
+  let kept: ChatScroll | null = null;
+  const memory: ChatScrollSlot = {
+    read: () => kept,
+    write: place => {
+      kept = place;
+    },
+  };
+  const chat = <Transcript daemonId="d" sessionId="s" entries={rows(320)} readingPosition={memory} />;
+  const piece = (id: string) =>
+    must(log().querySelector(`[data-transcript-piece="${id}"]`) ?? undefined, `the piece ${id}`);
+  view = await mount(chat);
+  const first = layOut();
+  await turnUpTo(log(), log().scrollTop + first.topOf(piece('r256')) + 100);
+  await clock.wait(100);
+  expect(first.topOf(piece('r256'))).toBe(-100);
+  await time(200);
+  expect(drawn(), 'left while older rows still wait').toBeLessThan(320);
+  const left = log().scrollTop;
+  await view.unmount();
+
+  view = await mount(chat);
+  const again = layOut();
+  await time(4_100);
+  expect(drawn()).toBe(320);
+  expect(again.topOf(piece('r256'))).toBe(-100);
+  expect(log().scrollTop).not.toBe(left);
+});
+
+test('where the piece that was read is gone, the pixel is the place', async () => {
+  const place = { read: () => ({ top: 500, atLatest: false, line: { piece: 'gone', at: -100 } }), write: () => {} };
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} readingPosition={place} />);
+  layOut();
+  await time(4_100);
+  expect(log().scrollTop).toBe(500);
 });
 
 test('no older piece is put in while a person scrolls', async () => {

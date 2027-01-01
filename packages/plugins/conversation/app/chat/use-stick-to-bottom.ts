@@ -20,6 +20,7 @@
 
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ChatScroll, type ChatScrollSlot, restorableTop } from '@ferretry/app';
+import { offFrom, pieceInView } from './piece-in-view.ts';
 import {
   followPinBlocked,
   gapFromBottom,
@@ -116,17 +117,27 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const memoryRef = useRef(memory);
   memoryRef.current = memory;
   /** A saved reading position still waiting for content tall enough to hold it. */
-  const pendingRestore = useRef<number | null>(opening.current?.top ?? null);
+  const pendingRestore = useRef<ChatScroll | null>(opening.current);
+  /** Where the reader was at the last look, as it is written. */
+  const place = useRef<ChatScroll>({ top: 0, atLatest: true });
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const layoutFrame = useRef<number | undefined>(undefined);
 
   /** Writes where the reader is, once the movement settles. */
   const record = useCallback((element: HTMLElement) => {
     if (memoryRef.current === undefined) return;
+    const top = element.scrollTop;
+    const line = following.current ? null : pieceInView(element);
+    const piece = line?.piece.dataset.transcriptPiece;
+    place.current = {
+      top,
+      atLatest: following.current,
+      ...(line === null || piece === undefined ? {} : { line: { piece, at: line.at } }),
+    };
     if (writeTimer.current !== null) clearTimeout(writeTimer.current);
     writeTimer.current = setTimeout(() => {
       writeTimer.current = null;
-      memoryRef.current?.write({ top: element.scrollTop, atLatest: following.current });
+      memoryRef.current?.write(place.current);
     }, READING_WRITE_SETTLE_MS);
   }, []);
 
@@ -163,13 +174,24 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   /**
    * Puts a saved reading position back once the content can hold it. `final` takes the nearest offset
    * instead: the content has had its chance to arrive.
+   *
+   * The piece that stood in view is asked first. What lies above it may be of another height than it was: a chat that was left before its older
+   * pieces were drawn kept only an estimated room for them.
    */
   const restore = useCallback(
     (final: boolean): void => {
       const element = viewportRef.current;
       const saved = pendingRestore.current;
       if (element === null || saved === null) return;
-      const target = restorableTop(saved, element, final);
+      const { line } = saved;
+      const piece =
+        line === undefined
+          ? undefined
+          : [...element.querySelectorAll<HTMLElement>('[data-transcript-piece]')].find(
+              each => each.dataset.transcriptPiece === line.piece,
+            );
+      const off = line === undefined || piece === undefined ? undefined : offFrom(element, { piece, at: line.at });
+      const target = restorableTop(off === undefined ? saved.top : Math.max(0, element.scrollTop + off), element, final);
       if (target === undefined) return;
       pendingRestore.current = null;
       element.scrollTop = target;
@@ -195,7 +217,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       following.current = false;
       setDetached(true);
       setJumpShown(true);
-      pendingRestore.current = saved.top;
+      pendingRestore.current = saved;
       restore(false);
       const deadline = setTimeout(() => restore(true), READING_RESTORE_PATIENCE_MS);
       return () => clearTimeout(deadline);
@@ -220,8 +242,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (writeTimer.current === null) return;
       clearTimeout(writeTimer.current);
       writeTimer.current = null;
-      // The scroller has already left the document here, so its last OBSERVED offset is what is written.
-      memoryRef.current?.write({ top: lastScrollTop.current, atLatest: following.current });
+      // The scroller has already left the document here, so what was last OBSERVED is what is written.
+      memoryRef.current?.write(place.current);
     },
     [],
   );

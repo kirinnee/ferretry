@@ -1,4 +1,5 @@
 import { Component } from 'react';
+import { offFrom, type PieceInView, pieceInView } from './piece-in-view.ts';
 
 interface HoldLineProps {
   /** Which pieces are drawn, in one word: another word means that room was taken or given back in this commit. */
@@ -7,10 +8,8 @@ interface HoldLineProps {
   readonly readsFurtherUp: () => boolean;
   readonly scrollTo: (top: number) => void;
 }
-interface Line {
+interface Line extends PieceInView {
   readonly viewport: HTMLElement;
-  readonly piece: HTMLElement;
-  readonly top: number;
 }
 
 /**
@@ -25,18 +24,13 @@ export class HoldLine extends Component<HoldLineProps, object, Line | null> {
     if (before.drawn === this.props.drawn || !this.props.readsFurtherUp()) return null;
     const viewport = this.#mark?.closest<HTMLElement>('.fy-transcript');
     if (viewport === undefined || viewport === null) return null;
-    const { top: edge, bottom: foot } = viewport.getBoundingClientRect();
-    for (const piece of viewport.querySelectorAll<HTMLElement>('[data-transcript-piece]')) {
-      const box = piece.getBoundingClientRect();
-      // Somebody who jumped to where nothing is drawn yet reads no line, and one far below the window is none to hold.
-      if (box.height > 0 && box.bottom > edge) return box.top < foot ? { viewport, piece, top: box.top } : null;
-    }
-    return null;
+    const line = pieceInView(viewport);
+    return line === null ? null : { ...line, viewport };
   }
 
   override componentDidUpdate(_before: HoldLineProps, _state: object, line: Line | null): void {
-    if (line === null || !line.piece.isConnected) return;
-    const moved = line.piece.getBoundingClientRect().top - line.top;
+    if (line === null) return;
+    const moved = offFrom(line.viewport, line) ?? 0;
     if (Math.abs(moved) >= 1) this.props.scrollTo(line.viewport.scrollTop + moved);
   }
 

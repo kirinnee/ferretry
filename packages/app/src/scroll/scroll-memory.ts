@@ -14,8 +14,8 @@
  *   - A CHAT is remembered per SESSION: a conversation is somewhere one reads, and coming back to it
  *     by any route should find the reading position, with "Jump to latest" when that is not the end.
  *
- * Positions are numbers and the keys are the router's random entry ids and daemon-scoped session keys,
- * so nothing a daemon said is written here. Bounded: the oldest places are forgotten first.
+ * Positions are numbers, a chat's with the id of the message it is counted from, and the keys are the router's random entry ids and
+ * daemon-scoped session keys, so no word a daemon said is written here. Bounded: the oldest places are forgotten first.
  */
 
 import { APP_STORAGE } from '../storage/names.ts';
@@ -30,6 +30,8 @@ export type PageScroll = Readonly<Record<string, number>>;
 export interface ChatScroll {
   readonly top: number;
   readonly atLatest: boolean;
+  /** The part of the chat that stood in view, by its id, and how far under the top edge it began: right also where what lies above it has another height now. */
+  readonly line?: { readonly piece: string; readonly at: number };
 }
 
 export const SCROLL_MEMORY_KEY = APP_STORAGE.scroll;
@@ -47,11 +49,18 @@ const EMPTY: Document = { order: [], places: {} };
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
+const isLine = (value: unknown): value is NonNullable<ChatScroll['line']> =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as { piece?: unknown }).piece === 'string' &&
+  Number.isFinite((value as { at?: unknown }).at);
+
 const isChat = (value: unknown): value is ChatScroll =>
   typeof value === 'object' &&
   value !== null &&
   finite((value as ChatScroll).top) &&
-  typeof (value as ChatScroll).atLatest === 'boolean';
+  typeof (value as ChatScroll).atLatest === 'boolean' &&
+  ((value as ChatScroll).line === undefined || isLine((value as ChatScroll).line));
 
 const isPage = (value: unknown): value is PageScroll =>
   typeof value === 'object' && value !== null && !isChat(value) && Object.values(value).every(finite);
@@ -102,7 +111,8 @@ export class ScrollMemory {
   }
 
   rememberChat(sessionKey: string, position: ChatScroll): void {
-    this.#write(chatKey(sessionKey), { top: Math.max(0, position.top), atLatest: position.atLatest });
+    const { top, atLatest, line } = position;
+    this.#write(chatKey(sessionKey), { top: Math.max(0, top), atLatest, ...(line === undefined ? {} : { line }) });
   }
 
   /**
