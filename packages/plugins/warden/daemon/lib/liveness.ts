@@ -138,6 +138,8 @@ export interface LivenessSample extends PaneLivenessSample {
 /**
  * How long a real command that was just seen keeps its episode when a look shows only the background-terminal footer. Terminals leaves a
  * child out of a look when its process row could not be read, so one such look is a gap in the reading, not the end of the command.
+ * As long it keeps its episode when a look names a YOUNGER command: Terminals names only the youngest, and a status line or a hook is that for
+ * one look. Only the transcript moving, or the younger one being all that is seen for longer, makes that one the command in front.
  */
 const REAL_CHILD_GAP_MS = 120_000;
 /**
@@ -145,12 +147,31 @@ const REAL_CHILD_GAP_MS = 120_000;
  * handed to another process: past this, a command is measured from when it is seen again.
  */
 const REAL_CHILD_RESUME_MS = 15 * 60_000;
+/** How many commands are remembered: one look names one, and more looks than this do not fit in REAL_CHILD_RESUME_MS. */
+const MAX_REAL_CHILDREN = 64;
+
+/** A real command, since when it runs and when a look last named it. */
+interface SeenChild {
+  readonly key: string;
+  readonly since: string;
+  readonly seenAt: string;
+}
+
+/**
+ * What the judge says of the command a ferret waits for:
+ *  - `working`: a look was taken NOW and read real work. That is movement;
+ *  - `waiting`: its first look is still to come, or its newest one read real work and the next is not due. The old "nothing moves" flag
+ *    waits for the look, but waiting is NO movement: the quiet clock runs on, so a command a look reads as dead is told as soon as it has
+ *    been quiet long enough, and with the true number of minutes, not a whole quiet time later;
+ *  - `quiet`: nothing holds the flag back.
+ */
+export type LongVerdict = 'working' | 'waiting' | 'quiet';
 
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
   readonly ledger: WardenLivenessLedger;
-  /** The real command last seen: the same one seen again soon (REAL_CHILD_RESUME_MS) is the same episode, whatever looks came between. */
-  readonly realChild?: { readonly key: string; readonly since: string; readonly seenAt: string };
+  /** The real commands seen lately, the last seen last: one seen again soon (REAL_CHILD_RESUME_MS) goes on with its own clock, whatever came between. */
+  readonly realChildren?: readonly SeenChild[];
   /** The turn this track measures; a new turn starts every clock again. */
   readonly turn: number;
   /** When this track started watching the turn — no silence is measured from before it. */
@@ -196,8 +217,9 @@ export function startTrack(turn: number, nowMs: number): LivenessTrack {
  * Fold one sample into a track. A hash that differs from the last one is a life-sign; the first hash of
  * a track is only a baseline. Counters that strictly advanced are a counter life-sign, and a token count
  * that climbed is the token one. A live subprocess stamps `lastSubprocessAt` and opens an episode that
- * closes the first tick it is gone — or the first tick a DIFFERENT command is the one running, so a
- * ferret running one short command after another is never read as one long stuck one. A screen change
+ * closes the first tick it is gone — or when a DIFFERENT command is the one running (at once when the transcript moved, else
+ * once the old one was not seen for two minutes), so a ferret running one short command after another is never read as one long
+ * stuck one, and one that a status line or a hook passes by keeps its clock. A screen change
  * that survives {@link meaningfulPaneText} also stamps `lastMeaningfulPaneAt`.
  */
 export function foldLivenessSample(
@@ -230,8 +252,27 @@ export function foldLivenessSample(
   const missedLook =
     sample.subprocessAlive === true && sample.subprocessKey === undefined && nowMs - realSeenMs <= REAL_CHILD_GAP_MS;
   const footerOnly = sample.subprocessAlive === true && sample.subprocessKey === undefined && !missedLook;
+  // Only a look that read every child and found none ends them for good.
+  const seen =
+    sample.subprocessAlive === false
+      ? []
+      : (base.realChildren ?? []).filter(child => nowMs - Date.parse(child.seenAt) <= REAL_CHILD_RESUME_MS);
+  const own = realChild ? seen.find(child => child.key === sample.subprocessKey) : undefined;
+  const front = seen.find(child => child.key === base.ledger.subprocessKey);
+  const movedAt = changed(base.transcriptHash, sample.transcriptHash) ? at : base.ledger.lastTranscriptAt;
+  // A younger command passes beside the one in front (REAL_CHILD_GAP_MS).
+  const passing =
+    realChild &&
+    front !== undefined &&
+    front.key !== sample.subprocessKey &&
+    nowMs - Date.parse(front.seenAt) <= REAL_CHILD_GAP_MS &&
+    Date.parse(front.since) <= Date.parse(own?.since ?? at) &&
+    !(movedAt !== undefined && Date.parse(movedAt) > Date.parse(front.seenAt));
   const otherCommand =
-    realChild && base.ledger.subprocessKey !== undefined && sample.subprocessKey !== base.ledger.subprocessKey;
+    realChild &&
+    !passing &&
+    base.ledger.subprocessKey !== undefined &&
+    sample.subprocessKey !== base.ledger.subprocessKey;
   // An episode is of ONE kind of evidence: a footer that turns into a real command (or the other way) is a new episode, never the old one's age.
   const otherKind =
     sample.subprocessAlive === true &&
@@ -241,16 +282,11 @@ export function foldLivenessSample(
   // The key is a process id: unseen for longer than REAL_CHILD_RESUME_MS it may name another process, so its open episode is over too.
   const expired = realChild && base.ledger.subprocessKey !== undefined && !(nowMs - realSeenMs <= REAL_CHILD_RESUME_MS);
   const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind && !expired;
-  const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
-  const known = base.realChild;
-  const resumed =
-    realChild &&
-    known !== undefined &&
-    known.key === sample.subprocessKey &&
-    nowMs - Date.parse(known.seenAt) <= REAL_CHILD_RESUME_MS
-      ? known.since
-      : undefined;
-  const episodeSince = resumed ?? (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at;
+  const commandKey = passing
+    ? base.ledger.subprocessKey
+    : (sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined));
+  const episodeSince =
+    (passing ? undefined : own?.since) ?? (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at;
   const ledger: WardenLivenessLedger = {
     ...(episodeOpen ? base.ledger : closed),
     ...(changed(base.transcriptHash, sample.transcriptHash) ? { lastTranscriptAt: at } : {}),
@@ -269,13 +305,15 @@ export function foldLivenessSample(
         }
       : {}),
   };
-  // Only a look that read every child and found none ends it for good; a different command takes its place.
-  const realChildNow =
-    sample.subprocessAlive === false
-      ? undefined
-      : sample.subprocessAlive === true && sample.subprocessKey !== undefined
-        ? { key: sample.subprocessKey, since: episodeSince, seenAt: at }
-        : base.realChild;
+  const realChildren =
+    sample.subprocessAlive === true && sample.subprocessKey !== undefined
+      ? [
+          ...seen.filter(child => child.key !== sample.subprocessKey),
+          { key: sample.subprocessKey, since: passing ? (own?.since ?? at) : episodeSince, seenAt: at },
+        ].slice(-MAX_REAL_CHILDREN)
+      : sample.subprocessAlive === false
+        ? undefined
+        : base.realChildren;
   const { leftoverBrowserSince: _leftover, ...withoutLeftover } = base;
   const observed = sample.subprocessAlive !== undefined;
   // A browser only becomes a leftover once nothing of the agent's own runs beside it: while a command
@@ -283,7 +321,7 @@ export function foldLivenessSample(
   const leftoverNow = sample.leftoverBrowser === true && sample.subprocessAlive === false;
   // A look with no screen text keeps no screen-work key: `reflexAssess` judges THIS look, so a stale key from an earlier text look must not outlive it.
   const {
-    realChild: _realChild,
+    realChildren: _realChildren,
     meaningfulPaneKey: _staleKey,
     meaningfulCompared: _staleCompared,
     ...next
@@ -291,7 +329,7 @@ export function foldLivenessSample(
   return {
     ...next,
     ledger,
-    ...(realChildNow === undefined ? {} : { realChild: realChildNow }),
+    ...(realChildren === undefined ? {} : { realChildren }),
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
     ...(meaningfulPaneKey !== undefined && base.meaningfulPaneKey !== undefined
@@ -505,7 +543,9 @@ export function withLivenessLedger(
     lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
     lastFooterOnlyAt: later(state.lastFooterOnlyAt, ledger.lastFooterOnlyAt),
     lastRealChildAt: later(state.lastRealChildAt, ledger.lastRealChildAt),
-    frameQuietSince: ledger.lastMeaningfulPaneAt,
+    // A command whose judge still waits for its look is no proof of a turn that never ends, however still its screen.
+    frameQuietSince: ledger.commandHeld === true ? undefined : ledger.lastMeaningfulPaneAt,
+    commandHeld: ledger.commandHeld,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,
   };

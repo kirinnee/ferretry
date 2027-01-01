@@ -1804,7 +1804,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function
   (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold, slanted words), everything else stands by
-  its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
+  its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own, with two exceptions that hide nothing:
+  a link to the outside web is a link with its whole address in brackets behind it (one whose words name an address themselves stays letters, for they could name another), and the box of a
+  task (`- [x]`) is a box. Ferretry's own questions, requests and the merge box ask for neither: there both stand by their letters.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If the page shows less, the text is taken apart at its empty lines (`app/views/whole-text.tsx`) and each
   piece is looked at alone: only the piece that shows less stands as plain code, the others stay a page, and Approve waits for all of them.
@@ -1812,6 +1814,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   closed block at the edge of the page (or as tabs and rows that open, from their first line to their last), by the reader that draws every text, and a picture on a line of its own, with its words
   and its path always under it. A design's page draws only a picture of this very version, as an `<img>`, and one that cannot be drawn holds the yes by its name. In a spec and the plans it is a file of the
   ferret's (`media:bed.png`, `@shots/bed.png`), read as in every other text; the yes is for the words, so a file that changed or is gone holds nothing, and its place says why it is not shown. The source of a drawing stands behind one small sign in its corner (on hover; always on a screen one touches), also while the version waits: no yes waits for a source.
+  **A sentence with a formula or a small part in it** (`$x^2$`, `:spark[3,5]`, `:kbd[Enter]`, `:mouse[…]`) is drawn too, with the same sign for its source: one piece from empty line to empty line, a table or a list
+  as a whole. Which dollar signs make a formula is one rule for every reader (`packages/std/src/formula-signs.ts`), but one that may hold words nobody sees (`\phantom`, `\color`, a bare `%`; `mayHideWords` in `contract/work/plan-letters.ts`) stays letters here. Its other words are looked at as everywhere, and the yes waits for them. `::toc` on a line of its own is the
+  list of the page's headings (words only, no links). **What is for one reader only** (`:::human`, `:::llm`) is never folded away: it stands there whole, in a box that says for whom it is.
+  GAP: a list of sources (`references`) is drawn only with the text that cites it, so in a text that waits it stays letters.
   A sign nobody sees stands by its number in the drawing and in its source. Over the folded text of an SVG file that holds more than shapes one line says, while the version waits, that the picture may hold words it does not show; it opens the text, and no yes waits for it. The text of one that cannot be drawn stands open. Approve waits for the text and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
   still on its way: a diagram that is being made says so (`packages/app/src/prose/still-coming.ts`), because it pushes that end down when it comes; after it came, or when the end moved, the second begins anew. Everything
   else stays text.

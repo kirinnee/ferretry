@@ -81,8 +81,7 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
       { ...as, 'x-fy-request-id': crypto.randomUUID() },
     );
     expect(sent.status, sent.text).toBe(400);
-    expect(sent.text).toContain('context is gone');
-    expect(sent.text).toContain('an item has `overview` and `now` instead');
+    expect(sent.text).toContain('premise');
     const after = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
     const items = (text: string): unknown => (JSON.parse(text) as { items: unknown }).items;
     expect(items(after)).toEqual(items(before));
@@ -120,26 +119,14 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     expect(JSON.parse(read.text).page.ticks.done.level).toBeDefined();
   });
 
-  it('put changed: the still-true check is on (the ferret names what it left as it was), and the tick stays', async () => {
+  it('put changed: written at once, the ferret is told what it left as it was, and the tick stays', async () => {
     const edited = shown.replace('The base is level.', 'The braces are next.');
     expect(edited).not.toBe(shown);
-    const refused = await daemon.fy('g1', ['agenda', 'put', id, '--file', await write('edited.yaml', edited)]);
-    expect(refused.code).toBe(1);
-    expect(refused.err).toContain('steps');
-    // the sentence says the names to write (for a to-do the list of steps is `steps`, never the form field it projects to)
-    const named = /--still-true ([\w,:-]+)/u.exec(refused.err)?.[1] ?? '';
-    expect(named.split(',')).toEqual(['steps']);
-    const written = await daemon.fy('g1', [
-      'agenda',
-      'put',
-      id,
-      '--file',
-      await write('edited2.yaml', edited),
-      '--still-true',
-      named,
-    ]);
+    const written = await daemon.fy('g1', ['agenda', 'put', id, '--file', await write('edited.yaml', edited)]);
     expect(written.code, written.err).toBe(0);
     expect(written.out).toContain('written');
+    // the names are the ones of the file (for a to-do the list of steps is `steps`, never the form field it projects to)
+    expect(written.out + written.err).toContain('Left as before: steps. If that is not true any more, write it again.');
     const read = JSON.parse((await daemon.call('GET', `/v1/agendas/${id}`)).text);
     expect(read.page.ticks.done.level).toBeDefined();
     expect(read.agenda.whereWeAre).toContain('The braces are next.');
@@ -167,7 +154,7 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     expect(added.err).toMatch(/sub-ferret|lead/u);
   });
 
-  it('the repeat of a run that stopped half way names the topic it left (a new CLI run is a new request)', async () => {
+  it('the same item again in a new run (a new request) goes onto the one that is there, on its topic', async () => {
     const first = await daemon.fy('g1', [
       'agenda',
       'add',
@@ -191,7 +178,9 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
           .replace('The frame needs three jobs.', 'The gate needs new hinges.'),
       ),
     ]);
-    expect(second.code).toBe(1);
-    expect(second.err).toContain('This looks like');
+    expect(second.code, second.err).toBe(0);
+    const [id] = /\bA\d+\b/u.exec(first.out) ?? [];
+    expect(second.out).toContain(`^${String(id)} asks this already, word for word`);
+    expect(second.out).not.toContain('created');
   });
 });

@@ -39,13 +39,13 @@ const SECURITY_VIEW = {
 };
 
 const CONFIRM = {
-  challenge: 'BBBB',
+  challenge: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA',
   rpId: 'ferretry.example.test',
   allowCredentials: [{ type: 'public-key' as const, id: 'QUJD' }],
   timeout: 60_000,
 };
 const OPTIONS = {
-  challenge: 'AAAA',
+  challenge: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   rp: { id: 'ferretry.example.test', name: 'Ferretry' },
   user: { id: 'AAAA', name: 'device', displayName: 'Device' },
   pubKeyCredParams: [{ type: 'public-key' as const, alg: -7 }],

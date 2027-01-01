@@ -3,8 +3,8 @@ import { COMMIT_LABEL, type ItemDocument, needOf, paragraphs } from '../../../co
 /**
  * CAN SOMEBODY WITH NO CLUE READ THIS ITEM? (owner point 112; 2026-12-26: "context should really give the person with NO CLUE what's happening
  * what's happening here"). The schema only sees that `now` says something before what they do; this sees that it is POOR, with plain rules and no model call: a program that costs nothing and answers the same way twice. It returns ONE sentence that says what
- * is missing, or `undefined` when the item may go. The route sends a poor item back to its ferret ONCE (`SentBack`), then lets it through, so a
- * rule that is wrong costs one more try, never a lost item. What it cannot see: whether the facts are true, or whether the "why now" is a good one.
+ * is missing, or `undefined` when the item may go. The route says it under the item, which is stored as it was
+ * written, so a rule that is wrong costs nothing. What it cannot see: whether the facts are true, or whether the "why now" is a good one.
  */
 type Reading = Pick<ItemDocument, 'type' | 'title' | 'overview' | 'now' | 'options' | 'urgency'>;
 
@@ -127,8 +127,8 @@ const shareOf = (part: Set<string>, whole: Set<string>): number => {
   return held / part.size;
 };
 
-/** Whether this item is never held back: urgent, or about a sign-in or a password. */
-export function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'overview' | 'now'>): boolean {
+/** Whether nothing is said about this item: urgent, or about a sign-in or a password. */
+function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'overview' | 'now'>): boolean {
   return (item.urgency ?? 0) >= 2 || NEVER_HELD.test(askedIn(item));
 }
 
@@ -160,7 +160,7 @@ export function contextTooPoor(item: Reading): string | undefined {
   const lines = sentences(context);
   const count = words(context).length;
   const say = (missing: string): string =>
-    `now is too thin for somebody who knows nothing of it: ${missing}. Write it again, or send the same item once more and it goes through (\`fy agenda guide\` shows a good one)`;
+    `now is too thin for somebody who knows nothing of it: ${missing}. \`fy agenda guide\` shows a good one`;
 
   if (lines.length < 2 || count < 14)
     return say(
@@ -190,14 +190,11 @@ export function contextTooPoor(item: Reading): string | undefined {
   return undefined;
 }
 
-/**
- * The items sent back once. Bounded and held in memory: a restart forgets, which lets one more through, never one more refusal. Never a port that
- * persists, since "once" is a courtesy and not a record.
- */
-export class SentBack {
+/** What was said once already, held in memory and bounded: a restart forgets, which says it once more. */
+export class SaidOnce {
   readonly #seen = new Set<string>();
   constructor(private readonly limit = 500) {}
-  /** `true` the first time this key is asked: send it back; `false` after: let it through. */
+  /** `true` the first time this key is asked: say it; `false` after. */
   first(key: string): boolean {
     if (this.#seen.has(key)) return false;
     if (this.#seen.size >= this.limit) this.#seen.delete(this.#seen.values().next().value as string);

@@ -57,7 +57,9 @@ function InPages({
   const told = useRef(onShown);
   told.current = onShown;
   // Before the page is painted: a text that just came is never taken for the one that stood there.
-  useLayoutEffect(() => told.current?.(whole), [whole]);
+  useLayoutEffect(() => {
+    told.current?.(whole);
+  }, [whole]);
   const drawn = pages.map((page, at) => (
     <PageBody
       docKey={`${docKey}:${String(at)}`}
@@ -102,8 +104,11 @@ export function ApprovedProse({
   readonly onShown?: (whole: boolean) => void;
   readonly children?: (drawn: readonly ReactNode[]) => ReactNode;
 }): ReactNode {
-  const written = useMemo(() => letterForLetter(text), [text]);
-  const pieces = useMemo(() => parts?.map(part => letterForLetter(part)) ?? [written], [parts, written]);
+  const written = useMemo(() => letterForLetter(text, { beside: true }), [text]);
+  const pieces = useMemo(
+    () => parts?.map(part => letterForLetter(part, { beside: true })) ?? [written],
+    [parts, written],
+  );
   const pages = useMemo(() => pagesOf(text, parts ?? [text]), [text, parts]);
   if (pages !== undefined)
     return (

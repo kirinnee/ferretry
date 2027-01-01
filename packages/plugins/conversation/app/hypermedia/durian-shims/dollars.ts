@@ -1,16 +1,10 @@
 /**
- * WHICH DOLLAR SIGNS MAKE A FORMULA. Durian reads `$a + b$` and `$$ … $$` by the rule of a maths text: only the spaces beside the signs and a digit
- * after the second one tell a formula from a price. Ferrets write of prices, shells and paths all day, and by that rule `$HOME/bin:$PATH`, `kill $$ and
- * echo $$` and `$5 to 10$` are formulas. So the list of Durian's inline parts (`vite-durian.ts`) holds its reader behind this one, for every text and
- * every part at once, and a formula is one only
- *  - when no letter, digit, underscore or `$` touches it from outside, and no bracket follows it (`$(pwd)`, `${HOME}`): GitHub's rule;
- *  - when no other dollar sign stands inside (`$HOME is set, and $x$`: the second pair is the formula);
- *  - when it is no price: a digit first and a plain word inside;
- *  - when it does not begin with what closes or parts words (`a "$" and a "$"`, `($) or ($)`): those are two signs that are spoken of;
- *  - with two signs, when it stands on lines of its own;
- *  - when it can be read: one that cannot stays as written, and the check says why.
+ * WHICH DOLLAR SIGNS MAKE A FORMULA, for every text and every part at once: the list of Durian's inline parts (`vite-durian.ts`) holds its reader of
+ * `$a + b$` and `$$ … $$` behind our rule. One in a sentence is a formula as `@ferretry/std/drawn-parts` tells it from a price, a shell or a path; one with
+ * two signs when it stands on lines of its own; and both only when they can be read: one that cannot stays as written, and the check says why.
  * What is refused here is words, its Markdown included.
  */
+import { isFormulaInWords } from '@ferretry/std/drawn-parts';
 
 /** What a reader of marks answers, as far as this rule looks at it (Durian's `InlineRaw`). */
 interface Mark {
@@ -24,12 +18,6 @@ interface Reader<Rest extends readonly unknown[]> {
   readonly raw?: { readonly chars: string; readonly match: Match<Rest> };
 }
 
-const TOUCHES_BEFORE = /[\p{L}\p{N}_$]$/u;
-const TOUCHES_AFTER = /^[\p{L}\p{N}_$({]/u;
-const ANOTHER = /(?:^|[^\\])\$/u;
-const PRICE = /^\d[^\\]*\s\p{L}{2,}\s/u;
-/** What ends a word or a bracket, and so begins no formula. */
-const CLOSES = /^["'”’»)\]},;:]/u;
 /** What may stand before a formula on its first line: the marks of a list or a quote. */
 const LINE_BEGINS = /(?:^|\n)[\s>*+-]*(?:\d{1,9}[.)]\s+)?$/u;
 const LINE_ENDS = /^[.,;:]?[^\S\n]*(?:\n|$)/u;
@@ -40,14 +28,7 @@ function isFormula(src: string, pos: number, max: number, { end, data }: Mark): 
   const before = src.slice(Math.max(0, pos - NEAR), pos);
   const after = src.slice(end, Math.min(max, end + NEAR));
   if (data?.display === true) return LINE_BEGINS.test(before) && LINE_ENDS.test(after);
-  const tex = data?.tex ?? '';
-  return (
-    !TOUCHES_BEFORE.test(before) &&
-    !TOUCHES_AFTER.test(after) &&
-    !ANOTHER.test(tex) &&
-    !PRICE.test(tex) &&
-    !CLOSES.test(tex)
-  );
+  return isFormulaInWords(before, data?.tex ?? '', after);
 }
 
 /** Durian's reader of formulas, `part`, held to the rule above. */

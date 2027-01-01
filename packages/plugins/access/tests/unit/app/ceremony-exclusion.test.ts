@@ -11,7 +11,7 @@ const machine = daemonConnection({
 const origin = 'https://synthetic.example';
 const at = '2026-11-26T00:00:00.000Z';
 const options = {
-  challenge: 'AQID',
+  challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
   rpId: 'synthetic.example',
   allowCredentials: [{ type: 'public-key', id: 'AQID' }],
   timeout: 60000,
@@ -72,7 +72,7 @@ test('E-397 independent registration and an act cannot open a browser ceremony w
       schema.parse(
         path === '/v1/passkeys/options'
           ? {
-              challenge: 'AQID',
+              challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
               timeout: 60000,
               excludeCredentials: [],
               rp: { id: 'synthetic.example', name: 'Synthetic' },
@@ -118,7 +118,7 @@ test('E-397 a competing registration cannot replace the challenge before being r
       if (path === '/v1/passkeys/options') {
         optionsAsked++;
         return schema.parse({
-          challenge: 'AQID',
+          challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
           timeout: 60000,
           excludeCredentials: [],
           rp: { id: 'synthetic.example', name: 'Synthetic' },

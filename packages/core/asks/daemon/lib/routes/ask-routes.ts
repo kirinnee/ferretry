@@ -124,7 +124,7 @@ export interface AskRouteContext {
     result: string,
     meta: { requestId: string; by: string },
     ack?: boolean,
-  ) => Promise<unknown>;
+  ) => Promise<{ readonly hint?: string }>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
@@ -782,7 +782,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       if (other?.from_ferret != null && !onBoard(other, ferret))
         return await closeForLead(call, other.from_ferret, ferret, request.id, request.note, by).catch(
           (error: unknown) => {
-            // Only "you are not above it" reads as absent: the sentence of the owner's words, a Request or a question goes through to a lead that may read it.
+            // Only "you are not above it" reads as absent: a lead above reads why it is refused (no note, a Request, a question of the program).
             if (error instanceof AskForbiddenError && error.cause === NOT_ABOVE) return notThere();
             throw error;
           },
@@ -810,6 +810,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
     let send: { readonly send?: string } = {};
     const waited = own ? await service.waitsOn(ref) : [];
+    const told: string[] = [];
     if (request.action === 'resolve') {
       if (target.kind === 'input')
         throw new NoEffectError(
@@ -823,9 +824,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
-        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
-          await ctx.finishAgenda(ref, request.result, meta, request.ack);
-        else if (request.ack !== undefined)
+        if (target.kind === 'agenda' && ctx.finishAgenda !== undefined) {
+          const { hint } = await ctx.finishAgenda(ref, request.result, meta, request.ack);
+          if (hint !== undefined) told.push(hint);
+        } else if (request.ack !== undefined)
           throw new NoEffectError(
             400,
             'an item of the older kind takes no --ack or --no-ack: raise what the owner must see as an item (fy agenda add --file f)',
@@ -833,13 +835,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           );
         else await service.finish(ref, request.result, meta);
       } else if (own) {
-        // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item
-        // waits for the owner's Got it, so a retry of done never removes it.
+        // A bare done on a question nobody answered takes it back, and the ferret is told what the owner sees then.
         if (QUESTION_KINDS.has(target.kind) && target.state === 'open' && (request.note ?? '').trim() === '')
-          throw new NoEffectError(
-            400,
-            'nobody answered this: say what came out (fy agenda done <id> --result "<what came out>") or why you take it back (--reason "<why>")',
-            'needs_result',
+          told.push(
+            `${request.id}: the owner sees it as taken back, with no word of why. Next time say what came out: fy agenda done <id> --result "<what came out>"`,
           );
         await asks.close(
           ref,
@@ -875,7 +874,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
-    const notes = (await service.onNoItem(waited)).slice(0, MOST_SAID).map(shownNoMore);
+    const notes = [...told, ...(await service.onNoItem(waited)).slice(0, MOST_SAID).map(shownNoMore)];
     return jsonResponse({
       ...(await snapshotFor(call, ferret)),
       ...send,
@@ -978,15 +977,24 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         task === undefined ? { kind: 'ferret', ref: ferret } : ({ kind: 'task', ref: task } as RaiseInput['about']),
       ...(caller === undefined ? { raisedBy: 'human' } : { raisedBy: 'agent', from: caller }),
     } as RaiseInput;
-    // A ferret's question or update that repeats an open one is refused by the service with the command that rewrites it; `--new --reason`
-    // passes and the reason is stored with the item. Notices, approvals, inputs, tasks and reviews are never compared, and a plugin's raise
-    // (a raise key) never comes through here.
+    // A ferret's question is compared with its own open ones; notices, approvals, inputs, tasks and reviews never are, and a plugin's raise (a raise
+    // key) never comes through here.
     const near =
       ctx.near !== false && caller !== undefined && NEAR_COMPARED.has(kind)
-        ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
+        ? { isNew: request.newItem !== undefined, reason: request.newItem?.reason }
         : undefined;
     // A notice that only tells is known by its raise key alone (`told-rows.ts`): nothing new is stored for it.
     const told = request.ack === false ? { raiseKey: RaiseKeySchema.parse(toldKey(ferret, meta.requestId)) } : {};
+    // The very same question is open already: nothing new is made, and the ferret is told which one it is.
+    const twin = near?.isNew !== false ? undefined : await service.openTwin(meta.by, input);
+    if (twin !== undefined)
+      return jsonResponse({
+        ...(await snapshotFor(call, ferret)),
+        added: twin.id,
+        warnings: [
+          `^${twin.id} asks this already, word for word, and is open, so no second one was made. Is there something new? fy agenda show ${twin.id} --yaml > f; edit f; fy agenda put ${twin.id} --file f`,
+        ],
+      });
     const ref = await service.raise('asks', input, { ...meta, ...told }, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);

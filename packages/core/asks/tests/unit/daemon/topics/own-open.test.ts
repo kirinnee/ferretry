@@ -42,8 +42,12 @@ afterAll(async () => await rig.dispose());
 interface Item {
   readonly title: string;
   readonly box?: string;
+  /** The name of its topic, where two share one. */
+  readonly topic?: string;
   /** It asks nothing: a Got it. */
   readonly tells?: true;
+  /** Other parts of the file. */
+  readonly more?: object;
 }
 /** A made-up word per topic, so that no topic looks like another. */
 let words = 0;
@@ -58,7 +62,7 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
     headers: { ...who, 'x-fy-request-id': requestId } as never,
     body: JSON.stringify({
       item: {
-        newTopic: `Corner ${nextWord()}`,
+        newTopic: item.topic ?? `Corner ${nextWord()}`,
         title: item.title,
         type: item.tells === true ? 'got-it' : 'choice',
         overview: [
@@ -80,6 +84,7 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
               why: 'It is cheap.',
             }),
         after: 'I do it.',
+        ...item.more,
       },
       ...extra,
     }),
@@ -128,21 +133,87 @@ describe('the answer to a new item', () => {
   });
 
   test('two ferrets of one project that ask the very same are two items, and neither reads a word of the other', async () => {
-    const same = { title: 'Paint for the back fence', box: 'Which colour do we take?' };
+    const same = { title: 'Paint for the back fence', box: 'Which colour do we take?', topic: 'The back fence' };
     const first = await add(agentIn('amber-shed'), same);
     const second = await add(agentIn('birch-shed'), same);
     expect(second.id).not.toBe(first.id);
     expect([first.hint, second.hint]).toEqual([undefined, undefined]);
-    // A double of its own is stopped as before, and the stop names its own alone.
-    const stopped = await post(agentIn('birch-shed'), { ...same, title: 'Paint of the back fence' });
-    expect(stopped.status).toBe(400);
-    expect(JSON.stringify(stopped.body)).toContain(`^${second.id} «Paint for the back fence»`);
-    expect(JSON.stringify(stopped.body)).not.toContain(`^${first.id} `);
+    // The same again goes onto its own, and the answer names its own alone.
+    const again = await add(agentIn('birch-shed'), same);
+    expect(again.id).toBe(second.id);
+    expect(again.hint).toContain(`^${second.id} asks this already`);
+    expect(again.hint).not.toContain(`${first.id} `);
+    // The same words about another subject may mean another thing: made, and told.
+    const elsewhere = await add(agentIn('birch-shed'), { ...same, topic: 'The side gate' });
+    expect(elsewhere.id).not.toBe(second.id);
+    expect(elsewhere.hint).toContain(`${second.id} «${same.title}»`);
+    expect(elsewhere.hint).not.toContain(`${first.id} `);
     // And its list names its own alone.
     const next = await add(agentIn('birch-shed'), { title: 'Lamp over the gate' });
     expect(next.hint).toContain(second.id);
     expect(next.hint).not.toContain(first.id);
-    expect(next.hint).toContain('(1), the likeliest first');
+    expect(next.hint).toContain('(2), the likeliest first');
+  });
+
+  /** The lines that name another item; the one on a topic that has this very name already is not of them. */
+  const likeLines = (hint = ''): readonly string[] => hint.split('\n').filter(line => !line.startsWith('#T'));
+  const PRICES = {
+    title: 'The prices of the market are in',
+    box: 'Apples cost 3 now.',
+    topic: 'The market',
+    tells: true,
+  } as const;
+
+  test('the same notice twice is one while it is open: the first id comes back, its words stand on a tab there, and Undo makes it two', async () => {
+    const who = agentIn('amber-market');
+    const first = await add(who, PRICES);
+    const again = await add(who, PRICES);
+    expect([again.id, (again as { existing?: true }).existing]).toEqual([first.id, true]);
+    expect(again.hint).toContain(`^${first.id} says this already, word for word`);
+    expect(again.hint).toContain('Another notice after all? fy agenda merge --undo A');
+    expect(again.hint).not.toContain('asks this');
+    const stands = async (id: string) => await rig.service().show(id as never);
+    expect(await stands(first.id)).toMatchObject({ state: 'open', waiting: 'owner' });
+    const gone = /merge --undo (A\d+)/u.exec(again.hint ?? '')?.[1] ?? '';
+    expect((await stands(gone))?.state).toBe('archived');
+    await topics.unjoinItem('amber-market', gone as never);
+    expect([(await stands(gone))?.state, (await stands(first.id))?.state]).toEqual(['open', 'open']);
+  });
+
+  test('a notice that differs in one word, a tab or its links, or whose first one they pressed, is its own, and nothing is refused', async () => {
+    const who = agentIn('birch-market');
+    const first = await add(who, PRICES);
+    const ids = [first.id];
+    for (const more of [
+      { after: 'I buy them.' },
+      { tabs: [{ id: 'list', title: 'List', body: 'Apples 3, pears 4.' }] },
+      { links: { tasks: ['F7'], artifacts: [] } },
+    ]) {
+      const other = await add(who, { ...PRICES, more });
+      expect(ids).not.toContain(other.id);
+      ids.push(other.id);
+    }
+    for (const id of ids) await reply(id, { type: 'got-it' });
+    const after = await add(who, PRICES);
+    expect(ids).not.toContain(after.id);
+    expect(likeLines(after.hint)).toEqual([]);
+  });
+
+  test('a notice that looks like one they have not read names that one, once; another ferret’s, a question and one that is not alike are never named', async () => {
+    const who = agentIn('cedar-market');
+    await add(agentIn('dune-market'), PRICES);
+    const asks = await add(who, { title: 'The prices of the market are in doubt' });
+    const first = await add(who, PRICES);
+    expect(first.hint).toBeUndefined();
+    const like = await add(who, { ...PRICES, title: 'The new prices of the market are in', box: 'Apples cost 4 now.' });
+    expect(like.id).not.toBe(first.id);
+    expect(likeLines(like.hint)).toEqual([
+      `${like.id} looks like your ^${first.id} «${PRICES.title}», which the owner has not read yet. If it tells the same: write what is new there (fy agenda show ${first.id} --yaml > f; edit f; fy agenda put ${first.id} --file f), then fy agenda dismiss ${like.id} --note "now in ^${first.id}"`,
+    ]);
+    expect((await add(who, { title: 'The roof was mended', tells: true })).hint).toBeUndefined();
+    expect(like.hint).not.toContain(asks.id);
+    const alone = await add(agentIn('elm-market'), { ...PRICES, title: 'The new prices of the market are in' });
+    expect(alone.hint).toBeUndefined();
   });
 
   test('says nothing beside what only tells, after --new, to the owner, or of what was answered', async () => {

@@ -30,6 +30,10 @@ export interface LiveOnPage {
    * is known to its end, because nobody sees it. A link that is not named must show every sign of its address.
    */
   readonly written?: (address: string) => boolean;
+  /** An outside link may hide its address behind its words when the same address stands right behind it, in brackets; and a task's box may be a box. */
+  readonly beside?: boolean;
+  /** What a formula or a small part of a sentence shows is not compared: the view puts the source of its line beside it. */
+  readonly sourced?: boolean;
 }
 
 const NOTHING: LiveOnPage = {};
@@ -37,8 +41,22 @@ const NOTHING: LiveOnPage = {};
 /** A link as Markdown writes it: its words, its address. Read from one place on, and only so far. */
 const LINK = /\[((?:\\.|[^\\\]]){0,2000})\]\(([^\s()]{1,2000})\)/uy;
 
+/** An outside link with its address behind it, as a text written for a yes holds it (`plan-letters.ts` of the board). */
+const BESIDE = /\[((?:\\.|[^\\\]]){1,2000})\]\((https?:[^\s()]{1,2000})\) \(<\2>\)/uy;
+/** A formula or a small part of a sentence: in a text written for a yes only one that is drawn stands without a backslash. */
+const SOURCED = /\$(?:\\.|[^$\\\n])+\$|:(?:kbd|mouse|spark)\[[^\]\n]+\]/uy;
+/** A task's box behind its list mark, and the two signs that stand for one here. */
+const TASK = /^\[([ xX])\] (?=\S)/u;
+const LIST_MARK = /^[ \t]*[-*+][ \t]+$/u;
+const boxSign = (ticked: boolean): string => (ticked ? '☑' : '☐');
+
 /** Slanted words that stand as words of their own, by the rule of a text written for a yes (`plan-letters.ts` of the board). */
 const SLANTED = /(?<![^\s(])([*_])(?=[\p{L}\p{N}])((?:\\.|(?!\1)[^\\]){1,2000}?)(?<=\S)\1(?![^\s.,;:!?)])/uy;
+
+const besideAt = (rest: string, at: number): RegExpExecArray | undefined => {
+  BESIDE.lastIndex = at;
+  return BESIDE.exec(rest) ?? undefined;
+};
 
 /** The signs of a line behind its front. */
 const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => {
@@ -66,6 +84,15 @@ const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => 
     } else if (rest.startsWith('&amp;', at)) {
       out += '&';
       at += 5;
+    } else if (live.sourced === true && !whole && (sign === '$' || sign === ':')) {
+      SOURCED.lastIndex = at;
+      const part = SOURCED.exec(rest)?.[0];
+      out += part === undefined ? sign : '';
+      at += part?.length ?? 1;
+    } else if (sign === '[' && !whole && live.beside === true && besideAt(rest, at) !== undefined) {
+      const [all = sign, words = '', address = ''] = besideAt(rest, at) ?? [];
+      out += `${inlineSigns(words, whole, NOTHING)}(${address})`;
+      at += all.length;
     } else if (sign === '[' && !whole && live.written !== undefined) {
       LINK.lastIndex = at;
       const [all, words = '', address = ''] = LINK.exec(rest) ?? [];
@@ -98,6 +125,8 @@ const lineSigns = (line: string, whole: boolean, live: LiveOnPage): string => {
   const front = FRONT.exec(line)?.[0] ?? '';
   const rest = line.slice(front.length);
   if (SHAPE.test(rest)) return whole ? line : '';
+  const task = !whole && live.beside === true && LIST_MARK.test(front) ? TASK.exec(rest) : null;
+  if (task !== null) return boxSign(task[1] !== ' ') + inlineSigns(rest.slice(task[0].length), whole, live);
   return (whole ? front : '') + inlineSigns(rest, whole, live);
 };
 
@@ -152,6 +181,16 @@ const showsItsAddress = (link: Element, live: LiveOnPage): boolean => {
   return ['', 'http://', 'mailto:'].some(kind => readable(address) === kind + words);
 };
 
+/** Whether the same address stands right behind a link, in brackets, by a link that shows it. */
+const addressBehind = (link: Element, next: Element | undefined, live: LiveOnPage): boolean => {
+  if (live.beside !== true || next === undefined || !showsItsAddress(next, NOTHING)) return false;
+  if (link.getAttribute('href') !== next.getAttribute('href')) return false;
+  const between = link.ownerDocument.createRange();
+  between.setStartAfter(link);
+  between.setEndBefore(next);
+  return between.toString().trim() === '(';
+};
+
 const seen = (element: Element): boolean =>
   element.closest('[hidden]') === null &&
   (typeof element.checkVisibility === 'function' ? element.checkVisibility() : true);
@@ -170,12 +209,20 @@ const standsWhole = (box: Element, signs: string, live: LiveOnPage): boolean => 
   if (everySignSeen(signs) !== signs) return false;
   const all = (what: string): readonly Element[] =>
     [...box.querySelectorAll(what)].filter(each => each.closest(AROUND) === null);
-  if (!all('a[href]').every(link => showsItsAddress(link, live))) return false;
+  const links = all('a[href]');
+  if (!links.every((link, at) => showsItsAddress(link, live) || addressBehind(link, links[at + 1], live))) return false;
   if (!all('img').every(each => live.picture?.(each.getAttribute('src') ?? '') === true)) return false;
   const known = new Map<Element, boolean>();
-  const walk = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  const walk = box.ownerDocument.createTreeWalker(
+    box,
+    live.beside === true ? NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT : NodeFilter.SHOW_TEXT,
+  );
   let drawn = '';
   for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+    if (node.nodeType !== Node.TEXT_NODE) {
+      if (node instanceof HTMLInputElement && node.type === 'checkbox' && seen(node)) drawn += boxSign(node.checked);
+      continue;
+    }
     const over = node.parentElement;
     if (over === null) continue;
     if (!known.has(over)) known.set(over, ofTheText(over) && seen(over));

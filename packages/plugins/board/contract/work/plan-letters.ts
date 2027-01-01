@@ -7,10 +7,11 @@
  * put in here would be shown the second time.
  *
  * What stays LIVE is the caller's word ({@link StaysLive}), and by default nothing does. Only a view that knows a link's whole address (a page of the
- * same design) or a picture's bytes (one of this version) may keep it.
+ * same design) or a picture's bytes (one of this version) may keep it, and only one that shows the source beside it a formula in a sentence.
  */
 
 import { everySignSeen } from '@ferretry/std';
+import { formulaEndAt } from '@ferretry/std/drawn-parts';
 
 /**
  * What stays live of a text, asked for each address as the text writes it, a heading (`#…`) included: say yes only to one that is known to its end.
@@ -22,8 +23,36 @@ interface StaysLive {
   readonly link?: (address: string) => boolean;
   /** `![words](address)` */
   readonly picture?: (address: string) => boolean;
+  /**
+   * A link to the outside web is a link, with its whole address behind it, and the box of a task (`- [x]`) is a box: every letter but the brackets
+   * still stands there. A link whose words name an address themselves stays letters: they could name another one.
+   */
+  readonly beside?: boolean;
+  /** A formula and a small part in a sentence (`$x^2$`, `:spark[3,5]`, `:kbd[Enter]`) are drawn: only for a view that puts the source of the line beside it. */
+  readonly sourced?: boolean;
 }
 const NOTHING: StaysLive = {};
+
+/** An outside link. Its address ends where every reader ends it, as a bare one does. */
+const OUTSIDE = /\[([^[\]]+)\]\((https?:\/\/(?:[^\s()<>"'\\`|&]|&(?!#?[\p{L}\p{N}]+;))+)\)/uy;
+const NAMES_AN_ADDRESS = /:\/\/|www\.|@/iu;
+/** Words with a dot inside them, as an address has: `garden.example`. */
+const DOTTED = /(?<![\p{L}\p{N}-])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** What a dot stands before in the name of a file, and no reader takes for an address. */
+const FILE_ENDING =
+  /\.(?:md|txt|pdf|csv|tsv|log|lock|json|ya?ml|toml|xml|html|css|[cm]?[jt]sx?|sh|py|rb|rs|go|java|sql|svg|png|jpe?g|gif|webp)$/iu;
+/** Whether the words of a link name an address themselves, which could be another one than the link's. */
+const nameAnAddress = (words: string): boolean =>
+  NAMES_AN_ADDRESS.test(words) ||
+  [...words.matchAll(DOTTED)].some(([word]) => /\.\p{L}{2,}$/u.test(word) && !FILE_ENDING.test(word));
+
+/** What draws the letters of a formula unseen, over each other, or not at all, and a name of its own for one of these. */
+const UNSEEN =
+  /\\(?:[hv]?phantom|(?:text)?color|f?colorbox|(?:math)?[rlc]lap|smash|mathchoice|raisebox|[gex]?def|let|futurelet|(?:re|provide)?newcommand|[mh]?skip|m?kern|hspace)(?!\p{L})|(?<!\\)(?:\\\\)*%/u;
+/** Whether the formula `tex` may hold words that nobody sees in its drawing: where somebody says yes to it, it stays letters. */
+export const mayHideWords = (tex: string): boolean => UNSEEN.test(tex);
+/** The small parts of a sentence, by the words that open them. A pipe would end a cell of a table. */
+const SMALL_PART = /:(?:kbd|mouse|spark)\[[^\]\n|]{1,500}\]/uy;
 
 const LINK = /(!?)\[([^[\]]*)\]\(([^\s()<>"'\\&]+)\)/gu;
 // Bold, and slanted words, that stand as words of their own. In a path like "src/**/tests/**" the stars are characters of the path, and in "snake_case" or
@@ -63,6 +92,33 @@ const addressAt = (text: string): string => {
   return /:\/\/./u.test(closed) ? closed : '';
 };
 
+interface Drawn {
+  readonly end: number;
+  readonly kept: string;
+}
+/** The outside link at `at`, with its address behind it. */
+const outsideLink = (text: string, at: number): Drawn | undefined => {
+  OUTSIDE.lastIndex = at;
+  const [all, words = '', address = ''] = OUTSIDE.exec(text) ?? [];
+  if (all === undefined || words.trim() === '') return undefined;
+  if (words === address) return { end: at + all.length, kept: `<${address}>` };
+  return nameAnAddress(words)
+    ? undefined
+    : { end: at + all.length, kept: `[${escaped(words)}](${address}) (<${address}>)` };
+};
+/** The formula or the small part at `at`, as it stands. */
+const inSentence = (text: string, at: number): Drawn | undefined => {
+  if (text.charAt(at) === '$') {
+    const end = formulaEndAt(text, at);
+    const kept = text.slice(at, end);
+    return end === undefined || mayHideWords(kept) ? undefined : { end, kept };
+  }
+  if (/[\p{L}\p{N}:]/u.test(text.charAt(at - 1))) return undefined;
+  SMALL_PART.lastIndex = at;
+  const all = SMALL_PART.exec(text)?.[0];
+  return all === undefined ? undefined : { end: at + all.length, kept: all };
+};
+
 /** Only the marks that may stand before the words of a line. */
 const AT_THE_FRONT = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*$/u;
 
@@ -72,7 +128,12 @@ const AT_THE_FRONT = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*$/u;
  *    anybody looks for spans. Not one of three marks at the front of a line either: it would open a block for one reader and not for another.
  *  - AN ADDRESS stands between `<` and `>`, so it says where it ends. A bare one runs on to the next space and takes every sign behind it along.
  */
-const outsideCode = (text: string, draw: (words: string) => string): string => {
+const outsideCode = (
+  text: string,
+  draw: (words: string) => string,
+  live: StaysLive = NOTHING,
+  drew?: () => void,
+): string => {
   const ends = new Map<number, number[]>();
   for (const { 0: run, index } of [...text.matchAll(/`+/gu)].reverse()) {
     const places = ends.get(run.length);
@@ -80,7 +141,7 @@ const outsideCode = (text: string, draw: (words: string) => string): string => {
     else places.push(index);
   }
   const spent = new Set<number>();
-  const marks = /`+|(?:https?|ftp):\/\//giu;
+  const marks = /`+|(?:https?|ftp):\/\/|[[$]|:(?=(?:kbd|mouse|spark)\[)/giu;
   let out = '';
   let from = 0;
   for (let mark = marks.exec(text); mark !== null; mark = marks.exec(text)) {
@@ -98,6 +159,15 @@ const outsideCode = (text: string, draw: (words: string) => string): string => {
         spent.add(end - mark[0].length);
         continue;
       }
+    } else if (mark[0] === '[' || mark[0] === '$' || mark[0] === ':') {
+      // Behind a backslash, or as a picture, it is letters.
+      if (/[\\!]/u.test(text.charAt(at - 1))) continue;
+      const part =
+        mark[0] === '[' ? live.beside === true && outsideLink(text, at) : live.sourced === true && inSentence(text, at);
+      if (part === false || part === undefined) continue;
+      end = part.end;
+      kept = part.kept;
+      if (mark[0] !== '[') drew?.();
     } else {
       const address = addressAt(text.slice(at));
       if (address === '') continue;
@@ -160,15 +230,21 @@ const hashesKept = (line: string): string => {
 };
 
 /** One line outside a code block: its list mark, its bold and its slanted words stay Markdown, every other character is shown. */
-const proseLine = (line: string, live: StaysLive): string => {
-  const [, lead = '', rest = ''] = /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(everySignSeen(line)) ?? [];
-  const words = outsideCode(rest, withLinks(live));
+const proseLine = (line: string, live: StaysLive, drew?: () => void): string => {
+  const seen = everySignSeen(line);
+  const [, lead = '', rest = ''] =
+    (live.beside === true ? /^(\s*[-*+][ \t]+\[[ xX]\] (?=[^ \t]))(.*)$/su.exec(seen) : null) ??
+    /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(seen) ??
+    [];
+  const words = outsideCode(rest, withLinks(live), live, drew);
   if (lead.trim() !== '') return hashesKept(lead + words);
   return hashesKept(
     lead +
       words
         // Three colons at the front of a line open a box of the reader's own, which folds what it holds.
         .replace(/^:::/u, '\\:::')
+        // Two of them at the edge ask for the list of the headings.
+        .replace(/^::(?=toc)/u, '\\::')
         // A line of these makes a heading of the line above it, and is not drawn.
         .replace(/^((?:>\s*)*)(=+\s*)$/u, '$1\\$2'),
   );
@@ -316,6 +392,8 @@ export interface WrittenLine {
   readonly word?: string;
   readonly opens?: OpenedCode;
   readonly closes?: true;
+  /** It holds a formula or a small part that is drawn (`sourced`), so its source belongs beside it. */
+  readonly sourced?: true;
 }
 
 /**
@@ -392,10 +470,13 @@ export const writtenLines = (markdown: string, live: StaysLive = NOTHING): reado
       push({ text: '' });
     }
     const { indent, counted } = lists.line(raw);
-    const words = proseLine(nearItsMark(' '.repeat(indent) + raw.trimStart()), live);
+    let sourced = false;
+    const words = proseLine(nearItsMark(' '.repeat(indent) + raw.trimStart()), live, () => {
+      sourced = true;
+    });
     const text = counted ? words : words.replace(/^(\s*\d+)/u, '$1\\');
     if (named > 0) columns = columns === 0 ? named : Math.min(columns, named);
-    push({ text: columns === 0 ? text : wholeRow(text, columns) });
+    push({ text: columns === 0 ? text : wholeRow(text, columns), ...(sourced ? { sourced: true } : {}) });
   }
   if (inset && open !== undefined) push({ text: open.mark, closes: true });
   return lines;

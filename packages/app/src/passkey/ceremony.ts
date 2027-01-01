@@ -161,7 +161,16 @@ export async function createPasskey(
   };
 }
 
-/** Prove presence and verification with an existing passkey (the daemon's step-up). */
+/** How long the challenge of every step-up, unlock and join is. */
+const CHALLENGE_BYTES = 32;
+
+/**
+ * Prove presence and verification with an existing passkey (the daemon's step-up).
+ *
+ * It signs what a daemon sends, and a daemon may be one this person does not trust with everything. So it signs a challenge of
+ * exactly {@link CHALLENGE_BYTES} and no other: a signature that is meant for somebody else than the daemon (one the page makes up
+ * itself and another computer checks) is asked for over a longer one, which can then never be had as an "unlock".
+ */
 export async function assertPasskey(
   port: CredentialsPort,
   options: AssertionOptionsWire,
@@ -172,9 +181,11 @@ export async function assertPasskey(
   // An empty list would let the browser offer ANY passkey for this origin, including one belonging
   // to another machine; the daemon would refuse it, after a prompt that could never have succeeded.
   if (options.allowCredentials.length === 0) throw new PasskeyCeremonyError('no-passkey');
+  const challenge = binary(options.challenge);
+  if (challenge.byteLength !== CHALLENGE_BYTES) throw new TypeError(UNREADABLE_OPTIONS);
   if (!supported) throw new PasskeyCeremonyError('unsupported');
   const publicKey: PublicKeyCredentialRequestOptions = {
-    challenge: binary(options.challenge),
+    challenge,
     rpId: options.rpId,
     allowCredentials: options.allowCredentials.map(descriptor),
     userVerification: 'required',
@@ -241,10 +252,12 @@ function descriptor(credential: { type: 'public-key'; id: string }): PublicKeyCr
   return { type: credential.type, id: binary(credential.id) };
 }
 
+const UNREADABLE_OPTIONS = 'The machine sent passkey options this app cannot read.';
+
 function binary(field: string): ArrayBuffer {
   const bytes = fromBase64Url(field);
   // The daemon wrote these fields; one that does not decode is a version skew, and the value itself
   // (a challenge or an id) is deliberately not repeated in the message.
-  if (bytes === null) throw new TypeError('The machine sent passkey options this app cannot read.');
+  if (bytes === null) throw new TypeError(UNREADABLE_OPTIONS);
   return bytes.slice().buffer as ArrayBuffer;
 }

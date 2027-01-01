@@ -3,7 +3,7 @@
  * or re-paired; it refuses this device (`4403`); the daemon at its address is not the one paired (`4405`); and a plugin's
  * standing there changes. A standing that did not change wipes nothing.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
@@ -12,6 +12,7 @@ import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { HeldStores } from '../../../src/storage/held-store.ts';
 import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
+import { holdPageTime } from '../../support/page-time.ts';
 import { keptOfClient } from '../../../src/kept/kept-answers.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
@@ -27,6 +28,9 @@ const READ = '["GET /v1/ferrets",[],[],[]]';
 /** The Board's kept project names: gone at every moment the ferret list is. */
 const NAMES = '["GET /v1/board/projects",[],[],[]]';
 
+/** A list that fails is asked again after a drawn wait, 250 ms at least: every timer here runs on a hand-moved clock, never on the real one. */
+const time = holdPageTime();
+
 /**
  * EVERY CLIENT THIS FILE MAKES IS STOPPED WHEN ITS TEST ENDS. A runtime that connected holds a `DaemonClient`, which dials its event feed again
  * and again until it is stopped, so a client left running fired its re-read inside the NEXT file. Removing the machine from the list is how the
@@ -41,9 +45,7 @@ afterEach(() => {
   for (const list of lists.splice(0)) for (const daemon of ['d1', 'other']) list.remove(daemon);
 });
 
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
+const settle = (): Promise<void> => time.wait(12);
 
 function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   const backing = new MemoryHeldBacking();
@@ -354,6 +356,26 @@ describe('a plugin list that did not answer is not a standing change', () => {
     expect(await during.holds()).toBe(true);
     const after = await d.open();
     expect(await after.holds()).toBe(true);
+  });
+
+  test('a machine that is asked again after the shortest wait and still answers 503 keeps the held reads', async () => {
+    const draw = spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const d = device();
+      const first = await d.open();
+      await first.seed();
+      let asked = 0;
+      const during = await d.open({}, () => {
+        asked += 1;
+        return STARTING();
+      });
+      const before = asked;
+      await time.wait(300);
+      expect(asked).toBeGreaterThan(before);
+      expect(await during.holds()).toBe(true);
+    } finally {
+      draw.mockRestore();
+    }
   });
 
   test('a re-read that fails during the page keeps the held reads; the list answering the same keeps them too', async () => {

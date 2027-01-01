@@ -30,7 +30,7 @@ const flaky = (up: () => boolean): PluginClient =>
   ({
     call: async (route: string) => {
       if (!up()) throw new Error('refused');
-      return route === 'GET /v1/ferrets' ? [stoppedFerret] : byYou;
+      return route === 'GET /v1/ferrets/:ferretId' ? stoppedFerret : byYou;
     },
     subscribe: () => () => undefined,
   }) as unknown as PluginClient;

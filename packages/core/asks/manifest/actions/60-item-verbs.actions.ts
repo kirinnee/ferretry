@@ -48,10 +48,10 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   {
     flag: '-f, --file <path>',
-    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: up to 3 boxes of {label, text}, or left out; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
+    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>", or none; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: up to 3 boxes of {label, text}, or left out; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
   },
-  { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
-  { flag: '--reason <why>', help: 'with --new: why it is a different question, shown on the item' },
+  { flag: '--new', help: 'it is another question than those you have: nothing is compared' },
+  { flag: '--reason <why>', help: 'with --new, if you want: why it is another question, shown on the item' },
   { flag: '--json', help: 'print what was made as JSON' },
 ];
 
@@ -101,7 +101,7 @@ export default manifestFragment({
         },
         {
           flag: '--still-true <fields>',
-          help: 'fields left word for word as they were that still hold, like overview,now (never all)',
+          help: 'optional: the parts you left as they were on purpose, like overview,now; you are not told of them',
         },
       ],
     }),

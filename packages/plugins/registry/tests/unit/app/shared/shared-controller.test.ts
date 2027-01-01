@@ -304,7 +304,7 @@ describe('join', () => {
 });
 
 const CHALLENGE: JoinProofOptions = {
-  challenge: 'AAAA',
+  challenge: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   rpId: 'app.ferretry.test',
   allowCredentials: [{ type: 'public-key', id: 'qg' }],
   timeout: 60_000,
@@ -447,7 +447,7 @@ describe('passkey and unlock', () => {
     const sub = await testSubscription(publisher.daemonId);
     const { controller, clients } = rig({
       'POST /v1/shared/passkeys/options': () => ({
-        challenge: 'AQID',
+        challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
         rp: { id: 'app.ferretry.test', name: 'Ferretry' },
         user: { id: 'CQk', name: 'Alice', displayName: 'Alice' },
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
@@ -541,7 +541,7 @@ describe('passkey and unlock', () => {
     const sub = await testSubscription(publisher.daemonId);
     const { controller } = rig({
       'POST /v1/shared/unlock/options': () => ({
-        challenge: 'AQID',
+        challenge: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA',
         rpId: 'app.ferretry.test',
         allowCredentials: [{ type: 'public-key', id: 'qg' }],
         timeout: 60000,
