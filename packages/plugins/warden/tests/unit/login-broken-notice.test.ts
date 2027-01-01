@@ -58,6 +58,27 @@ describe("LoginBrokenNotices: the owner's one item for a login a moved ferret ga
     should(request?.context).containEql('Leola has stopped, and 2 more wait; the Warden moves them on');
   });
 
+  it('should say that the ferrets have gone on, and not that a ferret has stopped, when nobody waits on the login any more', async () => {
+    const { raised, notices } = world();
+
+    await notices.raise('claude-b-login', 'claude-b-wrapper', NOW + HOUR, undefined, 0, 0, false);
+
+    const request = raised[0]?.request;
+    should(request?.context).containEql('The ferrets that were moved there have gone on to other logins.');
+    should(request?.context).not.containEql('has stopped');
+  });
+
+  it('should count the ferrets that still wait, without naming the one that has gone on', async () => {
+    const { raised, notices } = world();
+
+    await notices.raise('claude-b-login', 'claude-b-wrapper', NOW + HOUR, undefined, 2);
+
+    const request = raised[0]?.request;
+    should(request?.why).containEql('2 that ended on it wait.');
+    should(request?.context).containEql('2 that ended on it wait; the Warden moves them on');
+    should(request?.context).not.containEql('has stopped');
+  });
+
   it('should be the same item for the same login and another for another login, and close by its ref', async () => {
     const { raised, resolved, notices } = world();
 

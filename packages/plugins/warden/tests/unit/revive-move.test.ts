@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { harnessOfFerret, reviveGoOn, reviveMoveLogin } from '../../daemon/revive-move.ts';
+import { harnessOfFerret, reviveGoOn, reviveLoginBroken, reviveMoveLogin } from '../../daemon/revive-move.ts';
 import {
   EMPTY_REVIVE_STATE,
   type ReviveEvent,
@@ -218,6 +218,7 @@ describe('the revive asking for another login, through the real mover', () => {
         failover: async () => Promise.reject('the mover is down'),
         goOn: async () => ({ kind: 'not_struck' }),
         struckNow: async () => false,
+        brokenNow: async () => false,
       }),
     });
 
@@ -241,7 +242,7 @@ describe('the revive going on to another login for a ferret that died on a login
     const answers = [{ kind: 'moved' }, { kind: 'held', reason: 'nobody' }] as const;
     let at = 0;
     const port = reviveGoOn({
-      mover: () => ({ failover, goOn: async () => answers[at++] as never, struckNow: async () => false }),
+      mover: () => ({ failover, goOn: async () => answers[at++] as never, struckNow: async () => false, brokenNow: async () => false }),
     });
 
     // Act / Assert
@@ -257,6 +258,7 @@ describe('the revive going on to another login for a ferret that died on a login
         failover,
         goOn: async () => Promise.reject(new Error('the mover is down')),
         struckNow: async () => false,
+        brokenNow: async () => false,
       }),
     });
 
@@ -381,5 +383,23 @@ describe('a ferret’s harness', () => {
     should(await harnessOfFerret(async () => ({ harness: 'claude-code' }), family)('s1')).equal('claude');
     should(await harnessOfFerret(async () => undefined, family)('s1')).equal(undefined);
     should(await harnessOfFerret(async () => Promise.reject(new Error('gone')), family)('s1')).equal(undefined);
+  });
+});
+
+describe('the revive asking whether the login a ferret stands on is struck off', () => {
+  const viewOf = { config: { id: 's1', agent: 'claude-b-wrapper', mode: 'auto' }, state: { status: 'failed' } } as never;
+  const failover = async (): Promise<never> => Promise.reject(new Error('unused'));
+  const mover = (brokenNow: () => Promise<boolean>) => () => ({
+    failover,
+    goOn: async () => ({ kind: 'not_struck' as const }),
+    struckNow: async () => false,
+    brokenNow,
+  });
+
+  it('should hand the answer of the mover through, and say no when there is no mover, or it throws', async () => {
+    should(await reviveLoginBroken({ mover: mover(async () => true) })(viewOf, NOW)).equal(true);
+    should(await reviveLoginBroken({ mover: mover(async () => false) })(viewOf, NOW)).equal(false);
+    should(await reviveLoginBroken({ mover: () => undefined })(viewOf, NOW)).equal(false);
+    should(await reviveLoginBroken({ mover: mover(() => Promise.reject(new Error('down'))) })(viewOf, NOW)).equal(false);
   });
 });
