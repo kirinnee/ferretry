@@ -316,7 +316,9 @@ describe('the owner answers', () => {
     await allow(HELPER);
     await allow(WILLOW, 'office-box', 240, { allows: ['run', 'terminal'] });
     const before = raised.length;
-    expect(await access.ask(HELPER, ask)).toMatchObject({ kind: 'may' });
+    // The longest counts, not its own one with little left.
+    expect(await access.ask(HELPER, ask)).toMatchObject({ kind: 'may', until: access.mine(WILLOW).workers[0]?.until });
+    expect(access.under(HELPER, 'office-box', 'run')).toMatchObject({ grant: { ferret: WILLOW } });
     expect(raised).toHaveLength(before);
   });
 

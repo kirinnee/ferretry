@@ -3,6 +3,7 @@ import { defineEvent, defineState } from '@ferretry/kernel/contract';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
 import { allowsKnown } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
+import { sameLine } from './command-lines.upgrade.ts';
 import { ledgerWithAllows } from './ledger.upgrade.ts';
 import { CommandLineSchema, WorkerCardSchema } from './wire.ts';
 
@@ -68,8 +69,19 @@ export const WorkerCommandsLog = defineState({
   name: 'worker-commands',
   path: 'commands/*.jsonl',
   store: 'jsonl',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: sameLine },
   schema: CommandLineSchema,
+});
+
+/** One word for each pane that is about to come in, for some seconds ({@link WORD_LASTS_MS}). Read by that pane alone. */
+export const PaneWords = defineState({
+  name: 'pane-words',
+  path: 'pane-words/*',
+  store: 'opaque',
+  format: 1,
+  mode: 0o600,
+  onDamaged: { narrower: 'no live terminal on a worker computer can be opened; those that stand go on' },
 });
 
 /** A question, a grant or a worker's words changed. A wake-up: read the truth again. */

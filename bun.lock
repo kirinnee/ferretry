@@ -1446,6 +1446,7 @@
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-access": "workspace:*",
         "@ferretry/plugin-remotes": "workspace:*",
+        "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
         "react": "^19.0.0",

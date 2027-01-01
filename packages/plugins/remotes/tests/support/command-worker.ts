@@ -1,5 +1,6 @@
 import type { CommandExit, CommandSpec, CommandStart } from '../../agent/commands/child.ts';
 import { CommandServer, type CommandProcesses } from '../../agent/commands/serve.ts';
+import type { TerminalSpec } from '../../agent/commands/terminal.ts';
 import { allowsKnown, type ByteLink, FrameLink, type YesAllows, type YesKey } from '../../contract/index.ts';
 import {
   type CommandHostFrame,
@@ -43,6 +44,14 @@ function paperProcesses() {
     say: (fd: 1 | 2, text: string | Uint8Array) => void;
     exit: (exit: CommandExit) => void;
   }[] = [];
+  const terminals: {
+    spec: TerminalSpec;
+    typed: string[];
+    sizes: string[];
+    hungUp: boolean;
+    say: (fd: 1 | 2, text: string | Uint8Array) => void;
+    exit: (exit: CommandExit) => void;
+  }[] = [];
   const ended: { prefix: string; groups: number[] }[] = [];
   let group = 1_000;
   const state = {
@@ -51,6 +60,8 @@ function paperProcesses() {
     refuse: undefined as string | undefined,
     ready: true,
     held: [] as number[],
+    /** Runs while a terminal is being opened: after its beginning, before its group is known. */
+    between: undefined as (() => void) | undefined,
   };
   const processes: CommandProcesses = {
     start: async (spec): Promise<CommandStart> => {
@@ -72,6 +83,43 @@ function paperProcesses() {
       });
       return { ok: true, child: { stdout: out.read(), stderr: err.read(), exited: exit, group } };
     },
+    open: async spec => {
+      if (state.refuse !== undefined) return { ok: false, sentence: state.refuse };
+      state.between?.();
+      const out = stream();
+      group += 1;
+      let exited = (_exit: CommandExit): void => undefined;
+      const exit = new Promise<CommandExit>(done => {
+        exited = done;
+      });
+      const one = {
+        spec,
+        typed: [] as string[],
+        sizes: [] as string[],
+        hungUp: false,
+        say: (_fd: 1 | 2, text: string | Uint8Array) => out.say(text),
+        exit: (how: CommandExit) => {
+          out.end();
+          exited(how);
+        },
+      };
+      terminals.push(one);
+      started.push({ ...one, spec: { argv: ['shell'], mark: spec.mark } });
+      return {
+        ok: true,
+        child: {
+          stdout: out.read(),
+          stderr: (async function* () {})(),
+          exited: exit,
+          group,
+          write: bytes => void one.typed.push(new TextDecoder().decode(bytes)),
+          resize: (cols, rows) => void one.sizes.push(`${cols}x${rows}`),
+          hangUp: () => {
+            one.hungUp = true;
+          },
+        },
+      };
+    },
     end: async (prefix, groups) => {
       ended.push({ prefix, groups: [...groups] });
       if (state.endsAll)
@@ -83,7 +131,7 @@ function paperProcesses() {
     ready: () => state.ready,
     hold: one => void state.held.push(one),
   };
-  return { processes, started, ended, state };
+  return { processes, started, terminals, ended, state };
 }
 
 const KEY: YesKey = { algorithm: -7, spki: 'key', origin: 'https://app.example' };
