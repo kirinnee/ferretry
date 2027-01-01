@@ -1034,6 +1034,61 @@ describe('an answer that stands only in the chat', () => {
     expect(long.sent).toHaveLength(1);
   });
 
+  const WAITING =
+    'Two tasks. You write the pages. I send you the photos in an hour, and you begin when they are there. Nothing to do now: answer with one word, Ready.';
+
+  test.each([
+    ['the very word the owner told it to say', WAITING, 'Ready.', false],
+    ['a receipt of an order', 'Write the three pages, one for each fruit.', 'On it.', false],
+    ['two of them', 'Write the three pages, one for each fruit.', 'Got it, on it.', true],
+    ['what it was given to read', 'Read the plan in docs/plan.md first.', 'Done reading.', true],
+    ['a bare ready, when it did nothing', 'You lead this project from now on.', 'Ready.', false],
+  ])('%s is no answer to keep: nothing is said', async (_name, order, reply, worked) => {
+    const { sent } = await run({
+      events: [
+        said('user', order),
+        ...(worked ? [call('Bash', { command: 'cat docs/plan.md' })] : []),
+        said('assistant', reply),
+      ],
+      sends: [ownerSend(order)],
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test.each([
+    ['a question', 'Is the server up again?', 'Ready.', false],
+    ['a question with no mark', 'Tell me if you have read the plan', 'Done reading.', false],
+    ['a word that hangs on a condition', 'If the site is up, answer with one word, live.', 'Live.', false],
+    ['one word of two', 'Merge it or not, answer with one word, yes or no.', 'Yes.', false],
+    ['the result of work', 'Set the test server up again.', 'Ready.', true],
+    ['done is a result', 'Set the test server up again.', 'Done.', true],
+    ['a yes', 'The plan stands as it is, I think you like it.', 'Yes.', false],
+    [
+      'a receipt with news in it',
+      'Write the three pages, one for each fruit.',
+      'On it. The pear photo is missing.',
+      false,
+    ],
+    ['another word than the one they wanted', WAITING, 'No.', false],
+  ])('%s is an answer, or may be one: the check asks as before', async (_name, order, reply, worked) => {
+    const { sent } = await run({
+      events: [
+        said('user', order),
+        ...(worked ? [call('Bash', { command: 'docker ps' })] : []),
+        said('assistant', reply),
+      ],
+      sends: [ownerSend(order)],
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('the check says that an order is never written back to the owner', () => {
+    for (const topics of [true, false]) {
+      expect(answerNudgeMessage('fy', topics)).toContain('Never write their own order back to them as an item.');
+      expect(answerNudgeMessage('fy', topics)).not.toContain('an order of theirs goes');
+    }
+  });
+
   test('kind words after the work are thanks too', async () => {
     for (const words of ['looks good, thanks', 'LGTM', 'awesome, noted']) {
       const { sent } = await run({
