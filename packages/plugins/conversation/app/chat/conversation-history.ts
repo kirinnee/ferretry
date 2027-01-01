@@ -289,9 +289,10 @@ export class ConversationHistory {
 
   /**
    * THE NEW MESSAGE GOES FIRST. A chat opened again draws the rows this device kept; its live rows come over a connection of
-   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so what came after the kept
-   * rows is asked for ONCE per opened chat, over the connection that stands first. When that is more than {@link AHEAD_ROWS},
-   * the newest rows are asked for instead, once, and stand behind a gap: the message a person came back for is the last one.
+   * their own, dialled only when the first one has answered. On a slow link that is many seconds, so the newest
+   * {@link AHEAD_ROWS} rows are asked for ONCE per opened chat, over the connection that stands first. The message a person came
+   * back for is the last one, so it is asked for at once and not after a look at how much is new: that would be a second trip.
+   * Where the rows reach back to the kept ones they are the whole rest; otherwise they stand behind a gap.
    *
    * Device Sync stays the truth. This only adds rows of the same log: another epoch, a refusal, or an answer that comes after the
    * live rows changes nothing here. It says nothing about the chat being current, so the "as of" mark stays; and the live rows
@@ -302,18 +303,18 @@ export class ConversationHistory {
     const newest = this.#view.rows.findLast(row => row.damaged === undefined && !this.#holes.has(row.id));
     if (newest === undefined) return;
     this.#aheadOver = true;
-    const next = await this.#ahead({ afterId: newest.id, max: AHEAD_ROWS });
-    if (next === undefined) return;
-    // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
-    if (next.below !== 'more') {
-      if (next.rows.length > 0) this.#addAhead([newest, ...next.rows]);
+    const rows = (await this.#ahead({ max: AHEAD_ROWS }))?.rows ?? [];
+    // A kept row that changed since stands at a later version too: it is there already.
+    const later = rows.filter(row => row.id !== newest.id && older(newest.version, row.version));
+    // The page reaches back to the kept rows. The last of them goes with what follows it: the page shows that nothing stands between
+    // them, also where a version between them has no row.
+    if (rows.some(row => !older(newest.version, row.version))) {
+      if (later.length > 0) this.#addAhead([newest, ...later]);
       return;
     }
-    const last = await this.#ahead({ max: AHEAD_ROWS });
-    if (last === undefined) return;
-    // A tool's result whose call is behind the gap says nothing yet.
-    const first = last.rows.findIndex(row => row.kind !== 'tool-result');
-    if (first >= 0) this.#addAhead(last.rows.slice(first));
+    // All of it is new, so there may be more before it. A tool's result whose call is behind that gap says nothing yet.
+    const shown = later.findIndex(row => row.kind !== 'tool-result');
+    if (shown >= 0) this.#addAhead(later.slice(shown));
   }
 
   /** One page ahead of the live rows, or nothing when it says nothing about what is drawn now. */
