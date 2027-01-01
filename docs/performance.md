@@ -228,6 +228,14 @@ The wait before it, for the machine to say what it offers, ends the same way: th
 stands for a least time (`useHeldLoading`) is for the button that was pressed, never for a page: an answer after 350 ms once stood 410 ms
 behind its loader, and what the page itself reads began as late.
 
+## A page that was open before stands at the press
+
+A page of settings or options asks the machine for each of its answers, one way there and back at the least, and on a slow link seconds. So
+its last answer is kept and drawn in the turn the page is opened, the machine is asked behind it, and the new answer takes its place only
+where it differs. There is one way to do it, `useKeptRead` in `packages/app/src/kept/`; a page builds no store of its own. The Options of a
+ferret are read ahead in a quiet moment after the ferret is opened. What may be kept, and what never is, is
+[the last answers this device shows at the press](security/kept-answers.md).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
