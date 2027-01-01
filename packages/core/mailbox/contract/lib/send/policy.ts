@@ -7,7 +7,7 @@ import {
 import { queuedMessageInstruction, turnFileInstruction } from '../../turn-handoff.ts';
 import { STRUCTURED_ANSWER_RELEASED_AGENDA_KIND } from '../../answer-release.ts';
 import type { SessionSendSettings } from './settings.ts';
-import { type SendRecord } from '../../stores.ts';
+import type { SendRecord } from '../../stores.ts';
 import {
   IDLE_SEND_STATUSES,
   type SendPaneObservation,
@@ -272,13 +272,13 @@ function pasteCeilingFor(target: SendTarget, settings: SessionSendSettings): num
 }
 
 /** What is typed into a pane so the agent picks up a tracked turn. The wording is the protocol's, because the app reads it back out of the transcript (`turn-handoff.ts`). */
-export function turnInstruction(turnFile: string): string {
-  return turnFileInstruction(turnFile);
+export function turnInstruction(turnFile: string, printed = false): string {
+  return turnFileInstruction(turnFile, printed);
 }
 
 /** What is typed into a BUSY pane when the payload was too long to type. */
-export function queuedPayloadInstruction(payloadFile: string): string {
-  return queuedMessageInstruction(payloadFile);
+export function queuedPayloadInstruction(payloadFile: string, printed = false): string {
+  return queuedMessageInstruction(payloadFile, printed);
 }
 
 /**

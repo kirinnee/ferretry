@@ -92,7 +92,9 @@ describe('the refusal', () => {
   test('only the newest calls of a ferret are kept, and never one that was asked for goes', async () => {
     const w = await asked();
     for (let n = 0; n < PER_FERRET + 5; n += 1) await w.refused(call('POST', `/v1/projects/p${String(n)}/archive`, {}));
-    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain('asked already');
+    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain(
+      'asked already. It stands on their agenda: make no item',
+    );
     const first = await world().refused(call('POST', '/v1/projects/p0/archive', {}));
     await expect(w.way.ask({ code: `${String(first.bypass)}`, why: 'x' }, 'other' as FerretId, OWN)).rejects.toThrow(
       'no refused call',
@@ -136,7 +138,7 @@ describe('the card', () => {
       about: { kind: 'ferret', ref: FERRET },
     });
     expect(w.shelf.rows[0]?.raiseKey).toBe(`bypass:${FERRET}:${w.code}`);
-    expect(w.says).toContain('Go on with other work');
+    expect(w.says).toContain('make no item of yours for it, and go on with other work.');
   });
 
   test.each([
@@ -157,7 +159,7 @@ describe('the card', () => {
       'POST /v1/daemon/restart',
       '/v1/daemon/restart',
       'Wren asks for “daemon restart”',
-      'The owner is asked for “daemon restart”.',
+      'The owner is asked for “daemon restart”. It stands on their agenda: make no item of yours for it,',
     ],
     ['PUT /v1/ferrets/:ferretId/tags', '/v1/ferrets/f-2/tags', 'Wren asks for “set tags” on otis', 'on :otis.'],
     [

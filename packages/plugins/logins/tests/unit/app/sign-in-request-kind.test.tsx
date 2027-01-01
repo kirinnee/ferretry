@@ -4,14 +4,16 @@
  * Settings › Logins, at the login when the key names it, and never a field to type into.
  */
 import { describe, expect, it } from 'bun:test';
-import type { RequestCard } from '@ferretry/app';
-import { DaemonCallError } from '@ferretry/app';
+import type { RequestCard, RequestKind } from '@ferretry/app';
+import { DaemonCallError, useOptionalRouter, useRequestKinds } from '@ferretry/app';
+import { interact, mount, RouterProvider } from '@ferretry/app/testing';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import {
   loginCardOf,
   loginRows,
   loginSignInKind,
+  LoginSignInRequestSource,
 } from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
 import { ENDED_BLOCKING_URGENCY, ENDED_QUIET_URGENCY } from '../../../contract/ended-urgency.ts';
 
@@ -50,7 +52,32 @@ const row = (id: string, urgency: number, over: Record<string, unknown> = {}) =>
 const cards = async (c: ReturnType<typeof client>, open: (login: string | undefined) => void = () => undefined) =>
   await loginSignInKind(c as never, open).list();
 
+/** The kinds the window saw over one step to another page. */
+const kindsOverAStep = async (): Promise<ReadonlySet<RequestKind>> => {
+  const seen = new Set<RequestKind>();
+  let step: ((to: string) => void) | undefined;
+  const machine = client([], {}) as never;
+  function Window() {
+    step = useOptionalRouter()?.navigate;
+    const kinds = useRequestKinds('m');
+    for (const kind of kinds) seen.add(kind);
+    return <LoginSignInRequestSource client={machine} daemon="m" />;
+  }
+  const mounted = await mount(
+    <RouterProvider>
+      <Window />
+    </RouterProvider>,
+  );
+  await interact(() => step?.('/d/m/board'));
+  await mounted.unmount();
+  return seen;
+};
+
 describe('login Requests in the window', () => {
+  it('stays the same kind when the person goes to another page: a new one makes the window read it again', async () => {
+    expect((await kindsOverAStep()).size).toBe(1);
+  });
+
   it('an ended login that blocks a ferret is a card; one nobody waits for is quiet and draws none', async () => {
     const list = await cards(
       client([row('A1', ENDED_BLOCKING_URGENCY), row('A2', ENDED_QUIET_URGENCY)], {

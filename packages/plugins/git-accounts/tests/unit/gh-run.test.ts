@@ -748,6 +748,19 @@ describe('what is refused is answered with a sentence, audited as refused, and n
   });
 });
 
+test('nothing in a call opens a closed row: a person who writes the yes into the body is refused, and nothing runs', async () => {
+  const { root } = projectFolder();
+  const world = await boot({ projects: [linked(root)] });
+  const body = { cwd: root, argv: ['project', 'item-add', '1'] };
+  for (const more of [{ letThrough: true }, { personMerge: true }, { yes: true }, { ferret: 'F12' }]) {
+    expect((await world.request('POST', '/v1/git-accounts/gh/run', { ...body, ...more })).status).toBe(400);
+    const push = { argv: ['git@github.com', "git-receive-pack 'acme/app'"], ...more };
+    expect((await world.request('POST', '/v1/git-accounts/ssh/check', push)).status).toBe(400);
+  }
+  expect((await world.request('POST', '/v1/git-accounts/gh/run', body)).json()).toHaveProperty('refused');
+  expect(world.calls).toEqual([]);
+});
+
 describe('who may ask, and for which folder', () => {
   const { root } = projectFolder();
 

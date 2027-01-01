@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps, type ChosenFerretAccount } from '@ferretry/core-ferrets/contract';
 import { ensureDom, WithSlotPanels } from '@ferretry/app/testing';
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useEffect, useRef } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { run, runAsync } from '../support/react.ts';
 import { page, type Harness, type PageOptions } from './page-support.tsx';
@@ -12,9 +12,12 @@ const box = (): MessageBoxSlotProps => {
   if (holder.props === undefined) throw new Error('the box was not drawn');
   return holder.props;
 };
-/** A stand-in for Conversation's box: it keeps the props the page handed it and draws a marker. */
+/** A stand-in for Conversation's box: it keeps the props the page handed it, tells its files once it stands and draws a marker. */
 const stub = (props: Record<string, unknown>): ReactNode => {
-  holder.props = props as unknown as MessageBoxSlotProps;
+  const given = props as unknown as MessageBoxSlotProps;
+  holder.props = given;
+  const told = useRef(given.onFiles);
+  useEffect(() => told.current?.([]), []);
   return <section data-stub-box="" />;
 };
 const wrapped =
@@ -108,6 +111,23 @@ describe('the New ferret page and the message box slot', () => {
     const h = open();
     ready(h);
     run(() => startButton(h)?.props.onClick());
+    expect(box().sendFromHost).toBe(1);
+    expect(posts(h)).toHaveLength(0);
+  });
+
+  it('a press while the box is still on its way is kept, and reaches the box once it stands', () => {
+    // Its code is not here yet: the slot is there and the box draws nothing.
+    const h = page({
+      wrap: wrapped(props => {
+        holder.props = props as unknown as MessageBoxSlotProps;
+        return null;
+      }),
+    });
+    ready(h);
+    run(() => startButton(h)?.props.onClick());
+    // What a box that comes now sees first is no press; the press follows when it says that it stands.
+    expect(box().sendFromHost).toBe(0);
+    run(() => box().onFiles?.([]));
     expect(box().sendFromHost).toBe(1);
     expect(posts(h)).toHaveLength(0);
   });
