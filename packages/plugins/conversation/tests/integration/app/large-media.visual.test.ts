@@ -7,13 +7,15 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ApiError, errorResponse, type ApiResponse } from '@ferretry/kernel/contract';
 import { answerRecords } from '@ferretry/kernel/session';
 import { bareMediaName, mediaAnswer, MEDIA_CHUNK_BYTES, mediaTypeOf } from '@ferretry/core-ferrets/contract';
 import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { drawnStyles, runStyleBuild } from '../../../app/vite-durian.ts';
 import { THREE_MIB, toneWav } from './support/large-media-assets.ts';
 
 const packageRoot = import.meta.dir;
@@ -22,6 +24,15 @@ const SCENE_CSS = `
   html, body, #root { margin: 0; }
   .scene-pad { box-sizing: border-box; padding: 16px; max-width: 760px; margin: 0 auto; }
 `;
+
+/**
+ * Durian's own sheets, as the app's build keeps them: a scene is built without them. They give the player's wave its size. Without them the
+ * canvas took its size from its own pixels, two for each of the page's here, and doubled at every painting until the page stood still.
+ */
+const durianCss = (): string => {
+  const css = runStyleBuild(dirname(createRequire(import.meta.url).resolve('durian-markdown/package.json')));
+  return `${drawnStyles(css)}\n${drawnStyles(css, 'late')}`;
+};
 
 const FILE = 'GET /v1/ferrets/:ferretId/fs/file';
 const MEDIA = 'GET /v1/ferrets/:ferretId/fs/media';
@@ -121,7 +132,7 @@ beforeAll(async () => {
   // A working-tree file reads through the same JSON route and has no streamed one.
   files.set('tree-clip.wav', files.get('song.wav') as Uint8Array);
   const { css, js } = await build();
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${durianCss()}</style><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -229,6 +240,12 @@ describe('a media file over the JSON read, in a real browser', () => {
       expect(files.get('song.wav')?.byteLength).toBeGreaterThanOrEqual(THREE_MIB);
       await settled(tab);
       const read = await playAndSeek(tab, '.dh-doc audio');
+      // The wave is painted in the box it stands in: one that grows holds the page, and then every wait above runs out.
+      const wave = await tab
+        .locator('.dh-doc .am-wave')
+        .evaluate(box => ({ box: box.clientWidth, drawn: (box.querySelector('canvas') as HTMLCanvasElement).width }));
+      expect(wave.box).toBeGreaterThan(0);
+      expect(wave.drawn).toBe(wave.box * viewport.deviceScaleFactor);
       expect(read.error).toBeNull();
       expect(read.duration).toBeGreaterThan(90);
       expect(read.advanced).toBeGreaterThan(0.3);

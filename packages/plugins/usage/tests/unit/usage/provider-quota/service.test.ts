@@ -120,6 +120,45 @@ describe('ProviderQuotaService — when it reads', () => {
     should(service.peek('glm')).equal(reading);
   });
 
+  it('should ask the provider of no login that is switched off, by a look or by the steady round, and keep its last number', async () => {
+    // Arrange: both are read once, then one is switched off.
+    const rows = [GLM, DEEPSEEK];
+    const answers = new ScriptedAuthorizer(url => ({
+      kind: 'completion',
+      payload: url.includes('deepseek') ? DEEPSEEK_BALANCE : ZAI_QUOTA,
+    }));
+    const { service, authorizer, clock } = harness(rows, answers);
+    await service.watch();
+    const last = service.peek('glm');
+    rows[0] = { ...GLM, disabled: true };
+    authorizer.calls.length = 0;
+
+    // Act
+    clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+    await service.watch();
+    clock.now += PROVIDER_QUOTA_MIN_INTERVAL_MS;
+    const steady = await service.readLogin('glm');
+
+    // Assert
+    should(authorizer.calls.map(call => call.loginId)).deepEqual(['ds']);
+    should(steady).equal(true);
+    should(service.peek('glm')).equal(last);
+
+    // Switched on again, the next look asks it.
+    rows[0] = GLM;
+    await service.watch();
+    should(authorizer.calls.map(call => call.loginId)).containEql('glm');
+  });
+
+  it('should call a login that is switched off and was never read no failure, so the steady round does not wait longer once it is on', async () => {
+    const { service, authorizer } = harness([{ ...GLM, disabled: true }]);
+
+    const steady = await service.readLogin('glm');
+
+    should(steady).equal(true);
+    should(authorizer.calls).be.empty();
+  });
+
   it('should refresh only the named steady-read login within its 15-second cadence tolerance', async () => {
     const { service, authorizer, clock } = harness([GLM, DEEPSEEK]);
     await service.readLogin('glm');
