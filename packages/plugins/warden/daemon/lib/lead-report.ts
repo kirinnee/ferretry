@@ -139,8 +139,11 @@ export type LeadCause =
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
       readonly nudgeUnproven?: true;
-      /** The sweep saw it frozen and the stuck ladder has not touched it (it may not, or it was refused). */
+      /** The sweep saw it hang and the stuck ladder has not touched it (it may not, or it was refused). */
       readonly untouched?: true;
+      /** With `untouched`: how it hangs, where it is not simply frozen, and what was seen of it (since when, what stands still). */
+      readonly hangs?: 'command' | 'thinking';
+      readonly seen?: string;
       /** The guarded restart stopped without a new launch, or its effect could not be established. */
       readonly restart?: 'stopped' | 'unknown' | 'refused';
       readonly restartWhy?: string;
@@ -624,6 +627,12 @@ export const tellsOfStop = (cause: LeadCause): boolean =>
   cause.kind === 'unanswered' &&
   (cause.stopped || cause.stopUnknown === true || (cause.restart !== undefined && cause.restart !== 'refused'));
 
+const HANGS_HOW = {
+  frozen: 'does not answer',
+  command: 'is stuck in a command',
+  thinking: 'has been thinking for a long while and writes nothing',
+} as const;
+
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
   if (cause.stopUnknown === true)
     return {
@@ -661,8 +670,11 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} does not answer. The Warden did nothing to it.`,
-      why: 'It is in the middle of a turn and has shown no output, token or command progress for a long while.',
+      happened: `${ferret.name} ${HANGS_HOW[cause.hangs ?? 'frozen']}. The Warden did nothing to it.`,
+      why:
+        cause.seen === undefined
+          ? 'It is in the middle of a turn and has shown no output, token or command progress for a long while.'
+          : `Seen: ${cause.seen}.`,
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         LEAVE_IT_RUNNING(ferret),

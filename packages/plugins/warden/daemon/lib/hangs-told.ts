@@ -41,11 +41,16 @@ interface HangMark {
   readonly command: string;
   /** When the owner's item of this hang buzzed; `quiet`: it was written without, beside another one's alert. Empty: there is none yet. */
   readonly rang: string;
+  /** `runs`: with no command under it, the clock of its harness ran on while it hung (a long thought), so that clock is no life either. */
+  readonly clock: string;
 }
 
 /** Ferrets that hang together are one alert: an item this soon after another one's alert stands there quietly. A full machine makes just this. */
 export const ONE_ALERT_MS = 10 * 60_000;
 const QUIET = 'quiet';
+
+/** A counter that rose this short a while before the mark was running as the hang was told. */
+const CLOCK_RUNS_MS = 2 * 60_000;
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
@@ -56,6 +61,7 @@ const readMark = ([
   wroteAt = '',
   command = '',
   rang = '',
+  clock = '',
 ]: readonly string[]): HangMark => ({
   at,
   by: by === 'seen' ? 'seen' : 'told',
@@ -63,7 +69,18 @@ const readMark = ([
   wroteAt,
   command,
   rang,
+  clock,
 });
+
+const written = ({ at, by, launch, wroteAt, command, rang, clock }: HangMark): readonly string[] => [
+  at,
+  by,
+  launch,
+  wroteAt,
+  command,
+  rang,
+  clock,
+];
 
 /** Whether the ferret showed life since the mark, ended, or was started again. */
 export function hangIsOver(mark: Omit<HangMark, 'by' | 'rang'>, now: HangSigns, turnBefore?: string): boolean {
@@ -71,12 +88,14 @@ export function hangIsOver(mark: Omit<HangMark, 'by' | 'rang'>, now: HangSigns, 
   if (!now.runs || now.atRest) return true;
   const since = (at: string | undefined, before: string): boolean =>
     (instantMs(at) ?? -Infinity) > (instantMs(before) ?? Infinity);
-  // The harness shows its own clock while a command runs, also a stuck one: under the very command of the mark only tokens are life.
+  // The harness shows its own clock while a command runs, also a stuck one, and while it thinks: under the very command of the mark, and
+  // where that clock ran already as it was marked, only tokens are life.
   const isSameCommand = now.command !== undefined && now.command === mark.command;
+  const clockSaysNothing = isSameCommand || mark.clock === 'runs';
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(isSameCommand ? now.tokensAt : now.countedAt, mark.at) ||
+    since(clockSaysNothing ? now.tokensAt : now.countedAt, mark.at) ||
     (!isSameCommand && since(now.commandAt, mark.at)) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
@@ -115,15 +134,25 @@ export class HangsTold {
     if (signs.turn !== undefined && !this.turns.has(ferret)) this.turns.set(ferret, signs.turn);
     await this.change(marks => {
       const before = marks[ferret];
-      if (before === undefined)
+      if (before === undefined) {
+        const now = this.ports.nowIso();
+        const ran = (instantMs(now) ?? Infinity) - (instantMs(signs.countedAt) ?? -Infinity) <= CLOCK_RUNS_MS;
+        const clock = signs.command === undefined && ran ? 'runs' : '';
         return {
           ...marks,
-          [ferret]: [this.ports.nowIso(), by, signs.launch ?? '', signs.wroteAt ?? '', signs.command ?? ''],
+          [ferret]: written({
+            at: now,
+            by,
+            launch: signs.launch ?? '',
+            wroteAt: signs.wroteAt ?? '',
+            command: signs.command ?? '',
+            rang: '',
+            clock,
+          }),
         };
-      const { at, by: first, launch, wroteAt, command, rang } = readMark(before);
-      return first === 'told' || by === 'seen'
-        ? marks
-        : { ...marks, [ferret]: [at, by, launch, wroteAt, command, rang] };
+      }
+      const mark = readMark(before);
+      return mark.by === 'told' || by === 'seen' ? marks : { ...marks, [ferret]: written({ ...mark, by }) };
     });
   }
 
@@ -132,7 +161,7 @@ export class HangsTold {
    * or less after the alert of another ferret that hangs. `write` answers whether the item was made now; only then is it remembered.
    */
   async item<T>(ferret: string, write: (buzzes: boolean) => Promise<T>, made: (written: T) => boolean): Promise<T> {
-    const written = this.items.then(async () => {
+    const item = this.items.then(async () => {
       const now = this.ports.nowIso();
       const marks = await this.ports.memory.read();
       const first = (marks[ferret] === undefined ? '' : readMark(marks[ferret]).rang) === '';
@@ -142,16 +171,15 @@ export class HangsTold {
       if (first && made(answer)) await this.rings(ferret, buzzes ? now : QUIET).catch(() => undefined);
       return answer;
     });
-    this.items = written.catch(() => undefined);
-    return await written;
+    this.items = item.catch(() => undefined);
+    return await item;
   }
 
   private async rings(ferret: string, rang: string): Promise<void> {
     await this.change(marks => {
       const before = marks[ferret];
       if (before === undefined) return marks;
-      const { at, by, launch, wroteAt, command } = readMark(before);
-      return { ...marks, [ferret]: [at, by, launch, wroteAt, command, rang] };
+      return { ...marks, [ferret]: written({ ...readMark(before), rang }) };
     });
   }
 
