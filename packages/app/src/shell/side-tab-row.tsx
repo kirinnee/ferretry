@@ -6,6 +6,7 @@
  */
 import { ChevronLeft, ChevronRight, LayoutGrid, Maximize2, Minimize2, Plus, X } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { readAskBeforeClosing } from '../ui/ask-before-closing.ts';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
@@ -100,8 +101,21 @@ export function SideTabRow({
   }, [vertical]);
   const tabsSignature = tabs.map(tab => tab.key + tab.label).join('\u0000');
   const keysSignature = tabs.map(tab => tab.key).join('\u0000');
+  // The observer tells of a row at once when it begins to watch it, after the browser's own layout: looking earlier would make it lay out the whole
+  // page for this row alone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for tabs added, removed or renamed
-  useLayoutEffect(measure, [measure, tabsSignature]);
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (element === null || vertical) return;
+    if (typeof ResizeObserver === 'undefined') {
+      measure();
+      return;
+    }
+    // At once, so that the picture the browser is about to draw has the arrows in it.
+    const observer = new ResizeObserver(() => flushSync(measure));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [measure, vertical, tabsSignature]);
   useEffect(() => {
     const element = row.current;
     if (element === null || vertical) return;
@@ -114,12 +128,9 @@ export function SideTabRow({
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     element.addEventListener('scroll', measure, { passive: true });
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(element);
     return () => {
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('scroll', measure);
-      observer?.disconnect();
     };
   }, [vertical, measure]);
   const scrollBy = (direction: -1 | 1): void =>

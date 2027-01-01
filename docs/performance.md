@@ -228,6 +228,7 @@ The wait before it, for the machine to say what it offers, ends the same way: th
 stands for a least time (`useHeldLoading`) is for the button that was pressed, never for a page: an answer after 350 ms once stood 410 ms
 behind its loader, and what the page itself reads began as late.
 
+<<<<<<< 42d415969fba830233bd11818dadc92558acdbbe
 <<<<<<< 7c2901373dfb532437166f76160b05bf0c85ade5
 ## A page that was open before stands at the press
 
@@ -259,6 +260,15 @@ than sixteen pieces only the part near the reader is ever drawn.
 The line a person reads does not move while older pieces take their room above it. Safari does not hold it by itself, so the chat does
 (`hold-line.tsx`).
 >>>>>>> cd82d6ea9c71a4300a192516a541775a343d60e2
+=======
+## The page is laid out once, not once for each who asks
+
+A browser that is asked for a width right after the page changed lays the whole page out before it answers. At an opening of a chat three
+such questions stood one behind the other, each after a change of its own: on a phone page with a slow processor they took a third of the time to
+the first word. The width of the window is read once for the whole page and then only when it crosses a border that matters
+(`useLayoutMode` in `packages/app/src/ui/hooks/use-layout-mode.ts`). The row of tabs waits for the browser's own layout to learn which of its ends
+hide more tabs (`packages/app/src/shell/side-tab-row.tsx`).
+>>>>>>> 2b6ad67d30a2f9e52ece485b5dc847c3bcb187f5
 
 ## A new message draws itself alone
 
