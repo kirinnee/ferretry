@@ -246,10 +246,9 @@ describe('renderLoginRow — the last quota of a resting login', () => {
       NOW,
     ).find(line => line.includes('Usage:'));
 
-  it('says its age, and no old number of a window that refilled since; any other login is as it was', () => {
-    should(usageOf('refresh_due')).equal(
-      '  Usage: 5-hour refilled since, as far as we know · weekly 99% used (read 9 hours ago)',
-    );
-    should(usageOf('ready')).equal('  Usage: 5-hour 18% used · weekly 99% used');
+  it('says its age, and no old number of a window that refilled since, resting or not', () => {
+    const said = /^ {2}Usage: 5-hour refilled at .+, not read since · weekly 99% used, read 9 h ago$/u;
+    should(usageOf('refresh_due')).match(said);
+    should(usageOf('ready')).match(said);
   });
 });
