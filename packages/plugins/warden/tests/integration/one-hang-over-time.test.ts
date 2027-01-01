@@ -119,14 +119,23 @@ describe('one hang over a longer time', () => {
     await watch(w, 40);
     const before = (await w.typedTo('boss')).length;
     w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
-    for (let look = 1; look <= 20; look += 1) {
-      const pane = `${prints(look)}\n✢ Running… (${String(40 + look)}s · ↓ 1.2k tokens · esc to interrupt)`;
-      w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: true, subprocessKey: 'pid:2' };
-      await w.pass(30);
-      if (look % 2 === 0) await w.sweep();
-    }
+    let look = 0;
+    const runs = async (looks: number): Promise<void> => {
+      for (const end = look + looks; look < end; ) {
+        look += 1;
+        const pane = `${prints(look)}\n✢ Running… (${String(look)}m 5s · ↓ 1.2k tokens · esc to interrupt)`;
+        w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: true, subprocessKey: 'pid:2' };
+        await w.pass(30);
+        if (look % 2 === 0) await w.sweep();
+      }
+    };
+    await runs(20);
     should((await w.typedTo('boss')).slice(before)).eql([]);
     should(await w.items()).eql([]);
+    if (prints(1) !== '') return;
+    // Silent for good: that is a hang of its own, and its lead hears of it once.
+    await runs(180);
+    should((await w.typedTo('boss')).slice(before)).have.length(1);
   });
 
   it.each([
