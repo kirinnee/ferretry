@@ -6,7 +6,7 @@
  * The flow screen is Onboarding's own (a tests-only carve-out in `context-imports`); the page is this plugin's own, placed in
  * the `onboarding.step` slot with its own deps (the harness shell has no daemon list for the panel's client wiring).
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, type ReactNode } from 'react';
 import onboardingApp from '@ferretry/plugin-onboarding/app';
@@ -15,7 +15,9 @@ import {
   deviceViewHarness,
   ensureDom,
   fakeReachRow,
+  installManualClock,
   interact,
+  type ManualClock,
   type Mounted,
   mount,
   must,
@@ -89,9 +91,17 @@ function machine(declines: number, hold?: Promise<void>) {
 }
 
 let view: Mounted | undefined;
+// The flow draws its cover 120 ms after a page that is not ready yet, and on a full computer the page's first answer comes later than that. On this
+// clock that wait never runs out by itself.
+let clock: ManualClock | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
+  clock?.restore();
+  clock = undefined;
 });
 
 /** The real flow screen, with the real Warden page placed in the `onboarding.step` slot. */
