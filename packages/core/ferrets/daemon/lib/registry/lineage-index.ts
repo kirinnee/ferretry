@@ -251,6 +251,7 @@ export class LineageIndex {
    * the flag, and is dropped with it). Unknown ids answer false.
    */
   setArchived(id: FerretId, archived: boolean, info?: ArchiveInfo): boolean {
+    if (!archived) require('node:fs').appendFileSync('/tmp/wende-who-wakes.txt', `${new Date().toISOString()} ${id} FLAG CLEARED\n${new Error('who').stack}\n\n`);
     const before = this.rows.get(id);
     // A purged ferret never comes back: the tombstone is final (CORE-20).
     if (before === undefined || before.purge !== undefined) return false;

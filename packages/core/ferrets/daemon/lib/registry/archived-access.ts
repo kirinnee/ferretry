@@ -57,6 +57,7 @@ export function archivedAccess(deps: {
     if (deps.registry.get(ferret) !== undefined || !deps.registry.lineage.isArchived(ferret)) return;
     // The session store's own record first; a session whose documents cannot be read keeps its archive flag (its next write
     // retries it), and the ferret is brought back all the same: a call that needs it must find its record.
+    (await import('node:fs')).appendFileSync('/tmp/wende-who-wakes.txt', `${new Date().toISOString()} ${ferret} ${method}\n${new Error('who').stack}\n\n`);
     await deps.retain(ferret).catch(() => undefined);
     await deps.revive(ferret);
     // A purge that began while the ferret was being brought back wins: the write finds it gone, loudly, never half-alive.
@@ -106,6 +107,7 @@ export function revivingService<Service extends object>(
         const named = starts
           ? (args[0] as { parent?: FerretId } | undefined)?.parent
           : (args[0] as FerretId | undefined);
+        if (typeof named === 'string') (await import('node:fs')).appendFileSync('/tmp/wende-who-calls.txt', `${new Date().toISOString()} ${named} ${name}\n${new Error('who').stack}\n\n`);
         if (typeof named === 'string') await reviveForWrite(named, 'POST');
         return await Reflect.apply(member, target, args);
       };
