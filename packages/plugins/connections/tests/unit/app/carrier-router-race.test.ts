@@ -17,7 +17,7 @@ import { BUSY_RETRIES_MAX } from '../../../app/lib/keepalive-timing.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
 import type { PairedDaemon } from '@ferretry/app';
-import { carriedOver, promptBusyRetries, rig } from '../../support/router-rig.ts';
+import { armed, carriedOver, promptBusyRetries, type Rig, rig, until } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const RELAY = 'wss://relay.example';
@@ -35,10 +35,15 @@ const request = { method: 'GET', path: '/v1/carriers' } as const;
 const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 15));
 const noHistory = () => ({ machineRtt: new MachineRttLog(null) });
 const hostsOf = (urls: readonly string[]): string[] => urls.map(url => new URL(url).host);
+/** The tunnel is dialled and the relay's head start is armed: only now does firing it by hand start anything. */
+const racing = (r: Rig): Promise<void> => until(armed(r.timers, HEAD_START_MS), 'the head start to be armed');
+/** `host` was dialled `times` times. */
+const dialled = (r: Rig, host: string, times = 1): Promise<void> =>
+  until(() => hostsOf(r.network.dialled).filter(one => one === host).length >= times, `${host} to be dialled`);
 
 /** Sockets whose events are held until `release(host)`: a daemon that answers when a test says it does. */
 function held(hosts: readonly string[]) {
-  const gates = new Map<string, { open: boolean; queue: (() => void)[] }>();
+  const gates = new Map<string, { open: boolean; frames: number; queue: (() => void)[] }>();
   const closed: string[] = [];
   const factory =
     (network: { openSocket: (url: string) => BrowserSocket }) =>
@@ -46,7 +51,7 @@ function held(hosts: readonly string[]) {
       const host = new URL(url).host;
       const inner = network.openSocket(url);
       if (!hosts.includes(host)) return inner;
-      const gate = gates.get(host) ?? { open: false, queue: [] };
+      const gate = gates.get(host) ?? { open: false, frames: 0, queue: [] };
       gates.set(host, gate);
       const run = (fn: () => void): void => (gate.open ? fn() : void gate.queue.push(fn));
       const socket: BrowserSocket = {
@@ -62,13 +67,19 @@ function held(hosts: readonly string[]) {
         },
       };
       inner.onopen = () => run(() => socket.onopen?.());
-      inner.onmessage = event => run(() => socket.onmessage?.(event));
+      inner.onmessage = event => {
+        gate.frames += 1;
+        run(() => socket.onmessage?.(event));
+      };
       inner.onclose = event => run(() => socket.onclose?.(event));
       return socket;
     };
   return {
     factory,
     closed,
+    /** The daemon behind `host` has answered, and its first frame waits here for `release`. */
+    answered: (host: string): Promise<void> =>
+      until(() => (gates.get(host)?.frames ?? 0) > 0, `the first frame of ${host} to be held`),
     release: (host: string): void => {
       const gate = gates.get(host);
       if (gate === undefined) return;
@@ -160,7 +171,7 @@ describe('while nothing has carried yet', () => {
     r.router.subscribe(() => (told += 1));
     expect(r.router.connecting(r.fx.daemonId)).toBe(false);
     const pending = ask();
-    await pause();
+    await racing(r);
     expect(r.router.connecting(r.fx.daemonId)).toBe(true);
     expect(told).toBe(1);
     r.timers.fireExactly(HEAD_START_MS);
@@ -176,7 +187,7 @@ describe('while nothing has carried yet', () => {
   test('a walk closed before it found anything stops being "connecting", and says so', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'silent' } });
     void ask();
-    await pause();
+    await racing(r);
     expect(r.router.connecting(r.fx.daemonId)).toBe(true);
     r.fx.layer.close();
     r.router.clearDaemon(r.fx.daemonId);
@@ -205,7 +216,7 @@ describe('a healthy tunnel and a stalled one', () => {
   test('(b) a stalled tunnel: the relay is dialled at the head start, carries, and the tunnel is named slower — not failed', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
     const pending = ask();
-    await pause();
+    await racing(r);
     expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
     expect(r.timers.pending.map(timer => timer.ms)).toContain(HEAD_START_MS);
 
@@ -266,9 +277,9 @@ describe('replay safety: only the leg whose first frame came first speaks', () =
       network => gate.factory(network),
     );
     const pending = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
-    await pause();
+    await Promise.all([gate.answered(TUNNEL_HOST), gate.answered(RELAY_HOST)]);
     expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
 
     // Both daemons answer in one turn: the tunnel's frame is first.
@@ -294,9 +305,9 @@ describe('replay safety: only the leg whose first frame came first speaks', () =
       network => gate.factory(network),
     );
     const pending = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
-    await pause();
+    await Promise.all([gate.answered(TUNNEL_HOST), gate.answered(RELAY_HOST)]);
     gate.release(RELAY_HOST);
     gate.release(TUNNEL_HOST);
     expect(await pending).toBe(200);
@@ -325,10 +336,12 @@ describe('(e) the winner fails before the daemon accepts it', () => {
       [RELAY_HOST]: { kind: 'impostor', answer: async () => undefined },
     });
     const pending = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
-    await pause();
     // The relay won (its `ready`), failed, and the closed tunnel is dialled again: it is still silent, so the walk goes on.
+    // Fired sooner, the deadline would end nothing: the second dial would arm its own afterwards and wait for ever.
+    await dialled(r, TUNNEL_HOST, 2);
+    await until(armed(r.timers, TUNNEL_DEADLINE_MS, 2), "the second tunnel dial's deadline to be armed");
     r.timers.fire(TUNNEL_DEADLINE_MS);
     await pending;
     expect(hostsOf(r.network.dialled).filter(host => host === TUNNEL_HOST).length).toBe(2);
@@ -346,9 +359,9 @@ describe('(f) a session ended mid-race closes every socket it holds', () => {
       network => gate.factory(network),
     );
     const pending = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
-    await pause();
+    await dialled(r, RELAY_HOST);
     expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
 
     r.router.clearDaemon(r.fx.daemonId);
@@ -368,7 +381,7 @@ describe('(g) choices that have nothing to race', () => {
       true,
     );
     const pending = ask();
-    await pause();
+    await until(armed(r.timers, TUNNEL_DEADLINE_MS), "the tunnel's deadline to be armed");
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
     r.timers.fire(TUNNEL_DEADLINE_MS);
@@ -403,7 +416,7 @@ describe('Auto races the tunnel and the relay after direct and WebRTC', () => {
       true,
     );
     const pending = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
     expect(await pending).toBe(200);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
@@ -415,7 +428,7 @@ describe('the remembered winner, within one page (the sticky winner: carrier-sti
   test('a remembered relay is tried alone: a dead tunnel does not add its head start to every request', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
     const first = ask();
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
     expect(await first).toBe(200);
     const dialledBefore = r.network.dialled.length;
@@ -518,7 +531,7 @@ describe('(h) a full relay in a race that nothing else can win is dialled again,
       (_fx, _network, timers) => ({ ...noHistory(), chosen: () => false, ...promptBusyRetries(timers) }),
     );
     const pending = (await r.connect())?.request(request);
-    await pause();
+    await racing(r);
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
     gate.release(TUNNEL_HOST);
@@ -543,7 +556,7 @@ describe('(i) a winner that says ready and then goes silent', () => {
       network => gate.factory(network),
     );
     const pending = ask();
-    await pause();
+    await gate.answered(TUNNEL_HOST);
     gate.release(TUNNEL_HOST);
     await pause();
     // The tunnel won the race and holds the session; the relay was never dialled, and the request has no answer yet.

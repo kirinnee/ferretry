@@ -184,9 +184,22 @@ export function PeerMessageRow({
   );
 }
 
-export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptEntry; readonly rhythm: Rhythm }) {
+export function SystemNoticeRow({
+  entry,
+  rhythm,
+  folds = false,
+}: {
+  readonly entry: TranscriptEntry;
+  readonly rhythm: Rhythm;
+  /** Ferretry's own notice: what follows the first paragraph is for the agent. Left out, all of it stands there. */
+  readonly folds?: boolean;
+}) {
   const framed = stripFraming(entry.text);
   const surface = useReferenceSurface();
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  // As for a notice that came through a file: the first paragraph is what a person reads, what follows a blank line is for the agent.
+  const { headline, details } = folds ? splitFerretryNotice(framed.body) : { headline: framed.body, details: null };
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -197,8 +210,24 @@ export function SystemNoticeRow({ entry, rhythm }: { readonly entry: TranscriptE
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={framed.body} {...surface} />
+      <Markdown className="fy-system-text" text={details === null ? framed.body : headline} {...surface} />
+      {details === null ? null : (
+        <button
+          aria-controls={detailId}
+          aria-expanded={open}
+          className="fy-system-details"
+          onClick={() => setOpen(current => !current)}
+          type="button"
+        >
+          {open ? 'Hide' : 'Show'}
+        </button>
+      )}
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
+      {open && details !== null ? (
+        <div className="fy-system-detail" data-system-detail="" id={detailId}>
+          <p>{details}</p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -362,7 +391,7 @@ const partOf = (feature: string, body: string): string =>
 /**
  * Any message Ferretry itself typed into a ferret's chat — a Warden nudge, an agenda reminder, a delivery
  * notice — as one compact system line: the part of Ferretry's icon, its name, one line of what it said, and
- * the rest behind "Show". Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
+ * the rest behind "Show". What the owner said to a request stands there whole, on as many lines as it takes. Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
  */
 export function FerretryMessageRow({
   entry,
@@ -379,7 +408,7 @@ export function FerretryMessageRow({
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
   const { body } = stripFraming(text);
-  const { line, long } = ferretryLine(body);
+  const { line, more, whole } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -389,13 +418,13 @@ export function FerretryMessageRow({
       {...rhythm}
     >
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text" data-system-more={long ? '' : undefined}>
+      <span className="fy-system-text" data-system-more={more !== undefined && whole !== true ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
           Ferretry · {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>
-        {long ? (
+        {more === undefined ? null : (
           <>
             <span aria-hidden="true"> · </span>
             <button
@@ -408,12 +437,12 @@ export function FerretryMessageRow({
               {open ? 'Hide' : 'Show'}
             </button>
           </>
-        ) : null}
+        )}
       </span>
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
-      {open ? (
+      {open && more !== undefined ? (
         <div className="fy-system-detail" data-ferretry-detail="" data-system-detail="" id={detailId}>
-          <p>{stripFraming(text).body}</p>
+          <p>{more}</p>
         </div>
       ) : null}
     </div>

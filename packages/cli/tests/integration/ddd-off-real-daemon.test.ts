@@ -11,7 +11,7 @@ setDefaultTimeout(120_000);
 describe('ddd off, as it arrives', () => {
   let daemon: RealDaemon;
   beforeAll(async () => {
-    daemon = await bootShop('');
+    daemon = await bootShop('plugins:\n  ddd: off\n');
     writeFileSync(join(dirname(daemon.home), 'shop', 'CONTEXTS.yaml'), SHOP);
   });
   afterAll(async () => await daemon?.dispose());

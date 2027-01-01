@@ -166,8 +166,33 @@ export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
 // biome-ignore lint/suspicious/noEmptyInterface: filled by Gate's contract through declaration merging.
 export interface CallStanding {}
 
+/**
+ * A no that is a plain answer (`{refused: "…"}` with a 200) and that a person's own call would not get. The door says so with
+ * {@link CallContext.wouldPass}, and a ferret is offered the way to ask, as for a 403 (docs/bypass.md).
+ */
+export interface PersonWouldPass {
+  /** The act as the end of "wren asks …": `to run “gh label delete old”`. */
+  readonly act: string;
+  /** What a yes means, in one sentence. */
+  readonly words?: string;
+  /**
+   * What the person who presses Allow must hold. It is asked of THEIR call, as at a door that only a person may use: their grants, the unlock and
+   * the passkey of their device.
+   */
+  readonly capability: CapabilityDemand;
+  /**
+   * What the yes does, once, behind that question; it is handed the call of the person. It lives in memory alone: no address, header or body
+   * leads here. It writes its own line in the security log.
+   */
+  readonly run: RouteHandler;
+  /** The longest sentence the client of this door takes: the refusal is cut before the line that asks is. */
+  readonly longest: number;
+}
+
 /** The handler's context: the request, its raw params, and Gate's standing (today's `RouteContext`, §7.1). */
 export type CallContext<Standing extends object = CallStanding> = {
+  /** Said by a door that answers `{refused}`: the same call by a person would go through. Nothing else changes. */
+  readonly wouldPass?: (yes: PersonWouldPass) => void;
   readonly request: ApiRequest;
   /** Path parameters, RAW. Decode with `decodeParameter`. */
   readonly params: RouteParameters;

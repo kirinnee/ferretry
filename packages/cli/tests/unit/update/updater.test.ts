@@ -1582,7 +1582,7 @@ describe('DaemonUpdater — consent', () => {
     const script = harness('homebrew', { midTurn: [1] });
     await script.run({ report: '/r.json', yes: true });
     should(script.out.text).match(
-      /one ferret is mid-turn\. On most Linux computers every ferret but a Kiro one goes on through the restart; .+ can lose the turn they are in; .+ Ferretry calls made meanwhile wait for the daemon to come back/u,
+      /one ferret is mid-turn\. Your ferrets keep working\. Only Ferretry itself is away for about a minute\. .+ Ferretry calls made meanwhile wait for the daemon to come back/u,
     );
     should(script.report().outcome).equal('succeeded');
     const terminal = harness('homebrew', { midTurn: [2], interactive: true, answers: ['y'] });
@@ -1591,7 +1591,7 @@ describe('DaemonUpdater — consent', () => {
       'Update fyd 1.2.3 → 1.3.0 via Homebrew cask kirinnee/ferretry/ferretry? [y/N]',
     ]);
     should(terminal.out.text).match(
-      /2 ferrets are mid-turn\. On most Linux computers every ferret but a Kiro one goes on through the restart/u,
+      /2 ferrets are mid-turn\. Your ferrets keep working\. Only Ferretry itself is away for about a minute\./u,
     );
     should(terminal.report().outcome).equal('succeeded');
   });
