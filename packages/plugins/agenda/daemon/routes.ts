@@ -36,9 +36,7 @@ import {
   AgendaOpenPageSchema,
   AgendaOpenQuerySchema,
   DaemonAgendaActionSchema,
-  DaemonAgendaAnswerSchema,
   DAEMON_AGENDA_ID,
-  DaemonAgendaSchema,
   isCardAsk,
   NoticesActedSchema,
   NoticesActSchema,
@@ -59,7 +57,12 @@ import { waitingOnOwner } from './lib/buzz-policy.ts';
 import { readRows } from './lib/find-pages.ts';
 import type { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
-import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
+import {
+  MachineAgendaError,
+  type MachineAgendaView,
+  MachineAnswerSchema,
+  MachineListSchema,
+} from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
 import type { AskChildName, AskReads } from './lib/ask-reads.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
@@ -356,7 +359,7 @@ export function agendaRoutes(parts: AgendaRouteParts) {
 
     'GET /v1/machine/agenda': (async call => {
       ownerOnly(call, OWNER_ONLY);
-      return jsonResponse(DaemonAgendaSchema.parse(listedBoard(await parts.machine.list().catch(machineFailure))));
+      return jsonResponse(MachineListSchema.parse(listedBoard(await parts.machine.list().catch(machineFailure))));
     }) satisfies RouteHandler,
 
     'GET /v1/machine/agenda/:id': (async call => {
@@ -378,9 +381,7 @@ export function agendaRoutes(parts: AgendaRouteParts) {
           : headerValue(call.request, REQUEST_ID_HEADER)?.trim()
             ? requestIdOf(call)
             : { id: `agenda.${crypto.randomUUID()}`, by: requestPrincipal(call.credential) };
-      return jsonResponse(
-        DaemonAgendaAnswerSchema.parse(await parts.machine.act(action, request).catch(machineFailure)),
-      );
+      return jsonResponse(MachineAnswerSchema.parse(await parts.machine.act(action, request).catch(machineFailure)));
     }) satisfies RouteHandler,
   } as const;
 }

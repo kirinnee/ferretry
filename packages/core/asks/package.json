@@ -10,6 +10,7 @@
   },
   "exports": {
     "./contract": "./contract/index.ts",
+    "./contract/list-read": "./contract/snapshot/list-read.ts",
     "./contract/v2": "./contract/v2/index.ts",
     "./contract/v2/testing": "./contract/testing/v2.ts",
     "./manifest": "./manifest.ts",
