@@ -253,6 +253,7 @@ the worker checks:
 1. The press asks the worker for a number. It is used once and lives five minutes.
 2. The page signs, in one passkey prompt: the worker's id, the name it calls itself, its user, what it reaches, the ferret, the minutes, the ferret's sentence
    and the number. When the worker says something else of itself than the page shows, nothing is signed and the page reads it again.
+   Of a worker that can more than run commands, **the list of what a yes allows** is signed too, as the request shows it.
 3. The worker checks the signature against the words as IT knows them, the address of the page, that the passkey asked for the finger or the
    face, and that no other page framed it. Only then is there a grant, and the grant is the worker's.
 
@@ -266,6 +267,8 @@ the worker checks:
 - When two connected computers bear one name, in either of these two ways, the end of each one's id stands beside it.
 - **The name it calls itself and "what it reaches" are the worker's**, signed by the owner and checked again each time they are read, so a daemon cannot make a
   test computer out of an office one.
+- **A yes never grows.** It allows what the request said and nothing that a later version of either side can do as well; a yes with no list in it
+  allows commands. A worker refuses a list that names something it was not started for, and a newer yes that covers less ends what it does not cover.
 - **24 hours at most, checked at the worker.** It counts the time by two clocks and takes the earlier.
 - **An unlock is never such a yes.** What is signed here begins with words of its own and is longer than 32 bytes, the page's ordinary passkey
   prompt signs exactly 32 bytes and nothing else, and the id of this passkey never leaves the page.
@@ -282,6 +285,7 @@ For that ferret **and the ferrets it started**, on that one worker, until its ti
 **daemon's word**: a daemon that was taken over can use a yes that runs, and cannot make one, lengthen one, or move one to another computer.
 
 - The daemon asks at **every** command whether the yes still stands, by the worker's device id, and the worker asks again.
+- A ferret whose yes covers less than the worker can do may ask again before the time is over.
 - One question waits for each ferret and worker. After a No it is not asked again for ten minutes.
 - **It ends** with its time, with End in the app, with the ferret's chosen end (not with a crash, a restart or a move to another login),
   when the phone it came from or the worker is removed, and when the worker's program starts again. Ended while the worker was away, it ends there
@@ -316,7 +320,8 @@ frame that was changed, left out or sent twice ends the session, and what ran th
 
 `terminal` stands in the hello's `capabilities`, with `commands: {user, reaches, can}` beside it. An older daemon refuses the unknown name
 (`4400`); the worker then links without it, says so, and offers it again at the next link. An older worker never offers it. `GET
-/v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know.
+/v1/remotes` does not name it, so an open page of before is not stopped by a word it does not know. `can` is what a yes there can allow (`run`,
+`terminal`; today a worker says `run`), and a name the daemon does not know is passed over. The list of a yes is sent only to a worker that says more than `run`.
 
 ### What is written down
 
