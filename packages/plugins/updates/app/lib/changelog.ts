@@ -221,7 +221,10 @@ export function writeLastViewed(storage: ChangelogStorage | undefined, version: 
  * The baseline for a device that has never opened the page: the newest version it already has, so the
  * first release AFTER this one is what shows "New" — thirty old releases are not news.
  */
-export function seedLastViewed(storage: ChangelogStorage | undefined, releases: readonly ChangelogRelease[]): void {
+export function seedLastViewed(
+  storage: ChangelogStorage | undefined,
+  releases: readonly Pick<ChangelogRelease, 'version'>[],
+): void {
   const newest = releases[0]?.version;
   if (newest !== undefined && readLastViewed(storage) === null) writeLastViewed(storage, newest);
 }

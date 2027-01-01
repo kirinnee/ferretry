@@ -39,6 +39,8 @@ import {
   updateOffer,
   updateRequest,
 } from '../lib/behind.ts';
+import { cameOut, type SaidBuild } from '../lib/build-words.ts';
+import { bundledPublicVersions } from '../lib/public-versions.ts';
 import { pollUpdateStatus } from '../lib/poll-status.ts';
 import { OlderCopies } from './older-copies.tsx';
 
@@ -103,6 +105,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
           view={view}
           appVersion={appVersion}
           standing={standing}
+          appBuild={bundledPublicVersions()[0]}
           door={door}
           note={note}
           readError={readError}
@@ -163,6 +166,8 @@ export interface UpdatesViewProps {
   readonly appVersion?: string | undefined;
   /** How that build stands against this machine, by the stop page's own compare; `undefined` where the page cannot say. */
   readonly standing?: BuildStanding | undefined;
+  /** The public version this browser runs; `undefined` in a release and where the page cannot say. */
+  readonly appBuild?: SaidBuild | undefined;
   /** The one press of a computer on the rolling preview. */
   readonly door?: UpdateDoorHold | undefined;
   readonly note: string | null;
@@ -183,6 +188,12 @@ function statusBadge(view: DaemonUpdateView): { readonly tone: 'ok' | 'warn' | '
   return { tone: 'pend', text: view.check.state === 'never' ? 'Not checked' : 'Check failed' };
 }
 
+/** Under a version: when it came out and the release number it goes by, where its own number stands beside them. */
+function versionHint(version: string | undefined, build: SaidBuild | undefined, rest: string): string {
+  const kept = build?.number === undefined || version === undefined ? undefined : `A test build of ${version}.`;
+  return [cameOut(build), kept, rest].filter(part => part !== undefined).join(' ');
+}
+
 /** When the last check ran, in the reader's own clock; a daemon that has never checked says so. */
 function lastCheckedWords(view: DaemonUpdateView): string {
   const { check } = view;
@@ -197,6 +208,7 @@ export function UpdatesView({
   view,
   appVersion,
   standing,
+  appBuild,
   door,
   note,
   readError,
@@ -209,6 +221,7 @@ export function UpdatesView({
   const offer = updateOffer(view);
   const badge = statusBadge(view);
   const latest = knownLatestRelease(view.check);
+  const said = preview ? door?.view.door : undefined;
   const app = appStandingWords(appStanding(appVersion, view.current, standing));
   return (
     <section
@@ -218,14 +231,25 @@ export function UpdatesView({
       <SettingGroup label="This machine">
         <SettingRow
           name="Version"
-          hint={`Installed via ${describeInstallMethod(view.method)}`}
-          control={() => <span className="text-ui font-semibold text-fg">{view.current}</span>}
+          hint={versionHint(view.current, said?.runs, `Installed via ${describeInstallMethod(view.method)}`)}
+          control={() => <span className="text-ui font-semibold text-fg">{said?.runs?.number ?? view.current}</span>}
         />
         <SettingRow
           name="Status"
           hint={headlineSentence(view)}
           control={() => <Badge tone={badge.tone}>{badge.text}</Badge>}
         />
+        {said?.behind === true && said.newest !== undefined ? (
+          <SettingRow
+            name="Newest version"
+            hint={cameOut(said.newest)}
+            control={() => (
+              <span className="text-ui font-semibold text-fg" data-updates-newest="">
+                {said.newest?.number ?? 'A newer one'}
+              </span>
+            )}
+          />
+        ) : null}
         {/* Never checked: the badge and the sentence above already say so; "Unknown" and "Last checked: Not checked yet" would say it twice more. */}
         {preview || view.check.state === 'never' ? null : (
           <SettingRow
@@ -285,8 +309,10 @@ export function UpdatesView({
       <SettingGroup label="This app">
         <SettingRow
           name="Version"
-          hint="The build running in this browser"
-          control={() => <span className="text-ui font-semibold text-fg">{appVersion ?? 'Unknown'}</span>}
+          hint={versionHint(appVersion, appBuild, 'The build running in this browser')}
+          control={() => (
+            <span className="text-ui font-semibold text-fg">{appBuild?.number ?? appVersion ?? 'Unknown'}</span>
+          )}
         />
         <SettingRow name="Match" hint={app.hint} control={() => <Badge tone={app.tone}>{app.text}</Badge>} />
       </SettingGroup>

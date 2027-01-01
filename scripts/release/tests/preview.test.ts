@@ -50,6 +50,8 @@ const repository = (): { readonly dir: string; readonly old: string; readonly ne
   writeFileSync(join(dir, 'scripts', 'release', 'install.sh'), readFileSync(INSTALL));
   mkdirSync(join(dir, 'scripts', 'ci'), { recursive: true });
   writeFileSync(join(dir, 'scripts', 'ci', 'build-time.sh'), readFileSync(BUILD_TIME));
+  mkdirSync(join(dir, 'config'));
+  writeFileSync(join(dir, 'config', 'public-versions.txt'), '69.13 | - | A newer thing\n69.12 | 2026-12-31T23:55-08:00 | A thing\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'old');
   const old = git(dir, 'rev-parse', 'HEAD');
@@ -93,6 +95,11 @@ describe('preview.sh assemble', () => {
     // The stamp the programs carry is the time of their commit; a computer compares the two to know that it is behind.
     expect(preview).toContain(`stamp=${git(dir, 'log', '-1', '--format=%ct')}\n`);
     expect(preview).toContain('version=5.0.0\n');
+    // The number a person knows it by: the first line of the list, and only for a test build.
+    expect(preview).toContain('\nnumber=69.13\n');
+    expect(bash(dir, ['assemble', dist(dir), next, '5.0.0', RUN, out, 'v5.0.0']).code).toBe(0);
+    expect(readFileSync(join(out, 'preview.txt'), 'utf8')).not.toContain('number=');
+    expect(bash(dir, ['assemble', dist(dir), next, '5.0.0', RUN, out]).code).toBe(0);
     expect(preview).toContain(`run=${RUN}\n`);
     const check = Bun.spawnSync(['sha256sum', '-c', 'checksums.txt'], { cwd: out });
     expect(check.exitCode).toBe(0);
@@ -101,6 +108,14 @@ describe('preview.sh assemble', () => {
       .split('\n')
       .map(line => line.split(/\s+/)[1]);
     expect(names).toEqual([...ARCHIVES, 'install.sh', 'preview.txt']);
+  });
+
+  test('refuses a list that does not begin with a number: a version nobody can name is not put out', () => {
+    const { dir, next } = repository();
+    writeFileSync(join(dir, 'config', 'public-versions.txt'), '\n69.13 | - | A newer thing\n');
+    const done = bash(dir, ['assemble', dist(dir), next, '5.0.0', RUN, join(dir, 'out')]);
+    expect(done.code).toBe(1);
+    expect(done.err).toContain('does not begin with a number');
   });
 
   test('refuses a set missing an archive, a short SHA and a version that is not a release number', () => {
