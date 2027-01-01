@@ -468,6 +468,7 @@ export class SyncStore {
       entry.catchingUp = true;
       return [{ id, from }];
     });
+    for (const each of objects) ((globalThis as any).keptSpoken ??= []).push([Date.now(), 'ask', each.id, 0]);
     return objects.length > 0 && this.#keeper.send(subscribeText(objects));
   }
 
@@ -480,6 +481,7 @@ export class SyncStore {
       this.#keeper.fail('the machine sent something this page cannot read');
       return false;
     }
+    ((globalThis as any).keptSpoken ??= []).push([Date.now(), frame.t.slice(5), frame.object, frame.t === 'sync-change' && frame.change.op === 'append' ? frame.change.items.length : 0]);
     const entry = this.#entries.get(frame.object);
     if (entry === undefined || entry.followers === 0 || entry.view.status === 'unsupported') return true;
     const before = entry.view;
