@@ -30,6 +30,16 @@ transcript="${dir}/${sid}.jsonl"
 # for a screen that never comes: here it ends the line, as Enter does.
 stty -ixon eol '^S'
 printf 'Fake Claude ready\n> '
+# What a test lays beside the config is drawn as it is, once: a prompt the harness puts on the screen by itself.
+(
+  while :; do
+    if [ -f "${config}/talk-screen" ]; then
+      mv "${config}/talk-screen" "${config}/talk-screen.drawn"
+      cat "${config}/talk-screen.drawn"
+    fi
+    sleep 0.05
+  done
+) </dev/null &
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
