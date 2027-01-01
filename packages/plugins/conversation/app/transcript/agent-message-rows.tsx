@@ -394,8 +394,8 @@ const partOf = (feature: string, body: string): string =>
 
 /**
  * Any message Ferretry itself typed into a ferret's chat — a Warden nudge, an agenda reminder, a delivery
- * notice — as one compact system line: the part of Ferretry's icon, its name, one line of what it said, and
- * the rest behind "Show". What the owner said to a request stands there whole, on as many lines as it takes. Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
+ * notice — as one compact system row: the part of Ferretry's icon, its name, its sentences whole, on as many lines as they take, and what
+ * is no sentence behind "Show". One that only tells the ferret what to do has one short sentence (`ferretryLine`). Who sent it is the sender metadata, never a tag in the words; never an owner bubble.
  */
 export function FerretryMessageRow({
   entry,
@@ -412,7 +412,7 @@ export function FerretryMessageRow({
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
   const { body } = stripFraming(text);
-  const { line, more, whole } = ferretryLine(body);
+  const { line, more, quiet } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -422,9 +422,10 @@ export function FerretryMessageRow({
       {...rhythm}
     >
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text" data-system-more={more !== undefined && whole !== true ? '' : undefined}>
+      <span className="fy-system-text">
         <span className="fy-system-label" data-sender-chip>
-          Ferretry · {partOf(feature, body)}
+          {quiet === true ? <span className="sr-only">Ferretry: </span> : 'Ferretry · '}
+          {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>
