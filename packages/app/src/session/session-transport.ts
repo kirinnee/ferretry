@@ -22,7 +22,7 @@ import {
   type SessionDeviceClaim,
 } from './session-client.ts';
 import { isFenceRefusal, NO_PLACE, RELAY_PLACES_TAKEN } from './session-error.ts';
-import { isOfPage } from './of-page.ts';
+import { waitedForOn } from './of-page.ts';
 import { type ExtraPlace, Places } from './places.ts';
 import { sharingIdenticalReads } from './shared-reads.ts';
 import {
@@ -239,9 +239,6 @@ interface OpenedSession {
 /** A person is looking at this app: a tab in the background polls, it does not use the device (the daemon's idle clock). */
 const tabVisible = (): boolean => globalThis.document?.visibilityState === 'visible';
 
-/** The request is about what the page on screen shows, so a person waits for it. */
-const ofPageOnScreen = (path: string): boolean => isOfPage(path, globalThis.location?.pathname ?? '');
-
 function openSession(
   options: SessionTransportOptions,
   dial: CarrierDial,
@@ -250,6 +247,7 @@ function openSession(
   act = false,
   extra = false,
   onMove?: () => void,
+  waits = false,
 ): OpenedSession {
   let session: RelayClientSession | undefined;
   const socket = dial({
@@ -267,7 +265,7 @@ function openSession(
     mode,
     socket,
     attended: tabVisible,
-    first: ofPageOnScreen,
+    ...(waits ? { waitedFor: () => waitedForOn(globalThis.location?.pathname ?? '', options.daemonId) } : {}),
     ...(onData === undefined ? {} : { onData }),
   });
   return { session, socket };
@@ -283,13 +281,15 @@ async function acceptedSession(
   mode: RelayClientSessionDependencies['mode'],
   act: boolean,
   onMove: (opened: OpenedSession) => void,
+  /** Whether the page on screen waits for answers on this session: not on the one that carries large bodies. */
+  waits: boolean,
 ): Promise<OpenedSession> {
   let dial = options.dial;
   // A refusal seen on ANY leg wins over a later leg's carrier failure (today's `refused ||= deviceRefusal(reason)`):
   // the leg that refused is the one the pending key (R252) must be tried on, and it only is when this walk ends in it.
   let refused: unknown;
   for (;;) {
-    const opened: OpenedSession = openSession(options, dial, mode, undefined, act, false, () => onMove(opened));
+    const opened: OpenedSession = openSession(options, dial, mode, undefined, act, false, () => onMove(opened), waits);
     try {
       await opened.session.ready();
     } catch (reason) {
@@ -413,17 +413,18 @@ export class SessionTransport implements DaemonTransport {
    * carrier, not about the key, so the pending key is kept for the next session and THAT failure is reported (never
    * the first `4403`, which would read as a refusal the daemon may not stand by).
    */
-  async #openKeyed(act: boolean): Promise<OpenedSession> {
+  async #openKeyed(act: boolean, lane: RequestLane): Promise<OpenedSession> {
     const device = await this.#claim();
+    const waits = lane === 'request';
     try {
-      return { ...(await acceptedSession(this.#options, { kind: 'auth', device }, act, this.#moved)), device };
+      return { ...(await acceptedSession(this.#options, { kind: 'auth', device }, act, this.#moved, waits)), device };
     } catch (refused) {
       const { rotation, daemonId } = this.#options;
       const pending = deviceRefusal(refused) ? await rotation?.pending(daemonId).catch(() => undefined) : undefined;
       if (rotation === undefined || pending === undefined) throw refused;
       const rotated = { ...device, key: pending };
       try {
-        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated }, act, this.#moved);
+        const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated }, act, this.#moved, waits);
         await rotation.promote(daemonId);
         return { ...opened, device: rotated };
       } catch (again) {
@@ -445,7 +446,7 @@ export class SessionTransport implements DaemonTransport {
     let again = lane === 'request' && !this.#places.without(lane);
     for (;;) {
       try {
-        return await this.#openKeyed(act);
+        return await this.#openKeyed(act, lane);
       } catch (reason) {
         if (!noPlace(reason)) throw reason;
         if (this.#places.give()) continue;
@@ -498,7 +499,7 @@ export class SessionTransport implements DaemonTransport {
           if (opened.session !== old.session || this.#sessions.get(lane) !== ready) return;
           if (lane === 'bulk') this.#sessions.delete(lane);
           else {
-            const next = await this.#openKeyed(false);
+            const next = await this.#openKeyed(false, lane);
             if (this.#sessions.get(lane) !== ready) {
               next.session.close(MOVED);
               return;

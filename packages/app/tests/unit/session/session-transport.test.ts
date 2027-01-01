@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import type { CarrierSocketEvents } from '../../../src/session/session-transport.ts';
 import { SessionTransport } from '../../../src/session/session-transport.ts';
-import { decodeFrame, FRAME_KINDS, SESSION_PROTOCOL_ID } from '../../../src/session/wire/index.ts';
+import { decodeFrame, FRAME_KINDS, MAX_PLAINTEXT_BYTES, SESSION_PROTOCOL_ID } from '../../../src/session/wire/index.ts';
 import {
   LEASE_ENDS,
   newDaemonIdentity,
@@ -166,7 +166,8 @@ describe('the generated client over a sealed session', () => {
     expect(daemon.presences).toEqual([undefined, true, true]);
   });
 
-  test('what the page on screen shows is asked for before the other things an opening app asks for', async () => {
+  /** What `many` requests leave of forty an opening app makes and then `last`, on a page at `address`; this daemon returns no credit. */
+  const askedOnPage = async (address: (daemonId: string) => string, last: string, many: number, body?: string) => {
     const daemon = await scriptedDaemon(({ path }) => ({ status: 200, body: { ok: path } }));
     const transport = new SessionTransport({
       crypto: relayCrypto,
@@ -176,28 +177,53 @@ describe('the generated client over a sealed session', () => {
     });
     const before = Object.getOwnPropertyDescriptor(globalThis, 'location');
     Object.defineProperty(globalThis, 'location', {
-      value: { pathname: '/d/home/ferrets/f1/chat' },
+      value: { pathname: address(encodeURIComponent(daemon.identity.daemonId)) },
       configurable: true,
     });
     const asked: Promise<unknown>[] = [];
     try {
-      const ask = (path: string): number =>
-        asked.push(transport.request({ method: 'GET', path }).catch(() => undefined));
-      // The daemon of this test returns no credit, so only one window leaves: of these forty, never the last places.
-      for (let index = 0; index < 40; index += 1) ask(`/v1/other/${index}`);
-      ask('/v1/ferrets/f2/conversation-rows');
-      ask('/v1/ferrets/f1/conversation-rows');
-      await asked.at(-1);
+      for (let index = 0; index < 40; index += 1)
+        asked.push(
+          transport
+            .request({ path: `/v1/other/${index}`, ...(body === undefined ? { method: 'GET' } : { method: 'POST', body }) })
+            .catch(() => undefined),
+        );
+      asked.push(transport.request({ method: 'GET', path: last }).catch(() => undefined));
+      const left = (): number => daemon.seen.filter(line => !line.startsWith('auth')).length;
+      for (let turn = 0; turn < 600 && left() < many; turn += 1) await new Promise(next => setTimeout(next, 5));
+      await settle();
     } finally {
       if (before === undefined) Reflect.deleteProperty(globalThis, 'location');
       else Object.defineProperty(globalThis, 'location', before);
     }
-    await settle();
-    expect(daemon.seen).toContain('GET /v1/ferrets/f1/conversation-rows');
-    expect(daemon.seen).not.toContain('GET /v1/ferrets/f2/conversation-rows');
-    expect(daemon.seen).not.toContain('GET /v1/other/39');
     transport.close();
     await Promise.all(asked);
+    return daemon.seen.filter(line => !line.startsWith('auth'));
+  };
+
+  test('the page of a ferret has what it waits for before the other things an opening app asks for', async () => {
+    const seen = await askedOnPage(id => `/d/${id}/ferrets/f1/chat`, '/v1/ferrets/f1/conversation-rows', 23);
+    expect(seen).toContain('GET /v1/ferrets/f1/conversation-rows');
+    expect(seen.filter(line => line.includes('/v1/other/'))).toHaveLength(22);
+    expect(await askedOnPage(id => `/d/${id}/ferrets/f1/chat`, '/v1/ferrets/f2/prompt', 22)).not.toContain(
+      'GET /v1/ferrets/f2/prompt',
+    );
+  });
+
+  test('every other page, and the page of another machine, uses the whole window for what is asked', async () => {
+    for (const address of ['/', '/d/other/ferrets/f1/chat'])
+      expect(await askedOnPage(() => address, '/v1/ferrets/f1/prompt', 30)).toHaveLength(30);
+    expect(await askedOnPage(id => `/d/${id}/agenda`, '/v1/ferrets/f1/prompt', 30)).toHaveLength(30);
+  });
+
+  test('the session that carries large bodies keeps no place back, on the page of a ferret either', async () => {
+    const seen = await askedOnPage(
+      id => `/d/${id}/ferrets/f1/chat`,
+      '/v1/ferrets/f1/prompt',
+      31,
+      'x'.repeat(MAX_PLAINTEXT_BYTES * 0.6),
+    );
+    expect(seen.filter(line => line.startsWith('POST'))).toHaveLength(30);
   });
 
   test('a session to a daemon that is not the pinned one never sends a request', async () => {
