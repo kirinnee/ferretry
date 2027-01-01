@@ -2416,7 +2416,9 @@ it failed at once: first for a phone photo's eighty parts queued behind one anot
 of 21 photos, 2026-10-29), then for a burst of whole reads — the inbox reading one agenda board per
 session — reported to the owner as `4400` "too many records waiting on credit" and as a Cloudflare
 tunnel that "was not reachable" (2026-10-30). So the reference client queues requests in order and
-sends each as credit allows. What bounds the queue is admission: at most 256 whole requests wait
+sends each as credit allows, with one exception: a request about what the page on screen shows leaves
+before the others, and 8 places of the window are kept for such requests, because a window an app that
+opens has filled is open again only when the credit is back. What bounds the queue is admission: at most 256 whole requests wait
 (`MAX_QUEUED_REQUESTS` in `packages/pwa/src/lib/relay-session.ts`), and the one past that is refused
 **unsent** with a retryable error while every queued one keeps its place. A request whose caller gives
 up before it leaves is withdrawn — parts and all — and is never sent; one that waits 30 s for credit is
