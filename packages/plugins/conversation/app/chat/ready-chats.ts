@@ -3,22 +3,18 @@
  * the last ones stand at the press, and nothing has to be caught up.
  *
  * - Only a person's own kind of ferret (`interactive`) that runs. Not one that works by itself, and none that ended.
- * - At most {@link READY_CHATS}, one after the other: the next is asked for when the last one stands. First the chats that were opened last on
- *   this page ({@link OPENED_CHATS}), then the ferrets that moved last: where many write all the time, the one a person comes back to would
- *   otherwise never be among them. A reload forgets what was opened.
+ * - The newest first, at most {@link READY_CHATS}, one after the other: the next is asked for when the last one stands.
  * - Over the one connection of the machine (Device Sync), which sends only what is new. No request is made for it, and nothing is kept
  *   that an opened chat does not keep: the same copy, under the same bounds, wiped by the same wipe.
  * - From a quiet moment on, and never for somebody who asked their browser to save data.
  */
 import { type BackgroundViewProps, type DeviceSync, useDeviceSync, useOptionalRouter, useQuietMoment } from '@ferretry/app';
 import { FerretIdSchema, FleetRowSchema, fromFleetRow, type ListedFerret } from '@ferretry/core-ferrets/contract';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { readConversationRows } from './conversation-rows.ts';
 
 /** How many chats stand ready. */
 export const READY_CHATS = 6;
-/** How many of them may be chats that were opened before; the other places are for the ferrets that moved last. */
-export const OPENED_CHATS = 4;
 /** A chat that stands ready is let go only when this many are newer, so that two ferrets at work do not push each other out by turns. */
 const LET_GO_AFTER = READY_CHATS * 2;
 
@@ -44,21 +40,13 @@ const readable = (document: unknown): boolean =>
   !Array.isArray(document) &&
   (Object.keys(document).length === 0 || Object.values(document).some(row => FleetRowSchema.safeParse(row).success));
 
-/** The chats opened before come first, in the order they were opened last; the rest stay as they are. */
-const openedFirst = (ferrets: readonly string[], opened: readonly string[]): readonly string[] => {
-  const mine = opened.filter(id => ferrets.includes(id));
-  return [...mine, ...ferrets.filter(id => !mine.includes(id))];
-};
-
-/** Keeps the chats of one machine ready until the returned function is called. `opened` names the chats opened before, the last one first. */
-export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[] = () => []): () => void {
+/** Keeps the chats of one machine ready until the returned function is called. */
+export function keepChatsReady(sync: DeviceSync): () => void {
   sync.register('fleet', readable);
   sync.register('conversation', value => readConversationRows(value) !== undefined);
   const { store } = sync;
   const ready = new Map<string, () => void>();
   let document: unknown;
-  let before: readonly string[] = [];
-  let ferrets: readonly string[] = [];
   let order: readonly string[] = [];
   const release = sync.acquire();
   const leaveFleet = store.follow(FLEET);
@@ -66,23 +54,16 @@ export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[]
   /** An answer has come for every chat asked for so far (its rows, or that there are none). */
   const standing = (): boolean => [...ready.keys()].every(id => store.get(`conversation:${id}`)?.status !== 'loading');
 
-  const letGo = (id: string | undefined): void => {
-    if (id === undefined) return;
-    ready.get(id)?.();
-    ready.delete(id);
-  };
-
   const look = (): void => {
     const next = store.get(FLEET)?.value;
-    if (next !== document || opened() !== before) {
-      if (next !== document) ferrets = talkedWith(next);
+    if (next !== document) {
       document = next;
-      before = opened();
-      order = openedFirst(ferrets, before);
-      for (const id of [...ready.keys()]) if (!order.slice(0, LET_GO_AFTER).includes(id)) letGo(id);
-      // A chat that was opened takes the place of the one that matters least; a ferret that only moved takes nobody's.
-      const waits = before.some(id => order.includes(id) && !ready.has(id));
-      if (waits && ready.size >= READY_CHATS) letGo(order.filter(id => ready.has(id)).at(-1));
+      order = talkedWith(next);
+      for (const [id, leave] of ready) {
+        if (order.indexOf(id) !== -1 && order.indexOf(id) < LET_GO_AFTER) continue;
+        ready.delete(id);
+        leave();
+      }
     }
     // One at a time: what a person presses meanwhile does not wait behind six pages.
     if (ready.size >= READY_CHATS || store.connection() !== 'live' || !standing()) return;
@@ -110,24 +91,11 @@ export function keepChatsReady(sync: DeviceSync, opened: () => readonly string[]
 const machineOf = (route: object | undefined): string | undefined =>
   route !== undefined && 'daemon' in route && typeof route.daemon === 'string' ? route.daemon : undefined;
 
-/** The ferret whose page is shown. */
-const ferretOf = (route: object | undefined): string | undefined => {
-  if (route === undefined || !('params' in route) || typeof route.params !== 'object' || route.params === null) return undefined;
-  return 'ferret' in route.params && typeof route.params.ferret === 'string' ? route.params.ferret : undefined;
-};
-
 /** Mounted once for each paired machine; it draws nothing, and does something for the one on screen alone. */
 export function ReadyChatsHost({ daemon }: BackgroundViewProps): null {
-  const route = useOptionalRouter()?.route;
-  const shown = machineOf(route) === daemon;
-  const ferret = shown ? ferretOf(route) : undefined;
-  const opened = useRef<readonly string[]>([]);
-  useEffect(() => {
-    if (ferret === undefined || opened.current[0] === ferret) return;
-    opened.current = [ferret, ...opened.current.filter(id => id !== ferret)].slice(0, OPENED_CHATS);
-  }, [ferret]);
+  const shown = machineOf(useOptionalRouter()?.route) === daemon;
   const sync = useDeviceSync(shown ? daemon : undefined);
   const quiet = useQuietMoment(daemon);
-  useEffect(() => (quiet && sync !== undefined && sync.mode() === 'sync' ? keepChatsReady(sync, () => opened.current) : undefined), [quiet, sync]);
+  useEffect(() => (quiet && sync !== undefined && sync.mode() === 'sync' ? keepChatsReady(sync) : undefined), [quiet, sync]);
   return null;
 }
