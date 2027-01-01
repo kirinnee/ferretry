@@ -180,6 +180,49 @@ describe('the shared read', () => {
     expect(silent.snapshot()).toMatchObject({ kind: 'ok' });
     expect(silent.snapshot()).not.toHaveProperty('builds');
   });
+  test('an answer that is another one than before names no version until the door has answered it', async () => {
+    let behind: boolean | null = true;
+    let answer = Promise.resolve();
+    const base = clientOf(() => undefined);
+    const client = {
+      ...base,
+      call: async (route: string) => {
+        if (route === 'GET /v1/daemon/update')
+          return view({ check: { state: 'never' }, available: false, previewBehind: behind });
+        await answer;
+        const number = behind === true ? '69.12' : '69.13';
+        return {
+          door: 1,
+          can: 'press',
+          way: 'installer',
+          behind,
+          running: false,
+          last: null,
+          runs: { number, at: '2027-01-01T00:00:00.000Z' },
+        };
+      },
+    } as unknown as PluginClient & typeof base;
+    const store = createUpdatesHomeStore(client);
+    store.subscribe(() => undefined);
+    const number = () => {
+      const now = store.snapshot();
+      return now.kind === 'ok' ? (now.builds?.runs?.number ?? 'no number') : now.kind;
+    };
+    await settle();
+    expect(number()).toBe('69.12');
+    // The update is in, and the new program asks GitHub before its door answers.
+    behind = null;
+    let said = (): void => undefined;
+    answer = new Promise(resolve => {
+      said = resolve;
+    });
+    client.emit();
+    await settle();
+    expect(number()).toBe('no number');
+    said();
+    await settle();
+    expect(number()).toBe('69.13');
+  });
   test('is failed when the first read fails, and keeps a good read when a later one fails', async () => {
     let fail = true;
     const client = clientOf(() => {
