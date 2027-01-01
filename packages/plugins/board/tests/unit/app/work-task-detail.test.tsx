@@ -130,6 +130,8 @@ afterEach(async () => {
 
 /** A fresh browser storage for one test, so no memory of another leaks in or out. */
 const freshStorage = (): Map<string, string> => {
+  // Called again in one test, the stand-in of before is no original: the browser's own storage comes back first.
+  restore();
   const host = globalThis as { localStorage?: unknown };
   const original = Object.getOwnPropertyDescriptor(host, 'localStorage');
   const data = new Map<string, string>();
