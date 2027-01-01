@@ -5,7 +5,8 @@
  */
 import { requestEndedByPerson, type ShownRequest } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRound } from './agenda-round.ts';
-import { actsWait, type ItemActs } from './item-acts.ts';
+import { actsWait, itemActTab, type ItemActs } from './item-acts.ts';
+import { itemPageOf } from './item-page.ts';
 
 export interface ItemRequests {
   /** In the item's own order, over ones too. */
@@ -32,6 +33,21 @@ export function itemRequestsOf(read: AgendaRound | undefined, acts: Pick<ItemAct
 /** Whether a yes waits on this item: to a document or to a Request it shows. Then words are a message about it, and its own "Got it" is no answer: it stays, with its buttons. */
 export const yesWaits = (acts: ItemActs, requests: Pick<ItemRequests, 'waits'>): boolean =>
   actsWait(acts) || requests.waits;
+
+/** Whether the thing in a tab has buttons of its own there, and whether it still waits for them; nothing for every other tab, and for the one thing whose buttons stand at the bottom. */
+export const footOfTab = (
+  read: AgendaRound | undefined,
+  tab: string,
+  acts: ItemActs,
+  requests: Pick<ItemRequests, 'each' | 'bottom'>,
+): 'waits' | 'over' | undefined => {
+  if (read === undefined) return undefined;
+  const act = acts.several ? acts.each.find(each => itemActTab(read, each) === tab) : undefined;
+  if (act !== undefined) return act.state === 'ended' ? 'over' : 'waits';
+  const shown = requests.bottom === undefined ? itemPageOf(read)?.tabs.find(each => each.id === tab) : undefined;
+  const request = shown?.kind === 'request' ? requests.each.find(each => each.id === shown.request) : undefined;
+  return request === undefined ? undefined : request.state === 'open' ? 'waits' : 'over';
+};
 
 /** What he pressed on the item itself: by Request, the version of the item's words at the FIRST press on it; and which of them the machine has taken (`yes`: only if its record says yes). */
 export interface AnsweredHere {

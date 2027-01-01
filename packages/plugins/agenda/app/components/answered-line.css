@@ -1,20 +1,98 @@
-/* What was pressed or sent a moment ago, with its way back beside it: one row, so what stands under it begins as high as it can. */
+/* What was pressed or sent a moment ago, with its way back beside it: ONE low row, as high as its words, so what stands under it begins as high as it can. */
 [data-agenda-answered] {
+  --fy-answered-h: 1.5rem;
+  --fy-answered-press: max(var(--fy-answered-h), var(--target-floor, 0px));
   display: flex;
   align-items: center;
   gap: var(--gap-sm);
+  min-height: var(--fy-answered-h);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-sm);
+  line-height: 1.25;
 }
 [data-agenda-answered] > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-[data-agenda-answered] > button {
+/* As tall as a finger where one presses it, and the row stays low: what is more lies over the edge, above and below. */
+[data-agenda-answered] > .kt-btn {
+  flex: none;
+  height: var(--fy-answered-press);
+  min-height: var(--fy-answered-press);
+  margin-block: calc((var(--fy-answered-h) - var(--fy-answered-press)) / 2);
+  padding-block: 0;
+}
+/* The title gives way first and runs in its place; the answer beside it is whole while there is room. */
+[data-agenda-answered] > .fy-answered {
+  display: flex;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fy-answered > * {
   flex: none;
 }
-/* Over a chat's message box. */
+.fy-answered > .fy-ask-head__words {
+  flex: 0 1000 auto;
+  min-width: 3rem;
+}
+.fy-answered > .fy-ask-head__words:only-child {
+  min-width: 0;
+}
+.fy-answered > .fy-answered__end {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.fy-answered .fy-ask-head__words {
+  display: block;
+  overflow: hidden;
+}
+.fy-answered .fy-ask-head__text {
+  display: inline-block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-answered .fy-ask-head__words[data-slides] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+  }
+  .fy-answered .fy-ask-head__words[data-slides] .fy-ask-head__text {
+    animation: fy-answered-slide var(--fy-slide-seconds, 12s) ease-in-out infinite alternate;
+  }
+  .fy-answered:hover .fy-ask-head__words[data-slides] .fy-ask-head__text {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-answered .fy-ask-head__words {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+@keyframes fy-answered-slide {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(calc(-1 * var(--fy-slide-distance, 0px)));
+  }
+}
+/* On an item: close to what stands under it. */
+.fy-ask-parts > [data-agenda-answered] {
+  margin-block-end: -4px;
+}
+/* Over a chat's message box it lies on the last line of the talk for its few seconds: neither the talk nor the box moves when it comes or goes. */
 .fy-chat-answers__sent {
-  padding: var(--gap-xs) 4px 0;
+  position: relative;
+  height: 0;
+}
+.fy-chat-answers__sent > [data-agenda-answered] {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  inset-inline: 0;
+  max-width: none;
+  padding-inline: 4px;
+  background: var(--bg);
 }
