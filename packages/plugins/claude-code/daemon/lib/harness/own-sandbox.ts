@@ -24,7 +24,7 @@ export function sandboxSettings(
 
 /** What the ferret is told where its settings turn that sandbox on: inside, ssh says "Permission denied" and nothing else. */
 export const SSH_IN_SANDBOX =
-  'Claude Code\'s own sandbox is on for this ferret. Inside it `git push` and `git fetch` over ssh do not reach this project\'s Git account: they end with "Permission denied" or "Could not read from remote repository". Run them outside the sandbox, where Ferretry answers for this project\'s Git; if that is not allowed here, tell the person: the sandbox has to be off for this ferret.';
+  'Claude Code\'s own sandbox is on for this ferret. Inside it `git push` and `git fetch` over ssh never reach this project\'s Git account, whatever the sandbox is opened for: most end with "Permission denied" or "Could not read from remote repository". Run them outside the sandbox, where Ferretry answers for this project\'s Git; if that is not allowed here, tell the person: the sandbox has to be off for this ferret.';
 
 /** `settings`: the documents the launch hands over, the lower one first; the last that says it wins, as Claude reads them. */
 export function sandboxInstruction(parts: readonly LaunchPart[], settings: readonly unknown[]): readonly string[] {
