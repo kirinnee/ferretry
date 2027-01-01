@@ -89,6 +89,7 @@ import { fitOwnerNotice } from './owner-notice.ts';
 import type { WardenSessionView } from './types.ts';
 import { type AllowedMove, type AskedWhy, allowedMove, askedWhy } from './auto-move-allowed.ts';
 import {
+  DID_NOT_START,
   HOUR_MARK,
   type MoveProposal,
   askedInTheHour,
@@ -333,16 +334,26 @@ export class WardenAutoMoveService {
   /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login (its credential's id) was given so far. */
   private lookFacts: PackFleetFacts | undefined;
   private readonly lookPlaced = new Map<string, number>();
+  private returned = 0;
   /** The ferrets that stand dead on a login struck off, by the login's credential id: the first is named in the owner's item, the others counted. */
+  /** The logins whose own item was closed because a question "Move X to Y?" stands for a ferret on them, and how many times it came back. */
+  private readonly itemHidden = new Map<string, number>();
   private readonly waitingOnStruck = new Map<
     string,
     {
       readonly first: string;
       readonly firstId: string;
-      readonly ids: Set<string>;
+      /** The ferrets that waited at the last whole look (less the ones that have gone on since), and the ones found waiting at this look. */
+      ids: Set<string>;
+      seen: Set<string>;
       readonly untilMs: number;
       lookMs: number;
-      told: number;
+      /** What the item was last raised with (who is named, how many more), so that the same words are not raised twice. */
+      told: string;
+      /** The ferret the item names has gone on: the item says so, and no more that it has stopped. */
+      firstGone: boolean;
+      /** How many times the item came back after a question closed it (it is another member of the list each time). */
+      again: number;
     }
   >();
   /** The ferrets this look found at a limit: an open question about one that is not among them is moot. */
@@ -378,10 +389,12 @@ export class WardenAutoMoveService {
       for (const login of Object.keys(stored.loginFailed ?? {}))
         if (!loginFailedNow(stored, login, nowMs)) {
           this.waitingOnStruck.delete(login);
+          this.itemHidden.delete(login);
           await this.ports.loginBroken
             ?.clear(login, 'The hour the Warden left it alone is over.')
             .catch(() => undefined);
         }
+      await this.settleLoginItems(stored, nowMs);
       // A sweep snapshot never establishes a departure or discards an owner veto.
       const loginOf = new Map<string, string | undefined>();
       for (const view of fleet) {
@@ -849,6 +862,17 @@ export class WardenAutoMoveService {
    * as ever. Anything else that is not a move says why, and the ferret is then NOT started on that login.
    */
   /** Whether the login this ferret stands on is struck off right now: the revive does not count its wait for another login as its age. */
+  /** Whether the login the ferret stands on is struck off now (the ledger says it; automatic moves on or off). Nothing is read when no login is. */
+  async brokenNow(view: WardenSessionView, nowMs: number): Promise<boolean> {
+    const made = subjectOf(view, 'rate_limited');
+    if (made === undefined) return false;
+    const stored = await this.load();
+    if (!anyStruckNow(stored, nowMs)) return false;
+    const known = await this.ports.facts().catch(() => undefined);
+    const own = known?.runtimes.find(runtime => runtimeNamed(runtime, made.agent));
+    return own !== undefined && loginFailedNow(stored, own.credential.id, nowMs);
+  }
+
   async struckNow(view: WardenSessionView, config: WardenConfig, nowMs: number): Promise<boolean> {
     if (!moveTriggers(config).has('rate_limited')) return false;
     const made = subjectOf(view, 'rate_limited');
@@ -892,25 +916,9 @@ export class WardenAutoMoveService {
       // The count is made anew at each look (one look = one `nowMs`): a ferret that was moved on, stopped or deleted is no longer in it.
       const waiting = this.waitingOnStruck.get(own.credential.id);
       if (waiting !== undefined) {
-        if (waiting.lookMs !== nowMs) {
-          const counted = waiting.ids.size - (waiting.ids.has(waiting.firstId) ? 1 : 0);
-          waiting.ids.clear();
-          waiting.lookMs = nowMs;
-          if (counted !== waiting.told) {
-            waiting.told = counted;
-            await this.ports.loginBroken
-              ?.raise(own.credential.id, own.wrapper, waiting.untilMs, waiting.first, counted)
-              .catch(() => undefined);
-          }
-        }
-        waiting.ids.add(subject.id);
-        const counted = waiting.ids.size - (waiting.ids.has(waiting.firstId) ? 1 : 0);
-        if (counted > waiting.told) {
-          waiting.told = counted;
-          await this.ports.loginBroken
-            ?.raise(own.credential.id, own.wrapper, waiting.untilMs, waiting.first, counted)
-            .catch(() => undefined);
-        }
+        this.advanceWaiting(waiting, nowMs);
+        waiting.seen.add(subject.id);
+        await this.raiseWaiting(own.credential.id, own.wrapper, waiting);
       }
       return { kind: 'held' as const, reason: result.refused ?? result.action?.detail ?? 'it was not moved' };
     });
@@ -1033,7 +1041,14 @@ export class WardenAutoMoveService {
           `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
         );
       const moves = movesInLastHour(memory, sessionId, nowMs);
-      const because = request.because ?? verdictWords(source.agent);
+      let because = request.because ?? verdictWords(source.agent);
+      // A login the Warden struck off (its program ended at its start): the question says that, and not that the ferret "keeps dying".
+      if (anyStruckNow(memory, nowMs)) {
+        const known = await this.ports.facts().catch(() => undefined);
+        const own = known?.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
+        if (own !== undefined && loginFailedNow(memory, own.credential.id, nowMs))
+          because = `${source.agent}${DID_NOT_START}`;
+      }
       if (moves >= config.autoMove.maxMovesPerHour) {
         await this.toLead(sessionId, `${source.agent}->${named}:cap`, {
           kind: 'move_rejected',
@@ -1539,6 +1554,22 @@ export class WardenAutoMoveService {
           why: { code: 'no_login', tried: triedLine(triedAll) },
           ...resetFacts(subject, config, nowMs),
         };
+        // A ferret that waits on a login that did not start raises no stop of its own, and is told to nobody as "cut at its limit": the
+        // login's one item says it, and nobody reads that the login hit a limit when it did not start. It is looked at again at each look.
+        // Only a ferret that ENDED there (the revive's road), or that the Warden's own move put there when it did not start (its last move is
+        // not before the strike: read from the ledger, which a restart keeps): one that lived and worked on the login, and truly reaches its
+        // limit, is told as ever, for nobody may stand still without a word.
+        const standsOn = facts.runtimes.find(runtime => runtime.wrapper === subject.agent);
+        const struckAt =
+          standsOn === undefined ? undefined : instantMs(memory.loginFailed?.[standsOn.credential.id]?.at ?? '');
+        const movedAt = instantMs(sessionMemory(memory, subject.id).moves.at(-1) ?? '');
+        const cameThere = struckAt !== undefined && movedAt !== undefined && movedAt >= struckAt;
+        if (
+          (subject.struck === true || cameThere) &&
+          standsOn !== undefined &&
+          loginFailedNow(memory, standsOn.credential.id, nowMs)
+        )
+          return this.hold(subject, memory, nowMs, 'no_target', detail);
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
@@ -3032,7 +3063,6 @@ export class WardenAutoMoveService {
       // could not be typed into a live pane, typing on hold and anything not known are all other codes and strike nothing off.
       const ended = error instanceof MovePreflightRefusal && error.refusal.code === 'ended_at_start';
       const struck = landedNow && ended;
-      const struckBefore = loginFailedNow(start, target.credential.id, nowMs);
       if (struck) next = withLoginFailed(next, target.credential.id, clipAtWord(failureMessage(error), 160), nowMs);
       if (landedNow && !struck)
         this.ports.journal.record('fleet.warden_move_landed_alive', {
@@ -3080,7 +3110,12 @@ export class WardenAutoMoveService {
         const leadFirst =
           landedNow && !approved ? await this.toLead(subject.id, leadKey, failure).catch(() => undefined) : undefined;
         const ledByLead = leadFirst === 'lead' || leadFirst === 'pending' || leadFirst === 'already';
-        if (!ledByLead)
+        // A login the Warden has just struck off is the owner's ONE line, whether another login can take the ferret or not, and whoever asked for
+        // the move (an owner's Yes too): the item names the ferret and counts the others that wait. A line of the ferret beside it, standing ten
+        // seconds and ringing a phone, is one too many; but where the item does not stand (a question hides it, or it could not be raised) the
+        // failed move keeps its own line, so that an owner's Yes never ends in silence.
+        const itemSaysIt = struck && (await this.nameStruck(target, subject, nowMs));
+        if (!ledByLead && !itemSaysIt)
           await this.tell(subject, `Moving ${subject.id} failed`, detail, undefined, {
             kind: 'failed',
             ...(landedNow ? { landed: true as const } : {}),
@@ -3090,21 +3125,6 @@ export class WardenAutoMoveService {
               : {}),
           });
         if (!approved && !landedNow) await this.toLead(subject.id, leadKey, failure);
-      }
-      // The owner's ONE item for the login, whichever ferret found it and whether or not it is stopped (the list above never shows a
-      // stopped ferret); once per strike.
-      if (struck && !struckBefore) {
-        this.waitingOnStruck.set(target.credential.id, {
-          first: subject.name ?? subject.id,
-          firstId: subject.id,
-          ids: new Set([subject.id]),
-          untilMs: nowMs + HOUR_MS,
-          lookMs: nowMs,
-          told: 0,
-        });
-        await this.ports.loginBroken
-          ?.raise(target.credential.id, target.wrapper, nowMs + HOUR_MS, subject.name ?? subject.id)
-          .catch(() => undefined);
       }
       return { memory: next, action: { ...base, outcome: 'failed', detail }, moved: false, failure };
     }
@@ -3133,6 +3153,8 @@ export class WardenAutoMoveService {
       ...(subject.near === undefined || owed.length === 0 ? {} : { stoppedJobs: owed }),
     }));
     const moved = withoutLoginFailed(observeStay(counted, subject.id, target.wrapper, nowMs), target.credential.id);
+    // A ferret that waited on a login that did not start has gone on, by whichever road (its own look, the owner's Yes, a rotation).
+    if (this.waitingOnStruck.size > 0) await this.wentOnFromStruck(subject);
     // A move there worked: the login is no longer left alone, and the owner's item for it closes.
     if (loginFailedNow(memory, target.credential.id, nowMs)) {
       this.waitingOnStruck.delete(target.credential.id);
@@ -3416,6 +3438,152 @@ export class WardenAutoMoveService {
   private async nothingToResume(sessionId: string): Promise<boolean> {
     const read = await this.ports.conversationOf?.(sessionId).catch(() => undefined);
     return read !== undefined && (read.id === undefined || read.present === false);
+  }
+
+  /**
+   * ONE broken login is ONE line for the owner: while a question "Move X to Y?" stands OPEN (Asks says it) for a ferret on a login that did not
+   * start (the question says so in its words), the login's own item is not open beside it; with no question open it stands again, as before.
+   */
+  private async settleLoginItems(stored: AutoMoveMemory, nowMs: number): Promise<void> {
+    if (!anyStruckNow(stored, nowMs) || this.ports.loginBroken === undefined) return;
+    const known = await this.ports.facts().catch(() => undefined);
+    if (known === undefined) return;
+    for (const [login, failed] of Object.entries(stored.loginFailed ?? {})) {
+      if (!loginFailedNow(stored, login, nowMs)) continue;
+      const runtime = known.runtimes.find(each => each.credential.id === login);
+      if (runtime === undefined) continue;
+      // The look that ended was whole: who waited at it is who waits now. A ferret that went on, stopped or was deleted is no longer in it.
+      const standing = this.waitingOnStruck.get(login);
+      if (standing !== undefined && this.advanceWaiting(standing, nowMs))
+        await this.raiseWaiting(login, runtime.wrapper, standing);
+      // ASKS says whether a question is open (the Warden's own memory keeps an old entry for as long as the ferret is there, answered or not); a
+      // read that fails changes nothing at this look.
+      let asked = false;
+      let unknown = false;
+      for (const [id, session] of Object.entries(stored.sessions)) {
+        const question = session.proposed;
+        if (question?.askId === undefined || question.from !== runtime.wrapper) continue;
+        const seen = await this.ports.approvals(id, question.from, 0, question.askId).catch(() => undefined);
+        if (seen === undefined) unknown = true;
+        else if (seen.open >= 1 && seen.answeredYes === undefined) asked = true;
+      }
+      if (unknown && !asked) continue;
+      const hidden = this.itemHidden.get(login) !== undefined;
+      if (asked && !hidden) {
+        this.itemHidden.set(login, this.returned);
+        await this.ports.loginBroken.clear(login, 'A question asks where its ferret goes.').catch(() => undefined);
+      } else if (!asked && hidden) {
+        this.itemHidden.delete(login);
+        this.returned += 1;
+        const waiting = this.waitingOnStruck.get(login);
+        if (waiting === undefined)
+          await this.ports.loginBroken
+            .raise(login, runtime.wrapper, (instantMs(failed.at) ?? nowMs) + HOUR_MS, undefined, 0, this.returned)
+            .catch(() => undefined);
+        else {
+          waiting.again = this.returned;
+          await this.raiseWaiting(login, runtime.wrapper, waiting, true);
+        }
+      }
+    }
+  }
+
+  /**
+   * The words of a login's own item, made from who waits NOW and from nothing else: the ferret that found it is named while it still waits,
+   * the others are counted, and once it has gone on the item says so (nobody is named, and nothing says that a ferret has stopped).
+   */
+  private waitingWords(w: {
+    readonly first: string;
+    readonly firstId: string;
+    readonly ids: ReadonlySet<string>;
+    readonly seen: ReadonlySet<string>;
+    readonly firstGone: boolean;
+  }): { readonly ferret?: string; readonly more: number; readonly waits: boolean; readonly key: string } {
+    const now = new Set([...w.ids, ...w.seen]);
+    const more = now.size - (!w.firstGone && now.has(w.firstId) ? 1 : 0);
+    return {
+      ...(w.firstGone ? {} : { ferret: w.first }),
+      more,
+      waits: !w.firstGone || more > 0,
+      key: `${w.firstGone ? 'gone' : 'here'}|${String(more)}`,
+    };
+  }
+
+  /**
+   * One look is over and the next has begun: the ferrets found waiting at it are the ones that wait now. Whether anything changed is the
+   * caller's to say (`raiseWaiting`).
+   */
+  private advanceWaiting(w: { ids: Set<string>; seen: Set<string>; lookMs: number }, nowMs: number): boolean {
+    if (w.lookMs === nowMs) return false;
+    w.ids = w.seen;
+    w.seen = new Set();
+    w.lookMs = nowMs;
+    return true;
+  }
+
+  /**
+   * Raise the login's item with the words of who waits now: once for each change of the words (or again at once with `force`), and never while
+   * a question hides it. Whether it stands after this is the answer; a raise that fails says no.
+   */
+  private async raiseWaiting(
+    login: string,
+    wrapper: string,
+    w: {
+      readonly first: string;
+      readonly firstId: string;
+      ids: Set<string>;
+      seen: Set<string>;
+      readonly untilMs: number;
+      told: string;
+      firstGone: boolean;
+      again: number;
+    },
+    force = false,
+  ): Promise<boolean> {
+    if (this.ports.loginBroken === undefined) return false;
+    if (this.itemHidden.has(login)) return false;
+    const words = this.waitingWords(w);
+    if (!force && w.told === words.key) return true;
+    // The words count as told only after the raise went through: where Asks is away they are tried again at the next call.
+    const raised = await this.ports.loginBroken
+      .raise(login, wrapper, w.untilMs, words.ferret, words.more, w.again, words.waits)
+      .then(() => true)
+      .catch(() => false);
+    if (raised) w.told = words.key;
+    return raised;
+  }
+
+  /** A login did not start with this ferret on it: the item names it (or counts it), whoever asked for the move. True when the item stands. */
+  private async nameStruck(target: FleetRuntimeView, subject: AutoMoveSubject, nowMs: number): Promise<boolean> {
+    const login = target.credential.id;
+    const old = this.waitingOnStruck.get(login);
+    const entry = old ?? {
+      first: subject.name ?? subject.id,
+      firstId: subject.id,
+      ids: new Set([subject.id]),
+      seen: new Set([subject.id]),
+      untilMs: nowMs + HOUR_MS,
+      lookMs: nowMs,
+      told: '',
+      firstGone: false,
+      again: 0,
+    };
+    if (old === undefined) this.waitingOnStruck.set(login, entry);
+    // An owner's Yes has its own clock: only a round (a sweep, the revive's looks) advances the look, this one puts its ferret in.
+    else entry.seen.add(subject.id);
+    return await this.raiseWaiting(login, target.wrapper, entry, old === undefined);
+  }
+
+  /** A ferret has gone on from a login that did not start: its words say so at once. */
+  private async wentOnFromStruck(subject: AutoMoveSubject): Promise<void> {
+    const known = await this.ports.facts().catch(() => undefined);
+    const from = known?.runtimes.find(runtime => runtime.wrapper === subject.agent);
+    const entry = from === undefined ? undefined : this.waitingOnStruck.get(from.credential.id);
+    if (from === undefined || entry === undefined) return;
+    entry.ids.delete(subject.id);
+    entry.seen.delete(subject.id);
+    if (subject.id === entry.firstId) entry.firstGone = true;
+    await this.raiseWaiting(from.credential.id, from.wrapper, entry);
   }
 
   private hold(
