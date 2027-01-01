@@ -34,6 +34,7 @@ import {
   type LivenessSample,
   lookAfterInterrupt,
   type LivenessTrack,
+  type LongVerdict,
   type ReflexAssessment,
   type ReflexStep,
   paneWorkCounters,
@@ -41,7 +42,6 @@ import {
   reflexStep,
   workCountersMoved,
 } from './liveness.ts';
-import type { LongVerdict } from './long-process.ts';
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
 import { drivenMayRun } from './interactive-gate.ts';

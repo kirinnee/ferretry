@@ -40,7 +40,7 @@ const EXTENDED_QUIET_FACTOR = 2;
 /** ... but never past this: a command that quiet for an hour with the same screen is hung, whatever the pane still says. */
 const EXTENDED_QUIET_CAP_SECONDS = 3_600;
 
-/** The longest the judge of long commands waits from one look to the next (`long-process.ts`). */
+/** The longest the judge of long commands waits from one look to the next (`LONG_WINDOWS_MINUTES`). */
 const LONGEST_LOOK_SECONDS = 3_600;
 
 /** The most a loaded host stretches a threshold: past four times, a wedge is waited out by the other checks. */

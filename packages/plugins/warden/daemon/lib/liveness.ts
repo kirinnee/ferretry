@@ -157,6 +157,16 @@ interface SeenChild {
   readonly seenAt: string;
 }
 
+/**
+ * What the judge says of the command a ferret waits for:
+ *  - `working`: a look was taken NOW and read real work. That is movement;
+ *  - `waiting`: its first look is still to come, or its newest one read real work and the next is not due. The old "nothing moves" flag
+ *    waits for the look, but waiting is NO movement: the quiet clock runs on, so a command a look reads as dead is told as soon as it has
+ *    been quiet long enough, and with the true number of minutes, not a whole quiet time later;
+ *  - `quiet`: nothing holds the flag back.
+ */
+export type LongVerdict = 'working' | 'waiting' | 'quiet';
+
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
   readonly ledger: WardenLivenessLedger;

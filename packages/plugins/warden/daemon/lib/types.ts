@@ -72,7 +72,7 @@ export interface WardenLivenessLedger {
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
   readonly subprocessKey?: string;
-  /** The judge of long commands still waits for its next look at it (`long-process.ts`): until then it is called neither stuck nor a thought. */
+  /** The judge of long commands still waits for its next look at it (`LongVerdict`): until then it is called neither stuck nor a thought. */
   readonly commandHeld?: true;
 }
 
