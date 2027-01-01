@@ -411,6 +411,9 @@ PUT /v1/layouts/theme
 PUT /v1/projects/:id/repo-order
 PUT /v1/projects/:id/settings-proposal
 PUT /v1/pulls/webhook/:project/:repo
+GET /v1/worker-access
+GET /v1/worker-access/workers/:worker/commands
+DELETE /v1/worker-access/grants/:worker/:ferret
 PUT /v1/registry-mcp/added
 PUT /v1/writing
 `;
@@ -816,6 +819,10 @@ POST /v1/sign-in-rules/stages/:stage/confirm-in-app
 POST /v1/sign-in-stops/:id/answer
 POST /v1/ssh-grants/:ask/answer
 POST /v1/watches/:task/approve
+POST /v1/worker-access/asks/:ask/answer
+POST /v1/worker-access/asks/:ask/press
+POST /v1/worker-access/workers/:worker/press
+POST /v1/worker-access/workers/:worker/reaches
 PUT /v1/git-accounts/merge-grants/:ferret
 PUT /v1/warden/setup-answer
 `;

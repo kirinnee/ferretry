@@ -40,6 +40,7 @@ export function linkedWorker(
       id,
       name,
       capabilities,
+      relay: true,
       linkedAt: '2026-12-19T09:00:00.000Z',
       bytes: daemonEnd,
       lane: () => daemonEnd,

@@ -1,4 +1,4 @@
-import { implementApp, type PluginClient } from '@ferretry/kernel/manifest';
+import { implementApp, type PluginClient, type SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { MachinesTab } from './machines-tab.tsx';
@@ -8,8 +8,8 @@ import { MachinesTab } from './machines-tab.tsx';
  * screens are not touched; the list joins what Access knows (who is registered) with what this plugin knows (who is linked).
  */
 export const machinesTab = (client: PluginClient) =>
-  function MachinesSettingsTab() {
-    return createElement(MachinesTab, { client });
+  function MachinesSettingsTab({ daemon }: SettingsProps) {
+    return createElement(MachinesTab, { daemon, client });
   };
 
 export default implementApp(manifest, { build: ({ client }) => ({ settings: { machines: machinesTab(client) } }) });

@@ -1,0 +1,327 @@
+import { type ByteLink, FrameLink, type YesKey } from '../../contract/index.ts';
+import {
+  COMMAND_CHUNK_BYTES,
+  COMMAND_OUTPUT_MAX_BYTES,
+  type CommandHostFrame,
+  CommandHostFrameSchema,
+  type CommandWorkerFrame,
+  commandWordsRefusal,
+  MAX_COMMANDS,
+} from '../../contract/command-wire.ts';
+import type { CommandExit, CommandSpec, CommandStart } from './child.ts';
+import type { OwnersYes } from './owner.ts';
+
+/**
+ * THE WORKER'S END OF THE COMMANDS LANE. Only a worker started with `--offer terminal` runs this at all.
+ *
+ * THE GRANT IS HERE. It is made by the owner's own signature (`owner.ts`) and by nothing else, for one ferret, and its time is counted here
+ * by two clocks. The daemon may end it (that only takes away) and can neither make one nor make one longer. Which ferret a command
+ * comes from is the daemon's word.
+ *
+ * THE LINK'S END IS THE END of everything that runs: the grant stays for the next link, its processes do not. What a command left
+ * running when it ended (`server &`) lives on under its grant, so the next command can use it, and ends with the grant or the link.
+ * One id runs once for as long as this program lives.
+ */
+
+/** Past this much unsent output the worker stops reading its commands, which then wait as they would for a slow pipe. */
+const WAITING_MAX_BYTES = 1_048_576;
+const WAIT_MS = 20;
+/** How long the last output of a command may still come once it has ended. */
+const LAST_OUTPUT_MS = 1_000;
+/** How often the clocks are read. */
+const CLOCK_EVERY_MS = 1_000;
+const IDS_KEPT = 4_096;
+const SENTENCE_MAX = 400;
+
+/** What touches processes (`child.ts`); a port, so the rules above are a table of tests. */
+export interface CommandProcesses {
+  start(spec: CommandSpec): Promise<CommandStart>;
+  /** Ends what carries a mark beginning with `prefix`, and the groups. `false`: what still runs is another user's. */
+  end(prefix: string, groups: Iterable<number>): Promise<boolean>;
+  left(mark: string, group: number): 'ours' | 'theirs' | undefined;
+  forgetEmpty(groups: Set<number>): void;
+}
+
+export interface CommandServerPorts {
+  readonly processes: CommandProcesses;
+  readonly owner: Pick<OwnersYes, 'number' | 'run' | 'change' | 'stillKnown'>;
+  /** What begins every mark of THIS worker, so it never touches another one's. */
+  readonly own: string;
+  /** A clock that only runs forward. */
+  readonly forward: () => number;
+  /** The clock on the wall. It also counts the time this computer slept. */
+  readonly wall: () => number;
+  readonly after: (delayMs: number, run: () => void) => () => void;
+  readonly say: (line: string) => void;
+}
+
+interface Grant {
+  key: YesKey;
+  forwardEnd: number;
+  wallEnd: number;
+  readonly groups: Set<number>;
+  cancelClock: () => void;
+}
+
+interface Running {
+  readonly ferret: string;
+  /** Ends this one command; harmless more than once, and while it is still being started. */
+  readonly end: () => void;
+}
+
+/** One per program: the grants, what ran and what runs are the worker's, not one link's. */
+export class CommandServer {
+  readonly #grants = new Map<string, Grant>();
+  readonly #ran = new Set<string>();
+  readonly #links = new Set<ServedLink>();
+  running = 0;
+
+  constructor(readonly ports: CommandServerPorts) {}
+
+  /** Serves one link's lane. Returns what to call when the link ends. */
+  serve(lane: ByteLink): () => void {
+    const link = new ServedLink(this, lane);
+    this.#links.add(link);
+    return () => link.stop();
+  }
+
+  grantOf(ferret: string): Grant | undefined {
+    const grant = this.#grants.get(ferret);
+    return grant !== undefined && this.leftMs(grant) > 0 ? grant : undefined;
+  }
+
+  /** The earlier of the two clocks: one stands still while the computer sleeps, the other can be put back. */
+  leftMs(grant: Grant): number {
+    return Math.min(grant.forwardEnd - this.ports.forward(), grant.wallEnd - this.ports.wall());
+  }
+
+  /** From now on, for so many minutes. A second yes for the same ferret sets a new end for what runs already. */
+  allow(ferret: string, minutes: number, key: YesKey): number {
+    const lifeMs = minutes * 60_000;
+    const ends = { key, forwardEnd: this.ports.forward() + lifeMs, wallEnd: this.ports.wall() + lifeMs };
+    const known = this.#grants.get(ferret);
+    if (known !== undefined) Object.assign(known, ends);
+    else {
+      const grant: Grant = { ...ends, groups: new Set(), cancelClock: () => undefined };
+      this.#grants.set(ferret, grant);
+      const look = (): void => {
+        this.ports.processes.forgetEmpty(grant.groups);
+        const left = this.leftMs(grant);
+        if (left <= 0 || !this.ports.owner.stillKnown(grant.key)) {
+          this.over(ferret);
+          for (const link of this.#links) link.tellOver(ferret);
+        } else grant.cancelClock = this.ports.after(Math.min(left, CLOCK_EVERY_MS), look);
+      };
+      look();
+    }
+    return lifeMs;
+  }
+
+  over(ferret: string): void {
+    const grant = this.#grants.get(ferret);
+    if (grant === undefined) return;
+    this.#grants.delete(ferret);
+    grant.cancelClock();
+    this.endWhatRuns(ferret, grant);
+  }
+
+  /** Ends every grant the daemon does not name. */
+  onlyThese(ferrets: readonly string[]): void {
+    for (const ferret of [...this.#grants.keys()]) if (!ferrets.includes(ferret)) this.over(ferret);
+  }
+
+  /** Ends the processes of a grant and leaves the grant. */
+  endWhatRuns(ferret: string, grant: Grant): void {
+    for (const link of this.#links) link.endOf(ferret);
+    void this.ports.processes.end(this.markOf(ferret), grant.groups).then(all => {
+      if (!all) this.ports.say('Something a command started runs on as another user; this worker may not end it.');
+    });
+  }
+
+  left(link: ServedLink): void {
+    this.#links.delete(link);
+    for (const [ferret, grant] of this.#grants) this.endWhatRuns(ferret, grant);
+  }
+
+  markOf(ferret: string): string {
+    return `${this.ports.own}.${ferret}.`;
+  }
+
+  firstTime(id: string): boolean {
+    if (this.#ran.has(id)) return false;
+    this.#ran.add(id);
+    for (const oldest of this.#ran) {
+      if (this.#ran.size <= IDS_KEPT) break;
+      this.#ran.delete(oldest);
+    }
+    return true;
+  }
+}
+
+class ServedLink {
+  readonly #frames: FrameLink<CommandHostFrame, CommandWorkerFrame>;
+  readonly #running = new Map<number, Running>();
+  #over = false;
+
+  constructor(
+    private readonly server: CommandServer,
+    lane: ByteLink,
+  ) {
+    this.#frames = new FrameLink<CommandHostFrame, CommandWorkerFrame>(lane, CommandHostFrameSchema);
+    this.#frames.onFrame(frame => this.#hear(frame));
+    this.#frames.onEnd(() => this.stop());
+  }
+
+  stop(): void {
+    if (this.#over) return;
+    this.#over = true;
+    if (this.#running.size > 0)
+      this.server.ports.say(`The link ended, and with it ${this.#running.size} command(s) here.`);
+    for (const one of this.#running.values()) one.end();
+    this.server.left(this);
+  }
+
+  endOf(ferret: string): void {
+    for (const one of this.#running.values()) if (one.ferret === ferret) one.end();
+  }
+
+  tellOver(ferret: string): void {
+    this.#frames.send({ t: 'over', ferret });
+  }
+
+  #hear(frame: CommandHostFrame): void {
+    if (frame.t === 'live') {
+      this.server.onlyThese(frame.ferrets);
+      // And the other way round: a grant that went with this program's last start is told as over, so nobody counts on it there.
+      for (const ferret of frame.ferrets) if (this.server.grantOf(ferret) === undefined) this.tellOver(ferret);
+    }
+    else if (frame.t === 'over') this.server.over(frame.ferret);
+    else if (frame.t === 'stop') this.#running.get(frame.ch)?.end();
+    else
+      void (frame.t === 'run' ? this.#run(frame) : this.#press(frame)).catch(() => {
+        this.server.ports.say('Something went wrong with what the daemon asked for, so the link is ended.');
+        this.#frames.close();
+      });
+  }
+
+  async #press(frame: Extract<CommandHostFrame, { t: 'number' | 'yes' | 'reaches' }>): Promise<void> {
+    const { owner, say } = this.server.ports;
+    const { press } = frame;
+    if (frame.t === 'number') {
+      const said = await owner.number(press);
+      this.#frames.send({ t: 'number', press, ...said });
+      return;
+    }
+    if (frame.t === 'reaches') {
+      const kept = await owner.change(press, frame.next, frame.proof);
+      this.#frames.send(kept.ok ? { t: 'kept', press } : { t: 'denied', press, sentence: kept.sentence });
+      return;
+    }
+    const { ferret, minutes, why } = frame;
+    const yes = await owner.run(press, { ferret, minutes, why }, frame.proof);
+    if (!yes.ok) {
+      say('A yes was refused: it was not signed by a passkey this worker knows, or not over what it says of itself.');
+      this.#frames.send({ t: 'denied', press, sentence: yes.sentence });
+      return;
+    }
+    // The link went while the signature was checked: the daemon will never hear of it, so there is no grant.
+    if (this.#over) return;
+    const leftMs = this.server.allow(ferret, minutes, yes.key);
+    say(`The owner let ferret ${ferret} run commands here for ${minutes} minutes.`);
+    this.#frames.send({ t: 'granted', press, leftMs });
+  }
+
+  async #run(frame: Extract<CommandHostFrame, { t: 'run' }>): Promise<void> {
+    const { ch, id, ferret, argv, dir } = frame;
+    const { server } = this;
+    const { processes } = server.ports;
+    const refuse = (sentence: string): void =>
+      void this.#frames.send({ t: 'refused', ch, sentence: sentence.slice(0, SENTENCE_MAX) });
+    const grant = server.grantOf(ferret);
+    if (grant === undefined)
+      return refuse('This computer knows of no yes for this ferret: its time is over, or the worker was started again. Ask anew.');
+    const words = commandWordsRefusal(argv, dir);
+    if (words !== undefined) return refuse(words);
+    if (server.running >= MAX_COMMANDS)
+      return refuse(`${MAX_COMMANDS} commands run there already. Wait until one has ended.`);
+    if (this.#running.has(ch) || !server.firstTime(id))
+      return refuse('This command was sent before. It is never run twice.');
+
+    const mark = `${server.markOf(ferret)}${id}`;
+    let group: number | undefined;
+    let asked = false;
+    let ending: Promise<boolean> | undefined;
+    let cannotEnd: (exit: CommandExit) => void = () => undefined;
+    // What may not be signalled is not waited for either: its end is told as it is.
+    const beyondUs = new Promise<CommandExit>(done => {
+      cannotEnd = done;
+    });
+    const end = (): void => {
+      asked = true;
+      if (group === undefined) return;
+      ending ??= processes.end(mark, [group]).then(all => {
+        if (!all) cannotEnd({ code: null });
+        return all;
+      });
+    };
+    this.#running.set(ch, { ferret, end });
+    server.running += 1;
+    try {
+      const started = await processes.start({ argv, mark, ...(dir === undefined ? {} : { dir }) });
+      if (!started.ok) return refuse(started.sentence);
+      const { child } = started;
+      group = child.group;
+      grant.groups.add(group);
+      this.#frames.send({ t: 'started', ch });
+      // Ended while it was being started: a stop, the time, the link.
+      if (asked || this.#over || server.grantOf(ferret) !== grant) end();
+      const count = { sent: 0, dropped: 0, told: false };
+      const pumps = Promise.all([this.#pump(ch, 1, child.stdout, count), this.#pump(ch, 2, child.stderr, count)]);
+      const exit = await Promise.race([child.exited, beyondUs]);
+      await Promise.race([pumps, this.#pause(LAST_OUTPUT_MS)]);
+      const all = ending === undefined ? undefined : await ending;
+      const left = all === undefined ? processes.left(mark, group) : all ? undefined : 'theirs';
+      count.told = true;
+      this.#frames.send({
+        t: 'ended',
+        ch,
+        code: exit.code,
+        ...(exit.signal === undefined ? {} : { signal: exit.signal }),
+        dropped: count.dropped,
+        ...(left === undefined ? {} : { left }),
+      });
+    } finally {
+      this.#running.delete(ch);
+      server.running -= 1;
+    }
+  }
+
+  /** One stream, to its end. Past the bound, and once the end was told, it is still read (and let go), so nothing there stands still. */
+  async #pump(
+    ch: number,
+    fd: 1 | 2,
+    stream: AsyncIterable<Uint8Array>,
+    count: { sent: number; dropped: number; told: boolean },
+  ): Promise<void> {
+    try {
+      for await (const chunk of stream) {
+        if (count.told) continue;
+        const kept = chunk.subarray(0, Math.max(0, COMMAND_OUTPUT_MAX_BYTES - count.sent));
+        count.sent += kept.length;
+        count.dropped += chunk.length - kept.length;
+        for (let at = 0; at < kept.length; at += COMMAND_CHUNK_BYTES) {
+          while (!this.#over && this.#frames.waitingBytes > WAITING_MAX_BYTES) await this.#pause(WAIT_MS);
+          if (count.told) break;
+          const part = kept.subarray(at, at + COMMAND_CHUNK_BYTES);
+          this.#frames.send({ t: 'out', ch, fd, b64: Buffer.from(part).toString('base64') });
+        }
+      }
+    } catch {
+      // The stream broke: what came before it was sent.
+    }
+  }
+
+  #pause(ms: number): Promise<void> {
+    return new Promise(done => void this.server.ports.after(ms, done));
+  }
+}
