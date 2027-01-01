@@ -4,7 +4,7 @@
  *
  * It decides nothing and reads nothing: the text, the version and where it stands come from outside, and so do its buttons (`actions`: beside
  * the version where the view is wide, at the foot where it is narrow). A document of one page is just its text. One of several gets the list of
- * its pages (`page-list.tsx`), a column at the left where the view is wide; where it is narrow, a row that stays in sight with a menu button,
+ * its pages (`page-list.tsx`), a column at the left where the text keeps its full width next to it; where it does not, a row that stays in sight with a menu button,
  * the page's name and "4 of 9", and the list as a panel from the left. Previous and Next stand at the end of each page. Wide and narrow are the
  * VIEW's own width, never the screen's. The root says which task, page and version is drawn (`data-doc-*`), so words taken from it can say
  * where they stand.
@@ -45,6 +45,7 @@ import { Prose } from './board-detail-sections.tsx';
 import { NO_PICTURES, PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
+import { RunningTitle } from './running-title.tsx';
 
 export interface WorkDocumentPage {
   readonly id: string;
@@ -88,7 +89,7 @@ export interface WorkDocumentProps {
   /** The words after the version ("waiting for your yes"); absent: the version and the task alone. */
   readonly stateText?: string | undefined;
   /**
-   * The document's own title, first at the top; the version then goes on as a sentence, `stateText` its end ("Version 3 waits for your yes").
+   * The document's own title, on the line of the version ("version 3, Water the garden"); `stateText` then stands under them.
    * `null`: the host has the title above it already. Absent: the version names the task ("version 3 of &C12: waiting for your yes").
    */
   readonly title?: string | null;
@@ -322,6 +323,7 @@ export function WorkDocument({
   return (
     <div
       className="fy-work-doc"
+      data-comments={beside === undefined || beside === null ? undefined : ''}
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
@@ -332,17 +334,20 @@ export function WorkDocument({
       <div className="fy-work-doc__grid">
         {version === null ? null : (
           <div className="fy-work-doc__head">
-            {typeof title === 'string' ? <h2 className="fy-work-doc__title">{plainWords(title)}</h2> : null}
             <p className="fy-work-state" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
               <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
                 version {version}
               </span>
               {title === undefined
                 ? ` of ${formatTaskRef({ id: task })}${stateText === undefined ? '' : `: ${stateText}`}`
-                : stateText === undefined
+                : stateText === undefined || title !== null
                   ? null
                   : ` ${stateText}`}
             </p>
+            {typeof title === 'string' ? <RunningTitle title={plainWords(title)} /> : null}
+            {typeof title !== 'string' || stateText === undefined ? null : (
+              <p className="fy-work-state fy-work-doc__said">{stateText}</p>
+            )}
           </div>
         )}
         {note === undefined || note === null ? null : <div className="fy-work-doc__note">{note}</div>}

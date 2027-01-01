@@ -386,6 +386,7 @@ function run(seed: number) {
   }
   const horizon = Math.max(...plans.map(finishOf)) + 8000;
   events.sort((x, y) => x.at - y.at);
+  let sorted = events.length;
   let next = 0;
   let lastLook = 0;
   while (w.t < horizon) {
@@ -397,7 +398,11 @@ function run(seed: number) {
       lastLook = w.t;
       take();
     }
-    if (next < events.length) events.sort((x, y) => x.at - y.at);
+    // Only when one came in: at every other step of 10 ms the list stands sorted already.
+    if (events.length > sorted) {
+      events.sort((x, y) => x.at - y.at);
+      sorted = events.length;
+    }
   }
   return plans
     .filter(pl => pl.isShell)

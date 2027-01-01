@@ -5,8 +5,8 @@ import type { UrlPolicy } from 'durian-markdown';
  * outside web (`http`, `https`), to a mail address (`mailto:`), or to a heading of the same message (`#anchor`). Nothing
  * else is a destination:
  *
- *  - an IMAGE is never drawn: Durian's default lets any https picture through, which is a tracking pixel (and our CSP
- *    would block it, leaving a broken box). A picture goes through an `fy-render` image block.
+ *  - a picture, a sound, a film or a PDF OF THE WEB is never asked for: Durian's default lets any https picture through, which is a tracking pixel
+ *    (and our CSP would block it, leaving a broken box). A file of the ferret's own does not come this way (`contract/media-addresses.ts`).
  *  - a REFERENCE ENVELOPE (`#fy-reference?…`, however it is spelled) is not a link: a reference is a token that our own
  *    proof gate turned into a chip, never an address an agent can write (docs/reference-standard.md §1). Dropping it here
  *    means a forged one is the text the agent wrote, not a click target.

@@ -20,6 +20,8 @@ export interface TurnPayload {
 export async function writeTurnDocument(deps: {
   readonly text: string;
   readonly by: FerretTurnAuthor | undefined;
+  /** A letter that carries what a command printed, and nothing else: its pointer calls it an answer. */
+  readonly printed: boolean;
   readonly turns: () => Promise<FerretTurns | undefined>;
   readonly target: () => Promise<SendTarget>;
   readonly pane: () => Promise<SendPaneObservation | undefined>;
@@ -42,5 +44,5 @@ export async function writeTurnDocument(deps: {
     );
   return isDirectSend(target, text, defaultSessionSendSettings)
     ? { typed: text, path: 'direct', turn: written.turn }
-    : { typed: turnInstruction(written.file), path: 'turn-file', turn: written.turn };
+    : { typed: turnInstruction(written.file, deps.printed), path: 'turn-file', turn: written.turn };
 }

@@ -701,3 +701,22 @@ describe('where a ferret whose Escape was confirmed stands', () => {
     should(lookAfterInterrupt('not a date', track(), sample(), 900_000)).equal('waiting');
   });
 });
+
+describe('the end of a hang', () => {
+  it('should measure no silence from before the ferret went on, for its track begins anew there', async () => {
+    // Arrange
+    let open: ReadonlyMap<string, InterruptWatch> = new Map([['s1', { phase: 'intended', at: iso(NOW) }]]);
+    const w = world({ interrupted: () => open });
+    await w.run(10);
+    const during = w.monitor.observedSince('s1');
+
+    // Act
+    open = new Map();
+    w.transcript = 'grown';
+    const wentOn = w.now;
+    await w.run(3);
+
+    // Assert
+    should([during, w.monitor.observedSince('s1')]).eql([iso(NOW), iso(wentOn)]);
+  });
+});

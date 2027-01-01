@@ -5,6 +5,7 @@ import {
   LADDER_BUSY_MS,
   hangRef,
   ladderHasCase,
+  refTellsOfHang,
   refTellsOfStop,
   saysItHangs,
   stillHangs,
@@ -52,12 +53,22 @@ describe('who has the case of a ferret that hangs', () => {
     should(stillHangs({ recoveryNotes: { child: { told: true } as never } }, 'child', true, false)).be.true();
     should(stillHangs({ recoveryNotes: { child: {} as never } }, 'child', true, false)).be.false();
     should(stillHangs({ lastAnomalies: [frozen] }, 'child', true, false)).be.true();
+    for (const kind of ['sus_thinking', 'sus_subprocess'] as const)
+      should(stillHangs({ lastAnomalies: [{ ...frozen, kind }] }, 'child', true, false)).be.true();
+    should(stillHangs({ lastAnomalies: [{ ...frozen, kind: 'inbox_stuck' }] }, 'child', true, false)).be.false();
     should(stillHangs({ lastAnomalies: [frozen] }, 'other', true, false)).be.false();
     // Stopped: over, but for the Warden's own stop, which is news.
     should(stillHangs({ ...episode({ told: true }), lastAnomalies: [frozen] }, 'child', false, false)).be.false();
     should(stillHangs({}, 'child', false, true)).be.true();
     should(stillHangs({}, 'child', true, true)).be.false();
-    should([hangRef('a1', true), hangRef('a1', false)].map(refTellsOfStop)).eql([true, false]);
+    const refs = [
+      hangRef('a1', true),
+      hangRef('a1', false),
+      `kid:${hangRef('a1', false)}`,
+      'warden-lead-report.died.a1',
+    ];
+    should(refs.map(refTellsOfStop)).eql([true, false, false, false]);
+    should(refs.map(refTellsOfHang)).eql([false, true, true, false]);
   });
 });
 
@@ -78,6 +89,13 @@ describe('whether what was told of a ferret still holds', () => {
     should(await ask('stopped', true, true)).be.true();
     should(await ask('stopped', true, false)).be.false();
     should(await ask('working', true, true)).be.false();
+  });
+});
+
+describe('a hang that only its mark knows of, as just after a restart', () => {
+  it('should still hold while the ferret runs, and never for one that does not', () => {
+    should([stillHangs({}, 'child', true, false, true), stillHangs({}, 'child', true, false)]).eql([true, false]);
+    should(stillHangs({}, 'child', false, false, true)).be.false();
   });
 });
 
@@ -131,6 +149,43 @@ describe('a sweep that sees a frozen ferret', () => {
     // Its lead ended: the teller still has the case and ends it with its own one notice, so there is none beside it.
     subject.setFleet([under('child', 'boss', frozen), { ...under('boss', undefined), state: { status: 'completed' } }]);
     await subject.service.run({ force: false });
+    should(subject.raises).eql([]);
+  });
+
+  it('should keep the owner’s item while nobody saw life, though it has no flag, and take it back after', async () => {
+    const key = 'child|warden:ask:agent_frozen';
+    for (const stands of [true, false, 'unread'] as const) {
+      const subject = world(undefined, { notified: { [key]: at(-5) } });
+      const seen: string[] = [];
+      Object.assign(subject.ports, {
+        hangs: {
+          seen: async (ferret: string) => void seen.push(ferret),
+          told: async () => false,
+          stands: async () => {
+            if (stands === 'unread') throw new Error('not read');
+            return stands;
+          },
+        },
+      });
+      subject.setFleet([under('child', undefined), under('boss', undefined)]);
+      subject.seedBoard('child', [escalated('agent_frozen')]);
+      await subject.service.run({ force: false });
+      should(subject.resolved).have.length(stands === false ? 1 : 0);
+      should(Object.keys(subject.state().notified ?? {})).eql(stands === false ? [] : [key]);
+      should(seen).eql([]);
+      subject.setFleet([under('child', undefined, frozen), under('boss', undefined)]);
+      await subject.service.run({ force: false });
+      should(seen).eql(['child']);
+    }
+  });
+
+  it('should leave a hang with the teller that told it, also after a restart and with its lead gone', async () => {
+    const subject = world(undefined);
+    Object.assign(subject.ports, {
+      hangs: { seen: async () => undefined, told: async () => true, stands: async () => true },
+    });
+    await subject.service.run({ force: false });
+    should(subject.asked).have.length(1);
     should(subject.raises).eql([]);
   });
 

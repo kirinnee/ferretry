@@ -156,7 +156,8 @@ describe('a chart that is not drawn is the code it is, and the text around it st
     'an old word that meant code': ['a -> b -> c'],
     'not YAML': ['kind: [bar'],
     'an unknown kind': ['kind: blobs', 'x: [1]', ...series(1)],
-    'no series': ['kind: bar'],
+    'nothing but a kind': ['kind: bar'],
+    'no series': ['kind: bar', 'x: [Mon]'],
     'a formula with an unknown name': ['kind: bar', 'x: [1]', 'series:', '  - { name: s, data: nothing }'],
     'formulas past the budget': [
       'kind: line',

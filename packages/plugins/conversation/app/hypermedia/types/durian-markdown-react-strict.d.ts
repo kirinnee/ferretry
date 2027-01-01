@@ -11,6 +11,7 @@ import type {
   BlockDef,
   BlockType,
   ChartBlock,
+  DiagramBlock,
   Document,
   EditorBlock,
   FileTreeBlock,
@@ -78,8 +79,28 @@ export interface InlineDef extends ParsedInlineDef {
   readonly Component?: ComponentType<{ readonly text: string; readonly data: unknown }>;
 }
 
+/** What a picture or a part asks the host for (`src/media-loader.ts`). */
+export interface MediaRequest {
+  /** the address as the author wrote it, for one that begins with a claimed prefix */
+  readonly url: string;
+  readonly kind: 'image' | 'video' | 'audio' | 'pdf' | 'lottie' | 'text';
+  readonly part: string;
+  readonly role?: string;
+  /** the most bytes the file may have */
+  readonly maxBytes: number;
+  /** aborted when the part is gone or its address changed */
+  readonly signal: AbortSignal;
+}
+export type LoadMedia = (
+  request: MediaRequest,
+) => Promise<{ readonly bytes: Uint8Array<ArrayBuffer> } | { readonly refused: string }>;
+
 export interface DocumentProps {
   readonly doc: Document;
+  /** Asked for every file before anything is loaded. */
+  readonly loadMedia?: LoadMedia;
+  /** The addresses only `loadMedia` is ever given: the list `parse` was given. Keep the array stable. */
+  readonly mediaPrefixes?: readonly string[];
   /** `light` / `dark` for this document only: always passed, the root says `data-mode`, not `data-theme`. */
   readonly theme?: 'light' | 'dark';
   readonly motion?: 'on' | 'off';
@@ -113,6 +134,8 @@ export declare const EditorPart: ComponentType<{ readonly block: EditorBlock }>;
 export declare const ChartPart: ComponentType<{ readonly block: ChartBlock }>;
 /** The animation part (` ```animation `): 2D in SVG, 3D (three.js, a lazy module) when a reader opens it. */
 export declare const AnimationPart: ComponentType<{ readonly block: AnimationBlock }>;
+/** The state, class and ER diagrams. */
+export declare const DiagramPart: ComponentType<{ readonly block: DiagramBlock }>;
 /** The tier list part. */
 export declare const TierListPart: ComponentType<{ readonly block: TierListBlock }>;
 /** The alignment grid part. */

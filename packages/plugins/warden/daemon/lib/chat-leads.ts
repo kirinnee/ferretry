@@ -14,17 +14,21 @@
  * {@link CHAT_LEAD_HIS_MS}, so half a sentence left in a box hides nothing for long.
  *
  * A LEAD IN THE MIDDLE OF A TURN gets it when that ends, so its ten minutes begin then, {@link CHAT_LEAD_HIS_MS} after the first try at most.
+ * That holds too for a message Mailbox typed and has no proof of (`kept`): the proof may come only with the end of the turn. There the
+ * ten minutes begin at the end of the FIRST turn since the try, for a message that is lost would else wait as long as the lead works.
  *
  * A FERRET THAT HANGS (`hang`) is not over because its lead has the word: while it still hangs {@link CHAT_LEAD_UNREAD_MS} later and
  * the lead did not send it anything, the next lead above hears it, and so on. That time begins anew ONCE, at the end of the first turn
  * that ended since the lead has the word, for that turn may be about it; begun anew at every end it would never be over for a lead of many
  * short turns. It never ends in the middle of a turn, but {@link CHAT_LEAD_HIS_MS} are the most. It keeps the notice of its own for the
  * end, one for each such ferret, and its word is dropped once it shows life again or is stopped. One the Warden stopped is told in the
- * same way, and is over once a lead has the word: it may leave it stopped.
+ * same way, and is over once a lead has the word: it may leave it stopped. What the Warden does to it after the word went is no second
+ * word (`hangs-told.ts`): it replaces the words of the first for whoever has not got them yet ({@link ChatLeads.latest}).
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { LEAD_HAS_MOST_MS, LEAD_HAS_MS, leadsAbove, leadTime, lineIsCut } from './lead.ts';
+import { keptNothing } from './kept-nothing.ts';
+import { LEAD_HAS_MOST_MS, LEAD_HAS_MS, leadsAbove, leadTime, lineIsCut, turnEndedSince } from './lead.ts';
 import type { LeadOwnerNotice } from './lead-teller.ts';
 import { isoFromMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
@@ -50,7 +54,17 @@ const WordSchema = z.object({
   since: z.number(),
   leadOnly: z.literal(true).optional(),
   stays: z.literal(true).optional(),
-  hang: z.object({ sessionId: z.string(), sourceRef: z.string(), subject: z.string(), why: z.string() }).optional(),
+  hang: z
+    .object({
+      sessionId: z.string(),
+      sourceRef: z.string(),
+      subject: z.string(),
+      why: z.string(),
+      ping: z.literal(true).optional(),
+    })
+    .optional(),
+  /** What the next lead reads in place of `message`: the Warden did more since this lead was written to. */
+  next: z.string().optional(),
 });
 const PostSchema = z.object({
   words: z.array(WordSchema),
@@ -65,14 +79,24 @@ const PostSchema = z.object({
       his: z.number().optional(),
       /** When the lead was last found in the middle of a turn. */
       busy: z.number().optional(),
+      /** When its first turn since the try ended, for a message without proof. */
+      turned: z.number().optional(),
     })
     .optional(),
   went: z.array(z.string()),
   /**
-   * The words about a ferret that hangs which this lead has: since when, the first try (it may have had them before we knew), and the end
-   * of its first turn since then.
+   * The words about a ferret that hangs which this lead has: since when, and the end of its first turn since then. The last thing it sent
+   * the ferret begins both anew, but not `heard`: when it first had the word.
    */
-  told: z.array(WordSchema.extend({ at: z.number(), tried: z.number(), turned: z.number().optional() })).default([]),
+  told: z
+    .array(
+      WordSchema.extend({
+        at: z.number(),
+        heard: z.number().optional(),
+        turned: z.number().optional(),
+      }),
+    )
+    .default([]),
 });
 type Post = z.infer<typeof PostSchema>;
 type Word = z.infer<typeof WordSchema>;
@@ -81,10 +105,46 @@ type Sending = NonNullable<Post['sending']>;
 
 /**
  * What became of one try: `took` the lead has it; `his` refused, nothing typed or kept, because of the owner (their words in the box,
- * an open question); `his-kept` Mailbox keeps it for the same reason; `busy` Mailbox keeps it until the lead's turn ends; `no` it waits
- * or was refused for any other.
+ * an open question); `his-kept` Mailbox keeps it for the same reason; `busy` Mailbox keeps it until the lead's turn ends; `kept` Mailbox
+ * has it, for another reason or without proof that it landed; `no` it was refused or taken back.
  */
-export type ChatLeadAnswer = 'took' | 'his' | 'his-kept' | 'busy' | 'no';
+export type ChatLeadAnswer = 'took' | 'his' | 'his-kept' | 'busy' | 'kept' | 'no';
+
+/** Why a message waits in Mailbox's own queue because of the owner: a question or a dialog open to them, their words, their typing. */
+const HIS_WAITS: ReadonlySet<string> = new Set(['question', 'dialog', 'draft', 'typing']);
+/** The lead is in the middle of a turn, so it gets the message when that ends: it waits in Mailbox, or in the harness's own queue (no reason). */
+const WORK_WAITS: ReadonlySet<string> = new Set(['busy', 'compacting', '']);
+const ON_ITS_WAY: ReadonlySet<string> = new Set(['accepted', 'queued']);
+
+/**
+ * What Mailbox's answer means for the word. Only one that was taken back (`cancelled`) can never reach the lead any more; of every other
+ * that is not delivered (`unaccounted`, `timed_out`) Mailbox may still find the proof.
+ */
+export function wordFate(fate: string | undefined, waits: string | undefined): ChatLeadAnswer {
+  const why = waits ?? '';
+  if (fate === 'delivered') return 'took';
+  if (fate === 'cancelled') return 'no';
+  if (HIS_WAITS.has(why)) return 'his-kept';
+  return WORK_WAITS.has(why) && ON_ITS_WAY.has(fate ?? '') ? 'busy' : 'kept';
+}
+
+type Sent =
+  | {
+      readonly ok: true;
+      readonly value: { readonly fate?: string | undefined; readonly waitReason?: string | undefined };
+    }
+  | { readonly ok: false; readonly error: { readonly code: string } };
+
+/**
+ * The same of a whole answer. Only a refusal that proves that nothing was kept (`kept-nothing.ts`) is a letter the lead does not have; after
+ * any other it may be with it, so its running turn decides, and the id stays. `asksHim`: the lead has a question open to the owner.
+ */
+export function letterAnswer(sent: Sent, asksHim: boolean): ChatLeadAnswer {
+  if (sent.ok) return wordFate(sent.value.fate, sent.value.waitReason);
+  const { code } = sent.error;
+  if (!keptNothing(code)) return asksHim ? 'his-kept' : 'kept';
+  return asksHim || code === 'composer_occupied' ? 'his' : 'no';
+}
 
 /** One word for a lead. `id` is the caller's own id of it; without one it is a new word each time. */
 export interface LeadWord {
@@ -117,8 +177,8 @@ export interface ChatLeadPorts {
   ownerHang(notice: LeadOwnerNotice): Promise<boolean>;
   /** Whether what the notice told of the ferret still holds. Throws when that cannot be read: then it does. */
   stillHangs(ferret: string, sourceRef: string): Promise<boolean>;
-  /** Whether the lead sent the ferret something since that instant: an act on it. */
-  leadSent(lead: string, ferret: string, sinceMs: number): Promise<boolean>;
+  /** When the lead last sent the ferret something after that instant: an act on it. `undefined`: nothing since. */
+  leadSent(lead: string, ferret: string, afterMs: number): Promise<number | undefined>;
   mask(text: string): Promise<string>;
   readonly memory: {
     read(): Promise<Readonly<Record<string, readonly string[]>>>;
@@ -182,13 +242,37 @@ export class ChatLeads {
     return true;
   }
 
-  /** The ferrets that hang and whose lead has the word: which lead, and since when. */
+  /** The ferrets that hang and whose lead has the word: which lead, and since when. What it sent the ferret since is no new word to it. */
   async hangs(): Promise<readonly { readonly ferret: string; readonly to: string; readonly at: string }[]> {
     return Object.entries(await this.ports.memory.read()).flatMap(([to, stored]) =>
-      readPost(stored).told.flatMap(({ at, hang }) =>
-        hang === undefined ? [] : [{ ferret: hang.sessionId, to, at: isoFromMs(at) }],
+      readPost(stored).told.flatMap(({ at, heard = at, hang }) =>
+        hang === undefined ? [] : [{ ferret: hang.sessionId, to, at: isoFromMs(heard) }],
       ),
     );
+  }
+
+  /**
+   * The Warden did more to a ferret whose hang was already told. Whoever was not written to yet reads this in place of the first words; a
+   * lead that was is not written to again, and the next one above it reads this.
+   */
+  async latest(hang: LeadOwnerNotice, message: string): Promise<void> {
+    const ofIt = (word: Word): boolean => word.hang?.sessionId === hang.sessionId;
+    const posts = await this.ports.memory.read();
+    for (const lead of Object.keys(posts)) {
+      const { words, told } = readPost(posts[lead]);
+      if (![...words, ...told].some(ofIt)) continue;
+      await this.change(lead, post => {
+        // What Mailbox may know keeps its words: the same id is never sent with other text.
+        const fixed = new Set(post.sending?.asked === true ? post.sending.words : []);
+        return {
+          ...post,
+          words: post.words.map(word =>
+            ofIt(word) ? { ...word, hang, ...(fixed.has(word.id) ? { next: message } : { message }) } : word,
+          ),
+          told: post.told.map(word => (ofIt(word) ? { ...word, hang, next: message } : word)),
+        };
+      });
+    }
   }
 
   /** One look at every lead that has words waiting. */
@@ -275,6 +359,9 @@ export class ChatLeads {
     const ended = session !== undefined && isTerminalStatus(session.state.status);
     let his = sending.his;
     let busy = sending.busy;
+    let { turned } = sending;
+    /** It works, and the message may be with it: nobody else hears it in the middle of that turn. */
+    let inTurn = false;
     if (words.length > 0 && session !== undefined && !ended) {
       const held = this.ports.held(lead);
       let answer: ChatLeadAnswer = held === true ? 'his' : 'no';
@@ -282,9 +369,7 @@ export class ChatLeads {
         if (!sending.asked) await this.mark(lead, { asked: true });
         answer = await this.ports.send(lead, chatLeadMessage(words.map(word => word.message)), sending.id);
         if (answer === 'took') {
-          const hung = words
-            .filter(word => word.hang !== undefined)
-            .map(word => ({ ...word, at: now, tried: sending.tried }));
+          const hung = words.filter(word => word.hang !== undefined).map(word => ({ ...word, at: now }));
           await this.change(lead, kept => {
             const next = without(kept, gone);
             return { ...next, told: [...next.told, ...hung] };
@@ -292,6 +377,12 @@ export class ChatLeads {
           this.ports.log('warden.chat_lead_told', { lead, words: words.length });
           return;
         }
+      }
+      if (answer === 'kept') {
+        inTurn = session.state.turnState === 'working';
+        turned ??= turnEndedSince(session, sending.tried);
+        if (turned !== sending.turned) await this.mark(lead, { turned });
+        answer = inTurn && turned === undefined ? 'busy' : 'no';
       }
       if (answer === 'busy') {
         busy = now;
@@ -302,8 +393,9 @@ export class ChatLeads {
       }
     }
     const waited = now - sending.tried;
-    const untaken = now - Math.max(sending.tried, busy ?? 0);
-    if (words.length > 0 && !ended && untaken < CHAT_LEAD_UNREAD_MS && waited < CHAT_LEAD_HIS_MS) return;
+    const untaken = now - Math.max(sending.tried, busy ?? 0, turned ?? 0);
+    const its = inTurn || untaken < CHAT_LEAD_UNREAD_MS;
+    if (words.length > 0 && !ended && its && waited < CHAT_LEAD_HIS_MS) return;
     // Once the owner let go the lead has its ten minutes again before they hear it.
     const free = ended || his === undefined || now - his >= CHAT_LEAD_UNREAD_MS;
     const ownerToo = waited >= CHAT_LEAD_HIS_MS || (free && (await this.lineKnown(lead, fleet)));
@@ -315,7 +407,7 @@ export class ChatLeads {
   /** A lead HAS the word about a ferret that hangs. No act of it on that ferret after its time: the next lead above hears it, else the owner. */
   private async follow(
     lead: string,
-    { at, tried, turned, ...word }: Told,
+    { at, heard = at, turned, ...word }: Told,
     over: boolean,
     fleet: ReadonlyMap<string, WardenSessionView>,
   ): Promise<void> {
@@ -324,17 +416,27 @@ export class ChatLeads {
     const ended =
       over || (ferret === undefined ? await this.ports.rosterWhole() : isTerminalStatus(ferret.state.status));
     const now = this.ports.nowMs();
-    const had = now - at;
-    const { turned: first, has } = leadTime(fleet.get(lead), { at, turned }, from => now - from);
+    const had = now - heard;
+    const { turned: first, has } = leadTime(fleet.get(lead), { at, heard, turned }, from => now - from);
     if (first !== turned)
       await this.change(lead, kept => ({
         ...kept,
         told: kept.told.map(each => (each.id === word.id ? { ...each, turned: first } : each)),
       }));
     if (!ended && has) return;
-    const done = ended || (await this.ports.leadSent(lead, id, tried).catch(() => false));
+    const sent =
+      ended || had >= CHAT_LEAD_HIS_MS ? undefined : await this.ports.leadSent(lead, id, at).catch(() => undefined);
+    if (sent !== undefined) {
+      // It did something about it. That may not help, and no step of the ladder is told again: it has its time once more from there, two hours in all.
+      const again = { at: sent, heard, turned: undefined };
+      await this.change(lead, kept => ({
+        ...kept,
+        told: kept.told.map(each => (each.id === word.id ? { ...each, ...again } : each)),
+      }));
+      return;
+    }
     const ownerToo = had >= CHAT_LEAD_HIS_MS || (await this.lineKnown(lead, fleet));
-    if (!done && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;
+    if (!ended && !(await this.handOn(lead, [word], idOf(word.id, 'follow'), fleet, ownerToo))) return;
     await this.change(lead, kept => ({ ...kept, told: kept.told.filter(each => each.id !== word.id) }));
   }
 
@@ -375,7 +477,11 @@ export class ChatLeads {
       if (woken.length > 0)
         await this.put(
           lead,
-          woken.map(({ since: _since, ...word }) => ({ ...word, id: idOf(word.id, lead) })),
+          woken.map(({ since: _since, next, message, ...word }) => ({
+            ...word,
+            message: next ?? message,
+            id: idOf(word.id, lead),
+          })),
         );
       this.ports.log('warden.chat_lead_handed_on', { from, lead, words: words.length });
       return true;

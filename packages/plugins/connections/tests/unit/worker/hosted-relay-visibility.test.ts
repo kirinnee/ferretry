@@ -240,19 +240,21 @@ describe('hosted relay visibility and squatting', () => {
 
       // SESSION CAP (the 4433 family): fill the daemon's session slots, then ask for one more.
       let state = carried.state;
+      // Spread out, because one minute lets in only CONNECTION_RATE_LIMIT of them.
+      const arrival = (index: number) => 4_000 + index * 2_100;
       for (let index = 1; index < ADMITTED_SESSIONS_PER_RENDEZVOUS; index += 1) {
         state = reduceRendezvous(state, {
           kind: 'client-arrived',
           socketId: `phone-${index}`,
           sessionId: sessionId(index + 1),
-          at: 4_000 + index,
+          at: arrival(index),
         }).state;
       }
       const capped = reduceRendezvous(state, {
         kind: 'client-arrived',
         socketId: 'one-too-many',
         sessionId: sessionId(200),
-        at: 5_000,
+        at: arrival(ADMITTED_SESSIONS_PER_RENDEZVOUS),
       });
       should(closures(capped.effects)).have.length(1);
       should(closures(capped.effects)[0]?.reason).match(/session limit/u);

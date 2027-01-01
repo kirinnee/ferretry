@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { useState } from 'react';
+import { LessonRow } from '../../../app/src/lesson-row.tsx';
 import { LessonsPage, type LessonsPageProps } from '../../../app/src/lessons-page.tsx';
 import { interact, mount, must, pressKey } from '../../support/app/dom.ts';
 import {
+  AT,
   evidence,
   type FakeLessonsDaemon,
   fakeLessonsDaemon,
@@ -11,9 +14,10 @@ import {
 } from '../../support/app/lessons.ts';
 import { byText, click, maybeByText, textOf, typeInto, waitFor, waitForText } from '../../support/app/dom-helpers.ts';
 
-const SESSIONS = [
-  { ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' },
-  { ferretId: 'ferret-kofi', name: 'kofi', folder: '/work/home-manager' },
+/** The records of the ferrets, which also name them. */
+const RECORDS: FakeLessonsDaemon['state']['ferrets'] = [
+  { ferretId: 'ferret-hadi', name: 'hadi', passive: false, since: AT, setBy: 'default' },
+  { ferretId: 'ferret-kofi', name: 'kofi', passive: false, since: AT, setBy: 'default' },
 ];
 
 const LESSONS = [
@@ -38,10 +42,10 @@ const LESSONS = [
 ];
 
 const hub = async (daemon: FakeLessonsDaemon, props: Partial<LessonsPageProps> = {}) => {
+  if (daemon.state.ferrets.length === 0) daemon.state.ferrets = [...RECORDS];
   const view = await mount(
     <LessonsPage
       connection={daemon.connection}
-      ferrets={SESSIONS}
       daemon="box-1"
       timeZone="UTC"
       estimateDelayMs={0}
@@ -142,9 +146,9 @@ describe('the Lessons hub', () => {
   });
 
   it('names the session without a link when no machine is on screen', async () => {
-    const view = await mount(
-      <LessonsPage connection={fakeLessonsDaemon(LESSONS).connection} ferrets={SESSIONS} timeZone="UTC" />,
-    );
+    const daemon = fakeLessonsDaemon(LESSONS);
+    daemon.state.ferrets = [...RECORDS];
+    const view = await mount(<LessonsPage connection={daemon.connection} timeZone="UTC" />);
     await waitForText(view.container, 'Run the gate before pushing.');
     await open(view.container, 'gate');
     const body = row(view.container, 'gate');
@@ -192,6 +196,37 @@ describe('the Lessons hub', () => {
     await open(view.container, 'biome');
     expect(textOf(row(view.container, 'biome'))).toContain('Ferretry keeps it so the same lesson is not filed again.');
     expect(row(view.container, 'biome').querySelector('input[type="radio"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('edits the rule as it is now: one changed elsewhere after the press on Edit stands in the box until somebody types', async () => {
+    let change = (_next: string): void => undefined;
+    const sent: unknown[] = [];
+    function Held() {
+      const [ruleText, setRuleText] = useState('Old rule.');
+      change = setRuleText;
+      return (
+        <LessonRow
+          act={async (_id, action) => void sent.push(action)}
+          apply={async () => undefined}
+          daemon="box-1"
+          ferrets={new Map()}
+          onToggle={() => undefined}
+          open
+          preview={async () => preview({})}
+          proposal={lesson({ id: 'gate', ruleText })}
+          timeZone="UTC"
+        />
+      );
+    }
+    const view = await mount(<Held />);
+    await click(byText(row(view.container, 'gate'), 'button', 'Edit'));
+    await interact(() => change('New rule.'));
+    const box = must(row(view.container, 'gate').querySelector('textarea'), 'rule');
+    expect(box.value).toBe('New rule.');
+    await typeInto(box, 'New rule. And mine.');
+    await click(byText(row(view.container, 'gate'), 'button', 'Save edit'));
+    expect(sent).toEqual([{ action: 'edit', ruleText: 'New rule. And mine.' }]);
     await view.unmount();
   });
 

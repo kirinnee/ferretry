@@ -30,7 +30,7 @@ export function messageEntries(entry: TranscriptEntry): readonly TranscriptEntry
   if (message.kind === 'handoff') return [{ ...entry, text: message.text, handoff: message.pointer }];
   return [
     message.kind === 'notice'
-      ? { ...unlabelled, kind: 'system', text: message.text }
+      ? { ...unlabelled, kind: 'system', text: message.text, notice: true }
       : { ...unlabelled, kind: 'user', text: message.body, peer: message.from },
   ];
 }

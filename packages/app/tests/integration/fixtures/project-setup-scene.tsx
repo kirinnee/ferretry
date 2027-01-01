@@ -9,7 +9,9 @@
  *
  *   /d/<machine>/onboarding/setup   the setup flow of that machine
  *   /                               a launch (what the manifest's start_url opens)
+ *   ?late-box                       the code of the chat's message box comes only when the test says so (`__fake.letBoxIn`)
  */
+import { type ComponentType, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../src/styles/index.css';
 import '../../../src/ui/design-system.css';
@@ -30,7 +32,28 @@ import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
-const surfaces = generated.surfaces;
+/** Opens the message box of `?late-box`. */
+let letBoxIn = (): void => undefined;
+const boxMayCome = new Promise<void>(resolve => {
+  letBoxIn = resolve;
+});
+/** Conversation's half with its message box still on its way, as on a slow link. */
+const withLateBox = (entry: (typeof generated.surfaces)[number]): (typeof generated.surfaces)[number] => {
+  const half = entry.app;
+  if (entry.id !== 'conversation' || half?.build === undefined) return entry;
+  const { build } = half;
+  const late: typeof build = context => {
+    const built = build(context);
+    const Box = (built.panels as Record<string, ComponentType<object>>)['message-box'] as ComponentType<object>;
+    const Late = lazy(async () => {
+      await boxMayCome;
+      return { default: Box };
+    });
+    return { ...built, panels: { ...built.panels, 'message-box': (props: object) => <Late {...props} /> } };
+  };
+  return { ...entry, app: { ...half, build: late } };
+};
+const surfaces = params.has('late-box') ? generated.surfaces.map(withLateBox) : generated.surfaces;
 
 /** The one machine: its last machine step is the name, its last page is the Projects plugin's own device page. */
 export const MACHINE: FakeMachine = {
@@ -160,6 +183,7 @@ const transport = new FakeTransport(request => {
   mutations: () => fake.mutations,
   registered: () => registered,
   started: () => [...started.entries()],
+  letBoxIn,
   ledger: () => window.localStorage.getItem('fy:onboarding:client'),
   later: () => window.localStorage.getItem('fy:onboarding:later'),
 };

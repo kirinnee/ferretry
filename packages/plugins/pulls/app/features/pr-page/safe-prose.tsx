@@ -209,7 +209,7 @@ export function GithubText({
   return read === undefined ? (
     <AddressesShown>{strangers.standIn}</AddressesShown>
   ) : (
-    <ProseView demoteHeadings={demoteHeadings} illustrations="diagrams" strangers={strangers} text={read} />
+    <ProseView demoteHeadings={demoteHeadings} strangers={strangers} text={read} />
   );
 }
 

@@ -9,7 +9,7 @@ import { DaemonCallError } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, test } from 'bun:test';
 import should from 'should';
-import { readWorkspaceMedia } from '../../../../app/render/fy-render-workspace-media.ts';
+import { readFerretFile } from '../../../contract/ferret-files.ts';
 
 interface Call {
   readonly route: string;
@@ -39,9 +39,9 @@ const json = (status: number, body: unknown): Response =>
 const file = (extra: Record<string, unknown>): Response => json(200, { path: 'assets/a.png', size: 3, ...extra });
 
 const read = async (fetcher: PluginClient, path = 'assets/a.png', cwd: string | undefined = '/repo') =>
-  await readWorkspaceMedia(fetcher, 'session-1', path, cwd, new AbortController().signal);
+  await readFerretFile(fetcher, 'session-1', path, cwd, new AbortController().signal);
 
-describe('readWorkspaceMedia path resolution', () => {
+describe('readFerretFile path resolution', () => {
   test('should answer missing without a request for an absolute path outside the session folder', async () => {
     // Arrange
     const { calls, fetcher } = answering(() => file({ base64: 'AAEC' }));
@@ -72,7 +72,7 @@ describe('readWorkspaceMedia path resolution', () => {
     const controller = new AbortController();
 
     // Act
-    await readWorkspaceMedia(fetcher, 'session-1', '/repo/assets/a.png', '/repo', controller.signal);
+    await readFerretFile(fetcher, 'session-1', '/repo/assets/a.png', '/repo', controller.signal);
 
     // Assert
     should(calls).deepEqual([
@@ -85,7 +85,7 @@ describe('readWorkspaceMedia path resolution', () => {
   });
 });
 
-describe('readWorkspaceMedia outcomes', () => {
+describe('readFerretFile outcomes', () => {
   test('should answer the decoded bytes for a served file', async () => {
     // Arrange
     const { fetcher } = answering(() => file({ base64: 'AAEC' }));
@@ -227,7 +227,7 @@ describe('readWorkspaceMedia outcomes', () => {
     const { calls, fetcher } = answering(() => file({ base64: 'AAEC' }));
 
     // Act — no cwd resolution: the path is already relative to the media folder.
-    const actual = await readWorkspaceMedia(
+    const actual = await readFerretFile(
       fetcher,
       'session-1',
       'card.png',

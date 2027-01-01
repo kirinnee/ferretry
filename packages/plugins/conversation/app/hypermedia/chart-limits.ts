@@ -23,13 +23,14 @@ function pointsOf(block: ChartBlock): number {
   return drawn * Math.max(1, Array.isArray(steps) ? steps.length : 0);
 }
 
-/** Tells, chart after chart of one text, whether one is NOT drawn: it did not read as a chart, or it is past what its text may draw. */
+/** Tells, chart after chart of one text, whether one is NOT drawn: it did not read as a chart, holds no series (Durian would draw empty axes), or it is past what its text may draw. */
 export function undrawnCharts(): (block: Block) => boolean {
   let left = MAX_TEXT_POINTS;
   return block => {
     if (block.type !== 'chart') return false;
     const { kind, layout } = written(block);
-    if (block.initial.error !== undefined || !(KINDS.has(kind) || layout === 'calculator')) return true;
+    const drawable = layout === 'calculator' || (KINDS.has(kind) && block.initial.series.length > 0);
+    if (block.initial.error !== undefined || !drawable) return true;
     const points = pointsOf(block);
     if (points > left) return true;
     left -= points;

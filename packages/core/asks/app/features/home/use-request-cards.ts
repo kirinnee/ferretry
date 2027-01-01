@@ -8,7 +8,7 @@
 import { isOfNow, type RequestCard, type RequestKind, useAnswersSince, useRequestKinds } from '@ferretry/app';
 import { isStepUpRefusal } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { kindLeftAt, listKind } from '../requests/kind-reads.ts';
+import { kindLeftAt, listKind, notForThisDevice } from '../requests/kind-reads.ts';
 
 export type RequestCardsRead =
   | { readonly status: 'reading' }
@@ -44,20 +44,6 @@ function readOf(states: readonly KindState[]): RequestCardsRead {
     ? { status: 'failed', unchecked, confirm }
     : { status: 'ready', cards: [], unchecked: 0, confirm: 0, reading: 0 };
 }
-
-/** Gate's codes for "this device may not see that", for good (`grantRefusalCode`). */
-const NOT_FOR_THIS_DEVICE: ReadonlySet<unknown> = new Set(['grant_not_granted', 'grant_device_not_granted']);
-
-/**
- * The machine never shows these cards to this device (one that only reads and chats): for it there are none, and trying again could never
- * help. ONLY that clear answer counts. A device that must unlock first, a machine that cannot say, or no answer stays "could not be read":
- * something may be waiting.
- */
-const notForThisDevice = (reason: unknown): boolean =>
-  typeof reason === 'object' &&
-  reason !== null &&
-  (reason as { readonly status?: unknown }).status === 403 &&
-  NOT_FOR_THIS_DEVICE.has((reason as { readonly code?: unknown }).code);
 
 interface KindState {
   cards: readonly RequestCard[] | undefined;

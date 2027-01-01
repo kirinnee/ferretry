@@ -8,6 +8,8 @@ import { cap } from '@ferretry/core-gate/contract';
 export const GIT_ACCOUNT_CAPS = {
   list: cap('secrets', 'use'),
   configure: cap('secrets', 'configure'),
+  /** The same right, asked of the person who lets a ferret's gh or git command through: a refusal names what they pressed for. */
+  letThrough: { ...cap('secrets', 'configure'), noun: 'Git accounts' },
   /** Turning the project-settings backup on or off, and restoring from it: a person's act on the machine's fleet. */
   backup: cap('fleet', 'configure'),
   /** The page "GitHub": reading what ferrets may do on GitHub, and a person's own press on one row (the same grant `PUT /v1/config/file` asks of this file). */

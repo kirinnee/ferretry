@@ -4,11 +4,10 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import type { ReactNode } from 'react';
 import { AgendaRoundRest, roundWords } from '../../../../app/features/agenda/agenda-round.tsx';
 import {
   ItemAsk,
@@ -19,7 +18,7 @@ import {
 import { ItemOverview } from '../../../../app/features/agenda/item/item-overview.tsx';
 import { saidOnce } from '../../../../app/lib/ask-view.ts';
 import { itemTop } from '../../../../app/lib/item-cards.ts';
-import { isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
+import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps } from '../../../../contract/index.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
 import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import { itemPageOf, type Tick } from '../../../../app/lib/item-page.ts';
@@ -145,6 +144,31 @@ const Rest = ({ round }: { readonly round: AgendaRound }) => (
     />
   </>
 );
+/** A shell in which the Board draws `agenda.item-work`. */
+const boardShell = (panel: unknown): never =>
+  ({
+    runtime: {
+      surfaces: [],
+      appHook: (): unknown => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      pluginOff: () => false,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({ kind: 'ready', panels: { 'item-work': panel } }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) => (slot === 'agenda.item-work' ? [{ plugin: 'board', id: 'item-work', order: 1 }] : []),
+    },
+  }) as never;
+
 const draw = async (
   read: AgendaRound,
   over: Partial<BothProps> = {},
@@ -589,28 +613,7 @@ describe('tabs', () => {
         </div>
       );
     };
-    const shell = {
-      runtime: {
-        surfaces: [],
-        appHook: (): unknown => undefined,
-        subscribe: () => () => undefined,
-        version: () => 0,
-        titleOf: (plugin: string) => plugin,
-        blockedLine: () => undefined,
-        pluginOff: () => false,
-        waiting: () => false,
-        connection: () => ({ kind: 'connected' }),
-        reach: () => ({}),
-        place: () => null,
-        half: () => ({ kind: 'ready', panels: { 'item-work': panel } }),
-      },
-      views: { screens: new Map() },
-      routes: { href: () => undefined },
-      plan: {
-        named: () => undefined,
-        panels: (slot: string) => (slot === 'agenda.item-work' ? [{ plugin: 'board', id: 'item-work', order: 1 }] : []),
-      },
-    } as never;
+    const shell = boardShell(panel);
     const read = withTabs([
       { id: 'one', fromWork: 'spec', task: 'F12' },
       { id: 'two', fromWork: 'spec', task: 'F13' },
@@ -647,6 +650,60 @@ describe('tabs', () => {
     await click(root, '[data-item-tab="spec"]');
     expect(root.textContent).toContain('See the spec of');
     expect(root.textContent).toContain('F12');
+  });
+
+  it('the documents of its task never come before a page of its topic that is still on its way: no tab that stands is moved', async () => {
+    // The Board answers at once, the topic later.
+    const panel = ({ onDocuments }: AgendaItemWorkSlotProps): null => {
+      useEffect(() => onDocuments?.([{ kind: 'discovery', name: 'Discovery' }]), [onDocuments]);
+      return null;
+    };
+    const item = (over: Partial<ItemPartsProps>) => (
+      <ShellContext.Provider value={boardShell(panel)}>
+        <RouterProvider>
+          <ItemParts
+            daemon="fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            read={withTabs([{ id: 'own', title: 'Own notes', body: 'Fern notes.' }])}
+            renderTopicTab={() => null}
+            task="F12"
+            topicTabTitle={() => 'Costs'}
+            {...over}
+          >
+            <p>What is asked</p>
+          </ItemParts>
+        </RouterProvider>
+      </ShellContext.Provider>
+    );
+    mounted = await mount(item({ topicComing: true }));
+    await spin();
+    const root = mounted.container;
+    const names = () => [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+    expect(names()).toEqual(['Now', 'Own notes']);
+    await mounted.render(item({ topicComing: false, topicPages: ['costs'] }));
+    await spin();
+    expect(names()).toEqual(['Now', 'Own notes', 'Costs', 'Discovery']);
+  });
+
+  it('over a document of a task ONE bar holds "Open task" and "Full screen" as icons, right before the document; full screen says Back in words', async () => {
+    const { root } = await draw(withTabs([...TABS, { id: 'own', title: 'Own notes', body: 'Fern notes.' }]));
+    await click(root, '[data-item-tab="spec"]');
+    const bar = () => root.querySelector('[data-item-full-bar]');
+    const names = () => [...(bar()?.querySelectorAll('button') ?? [])].map(each => each.getAttribute('aria-label'));
+    expect(root.querySelectorAll('[data-item-full-bar]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-open-task]')).toHaveLength(1);
+    expect(names()).toEqual(['Open task', 'Full screen']);
+    expect(bar()?.textContent).toBe('');
+    expect(bar()?.hasAttribute('data-over-doc')).toBe(true);
+    expect(bar()?.nextElementSibling?.textContent).toContain('See the spec of');
+    await click(root, '[data-item-full]');
+    expect(names()).toEqual(['Open task', 'Back to the item']);
+    expect(text(root, '[data-item-full]')).toBe('Back');
+    await click(root, '[data-item-full]');
+    // A page the ferret wrote itself has no task and no version: its one button keeps its words.
+    await click(root, '[data-item-tab="own"]');
+    expect(names()).toEqual(['Full screen']);
+    expect(text(root, '[data-item-full]')).toBe('Full screen');
+    expect(bar()?.hasAttribute('data-over-doc')).toBe(false);
   });
 });
 
@@ -1352,18 +1409,5 @@ describe('an answer being applied keeps the draft (read 5)', () => {
     expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
     await rerender(parts(photos('open'), owner));
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
-  });
-});
-
-describe('the item’s own tabs and illustrations', () => {
-  const tabs = [{ id: 'plan', title: 'Plan', body: 'A flow.' }];
-
-  it('a ferret’s own item asks for the page door, one that does not ask draws as plain text', async () => {
-    const asking = await draw(todoRound({ tabs }), { illustrations: true });
-    expect(asking.root.querySelector('[data-item-looked-up] [data-work-illustrations]')).not.toBeNull();
-    await mounted?.unmount();
-    const quiet = await draw(todoRound({ tabs }));
-    expect(quiet.root.querySelector('[data-item-looked-up] [data-work-illustrations]')).toBeNull();
-    expect(quiet.root.textContent).toContain('A flow.');
   });
 });

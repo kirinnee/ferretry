@@ -858,8 +858,9 @@ while it is read never changes the tab under the reader.
 Design, Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
 ([agenda.md](agenda.md)). They are made from what the task already holds: nothing is stored twice.
 
-**A document of several pages** (a design) shows one page at a time, with Previous and Next. Where the view is narrow, a phone or the column beside a
-chat, a menu button beside the page's name opens the list of pages as a panel from the left; where it is wide the list is a column. The search above the
+**A document of several pages** (a design) shows one page at a time, with Previous and Next. The text comes first: the list of pages is a
+column only where the text keeps 640 px next to it (a view of 880 px, or of 1160 px while comments stand beside the page). In a narrower view, a phone, half a screen or
+the column beside a chat, a menu button beside the page's name opens the list as a panel from the left. The view's own width decides, never the screen's. The search above the
 list looks through every page and opens the place it found. A link from one page to another ([reference-standard.md](reference-standard.md)) opens it at
 its heading. On the task's own page the open page stands in the address (`?tab=design&page=rain`), so a link, a reload and Back keep it.
 
@@ -1319,6 +1320,7 @@ Then the next lead above hears it, each of them once; with none left it is a lin
 Time in which nobody looked does not count for them: of a task nobody works on by the sweep's own looks, of a task that stands by the looks for stuck work.
 A lead that was told that a ferret rests or hangs has heard of every task of that ferret (`ferret-letters.ts` there): it gets no second message about them, and when their time comes the lead above it
 is the next. Something that happens on a task, or a ferret that says it has it, begins anew.
+What a lead sends a ferret that hangs gives it ten minutes more for the hang alone: of a stuck task of that ferret the next lead may hear once meanwhile.
 Once the word that a ferret hangs has gone all the way to the owner it is forgotten, so a lead may hear of a task of that ferret after that.
 
 The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go
@@ -1867,14 +1869,14 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more), which decisions are new in the words of the plan (three, then how many more; a row that says `owner:` or `rule:` at its FRONT is only counted, and it still asks: only a mark at the end counts for who says yes),
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function
-  (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold), everything else stands by
+  (`letterForLetter`, `contract/work/plan-letters.ts`; on the board's side `ApprovedProse`). It still reads as a page (headings, lists, tables, bold, slanted words), everything else stands by
   its letters, and a code block is always plain code. Links and pictures stay live only where the view names them as its own.
   The page is then looked at where it stands (`ShownWhole`, `packages/app/src/prose/shown-whole.tsx`): Approve takes a press once every sign of the text stands
   there in its order and every link shows its address. If not, the whole text stands as plain code, and that is what is approved.
-  **A page of a design also draws, and so do a spec and the plans** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): a closed block at the edge of the page whose word is `mermaid` or
-  `fy-render`, through the narrow door of a page ([fy-render.md](fy-render.md)), a `tierlist` or an `alignment` grid, and (a design's page only) a picture of this very version on a line of its own, only ever as an `<img>`,
-  with its words and its path under it. One that cannot be drawn holds the yes by its name. While the version waits for the yes the source of every drawing stands open under it, letter for letter, and so does the text
-  of an SVG file that holds more than shapes; afterwards it is folded. Approve waits for each of them, and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
+  **A page of a design also draws, and so do a spec and the plans** (`contract/work/page-parts.ts`, `app/views/detail/page-body.tsx`): every part of Durian Markdown that stands as a
+  closed block at the edge of the page (or as tabs and rows that open, from their first line to their last), by the reader that draws every text, and (a design's page only) a picture of this very version on a line of its own, only ever as an `<img>`,
+  with its words and its path under it. One that cannot be drawn holds the yes by its name. The source of a drawing stands behind one small sign in its corner (on hover; always on a screen one touches), also while the version waits: no yes waits for a source.
+  A sign nobody sees stands by its number in the drawing and in its source. Only an SVG file that holds more than shapes has its text open while the version waits, because the picture does not show it; afterwards that is folded too. Approve waits for the text and for the pictures of the page on the screen. A text counts as read when its end stayed in sight for a second with nothing around it
   still on its way: a diagram that is being made says so (`packages/app/src/prose/still-coming.ts`), because it pushes that end down when it comes; after it came, or when the end moved, the second begins anew. Everything
   else stays text.
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.

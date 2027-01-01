@@ -38,7 +38,7 @@ export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessi
 }
 
 /** When the turn that a lead at its prompt ended last was over, if that was after an instant. */
-function turnEndedSince(lead: WardenSessionView | undefined, sinceMs: number): number | undefined {
+export function turnEndedSince(lead: WardenSessionView | undefined, sinceMs: number): number | undefined {
   const ended = lead?.state.turnState === 'your-turn' ? instantMs(lead.state.turnStateAt) : undefined;
   return ended !== undefined && ended > sinceMs ? ended : undefined;
 }
@@ -48,9 +48,13 @@ export const LEAD_HAS_MS = STOP_STEP_MS;
 /** The most a lead has, however long its turns are. */
 export const LEAD_HAS_MOST_MS = 2 * 60 * 60_000;
 
-/** One word a lead has: since when, and the end of its first turn after it, once that was seen. */
+/**
+ * One word a lead has: since when, and the end of its first turn after it, once that was seen. `heard`: when it first had the word, where
+ * something it did about it has begun its ten minutes anew.
+ */
 interface LeadWordTime {
   readonly at: number;
+  readonly heard?: number | undefined;
   readonly turned?: number | undefined;
 }
 
@@ -67,7 +71,7 @@ export function leadTime(
 ): { readonly turned: number | undefined; readonly has: boolean } {
   const turned = word.turned ?? turnEndedSince(lead, word.at);
   const its = lead?.state.turnState === 'working' || sinceMs(turned ?? word.at) < LEAD_HAS_MS;
-  return { turned, has: its && sinceMs(word.at) < LEAD_HAS_MOST_MS };
+  return { turned, has: its && sinceMs(word.heard ?? word.at) < LEAD_HAS_MOST_MS };
 }
 
 /** Whether the line above a ferret ends at a record that was not read: who leads it is then not known. */

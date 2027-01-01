@@ -345,7 +345,7 @@ describe('the spec tab', () => {
 
   describe('a drawing in the text', () => {
     const FENCE = '```';
-    const DRAWN = `# Kettle\n\n${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% and no lid\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}fy-render\ntype: chart\nalt: Water\n---\n{kind: bar}\n${FENCE}\n`;
+    const DRAWN = `# Kettle\n\n${FENCE}state title="Lid"\nshut -> open\nopen -> shut\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}chart\nkind: bar\ntitle: Water\n${FENCE}\n`;
     const sources = (root: HTMLElement) =>
       [...root.querySelectorAll<HTMLElement>('[data-source]')].map(each => each.dataset.source);
     const holds = (root: HTMLElement, wanted: string) =>
@@ -355,37 +355,42 @@ describe('the spec tab', () => {
         interact,
       );
 
-    it('stands above its source, which is open while the version waits: the yes waits for every one of them', async () => {
+    it('stands above a button for its source, and no yes waits for one: only for the text', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
-      await holds(root, 'open open open');
+      await holds(root, 'folded folded folded');
       await stoodStill();
-      expect(root.querySelectorAll('[data-page-drawing] > :first-child[data-work-illustrations]')).toHaveLength(3);
-      for (const each of ['mermaid', '%% and no lid', 'tierlist title="Lids"', 'S: Round', 'alt: Water'])
-        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
-      await settleUntil(
-        () => approve(root)?.disabled === false,
-        () => 'the yes is held',
-        interact,
-      );
-      // One source that is being read again takes the yes back.
-      const last = [...root.querySelectorAll('[data-source] [data-shown-whole]')].at(-1)?.firstElementChild;
-      await interact(() => last?.setAttribute('data-fy-hm-pending', ''));
-      await interact(() => flush());
-      expect(approve(root)?.disabled).toBe(true);
-      await interact(() => last?.removeAttribute('data-fy-hm-pending'));
-      await stoodStill();
+      expect(root.querySelectorAll('[data-page-drawing]')).toHaveLength(3);
       expect(approve(root)?.disabled).toBe(false);
+      for (const each of root.querySelectorAll<HTMLElement>('[data-source] button')) await interact(() => each.click());
+      await holds(root, 'asked asked asked');
+      for (const each of ['state title="Lid"', 'open -> shut', 'tierlist title="Lids"', 'S: Round', 'title: Water'])
+        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
+      // A source that is being read holds nothing; the text that is being read again takes the yes back.
+      const again = async (ofSource: boolean, held: boolean): Promise<void> => {
+        const parts = [...root.querySelectorAll('[data-shown-whole]')];
+        const part = parts
+          .filter(each => (each.closest('[data-source]') !== null) === ofSource)
+          .at(-1)?.firstElementChild;
+        expect(part).toBeDefined();
+        await interact(() => part?.setAttribute('data-fy-hm-pending', ''));
+        await interact(() => flush());
+        expect(approve(root)?.disabled).toBe(held);
+        await interact(() => part?.removeAttribute('data-fy-hm-pending'));
+        await stoodStill();
+        expect(approve(root)?.disabled).toBe(false);
+      };
+      await again(true, false);
+      await again(false, true);
     });
 
-    it('that is still being made holds no yes back: its source stands open under it', async () => {
+    it('that is still being made holds no yes back', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
-      await holds(root, 'open open open');
+      await holds(root, 'folded folded folded');
       await stoodStill();
       expect(approve(root)?.disabled).toBe(false);
       const drawing = root.querySelector('[data-page-drawing]');
       await interact(() => drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, ''));
       await stoodStill();
-      expect(sources(root)).toEqual(['open', 'open', 'open']);
       expect(approve(root)?.disabled).toBe(false);
     });
 
@@ -401,9 +406,9 @@ describe('the spec tab', () => {
       expect(sources(root).join(' ')).toBe('folded folded folded');
     });
 
-    it('is drawn in the plans of the task too, where no source folds', async () => {
+    it('is drawn in the plans of the task too', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'plans' });
-      await holds(root, 'open');
+      await holds(root, 'folded');
       expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
     });
   });
@@ -464,8 +469,8 @@ describe('the spec tab', () => {
 
   it('says nothing is known of earlier reads on a device that never read it, and what changed against the copy it did read', async () => {
     const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(first.querySelector('[data-first]')?.textContent).toBe('First time you read it on this device.');
-    expect(first.textContent).not.toContain('Changed since');
+    expect(first.querySelector('.fy-item-work__changes'), 'nothing is said of a first time').toBeNull();
+    expect(first.textContent).not.toMatch(/First time|Changed since/u);
     await view?.unmount();
     // This device last read version 1 here; version 2 is shown: the version just before.
     deviceRead('daemon/laptop', 'F1', { version: 1, markdown: V1 });
@@ -484,15 +489,6 @@ describe('the spec tab', () => {
     expect(marked.join(' ')).toContain('A square lid.');
   });
 
-  it('says "first time" only the first time', async () => {
-    const first = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(first.querySelector('[data-first]')).not.toBeNull();
-    await view?.unmount();
-    const again = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
-    expect(again.querySelector('[data-first]')).toBeNull();
-    expect(again.textContent).not.toContain('First time');
-  });
-
   it('says nothing about earlier reads where the device cannot keep them (no machine)', async () => {
     const w = world([withSpec(2, V2)]);
     view = await mount(
@@ -502,14 +498,14 @@ describe('the spec tab', () => {
     await interact(() => flush());
     const root = view.container as HTMLElement;
     expect(root.textContent).toContain('A round lid.');
-    expect(root.querySelector('[data-first], [data-again], [data-since]')).toBeNull();
+    expect(root.querySelector('[data-again], [data-since]')).toBeNull();
   });
 
   it('keeps what one machine read apart from a task of the same id on another', async () => {
     deviceRead('daemon/desktop', 'F1', { version: 1, markdown: V1 });
     const root = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' }, 'daemon/laptop');
+    expect(root.textContent).toContain('A round lid.');
     expect(root.querySelector('[data-since]')).toBeNull();
-    expect(root.querySelector('[data-first]')).not.toBeNull();
   });
 
   it('leaves the yes to a host that says it itself: the version and the text, no button and no word about a yes', async () => {

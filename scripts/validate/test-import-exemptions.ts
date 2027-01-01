@@ -12,11 +12,13 @@ import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { noticeWordsExemption } from './notice-words-exemption.ts';
 import { ownerWordsDoorsExemption } from './owner-words-doors-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { wardenRealMailboxExemption } from './warden-real-mailbox-exemption.ts';
 import { wardenSettingsRouteExemption } from './warden-settings-route-exemption.ts';
 import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
 import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
@@ -495,6 +497,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
   ({ edge }) => moveRuntimesSceneExemption(edge), // Runtimes' Chrome scene: the real Move page with the real list in its account slot
+  ({ edge }) => wardenRealMailboxExemption(edge), // The Warden's one support file over the real Mailbox: what a letter without proof is answered
   ({ edge }) => loginsRealAsksExemption(edge), // Logins' one integration file over the real Asks: who raised the item and its key
   ({ edge }) => dddWithUlExemption(edge), // ddd's one integration file with the real UL beside it
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
@@ -507,6 +510,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
+  ({ edge }) => noticeWordsExemption(edge), // The sentence a person reads in place of a notice, held against the notice as the Warden and the Agenda write it
   ({ edge }) => ownerWordsDoorsExemption(edge), // One Board test walks every door that reads the owner's words, over the real Conversation reader and Asks rules
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place

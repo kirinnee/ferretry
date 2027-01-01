@@ -33,9 +33,15 @@ type TrackedLoad<Props> = Promise<AppComponent<Props>> & {
   reason?: unknown;
 };
 
-export function lazyComponent<Props>(load: () => Promise<AppComponent<Props>>): AppComponent<Props> {
+/**
+ * A view that loads itself. `loading` starts the load and answers its promise, or `undefined` once the module is there: the shell draws the
+ * view in the moment it arrives (`packages/app/src/shell/draw-when-loaded.ts`), where React alone would hold it back for 300 ms.
+ */
+export type LazyComponent<Props> = AppComponent<Props> & { readonly loading: () => Promise<unknown> | undefined };
+
+export function lazyComponent<Props>(load: () => Promise<AppComponent<Props>>): LazyComponent<Props> {
   let loading: TrackedLoad<Props> | undefined;
-  return props => {
+  const start = (): TrackedLoad<Props> => {
     if (loading === undefined) {
       const started = Object.assign(load(), { status: 'pending' as const }) as TrackedLoad<Props>;
       started.then(
@@ -50,8 +56,15 @@ export function lazyComponent<Props>(load: () => Promise<AppComponent<Props>>): 
       );
       loading = started;
     }
-    // Every draw calls `use()` on the one load: it suspends while the load is pending, returns the component once it
-    // arrived, and throws a failed load for the shell's error boundary.
-    return use(loading as ReactPromise<AppComponent<Props>>)(props);
+    return loading;
   };
+  // Every draw calls `use()` on the one load: it suspends while the load is pending, returns the component once it
+  // arrived, and throws a failed load for the shell's error boundary.
+  const Lazy = (props: Props): unknown => use(start() as ReactPromise<AppComponent<Props>>)(props);
+  return Object.assign(Lazy, {
+    loading: () => {
+      const started = start();
+      return started.status === 'pending' ? started : undefined;
+    },
+  });
 }

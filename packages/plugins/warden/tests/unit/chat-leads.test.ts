@@ -9,6 +9,8 @@ import {
   type ChatLeadPorts,
   type WardenSessionView,
   chatLeadMessage,
+  letterAnswer,
+  wordFate,
 } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
@@ -80,7 +82,10 @@ function world(...specs: readonly Spec[]) {
       return true;
     },
     stillHangs: async ferret => w.hangs.has(ferret),
-    leadSent: async (lead, ferret, since) => (w.acted.get(`${lead}>${ferret}`) ?? -1) >= since,
+    leadSent: async (lead, ferret, after) => {
+      const sent = w.acted.get(`${lead}>${ferret}`);
+      return sent !== undefined && sent > after ? sent : undefined;
+    },
     mask: async text => text.replaceAll('hidden', '[masked]'),
     memory: {
       read: async () => stored,
@@ -408,7 +413,7 @@ describe('to the parent, then to the parent', () => {
   });
 
   it('should follow no further one that works again or was stopped, nor any other word', async () => {
-    for (const helped of ['works', 'sent', 'stopped', 'gone'] as const) {
+    for (const helped of ['works', 'stopped', 'gone'] as const) {
       const w = world(CHAT, { id: 'kid', parent: 'chat' });
       w.hangs.add('kid');
       await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
@@ -416,7 +421,6 @@ describe('to the parent, then to the parent', () => {
       await minutes(w, 10);
       should(w.sent).have.length(1);
       if (helped === 'works') w.hangs.clear();
-      else if (helped === 'sent') w.acted.set('chat>kid', w.now);
       else
         w.fleet = [view(CHAT), ...(helped === 'gone' ? [] : [view({ id: 'kid', parent: 'chat', status: 'stopped' })])];
       await minutes(w, 60);
@@ -450,16 +454,112 @@ describe('to the parent, then to the parent', () => {
     should([w.logged, w.owner]).eql([['warden.chat_lead_told'], []]);
   });
 
-  it('should count an act of the lead from the first try, before it was known that it has the word', async () => {
-    const w = world(CHAT, { id: 'kid', parent: 'chat' });
+  it('should hold a message without proof as the lead’s own while its turn runs, whatever its fate; only one taken back is lost', () => {
+    const fates = ['accepted', 'queued', 'delivered', 'unaccounted', 'timed_out', 'cancelled'] as const;
+    should(fates.map(fate => wordFate(fate, undefined))).eql(['busy', 'busy', 'took', 'kept', 'kept', 'no']);
+    should(['busy', 'compacting', 'launching', 'unreadable', 'stopped'].map(why => wordFate('accepted', why))).eql([
+      'busy',
+      'busy',
+      'kept',
+      'kept',
+      'kept',
+    ]);
+    for (const why of ['question', 'dialog', 'draft', 'typing']) should(wordFate('accepted', why)).equal('his-kept');
+  });
+
+  it('should take a refusal for a letter the lead does not have only where nothing was kept', () => {
+    should(letterAnswer({ ok: true, value: { fate: 'accepted', waitReason: 'busy' } }, true)).equal('busy');
+    const refused = (code: string) => [false, true].map(asks => letterAnswer({ ok: false, error: { code } }, asks));
+    for (const code of ['send_unconfirmed', 'session_send_failed', 'send_refused', 'a code nobody knows yet'])
+      should(refused(code)).eql(['kept', 'his-kept']);
+    for (const code of ['session_launching', 'not_found', 'invalid']) should(refused(code)).eql(['no', 'his']);
+    should(refused('composer_occupied')).eql(['his', 'his']);
+  });
+
+  it('should pass nobody over in the middle of a turn for a message without proof, and ten minutes after the first turn', async () => {
+    const goesUpAt = async (work: number, rest: number, answer: ChatLeadAnswer = 'kept'): Promise<number> => {
+      const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' });
+      const [chat, boss] = w.fleet as [WardenSessionView, WardenSessionView];
+      const turn = (turnState: 'working' | 'your-turn'): void => {
+        const turnStateAt = new Date(w.now).toISOString();
+        w.fleet = [{ ...chat, state: { ...chat.state, turnState, turnStateAt } }, boss];
+      };
+      w.answer = answer;
+      await w.leads.take({ lead: 'chat', message: 'alpha stopped' });
+      for (let minute = 0; minute < 150; minute += 1) {
+        if (w.passive.length > 0) return minute;
+        if (minute % (work + rest) === 0) turn('working');
+        if (minute % (work + rest) === work) turn('your-turn');
+        await minutes(w, 1);
+      }
+      return Number.POSITIVE_INFINITY;
+    };
+    // At rest all the while: ten minutes from the try, as before. One long turn: ten minutes after its end, never in it.
+    should(await goesUpAt(0, 200)).equal(11);
+    should(await goesUpAt(40, 200)).equal(50);
+    // Many short turns: counted from the end of the first, and over at rest.
+    should(await goesUpAt(3, 2)).equal(14);
+    // A turn without an end: two hours are the most. Refused or taken back: no turn can bring it any more.
+    should(await goesUpAt(200, 1)).equal(121);
+    should(await goesUpAt(200, 1, 'no')).equal(11);
+  });
+
+  it('should give a lead its ten minutes again with each thing it sends the ferret, and go on up when that did not help', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
     w.hangs.add('kid');
-    w.answer = 'busy';
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    for (let acts = 0; acts < 3; acts += 1) {
+      await minutes(w, 9);
+      w.acted.set('chat>kid', w.now);
+    }
+    await minutes(w, 9);
+    should(w.sent.map(each => each.lead)).eql(['chat']);
+    await minutes(w, 15);
+    should(w.sent.map(each => each.lead)).eql(['chat', 'boss']);
+    await minutes(w, 15);
+    should(w.hung).eql(['kid hangs']);
+  });
+
+  it('should say that a lead has the word since it first had it, whatever it sent the ferret since', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
     await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
     await minutes(w, 2);
+    const first = await w.leads.hangs();
+    should(first.map(({ ferret, to }) => [ferret, to])).eql([['kid', 'chat']]);
+    await minutes(w, 3);
     w.acted.set('chat>kid', w.now);
-    w.answer = 'took';
-    await minutes(w, 60);
-    should([w.logged, w.hung]).eql([['warden.chat_lead_told'], []]);
+    // Past its first ten minutes, so what it sent was looked up and its time has begun anew.
+    await minutes(w, 8);
+    should(w.sent.map(each => each.lead)).eql(['chat']);
+    should(await w.leads.hangs()).eql(first);
+  });
+
+  it('should go on up two hours after the first word, though the lead still writes to the ferret that hangs', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    let up = 0;
+    for (let minute = 1; minute <= 180 && up === 0; minute += 1) {
+      await minutes(w, 1);
+      if (minute % 9 === 0) w.acted.set('chat>kid', w.now);
+      if (w.sent.some(each => each.lead === 'boss')) up = minute;
+    }
+    // One minute until it is typed, two hours from there, and the minute in which the next lead is written to.
+    should(up).be.within(121, 123);
+    should(w.sent.filter(each => each.lead === 'chat')).have.length(1);
+  });
+
+  it('should count that time from what the lead sent, not from when it was looked up', async () => {
+    const w = world({ ...CHAT, parent: 'boss' }, { id: 'boss' }, { id: 'kid', parent: 'chat' });
+    w.hangs.add('kid');
+    await w.leads.take({ lead: 'chat', message: 'kid does not answer', hang: hang('kid') });
+    await minutes(w, 3);
+    w.acted.set('chat>kid', w.now);
+    await minutes(w, 9);
+    should(w.sent.map(each => each.lead)).eql(['chat']);
+    await minutes(w, 3);
+    should(w.sent.map(each => each.lead)).eql(['chat', 'boss']);
   });
 
   it('should throw nothing away and go to nobody while the records are still read just after a start', async () => {

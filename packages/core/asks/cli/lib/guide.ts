@@ -77,11 +77,11 @@ Pick the form that is quickest to read. A page is Durian Markdown (dh.md and dmd
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Who talks to whom, what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
-- Numbers over time or across things: an \`fy-render\` block of type \`chart\`. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- What leads to what: a \`graph\` fence, at most about 8 boxes. Who tells whom what: a \`sequence\` fence. The states of one thing: a \`state\` fence.
+- Numbers over time or across things: a \`chart\` fence. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` blocks of type \`svg\`, \`lottie\`, an inline \`image\` and a static \`html\` fragment. It does not draw a picture or video named by \`src:\`, a \`map\`, \`html\` with script, a \`task\` pointer, \`animation\`, \`:::tabs\`, a Markdown image or raw HTML: they show as plain text. How to write a fence: \`fy render guide <name>\`.
+A page draws every part of Durian Markdown, as the chat does: those, \`tierlist\`, \`alignment\`, \`editor\`, \`animation\`, \`:::tabs\`, and a picture of yours, \`![what it shows](media:bed.png)\`. It does not draw an \`fy-render\` block, raw HTML or a picture from the web: they show as plain text. How to write a fence: \`fy render guide <name>\`.
 
 ## Tabs and subtabs
 
