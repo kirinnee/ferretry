@@ -117,6 +117,23 @@ test('the caller’s project fences pushes; fetches and LFS downloads stay open'
   );
 });
 
+test('the account was taken away under a ferret that runs: the push is refused in a sentence that says what to do, and goes through once an account is linked', async () => {
+  const push = { argv: ['git@github.com', "git-receive-pack 'acme/app'"] };
+  const unlinked: ProjectInfo = { ...project, accounts: [] };
+  const gone =
+    'Refused: this ferret’s project has no Git account in Ferretry now, so nothing was sent. Tell the person: when they link an account to the project, push again, no restart is needed.';
+  expect(await check([unlinked]).check('mine', push)).toEqual({ refused: gone });
+  // The account itself was removed from Ferretry while the project still names it.
+  expect(await check([project], { accounts: { list: async () => [other] } }).check('mine', push)).toEqual({
+    refused: gone,
+  });
+  let linked = false;
+  const now = check([unlinked], { projects: async () => [linked ? project : unlinked] });
+  expect(await now.check('mine', push)).toEqual({ refused: gone });
+  linked = true;
+  expect(await now.check('mine', push)).toHaveProperty('argv');
+});
+
 test('the check takes the project’s key from the one launchKit(account, project) function, also from a work tree', async () => {
   const asked: string[] = [];
   const ssh = new GitSshCheck({
