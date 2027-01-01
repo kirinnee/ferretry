@@ -454,6 +454,7 @@ start, and the command raises **one Request** for it, by the same way every refu
 
 - **The Request** says who asks (and whose helper it is), the project, the folder, the login, the model and the **rights** the new
   ferret runs with: whether it asks before a risky step or does everything by itself. Under that stands the whole first message it will get.
+  The rights, fast mode and the model stand first, where a phone shows them beside the buttons.
   **Start** or **Not now**, each time; there is no "always". Only a paired device says Start, never the machine's own token.
 - **What starts is what stood there.** Another brief is another Request, and a ferret has one open at a time: the newest takes the place of the
   older one. When the login or the model of its runtime, or what a ferret may do by itself, was set to something else meanwhile, nothing starts

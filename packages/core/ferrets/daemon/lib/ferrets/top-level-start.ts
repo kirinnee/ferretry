@@ -156,12 +156,26 @@ export interface TopLevelFacts {
   readonly secure: boolean;
 }
 
-/** Every fact the owner decides on, then the brief, whole. */
+/** Every fact the owner decides on, then the brief, whole. What a yes gives away and what it costs stand first: a phone shows the first lines beside Start. */
 function startText({ asked, settled, asker, lead, project, secure }: TopLevelFacts): string {
   const options = asked.options;
   const login = settled.login ?? settled.runtime;
   const rows: readonly (readonly [string, string | undefined])[] = [
     ['Asked by', lead === undefined ? asker : `${asker}, a helper of ${lead}`],
+    [
+      'Rights',
+      RIGHTS[String(settled.asksFirst)] ??
+        'not known: its agent program does not say whether it asks before a risky step',
+    ],
+    ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
+    ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
+    ['Effort', settled.effort ?? 'the one this login starts with'],
+    ['Browser', secure ? 'secure: no saved logins' : undefined],
+    ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
+    ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
+    ['Project', project ?? 'none that Ferretry knows'],
+    ['Folder', asked.folder],
+    ['Kind', 'interactive: it stays, and you talk with it'],
     [
       'Name',
       asked.name === undefined
@@ -169,20 +183,6 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
         : `${asked.name}${options?.teammateFallback === true ? ', or another free one when it is taken' : ''}`,
     ],
     ['Title', options?.title],
-    ['Project', project ?? 'none that Ferretry knows'],
-    ['Folder', asked.folder],
-    ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
-    ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
-    ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
-    ['Effort', settled.effort ?? 'the one this login starts with'],
-    ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
-    ['Kind', 'interactive: it stays, and you talk with it'],
-    [
-      'Rights',
-      RIGHTS[String(settled.asksFirst)] ??
-        'not known: its agent program does not say whether it asks before a risky step',
-    ],
-    ['Browser', secure ? 'secure: no saved logins' : undefined],
   ];
   const facts = rows.flatMap(([name, value]) =>
     value === undefined || value === '' ? [] : [`${name}: ${line(value)}`],

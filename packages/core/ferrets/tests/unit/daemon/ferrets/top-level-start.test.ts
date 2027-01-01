@@ -89,6 +89,17 @@ describe('the card', () => {
     expect(text).toEndWith(`The whole first message it gets:\n\n${signedBrief(ASKED.prompt ?? '', 'wren')}`);
   });
 
+  it('should begin with what a yes gives away and what it costs: a phone shows the first lines beside Start', () => {
+    const text = body({ asked: { ...ASKED, name: 'finch', options: { ...ASKED.options, fast: true } } });
+    expect(text.split('\n', 5).map(each => each.split(':', 1)[0])).toEqual([
+      'Asked by',
+      'Rights',
+      'Fast mode',
+      'Model',
+      'Effort',
+    ]);
+  });
+
   it('should say another login may take it only where nobody named one', () => {
     expect(body()).not.toContain('another one with room');
     expect(body({ settled: { ...facts().settled, open: true } })).toContain('Login: la, or another one with room');
