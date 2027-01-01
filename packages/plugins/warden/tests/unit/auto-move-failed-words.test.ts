@@ -125,6 +125,51 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
+  it('should say "switch it yourself with the command under it" only when a command is shown', async () => {
+    // Arrange: two ferrets wait at a limit and no login is free (no command can stand under them)
+    const none = list({ a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } });
+    await none.failures.note('a', 'x', false, waiting());
+    await none.failures.note('b', 'x', false, waiting());
+    should(none.raised.at(-1)!.request.howToResolve).equal('Nothing to answer.');
+
+    // A ferret another login can take now: the command is shown, and the sentence says so
+    const one = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+    await one.failures.note('a', 'Not moved although x: a job is running.', false, { kind: 'failed' });
+    should(one.raised.at(-1)!.request.howToResolve).equal(
+      'Nothing to answer. You can switch a ferret yourself with the command under it.',
+    );
+
+    // One of two can switch: the command stands under it, and the sentence is there
+    const two = list(
+      { a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } },
+      { a: 'claude-b' },
+    );
+    await two.failures.note('a', 'Not moved although x: a job is running.', false, { kind: 'failed' });
+    await two.failures.note('b', 'Not moved although x: a job is running.', false, { kind: 'failed' });
+    should(two.raised.at(-1)!.request.context).containEql('Switch it now:');
+    should(two.raised.at(-1)!.request.howToResolve).containEql('switch a ferret yourself');
+
+    // One in the middle of its turn, with a free login: it has a login but no command yet, so the sentence is not there
+    const busy = list({ a: { agent: 'claude-a', name: 'willow', midTurn: true } }, { a: 'claude-b' });
+    await busy.failures.note('a', 'Not moved although x: a job is running.', false, { kind: 'failed' });
+    should(busy.raised.at(-1)!.request.context).not.containEql('Switch it now:');
+    should(busy.raised.at(-1)!.request.howToResolve).equal('Nothing to answer.');
+  });
+
+  it('should give each ferret a paragraph of its own: a blank line between two', async () => {
+    const { failures, raised } = list({
+      a: { agent: 'claude-a', name: 'willow' },
+      b: { agent: 'claude-a', name: 'finch' },
+      c: { agent: 'claude-a', name: 'heron' },
+    });
+    for (const id of ['a', 'b', 'c']) await failures.note(id, 'x', false, waiting({ looked: 'Tried claude-b (over its limit).' }));
+
+    const paragraphs = raised.at(-1)!.request.context!.split('\n\n');
+    should(paragraphs).have.length(3);
+    should(paragraphs.map(each => each.split('\n')[0]?.split(' ')[0])).eql(['Finch', 'Heron', 'Willow']);
+    should(paragraphs.every(each => each.includes('Looked at:'))).equal(true);
+  });
+
   it('should keep the move command for a helper that may still run: it can move when the helper has finished', async () => {
     const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
     const sentence =
