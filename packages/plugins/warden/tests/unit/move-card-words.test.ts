@@ -39,7 +39,9 @@ describe('the question "Move X to Y?" with the logins in it', () => {
 
     should(words.options?.map(option => option.label)).deepEqual(['claude-b-wrapper', 'claude-c-wrapper', LEAVE_HERE]);
     should(words.options?.[0]?.description).equal('Most room · 90% left');
-    should(words.options?.[1]?.description).equal('no fresh number, last read 25 h ago · taken out of automatic moves');
+    should(words.options?.[1]?.description).equal('no fresh number, last read 25 h ago');
+    // The mark is said once, in the text, and not on each login
+    should(words.details?.filter(line => line.includes('taken out of automatic moves'))).have.length(1);
     should(words.title).startWith('Where should ');
   });
 
@@ -128,7 +130,9 @@ describe('the card that comes back after a pick that failed', () => {
       ],
     );
 
-    should(words.details?.[0]).equal('The move to claude-b-wrapper did not work: it is not at a prompt');
+    // What is true stands first, once: the first line, not the context
+    should(words.why).equal('The move to claude-b-wrapper did not work: it is not at a prompt');
+    should(words.details?.join('\n')).not.containEql('it is not at a prompt');
     should(words.options?.[0]?.description).equal('Most room · 90% left · just failed');
   });
 });
@@ -307,5 +311,31 @@ describe('the words of a card drawn from where a ferret stands', () => {
     should(words.title).equal('Move claude-a-wrapper ferrets to claude-c-wrapper?');
     should(words.why).startWith('claude-a-wrapper ended');
     should(words.howToResolve).not.containEql('Leave it here');
+  });
+
+  it('should say "put it back" where the list has the login the ferret came from, and "leave it here" where it has none and no best', () => {
+    const rows = (...choices: { wrapper: string; room: string; back?: true; mark?: string }[]) =>
+      proposalWords(proposal, 'Willow', 'claude-a-wrapper hit its usage limit', undefined, 0, undefined, undefined, choices);
+
+    const back = rows({ wrapper: 'claude-a-wrapper', room: '5% left', back: true });
+    const none = rows({ wrapper: 'claude-b-wrapper', room: '40% left', mark: 'just failed' });
+
+    should(back.recommendation).equal('Pick a login, or put it back.');
+    should(back.howToResolve).containEql('put it back');
+    should(none.recommendation).equal('Pick a login, or leave it here.');
+    should(none.howToResolve).containEql(LEAVE_HERE);
+  });
+
+  it('should say first that the login did not start, once, and name the other ferret in the singular', () => {
+    const failed = proposalWords(proposal, 'Willow', 'claude-a-wrapper hit its usage limit', undefined, 1, 'claude-b-wrapper did not start.', undefined, logins);
+    const earlier = proposalWords(proposal, 'Willow', 'claude-a-wrapper hit its usage limit', undefined, 1, 'Your earlier Yes ran out after 20 minutes.', undefined, logins);
+
+    should(failed.why).equal('claude-b-wrapper did not start.');
+    should(failed.details?.join('\n')).not.containEql('did not start');
+    should(earlier.why).not.containEql('did not start');
+    should(earlier.details?.[0]).startWith('Your earlier Yes');
+    should(failed.options?.some(option => option.label === 'claude-b-wrapper and the other ferret')).equal(true);
+    should(pickOf('claude-b-wrapper and the other ferret')).deepEqual({ login: 'claude-b-wrapper', all: true });
+    should(pickOf('claude-b-wrapper and the other 3 ferrets')).deepEqual({ login: 'claude-b-wrapper', all: true });
   });
 });

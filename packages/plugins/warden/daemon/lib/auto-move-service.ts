@@ -104,6 +104,7 @@ import {
   type LoginChoice,
   type MoveProposal,
   SOFT_MARK,
+  TAKEN_OUT,
   JUST_FAILED,
   failedMark,
   askedInTheHour,
@@ -2025,7 +2026,11 @@ export class WardenAutoMoveService {
             ...choices.filter(login => login.wrapper !== cameFrom.login),
             {
               wrapper: cameFrom.login,
-              room: choices.find(login => login.wrapper === cameFrom.login)?.room ?? 'the login it left',
+              // The login it left is full: the card says so, and when it fills again (not only "put it back").
+              room:
+                subject.resetAt !== undefined && subject.resetAt > nowMs
+                  ? `full, fills again at ${dayTimeOf(subject.resetAt)}`
+                  : (choices.find(login => login.wrapper === cameFrom.login)?.room ?? 'the login it left'),
               mark: 'put it back',
               back: true as const,
             },
@@ -2225,7 +2230,7 @@ export class WardenAutoMoveService {
         ? { mark: JUST_FAILED }
         : facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true
           ? {}
-          : { mark: 'taken out of automatic moves' }),
+          : { mark: TAKEN_OUT }),
       ...(runtime.wrapper === target.wrapper && runtime.wrapper !== failedLogin ? { best: true as const } : {}),
       ...(runtime.wrapper === most.wrapper && leftOf(runtime) >= 0 ? { mostRoom: true as const } : {}),
     }));
@@ -2372,6 +2377,8 @@ export class WardenAutoMoveService {
     let failure: LeadCause | undefined;
     /** The refusal is about the LOGIN (it cannot take the ferret, or the move did not take): only then it is marked on the card. One about the ferret (its box, a question open on it) is only said. */
     let aboutLogin = false;
+    /** The pick landed and failed, and the card comes back by itself: what the owner reads where they pressed is one short line. */
+    let drewCard = false;
     const result = await this.exclusive<'moved' | 'waiting' | { readonly refused: string }>(async () => {
       try {
         if (!askId) return { refused: 'the answering approval identity is missing, so it was not moved' };
@@ -2403,6 +2410,7 @@ export class WardenAutoMoveService {
         );
         failure = result.failure;
         aboutLogin = result.action?.outcome === 'failed' && result.drew !== true;
+        drewCard = result.drew === true;
         const settled =
           (result.moved || result.waiting === true) && (trigger === 'login_ended' || everyone)
             ? withLoginYes(
@@ -2439,10 +2447,15 @@ export class WardenAutoMoveService {
           why: { code: 'refused', reason: result.refused, approved: true },
         },
       );
-    // A card has no Approve on it: a hold that says "press Approve again" says "pick again" there.
-    return chosen !== undefined && result !== 'moved' && result !== 'waiting'
-      ? { refused: result.refused.replace('press Approve again', 'pick again') }
-      : result;
+    // A card has no Approve on it: a hold that says "press Approve again" says "pick again" there. A pick that did not take says so in one short line:
+    // the new card (drawn a moment later) holds the reason and what to do, so the red text has no "stop and resume it".
+    if (chosen !== undefined && result !== 'moved' && result !== 'waiting')
+      return {
+        refused: aboutLogin || drewCard
+          ? `The move to ${clipAtWord(chosen, 60)} did not take. The list comes back in a moment.`
+          : result.refused.replace('press Approve again', 'pick again'),
+      };
+    return result;
   }
 
   /** A move landed and failed: a moment later (the answer being applied has ended) the card is drawn from where the ferret stands. */
@@ -2999,6 +3012,8 @@ export class WardenAutoMoveService {
     });
     const target = ranked.ready.find(runtime => runtime.wrapper === proposal.to);
     if (target === undefined) return { refused: `${proposal.to} cannot take it now. ${triedLine(ranked.tried)}` };
+    // The limit's reset stands in the question's own key ("r<ms>"): a card drawn after this pick failed says when the login it left fills again.
+    const reset = /^r(\d{10,})/u.exec(proposal.episode)?.[1];
     const subject: AutoMoveSubject = {
       id: proposal.sessionId,
       agent: proposal.from,
@@ -3006,6 +3021,7 @@ export class WardenAutoMoveService {
       ...launch,
       mode: 'auto',
       trigger: trigger ?? 'rate_limited',
+      ...(reset === undefined ? {} : { resetAt: Number(reset) }),
     };
     return { subject, target, trigger };
   }
