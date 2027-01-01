@@ -88,7 +88,7 @@ export const heardReason = (reason: string): string => {
   return `${without(reason, [SEEN, FOLDED, TOLD])}${quietly ? HEARD : TOLD_HEARD}`;
 };
 /** One line of the Log, as the rules for what is told read it. */
-export type LogLine = Pick<WatchCheckRow, 'tickAt' | 'reason'>;
+type LogLine = Pick<WatchCheckRow, 'tickAt' | 'reason'>;
 const HOUR_MS = 60 * 60 * 1000;
 /** Which finding a Log line is about: how often a broken probe failed in a row makes no new one. */
 const findingOf = (reason: string): string =>
