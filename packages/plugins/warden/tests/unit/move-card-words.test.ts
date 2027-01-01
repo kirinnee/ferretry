@@ -20,7 +20,7 @@ const proposal: MoveProposal = {
 };
 
 const logins = [
-  { wrapper: 'claude-b-wrapper', room: '90% left', best: true as const },
+  { wrapper: 'claude-b-wrapper', room: '90% left', best: true as const, mostRoom: true as const },
   { wrapper: 'claude-c-wrapper', room: 'no fresh number, last read 25 h ago', mark: 'taken out of automatic moves' },
 ];
 
@@ -116,7 +116,7 @@ describe('the card that comes back after a pick that failed', () => {
       0,
       'The move to claude-b-wrapper did not work: it is not at a prompt',
       { code: 'off' },
-      [{ wrapper: 'claude-b-wrapper', room: '90% left', best: true as const, mark: 'just failed' }, ...logins.slice(1)],
+      [{ wrapper: 'claude-b-wrapper', room: '90% left', best: true as const, mostRoom: true as const, mark: 'just failed' }, ...logins.slice(1)],
     );
 
     should(words.details?.[0]).equal('The move to claude-b-wrapper did not work: it is not at a prompt');
@@ -203,5 +203,28 @@ describe('the ending of a card that came back after a failure in the first hour'
     should(askedHour(proposalKey(again))).equal(true);
     should(bareEpisode('h1-hour-f1')).equal('h1-hour');
     should(bareEpisode('h1-hour-soft-f2-w3')).equal('h1-hour-w3');
+  });
+});
+
+describe('what the card recommends and calls "most room"', () => {
+  it('should recommend nothing, and name the most room nowhere, when the only login is the one that just failed', () => {
+    const only = [{ wrapper: 'claude-b-wrapper', room: '90% left', mark: 'just failed' }];
+    const words = proposalWords(proposal, 'Willow', 'it hit its limit', undefined, 2, 'The move to claude-b-wrapper did not work: x', { code: 'room' }, only);
+
+    should(words.recommendation).equal('Pick a login, or leave it here.');
+    should(words.options?.map(option => option.label)).deepEqual(['claude-b-wrapper', LEAVE_HERE]);
+    should(words.options?.[0]?.description).equal('90% left · just failed');
+  });
+
+  it('should say "Most room" only on the login that has the most left, which may be the one that failed', () => {
+    const two = [
+      { wrapper: 'claude-c-wrapper', room: '10% left', best: true as const },
+      { wrapper: 'claude-b-wrapper', room: '12% left', mark: 'just failed', mostRoom: true as const },
+    ];
+    const words = proposalWords({ ...proposal, to: 'claude-c-wrapper' }, 'Willow', 'it hit its limit', undefined, 0, undefined, undefined, two);
+
+    should(words.options?.[0]?.description).equal('10% left');
+    should(words.options?.[1]?.description).equal('Most room · 12% left · just failed');
+    should(words.recommendation).equal('Move it to claude-c-wrapper.');
   });
 });

@@ -64,6 +64,7 @@ import {
   rankMoveTargets,
   rateLimitedSubjects,
   roomWords,
+  leftPercentOf,
   runtimeNamed,
   owedJobs,
   type StoppedJob,
@@ -1373,7 +1374,13 @@ export class WardenAutoMoveService {
         subject.trigger === 'rate_limited'
           ? memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to
           : undefined;
-      const yesFirst = untried.find(runtime => runtime.wrapper === yesTo);
+      // Also a login under the room the settings ask for: the Yes named it on a card that listed it.
+      const yesFirst =
+        yesTo === undefined
+          ? undefined
+          : withoutTerminal(rank(facts, Math.min(settings.minHeadroomPercent, NOTHING_LEFT_PERCENT)).ready, facts).find(
+              runtime => runtime.wrapper === yesTo && !hasFailed(failed, runtime),
+            );
       const first =
         yesFirst !== undefined
           ? yesFirst
@@ -1689,7 +1696,13 @@ export class WardenAutoMoveService {
   /** The ferret a card was last drawn for, and what it was drawn from: a pick that fails draws the card again from it, for that ferret alone, at once. */
   private readonly lastCard = new Map<
     string,
-    { readonly subject: AutoMoveSubject; readonly target: string; readonly because: string; readonly reading?: string }
+    {
+      readonly subject: AutoMoveSubject;
+      readonly target: string;
+      readonly because: string;
+      readonly reading?: string;
+      readonly why?: AskedWhy;
+    }
   >();
 
   private readonly justFailed = new Map<
@@ -1735,6 +1748,7 @@ export class WardenAutoMoveService {
       target: wanted.wrapper,
       because,
       ...(reading === undefined ? {} : { reading }),
+      ...(why === undefined ? {} : { why }),
     });
     const logins = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
     // A reason that can pass by itself (a switch put back on, a number that came) marks the question: it is looked at again and goes away.
@@ -1835,7 +1849,11 @@ export class WardenAutoMoveService {
       ...entry,
       proposed: sessionMemory(pending, subject.id).proposed,
     }));
-    return { ...told, memory: (await this.resolveApproval(remembered, subject.id, subject.agent)) ?? remembered };
+    return {
+      ...told,
+      raised: true as const,
+      memory: (await this.resolveApproval(remembered, subject.id, subject.agent)) ?? remembered,
+    };
   }
 
   /**
@@ -1888,7 +1906,8 @@ export class WardenAutoMoveService {
       facts,
       // The owner's own list of targets (when they wrote one) is a hard list: no other login stands on the card.
       targets: this.cardTargets,
-      minHeadroomPercent: 0,
+      // A login with nothing left takes no place on the card (a login under the room the settings ask for does).
+      minHeadroomPercent: NOTHING_LEFT_PERCENT,
       ...(subject.trigger === 'login_ended' ? { trigger: 'login_ended' as const } : {}),
     });
     const ready = withoutTerminal(ranked.ready, facts);
@@ -1915,6 +1934,8 @@ export class WardenAutoMoveService {
       seen.add(runtime.credential.id);
       return true;
     });
+    const leftOf = (runtime: FleetRuntimeView): number => leftPercentOf(runtime, facts) ?? -1;
+    const most = once.reduce((top, runtime) => (leftOf(runtime) > leftOf(top) ? runtime : top), once[0] ?? target);
     return once.map(runtime => ({
       wrapper: runtime.wrapper,
       room: roomWords(runtime, facts),
@@ -1923,7 +1944,8 @@ export class WardenAutoMoveService {
         : facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove === true
           ? {}
           : { mark: 'taken out of automatic moves' }),
-      ...(runtime.wrapper === target.wrapper ? { best: true as const } : {}),
+      ...(runtime.wrapper === target.wrapper && runtime.wrapper !== failedLogin ? { best: true as const } : {}),
+      ...(runtime.wrapper === most.wrapper && leftOf(runtime) >= 0 ? { mostRoom: true as const } : {}),
     }));
   }
 
@@ -2169,11 +2191,10 @@ export class WardenAutoMoveService {
           nowMs + FAILED_REDRAW_MS,
           last.because,
           last.reading,
-          offWhy(facts, last.subject.agent, target) ?? askedWhy(facts, last.subject.agent, target),
+          last.why ?? offWhy(facts, last.subject.agent, target) ?? askedWhy(facts, last.subject.agent, target),
         );
-        const fresh = sessionMemory(await this.load(), proposal.sessionId).proposed;
-        // Not raised (held, refused): the old card stands as it was.
-        if (fresh?.raiseKey === undefined || fresh.raiseKey === asked.raiseKey) return;
+        // Not raised (held, refused): the old card stands as it was. The answer of the raise says it, not the ledger (it wrote its intent first).
+        if (drawn.raised !== true) return;
         await this.ports.withdraw?.(proposal.sessionId, proposal.from, askId).catch(() => undefined);
         if (!sameMemory(drawn.memory, memory))
           await this.ports.ledger.write(drawn.memory, drawn.action === undefined ? [] : [drawn.action]);
@@ -2764,12 +2785,17 @@ export class WardenAutoMoveService {
         kind: 'hold',
         why: 'its model or effort changed since this move was weighed; the Warden will check again.',
       };
+    // The owner's Yes for the whole limit ("and the other ferrets") is a person's Yes for this login: no room is asked of it either.
+    const wholeYes =
+      (subject.trigger === 'login_ended' || subject.trigger === 'rate_limited') &&
+      memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, instantMs(facts.now) ?? 0))]?.to === to;
     const ranked = rankMoveTargets({
       source: { ...subject, ...keep },
       facts,
       targets: [to],
       // A person's Yes to this very login is not held to the room the Warden asks of a login it chooses itself.
-      minHeadroomPercent: askId !== undefined || closedYes ? 0 : config.autoMove.minHeadroomPercent,
+      minHeadroomPercent:
+        askId !== undefined || closedYes || wholeYes ? 0 : config.autoMove.minHeadroomPercent,
       trigger: subject.trigger,
     });
     const target = ranked.ready.find(candidate => candidate.wrapper === to);
@@ -2790,10 +2816,7 @@ export class WardenAutoMoveService {
     const allowed = allowedMove(facts, subject.agent, target);
     const reading = subject.near === undefined ? noFreshReading(target, facts) : undefined;
     // The owner's Yes to the ONE question for this ended login (answered for a ferret of the same end, onto this very target) is the approval.
-    const yes =
-      (subject.trigger === 'login_ended' || subject.trigger === 'rate_limited') &&
-      memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, instantMs(facts.now) ?? 0))]?.to ===
-        target.wrapper;
+    const yes = wholeYes && target.wrapper === to;
     if (askId === undefined && !yes && (allowed === undefined || (reading !== undefined && !unreadOk))) {
       const why = offWhy(facts, subject.agent, target) ?? askedWhy(facts, subject.agent, target);
       return {

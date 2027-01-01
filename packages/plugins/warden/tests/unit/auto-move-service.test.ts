@@ -7211,3 +7211,109 @@ describe('WardenAutoMoveService: the card after a failure and at a dead end', ()
     should((r.recorded.logins[0] ?? []).map(login => login.room)).deepEqual(['8% left', '3% left']);
   });
 });
+
+describe('WardenAutoMoveService: the card in a dead end, and after a failure', () => {
+  const lefts = (b: number, c: number, d: number) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c'), runtime('claude-d')],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login', 'claude-d-login'].map(id =>
+        credential(id, {
+          allowAutoMove: true,
+          ...(id === 'claude-a-login'
+            ? {}
+            : {
+                usage: {
+                  fiveHour: { usedPercent: 100 - { 'claude-b-login': b, 'claude-c-login': c, 'claude-d-login': d }[id]! },
+                  weekly: {},
+                },
+              }),
+        }),
+      ),
+      tools: [tool('claude', true)],
+    });
+  const RESET_AT = NOW + 5 * HOUR;
+  const four = () => ['f1', 'f2', 'f3', 'f4'].map(id => limited(id, 'rate_limited', 'claude-a-wrapper', RESET_AT));
+
+  it('should move all four ferrets to the login picked for all when every login is under the room the settings ask for', async () => {
+    // Arrange: 12, 10 and 8 percent left, 20 asked for; one question; the owner picks the best for all
+    const settings = config({ minHeadroomPercent: 20 });
+    const r = subject({ facts: async () => lefts(12, 10, 8) });
+    for (const id of ['f1', 'f2', 'f3', 'f4']) r.recorded.agents.set(id, 'claude-a-wrapper');
+    await r.sweep(NOW, settings, four());
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    should(r.recorded.whys[0]).deepEqual({ code: 'room' });
+    await r.service.approve(first, settings, NOW, 'A1', first.to, true);
+
+    // Act
+    const next = subject({
+      facts: async () => lefts(12, 10, 8),
+      ledger: r.recorded.ledger,
+      approvals: async () => ({ open: 0, rejected: false }),
+    });
+    for (const id of ['f2', 'f3', 'f4']) next.recorded.agents.set(id, 'claude-a-wrapper');
+    await next.sweep(NOW + MINUTE, settings, four().slice(1));
+
+    // Assert: all went to the login picked, and nobody was asked again
+    should(next.recorded.moves.map(move => move.agent)).deepEqual([first.to, first.to, first.to]);
+    should(next.recorded.proposed).deepEqual([]);
+  });
+
+  it('should take no place on the card for a login with nothing left (1 and 2 percent)', async () => {
+    const r = subject({ facts: async () => lefts(2, 1, 40) });
+
+    await r.sweep(NOW, config({ minHeadroomPercent: 20 }), four().slice(0, 1));
+
+    should((r.recorded.logins[0] ?? []).map(login => login.wrapper)).deepEqual(['claude-d-wrapper']);
+  });
+
+  it('should keep the old card when the new one could not be raised', async () => {
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => lefts(50, 40, 30),
+      propose: proposal => (/-f\d/u.test(proposal.episode) ? { refused: 'the board is full' } : 'raised'),
+      move: () => {
+        throw new MovePreflightRefusal({ code: 'failed', reason: 'the pane is not at a prompt' });
+      },
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+
+    await r.service.approve(first, config(), NOW, 'A1', first.to);
+    for (const action of r.recorded.afters.splice(0)) action();
+    for (let turn = 0; turn < 30; turn += 1) await new Promise<void>(done => setImmediate(done));
+
+    should(r.recorded.withdrawn).have.length(0);
+  });
+
+  it('should keep the reason of a dead-end card when it comes back after a failure, and mark the login that has the most room', async () => {
+    const settings = config({ minHeadroomPercent: 20 });
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => lefts(12, 10, 8),
+      move: () => {
+        throw new MovePreflightRefusal({ code: 'failed', reason: 'the pane is not at a prompt' });
+      },
+    });
+    await r.sweep(NOW, settings, four().slice(0, 1));
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+
+    await r.service.approve(first, settings, NOW, 'A1', first.to);
+    for (const action of r.recorded.afters.splice(0)) action();
+    for (let turn = 0; turn < 30; turn += 1) await new Promise<void>(done => setImmediate(done));
+
+    should(r.recorded.whys[1]).deepEqual({ code: 'room' });
+    should(r.recorded.proposed[1]?.episode).match(/-soft-f1$/u);
+    const logins = r.recorded.logins[1] ?? [];
+    should(logins.at(-1)?.wrapper).equal(first.to);
+    should(logins.at(-1)?.mark).equal('just failed');
+    should(logins.find(login => login.mostRoom === true)?.wrapper).equal(first.to);
+    should(logins.find(login => login.best === true)?.wrapper).not.equal(first.to);
+  });
+});
