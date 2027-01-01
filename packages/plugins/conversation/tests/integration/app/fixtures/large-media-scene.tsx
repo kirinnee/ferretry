@@ -13,7 +13,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FyRenderBlock } from '../../../../app/render/fy-render-block.tsx';
 import { isFyRenderEmbedBlock, parseFyRender } from '../../../../app/render/fy-render.ts';
-import { readWorkspaceMedia } from '../../../../app/render/fy-render-workspace-media.ts';
+import { readFerretFile } from '@ferretry/core-ferrets/contract';
 
 const query = new URLSearchParams(location.search);
 const setLook = (name: string): void => {
@@ -81,9 +81,7 @@ createRoot(root).render(
     <div className="scene-pad md">
       <FyRenderBlock
         block={block}
-        readWorkspaceMedia={(path, signal, folder) =>
-          readWorkspaceMedia(client, 'ferret-1', path, '/repo', signal, folder)
-        }
+        readWorkspaceMedia={(path, signal, folder) => readFerretFile(client, 'ferret-1', path, '/repo', signal, folder)}
       />
     </div>
   </StrictMode>,

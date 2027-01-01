@@ -38,7 +38,10 @@ describe('the shipped guide equals the doc section', () => {
       'filetree',
       'editor',
       'chart',
-      'mermaid',
+      'graph',
+      'sequence',
+      'state',
+      'media',
       'animation',
       'tierlist',
       'alignment',
@@ -48,11 +51,12 @@ describe('the shipped guide equals the doc section', () => {
       'files',
     ])
       expect(section).toContain(`### ${topic}\n`);
-    // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example); the two it holds as code are not.
+    // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example); the one it holds as code is not, and mermaid is no part.
     expect(section).toContain(':::tabs');
     expect(section).toContain(':::accordion');
     expect(section).not.toContain('### codewalk');
-    expect(section).not.toMatch(/^```(chart|codewalk)\b/mu);
+    expect(section).not.toMatch(/^```codewalk\b/mu);
+    expect(section).not.toMatch(/mermaid/iu);
     // The legacy agenda sigil is never spelled out: no guide, prompt or doc teaches it (ask-reference-sigil guard).
     expect(section).not.toContain('!A3');
     // guide-text.ts is source, where no-fy-render-in-docs.sh refuses an opener.

@@ -8,11 +8,14 @@
  *   - `@file` ...... Ferrets' folder-listing proof (`resolveFilePaths`) through this daemon's client, so the `filesystem`
  *     grant and the agent fence decide; and only with a ferret to ask about AND Ferrets' `ferrets.file-open` as the opener.
  *
+ * The files its words show (`media`: a picture, a sound, a PDF) are read the same way, for the ferret whose ask it is.
+ *
  * A kind the surface the ask sits in already proves is left as it is.
  */
 
 import {
   type FerretsFileOpen,
+  heldFerretMedia,
   openReferencedFile,
   isLiveAgentCandidate,
   provedAgentReference,
@@ -70,6 +73,8 @@ export const agendaReferenceSurface = (outer: ReferenceSurface, facts: AgendaRef
           },
         }),
     ...(outer.onNavigate === undefined ? { onNavigate } : {}),
+    // The ask's own ferret, not the one whose chat it lies over: `bed.png` is a file of the ferret that wrote it.
+    ...(ferret === undefined ? {} : { media: heldFerretMedia(client, ferret.id, cwd) }),
     ...(outer.resolveFilePaths !== undefined || ferret === undefined || fileOpen === undefined
       ? {}
       : {

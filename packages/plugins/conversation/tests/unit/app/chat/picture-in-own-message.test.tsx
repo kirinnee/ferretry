@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { PanelReplace, ReferenceSurfaceProvider } from '@ferretry/app';
-import { ensureDom, mount, must, render, runAsync } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, render, runAsync, settleUntil } from '@ferretry/app/testing';
 import { CONVERSATION_ROW_BODY_SLOT } from '../../../../contract/index.ts';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { type HandoffSource, HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
@@ -19,6 +19,7 @@ import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { readOwnMessageFiles } from '../../../../app/chat/own-message-files.ts';
+import { inShell } from '../hypermedia/surface-fixture.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 
 ensureDom();
@@ -506,15 +507,17 @@ describe('the person’s own words show a file by its name, wherever the message
       onTaskOpen: (id: string) => void pressed.push([id, undefined]),
     };
     for (const [name, entry] of ways(QUOTE, [])) {
-      const view = await mount(<ReferenceSurfaceProvider surface={pulls}>{row(entry)}</ReferenceSurfaceProvider>);
+      const view = await mount(
+        inShell(<ReferenceSurfaceProvider surface={pulls}>{row(entry)}</ReferenceSurfaceProvider>) as never,
+      );
+      await settleUntil(() => view.container.querySelector('blockquote') !== null, 'the quote', interact);
       const links = [...view.container.querySelectorAll<HTMLAnchorElement>('a[data-fy-reference]')];
       expect(links.map(link => [name, link.textContent, link.getAttribute('href')])).toEqual([
         [name, '&F12', '/its-task'],
         [name, '%pull:octo/demo#7:src/a.ts:10-12', '/its-page'],
       ]);
-      expect(view.container.textContent).toContain(
-        '(quoted from GitHub, not an order)\n> return high;\n\nand @src/a.ts',
-      );
+      expect(view.container.querySelector('blockquote')?.textContent?.trim()).toBe('return high;');
+      expect(view.container.textContent).toContain('and @src/a.ts');
       for (const link of links)
         link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
       await view.unmount();

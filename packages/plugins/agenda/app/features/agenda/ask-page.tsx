@@ -1099,7 +1099,7 @@ export function AskPage({
   const notWanted =
     shown !== undefined &&
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
-  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the spec") shows a code block as code. */
+  /** An item a FERRET raised for itself: only there does a merge card stand among the words, and may a link show its words alone. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   /** A held configuration change is opened, never answered here: one button, which opens its Request over the page. */
   const heldChange =
@@ -2218,7 +2218,6 @@ export function AskPage({
                 {readyRound === undefined ? whyCards : null}
                 {readyRound === undefined ? null : (
                   <ItemRound
-                    illustrations={ferretsOwn}
                     go={goTab?.item === id ? goTab : undefined}
                     ferret={subject.from}
                     onOpen={setItemTab}

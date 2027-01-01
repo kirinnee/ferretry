@@ -8,7 +8,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, test } from 'bun:test';
 import should from 'should';
 import { MAX_MEDIA_BYTES, MEDIA_CHUNK_BYTES } from '@ferretry/core-ferrets/contract';
-import { readWorkspaceMedia } from '../../../../app/render/fy-render-workspace-media.ts';
+import { readFerretFile } from '../../../contract/ferret-files.ts';
 
 const MIB = 1024 * 1024;
 const FILE = 'GET /v1/ferrets/:ferretId/fs/file';
@@ -56,7 +56,7 @@ const serving = (served: Served) => {
 };
 
 const readMedia = async (client: PluginClient, name = 'clip.mp4', signal = new AbortController().signal) =>
-  await readWorkspaceMedia(client, 'ferret-1', name, '/repo', signal, 'media');
+  await readFerretFile(client, 'ferret-1', name, '/repo', signal, 'media');
 
 describe('a media file over the JSON read, in ranges', () => {
   test('should read a three-megabyte clip as one range of exactly its size and hand over every byte', async () => {
@@ -164,7 +164,7 @@ describe('a media file over the JSON read, in ranges', () => {
     const { calls, client } = serving({ view: { path: 'rec.mp4', size: 3 * MIB, tooLarge: true } });
 
     // Act
-    const actual = await readWorkspaceMedia(client, 'ferret-1', 'rec.mp4', '/repo', new AbortController().signal);
+    const actual = await readFerretFile(client, 'ferret-1', 'rec.mp4', '/repo', new AbortController().signal);
 
     // Assert
     should(actual).deepEqual({ ok: false, reason: 'too-large' });

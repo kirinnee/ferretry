@@ -365,7 +365,7 @@
 }
 
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
-.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act) {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .btn, .dl-btn, .m-ctl, .dh-pop-act) {
   background: var(--md-link-bg);
   border-radius: var(--md-link-radius);
   color: var(--accent-strong, var(--accent));
@@ -375,9 +375,29 @@
   text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act):hover {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .btn, .dl-btn, .m-ctl, .dh-pop-act):hover {
   color: var(--accent-strong, var(--accent));
   text-decoration-color: var(--accent);
+}
+
+/* A TEXT OF STRANGERS: the address of a link stands beside its words. A link in prose says it itself (`TextLink`); one that a part draws (a file to
+   download, a reference, the meaning of a word) has the words its author chose, so its address follows them. The map's two links are the package's
+   own, to OpenStreetMap. The same rule holds in the rendered diff (`md-diff.css`). */
+.fy-hm[data-fy-strangers] .dh-doc a[href^='http' i]:not([data-prose-link], .map-attr *, .map-place-acts *)::after {
+  content: ' (' attr(href) ')';
+  overflow-wrap: anywhere;
+}
+
+/* A long address has a line of its own under the file, and may break anywhere. */
+.fy-hm[data-fy-strangers] .dh-doc .dl-card {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.fy-hm[data-fy-strangers] .dh-doc a.dl-btn {
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-block: 4px;
 }
 
 .fy-hm .dh-doc code a[data-fy-reference] {

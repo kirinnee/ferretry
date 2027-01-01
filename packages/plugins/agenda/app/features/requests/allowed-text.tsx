@@ -2,7 +2,7 @@
  * THE TEXT A YES LETS THROUGH, whole: the question's own words and every tab that holds what is allowed. Nobody has to read it to a last line first: a yes waits
  * only for the text to be IN HAND and drawn whole (every sign of it shown). One part for the card of a request, so every card holds the same yes for the same reason.
  */
-import { Markdown, ShownWhole } from '@ferretry/app';
+import { ShownWhole, WorkProse } from '@ferretry/app';
 import { type ReactNode, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import type { AskTabText } from '../../lib/ask-view.ts';
@@ -47,7 +47,7 @@ function Words({
       <div className={`flex min-w-0 flex-col gap-2 whitespace-normal font-sans ${page ? '' : 'text-ui'}`}>
         {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
         <ShownWhole onShown={onShown} written={ask.why}>
-          <Markdown text={ask.why} />
+          <WorkProse text={ask.why} />
         </ShownWhole>
         {tabs
           .filter(tab => !isMoreTab(tab))

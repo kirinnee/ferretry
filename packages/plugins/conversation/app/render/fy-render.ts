@@ -75,6 +75,7 @@ import {
 } from '../../contract/fy-render.ts';
 // The two pure subpaths, not the shell's barrel: the Durian worker reads `fy-render` blocks and must not carry the shell.
 import { FY_RENDER_LIMITS, FY_RENDER_SANDBOX_LIMITS, PALETTE_KEY } from '@ferretry/app/fy-render';
+import type { FerretFileFolder, FerretFileRead, FerretFileReader } from '@ferretry/core-ferrets/contract';
 import { parseReferenceToken } from '@ferretry/app/references/grammar';
 import { type FyRenderEmbedSpec, parseFyRenderEmbed } from './fy-render-embed.ts';
 
@@ -706,31 +707,10 @@ export function fyRenderMediaMime(type: FyRenderMediaType, path: string): string
   return MEDIA_EXTENSIONS[type][path.slice(dot + 1).toLowerCase()] ?? null;
 }
 
-/**
- * What a workspace read can answer, as a closed set the renderer presents.
- *
- * This is the WHOLE seam between a transcript block and a daemon, and its shape
- * is the security argument: a path goes in, bytes or a refusal come out. No
- * connection, no URL, no token and no session id crosses it, so the block can
- * show a file without ever holding anything that could open a second one.
- */
-export type FyRenderWorkspaceRead =
-  | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
-  | {
-      readonly ok: false;
-      readonly reason: 'missing' | 'denied' | 'not-served' | 'too-large' | 'unavailable';
-      /** WHICH rule refused it, in the daemon's words — said to the reader, never folded away. */
-      readonly rule?: string;
-    };
-
-/** Where the path is read from: the session's working tree, or its media folder (`media:`). */
-export type FyRenderWorkspaceScope = 'workspace' | 'media';
-
-export type FyRenderWorkspaceReader = (
-  path: string,
-  signal: AbortSignal,
-  scope?: FyRenderWorkspaceScope,
-) => Promise<FyRenderWorkspaceRead>;
+/** The one reader of a ferret's files (`ferret-files.ts` in Ferrets' contract): a path goes in, bytes or a refusal come out. */
+export type FyRenderWorkspaceRead = FerretFileRead;
+export type FyRenderWorkspaceScope = FerretFileFolder;
+export type FyRenderWorkspaceReader = FerretFileReader;
 
 /**
  * Reads one fence body. Never throws, never executes, never reaches the network:

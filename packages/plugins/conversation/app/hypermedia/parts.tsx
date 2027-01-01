@@ -1,4 +1,4 @@
-import type { Block, DrawnPart } from 'durian-markdown';
+import type { Block, DiagramBlock, DrawnPart } from 'durian-markdown';
 import type { FunctionComponent } from 'react';
 import {
   AccordionPart,
@@ -16,7 +16,7 @@ import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
-import { LateAnimation, LateChart, LatePart } from './late-part.tsx';
+import { LateAnimation, LateChart, LateDiagram, LatePart } from './late-part.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
 import { MERGE_CARD_COMPONENT_BLOCK } from './merge-card-block.tsx';
 import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
@@ -38,10 +38,10 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *                                                     the code it is.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
  *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
- *   compare, diff, sequence, stats, timeline          Durian's own, each with a chunk they share (`late-part.tsx`), where the fence reads as
- *                                                     the part with no mistake; else the code block it is.
- *   every other part Durian has                       NOT drawn: its fence is the plain code block it was before Durian made a part of
- *                                                     the word (`contract/durian-fences.ts`), so none of them reaches this map.
+ *   the words of `DRAWN_PART_WORDS`                   Durian's own, in a chunk they share (`late-part.tsx`), where the fence reads as
+ *   (`contract/durian-fences.ts`)                     the part with no mistake; else the code block it is.
+ *   state, class, er                                  Durian's own, in a chunk of their own (`late-diagram.tsx`), drawn near the screen and while
+ *                                                     the page has time for it; one that cannot be laid out is the code it is.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
  *                                                     Trusted Types page refuses. Held as code
  *                                                     (`held-fences.tsx`): its source and notes are drawn, and its `:::llm`
@@ -58,6 +58,7 @@ type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
 /** One component for every part that comes late: what it draws is the block's own type. */
 const lateDrawing = withLlmText(LatePart) as FunctionComponent<{ readonly block: DrawnPart }>;
+const diagramDrawing = withLlmText(LateDiagram) as FunctionComponent<{ readonly block: DiagramBlock }>;
 
 export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
@@ -76,6 +77,34 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   sequence: lateDrawing,
   stats: lateDrawing,
   timeline: lateDrawing,
+  calendar: lateDrawing,
+  fishbone: lateDrawing,
+  flame: lateDrawing,
+  gantt: lateDrawing,
+  graph: lateDrawing,
+  http: lateDrawing,
+  log: lateDrawing,
+  math: lateDrawing,
+  sankey: lateDrawing,
+  stacktrace: lateDrawing,
+  trace: lateDrawing,
+  venn: lateDrawing,
+  wardley: lateDrawing,
+  weather: lateDrawing,
+  audio: lateDrawing,
+  'chart-kinds': lateDrawing,
+  'compare-image': lateDrawing,
+  downloads: lateDrawing,
+  explore: lateDrawing,
+  gallery: lateDrawing,
+  glossary: lateDrawing,
+  lottie: lateDrawing,
+  map: lateDrawing,
+  pdf: lateDrawing,
+  video: lateDrawing,
+  state: diagramDrawing,
+  class: diagramDrawing,
+  er: diagramDrawing,
   codewalk: UndrawnPart,
 };
 

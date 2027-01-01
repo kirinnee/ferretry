@@ -711,21 +711,22 @@ describe('hypermedia teaching', () => {
       '```editor',
       '```tierlist',
       '```alignment',
-      '```mermaid',
+      '```graph',
+      '```sequence',
+      '```state',
+      '```chart',
       '@step',
       ':::human',
     ])
       should(teaching).containEql(part);
     // The app still shows an animation, tabs and an accordion as code (held-fence-parse.ts), so none is taught.
     for (const held of ['animation', ':::tabs', ':::accordion']) should(teaching).not.containEql(held);
-    // Durian's `chart` fence and the `codewalk` are held as code, so neither is taught as a part (the chart that draws is the
-    // fy-render one, which the prompt says in so many words).
-    should(teaching).not.containEql('```chart');
+    // The `codewalk` is held as code, and mermaid is no part of Durian Markdown: neither is taught.
     should(teaching).not.containEql('codewalk');
-    // Charts, pictures, media, maps and live tasks are one fence kind, every type named (a diagram is the mermaid part).
-    should(teaching).containEql('fy-render');
-    should(teaching).containEql('`type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`');
-    should(teaching).containEql('chart (fy-render only)');
+    should(teaching).not.containEql('mermaid');
+    // A picture and a chart are Durian's own, and what moves by the reader's hand is a chart with controls.
+    should(teaching).containEql('![what it shows](media:name.png)');
+    should(teaching).containEql('`controls` and `let` make sliders that redraw it');
     // The spec is one command away, and so is the check; both are named with the binary.
     should(teaching).containEql('`zz render guide <part>`');
     should(teaching).containEql('`zz render check <file|->`');
@@ -744,34 +745,27 @@ describe('hypermedia teaching', () => {
     should(teaching).containEql(
       'Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point.',
     );
-    // fy-render draws in the chat, in that ferret's Queue panel and, a few kinds, in a tab of an item or a topic
-    // (docs/fy-render.md "Where a block renders"): tasks, the Board, PR text and the standalone All-queues page show the
-    // block as code, so the teaching must not promise any of them.
+    // fy-render draws in the chat alone (docs/fy-render.md "Where a block renders"), so the teaching promises no other place, and names
+    // only what no part of Durian Markdown does.
     should(teaching).containEql(
-      'fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.',
+      'Chat only, code elsewhere: a fence named exactly fy-render (`type: html|task|board`, `alt: <one line>`, `---`, payload) for your own script or live tasks.',
     );
-    should(teaching).containEql('Queue panel');
-    should(teaching).not.containEql('Chat only');
     should(teaching).not.containEql('agenda tabs');
     should(teaching).not.containEql('Renders in chat, agenda');
     // The theme is the reader's: a ferret never paints a chart or a diagram.
     should(teaching).containEql('no colours');
-    should(teaching).containEql('auto-themed: no %%{init}%% or colours');
-    // A phone column is narrow: a ferret is taught to draw top-down with short labels.
-    should(teaching).containEql('flowchart TB');
-    should(teaching).containEql('top-down, short labels');
-    should(teaching).not.containEql('flowchart LR');
+    should(teaching).containEql('short labels');
     // A reference is a token the reader's proof gate turns into a chip, never a link an agent writes.
     should(teaching).containEql('plain text, never links');
-    // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws (with Mermaid's own `%% @step`) to 1,542, under the integration cap of 1,550.
+    // In every prompt, so it is capped: 1,209 before r12 H6; the sigils and the check took it to 1,362 with one part, and teaching every part that draws to 1,526, under the integration cap of 1,550.
     should(teaching.length).be.below(1_550);
     // The parts have a name, and a file that holds one has an ending of its own; names other programs read are kept.
     should(teaching).containEql(
       'Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files.',
     );
     should(teaching).containEql('A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.');
-    // Mermaid's step marker is a comment line; a bare `@step` inside a mermaid fence is one frame, not a step.
-    should(teaching).containEql('mermaid: `%% @step <caption>`');
+    // Durian refuses a step in either: a ferret that writes one gets code.
+    should(teaching).containEql('(no graph, no chart)');
   });
 });
 

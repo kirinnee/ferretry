@@ -124,7 +124,6 @@ describe('the Durian declarations match the installed v0.12.0 (runtime)', () => 
     expect(declared.filter(name => !real.has(name))).toEqual([]);
     expect([...real].filter(name => !declared.includes(name)).sort()).toEqual([
       'Columns',
-      'Diagram',
       'Folder',
       'Interactive',
       'Reference',
