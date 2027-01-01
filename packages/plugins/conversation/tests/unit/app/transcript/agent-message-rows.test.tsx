@@ -6,7 +6,6 @@ import { ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { testHref } from '../../../support/app/client.tsx';
 import type { ReactNode } from 'react';
 import { conversationEntries, readConversationRows } from '../../../../app/chat/conversation-rows.ts';
-import { answerNudgeMessage } from '../../../../../agenda/daemon/lib/turn-nudge.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { DaemonId } from '@ferretry/app';
@@ -362,11 +361,12 @@ describe('a Ferretry message from any part of Ferretry', () => {
   });
 
   test('a notice that only tells the ferret what to do is one short sentence, its words behind Show', () => {
-    const view = render(<TranscriptRow entry={entryFor('Agenda', answerNudgeMessage('fy'))} />);
+    const notice = '[attention check] Your answer to the owner stands only in this chat. Put it there now.';
+    const view = render(<TranscriptRow entry={entryFor('Agenda', notice)} />);
     expect(textOf(view)).toContain('Ferretry: Agenda · Reminder: answer on the agenda. · Show');
     expect(textOf(view)).not.toContain('attention check');
     run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
-    expect(textOf(view)).toContain(answerNudgeMessage('fy'));
+    expect(textOf(view)).toContain(notice);
   });
 
   test.each([
