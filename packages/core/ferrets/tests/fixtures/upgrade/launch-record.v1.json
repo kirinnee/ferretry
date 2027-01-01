@@ -1,0 +1,136 @@
+{
+  "format": 1,
+  "at": "2026-12-25T21:22:37.389Z",
+  "entries": [
+    {
+      "kind": "instruction",
+      "name": "asks",
+      "bytes": 5396
+    },
+    {
+      "kind": "instruction",
+      "name": "notify",
+      "bytes": 378
+    },
+    {
+      "kind": "instruction",
+      "name": "ferret-settings",
+      "bytes": 600
+    },
+    {
+      "kind": "instruction",
+      "name": "turn-file",
+      "bytes": 260
+    },
+    {
+      "kind": "instruction",
+      "name": "board",
+      "bytes": 3257
+    },
+    {
+      "kind": "instruction",
+      "name": "sign-in",
+      "bytes": 221
+    },
+    {
+      "kind": "instruction",
+      "name": "loops",
+      "bytes": 987
+    },
+    {
+      "kind": "instruction",
+      "name": "worktrees",
+      "bytes": 379
+    },
+    {
+      "kind": "instruction",
+      "name": "jobs",
+      "bytes": 696
+    },
+    {
+      "kind": "instruction",
+      "name": "voice",
+      "bytes": 1159
+    },
+    {
+      "kind": "instruction",
+      "name": "reaching-owner",
+      "bytes": 1445
+    },
+    {
+      "kind": "instruction",
+      "name": "rm-targets",
+      "bytes": 218
+    },
+    {
+      "kind": "instruction",
+      "name": "ferretry-tools",
+      "bytes": 1436
+    },
+    {
+      "kind": "instruction",
+      "name": "ferretry-settings",
+      "bytes": 576
+    },
+    {
+      "kind": "instruction",
+      "name": "ferretry-browser",
+      "bytes": 50
+    },
+    {
+      "kind": "instruction",
+      "name": "ferretry-pack",
+      "bytes": 1465
+    },
+    {
+      "kind": "instruction",
+      "name": "accounts-ssh",
+      "bytes": 267
+    },
+    {
+      "kind": "skill",
+      "name": "ferretry-planning",
+      "bytes": null
+    },
+    {
+      "kind": "instruction",
+      "name": "board-planning",
+      "bytes": 71
+    },
+    {
+      "kind": "instruction",
+      "name": "git-accounts-gh",
+      "bytes": 314
+    },
+    {
+      "kind": "instruction",
+      "name": "lessons",
+      "bytes": 238
+    },
+    {
+      "kind": "skill",
+      "name": "make-a-tool",
+      "bytes": null
+    },
+    {
+      "kind": "skill",
+      "name": "pack-my-tools",
+      "bytes": null
+    },
+    {
+      "kind": "instruction",
+      "name": "writing-prompt",
+      "bytes": 1225
+    },
+    {
+      "kind": "instruction",
+      "name": "profile-walk-main",
+      "bytes": 36
+    },
+    {
+      "kind": "brief",
+      "name": "Assigned task",
+      "bytes": 18
+    }
+  ]
+}
