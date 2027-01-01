@@ -6980,6 +6980,90 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(answer.agent).equal('claude-c-wrapper');
   });
 
+  it("should not keep the login's own item open beside a question that stands for a ferret on it, and bring it back when no question stands", async () => {
+    // Arrange: B is struck off by a first ferret (its item is open); a second ferret on B is asked where it goes
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    const withQuestion = (open: boolean): AutoMoveMemory => {
+      const ledger = struck.recorded.ledger as AutoMoveMemory;
+      const { s2: _gone, ...others } = ledger.sessions;
+      return {
+        ...ledger,
+        sessions: open
+          ? {
+              ...others,
+              s2: {
+                moves: [],
+                proposed: {
+                  at: new Date(NOW).toISOString(),
+                  trigger: 'rate_limited' as const,
+                  from: 'claude-b-wrapper',
+                  askId: 'A9',
+                },
+              },
+            }
+          : others,
+      };
+    };
+    const later = subject({ facts: async () => fleet(), ledger: withQuestion(true) });
+
+    // Act: a look while the question stands; the question is answered; a look again
+    await later.sweep(NOW + MINUTE, config(), []);
+    const closedWhileAsked = [...later.recorded.brokenCleared];
+    await later.sweep(NOW + 2 * MINUTE, config(), []);
+    (later.recorded as { ledger: unknown }).ledger = withQuestion(false);
+    await later.sweep(NOW + 3 * MINUTE, config(), []);
+    await later.sweep(NOW + 4 * MINUTE, config(), []);
+
+    // Assert: closed at the first look (and only once), raised again once when nobody is asked any more
+    should(closedWhileAsked).deepEqual(['claude-b-login']);
+    should(later.recorded.brokenCleared).deepEqual(['claude-b-login']);
+    should(later.recorded.brokenRaised).have.length(1);
+    should(later.recorded.brokenRaised[0]).containEql({ login: 'claude-b-login', wrapper: 'claude-b-wrapper' });
+  });
+
+  it('should say in the question that the login did not start, when the owner is asked where a ferret goes and its login is struck off (failover)', async () => {
+    // Arrange: B is struck off by a first ferret; another ferret dies on B three times, with the Warden's own moves switched off it is only ASKED
+    const struck = subject({ facts: async () => fleet(), landsThenFails: brokenB });
+    await struck.sweep(NOW, config(), ferrets(['s1']));
+    const later = subject({ facts: async () => fleet(), ledger: struck.recorded.ledger });
+    later.recorded.agents.set('s2', 'claude-b-wrapper');
+
+    // Act
+    const answer = await later.service.failover(
+      {
+        sessionId: 's2',
+        source: { agent: 'claude-b-wrapper', harness: 'claude' },
+        named: '',
+        because: 'it died 3 times in a row on claude-b-wrapper',
+      },
+      config(),
+      NOW + MINUTE,
+    );
+
+    // Assert: the question names the good login, and says that B did not start
+    should(answer.agent).equal('claude-c-wrapper');
+    should(later.recorded.proposed[0]?.because).equal('claude-b-wrapper did not start');
+  });
+
+  it("should keep the ferret's own words in the question when its login is not struck off (failover)", async () => {
+    const r = subject({ facts: async () => fleet() });
+    r.recorded.agents.set('s2', 'claude-a-wrapper');
+
+    await r.service.failover(
+      {
+        sessionId: 's2',
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
+        named: '',
+        because: 'it died 3 times in a row on claude-a-wrapper',
+      },
+      config(),
+      NOW,
+    );
+
+    should(r.recorded.proposed[0]?.because).equal('it died 3 times in a row on claude-a-wrapper');
+  });
+
   it('should put a moved ferret that HAS A LEAD on no owner list at all (the lead hears it first), and one nobody leads on the list once', async () => {
     // Arrange: the ferret is led (its letter is sent), and another is not (nobody took it)
     const led = subject({ facts: async () => fleet(), landsThenFails: brokenB, leadOutcome: () => 'lead' });

@@ -333,7 +333,10 @@ export class WardenAutoMoveService {
   /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login (its credential's id) was given so far. */
   private lookFacts: PackFleetFacts | undefined;
   private readonly lookPlaced = new Map<string, number>();
+  private returned = 0;
   /** The ferrets that stand dead on a login struck off, by the login's credential id: the first is named in the owner's item, the others counted. */
+  /** The logins whose own item was closed because a question "Move X to Y?" stands for a ferret on them, and how many times it came back. */
+  private readonly itemHidden = new Map<string, number>();
   private readonly waitingOnStruck = new Map<
     string,
     {
@@ -382,6 +385,7 @@ export class WardenAutoMoveService {
             ?.clear(login, 'The hour the Warden left it alone is over.')
             .catch(() => undefined);
         }
+      await this.settleLoginItems(stored, nowMs);
       // A sweep snapshot never establishes a departure or discards an owner veto.
       const loginOf = new Map<string, string | undefined>();
       for (const view of fleet) {
@@ -1033,7 +1037,14 @@ export class WardenAutoMoveService {
           `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
         );
       const moves = movesInLastHour(memory, sessionId, nowMs);
-      const because = request.because ?? verdictWords(source.agent);
+      let because = request.because ?? verdictWords(source.agent);
+      // A login the Warden struck off (its program ended at its start): the question says that, and not that the ferret "keeps dying".
+      if (anyStruckNow(memory, nowMs)) {
+        const known = await this.ports.facts().catch(() => undefined);
+        const own = known?.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
+        if (own !== undefined && loginFailedNow(memory, own.credential.id, nowMs))
+          because = `${source.agent} did not start`;
+      }
       if (moves >= config.autoMove.maxMovesPerHour) {
         await this.toLead(sessionId, `${source.agent}->${named}:cap`, {
           kind: 'move_rejected',
@@ -3416,6 +3427,46 @@ export class WardenAutoMoveService {
   private async nothingToResume(sessionId: string): Promise<boolean> {
     const read = await this.ports.conversationOf?.(sessionId).catch(() => undefined);
     return read !== undefined && (read.id === undefined || read.present === false);
+  }
+
+  /**
+   * ONE broken login is ONE line for the owner: while a question "Move X to Y?" stands open for a ferret on a login that did not start (the
+   * question says so in its words), the login's own item is not open beside it; with no question open it stands again, as before.
+   */
+  private async settleLoginItems(stored: AutoMoveMemory, nowMs: number): Promise<void> {
+    if (!anyStruckNow(stored, nowMs) || this.ports.loginBroken === undefined) return;
+    const known = await this.ports.facts().catch(() => undefined);
+    if (known === undefined) return;
+    for (const [login, failed] of Object.entries(stored.loginFailed ?? {})) {
+      if (!loginFailedNow(stored, login, nowMs)) continue;
+      const runtime = known.runtimes.find(each => each.credential.id === login);
+      if (runtime === undefined) continue;
+      const asked = Object.values(stored.sessions).some(
+        session =>
+          session.proposed?.askId !== undefined &&
+          session.proposed.rejected !== true &&
+          session.proposed.from === runtime.wrapper,
+      );
+      const hidden = this.itemHidden.get(login) !== undefined;
+      if (asked && !hidden) {
+        this.itemHidden.set(login, this.returned);
+        await this.ports.loginBroken.clear(login, 'A question asks where its ferret goes.').catch(() => undefined);
+      } else if (!asked && hidden) {
+        this.itemHidden.delete(login);
+        this.returned += 1;
+        const waiting = this.waitingOnStruck.get(login);
+        await this.ports.loginBroken
+          .raise(
+            login,
+            runtime.wrapper,
+            (instantMs(failed.at) ?? nowMs) + HOUR_MS,
+            waiting?.first,
+            Math.max(0, (waiting?.ids.size ?? 1) - 1),
+            this.returned,
+          )
+          .catch(() => undefined);
+      }
+    }
   }
 
   private hold(

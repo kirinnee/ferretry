@@ -766,6 +766,7 @@ export class WardenReviveService {
     doubt?: 'start_unknown' | 'not_told',
     key?: string,
     listed = false,
+    asked = false,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -783,7 +784,8 @@ export class WardenReviveService {
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' &&
-      (outcome.why.code === 'hourly_cap' ||
+      (asked ||
+        outcome.why.code === 'hourly_cap' ||
         // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
         outcome.why.code === 'breaker_open' ||
         outcome.why.code === 'machine_busy' ||
@@ -1029,7 +1031,15 @@ export class WardenReviveService {
       to: attempt.agent,
       crash: planned.crash,
     });
-    await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: why } });
+    // The question IS the owner's one line for it: the lead may hear it, but no "died" item and no "a stop needs you" beside the question.
+    await this.tellDied(
+      planned,
+      { status: 'left', why: { code: 'refused', reason: why } },
+      undefined,
+      undefined,
+      false,
+      true,
+    );
     return { outcome: 'held', detail: `Not started again on ${from}: ${why}.` };
   }
 
