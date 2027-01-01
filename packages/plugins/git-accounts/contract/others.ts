@@ -10,10 +10,10 @@ export interface AccessDevicesApi {
 export const AccessPort = definePort<AccessDevicesApi>('access');
 
 export interface ConversationNoticeApi {
-  /** Conversation takes this caller from Git accounts alone, records the words as the daemon's, and never starts a stopped ferret for them. */
+  /** Conversation takes this caller from Git accounts alone, records the words as the daemon's, and never starts a stopped ferret for them. `with-next`: no turn at all, they stand under the ferret's next message. */
   send(
     ferret: string,
-    caller: { readonly kind: 'git-accounts' },
+    caller: { readonly kind: 'git-accounts'; readonly delivery?: 'with-next' },
     request: { readonly message: string; readonly label: 'fyi' },
   ): Promise<{ readonly ok: boolean }>;
 }

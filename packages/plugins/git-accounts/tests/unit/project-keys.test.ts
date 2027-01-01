@@ -22,7 +22,7 @@ import {
   projectKeyName,
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
-import { NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
+import { GIT_IS_BACK, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
@@ -169,6 +169,8 @@ interface BootOptions {
   readonly table?: AgentProcessTable;
   /** The ferrets that run, each with its folder. */
   readonly running?: Readonly<Record<string, string>>;
+  /** Those of them that work now; the others are at rest. */
+  readonly working?: readonly string[];
   /** What Conversation is asked to tell a ferret, and how it answers. */
   readonly tell?: (ferret: string, caller: unknown, request: unknown) => Promise<{ readonly ok: boolean }>;
 }
@@ -234,7 +236,11 @@ async function boot(
         ? {}
         : {
             ferrets: {
-              list: async () => Object.keys(options.running ?? {}).map(id => ({ id })),
+              list: async () =>
+                Object.keys(options.running ?? {}).map(id => ({
+                  id,
+                  state: options.working?.includes(id) === true ? 'working' : 'idle',
+                })),
               workFolder: async (id: string) => ({ folder: options.running?.[id] }),
             },
           }),
@@ -619,10 +625,12 @@ describe('a launch gets the project’s key', () => {
     expect(gone).toContain('name = "octo-fake"');
     expect(gone).not.toContain('.ssh-sign');
     await world.host.settle();
-    expect(told).toEqual([['f1', { kind: 'git-accounts' }, { message: NO_ACCOUNT_NOW, label: 'fyi' }]]);
+    expect(told).toEqual([
+      ['f1', { kind: 'git-accounts', delivery: 'with-next' }, { message: NO_ACCOUNT_NOW, label: 'fyi' }],
+    ]);
     // It could not be told here: that stands in the log, and nothing else is different.
     expect(world.host.logs.map(log => log.message)).toContain(
-      'git-accounts: a ferret could not be told that its Git account is gone',
+      'git-accounts: a ferret could not be told about its Git account',
     );
     const again = await start();
     expect(again.some(part => part.kind === 'instruction' && part.id === 'git-accounts-account-gone')).toBe(true);
@@ -642,6 +650,42 @@ describe('a launch gets the project’s key', () => {
     silently([A]);
     world.held.changed?.({ ferret: 'f1' as never, state: 'idle', previous: 'starting', change: 'state' });
     expect(await says('.ssh-sign')).not.toContain('git-refuse-to-sign');
+  });
+
+  test('the link goes while ten ferrets are at rest and one works: the ten get it with their next message, no turn for it; the one hears it now', async () => {
+    const told: [string, unknown, { message: string }][] = [];
+    const rest = Array.from({ length: 10 }, (_, n) => `rest-${String(n)}`);
+    const world = await boot(new KeyGithub(), [app({ accounts: [A] })], new SpySealed(), {
+      running: Object.fromEntries([...rest, 'busy'].map(id => [id, '/work/app'])),
+      working: ['busy'],
+      tell: async (ferret, caller, request) => {
+        told.push([ferret, caller, request as { message: string }]);
+        return { ok: true };
+      },
+    });
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    for (const ferret of [...rest, 'busy']) await world.held.source?.parts({ ferret, folder: '/work/app' });
+    const change = async (accounts: string[], count: number) => {
+      (world.projects.list[0] as Project).accounts = accounts;
+      world.host.emit(ProjectAccountsChanged, { id: P1 as never });
+      const mine = token;
+      while (!mine.over && told.length < count) {
+        await world.host.settle();
+        await new Promise(resolve => setTimeout(resolve, 1));
+      }
+      return told.splice(0);
+    };
+    const waits = { kind: 'git-accounts', delivery: 'with-next' };
+    const gone = await change([], 11);
+    expect(gone.map(([ferret, caller]) => [ferret, caller])).toEqual([
+      ...rest.map(ferret => [ferret, waits]),
+      ['busy', { kind: 'git-accounts' }],
+    ]);
+    expect(new Set(gone.map(([, , request]) => request.message))).toEqual(new Set([NO_ACCOUNT_NOW]));
+    // That it is back is worth nobody a turn.
+    const back = await change([A], 11);
+    expect(back.map(([ferret, caller]) => [ferret, caller])).toEqual([...rest, 'busy'].map(ferret => [ferret, waits]));
+    expect(new Set(back.map(([, , request]) => request.message))).toEqual(new Set([GIT_IS_BACK]));
   });
 
   test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {

@@ -8,6 +8,7 @@ const ID = 'f-hadi';
 /** The send half reduced to what `send` reads: it records what the Mailbox hands to `submit`. */
 function world() {
   const submitted: Record<string, unknown>[] = [];
+  let minted = 0;
   const send = {
     keptSend: async () => undefined,
     mayGo: () => undefined,
@@ -18,11 +19,20 @@ function world() {
       return { ferret: ID, disposition: 'queued', sendId: request.sendId, fate: 'queued' };
     },
   };
-  const kernel = { clock: { nowMs: () => 0 }, ids: { mint: () => 'minted' }, log: { info: () => undefined } };
+  const kernel = {
+    clock: { nowMs: () => 0 },
+    ids: {
+      mint: () => {
+        minted += 1;
+        return `minted-${String(minted)}`;
+      },
+    },
+    log: { info: () => undefined },
+  };
   const api = sendApi({ kernel, send, queue: {}, ledger: {} } as never);
   const go = async (caller: MailboxCaller) =>
     await api.send(ID as never, caller, { sendId: 's-1', message: 'The owner closed your terminal dev.' } as never);
-  return { go, submitted };
+  return { go, submitted, api };
 }
 
 describe('the terminals plugin speaking through the Mailbox', () => {
@@ -49,6 +59,19 @@ describe('the terminals plugin speaking through the Mailbox', () => {
     should(submitted[0]).containEql({ notice: true, gitAccounts: true, origin: { kind: 'agent' } });
     for (const other of ['terminals', 'by', 'senderSessionId', 'warden', 'agenda', 'loops', 'board'])
       should(submitted[0]).not.have.property(other);
+  });
+
+  it('should keep Git accounts’ word for a ferret at rest for its next message, each under an id of its own', async () => {
+    const { submitted, api } = world();
+
+    for (const message of ['gone', 'back'])
+      await api.send(ID as never, { kind: 'git-accounts', delivery: 'with-next' }, { message } as never);
+
+    should(submitted[0]).containEql({ withNext: true, gitAccounts: true, sendId: 'with-next-git-accounts-minted-1' });
+    should(submitted[1]).containEql({ withNext: true, sendId: 'with-next-git-accounts-minted-2' });
+    should((await api.send(ID as never, { kind: 'git-accounts' }, { message: 'now' } as never)).ok).be.true();
+    should(submitted[2]).containEql({ sendId: 'minted-3' });
+    should(submitted[2]).not.have.property('withNext');
   });
 
   it('should leave every other caller without a notice or a chip', async () => {

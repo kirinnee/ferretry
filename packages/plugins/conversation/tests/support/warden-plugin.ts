@@ -11,6 +11,9 @@ export const wardenStandIn = standIn('warden', 'Warden (fake)');
 /** The same for Ferretry's Agenda, the one that may leave a note for a ferret's next message. */
 export const agendaStandIn = standIn('agenda', 'Agenda (fake)');
 
+/** The same for Git accounts, whose word about a ferret's account waits for its next message. */
+export const gitAccountsStandIn = standIn('git-accounts', 'Git accounts (fake)');
+
 function standIn(id: string, title: string) {
   return implementDaemon(
     definePlugin({

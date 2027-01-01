@@ -3743,7 +3743,7 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. Git reads the file at every command. Ferretry writes it at a start and again
   whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
   through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on, for
-  that ferret alone. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
+  that ferret alone and by a count of its own: one that stays open for hours holds no new one back. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
   until that second look, about a minute: before there were files it kept it for life. It is written whole or not at all, a link in its
   place is refused, and it holds names, addresses and paths: no key and no token.
 
@@ -3762,8 +3762,10 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   at once. Where its file cannot be used at that start, it gets no
   identity by its environment instead. (If the private folder itself is refused and the file cannot even be looked for, nobody can tell that there
   was one: the start is then that of a folder without an account, and the log says so.)
-  A ferret that runs is told ONCE, when its file really changes to no identity: one notice of Ferretry (Git accounts), which starts no stopped ferret
-  and waits for the end of a turn. Nothing is said when an account comes or changes.
+  A ferret that runs is told ONCE, when its file goes over to no identity (the second line of the file says so, and a file that is only written
+  anew says nothing). One at work gets a notice of Ferretry (Git accounts) at the end of its turn. One at rest gets the sentence under its next
+  message, whoever sends it: no turn is started for it. When Git works there again, one sentence says so in the same way, never as a turn, and takes
+  the place of the first where that still waits. Nothing is said when an account comes to a ferret that had none, or changes.
   **The file gone:** a start with an account, with no identity or above linked repositories forbids Git ssh and https first and the file allows them
   again, so without it nothing is pushed.
   Nothing removes the small files: one stays after its ferret is gone, and holds no secret.

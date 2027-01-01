@@ -32,7 +32,7 @@ export interface MailboxRefusal {
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
  * Its `delivery: 'with-next'` is a note that starts no turn: it is kept in the send ledger like a passive receipt, typed by nobody, and stands
- * under the next message to this ferret, whoever sends it (never a slash or shell command). Of several waiting ones only the newest goes.
+ * under the next message to this ferret, whoever sends it (never a slash or shell command). Of several waiting ones of ONE part (Agenda, Work, Topics, Drawings, Git accounts) only the newest goes.
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
  * from the loops plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Loops). Like
  * Agenda's words, it never revives a stopped ferret.
@@ -42,6 +42,7 @@ export interface MailboxRefusal {
  * asks only for a live ferret.
  * `git-accounts` is Git accounts' one notice to a ferret that runs (its folder has no account any more, fixed text built inside Git accounts): the same
  * path as Terminals' notice, accepted only from the git-accounts plugin; its chip reads Git accounts. A notice never starts a stopped ferret.
+ * Its `delivery: 'with-next'` is the note of a ferret at rest, as Agenda's: it starts no turn. It needs no send id.
  * `board` is the Board's own voice (a reminder, an alert, a notice that a task's pull request went red): accepted only from the board
  * plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Board). It reads "Board", never "You" (the
  * owner), and like Agenda's and the loops runner's words it NEVER revives a stopped ferret, also when it waited in the queue and the ferret
@@ -54,7 +55,7 @@ export type MailboxCaller =
   | { readonly kind: 'agenda'; readonly delivery?: 'with-next' }
   | { readonly kind: 'loops' }
   | { readonly kind: 'terminals' }
-  | { readonly kind: 'git-accounts' }
+  | { readonly kind: 'git-accounts'; readonly delivery?: 'with-next' }
   | { readonly kind: 'board' };
 
 /**

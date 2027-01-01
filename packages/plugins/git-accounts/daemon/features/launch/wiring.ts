@@ -11,7 +11,7 @@ import type { TrustedLaunch } from '../../lib/program-locator.ts';
 import type { GhShimFolders } from '../gh-shim/shim.ts';
 import { FerretSettings, type SettingsFolder } from './ferret-settings.ts';
 import { type AccountLaunchDeps, accountLaunchParts } from './parts.ts';
-import { gitSettingsRenewal } from './renewal.ts';
+import { gitSettingsRenewal, NO_ACCOUNT_NOW } from './renewal.ts';
 import { signingPrograms } from './signing-programs.ts';
 
 export interface LaunchWiringDeps extends Pick<AccountLaunchDeps, 'home' | 'projects' | 'closedPushes'> {
@@ -87,11 +87,18 @@ export function launchWiring(
     ferrets: async () => ((await neighbours.ferrets()?.list({ live: true })) ?? []).map(each => each.id),
     workFolder,
     tell: async (ferret, message) => {
+      // Only a ferret at work hears at once that its account is gone. For any other it stands under its next message: no turn is started for it.
+      const live =
+        (await neighbours
+          .ferrets()
+          ?.list({ live: true })
+          ?.catch(() => undefined)) ?? [];
+      const now = message === NO_ACCOUNT_NOW && live.some(each => each.id === ferret && each.state === 'working');
       const sent = await neighbours
         .conversation()
-        ?.send(ferret, { kind: 'git-accounts' }, { message, label: 'fyi' })
+        ?.send(ferret, { kind: 'git-accounts', ...(now ? {} : { delivery: 'with-next' }) }, { message, label: 'fyi' })
         .catch(() => undefined);
-      if (sent?.ok !== true) kernel.log.warn('git-accounts: a ferret could not be told that its Git account is gone');
+      if (sent?.ok !== true) kernel.log.warn('git-accounts: a ferret could not be told about its Git account');
     },
     after: (minutes, look) => kernel.clock.after(milliseconds(minutes * 60_000), look),
     log: kernel.log,

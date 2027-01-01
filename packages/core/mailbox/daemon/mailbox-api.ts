@@ -2,6 +2,7 @@ import { err, milliseconds, ok } from '@ferretry/std';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import {
+  carriedNoteId,
   type InterruptCause,
   type MailboxApi,
   type MailboxCaller,
@@ -73,7 +74,8 @@ export function sendApi({
               ferret,
               request.sendId,
               false,
-              (caller.kind === 'warden' || caller.kind === 'agenda') && caller.delivery !== undefined,
+              (caller.kind === 'warden' || caller.kind === 'agenda' || caller.kind === 'git-accounts') &&
+                caller.delivery !== undefined,
             ),
         );
         if (kept !== undefined) return ok(kept);
@@ -83,7 +85,12 @@ export function sendApi({
           'attachmentsMs',
           async () => await deliverAttachments(ferret, request.attachmentIds, request.message, request.attachmentNames),
         );
-        const sendId = request.sendId ?? String(kernel.ids.mint('send'));
+        const minted = request.sendId ?? String(kernel.ids.mint('send'));
+        // The chat knows a note by its id. Each one is its own: an account that goes a second time is told again.
+        const sendId =
+          request.sendId === undefined && caller.kind === 'git-accounts' && caller.delivery === 'with-next'
+            ? carriedNoteId('git-accounts', minted)
+            : minted;
         counted = sendId;
         return ok(
           await submit(ferret, {
@@ -115,7 +122,13 @@ export function sendApi({
             ...(caller.kind === 'board' ? { board: true as const } : {}),
             // Terminals' one notice rides the daemon-notice path (the failed-send notice's), recorded as the daemon's and chipped Terminals.
             ...(caller.kind === 'terminals' ? { notice: true as const, terminals: true as const } : {}),
-            ...(caller.kind === 'git-accounts' ? { notice: true as const, gitAccounts: true as const } : {}),
+            ...(caller.kind === 'git-accounts'
+              ? {
+                  notice: true as const,
+                  gitAccounts: true as const,
+                  ...(caller.delivery === 'with-next' ? { withNext: true as const } : {}),
+                }
+              : {}),
           }),
         );
       } catch (error) {

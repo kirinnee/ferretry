@@ -59,13 +59,18 @@ const CLOSED_WORDS = GUARDED_TRANSPORTS.map(name => gitParameter(`protocol.${nam
 /** The first line of a file that held an account once; Git reads it as a comment. */
 const HELD_ACCOUNT =
   '# This ferret has worked with a Git account of Ferretry. Without one it gets no identity, never the person’s.\n';
+/** The line after it while there is none: this is how a later look knows that the ferret was told, and a start that an account is back. */
+const HAS_NONE = '# It has none now.\n';
+const hasNone = (text: string | undefined): boolean => text?.startsWith(HELD_ACCOUNT + HAS_NONE) === true;
 const heldAccount = (text: string | undefined): boolean => text?.startsWith(HELD_ACCOUNT) === true;
 
-/** What a change did to a ferret that runs. `account-gone`: it worked with an account and has no identity now. */
-export type SettingsChange = 'account' | 'account-gone' | 'changed';
+/** What a change did to a ferret that runs. `account-gone`: it worked with an account and has no identity now. `back`: it had none and has one again. */
+export type SettingsChange = 'account' | 'account-gone' | 'back' | 'changed';
 
 export class FerretSettings {
   #turn: Promise<unknown> = Promise.resolve();
+  /** The files a start found without an account and gave one: the look after that start says so, for what the ferret was told may still wait. */
+  readonly #back = new Set<string>();
 
   constructor(private readonly deps: FerretSettingsDeps) {}
 
@@ -103,6 +108,7 @@ export class FerretSettings {
     const made = unread && old !== undefined ? await this.#kept(old) : await this.#text(git, old);
     if (made === undefined) return undefined;
     if (made.text !== old) await this.deps.folder.publish(name, made.text, 0o600);
+    if (hasNone(old) && !hasNone(made.text)) this.#back.add(name);
     // It never had an account: the same start as a new ferret there.
     if (git.kind === 'none' && !unread && !heldAccount(made.text)) return bare;
     return {
@@ -124,10 +130,15 @@ export class FerretSettings {
       const old = await this.deps.folder.read(name);
       if (old === undefined && git.kind !== 'account') return undefined;
       const made = await this.#text(git, old);
-      if (made === undefined || made.text === old) return undefined;
-      await this.deps.folder.publish(name, made.text, 0o600);
+      if (made === undefined) return undefined;
+      if (made.text !== old) await this.deps.folder.publish(name, made.text, 0o600);
+      // `delete` first: the mark of a start counts for one look, whatever that look finds.
+      const back = (this.#back.delete(name) || hasNone(old)) && !hasNone(made.text);
+      if (back) return 'back';
+      if (made.text === old) return undefined;
       if (git.kind === 'account') return 'account';
-      return git.kind !== 'closed' && heldAccount(made.text) ? 'account-gone' : 'changed';
+      // Written anew for another reason (the person's own transport rules, a later version's words): it was told already.
+      return hasNone(made.text) && !hasNone(old) ? 'account-gone' : 'changed';
     });
   }
 
@@ -147,7 +158,8 @@ export class FerretSettings {
     const held = heldAccount(old) || git.kind === 'account' || (git.kind === 'no-identity' && git.who !== undefined);
     const first = held ? HELD_ACCOUNT : '';
     if (git.kind === 'closed') return { text: first + gitSettingsText([['include.path', git.file]]) };
-    const open = first + openTransports(await this.deps.person());
+    const none = held && git.kind !== 'account' && !(git.kind === 'no-identity' && git.who !== undefined);
+    const open = first + (none ? HAS_NONE : '') + openTransports(await this.deps.person());
     if (git.kind === 'none' && !held) return { text: open };
     if (git.kind === 'account' && !git.ssh) return { text: open + gitSettingsText(git.settings) };
     const tools = await this.deps.tools();

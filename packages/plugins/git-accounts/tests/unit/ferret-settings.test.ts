@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { type FerretGit, FerretSettings, type SettingsFolder } from '../../daemon/features/launch/ferret-settings.ts';
 import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
-import { gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
+import { GIT_IS_BACK, gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import type { GitAccount } from '../../contract/index.ts';
 import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
 import { account, project } from '../support/launch-key-unavailable.ts';
@@ -18,6 +18,7 @@ function rig(
   const files = new Map<string, string>();
   const warned: string[] = [];
   const writes: string[] = [];
+  const transports = new Map([['http', 'never']]);
   const settings = new FerretSettings({
     folder: {
       path: '/gh',
@@ -33,10 +34,10 @@ function rig(
       'tools' in options
         ? undefined
         : { sshHelper: options.helper ?? '/gh/shims/git-ssh', refuseToSign: '/gh/shims/git-refuse-to-sign' },
-    person: async () => ({ rules: [], transports: new Map([['http', 'never']]) }),
+    person: async () => ({ rules: [], transports }),
     log: { warn: message => void warned.push(message) },
   });
-  return { settings, files, warned, writes, text: () => files.get(NAME) ?? '' };
+  return { settings, files, warned, writes, transports, text: () => files.get(NAME) ?? '' };
 }
 const named = (name: string): FerretGit => ({
   kind: 'account',
@@ -209,8 +210,36 @@ describe('a ferret that runs', () => {
     expect(await r.settings.renew('f1', NONE)).toBeUndefined();
     await r.settings.start('f1', NONE);
     expect(r.text()).toBe(first);
-    expect(await r.settings.renew('f1', named('ann'))).toBe('account');
+    expect(await r.settings.renew('f1', named('ann'))).toBe('back');
     expect(r.text()).toContain('[commit]\n\tgpgsign = "true"\n');
+  });
+  test('no identity already and the file is written anew for another reason: nobody is told a second time', async () => {
+    const r = rig();
+    await r.settings.start('f1', named('ann'));
+    expect(await r.settings.renew('f1', NONE)).toBe('account-gone');
+    const first = r.text();
+    r.transports.set('ssh', 'user');
+    expect(await r.settings.renew('f1', NONE)).toBe('changed');
+    expect(r.text()).not.toBe(first);
+    expect(await r.settings.renew('f1', { kind: 'no-identity' })).toBeUndefined();
+  });
+  test('an account that is back counts once: at the look, or at the look after the start that found it', async () => {
+    const r = rig();
+    await r.settings.start('f1', named('ann'));
+    await r.settings.renew('f1', NONE);
+    // Stopped, linked again and started: the file is right already, and the word that waits for this ferret is not.
+    await r.settings.start('f1', named('ann'));
+    expect(await r.settings.renew('f1', { kind: 'unknown' })).toBeUndefined();
+    expect(await r.settings.renew('f1', named('ann'))).toBe('back');
+    expect(await r.settings.renew('f1', named('ann'))).toBeUndefined();
+    // Through the closed list: Git works again there, and the account after it is no second news.
+    await r.settings.renew('f1', NONE);
+    expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('back');
+    expect(await r.settings.renew('f1', named('ann'))).toBe('account');
+    // Claimed twice from its start: it had no account, so none is back.
+    const never = rig();
+    await never.settings.start('f1', { kind: 'no-identity' });
+    expect(await never.settings.renew('f1', named('ann'))).toBe('account');
   });
   test('never had an account, above linked repositories: when the links go the person’s own Git is back at once, and a start is that of a new ferret', async () => {
     const r = rig();
@@ -320,7 +349,7 @@ describe('the renewal over every ferret that runs', () => {
     await r.run();
     expect(r.said[0]).toBe('a no-identity');
   });
-  test('the ferret is told once that its account is gone; an account that comes or changes, and one that never had any, say nothing', async () => {
+  test('the ferret is told once that its account is gone and once that it is back; an account that comes or changes, and one that never had any, say nothing', async () => {
     const r = rig();
     await r.settings.start('a', named('ann'));
     let accounts = [linked];
@@ -337,9 +366,11 @@ describe('the renewal over every ferret that runs', () => {
     expect(again.told).toEqual([]);
     accounts = [linked];
     await over.run();
+    await over.run();
+    expect(over.told.splice(0)).toEqual([`a: ${NO_ACCOUNT_NOW}`, `a: ${GIT_IS_BACK}`]);
     accounts = [project('/work/app')];
     await over.run();
-    expect(over.told).toHaveLength(2);
+    expect(over.told).toEqual([`a: ${NO_ACCOUNT_NOW}`]);
   });
   test('Git does not answer for a work tree outside its project: the file stays, and it is looked at again until Git does', async () => {
     const r = rig();
@@ -425,6 +456,69 @@ describe('the renewal over every ferret that runs', () => {
     await settled();
     expect(asked).toEqual([]);
     expect(r.timers).toHaveLength(2);
+  });
+  test('each open ferret has its own count: a new one is looked at after a minute while an old one waits for its hour', async () => {
+    const silent = new Set(['/trees/old']);
+    const asked: string[] = [];
+    let live = ['old'];
+    const r = renewal({
+      ferrets: async () => live,
+      workFolder: async ferret => {
+        asked.push(ferret);
+        return `/trees/${ferret}`;
+      },
+      commonDirectory: async folder => (silent.has(folder) ? CHECKOUT_UNREAD : '/work/app/.git'),
+    });
+    const settled = async () => {
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    };
+    const minutes = () => r.timers.map(timer => timer.minutes);
+    await r.one('old');
+    for (let look = 0; look < 5; look += 1) {
+      r.timers.at(-1)?.look();
+      await settled();
+    }
+    expect(minutes()).toEqual([1, 2, 5, 15, 60, 60]);
+    asked.length = 0;
+    live = ['old', 'new'];
+    silent.add('/trees/new');
+    await r.one('new');
+    expect(minutes().slice(6)).toEqual([1]);
+    silent.delete('/trees/new');
+    r.timers.at(-1)?.look();
+    await settled();
+    expect(asked).toEqual(['new', 'new']);
+    expect(r.timers).toHaveLength(7);
+    expect(r.timers[5]?.off).toBe(false);
+    // What is settled takes its count with it.
+    silent.delete('/trees/old');
+    await r.one('old');
+    expect(r.timers[5]?.off).toBe(true);
+    silent.add('/trees/old');
+    await r.one('old');
+    expect(minutes().slice(7)).toEqual([1]);
+  });
+  test('a look at everybody that fails is tried again, later each time; one ferret’s own look that fails asks for that one alone', async () => {
+    let down = true;
+    const r = renewal({
+      projects: async () => (down ? Promise.reject(new Error('off')) : [linked]),
+    });
+    const settled = async () => {
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    };
+    await r.run();
+    r.timers[0]?.look();
+    await settled();
+    await r.one('a');
+    expect(r.timers.map(timer => timer.minutes)).toEqual([1, 2, 1]);
+    down = false;
+    r.timers[2]?.look();
+    await settled();
+    expect(r.said.splice(0)).toEqual(['a account']);
+    r.timers[1]?.look();
+    await settled();
+    expect(r.said).toEqual(['a account', 'b none']);
+    expect(r.timers).toHaveLength(3);
   });
   test('a look that settles everything calls the next one off; one ferret can be looked at alone', async () => {
     let late = true;
