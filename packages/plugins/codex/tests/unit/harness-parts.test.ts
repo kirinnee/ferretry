@@ -60,7 +60,7 @@ const OWNERS: Record<string, string[]> = {
   identityPart: ['accepts', 'facts', 'key', 'turnStop'],
   injectPart: ['deliveryChannel', 'inject', 'queueGate', 'sendProtocol'],
   launchSettingsPart: ['launchSettings'],
-  lifecyclePart: ['resume', 'start', 'stop'],
+  lifecyclePart: ['asksFirst', 'resume', 'start', 'stop'],
   relocatePart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
   startFailurePart: ['startFailure'],

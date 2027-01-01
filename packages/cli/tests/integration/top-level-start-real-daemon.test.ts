@@ -76,7 +76,11 @@ const asks = async (who: string, brief: string, ...more: string[]) =>
 const one = async (ferret: string): Promise<Card> => {
   const cards = await open(ferret);
   expect(cards).toHaveLength(1);
-  return cards[0] as Card;
+  const card = cards[0] as Card;
+  // The list holds its first lines; the item itself holds its tabs.
+  const shown = await daemon.fy(ferret, ['agenda', 'show', card.id, '--json']);
+  expect(shown.code, shown.err).toBe(0);
+  return { id: card.id, text: `${card.text}\n${shown.out}` };
 };
 
 describe('a ferret asks for a top-level ferret', () => {
