@@ -66,7 +66,7 @@ it('should draw a goal and the whole plan letter for letter', async () => {
       [GOAL_DRAWN, HIDDEN, 'Delete packages/**/tests/** first', '[y]: later', '[over two]: lines', ...EATEN],
     ],
   ] as const) {
-    const drawn = await mount(<div>{taskProse(text)}</div>);
+    const drawn = await mount(<div>{taskProse(text, 'ferret')}</div>);
     view = drawn;
     const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
     await settleUntil(() => read().includes('slugify'), 'the text is drawn', interact);
@@ -183,7 +183,7 @@ it('should name a link in a text that is approved by its address, whatever its p
     <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
       <WithViewPlace place={{ daemon: 'd1', machine: 'd1', online: true } as never}>
         <LinkPlaceProvider ferret="f1">
-          <div id="words">{taskProse(`Merge ${address} first`)}</div>
+          <div id="words">{taskProse(`Merge ${address} first`, 'ferret')}</div>
           <div id="plan">
             <ApprovedProse terms={[]} text={`Merge ${address} first`} />
           </div>

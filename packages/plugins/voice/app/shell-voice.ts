@@ -19,7 +19,6 @@
  *     client is for, so the connection is only an identity here
  *   - VoicePluginClient, useVoiceClient, pluginFetch ........ the plugin's own `PluginClient` (§9.6), put in a context by
  *     `app/index.ts`; replaces today's `useDaemonClient()` / `useDaemonFetch()` / `daemonRequest`
- *   - parseFyRender (header only), FY_RENDER_FENCE_LANGUAGE .. Conversation's renders; only the block type and alt are read
  *   - putSecret, readConfigFile, writeConfigFile, changeRefusalSentence ... stand-ins over the plugin client
  *   - browserFetch / DaemonFetch, browserClipboardWriter, clockOfInstant ... short copies
  */
@@ -351,45 +350,6 @@ export const browserClipboardWriter =
   };
 
 // ─── what Conversation and the shell own ──────────────────────────────────────────────────────────────────────────
-
-export const FY_RENDER_FENCE_LANGUAGE = 'fy-render';
-
-const FY_RENDER_TYPES = [
-  'mermaid',
-  'svg',
-  'html',
-  'chart',
-  'map',
-  'image',
-  'video',
-  'audio',
-  'pdf',
-  'lottie',
-  'card',
-] as const;
-
-/**
- * STAND-IN for Conversation's `parseFyRender`: reads only what a spoken description needs — the block's `type` and `alt`
- * headers above the exact `---` boundary — and refuses what has none. Speech never renders the payload.
- */
-export function parseFyRender(
-  source: string,
-): { readonly ok: true; readonly block: { readonly type: string; readonly alt: string } } | { readonly ok: false } {
-  const lines = source.split('\n');
-  const boundary = lines.indexOf('---');
-  if (boundary === -1) return { ok: false };
-  const headers = new Map<string, string>();
-  for (const line of lines.slice(0, boundary)) {
-    const split = line.indexOf(':');
-    if (split <= 0) return { ok: false };
-    headers.set(line.slice(0, split).trim(), line.slice(split + 1).trim());
-  }
-  const type = headers.get('type');
-  const alt = headers.get('alt');
-  if (type === undefined || alt === undefined || alt === '') return { ok: false };
-  if (!(FY_RENDER_TYPES as readonly string[]).includes(type)) return { ok: false };
-  return { ok: true, block: { type, alt } };
-}
 
 /** The words of a message a person could have spoken: a pasted block is unwrapped; Ferretry's own plumbing is not words. */
 export function readUserMessage(

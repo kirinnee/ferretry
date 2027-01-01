@@ -4,14 +4,13 @@ A ferret saves an `svg` or `html` picture as a file the daemon keeps, and cites 
 `%svg:7k2m9q` or `%html:4wd0hs`, instead of pasting the source into the conversation. This page is the
 contract of the **store and its routes**. It is slice 2 of the design in the task &F959: there is no CLI, no
 MCP tool, no app rendering and no prompt teaching yet — those are slices 3 to 5, and until they ship
-nothing calls these routes. Read [fy-render.md](fy-render.md) for the grammar a picture is checked against
+nothing calls these routes. Read `packages/plugins/conversation/contract/fy-render.ts` for the grammar a picture is checked against
 and [grants.md](grants.md) for who may call a route.
 
 ## What is stored
 
-**Only two kinds: `svg` and `html`** (owner decision, !A377). Every other `fy-render` type — `mermaid`,
-`chart`, `map`, `lottie`, `task`, `board`, the media types — stays an inline fence exactly as today, with no
-store and no token.
+**Only two kinds: `svg` and `html`** (owner decision, !A377). Everything else a message shows is a part of its
+Markdown ([hypermedia.md](hypermedia.md)), with no store and no token.
 
 A render is **immutable**. It is saved once and never changed. An edit is a new save with a new id; the old
 render and every message that cites it keep the old picture (see [Supersedes](#supersedes-an-edit-is-a-new-id)).
@@ -70,9 +69,8 @@ The meta (`StoredRenderMetaSchema` in `packages/protocol/src/lib/renders.ts`):
 ## Validation: before anything is written
 
 A save is checked on the daemon with `renderSaveRefusal` (`packages/protocol/src/lib/render-save.ts`), which
-is built from the same `fy-render` grammar core the reader runs ([fy-render.md](fy-render.md)): the alt rules
-(`parseFyRenderHeaders`), `validateSvg` for an `svg` and `validateHtml` for an `html`, so **a save the
-daemon refuses is a block the app would have refused**. On top of that: a payload that is empty or only white
+is built from that grammar: the alt rules
+(`parseFyRenderHeaders`), `validateSvg` for an `svg` and `validateHtml` for an `html`, before anything is written. On top of that: a payload that is empty or only white
 space is refused, and a lone UTF-16 surrogate in the alt or payload is refused (UTF-8 would turn it into
 U+FFFD and the digest would name other bytes). A refusal is `422 render_invalid` and carries the rule's own
 sentence.
@@ -138,8 +136,7 @@ unexpected failure — a repository that rejects on a listing, a read or a write
 `500 internal_error` ("the daemon failed to handle this request", never the error's text) plus the header; the
 `304` keeps `application/json` too). The one thing it cannot reach is an answer the dispatcher gives **before** a
 handler runs — the boundary's `401` and `403` — and those are JSON error envelopes with no payload in them. A stored `html` picture opened directly in a browser tab is therefore JSON text and
-cannot run on the daemon's origin; the only way it runs is the opaque sandbox frame the app puts it in
-([fy-render.md](fy-render.md)). This is the security invariant of the feature and it is pinned by tests that
+cannot run on the daemon's origin; nothing in the app draws one. This is the security invariant of the feature and it is pinned by tests that
 request the raw route with `Accept: text/html` and `image/svg+xml` (`tests/unit/runtime/mounts/renders.test.ts`).
 Never add a route that serves a payload with any other content type.
 
@@ -156,7 +153,7 @@ A save is refused with `507 render_quota_exceeded`, naming the quota that was hi
 
 A save made with no session behind it (the owner's `fy` at the machine) has a bucket of its own, "the owner's
 own saves". A save of content already stored is not charged. The numbers are `RENDER_QUOTAS`; they are
-guesses to tune, not doctrine. The size cap of one picture is the `fy-render` cap of its kind
+guesses to tune, not doctrine. The size cap of one picture is the cap of its kind
 (`RENDER_PAYLOAD_BYTES`: svg 100 KiB, html 200 KiB), read from `fy-render-caps.ts`, not restated.
 
 ## Supersedes: an edit is a new id
@@ -189,7 +186,7 @@ session is gone and that nothing else cites is deleted, after a 7-day grace peri
 
 ## What this page does not own
 
-- The grammar and the caps of the two kinds: [fy-render.md](fy-render.md) and `packages/protocol`.
+- The grammar and the caps of the two kinds: `packages/plugins/conversation/contract/fy-render.ts` and `fy-render-caps.ts` beside it.
 - The token's place in the reference grammar and how the app proves and draws it: slice 4, which will update
   [reference-standard.md](reference-standard.md).
 - Who may call a route: [grants.md](grants.md).

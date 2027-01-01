@@ -20,19 +20,7 @@
  */
 
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
-import type { MarkdownAstFenceNode, MarkdownProps } from '../prose/markdown.tsx';
-
-/**
- * The door a surface lends for a fence kind it draws by itself (Conversation's `fy-render` blocks, drawn by its hypermedia
- * reader, never by Markdown): `draw` returns what to put in place of the plain code, or `null` to leave it code. The
- * object must be stable between renders.
- */
-export interface ReferenceFences {
-  readonly draw: (fence: {
-    readonly node: MarkdownAstFenceNode | undefined;
-    readonly onTaskOpen: ((id: string, opener?: HTMLElement | null) => void) | undefined;
-  }) => ReactNode | null;
-}
+import type { MarkdownProps } from '../prose/markdown.tsx';
 
 /** A file of the ferret's own, as a picture or a part of a text names it: in its media folder, or by a path in its folder. */
 export interface ReferenceMediaFile {
@@ -63,7 +51,6 @@ export interface PageLink {
 
 /** Everything a Markdown reader needs to prove and to open a reference. */
 export type ReferenceSurface = Omit<MarkdownProps, 'text' | 'className' | 'copyable'> & {
-  readonly fences?: ReferenceFences;
   readonly media?: ReferenceMedia;
   /** The same door for the files of ANOTHER ferret of this machine, by its id: its words stand in this one's chat, and name its own files ({@link WrittenBy}). */
   readonly mediaOf?: (ferret: string) => ReferenceMedia;

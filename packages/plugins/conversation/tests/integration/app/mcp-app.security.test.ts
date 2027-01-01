@@ -3,7 +3,7 @@
  * parent-drawn sheets (built by `support/build-mcp-app-scene.ts`) — against the REAL generated shell (`mcp-app.html`).
  *
  * THE ATTACKER IS THE MCP SERVER'S AUTHOR: every probe below is an ordinary `<script>` in the app's HTML, delivered
- * over the real handshake. Nothing in the shell or its policy is relaxed. As in `fy-render-html.security.test.ts`,
+ * over the real handshake. Nothing in the shell or its policy is relaxed. As in `interactive-frame.security.test.ts`,
  * evidence is two things at once: what the app reports it saw, and a server-side ledger of every request the harness
  * received — an opaque origin makes every response opaque, so a `fetch` reads as refused whether or not it left.
  *
@@ -14,7 +14,7 @@
  * run; the watchdogs kill a long-lived, a stalled and a never-starting app, and a self-navigation is torn down —
  * and the app is told (`ui/resource-teardown`) first where that is possible.
  *
- * WHAT IT STILL DOES NOT CLOSE is `docs/fy-render.md` gap 1: self-navigation, prerender and WebRTC egress from an
+ * WHAT IT STILL DOES NOT CLOSE is told in `docs/hypermedia.md`: self-navigation, prerender and WebRTC egress from an
  * opaque frame. The navigation case below is a measurement of that residual, not a claim against it.
  *
  * CHROMIUM ONLY, a stated limit shared with the sibling files.
@@ -761,7 +761,7 @@ describe('MCP App frame — the watchdog', () => {
       await page.waitForSelector('[data-mcp-app-note]', { timeout: 6_000 });
       expect(await page.textContent('[data-mcp-app-note]')).toContain('navigate');
       expect(await page.$('iframe')).toBeNull();
-      // The declared residual (docs/fy-render.md gap 1): the frame's own navigation is a request that was made.
+      // The declared residual (docs/hypermedia.md): the frame's own navigation is a request that was made.
       expect(site.ledger.some(hit => hit.path === '/nav')).toBe(true);
     } finally {
       await page.close();

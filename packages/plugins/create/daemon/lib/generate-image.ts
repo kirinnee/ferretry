@@ -28,6 +28,7 @@ import {
   refusal,
   requestDigest,
   type Serial,
+  shownAs,
   type ToolAnswer,
   unfetched,
 } from './paid-call.ts';
@@ -93,21 +94,12 @@ async function generate(deps: GenerateImageDeps, ferret: string, rawInput: unkno
       `The picture was made and paid for (${paid.paid}), but it could not be saved for you. It was not kept.`,
     );
 
-  // ONE piece to paste: the cost line, then the block. No ferret step stands between the picture and the chat.
+  // ONE piece to paste: the cost line, then the picture. No ferret step stands between the picture and the chat.
   const shown =
     got.bytes.byteLength <= MAX_CHAT_IMAGE_BYTES
-      ? [
-          'Put these lines in your reply:',
-          paid.costLine,
-          '```fy-render',
-          'type: image',
-          `alt: ${altOf(input.prompt)}`,
-          `src: media:${where}`,
-          '---',
-          '```',
-        ]
+      ? ['Put these lines in your reply:', paid.costLine, ...shownAs('picture', altOf(input.prompt), where)]
       : [
-          `It is ${kib(got.bytes.byteLength)}, over the 1 MB the chat shows, so there is no picture block. Put this line in your reply:`,
+          `It is ${kib(got.bytes.byteLength)}, over the 1 MB the chat shows, so there is no picture. Put this line in your reply:`,
           paid.costLine,
           `The file is in your media folder as ${where}.`,
         ];

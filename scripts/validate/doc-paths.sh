@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Fails when a contract document names a repository path that is not tracked.
 #
-# `docs/fy-render.md` and `docs/reference-standard.md` tell an implementer where the code is ("the reference
+# `docs/hypermedia.md` and `docs/reference-standard.md` tell an implementer where the code is ("the reference
 # implementation is …", "the test that pins this is …"). A path that was moved or deleted turns those sentences into
 # a trap that reads as an instruction: the package those documents named for a year, `packages/pwa`, no longer exists.
 # `doc-paths.ts` reads the code spans and relative links of those two documents and holds each path to `git ls-files`.

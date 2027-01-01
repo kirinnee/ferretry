@@ -1,7 +1,7 @@
 import { RendererView, useViewPlace } from '@ferretry/app';
 import type { BlockDef, HostBlock } from 'durian-markdown';
 import type { ComponentType } from 'react';
-import { MERGE_CARD_BLOCK, type MergeCardBlockData } from './with-merge-cards.ts';
+import { MERGE_CARD_BLOCK, type MergeCardBlockData } from './with-live-boxes.ts';
 
 /** One merge card in a message: Pull requests draws it (`reference:%merge`); on a computer without that plugin the token stays as it was written. */
 function MergeCardPart({ data }: { readonly block: HostBlock; readonly data: MergeCardBlockData }) {
@@ -13,7 +13,7 @@ function MergeCardPart({ data }: { readonly block: HostBlock; readonly data: Mer
   );
 }
 
-/** Module-level, as Durian needs it (`FY_RENDER_COMPONENT_BLOCK`). */
+/** Module-level, as Durian needs it (`INTERACTIVE_COMPONENT_BLOCK`). */
 export const MERGE_CARD_COMPONENT_BLOCK: BlockDef<
   MergeCardBlockData,
   ComponentType<{ block: HostBlock; data: MergeCardBlockData }>

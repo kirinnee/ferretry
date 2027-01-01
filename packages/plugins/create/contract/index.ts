@@ -297,9 +297,9 @@ export const VIDEO_JOBS = defineState({
   mode: 0o600,
 });
 
-/** What Chat shows inline: the media folder's own image bound (docs/fy-render.md rule 11). */
+/** What Chat shows inline: the media folder's own image bound (docs/hypermedia.md, "A file of a ferret's own"). */
 export const MAX_CHAT_IMAGE_BYTES = 1024 * 1024;
-/** The same bound for sound: the session media folder's own, which a player in the chat reads (docs/fy-render.md rule 11). */
+/** The same bound for sound: the session media folder's own, which a player in the chat reads (docs/hypermedia.md, "A file of a ferret's own"). */
 export const MAX_CHAT_MEDIA_BYTES = 1024 * 1024;
 
 // ─── the ask over the limit ──────────────────────────────────────────────────────────────────────────────────────
