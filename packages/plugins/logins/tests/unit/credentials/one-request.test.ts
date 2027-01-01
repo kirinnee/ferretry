@@ -96,6 +96,101 @@ describe('one request for many wishes', () => {
   });
 });
 
+describe('the read the clock asks for', () => {
+  /** A login whose sign-in file says `file`; `renewals` counts every refresh anybody started. */
+  const clocked = (harness: 'claude' | 'codex', file: () => string, limited?: { readonly retryAfterMs?: number }) => {
+    const clock = { now: NOW };
+    const counts = { requests: 0, renewals: 0 };
+    const facts = () => localCredentialFacts(harness, { outcome: 'found', blob: file() }, 'fp');
+    const status = new CredentialStatusService({
+      local: async () => facts(),
+      passiveUsage: async () => undefined,
+      activeUsage: async () => {
+        counts.requests += 1;
+        return {
+          result:
+            limited === undefined
+              ? { usageBased: true, ok: true, shortWindow: { usedPercent: 10, resetAt: NOW + HOUR } }
+              : { usageBased: true, ok: false, limited },
+          local: facts(),
+        };
+      },
+      refresh: {
+        refresh: async () => {
+          counts.renewals += 1;
+          return { outcome: 'unavailable', reason: 'no' };
+        },
+      },
+      heads: new InMemoryCredentialStatusStore(),
+      now: () => clock.now,
+      usageIntervalMs: 60_000,
+    });
+    const subject = { id: 'work', resolution: { ...RESOLUTION, harness } as StoredCredentialResolution };
+    return { clock, counts, status, subject, read: () => status.readByClock(subject) };
+  };
+  const claudeKey = (expiresAt: number) => () =>
+    JSON.stringify({ claudeAiOauth: { accessToken: 'fake', refreshToken: 'fake', expiresAt } });
+  const codexKey = (expiresAt: number) => () => {
+    const segment = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+    return JSON.stringify({
+      last_refresh: new Date(NOW).toISOString(),
+      tokens: {
+        access_token: `${segment({ alg: 'none' })}.${segment({ exp: expiresAt / 1_000 })}.sig`,
+        refresh_token: 'fake',
+        account_id: 'fake',
+      },
+    });
+  };
+
+  for (const [harness, key] of [
+    ['claude', claudeKey],
+    ['codex', codexKey],
+  ] as const) {
+    it(`${harness}: asks with a key that is good, and with one that has run out asks nobody and renews nothing`, async () => {
+      const good = clocked(harness, key(NOW + HOUR));
+      should(await good.read()).deepEqual({ kind: 'asked' });
+      should(good.counts).deepEqual({ requests: 1, renewals: 0 });
+
+      const out = clocked(harness, key(NOW - 1_000));
+      should(await out.read()).deepEqual({ kind: 'run-out' });
+      // So close to its end that it may run out on the way.
+      const nearly = clocked(harness, key(NOW + 30_000));
+      should(await nearly.read()).deepEqual({ kind: 'run-out' });
+      should([out.counts, nearly.counts]).deepEqual([
+        { requests: 0, renewals: 0 },
+        { requests: 0, renewals: 0 },
+      ]);
+    });
+  }
+
+  it('shares the half minute with everybody, and says so', async () => {
+    const w = clocked('claude', claudeKey(NOW + HOUR));
+    await w.status.checkNow(w.subject);
+    should(await w.read()).deepEqual({ kind: 'not-asked' });
+    w.clock.now += ASK_AGAIN_MS;
+    should(await w.read()).deepEqual({ kind: 'asked' });
+    should(w.counts.requests).equal(2);
+  });
+
+  it('hands on that the maker was asked too often, with the wait it named', async () => {
+    const file = claudeKey(NOW + HOUR);
+    should(await clocked('claude', file, { retryAfterMs: 9_000 }).read()).deepEqual({
+      kind: 'too-often',
+      retryAfterMs: 9_000,
+    });
+    should(await clocked('claude', file, {}).read()).deepEqual({ kind: 'too-often' });
+  });
+
+  it('never reads the sign-in of the person’s own terminal, nor a login with no sign-in file', async () => {
+    const w = clocked('claude', claudeKey(NOW + HOUR));
+    const host = { id: 'own', resolution: { ...RESOLUTION, store: 'host' as const } };
+    const keyed = { id: 'keyed', resolution: { harness: 'claude' as const, store: 'environment' as const, env: {} } };
+    should(await w.status.readByClock(host as never)).deepEqual({ kind: 'not-asked' });
+    should(await w.status.readByClock(keyed as never)).deepEqual({ kind: 'not-asked' });
+    should(w.counts.requests).equal(0);
+  });
+});
+
 describe('the hold never stops the press that was for it', () => {
   it('a read that brought nothing does not hold back a Check now, and a second press finds the number', async () => {
     const w = world({ failFirst: 1 });

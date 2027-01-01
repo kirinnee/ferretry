@@ -139,8 +139,8 @@ describe('how a login is worded', () => {
     expect(words({ at: ago(6), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toContain('not read since');
     // Both refilled: the card says so, and is not empty.
     const both = { at: ago(200), fiveHour: { usedPercent: 18 }, weekly: { usedPercent: 99, resetsAt: ago(1) } };
-    const refilled = (label: string): unknown =>
-      expect.stringMatching(new RegExp(`^${label}: refilled at .+, not read since$`, 'u'));
+    const refilled = (label: string): string =>
+      expect.stringMatching(new RegExp(`^${label}: refilled at .+, not read since$`, 'u')) as unknown as string;
     expect(words(both)).toEqual([refilled('5h'), refilled('Week')]);
     // Nothing was ever read: nothing is said to have refilled.
     expect(words({ fiveHour: {}, weekly: {} })).toBeUndefined();

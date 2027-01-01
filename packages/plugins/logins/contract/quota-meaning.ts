@@ -3,7 +3,7 @@
  * pickers after them), so one stored number is one sentence everywhere. A pure function of the window, the time it was read and
  * the clock; it reads nothing, stores nothing and asks nobody (no maker, no ferret).
  *
- * The four meanings (owner, Dec 30: "one record per login"):
+ * The four meanings:
  *   - live        a number, read at a time that is said ("18% used, read 9 h ago"): never blank, never drawn as fresh when it is not;
  *   - refilled    a number whose window has reset since it was read ("refilled at 5:00 AM, not read since"): NEVER drawn as the percent
  *                 it had (that is no longer true) and NEVER as 100% left (nobody read it);

@@ -83,15 +83,28 @@ const codex = login({
 
 describe('what is left on a login', () => {
   const read = (at: string | undefined, store = 'ferretry') =>
-    login({ store, usage: { fiveHour: { usedPercent: 12 }, weekly: {}, ...(at === undefined ? {} : { at }) } });
+    login({
+      store,
+      usage: {
+        fiveHour: { usedPercent: 12, resetsAt: '2026-10-13T10:00:00.000Z' },
+        weekly: {},
+        ...(at === undefined ? {} : { at }),
+      },
+    });
   const bar = (container: HTMLElement) =>
     container.querySelector('[data-login-usage] [role="img"]')?.getAttribute('aria-label');
 
   it('always says how old a number is, and never claims a number with no time is fresh', async () => {
-    expect(bar((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe('5h: 12% used, read 3 days ago');
-    expect(bar((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe('5h: 12% used, read 1 h ago');
-    expect(bar((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBe('5h: 12% used, read 30 min ago');
-    expect(bar((await open([read(undefined)])).container)).toBe('5h: 12% used, read time not known');
+    expect(bar((await open([read('2026-10-10T07:00:00.000Z')])).container)).toBe(
+      '5h: 12% used, read 3 days ago · resets in 2h',
+    );
+    expect(bar((await open([read('2026-10-13T06:30:00.000Z')])).container)).toBe(
+      '5h: 12% used, read 1 h ago · resets in 2h',
+    );
+    expect(bar((await open([read('2026-10-13T07:30:00.000Z')])).container)).toBe(
+      '5h: 12% used, read 30 min ago · resets in 2h',
+    );
+    expect(bar((await open([read(undefined)])).container)).toBe('5h: 12% used, read time not known · resets in 2h');
   });
 
   /** The page over a list whose every read is answered by hand, in any order, and the way to say `logins.changed`. */

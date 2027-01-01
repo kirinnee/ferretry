@@ -2,11 +2,15 @@ import type { Instant } from '@ferretry/std';
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { readAgoWords } from '@ferretry/app/ui';
 import { ensureDom, render, runAsync } from '@ferretry/app/testing';
-import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
+import { LoginChanged, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
 import manifest from '../../../../manifest.ts';
-import { StatusSection, type StatusSectionProps } from '../../../../app/features/status/status-section.tsx';
+import {
+  LIST_OLD_MS,
+  StatusSection,
+  type StatusSectionProps,
+} from '../../../../app/features/status/status-section.tsx';
 import { daemonConnection } from '../support/shell.ts';
 
 /** Invented computers and logins only. */
@@ -270,6 +274,97 @@ describe('a number is never shown without its time', () => {
     for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
     expect(reads).toBe(2);
     expect(textOf(renderer.toJSON())).toContain('80%');
+  });
+});
+
+describe('an open page follows the computer', () => {
+  const rests = {
+    word: 'refresh_due',
+    label: 'Refresh due',
+    reason: 'access_expired_refreshable',
+    explanation: 'x',
+    lastCheckInconclusive: false,
+  } as const;
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+  };
+
+  it('a key renewed by a ferret while the page is open: the sentence goes and Check now is back by itself', async () => {
+    let listener: (() => void) | undefined;
+    let now = claude('ada', 60, { status: rests }, NOW - 26 * HOUR);
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        events={{
+          subscribe: (event, heard) => {
+            expect(event.name as string).toBe(LoginChanged.name);
+            listener = () => heard({ loginId: 'ada', change: 'status' } as never);
+            return () => undefined;
+          },
+        }}
+        now={() => new Date(NOW)}
+        request={async () => list(now)}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    await settle();
+    expect(textOf(renderer.toJSON())).toContain('Read 1 day ago, read again when a ferret uses it');
+    expect(textOf(renderer.toJSON())).not.toContain('Check now');
+    now = claude('ada', 60, {}, NOW - 2 * HOUR);
+    await runAsync(async () => {
+      listener?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(textOf(renderer.toJSON())).not.toContain('when a ferret uses it');
+    expect(textOf(renderer.toJSON())).toContain('Check now');
+  });
+
+  it('a list that is 15 minutes old is read again without a press, once, and a failed read keeps the old one', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const ticks: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((fn: () => void) => {
+      ticks.push(fn);
+      return 0;
+    }) as never;
+    try {
+      const renderer = render(
+        <StatusSection
+          checkLogin={async () => Promise.reject(new Error('no check here'))}
+          connection={connection}
+          now={() => new Date(clock)}
+          request={async () => {
+            reads += 1;
+            if (reads === 3) throw new Error('down');
+            return list(claude('ada', reads === 1 ? 60 : 20, {}, clock));
+          }}
+          timeZone="UTC"
+        />,
+      );
+      renderers.push(renderer);
+      await settle();
+      const after = async (ms: number) => {
+        clock += ms;
+        await runAsync(async () => {
+          ticks.at(-1)?.();
+          await Promise.resolve();
+        });
+        await settle();
+        return reads;
+      };
+      expect(await after(LIST_OLD_MS - 1)).toBe(1);
+      expect(await after(1)).toBe(2);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+      expect(await after(LIST_OLD_MS)).toBe(3);
+      expect(await after(30_000)).toBe(3);
+      expect(textOf(renderer.toJSON())).toContain('80%');
+    } finally {
+      globalThis.setInterval = real;
+    }
   });
 });
 

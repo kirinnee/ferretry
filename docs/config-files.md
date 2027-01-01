@@ -1151,7 +1151,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
   writes it into its log, read every 30 s. The end of a turn starts a look of the Warden, so a resting ferret is moved seconds after the turn that
   brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once in half a minute for each login (the one rule for every wish for a number).
-  Declared GAPs: a login nobody works on is read by no timer and shows as unknown until a move or a person asks; a Codex login that holds an API key
+  A login nobody works on is read about every 15 minutes ([provider-quotas.md](provider-quotas.md#when-it-is-read)), so between two reads it shows here as unknown until a move asks.
+  Declared GAPs: a Claude login whose access key has run out is asked by no timer, only by a move, and that read brings nothing until a ferret uses it; a Codex login that holds an API key
   has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; a number Codex wrote before Ferretry
   first looked at a ferret's turns is left out, and that ferret's next turn brings one. Two more declared GAPs: the Warden's own
   account failover (`failover.ts`, `confirmedUsableAccount`) restores a demoted account from a feed row with no age

@@ -1,19 +1,17 @@
-import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import type { ChildHandle, RootsPort } from '@ferretry/kernel/contract';
-import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
-import { implementDaemon } from '@ferretry/kernel/manifest';
-import { fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
+import type { TestHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { LoginListSchema } from '../../../contract/index.ts';
 import { usageBars, usageBarText } from '../../../app/lib/logins-view.ts';
-import { buildLoginsDaemon } from '../../../daemon/index.ts';
-import type { HousekeepingRequest } from '../../../daemon/lib/credentials/housekeeping-protocol.ts';
-import { emptyVault } from '../../support/fake-vault.ts';
-import { inProcessHousekeeping } from '../../support/housekeeping.ts';
+import {
+  CLAUDE,
+  CLAUDE_PATH,
+  clearHomes,
+  CODEX,
+  CODEX_PATH,
+  HOUR,
+  NOW,
+  recordWorld as world,
+} from '../../support/record-world.ts';
 
 /**
  * THE LAST READING OF A LOGIN IS KEPT (one record per login, step 1a): the real Logins half over a temporary home, made-up
@@ -23,132 +21,7 @@ import { inProcessHousekeeping } from '../../support/housekeeping.ts';
  * A: one stored number, read 9 hours ago at 96% of the 5 hours, whose window has since refilled: the page never says "96% used".
  */
 
-const NOW = Date.parse('2026-12-30T09:00:00Z');
-const HOUR = 3_600_000;
-const homes: string[] = [];
-afterEach(async () => {
-  await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true })));
-});
-
-const CLAUDE = {
-  claudeAiOauth: { accessToken: 'a-TESTONLY', refreshToken: 'r-TESTONLY', expiresAt: NOW + 48 * HOUR },
-};
-
-const jwt = (claims: unknown) => `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
-const CODEX = {
-  tokens: {
-    access_token: jwt({ exp: NOW / 1_000 + 3_600 }),
-    refresh_token: 'r-TESTONLY',
-    id_token: jwt({ email: 'codex@example.test' }),
-    account_id: 'fixture-account',
-  },
-  last_refresh: new Date(NOW).toISOString(),
-};
-const DEVICE_CODE = [
-  '1. Open this link in your browser and sign in to your account',
-  '   https://auth.openai.com/codex/device',
-  '2. Enter this one-time code (expires in 15 minutes)',
-  '   0IER-FFQW6',
-  '',
-].join('\n');
-const CLAUDE_PATH = '/api/oauth/usage';
-const CODEX_PATH = '/backend-api/wham/usage';
-
-async function world(options: { readonly signsIn?: () => Promise<void> } = {}) {
-  const fyHome = await mkdtemp(join(tmpdir(), 'logins-record-'));
-  homes.push(fyHome);
-  const base = join(fyHome, 'state', 'logins', 'credentials');
-  const userHome = `${fyHome}-person`;
-  homes.push(userHome);
-  await mkdir(userHome, { recursive: true });
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  const put = async (path: string, value: unknown) => {
-    await mkdir(dirname(join(base, path)), { recursive: true, mode: 0o700 });
-    await writeFile(join(base, path), JSON.stringify(value), { mode: 0o600 });
-  };
-  const roots: RootsPort = rootsPortFor(
-    nodeFs(() => 'fixture'),
-    { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
-    ['credentials'],
-    () => undefined,
-    { harnessFiles: ['.credentials.json', 'auth.json'], ownerHome: () => userHome },
-  );
-  const asked: string[] = [];
-  /** What the maker answers for each usage address; no entry is a 404 (a key that may not read usage). */
-  const answers = new Map<string, unknown>([
-    [
-      CLAUDE_PATH,
-      {
-        five_hour: { utilization: 96, resets_at: new Date(NOW + HOUR).toISOString() },
-        seven_day: { utilization: 41, resets_at: new Date(NOW + 72 * HOUR).toISOString() },
-      },
-    ],
-  ]);
-  const posted: HousekeepingRequest[] = [];
-  const daemon = buildLoginsDaemon();
-  const child = (): ChildHandle => {
-    if (options.signsIn === undefined) throw new Error('no program is started in this row');
-    return {
-      pid: 7,
-      pipes: [],
-      closePipes: () => undefined,
-      stdout: new Response(DEVICE_CODE).body,
-      stderr: new Response('').body,
-      write: () => undefined,
-      kill: () => undefined,
-      exited: (async () => {
-        await options.signsIn?.();
-        return 0;
-      })(),
-    } as unknown as ChildHandle;
-  };
-  const wired = implementDaemon(daemon.manifest, {
-    build: context => {
-      if (daemon.build === undefined) throw new Error('missing build');
-      const workers = inProcessHousekeeping({ root: roots.root('credentials'), fetch: context.kernel.fetch }, posted);
-      const spawn = { ...context.kernel.spawn, start: child };
-      return daemon.build({ ...context, kernel: { ...context.kernel, roots, workers, spawn } });
-    },
-  });
-  const clock = fixedClock(instantFromEpochMs(NOW));
-  const host = await testHost({
-    ownerHome: userHome,
-    plugins: [wired],
-    fakes: { gate: new FakeGate(), vault: emptyVault() },
-    config: {
-      logins: {
-        work: { harness: 'claude-code', store: 'ferretry' },
-        ...(options.signsIn === undefined ? {} : { codex: { harness: 'codex', store: 'ferretry' } }),
-      },
-    },
-    gate: new StandInAdmission(() => ownerStanding('ui')),
-    clock,
-    fetch: url => {
-      const answer = answers.get(url.pathname);
-      if (answer === undefined) return new Response('', { status: 404 });
-      asked.push(url.pathname);
-      return Response.json(answer);
-    },
-  });
-  await host.settle();
-  const login = async (on: TestHost, id: string) =>
-    LoginListSchema.parse((await on.request('GET', '/v1/logins')).json()).logins.find(candidate => candidate.id === id);
-  return {
-    host,
-    clock,
-    put,
-    asked,
-    login,
-    answers,
-    until: async (done: () => boolean | Promise<boolean>, what: string) => {
-      for (let attempt = 0; attempt < 2_000; attempt += 1) {
-        if (await done()) return;
-        await Bun.sleep(1);
-      }
-      throw new Error(`never: ${what}`);
-    },
-  };
-}
+afterEach(clearHomes);
 
 describe('the last reading of a login is kept over a restart (case D)', () => {
   test('a daemon that starts again lists the 96% and 41% its predecessor read, with the time of the read', async () => {
