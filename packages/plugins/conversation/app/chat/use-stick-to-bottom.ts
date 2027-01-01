@@ -21,7 +21,7 @@
 
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ChatScroll, type ChatScrollSlot, restorableTop } from '@ferretry/app';
-import { lineMoved, type ReadingLine, readingLine, unscrolled } from './reading-line.ts';
+import { lineMoved, pressedLine, type ReadingLine, readingLine, unscrolled } from './reading-line.ts';
 import { offFromKept, rowsInView } from './rows-in-view.ts';
 import {
   followPinBlocked,
@@ -361,7 +361,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     if (element === null || typeof ResizeObserver === 'undefined') return;
     // After the layout and before the picture. A browser that holds the line itself has scrolled by now, and nothing is left to do.
     const hold = (): void => {
-      const still = !pointerHeld.current && performance.now() - movedAt.current >= SCROLL_REST_MS;
+      const still =
+        !pinBlockedNow(element, pointerHeld.current) && performance.now() - movedAt.current >= SCROLL_REST_MS;
       const held = still && line.current !== null && unscrolled(element, line.current) ? line.current : null;
       const moved = held === null ? undefined : lineMoved(element, held);
       if (held === null || moved === undefined) line.current = readingLine(element);
@@ -385,10 +386,16 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const mouseOnAnother = (): void => {
       if (!following.current) hold();
     };
+    // Before anybody answers the press, a key's too: until the next scroll the row it was made in is the line.
+    const pressed = ({ target }: Event): void => {
+      if (!following.current) line.current = pressedLine(element, target) ?? line.current;
+    };
     element.addEventListener('mouseover', mouseOnAnother, { passive: true });
+    element.addEventListener('click', pressed, { capture: true, passive: true });
     return () => {
       observer.disconnect();
       element.removeEventListener('mouseover', mouseOnAnother);
+      element.removeEventListener('click', pressed, { capture: true });
     };
   }, [pin, restore, scrollTo, showJump]);
 
