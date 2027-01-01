@@ -39,6 +39,7 @@ import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { rulesItemSceneExemption } from './rules-item-scene-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
+import { workerCommandsRealExemption } from './worker-commands-real-exemption.ts';
 
 /**
  * THE NARROW TEST-IMPORT EXEMPTIONS of `context-imports`, as a table. Each row is one named, reasoned exception: a test (or one
@@ -505,6 +506,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => standingWakeExemption(edge), // The answer that wakes a ferret: Asks' real outbox and drainer over the real Mailbox
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
+  ({ edge }) => workerCommandsRealExemption(edge), // One command on a worker through the real daemon, the real `fy` and the worker's own program
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */
