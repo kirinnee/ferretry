@@ -8,6 +8,7 @@ import {
   type LaunchRecord,
   type LaunchRecordEntry,
 } from '../../../contract/index.ts';
+import { instructionDigest } from '../session/peers/fleet.ts';
 
 /** The instruction files a launch looks for at the root of the work folder, and how large each is (absent: not there). */
 export const LAUNCH_INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md'] as const;
@@ -37,6 +38,8 @@ function jsonBytes(value: unknown): number | null {
  *
  * An MCP server's size is that of its CONFIGURATION (what the launch handed the harness), never its tool list, which only
  * the harness learns; a skill carries no size because the harness materializes it from a shared folder.
+ *
+ * Ferretry's own rules carry a fingerprint too, so a running ferret can be told when they are reworded (`./changed-rules.ts`).
  */
 export function launchRecordOf(input: {
   readonly at: Instant;
@@ -54,7 +57,12 @@ export function launchRecordOf(input: {
     entries.push(entry);
   };
   for (const section of input.instructions)
-    add({ kind: 'instruction', name: cut(section.id, LAUNCH_RECORD_NAME_MAX), bytes: utf8(section.text) });
+    add({
+      kind: 'instruction',
+      name: cut(section.id, LAUNCH_RECORD_NAME_MAX),
+      bytes: utf8(section.text),
+      digest: instructionDigest(section.text),
+    });
   for (const part of input.parts) {
     if (part.kind === 'mcp')
       add({ kind: 'mcp', name: cut(part.name, LAUNCH_RECORD_NAME_MAX), bytes: jsonBytes(part.config) });
@@ -66,7 +74,12 @@ export function launchRecordOf(input: {
         bytes: null,
       });
     else if (part.kind === 'instruction')
-      add({ kind: 'instruction', name: cut(part.id, LAUNCH_RECORD_NAME_MAX), bytes: utf8(part.text) });
+      add({
+        kind: 'instruction',
+        name: cut(part.id, LAUNCH_RECORD_NAME_MAX),
+        bytes: utf8(part.text),
+        ...(part.rule === undefined ? {} : { digest: instructionDigest(part.rule) }),
+      });
   }
   for (const file of input.files)
     add({
