@@ -211,7 +211,12 @@ test('a chat in which words are marked is not written to: some browsers would le
   const marked = document.createRange();
   marked.selectNodeContents(must(messages()[3], 'the line'));
   try {
-    await interact(() => window.getSelection()?.addRange(marked));
+    await interact(() => {
+      // A page holds one marked stretch: one that is there already, from another row, would stay and this one not be added.
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(marked);
+    });
+    expect(window.getSelection()?.rangeCount).toBe(1);
     await becomes(0, 365);
     expect(log().scrollTop).toBe(700);
   } finally {
