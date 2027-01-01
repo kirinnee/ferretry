@@ -50,16 +50,16 @@ afterEach(() => restore());
 /** Every element is near the screen, or none is; a number says how many are, the first ones. */
 const observeAs = (near: boolean | number): void => {
   restore();
-  let seen = 0;
+  const seen = new Set<Element>();
   const original = globalThis.IntersectionObserver;
   class Observer {
     readonly #notify: (entries: readonly { isIntersecting: boolean }[]) => void;
     constructor(notify: (entries: readonly { isIntersecting: boolean }[]) => void) {
       this.#notify = notify;
     }
-    observe(): void {
-      seen += 1;
-      this.#notify([{ isIntersecting: typeof near === 'number' ? seen <= near : near }]);
+    observe(element: Element): void {
+      seen.add(element);
+      this.#notify([{ isIntersecting: typeof near === 'number' ? [...seen].indexOf(element) < near : near }]);
     }
     disconnect(): void {}
   }
