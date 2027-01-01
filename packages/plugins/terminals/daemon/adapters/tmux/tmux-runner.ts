@@ -50,7 +50,12 @@ import { sessionTarget } from '../../lib/tmux/address.ts';
 import { maskedScreen } from '../../lib/tmux/screen-mask.ts';
 import { DEAD_REPLY_PANE, FreshReads, parsePaneSize, replyPaneOf } from '../../lib/tmux/reply-pane.ts';
 import { PANE_EXIT_FACTS, type PaneExitFacts, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
-import { killSessionArguments, paneActivityFormat, remainOnExitArguments } from '../../lib/tmux/commands.ts';
+import {
+  drewAtArguments,
+  killSessionArguments,
+  paneActivityFormat,
+  remainOnExitArguments,
+} from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
 import { harnessController, harnessTurnLook, launchChainOf, type LaunchChain } from '../../lib/tmux/harness-screen.ts';
 import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
@@ -83,6 +88,7 @@ import {
   paneShowsQuestionForm,
   paneShowsStartupWait,
   paneStateFrom,
+  parseDrewAt,
   parsePaneActivity,
 } from '../../lib/tmux/pane.ts';
 import type { FrameDigest } from '../../lib/tmux/turn-look.ts';
@@ -1198,6 +1204,12 @@ export class TmuxRunner implements Runner {
       throw typedNotLost(error, pane.written());
     }
   }
+  /** When each pane of this server last drew (`Runner.drewAt`): one listing, no screen. Total: no answer is `undefined`. */
+  async drewAt(): Promise<ReadonlyMap<RunnerHandle, number> | undefined> {
+    const asked = await this.options.tmux.execute(drewAtArguments).catch(() => undefined);
+    return asked?.code === 0 ? (parseDrewAt(asked.stdout) as ReadonlyMap<RunnerHandle, number> | undefined) : undefined;
+  }
+
   /**
    * One look at the live ferret pane behind `handle` for the turn watch (`Runner.look`): the activity stamp, the screen
    * captured again only when it may have changed (re-proving then that the pane is still a live ferret's own), masked
