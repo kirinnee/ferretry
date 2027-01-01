@@ -1,4 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test';
+import { keepsAnswers } from '@ferretry/app/testing';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import {
   approveSpec,
@@ -479,6 +480,24 @@ describe('a task’s design', () => {
     expect(await why(clientOf({ [READ]: { design: { version: 'x' } } }))).toBe(
       'the daemon answered with a design this app cannot read',
     );
+  });
+
+  it('answers what this device keeps of a design with no request, and asks for no part twice: its checksum names the text', async () => {
+    const PART = 'GET /v1/board/tasks/:taskId/design/parts/:sha';
+    const client = clientOf({ [READ]: { design: VIEW }, [PART]: { kind: 'page', text: 'rain' } });
+    keepsAnswers(client);
+    const port = clientBoardPort(client);
+    expect(await port.peekDesign?.(laptop, 'F1' as never)).toBeNull();
+    await port.designOf(laptop, 'F1' as never);
+    await port.designPart(laptop, 'F1' as never, SHA);
+    const asked = client.calls.length;
+    expect((await port.peekDesign?.(laptop, 'F1' as never))?.version).toBe(3);
+    expect(await port.designPart(laptop, 'F1' as never, SHA)).toEqual({ kind: 'page', text: 'rain' });
+    expect(client.calls.length).toBe(asked);
+    // The state of a design is asked for each time.
+    await port.designOf(laptop, 'F1' as never);
+    expect(client.calls.length).toBe(asked + 1);
+    expect(await clientBoardPort(clientOf({})).peekDesign?.(laptop, 'F1' as never)).toBeNull();
   });
 
   it('reads one part by its checksum', async () => {

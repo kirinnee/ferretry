@@ -118,9 +118,10 @@ export function DesignDocument({
   // What the reader is reading: the first version this view drew, kept until THEY ask for another.
   const [held, setHeld] = useState<DesignView | null>(null);
   const now = designIn(read);
+  const early = read.kind === 'here' && read.early === true;
   useEffect(() => {
-    if (held === null && now !== null) setHeld(now);
-  }, [held, now]);
+    if (held === null && now !== null && !early) setHeld(now);
+  }, [held, now, early]);
   const absent = read.kind === 'none' || (read.kind === 'failed' && now === null);
   const tell = useRef(onDesign);
   tell.current = onDesign;
@@ -160,6 +161,7 @@ export function DesignDocument({
       onDesign={onDesign}
       onRead={setHeld}
       unsure={read.kind === 'failed' ? { why: read.why, onRetry: askAgain } : null}
+      early={early}
       onRefused={() => {
         askAgain();
         void store.reconcile(machine.daemonId, [task.id]);
@@ -189,6 +191,7 @@ function DesignReading({
   onRead,
   onRefused,
   unsure,
+  early,
 }: {
   readonly store: DaemonBoardStore;
   readonly machine: DaemonConnection;
@@ -207,6 +210,8 @@ function DesignReading({
   readonly onRefused: () => void;
   /** The design could not be read again: what stands here is the last one, so nobody knows whether it still waits. */
   readonly unsure: { readonly why: string; readonly onRetry: () => void } | null;
+  /** The machine has not answered yet: this is what was read before, for reading and for no yes. */
+  readonly early: boolean;
 }): ReactNode {
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
@@ -216,7 +221,7 @@ function DesignReading({
   const first = pages[0]?.id ?? FOUND_PAGE;
   const asked = place.page === FOUND_PAGE ? found !== null : pages.some(page => page.id === place.page);
   const open = asked && place.page !== undefined ? place.page : first;
-  const { markOf, was, unread, onEnd } = usePageReads(store, machine, design, open);
+  const { markOf, was, unread, onEnd } = usePageReads(store, machine, design, open, early);
   const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
@@ -274,7 +279,7 @@ function DesignReading({
   // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
   const missing = pages.filter(page => page.failed !== undefined);
   const coming = pages.filter(page => page.failed === undefined && page.markdown === undefined).length;
-  const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
+  const canApprove = design.canApprove && !early && settled && now.version === version && missing.length === 0;
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
   const atHand = looked !== null && looked.page === open && looked.version === version ? looked : null;
@@ -283,7 +288,7 @@ function DesignReading({
   const broken = atHand?.broken ?? [];
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
-  const known = unsure === null;
+  const known = unsure === null && !early;
   const comments = useDesignComments(store, machine, task);
   const layer = useCommentLayer(
     comments,
