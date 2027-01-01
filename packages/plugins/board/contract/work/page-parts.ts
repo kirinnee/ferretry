@@ -2,14 +2,16 @@
  * THE PARTS OF ONE PAGE OF A DESIGN, AND OF A TEXT SOMEBODY SAYS YES TO (a spec, plans), in their order: text, drawings, pictures. What is approved is shown whole, so a part is a drawing or a picture
  * only where there is no doubt about it, and all the rest stays text, letter for letter:
  *
- *  - A DRAWING is a closed block at the edge of the page whose word is `mermaid` or `fy-render`, or whose first word is one of a grid of words
- *    (`tierlist`, `alignment`). Where a block begins and ends is told by the one
+ *  - A DRAWING is a part of Durian Markdown: a closed block at the edge of the page whose words name one (`opensDrawnFence`: a file tree, a chart, a diagram, a
+ *    table of tiers …), or tabs and rows that open (`:::tabs`), from their first line to their last. Where a block begins and ends is told by the one
  *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
- *    show of it as text.
+ *    show of it as text, and a sign nobody sees stands in it by its number, in the drawing too.
  *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
  *
  * The page is drawn by it, and `fy` and the daemon ask it which pictures the page would show (`design-pictures.ts`): one rule, never two.
  */
+import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
+import { everySignSeen } from '@ferretry/std';
 import type { DesignPicture } from './design.ts';
 import { type letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
 
@@ -30,10 +32,6 @@ export type PagePart<P extends Named = DesignPicture> =
   /** `line`: which line of the page it is, from 1 on. */
   | { readonly kind: 'picture'; readonly words: string; readonly picture: P; readonly line: number };
 
-const DRAWN: ReadonlySet<string> = new Set(['mermaid', 'fy-render']);
-/** Grids of plain words, whose title stands behind the word: `tierlist title="What to sow first"`. */
-const GRIDS: ReadonlySet<string> = new Set(['tierlist', 'alignment']);
-const isDrawn = (word: string): boolean => DRAWN.has(word) || GRIDS.has(word.split(/\s/u, 1)[0] ?? '');
 const PICTURE = /^!\[([^[\]]*)\]\(([^()<>"'\\&]+)\)[ \t]*$/u;
 
 /** Whether a comment of HTML is still open behind this line, which another reader would hide with all that stands in it. */
@@ -46,6 +44,20 @@ const inComment = (line: string, open: boolean): boolean => {
     from = at + 3;
     inside = !inside;
   }
+};
+
+/** The place in `written` of the line that ends the box `from` opens; undefined: none does. What stands in a block of code ends nothing. */
+const boxEnd = (written: readonly WrittenLine[], raw: readonly string[], from: number): number | undefined => {
+  let code = false;
+  for (let index = from + 1; index < written.length; index += 1) {
+    const line = written[index] as WrittenLine;
+    if (line.opens !== undefined) code = true;
+    else if (line.closes === true) code = false;
+    else if (!code && closesBox(raw[line.at] ?? '')) return index;
+    // One box in another is no box for the reader that draws.
+    else if (!code && /^:::[a-z]/u.test(raw[line.at] ?? '')) return undefined;
+  }
+  return undefined;
 };
 
 export const pageParts = <P extends Named = DesignPicture>(
@@ -70,6 +82,18 @@ export const pageParts = <P extends Named = DesignPicture>(
     text = [];
   };
   const blank = (at: number): boolean => (raw[at] ?? '').trim() === '';
+  /** A part that is drawn: the lines `from`…`upto` of what goes to the page, and the block the reader draws of it. */
+  const draw = (from: number, upto: number, block: string, above: readonly WrittenLine[] = []): void => {
+    endText();
+    const [first, last] = [written[from] as WrittenLine, written[upto] as WrittenLine];
+    parts.push({
+      kind: 'drawing',
+      block: everySignSeen(block),
+      source: [...above, ...written.slice(from, upto + 1)].map(each => each.text).join('\n'),
+      plain: raw.slice(first.at, last.at + 1).join('\n'),
+      lines: last.at - first.at - 1,
+    });
+  };
   let hidden = false;
   for (let index = 0; index < written.length; index += 1) {
     const line = written[index] as WrittenLine;
@@ -78,26 +102,23 @@ export const pageParts = <P extends Named = DesignPicture>(
       while (upto < written.length - 1 && written[upto]?.closes !== true) upto += 1;
       const ends = written[upto]?.closes === true;
       const above = text.at(-1)?.names === true ? text.length - 1 : text.length;
-      if (ends && !hidden && line.word !== undefined && isDrawn(line.word)) {
-        const source = [...text.slice(above), ...written.slice(index, upto + 1)];
+      if (ends && !hidden && line.word !== undefined && opensDrawnFence(line.word)) {
+        const names = text.slice(above);
         text = text.slice(0, above);
-        endText();
-        const closed = (written[upto] as WrittenLine).at;
-        const plain = raw.slice(line.at, closed + 1).join('\n');
         // The reader that draws knows only a mark at the edge for the end of a block. This one takes it further in too, so it is written anew.
-        const block = [...raw.slice(line.at, closed), line.opens.mark].join('\n');
-        parts.push({
-          kind: 'drawing',
-          block,
-          source: source.map(each => each.text).join('\n'),
-          plain,
-          lines: upto - index - 1,
-        });
+        const closed = (written[upto] as WrittenLine).at;
+        draw(index, upto, [...raw.slice(line.at, closed), line.opens.mark].join('\n'), names);
       } else text.push(...written.slice(index, upto + 1));
       index = upto;
       continue;
     }
     const own = raw[line.at] ?? '';
+    const box = hidden || !opensDrawnBox(own) ? undefined : boxEnd(written, raw, index);
+    if (box !== undefined) {
+      draw(index, box, raw.slice(line.at, (written[box] as WrittenLine).at + 1).join('\n'));
+      index = box;
+      continue;
+    }
     const [, words = '', path = ''] = PICTURE.exec(own) ?? [];
     const picture =
       hidden || !blank(line.at - 1) || !blank(line.at + 1) ? undefined : named.get(path.replace(/^\.\//u, ''));

@@ -1,7 +1,7 @@
 /**
  * WHAT IS APPROVED IS SHOWN WHOLE (pure). A person says yes to one stored text, and the ferret that builds reads every character of it. So every text
  * with a yes beside it (the item's own copy of a plan, a task's plan on its page, a design's page) goes through THIS function on its way to the page:
- * headings, lists, quotes, tables, bold and code still read as a page, and everything else stands there by its letters.
+ * headings, lists, quotes, tables, bold, slanted words and code still read as a page, and everything else stands there by its letters.
  *
  * It is said ONCE, by the view that hands the text to the prose, never over its own answer: a backslash the text holds is shown, so the backslashes
  * put in here would be shown the second time.
@@ -26,8 +26,10 @@ interface StaysLive {
 const NOTHING: StaysLive = {};
 
 const LINK = /(!?)\[([^[\]]*)\]\(([^\s()<>"'\\&]+)\)/gu;
-// Bold that stands as a word of its own. In a path like "src/**/tests/**" the stars are characters of the path.
-const BOLD = /((?<![^\s(])\*\*(?=\S)[^*]+?(?<=\S)\*\*(?![^\s.,;:!?)]))/u;
+// Bold, and slanted words, that stand as words of their own. In a path like "src/**/tests/**" the stars are characters of the path, and in "snake_case" or
+// "__init__" the lines are. What is slanted begins with a letter or a number.
+const MARKED =
+  /(?<![^\s(])(?:\*\*(?=\S)([^*]+?)(?<=\S)\*\*|([*_])(?=[\p{L}\p{N}])((?:(?!\2).)+?)(?<=\S)\2)(?![^\s.,;:!?)])/gu;
 
 const escaped = (text: string): string =>
   text
@@ -110,11 +112,16 @@ const outsideCode = (text: string, draw: (words: string) => string): string => {
 /** Text that a Markdown page draws letter for letter; a code span stays one, because every character of it is drawn. */
 export const asWritten = (text: string): string => outsideCode(everySignSeen(text), escaped);
 
-const withBold = (words: string): string =>
-  words
-    .split(BOLD)
-    .map((part, at) => (at % 2 === 1 ? `**${escaped(part.slice(2, -2))}**` : escaped(part)))
-    .join('');
+const withMarks = (words: string): string => {
+  let out = '';
+  let from = 0;
+  for (const marked of words.matchAll(MARKED)) {
+    const [all, bold, sign = '**', slanted = ''] = marked;
+    out += `${escaped(words.slice(from, marked.index))}${sign}${escaped(bold ?? slanted)}${sign}`;
+    from = marked.index + all.length;
+  }
+  return out + escaped(words.slice(from));
+};
 
 const withLinks =
   (live: StaysLive) =>
@@ -126,10 +133,10 @@ const withLinks =
       if ((sign === '!' ? live.picture : live.link)?.(target) !== true) continue;
       // The words of a picture are drawn only when the picture is not, so they stand beside it too.
       const beside = sign === '' || words === '' ? '' : ` ${escaped(words)}`;
-      out += `${withBold(text.slice(from, link.index))}${sign}[${escaped(words)}](${target})${beside}`;
+      out += `${withMarks(text.slice(from, link.index))}${sign}[${escaped(words)}](${target})${beside}`;
       from = link.index + all.length;
     }
-    return out + withBold(text.slice(from));
+    return out + withMarks(text.slice(from));
   };
 
 /** Words far behind a list's mark or a quote's would be read as code: they stand right behind it. */
@@ -150,7 +157,7 @@ const hashesKept = (line: string): string => {
     : line;
 };
 
-/** One line outside a code block: its list mark and its bold stay Markdown, every other character is shown. */
+/** One line outside a code block: its list mark, its bold and its slanted words stay Markdown, every other character is shown. */
 const proseLine = (line: string, live: StaysLive): string => {
   const [, lead = '', rest = ''] = /^(\s*(?:[-*+]\s+)?)(.*)$/su.exec(everySignSeen(line)) ?? [];
   const words = outsideCode(rest, withLinks(live));

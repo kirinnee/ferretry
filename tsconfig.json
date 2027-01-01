@@ -45,6 +45,14 @@
       "durian-markdown/animation-styles.css": [
         "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-animation-styles.css"
       ],
+      // Two files the package names no entry for: the builds read them, and each of these stands in for one everywhere else.
+      "durian-markdown/react/diagram": [
+        "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-react-diagram.ts"
+      ],
+      "durian-markdown/scene": ["./packages/plugins/conversation/app/hypermedia/types/durian-markdown-scene.ts"],
+      "durian-markdown/diagram-styles.css": [
+        "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-diagram-styles.css"
+      ],
       "durian-markdown/late-styles.css": [
         "./packages/plugins/conversation/app/hypermedia/types/durian-markdown-late-styles.css"
       ],

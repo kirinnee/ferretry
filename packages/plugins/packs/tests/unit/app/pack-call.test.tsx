@@ -27,6 +27,9 @@ mockUi({
     <pre>{calls[0]?.use.name}</pre>
   ),
   useReferenceSurface: () => ({}),
+  WrittenBy: ({ ferret, children }: { ferret: string | undefined; children: ReactNode }): ReactNode => (
+    <div data-written-by={ferret}>{children}</div>
+  ),
   cn: (...parts: unknown[]) => parts.filter(Boolean).join(' '),
 });
 // The task is loaded after the seam is mocked.
@@ -404,4 +407,16 @@ describe('a wait no card started, and a recommendation', () => {
       'Nothing can run it here now.',
     );
   });
+});
+
+test('a result is the helper’s own words, whose files are the helper’s; the brief is the lead’s', async () => {
+  const collected = { state: 'done', value: { status: 'completed', summary: 'Look.', stopped: false } } as const;
+  const writer = (card: HTMLElement, words: string) =>
+    card.querySelector(words)?.closest('[data-written-by]')?.getAttribute('data-written-by');
+  const card = await show(start({ collected }));
+  expect(writer(card, '.fy-pack-result-body')).toBe('mvnadia-1');
+  expect(card.querySelectorAll('[data-written-by]')).toHaveLength(1);
+  await view?.unmount();
+  const waited = await show({ kind: 'wait', id: 'mvnadia-1', progress: collected } as PackCall);
+  expect(writer(waited, '.fy-pack-result-body')).toBe('mvnadia-1');
 });

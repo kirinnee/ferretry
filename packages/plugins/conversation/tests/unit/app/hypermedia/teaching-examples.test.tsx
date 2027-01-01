@@ -8,7 +8,7 @@
  * Drawn for real in happy-dom over the fake reference surface.
  */
 import { describe, expect, it } from 'bun:test';
-import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
@@ -56,12 +56,15 @@ const DRAWN_FENCES: Readonly<Record<string, string>> = {
   editor: 'editor',
   tierlist: 'tierlist',
   alignment: 'alignment',
-  mermaid: 'mermaid',
+  graph: 'graph',
+  sequence: 'sequence',
+  state: 'state',
+  chart: 'chart',
   animation: 'animation',
 };
 
 /** The words of a fence Durian reads as a part but the app holds as code: never taught. */
-const HELD_FENCES = ['chart', 'codewalk'] as const;
+const HELD_FENCES = ['codewalk'] as const;
 
 /** The containers the guide teaches, by their opening line, and the block type each becomes. */
 const CONTAINERS: Readonly<Record<string, string>> = { ':::tabs': 'tabs', ':::accordion': 'accordion' };
@@ -84,15 +87,9 @@ const drawnParts = (example: Example): readonly string[] => [
 /** The message an example stands for. */
 const messageOf = (example: Example): string => (firstWord(example.info) === 'md' ? example.body : example.text);
 
-/** The fake surface, lending the one door a mermaid step is drawn through (the sandbox itself is Chromium evidence). */
-const surface = (): ReferenceSurface => ({
-  ...fixture().surface,
-  fences: { draw: (): ReactNode => <div data-fy-render-type="mermaid">drawn</div> },
-});
-
 const draw = async (text: string) => {
   const tree = inShell(
-    <ReferenceSurfaceProvider surface={surface()}>
+    <ReferenceSurfaceProvider surface={fixture().surface}>
       <HypermediaProse text={text} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode;
@@ -113,14 +110,13 @@ describe('the guide teaches the parts the app draws', () => {
     expect(bodies).toContain('@step');
   });
 
-  it('never teaches a part the app holds as code: no fence, no section for a Durian chart or a code walk', () => {
+  it('never teaches a part the app holds as code: no fence, no section for a code walk, nothing named mermaid', () => {
     for (const held of HELD_FENCES) {
       expect(FENCES.map(each => firstWord(each.info))).not.toContain(held);
       expect(RENDER_GUIDE_SECTION).not.toContain(`### ${held}\n\nA \`${held}\` fence`);
     }
     expect(RENDER_GUIDE_SECTION).not.toContain('### codewalk');
-    // The chart that draws is the fy-render chart, named as one.
-    expect(RENDER_GUIDE_SECTION).toContain('An `fy-render` block of `type: chart`');
+    expect(RENDER_GUIDE_SECTION).not.toMatch(/mermaid|type: chart/iu);
   });
 
   it('says of no part it teaches that the app shows it as code', () => {
@@ -161,8 +157,8 @@ describe('every example of the guide passes `fy render check` and draws', () => 
       const types = doc.blocks.map(block => block.type);
       expect(types).not.toContain('error');
       {
-        // Mermaid is a host block of ours, not a part of Durian's; a whole message that cites sources also holds the references list.
-        const expected = drawnParts(example).map(part => (part === 'mermaid' ? 'host' : part));
+        // A whole message that cites sources also holds the references list.
+        const expected = [...drawnParts(example)];
         if (firstWord(example.info) === 'md' && example.body.includes('references')) expected.push('references');
         expect(expected).not.toEqual([]);
         for (const part of expected) expect(types).toContain(part as never);
@@ -180,13 +176,12 @@ describe('every example of the guide passes `fy render check` and draws', () => 
         );
       expect(container.querySelector('.dh-doc')).not.toBeNull();
       expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();
-      if (word === 'mermaid') expect(container.querySelector('.dh-doc [data-fy-render-type="mermaid"]')).not.toBeNull();
-      else {
-        for (const part of drawnParts(example).filter(each => each !== 'mermaid'))
-          expect(container.querySelector(`.dh-doc [data-dh-part="${part}"]`)).not.toBeNull();
-        if (word === 'md' && example.body.includes('references'))
-          expect(container.querySelector('.dh-doc .cite-mark, .dh-doc .refs-item')).not.toBeNull();
-      }
+      // A part with a chunk of its own is drawn a moment after the text.
+      for (const part of drawnParts(example))
+        await settleUntil(() => container.querySelector(`.dh-doc [data-dh-part="${part}"]`) !== null, part, interact);
+      expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();
+      if (word === 'md' && example.body.includes('references'))
+        expect(container.querySelector('.dh-doc .cite-mark, .dh-doc .refs-item')).not.toBeNull();
       await unmount();
     });
   }

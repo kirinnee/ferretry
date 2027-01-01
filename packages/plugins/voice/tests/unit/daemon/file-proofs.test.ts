@@ -214,11 +214,14 @@ describe('proving a file against its pin, once', () => {
     await writeFile(join(root, NAME), bytes);
     const kept = store();
     const slept: number[] = [];
+    // Too fresh until it was waited for, and not for 15 ms of a busy machine's own time.
+    const made = parts(bulk(), kept.port);
     const proofs = new FileProofs({
-      ...parts(bulk(), kept.port, { settledAfterMs: 15 }),
+      ...made,
+      identity: async name => (slept.length === 0 ? undefined : await made.identity(name)),
       sleep: async ms => {
-        slept.push(ms);
         await Bun.sleep(ms);
+        slept.push(ms);
       },
     });
     await proofs.proved(NAME, pin.sha256, await handleOf(NAME));

@@ -65,11 +65,10 @@ const PLAN = [
   '</svg>',
 ].join('\n');
 const DRAWING = [
-  '```mermaid',
-  'flowchart TD',
-  '  A[Before sunrise] --> B[Is the bed dry?]',
-  '  B --> C[Water it]',
-  '  %% Never at noon.',
+  '```state title="When to water"',
+  '[start] -> dry',
+  'dry -> wet "before sunrise"',
+  'wet -> dry "a day of sun"',
   '```',
 ];
 const texts = Array.from({ length: PAGES }, (_, index) => {
@@ -257,12 +256,23 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'drawn-390');
   // A diagram is drawn when it comes near the screen, so the reader goes there.
   await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'center' }));
-  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  await page.locator('[data-page-drawing] .scn svg').first().waitFor({ timeout: 60_000 });
   const drawnWidths = await page
     .locator('[data-page-picture] img')
     .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
   expect(drawnWidths).toEqual([320]);
-  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  // What a drawing was made of is a press away, and no yes waits for it.
+  // Its sign is small on a phone too, and a finger has its 44 px around it.
+  const sign = page.locator('[data-page-drawing] button.fy-page-source__sign');
+  const seen = (await sign.boundingBox()) ?? { width: 0, height: 0 };
+  expect([seen.width, seen.height]).toEqual([24, 24]);
+  const near = await sign.evaluate(each => {
+    const { left, top } = each.getBoundingClientRect();
+    return [-9, 33].map(off => each.contains(document.elementFromPoint(left + 12, top + off)));
+  });
+  expect(near).toEqual([true, true]);
+  await sign.click();
+  expect(await page.locator('[data-page-drawing] [data-source="asked"]').innerText()).toContain('a day of sun');
   expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
     'The bed stands north to south.',
   );

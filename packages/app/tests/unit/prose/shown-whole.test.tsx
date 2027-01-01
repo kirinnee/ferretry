@@ -48,6 +48,7 @@ describe('the signs a page must show', () => {
       ['~~~ts\n# a \\*\n~~\n~~~\n# b', '#a\\*~~b'],
       ['```a`b', '```a`b'],
       ['#nohead -', '#nohead-'],
+      ['the _old_ *red\\_one* a_b _c_d __e__ _f\\_', 'theoldred_onea_b_c_d__e___f_'],
     ] as const)
       expect(signsOf(written).replaceAll(/\s/gu, '')).toBe(signs);
   });

@@ -173,7 +173,7 @@ function QueueBody({
         data-queue-clamped={clamped && !open ? '' : undefined}
         id={bodyId}
       >
-        {text.trim() === '' ? null : <QueueProse text={text} />}
+        {text.trim() === '' ? null : <QueueProse from={row.senderId} own={row.sender === undefined} text={text} />}
       </div>
       {clamped ? (
         <button

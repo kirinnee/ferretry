@@ -14,8 +14,8 @@ const RENDER_GUIDE_HEADING = '## Guide for agents';
 
 /**
  * Every topic `fy render guide <topic>` answers, in the order the overview lists them: the parts the app draws, the
- * human/LLM text, the references and the parts in a file first, then the `fy-render` types (charts, pictures, media, maps, live tasks).
- * A part the app holds as code (Durian's `chart`, the `codewalk`) is not a topic: `chart` is the `fy-render` chart.
+ * human/LLM text, the references, the parts in a file and the files a text shows first, then what only a chat message draws (`fy-render`).
+ * The `codewalk`, which the app shows as code, is no topic.
  */
 export const RENDER_GUIDE_TOPICS = [
   'terminal',
@@ -25,18 +25,20 @@ export const RENDER_GUIDE_TOPICS = [
   'tierlist',
   'alignment',
   'tabs',
-  'mermaid',
-  'human',
+  'graph',
+  'sequence',
+  'state',
   'chart',
+  'human',
   'references',
   'files',
-  'svg',
-  'html',
-  'map',
   'image',
   'video',
   'audio',
   'pdf',
+  'map',
+  'svg',
+  'html',
   'lottie',
   'task',
   'board',
@@ -46,7 +48,7 @@ export const RENDER_GUIDE_TOPICS = [
 type RenderGuideTopic = (typeof RENDER_GUIDE_TOPICS)[number];
 
 /**
- * Which `###` section answers a topic. `image`, `video`, `audio` and `pdf` share `media`: they name bytes the same
+ * Which `###` section answers a topic. `image`, `video`, `audio`, `pdf` and `map` share `media`: they name bytes the same
  * way, and the doc keeps one section for the four; `task` and `board` share `task`, which names tasks.
  */
 const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
@@ -57,14 +59,16 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   tierlist: 'tierlist',
   alignment: 'alignment',
   tabs: 'tabs',
-  mermaid: 'mermaid',
+  graph: 'graph',
+  sequence: 'sequence',
+  state: 'state',
   human: 'human',
   chart: 'chart',
   references: 'references',
   files: 'files',
   svg: 'svg',
   html: 'html',
-  map: 'map',
+  map: 'media',
   image: 'media',
   video: 'media',
   audio: 'media',

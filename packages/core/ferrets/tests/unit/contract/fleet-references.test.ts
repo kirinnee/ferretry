@@ -113,6 +113,48 @@ describe('the fleet a text is proved against', () => {
   });
 });
 
+describe('the files a text shows', () => {
+  const asking = () => {
+    const asked: (Record<string, unknown> | undefined)[] = [];
+    const client = {
+      call: async (route: string, request?: Record<string, unknown>) => {
+        if (route === 'GET /v1/ferrets') return LIST;
+        asked.push({ route, ...request });
+        return { base64: 'AAEC', size: 3 };
+      },
+    } as unknown as FleetClient;
+    return { asked, client, store: new FleetNames(portsOf(client)) };
+  };
+  const read = async (client: FleetClient, store: FleetNames, path: string, folder: 'media' | 'workspace') =>
+    await fieldsFor(store, 'zoe', client).media?.read({ folder, path }, new AbortController().signal);
+
+  it('are read as files of the ferret whose text it is, from its media folder or its own', async () => {
+    const { asked, client, store } = asking();
+    expect(await read(client, store, 'bed.png', 'media')).toEqual({ bytes: new Uint8Array([0, 1, 2]) });
+    expect(asked[0]).toMatchObject({
+      params: { ferretId: 'zoe' },
+      query: { path: 'bed.png', format: 'base64', scope: 'media' },
+    });
+    await read(client, store, 'pictures/bed.png', 'workspace');
+    // Neither needs the list of ferrets; a path from the root of the disk does, and only inside this ferret's folder.
+    expect(store.state()).toBe('unread');
+    await read(client, store, '/work/zoe/pictures/bed.png', 'workspace');
+    expect(asked.slice(1).map(each => (each?.query as { path?: string } | undefined)?.path)).toEqual([
+      'pictures/bed.png',
+      'pictures/bed.png',
+    ]);
+    expect(await read(client, store, '/work/kai/bed.png', 'workspace')).toHaveProperty('refused');
+    expect(asked).toHaveLength(3);
+  });
+
+  it('are lent by one object, however often the page is built again, and by none without a ferret', () => {
+    const { client, store } = asking();
+    expect(fieldsFor(store, 'zoe', client).media).toBe(fieldsFor(store, 'zoe', client).media as never);
+    expect(fieldsFor(store, 'kai', client).media).not.toBe(fieldsFor(store, 'zoe', client).media as never);
+    expect(fieldsFor(store, undefined, client).media).toBeUndefined();
+  });
+});
+
 describe('a ferret started after the list was read', () => {
   const NEW = { id: 'nia', name: 'nia', state: 'working', folder: '/work/nia' };
 
