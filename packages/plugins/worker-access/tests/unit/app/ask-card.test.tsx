@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { footButtons, interact, mount, must } from '@ferretry/app/testing';
-import { signedChallenge } from '@ferretry/plugin-remotes/contract';
+import { REACHES_REFUSED, signedChallenge } from '@ferretry/plugin-remotes/contract';
+import { sayReaches } from '../../../app/lib/yes.ts';
 import { workerAskKind } from '../../../app/request/ask-kind.tsx';
 import type { OpenAsk, PressAnswer, Answered } from '../../../contract/index.ts';
 import { fakePasskeys } from '../../support/passkeys.ts';
@@ -124,6 +125,20 @@ describe('the card', () => {
     expect(bad.seen).toEqual([]);
   });
 
+  test('a computer that refuses the remembered passkey: the next press offers every one again, and this device’s own line stays', async () => {
+    const key = { text: 'fyk1_word', mark: '8F2C 11D0 A94E 77B3' };
+    const passkeys = fakePasskeys({ kept: { id: 'b25l', key } });
+    const no = { kind: 'refused', sentence: 'This computer did not take that yes.' } as const;
+    const first = await card({}, { answer: no }, passkeys);
+    await first.press('Allow with passkey');
+    expect(first.text()).toContain('Press again: you can then choose another passkey.');
+    const second = await card({}, {}, passkeys);
+    await second.press('Allow with passkey');
+    expect(passkeys.asked.map(({ offered }) => offered)).toEqual([true, false]);
+    // The one that was taken is offered from now on.
+    expect(passkeys.kept()).toEqual({ id: Buffer.from('the-id').toString('base64url'), key });
+  });
+
   test('a computer that says something else of itself now gets no signature', async () => {
     const { passkeys, press, seen, text, calls } = await card(
       {},
@@ -159,6 +174,21 @@ describe('the card', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     await press('Allow with passkey');
     expect(passkeys.asked).toHaveLength(2);
+  });
+
+  test('another computer bears the name: the end of this one’s id stands beside it', async () => {
+    const { text, card: drawn } = await card({ worker: { ...ASK.worker, sign: 'AAAAAA' } });
+    expect(text()).toContain('office-box (…AAAAAA)');
+    expect(drawn.title).toContain('office-box (…AAAAAA)');
+  });
+
+  test('a line the worker would not keep is refused before the passkey is asked for', async () => {
+    const passkeys = fakePasskeys();
+    const calls: string[] = [];
+    const client = { call: async (route: string) => void calls.push(route) };
+    const said = await sayReaches(client as never, passkeys.ports, ASK.worker, 'my \u{1F469}\u200D\u{1F4BB} laptop');
+    expect(said).toEqual({ kind: 'refused', sentence: REACHES_REFUSED });
+    expect([calls, passkeys.asked]).toEqual([[], []]);
   });
 
   test('no line for what it reaches yet: it says so; another time the ferret asked for is offered', async () => {

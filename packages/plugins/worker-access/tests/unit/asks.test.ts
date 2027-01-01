@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import type { AskId } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
+import { WORKER_NAME_MAX } from '@ferretry/plugin-remotes/contract';
 import { ASK_KEY, asksOf } from '../../daemon/adapters/asks.ts';
 import { ferretsOf } from '../../daemon/adapters/ferrets.ts';
-import { PRESS, proof, settle, WILLOW, world } from '../support/world.ts';
+import { LAB, OFFICE, OTHER, PRESS, proof, settle, WILLOW, world } from '../support/world.ts';
 
 /** The question over the agenda's own stub, which refuses words the owner could not understand, and the ferrets' roster as it answers. */
 async function asked() {
@@ -32,6 +33,29 @@ describe('the question on the agenda', () => {
       title: 'Willow wants to run commands on office-box',
     });
     expect([...store.raiseKeys.keys()].every(key => key.includes(ASK_KEY))).toBe(true);
+  });
+
+  test('holds to the rules of a notice with the longest words a ferret and a computer can give', async () => {
+    const store = new StubAsksV2Store();
+    store.tellers.add('worker-access');
+    const agenda = new StubAsksV2(store, 'worker-access');
+    const given = world(undefined, asksOf(agenda));
+    given.linked.splice(
+      0,
+      2,
+      ...[OFFICE, LAB].map(id => ({
+        id,
+        name: 'n'.repeat(WORKER_NAME_MAX),
+        user: 'u'.repeat(WORKER_NAME_MAX),
+        reaches: 'reaches it '.repeat(14).trim(),
+        can: ['run'],
+        relay: true,
+      })),
+    );
+    await given.access.start();
+    // The stub refuses words that break a rule, so an answer of this kind is the proof.
+    const asked = await given.access.ask(OTHER, { worker: OFFICE, minutes: 1_440, why: 'because '.repeat(37).trim() });
+    expect(asked).toMatchObject({ kind: 'asked' });
   });
 
   test('is closed by the answer, and the ferret is told once', async () => {
