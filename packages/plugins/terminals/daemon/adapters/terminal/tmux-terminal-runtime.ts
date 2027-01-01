@@ -1,3 +1,4 @@
+import { TERMINAL_NAME_ENV, terminalNameOf } from '@ferretry/core-ferrets/contract';
 import type { TerminalSize } from '../../../contract/index.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../lib/terminal/contracts.ts';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
@@ -270,7 +271,12 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     const folder = input.openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
     const base = { ...(await this.environment()), ...agent };
     // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
-    const environment = { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
+    const environment = {
+      ...this.ownKill.into(folder, base),
+      ...this.ownKill.functions(folder),
+      // Its own name, and never a ferret's: whose hand it is in is looked up when a start is typed in it.
+      [TERMINAL_NAME_ENV]: terminalNameOf(input.ownerId, input.id),
+    };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

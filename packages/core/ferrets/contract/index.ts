@@ -4,6 +4,15 @@
  * Re-exports the kernel-bound `WorkFolders` and `AgentControl` ports Ferrets provides (spine D4).
  */
 export {
+  parseTerminalName,
+  SPEAKS_AS_HEADER,
+  TERMINAL_NAME_ENV,
+  TERMINAL_OF_FERRET_CODE,
+  TERMINAL_QUERY,
+  type TerminalHand,
+  terminalNameOf,
+} from './terminal-hand.ts';
+export {
   AGENT_CONTROL_KINDS,
   type AgentControlKind,
   AgentControlPort,

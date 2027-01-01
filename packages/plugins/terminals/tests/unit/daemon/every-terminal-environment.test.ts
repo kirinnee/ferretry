@@ -18,8 +18,9 @@ import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../supp
 import { unarmedHostFacts } from '../../support/daemon/host-facts.ts';
 
 const TOKEN = 'ghp_every_terminal_0123456789';
+/** What a launch puts in the surroundings, without the name every terminal gets (`terminal-environment.test.ts`). */
 const entries = (argv: readonly string[]): string[] =>
-  argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
+  argv.flatMap((word, at) => (argv[at - 1] === '-e' && !word.startsWith('FY_TERMINAL=') ? [word] : []));
 const opens = (tmux: ScriptedTmux): string[][] =>
   tmux.calls.filter(call => call[0] === 'new-session').map(call => entries(call));
 

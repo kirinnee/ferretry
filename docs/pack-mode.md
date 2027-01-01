@@ -445,6 +445,22 @@ With depth 2 a sub-ferret may start its own and those may not. A child counts un
 failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_reached` or
 `409 depth_exceeded`. Raising a limit is a loosening, held for the owner.
 
+## A start typed in a terminal
+
+What a ferret starts is its helper, and a terminal is no way round that. **Every terminal Ferretry opens has a name of its own** (`FY_TERMINAL`: the
+ferret it stands under and its id, never a credential). `fy start` and `fy new` send it with the start, and the daemon looks up **whose hand the
+terminal is in at that moment**:
+
+- **A ferret's**, because it opened the terminal or a person handed it over: `fy` says in one line whose helper the new ferret becomes and starts it as
+  that ferret's. `--top-level` starts nothing there and asks nobody: only the ferret's own credential can ask for the owner's yes, and no terminal
+  holds one, so the ferret asks from its own shell. It is the same for a person who types there.
+- **A person's**, because they opened it, or took it over and did not give it back: their own start, as from any shell.
+- **A terminal that is gone** is in its last known hand. Where nobody knows it any more, nothing starts and the answer says to open a new terminal.
+- **No name** (a shell outside Ferretry, a terminal opened before the update that brought this): a person's start, as before.
+
+It counts for starts alone: every other command typed there is as it was. It keeps a start from losing its lead by accident and is no wall: the
+honest limit of the shared admin token stays ([agent-tools.md](agent-tools.md)).
+
 ## A start with the owner's yes
 
 `fy new --top-level --why "<one sentence>" …` (`topLevel: true` on `POST /v1/ferrets`) asks for a new **interactive** ferret

@@ -8,13 +8,20 @@ import {
   jsonResponse,
   queryValue,
 } from '@ferretry/kernel/contract';
-import { type FerretId, START_NEVER_RAN, startFingerprintText, type StartRequest } from '../../contract/index.ts';
+import {
+  type FerretId,
+  START_NEVER_RAN,
+  startFingerprintText,
+  type StartRequest,
+  TerminalRoots,
+} from '../../contract/index.ts';
 import { agentAddressName, ambiguousAgentAddressMessage } from '../../contract/agent-address.ts';
 import { confirmRestore } from '../lib/route-security/restore.ts';
 import { conversationCopyRefusal } from '../lib/route-security/conversation-copy.ts';
 import { terminalLaunchRefusal } from '../lib/route-security/launch.ts';
 import { stateHomeLaunchRefusal } from '../lib/route-security/state-home.ts';
 import { callerIsAgent, launchOriginOf } from '../lib/ferrets/launch-origin.ts';
+import { refuseFerretsTerminal } from '../lib/ferrets/terminal-start.ts';
 import { mintLinkedAuthority } from '../lib/ferrets/linked-authority.ts';
 import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
@@ -67,6 +74,7 @@ const presserOf = ({ credential }: CallContext): AuditActor =>
 
 function register(f: FerretsContext): FeatureContribution | undefined {
   const {
+    hooks,
     registry,
     service,
     ferretTags,
@@ -214,6 +222,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const parsed = parseStartBody(json);
         const own = callerFerret(call);
         const topLevel = asksTopLevel(json);
+        if (own === undefined && !callerIsAgent(call))
+          await refuseFerretsTerminal(call, topLevel, {
+            handOf: hooks.contributions(TerminalRoots).find(entry => entry.item.handOf !== undefined)?.item.handOf,
+            nameOf: id => registry.get(id as FerretId)?.name,
+          });
         if (topLevel && parsed.parent !== undefined)
           throw new ApiError(400, 'a top-level ferret has no lead: leave the parent out', 'invalid_request');
         if (topLevel && own === undefined && callerIsAgent(call))

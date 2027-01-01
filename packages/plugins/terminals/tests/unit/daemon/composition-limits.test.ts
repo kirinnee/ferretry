@@ -168,7 +168,11 @@ it('should warn on GET /v1/cgroups/config of programs that run outside their fer
 
 const launched = (calls: (readonly string[])[]) => {
   const argv = calls.findLast(call => call[0] === 'new-session') ?? [];
-  return argv.slice(argv.indexOf('-y') + 2, argv.indexOf(';'));
+  const from = argv.indexOf('-y') + 2;
+  // Behind the size stands the one variable every terminal gets, its own name.
+  expect(argv[from]).toBe('-e');
+  expect(argv[from + 1]).toStartWith(`FY_TERMINAL=${FERRET}/`);
+  return argv.slice(from + 2, argv.indexOf(';'));
 };
 
 describe('production Terminals resource composition', () => {

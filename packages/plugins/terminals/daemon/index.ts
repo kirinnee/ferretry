@@ -1,3 +1,4 @@
+import { handOfTerminal } from './lib/terminal/hand.ts';
 /**
  * Terminals' daemon half (§2.3): ferrets' terminals to drive, the owner's viewer on them, the default place ferrets
  * run (`runners:tmux`), and the guarded write the Vault types an owner's value through (`input.targets:terminal`).
@@ -467,7 +468,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       agentOwnKill,
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
-  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
+  const surfaceEvents = new StateSurfaceEvents(kernel.state, terminalsState, endedPanes);
+  const control = new SurfaceControl(surfaceEvents, { now: nowMs });
   const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
   const service = new ManagedTerminalService(
     runtime,
@@ -1179,6 +1181,15 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             roots: async () => await service.roots(),
             withRemoval: async <T>(path: string, remove: () => Promise<T>): Promise<T> =>
               await worktrees.withRemoval(path, remove),
+            handOf: async (name: string) =>
+              await handOfTerminal(
+                {
+                  terminal: async (owner, id) => await service.known(owner, id),
+                  view: async owner => await control.view(owner, 'terminal'),
+                  history: async owner => await surfaceEvents.history(owner),
+                },
+                name,
+              ),
           },
         },
       ],

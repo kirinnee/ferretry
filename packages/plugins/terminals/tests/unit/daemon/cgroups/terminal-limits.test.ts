@@ -58,8 +58,8 @@ function build() {
   return { received, create };
 }
 
-/** The words tmux was given to run in the new session: everything between `new-session`'s size flags and the first `;`. */
-const launched = (argv: readonly string[]): readonly string[] => argv.slice(argv.indexOf('30') + 1, argv.indexOf(';'));
+/** The words tmux was given to run in the new session: everything between the terminal's own name, its one variable here, and the first `;`. */
+const launched = (argv: readonly string[]): readonly string[] => argv.slice(argv.indexOf('-e') + 2, argv.indexOf(';'));
 
 describe('a terminal an agent opens', () => {
   it('should start inside the fleet slice with the ferret’s caps, through the same planner as the harness', async () => {

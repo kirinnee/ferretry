@@ -17,6 +17,10 @@ const PREVIEW_ENV = {
   FY_URL: 'http://127.0.0.1:7458',
 };
 
+/** The one entry every terminal gets: its own name, the ferret it stands under and its id. */
+const NAMED = /^FY_TERMINAL=[^/]+\/[0-9a-f]{12}$/u;
+const ITS_NAME = 'FY_TERMINAL=session-a/0123456789ab';
+
 const entries = (argv: readonly string[]): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === '-e' ? [word] : []));
 
@@ -44,12 +48,14 @@ describe('the terminal environment: the runtime', () => {
 
       const argv = tmux.calls[0] as readonly string[];
       expect(argv[0]).toBe('new-session');
-      expect(entries(argv)).toEqual(Object.entries(PREVIEW_ENV).map(([name, value]) => `${name}=${value}`));
-      // the shell, last before the chained commands, is never a joined string
-      expect(argv.slice(argv.indexOf('30') + 1 + 2 * Object.keys(PREVIEW_ENV).length, argv.indexOf(';'))).toEqual([
-        '/bin/sh',
-        '-l',
+      expect(entries(argv)).toEqual([
+        ...Object.entries(PREVIEW_ENV).map(([name, value]) => `${name}=${value}`),
+        ITS_NAME,
       ]);
+      // the shell, last before the chained commands, is never a joined string
+      expect(argv.slice(argv.indexOf('30') + 1 + 2 * (Object.keys(PREVIEW_ENV).length + 1), argv.indexOf(';'))).toEqual(
+        ['/bin/sh', '-l'],
+      );
     }
   });
 
@@ -68,14 +74,20 @@ describe('the terminal environment: the runtime', () => {
     current = { B: '2' };
     await runtime.create(create);
 
-    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['A=1']);
-    expect(entries(tmux.calls[1] as readonly string[])).toEqual(['B=2']);
+    expect(entries(tmux.calls[0] as readonly string[])).toEqual(['A=1', ITS_NAME]);
+    expect(entries(tmux.calls[1] as readonly string[])).toEqual(['B=2', ITS_NAME]);
   });
 
-  it('adds no -e at all when nothing is configured', async () => {
+  it('adds its own name alone when nothing is configured, and never a configured one in its place', async () => {
     const tmux = new ScriptedTmux();
     await new TmuxTerminalRuntime(tmux, () => 1_000, { shell: async () => '/bin/sh' }).create(create);
-    expect((tmux.calls[0] as readonly string[]).includes('-e')).toBe(false);
+    expect(entries(tmux.calls[0] as readonly string[])).toEqual([ITS_NAME]);
+    const other = new ScriptedTmux();
+    const forged = () => ({ FY_TERMINAL: 'another/0' });
+    await new TmuxTerminalRuntime(other, () => 1_000, { shell: async () => '/bin/sh' }, undefined, forged).create(
+      create,
+    );
+    expect(entries(other.calls[0] as readonly string[])).toEqual([ITS_NAME]);
   });
 });
 
@@ -114,7 +126,7 @@ describe('the terminal environment: the daemon reads the file live', () => {
     host.setConfig('terminals.yaml', { environment: { ONLY: 'x' } });
     as('owner');
     await host.request('POST', `/v1/ferrets/${FERRET}/terminals`, { body: {} });
-    expect(lastOpen(tmux)).toEqual(['ONLY=x']);
+    expect(lastOpen(tmux)).toEqual(['ONLY=x', expect.stringMatching(NAMED)]);
     await host.stop();
   });
 
@@ -125,7 +137,7 @@ describe('the terminal environment: the daemon reads the file live', () => {
     const opened = await host.request('POST', `/v1/ferrets/${FERRET}/terminals`, { body: {} });
 
     expect(opened.status).toBe(201);
-    expect(lastOpen(tmux)).toEqual([]);
+    expect(lastOpen(tmux)).toEqual([expect.stringMatching(NAMED)]);
     await host.stop();
   });
 });

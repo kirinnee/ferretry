@@ -12,6 +12,7 @@ import type { Environment } from './credential.ts';
 
 /**
  * - `FY_SESSION_ID`: the ferret this process runs inside (`fy pack`, `fy task --mine`, `fy instructions`).
+ * - `FY_TERMINAL`: the name of the terminal it was typed in, sent with a start alone.
  * - `FY_SESSION_MODE`, `FY_SUB_FERRET`, `FY_HYPERMEDIA`, `FY_PACK`, `FY_AGENDA`, `FY_BROWSER_STEALTH`, `FY_LEARNING_PASSIVE`: the launch switches
  *   `fy instructions` reports, the same variables the runtime wrapper composed the appended prompt from.
  * - `PWD`: where `fy` was run, for a folder typed relative to it (`fy pack <folder>`). It is NOT copied from the
@@ -20,6 +21,7 @@ import type { Environment } from './credential.ts';
  */
 const PLUGIN_ENV_NAMES = [
   'FY_SESSION_ID',
+  'FY_TERMINAL',
   'FY_SESSION_MODE',
   'FY_SUB_FERRET',
   'FY_HYPERMEDIA',
