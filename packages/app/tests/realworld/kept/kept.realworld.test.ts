@@ -501,7 +501,26 @@ for (const road of ROADS)
                     painted.disconnect();
                     const row = document.querySelector('[data-kept-early]');
                     const line = row === null ? undefined : Math.round(row.getBoundingClientRect().top);
-                    if (line !== undefined && seen.lines.at(-1) !== String(line)) seen.lines.push(String(line));
+                    if (line !== undefined && seen.lines.at(-1) !== String(line)) {
+                      seen.lines.push(String(line));
+                      const names = [...document.querySelectorAll<HTMLElement>('[data-transcript-row]')].filter(each => {
+                        const at = each.getBoundingClientRect();
+                        return at.height > 0 && at.bottom > edge.top && at.top < edge.bottom;
+                      });
+                      const trace = ((globalThis as unknown as { keptTrace?: string[] }).keptTrace ??= []);
+                      if (trace.length < 16)
+                        trace.push(
+                          `line ${line} scroll ${Math.round(box.scrollTop)}/${Math.round(box.scrollHeight)} box ${Math.round(edge.top)}-${Math.round(edge.bottom)} | ` +
+                            names
+                              .slice(0, 9)
+                              .map(each => {
+                                const at = each.getBoundingClientRect();
+                                const mouse = each.matches(':hover') || each.querySelector(':hover') !== null ? '*' : '';
+                                return `${mouse}${each.hasAttribute('data-kept-early') || each.querySelector('[data-kept-early]') !== null ? 'L' : ''}${Math.round(at.top)}+${Math.round(at.height)}`;
+                              })
+                              .join(' '),
+                        );
+                    }
                   });
                   painted.observe(document.documentElement);
                 }
@@ -540,6 +559,8 @@ for (const road of ROADS)
                 below: (box?.scrollHeight ?? 0) - (box?.scrollTop ?? 0) - (box?.clientHeight ?? 0),
               };
             });
+            for (const each of await page.evaluate(() => (globalThis as unknown as { keptTrace?: string[] }).keptTrace ?? []))
+              console.log(`KEPT-TRACE ${round} ${each}`);
             // Left at that line and opened again: the same words stand at the same height.
             await step(lead);
             await sleep(1000);
