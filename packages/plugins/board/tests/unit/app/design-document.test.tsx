@@ -800,6 +800,37 @@ describe('what is new for the reader', () => {
     expect(find('[data-read-count]').textContent).toBe('You have read all 3 pages.');
   });
 
+  it('counts nothing on the version this device read before until the machine has said which one counts', async () => {
+    const older = design(3, { a: 'old' });
+    const w = world(design(4, { a: 'new' }, { reads: [{ page: 'a', sha: sha('old'), at: AT }] }), ['old', 'new']);
+    w.before = older;
+    w.late = true;
+    await show(w);
+    expect(find('.fy-work-doc__text').textContent).toContain('old');
+    // The whole page is in sight at once, and stays there.
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await w.release();
+    await settle();
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:new']);
+  });
+
+  it('counts a page of the kept version once, when the machine has said that it still counts', async () => {
+    const w = world(design(3, { a: 'a' }), ['a']);
+    w.before = w.now as DesignView;
+    w.late = true;
+    await show(w);
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await w.release();
+    await settle();
+    await eyes.end(true);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
+  });
+
   it('counts no page that did not stand there whole, and a new version asks only for the pages that are new', async () => {
     const reads = [{ page: 'a', sha: sha('a'), at: AT }];
     const w = world(design(3, { a: 'a', b: 'b' }, { reads }), ['a', 'b', 'c']);

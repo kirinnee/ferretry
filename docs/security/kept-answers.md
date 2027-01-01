@@ -7,7 +7,8 @@ summary: What the app keeps of the last answer of a settings or options page, so
 
 A page that was open before draws what the machine last answered in the turn it is opened, and asks the machine again behind it. The new
 answer takes the place of the kept one only where it differs, so nothing jumps. The Options of a ferret, its Move page, the runtimes, the
-skills, the lessons and the settings of the MCP servers do it (`useKeptRead` in `packages/app/src/kept/use-kept-read.ts`).
+skills, the lessons and the settings of the MCP servers do it (`useKeptRead` in `packages/app/src/kept/use-kept-read.ts`), and so do the
+designs of a task: until the machine has said which version counts, no yes is taken on the kept one and no page of it counts as read.
 
 **Where an answer may rest is decided by its route alone** (`packages/app/src/kept/kept-rule.ts`); no page decides it:
 
@@ -33,8 +34,8 @@ runtime's name, a move), a field follows the machine's answer until the person t
 device or is not the machine paired, and when the standing of a plugin there changes. One answer goes alone when the machine says that this
 device may not read it or that the thing is gone, and when something at its address was changed from here: a read of that address that was
 under way beside the change is not kept either. (An address asked with a question behind it, like `?names=1`, is another answer: the change
-does not take it along, and the page that made the change asks for it anew.) A read that fails for another reason leaves the old answer on the screen, and the page says that it could
-not be read again.
+does not take it along, and the page that made the change asks for it anew.) A read that fails for another reason leaves the old answer
+on the screen, and the page says that it could not be read again.
 
 **Bounded per machine** (`packages/app/src/kept/kept-answers.ts`): 256 answers and 8 million characters in the page, the longest unread go
 first; an answer over 512 thousand characters is not kept, and an older copy of it goes. On the device the bounds of the held reads hold.
