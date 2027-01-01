@@ -5,7 +5,7 @@ import { WORKER_REAL_FILES, workerCommandsRealExemption } from '../../validate/w
 import { areaOf, type ImportEdge, importsOf } from '../lib/imports.ts';
 import { loadWorkspace, sourceFiles, type WorkspacePackage } from '../lib/workspace.ts';
 
-/** Three integration files of the command line may import four files of Remotes. A fifth file, or another test, turns this red, and so does one they no longer import. */
+/** Two integration files of the command line may import four files of Remotes. A fifth file, or another test, turns this red, and so does one they no longer import. */
 const ws = loadWorkspace(resolve(import.meta.dir, '../../..'));
 const pkgOf = (name: string): WorkspacePackage => {
   const found = ws.byName(name);
