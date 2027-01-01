@@ -1,0 +1,55 @@
+{
+ "name": "A walk with three logins",
+ "on": {
+  "push": {
+   "branches": [
+    "nixreal/fourpub2"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "fail": {
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "row": [
+      "four",
+      "fourgood"
+     ]
+    }
+   },
+   "runs-on": "ubuntu-24.04",
+   "timeout-minutes": 30,
+   "env": {
+    "FY_RELAY_DIRECTORY_ORIGIN": "off",
+    "ROW": "${{ matrix.row }}"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+     "with": {
+      "ref": "bffba86e83589c7ddaaec43b1554023a0cc786bb",
+      "persist-credentials": false
+     }
+    },
+    {
+     "name": "The walk",
+     "run": "set +e\nsudo npm i -g bun >/dev/null 2>&1; bun --version\ncommand -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }\nbun install --frozen-lockfile 2>&1 | tail -1\nbash scripts/local/gen.sh 2>&1 | tail -1\necho H4sIAAAAAAAAA5VTS0/bQBC+8yu+rtrGBidWOVWxEglBQEgIKlJOGMGyHscrnF1rd1wT0fz3auMEyqFV69PY32PG80hTuNZAG3BF4MrZTnZyBVWRerItw5Y9Qp7hyf0gN4YEV9oVqO1CmwTSFJBQtWyLYCEZZAoPybBGEazpifCkrCnQVboOPEIZAi9XHt7u6WVjHeMFjmRxqmuar4xK0DnNtHvFGqWzSwhjCxqXXmRQ1njGHBOIRqonuSCfNnW70ManrjWsl+TTUL1PfduEFOmrqmkZE0TlGJ6dNosE8i183IUxJlO8bCVB8HuB0RwHKBOIlsuvIs6gS0Q88k2tOZLxqCaz4AofJhMcxn1/YajDzDnrImFs36QxBA4g4+z9/+7ceeSoqaWiSCaINgU9xnGGdbbXtBwJ7uxw02M/7KyrixF7kUDQ86alvGoIFwG+lEvCBINSO88D/MSgn8kg+z96CDcrMMhE/PcaJrjd6pNX+V32JyTZ+d69GXvldMNUDCvpDHm/Ncb2eaBnUsjFx5fGWRXw8OGb5Gqdi3dEJT0F4vHF0c3J7H4+O765ns2/X10fnc3uj68uT8/P7k/Or3MRzmE/7Uvaj8NIbzEsNzketVmnpdT1sIdzgbssLLNBIZlw8MljOn2j9qyhZ+nY5yIDqcoiFxTmP8ZSFoS2ScJB+e2ZKGkQ9mKjyQWmnw8z0LNmfMlQamQZyEv1kOTm33oQZ3theW1No9ouIsGVI+qT+QD+AkRFCHoEBAAA | base64 -d | gunzip > third.ts; bun third.ts || exit 1\necho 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 | base64 -d | gunzip > packages/plugins/runtimes/tests/sit/zz-fail.sit.test.ts\ngit rev-parse HEAD\ntimeout 1200 bun test --config=bunfig.sit.toml --timeout 1000000 packages/plugins/runtimes/tests/sit/zz-fail.sit.test.ts > /tmp/walk.txt 2>&1; rc=$?\ngrep -a 'WALK\\|error:\\|pass$\\|fail$' /tmp/walk.txt | cut -c1-2800\nexit $rc\n"
+    },
+    {
+     "if": "always()",
+     "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+     "with": {
+      "name": "fail-${{ matrix.row }}",
+      "path": "/tmp/walk.txt",
+      "retention-days": 2,
+      "if-no-files-found": "error"
+     }
+    }
+   ]
+  }
+ }
+}
