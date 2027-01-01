@@ -1,6 +1,7 @@
 /** The agents' folder over this plugin's own kernel-made `downloads` root: `<home>/state/git-accounts/downloads`. */
 import type { FencedPath, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { FERRET_SETTINGS_NAME, type SettingsFolder } from '../features/launch/ferret-settings.ts';
 import { CLOSED_PUSHES_FILE } from '../lib/closed-pushes.ts';
 
 type RunRoot = Pick<
@@ -70,6 +71,11 @@ export function rootRunFolder(root: RunRoot): RunFolder {
   };
 }
 
+/** The programs every pane's `PATH` starts with; the folder takes no other name. */
+const SHIMS: ReadonlySet<string> = new Set(['shims/gh', 'shims/git-ssh', 'shims/git-refuse-to-sign']);
+/** More than any settings file this plugin writes; a larger one is not read. */
+const MOST_SETTINGS = 1024 * 1024;
+
 /**
  * Shim repair owns two EXACT scopes under agent-homes, separate from downloads; beside them lies ONE file, the closed pushes. Each base is checked against the
  * home anchor; a symlink to a sibling is refused. Removing the config is ONE descriptor-relative tree removal,
@@ -99,7 +105,7 @@ export function rootGhShimFolder(roots: Pick<RootsPort, 'root'>): RunFolder {
         await managed.publish(locate(managed, name), new TextEncoder().encode(text), { mode });
         return;
       }
-      if (name !== 'shims/gh' && name !== 'shims/git-ssh') throw new Error('git-accounts: unexpected shim name');
+      if (!SHIMS.has(name)) throw new Error('git-accounts: unexpected shim name');
       await shims.publish(locate(shims, name.slice('shims/'.length)), new TextEncoder().encode(text), { mode });
     },
     emptyDirectory: async (name, mode) => {
@@ -113,6 +119,36 @@ export function rootGhShimFolder(roots: Pick<RootsPort, 'root'>): RunFolder {
         await config.makeDirectory(locate(config), { mode });
         await managed.setMode(locate(config), mode);
       });
+    },
+  };
+}
+
+/** The ferrets' own settings files, in the same private folder as the closed pushes: one plain file each, written whole or not at all. */
+export function rootSettingsFolder(roots: Pick<RootsPort, 'root'>): SettingsFolder {
+  const managed = roots.root('agent-homes', { subfolder: 'gh' });
+  const base = managed.resolve('.');
+  if (!base.ok) throw new Error('git-accounts: the Git settings folder could not be located');
+  const path = base.value.replace(/\/\.?$/u, '') as FencedPath;
+  const at = (name: string): FencedPath => {
+    if (!FERRET_SETTINGS_NAME.test(name)) throw new Error('git-accounts: unexpected settings name');
+    return `${path}/${name}` as FencedPath;
+  };
+  return {
+    path,
+    isPrivate: async () => {
+      // The folder as the root itself spells it, as `rootGhShimFolder` does.
+      await managed.makeDirectory(base.value, { mode: 0o700 });
+      return (await managed.checkPrivateChain(base.value)).ok;
+    },
+    read: async name => {
+      const file = await managed.lstat(at(name));
+      if (file === undefined) return undefined;
+      // A link, a folder or a socket in its place is never followed or written through.
+      if (file.kind !== 'file') throw new Error('git-accounts: not a settings file');
+      return await managed.readText(at(name), MOST_SETTINGS);
+    },
+    publish: async (name, text, mode) => {
+      await managed.publish(at(name), new TextEncoder().encode(text), { mode });
     },
   };
 }

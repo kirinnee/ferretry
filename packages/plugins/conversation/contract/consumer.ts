@@ -20,6 +20,9 @@ export const TOPICS_PLUGIN = 'topics';
 /** The one consumer that may send Terminals' notice (a terminal the owner closed). */
 export const TERMINALS_PLUGIN = 'terminals';
 
+/** The one consumer that may send Git accounts' notice (the account of a ferret that runs was taken away). */
+export const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
+
 /**
  * Conversation as ONE consumer sees it (§7.4): the kernel builds this once per plugin that needs the port
  * (`perNeeder`), from that plugin's manifest id, so the id is not something a caller passes or can swap for another's.
@@ -27,6 +30,7 @@ export const TERMINALS_PLUGIN = 'terminals';
  * - `{ kind: 'agenda' }` on `send` is accepted only from Agenda's own plugin, by the same rule.
  * - `{ kind: 'loops' }` on `send` is accepted only from the loops plugin, by the same rule.
  * - `{ kind: 'terminals' }` on `send` is accepted only from the terminals plugin, by the same rule.
+ * - `{ kind: 'git-accounts' }` on `send` is accepted only from the git-accounts plugin, by the same rule.
  * - `{ kind: 'board' }` on `send` is accepted only from the board plugin, by the same rule.
  * - `{ kind: 'warden' }` on `send` and `resubmitStuck` is accepted only from the Warden's own plugin. Any other
  *   consumer naming it is refused `forbidden` BEFORE the core is called, so nothing is typed, recorded or read, and a
@@ -47,6 +51,7 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
   const loops = consumer === LOOPS_PLUGIN;
   const terminals = consumer === TERMINALS_PLUGIN;
   const board = consumer === BOARD_PLUGIN;
+  const gitAccounts = consumer === GIT_ACCOUNTS_PLUGIN;
   const resubmit = core.resubmitStuck?.bind(core);
   // A tool call's input is the Warden's alone: any other consumer's view has no `pendingToolUse` at all.
   const { pendingToolUse: _pending, ...shared } = core;
@@ -68,7 +73,11 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
               ? Promise.resolve(err({ code: 'forbidden', message: 'only the terminals plugin may speak as Terminals' }))
               : caller.kind === 'board' && !board
                 ? Promise.resolve(err({ code: 'forbidden', message: 'only the board plugin may speak as the Board' }))
-                : core.send(ferret, caller, request),
+                : caller.kind === 'git-accounts' && !gitAccounts
+                  ? Promise.resolve(
+                      err({ code: 'forbidden', message: 'only the git-accounts plugin may speak as Git accounts' }),
+                    )
+                  : core.send(ferret, caller, request),
     ...(resubmit === undefined
       ? {}
       : {

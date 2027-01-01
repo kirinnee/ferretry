@@ -22,7 +22,7 @@ import type { RootsPort } from '@ferretry/kernel/contract';
 import { bunSpawn, nodeFs } from '@ferretry/kernel/host';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
 import { closedPushSettings } from '../../../daemon/features/launch/closed-push-settings.ts';
-import { rootGhShimFolder, rootRunFolder } from '../../../daemon/adapters/run-folder.ts';
+import { rootGhShimFolder, rootRunFolder, rootSettingsFolder } from '../../../daemon/adapters/run-folder.ts';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -114,6 +114,44 @@ describe('the agents’ folder over the downloads root', () => {
   test('a root that cannot name its own folder is refused up front', () => {
     const stub = { resolve: () => ({ ok: false, error: 'outside' }) } as never;
     expect(() => rootRunFolder(stub)).toThrow('the agent folder could not be located');
+  });
+});
+
+describe('the ferrets’ settings files over the agent-homes root', () => {
+  const NAME = 'ferret-f1.gitconfig';
+  test('beside the closed pushes, for the owner alone; read back as written', async () => {
+    const w = world();
+    const folder = rootSettingsFolder(w.roots);
+    expect(folder.path).toBe(join(w.agentHomes, 'gh'));
+    expect(await folder.isPrivate()).toBe(true);
+    expect(mode(folder.path)).toBe(0o700);
+    expect(await folder.read(NAME)).toBeUndefined();
+    await folder.publish(NAME, '[user]\n', 0o600);
+    expect(mode(join(folder.path, NAME))).toBe(0o600);
+    expect(await folder.read(NAME)).toBe('[user]\n');
+    expect(readdirSync(folder.path)).toEqual([NAME]);
+  });
+  test('a link in its place is neither read nor written through', async () => {
+    const w = world();
+    const folder = rootSettingsFolder(w.roots);
+    await folder.isPrivate();
+    const outside = join(w.home, 'outside');
+    writeFileSync(outside, 'mine');
+    symlinkSync(outside, join(folder.path, NAME));
+    await expect(folder.read(NAME)).rejects.toThrow('not a settings file');
+    await folder.publish(NAME, 'theirs', 0o600).catch(() => undefined);
+    expect(readFileSync(outside, 'utf8')).toBe('mine');
+  });
+  test('no other name; a folder others may write is not private; a root that cannot name itself is refused', async () => {
+    const w = world();
+    const folder = rootSettingsFolder(w.roots);
+    for (const name of ['closed-pushes.gitconfig', '../x', 'ferret-a/b.gitconfig', 'shims/gh'])
+      await expect(folder.publish(name, 'x', 0o600)).rejects.toThrow('unexpected settings name');
+    await folder.isPrivate();
+    chmodSync(folder.path, 0o777);
+    expect(await folder.isPrivate()).toBe(false);
+    const stub = { root: () => ({ resolve: () => ({ ok: false, error: 'outside' }) }) } as never;
+    expect(() => rootSettingsFolder(stub)).toThrow('the Git settings folder could not be located');
   });
 });
 
