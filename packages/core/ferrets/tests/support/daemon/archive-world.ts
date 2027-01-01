@@ -19,6 +19,9 @@ import {
   type FerretId,
   Harnesses,
   Runners,
+  RUNTIME_START_KEY,
+  RuntimeStart,
+  type RuntimeStartSource,
 } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { fakePacks } from '../../unit/daemon/ferrets/route-fixture.ts';
@@ -119,6 +122,20 @@ const runnerPlugin = (runner: FakeRunner) =>
     { build: () => ({ hooks: { 'runners:tmux': runner } }) },
   );
 
+const runtimesPlugin = (source: RuntimeStartSource) =>
+  implementDaemon(
+    definePlugin({
+      id: 'runtimes',
+      title: 'Runtimes (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: RuntimeStart, key: RUNTIME_START_KEY }] },
+    }),
+    { build: () => ({ hooks: { 'runtime.start:runtimes': source } }) },
+  );
+
 export interface ArchiveWorldOptions {
   /** What `retention.yaml` says for the ferret kind, as the runner would read it: hours, or off. Absent is the 72 h default. */
   readonly afterHours?: number | 'off';
@@ -130,6 +147,8 @@ export interface ArchiveWorldOptions {
   readonly boardItem?: unknown;
   /** Packs stands in, admitting every helper (a child start needs its yes, ruling #43). */
   readonly packs?: boolean;
+  /** Runtimes stands in with this source (what a named runtime starts with and serves). */
+  readonly runtimes?: RuntimeStartSource;
   /** Every `ferret.changed` the host announces lands here. */
   readonly heard?: FerretChangedPayload[];
 }
@@ -153,6 +172,7 @@ export async function archiveWorld(options: ArchiveWorldOptions = {}) {
         : [keeper('board', 'boardItem' in options ? options.boardItem : board.source())]),
       ...(options.noAgenda === true ? [] : [keeper('agenda', agenda.source())]),
       ...(options.packs === true ? [fakePacks().plugin] : []),
+      ...(options.runtimes === undefined ? [] : [runtimesPlugin(options.runtimes)]),
       ...(options.heard === undefined ? [] : [listener(options.heard)]),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
@@ -166,10 +186,15 @@ export async function archiveWorld(options: ArchiveWorldOptions = {}) {
 export async function startFerret(
   h: TestHost,
   name: string,
-  more: { readonly mode?: 'auto' | 'interactive'; readonly parent?: string } = {},
+  more: { readonly mode?: 'auto' | 'interactive'; readonly parent?: string; readonly runtime?: string } = {},
 ): Promise<FerretId> {
   const answer = await h.request('POST', '/v1/ferrets', {
-    body: { name, folder: `/work/${name}`, ...(more.mode === undefined ? {} : { mode: more.mode }) },
+    body: {
+      name,
+      folder: `/work/${name}`,
+      ...(more.mode === undefined ? {} : { mode: more.mode }),
+      ...(more.runtime === undefined ? {} : { runtime: more.runtime }),
+    },
     headers: { 'x-fy-request-id': randomUUID() },
   });
   if (answer.status !== 201) throw new Error(`start ${name}: ${String(answer.status)} ${answer.body}`);
