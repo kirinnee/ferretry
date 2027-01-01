@@ -125,6 +125,33 @@ describe('the list is the snapshot the app reads', () => {
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
   });
 
+  test('the reply of an answer carries what the raiser did with it, and nothing of that kind where it only took it', async () => {
+    const said: unknown[] = [];
+    for (const [n, taken] of [{ did: 'Started: Wren' }, 'applied' as const].entries()) {
+      const raiser = rig.service().view(`starter-${String(n)}`);
+      raiser.registerSource({ apply: async () => taken });
+      const id = await raiser.raise(
+        {
+          kind: 'choice',
+          title: 'Start it?',
+          why: 'w',
+          raisedBy: 'daemon',
+          about: { kind: 'ferret', ref: FERRET },
+          options: [{ label: 'Start' }, { label: 'Not now' }],
+        } as never,
+        { requestId: `start-${String(n)}` },
+      );
+      const reply = await send(FERRET, human, {
+        action: 'resolve',
+        id,
+        response: { kind: 'multiple-choice', choice: 'Start' },
+      });
+      expect(reply.status).toBe(200);
+      said.push((jsonBody(reply) as { did?: string }).did);
+    }
+    expect(said).toEqual(['Started: Wren', undefined]);
+  });
+
   test('an answer and a "not needed" say the id their words go to the ferret under; the giver’s device can work it out itself', async () => {
     const said: string[] = [];
     for (const [n, act] of [{ action: 'resolve' }, { action: 'dismiss' }].entries()) {
