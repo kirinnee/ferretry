@@ -1,6 +1,11 @@
 import { Component } from 'react';
 
 interface HoldLineProps {
+  /**
+   * The chat's first row and the first one on screen, in one word. Another word means that an older page came in or is shown now: the chat
+   * holds the line then itself (`transcript.tsx`, PREPEND), by the distance from the end, for the first row's own spacing changes with it.
+   */
+  readonly first: string;
   /** Which pieces are drawn, in one word: another word means that room was taken or given back in this commit. */
   readonly drawn: string;
   /** Is the reader further up? One at the end is kept there by the chat itself. */
@@ -22,7 +27,8 @@ export class HoldLine extends Component<HoldLineProps, object, Line | null> {
   #mark: HTMLSpanElement | null = null;
 
   override getSnapshotBeforeUpdate(before: HoldLineProps): Line | null {
-    if (before.drawn === this.props.drawn || !this.props.readsFurtherUp()) return null;
+    const roomOnly = before.drawn !== this.props.drawn && before.first === this.props.first;
+    if (!roomOnly || !this.props.readsFurtherUp()) return null;
     const viewport = this.#mark?.closest<HTMLElement>('.fy-transcript');
     if (viewport === undefined || viewport === null) return null;
     const edge = viewport.getBoundingClientRect().top;
