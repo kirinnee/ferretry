@@ -22,6 +22,8 @@ interface WindowProps extends SharedProps {
   readonly onLayout: () => void;
   /** The chat opens further up, at a place kept in pixels: every piece is drawn at once, or that place would be another line. */
   readonly whole: boolean;
+  /** An older page was asked for and is not on screen yet. */
+  readonly olderAsked: boolean;
   readonly readsFurtherUp: () => boolean;
   readonly scrollTo: (top: number) => void;
   readonly items: readonly TranscriptItem[];
@@ -131,6 +133,7 @@ export function TranscriptWindow({
   compaction,
   onLayout,
   whole,
+  olderAsked,
   readsFurtherUp,
   scrollTo,
   ...shared
@@ -146,6 +149,9 @@ export function TranscriptWindow({
   /** The oldest piece drawn so far; `undefined` before there are rows, `null` once nothing is waiting. */
   const [oldest, setOldest] = useState<string | null | undefined>(undefined);
   if (oldest === undefined && pieces.length > 0) setOldest(whole ? null : openingFrom(pieces, globalThis.innerHeight));
+  // The reader is near the top and an older page is on its way: the opening is over, in a step of its own before the page comes. What comes in
+  // is drawn and measured while it is held back, never guessed (`transcript-staging.ts`).
+  if ((olderAsked || stagedBefore !== null) && typeof oldest === 'string') setOldest(null);
   const scrolledAt = useRef(Number.NEGATIVE_INFINITY);
   const olderBegan = useRef(false);
   useEffect(() => {
@@ -373,7 +379,12 @@ export function TranscriptWindow({
         ref={anchor}
       />
       {output}
-      <HoldLine drawn={drawn.join('\n')} readsFurtherUp={readsFurtherUp} scrollTo={scrollTo} />
+      <HoldLine
+        drawn={drawn.join('\n')}
+        first={`${items[0]?.entry.id ?? ''}\n${stagedBefore ?? ''}`}
+        readsFurtherUp={readsFurtherUp}
+        scrollTo={scrollTo}
+      />
     </>
   );
 }

@@ -64,11 +64,18 @@ test('a row that is asked for is drawn although the older ones still wait', asyn
   expect(view.container.textContent).toContain('Invented 5.');
 });
 
-/** Every drawn piece is 1,000 px high, every kept room as high as it says; the chat is 600 px high. */
+/**
+ * Every drawn piece is 1,000 px high, every kept room as high as it says; the chat is 600 px high. The chat's first piece is 15 px lower once
+ * another stands before it (a first row has its own spacing), and a page held back takes no room.
+ */
 const layOut = (): { readonly topOf: (piece: Element) => number } => {
   const scroller = log();
   const height = (element: Element): number =>
-    element.matches('[data-transcript-piece]')
+    element.matches('[data-staged]')
+      ? 0
+      : element.matches('[data-transcript-piece="r0"]') && element.parentElement?.querySelector('[data-transcript-piece]') !== element
+      ? 985
+      : element.matches('[data-transcript-piece]')
       ? 1_000
       : element.matches('.fy-transcript-space')
         ? Number.parseFloat((element as HTMLElement).style.height)
@@ -97,6 +104,16 @@ const layOut = (): { readonly topOf: (piece: Element) => number } => {
   return { topOf };
 };
 
+/** From the end of the chat, where it opens, a turn of the wheel up to `top`. */
+const turnUpTo = async (scroller: HTMLElement, top: number): Promise<void> => {
+  for (const to of [scroller.scrollHeight - 600, top])
+    await interact(() => {
+      if (to === top) scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -700, bubbles: true }));
+      scroller.scrollTop = to;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+};
+
 test('the line a person reads does not move while older pieces are put in above it', async () => {
   view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(320)} />);
   const { topOf } = layOut();
@@ -121,6 +138,46 @@ test('the line a person reads does not move while older pieces are put in above 
   expect(drawn()).toBe(320);
   expect(began).toBeLessThan(320);
   expect([...new Set(stood)]).toEqual([before]);
+});
+
+test('an older page that lands above a reader is held by one hand alone, so the line does not move by the first row’s own spacing', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(96)} />);
+  await time(4_000);
+  const { topOf } = layOut();
+  const scroller = log();
+  await turnUpTo(scroller, 300);
+  const second = must([...scroller.querySelectorAll('[data-transcript-piece]')].at(1), 'the piece after the first');
+  const before = topOf(second);
+  const older = rows(64).map(row => ({ ...row, id: `old-${row.id}`, records: [`old-${row.id}`] }));
+  await view.render(<Transcript daemonId="d" sessionId="s" entries={[...older, ...rows(96)]} />);
+  await time(3_000);
+  expect(drawn()).toBe(160);
+  expect(scroller.querySelector('[data-staged]')).toBeNull();
+  expect(topOf(second)).toBe(before);
+});
+
+test('an older page that is asked for ends the opening: what comes in is drawn while it is held back, and the line read stays', async () => {
+  const history = (status: 'more' | 'loading') => ({ status, loadOlder: () => undefined });
+  const chat = (entries: TranscriptEntry[], status: 'more' | 'loading') => (
+    <Transcript daemonId="d" sessionId="s" entries={entries} history={history(status)} />
+  );
+  view = await mount(chat(rows(192), 'more'));
+  const { topOf } = layOut();
+  const scroller = log();
+  await turnUpTo(scroller, 1_100);
+  await clock.wait(100);
+  expect(drawn()).toBeLessThan(192);
+  const reading = must(scroller.querySelector('[data-transcript-piece="r32"]') ?? undefined, 'the piece in view');
+  const before = topOf(reading);
+  await view.render(chat(rows(192), 'loading'));
+  expect(drawn()).toBe(192);
+  expect(topOf(reading)).toBe(before);
+  const older = rows(64).map(row => ({ ...row, id: `old-${row.id}`, records: [`old-${row.id}`] }));
+  await view.render(chat([...older, ...rows(192)], 'more'));
+  await time(300);
+  expect(drawn()).toBe(256);
+  expect(scroller.querySelector('.fy-transcript-space')).toBeNull();
+  expect(topOf(reading)).toBe(before);
 });
 
 test('the older rows come although a ferret at work scrolls the chat to its end at every word', async () => {
