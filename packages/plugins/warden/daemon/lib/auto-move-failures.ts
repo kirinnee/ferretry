@@ -138,6 +138,13 @@ const listedOf = (
   };
 };
 
+/** Whether the list shows the command that switches this ferret now (the one place that decides it, and the sentence above it). */
+const switchCommandOffered = (row: {
+  readonly candidate?: string;
+  readonly midTurn?: boolean;
+  readonly never?: boolean;
+}): boolean => row.candidate !== undefined && row.midTurn !== true && row.never !== true;
+
 /** The ferret's id replaced by its name everywhere but inside a code span: a command in backticks stays exact. */
 const outsideCode = (text: string, name: string): string =>
   text
@@ -212,7 +219,7 @@ function autoMoveFailedWords(
   rows: readonly FailedRow[],
   nowMs: number,
   zone: string,
-): { readonly title: string; readonly why: string; readonly context: string } {
+): { readonly title: string; readonly why: string; readonly context: string; readonly offersCommand: boolean } {
   const count = rows.length;
   // A list with even one ferret that waits is a list of waiting ferrets: "could not switch" is for a list where ALL failed.
   const failed = rows.every(row => row.kind === 'failed');
@@ -330,24 +337,29 @@ function autoMoveFailedWords(
       lines.push(`${lead} ${namedReason(row.detail, name)}`);
       if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
     }
-    if (row.candidate !== undefined && !row.midTurn && row.never !== true)
+    if (switchCommandOffered(row))
       lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
     return lines;
   });
+  // Each ferret is a paragraph of its own (a blank line between two), so three or more are not run into one.
   const fitted: string[] = [];
   let shown = 0;
   let used = 0;
-  for (const block of blocks) {
-    const size = block.reduce((total, line) => total + line.length + 1, 0);
+  let offersCommand = false;
+  for (const [index, block] of blocks.entries()) {
+    const size = block.reduce((total, line) => total + line.length + 1, 0) + 1;
     // Room is kept for the closing "and N more" line, unless this is the last ferret and fits whole.
     const last = shown + 1 === count;
     if (used + size + (last ? 0 : MORE_ROOM) > MAX_AGENDA_DETAIL_LENGTH) break;
-    fitted.push(...block);
+    fitted.push(block.join('\n'));
+    // Whether a command really stands in the text that is written (a ferret left out for room shows none).
+    const row = rows[index];
+    if (row !== undefined && switchCommandOffered(row)) offersCommand = true;
     used += size;
     shown += 1;
   }
   if (shown < count) fitted.push(`…and ${count - shown} more.`);
-  return { title, why, context: fitted.join('\n') };
+  return { title, why, context: fitted.join('\n\n'), offersCommand };
 }
 
 /**
@@ -501,7 +513,10 @@ export class AutoMoveFailures {
         subject: words.title,
         why: words.why,
         context: words.context,
-        howToResolve: 'Nothing to answer. You can switch a ferret yourself with the command under it.',
+        // Said only when a command really stands under it: a ferret that waits with no free login has none to offer.
+        howToResolve: words.offersCommand
+          ? 'Nothing to answer. You can switch a ferret yourself with the command under it.'
+          : 'Nothing to answer.',
         waitingSince: this.nowIso(),
         premise: 'The owner let the Warden move ferrets that hit a limit to another login.',
         notice: true,
