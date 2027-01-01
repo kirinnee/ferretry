@@ -425,6 +425,24 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     },
   );
 
+  it('should not send the lead back to the login that does not start: no "stop and resume it" for an ended start, the reason kept for a turn not handed over', () => {
+    const reason =
+      'the ferret was relaunched, but its new turn could not be typed into its pane; stop and resume it to hand it a turn again';
+    const letter = (landed: 'ended' | 'unfed') =>
+      leadMessage(
+        buildLeadReport(WREN, {
+          kind: 'cannot_move',
+          from: 'claude-a',
+          because: 'claude-a hit its usage limit',
+          why: { code: 'move_refused', to: 'claude-b', reason, landed },
+        }),
+      );
+
+    should(letter('ended')).containEql('ended at its start');
+    should(letter('ended')).not.containEql('resume');
+    should(letter('unfed')).containEql('stop and resume it');
+  });
+
   it('should offer no move and no retry for a move refused for good, and keep the reason whole and a new conversation as the way out', () => {
     const sentence =
       "this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
