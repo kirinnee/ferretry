@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { Transcript } from '../../../../app/chat/transcript.tsx';
+import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
+import { pageClock } from '../../../support/app/page-clock.ts';
+
+ensureDom();
+const clock = pageClock();
+
+/** Six messages, each 300 px high unless said otherwise; the chat is 600 px high. */
+const ENTRIES: TranscriptEntry[] = Array.from({ length: 6 }, (_, index) => ({
+  id: `m${index}`,
+  kind: 'user',
+  text: `Message ${index}.`,
+}));
+const heights = new Map<number, number>();
+const heightOf = (index: number): number => heights.get(index) ?? 300;
+
+let view: Mounted;
+let layouts: (() => void)[] = [];
+const real = {
+  rect: globalThis.Element.prototype.getBoundingClientRect,
+  observer: globalThis.ResizeObserver,
+};
+
+const log = (): HTMLElement => must(view.container.querySelector<HTMLElement>('[role="log"]'), 'the chat');
+const messages = (): readonly Element[] => [...log().querySelectorAll('[data-transcript-kind]')];
+const sum = (count: number): number => Array.from({ length: count }, (_, index) => heightOf(index)).reduce((a, b) => a + b, 0);
+/** Where a message begins on the screen. */
+const topOf = (index: number): number => sum(index) - log().scrollTop;
+
+beforeEach(async () => {
+  heights.clear();
+  layouts = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback: () => void) {
+      layouts.push(callback);
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof ResizeObserver;
+  view = await mount(<Transcript daemonId="d" entries={ENTRIES} sessionId="s" />);
+  Object.defineProperty(log(), 'scrollHeight', { configurable: true, get: () => sum(6) });
+  Object.defineProperty(log(), 'clientHeight', { configurable: true, get: () => 600 });
+  globalThis.Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this === log()) return new DOMRect(0, 0, 390, 600);
+    if (this.matches('[data-transcript-piece]')) return new DOMRect(0, -log().scrollTop, 390, sum(6));
+    const index = messages().indexOf(this);
+    return index < 0 ? new DOMRect() : new DOMRect(0, topOf(index), 390, heightOf(index));
+  };
+});
+afterEach(async () => {
+  globalThis.Element.prototype.getBoundingClientRect = real.rect;
+  globalThis.ResizeObserver = real.observer;
+  await view.unmount();
+});
+
+const scrolled = (top: number) =>
+  interact(() => {
+    log().scrollTop = top;
+    log().dispatchEvent(new Event('scroll'));
+  });
+/** The reader turns the wheel up to `top` and rests there. */
+const readsAt = async (top: number): Promise<void> => {
+  await scrolled(1_200);
+  await interact(() => {
+    log().dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }));
+  });
+  await scrolled(top);
+  await clock.wait(200);
+};
+/** A message gets another height, and the browser says so before it draws. */
+const becomes = (index: number, height: number) =>
+  interact(() => {
+    heights.set(index, height);
+    for (const layout of layouts) layout();
+  });
+
+test('the line a person reads stays while messages above it get another height, one after the other', async () => {
+  await readsAt(700);
+  expect(topOf(3)).toBe(200);
+  await becomes(0, 365);
+  expect(topOf(3)).toBe(200);
+  await becomes(1, 210);
+  expect(topOf(3)).toBe(200);
+  await becomes(2, 900);
+  expect(topOf(3)).toBe(200);
+});
+
+test('the line does not creep: the browser rounds each step and tells of it a frame later, when more has changed', async () => {
+  const { set, get } = must(Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), 'scrollTop') as {
+    set: (top: number) => void;
+    get: () => number;
+  };
+  Object.defineProperty(log(), 'scrollTop', {
+    configurable: true,
+    get: () => get.call(log()),
+    set: (top: number) => set.call(log(), Math.floor(top)),
+  });
+  await readsAt(700);
+  for (let step = 1; step <= 40; step += 1) {
+    await becomes(0, 300 + step * 10.6);
+    // The next message above is already another when the browser tells of the chat's own step.
+    heights.set(1, 300 - step * 2);
+    await interact(() => {
+      log().dispatchEvent(new Event('scroll'));
+    });
+  }
+  await becomes(1, 220);
+  expect(Math.abs(topOf(3) - 200)).toBeLessThan(1.01);
+});
+
+test('the line stays when the mouse comes to rest on another message, and the time goes with it', async () => {
+  await readsAt(700);
+  await becomes(2, 318);
+  expect(topOf(3)).toBe(200);
+  // The message above gives its room to the line itself: all of it together is as high as before, so no layout is told of.
+  await interact(() => {
+    heights.set(2, 300);
+    heights.set(3, 318);
+    must(messages()[3], 'the line').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  });
+  expect(topOf(3)).toBe(200);
+});
+
+test('what changes below the line moves nobody', async () => {
+  await readsAt(700);
+  await becomes(4, 900);
+  expect(log().scrollTop).toBe(700);
+});
+
+test('a browser that held the line by itself is left alone', async () => {
+  await readsAt(700);
+  log().scrollTop = 765;
+  await becomes(0, 365);
+  expect(log().scrollTop).toBe(765);
+});
+
+test('a chat that is still moving is not written to: a fling would stop', async () => {
+  await readsAt(700);
+  await scrolled(650);
+  await becomes(0, 365);
+  expect(log().scrollTop).toBe(650);
+  // At rest again, and the line of now is the one that is held.
+  await clock.wait(200);
+  await becomes(1, 400);
+  expect(log().scrollTop).toBe(750);
+});
+
+test('nor is one under a finger', async () => {
+  await readsAt(700);
+  await interact(() => {
+    log().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  });
+  await becomes(0, 365);
+  expect(log().scrollTop).toBe(700);
+});
+
+test('a message longer than the screen is a line too', async () => {
+  heights.set(2, 2_000);
+  await readsAt(900);
+  expect(topOf(2)).toBe(-300);
+  await becomes(0, 365);
+  expect(topOf(2)).toBe(-300);
+});
