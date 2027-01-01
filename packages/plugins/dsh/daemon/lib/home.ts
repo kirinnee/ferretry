@@ -1,5 +1,6 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { DSH_SANDBOX_POLICY } from '../sandbox-policy.ts';
 import { DSH_HOME_ENV, DSH_TELEMETRY_ENV, isolatedEnvironment } from './environment.ts';
 
 /** One plain word a model or effort may be: it is written into a YAML file and a protocol call, never a path or a flag. */
@@ -60,8 +61,7 @@ export function patchLayer(model: string, temporary: string): string {
     `    model: ${JSON.stringify(model)}`,
     '- id: sandbox-policy',
     '  config:',
-    "    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'",
-    '    workspaceRoot: !!js process.cwd()',
+    ...DSH_SANDBOX_POLICY,
     `    additionalWritableRoots: [${JSON.stringify(temporary)}]`,
     '- insert:',
     '    - id: ferretry-shell',
