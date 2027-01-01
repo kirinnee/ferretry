@@ -21,8 +21,9 @@ export function gitSettingsRenewal(deps: RenewalDeps): () => Promise<void> {
   const one = async (ferret: string, projects: readonly ProjectInfo[]): Promise<void> => {
     const folder = await deps.workFolder(ferret);
     if (folder === undefined) return;
-    const { git, late } = await folderGit({ ...deps, projects: async () => projects }, folder);
-    await deps.settings.renew(ferret, late === true ? { kind: 'unknown' } : git);
+    const { settings, ...rest } = deps;
+    const { git, late } = await folderGit({ ...rest, projects: async () => projects }, folder);
+    await settings.renew(ferret, late === true ? { kind: 'unknown' } : git);
   };
   const run = async (): Promise<void> => {
     try {
