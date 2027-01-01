@@ -146,6 +146,13 @@ export function commandWorker() {
   const paper = paperProcesses();
   const clock = { forward: 0, wall: 1_000_000 };
   const timers: { at: number; run: () => void; live: boolean }[] = [];
+  const after = (delay: number, run: () => void) => {
+    const timer = { at: clock.forward + delay, run, live: true };
+    timers.push(timer);
+    return () => {
+      timer.live = false;
+    };
+  };
   const said: string[] = [];
   const known = { key: true, yes: true };
   const server = new CommandServer({
@@ -167,13 +174,7 @@ export function commandWorker() {
     own: 'own',
     forward: () => clock.forward,
     wall: () => clock.wall,
-    after: (delay, run) => {
-      const timer = { at: clock.forward + delay, run, live: true };
-      timers.push(timer);
-      return () => {
-        timer.live = false;
-      };
-    },
+    after,
     say: line => void said.push(line),
   });
   const link = () => {
@@ -208,6 +209,8 @@ export function commandWorker() {
       for (const timer of due) {
         timer.live = false;
         timer.run();
+        // As a real clock does: what one timer wakes goes on before the next one runs.
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
       }
       await settle();
     }
@@ -215,6 +218,7 @@ export function commandWorker() {
   return {
     ...paper,
     server,
+    after,
     clock,
     said,
     known,
