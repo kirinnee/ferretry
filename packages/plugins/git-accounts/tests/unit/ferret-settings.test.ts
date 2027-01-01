@@ -89,7 +89,40 @@ describe('a start', () => {
   ] as const)('%s: undefined, so the start hands everything over as before', async (_why, options) => {
     expect(await rig(options).settings.start('f1', named('ann'))).toBeUndefined();
   });
-  test('a file that cannot be read or written is said once and answered undefined; the next one goes on', async () => {
+  test.each([
+    ['the folder is not private any more', { isPrivate: async () => false }, {}],
+    ['the programs cannot be made ready', {}, { tools: undefined }],
+    ['the file cannot be written', { publish: async () => Promise.reject(new TypeError('disk')) }, {}],
+  ] as const)(
+    'the account went and %s: no identity with the last name, never the person’s own Git',
+    async (_why, folder, rest) => {
+      const before = rig();
+      await before.settings.start('f1', named('ann'));
+      const r = rig({ folder: { read: async () => before.text(), ...folder }, ...rest });
+      const started = await r.settings.start('f1', NONE);
+      expect(started?.accountGone).toBe(true);
+      expect(started?.env['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
+      expect(Object.values(started?.env ?? {})).toContain('ann@example.com');
+      expect(started?.env['GIT_CONFIG_PARAMETERS']).toContain("'commit.gpgsign'='false'");
+      expect(r.warned).toContain('git-accounts: a ferret starts without its own Git settings file');
+    },
+  );
+  test('something unreadable in the file’s place: the ferret had one, so no identity', async () => {
+    const r = rig({ folder: { read: async () => Promise.reject(new Error('a link')) } });
+    expect((await r.settings.start('f1', NONE))?.env['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
+  });
+  test.each([
+    ['there is no file', async () => undefined],
+    ['nobody can tell', async () => Promise.reject(new Error('refused'))],
+  ] as const)(
+    'never an account as far as we know, in a folder that is not private (%s): as before there were files',
+    async (_why, read) => {
+      const r = rig({ folder: { isPrivate: async () => false, read } });
+      expect(await r.settings.start('f1', NONE)).toBeUndefined();
+      expect(r.warned).toContain('git-accounts: a ferret starts without its own Git settings file');
+    },
+  );
+  test('a file that cannot be written is said and answered undefined; the next one goes on', async () => {
     let broken = true;
     const r = rig({
       folder: {
@@ -99,7 +132,10 @@ describe('a start', () => {
       },
     });
     expect(await r.settings.start('f1', named('ann'))).toBeUndefined();
-    expect(r.warned).toHaveLength(1);
+    expect(r.warned).toEqual([
+      'git-accounts: the Git settings of a ferret could not be written',
+      'git-accounts: a ferret starts without its own Git settings file',
+    ]);
     broken = false;
     expect(await r.settings.start('f1', named('ann'))).toBeDefined();
   });

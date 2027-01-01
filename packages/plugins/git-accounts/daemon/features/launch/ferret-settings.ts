@@ -12,7 +12,7 @@ import type { Log } from '@ferretry/kernel/contract';
 import { GUARDED_TRANSPORTS, openTransports, type PersonGit } from '../../lib/closed-pushes.ts';
 import { type GitSetting, gitSettingsText, identityIn } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
-import { noIdentitySettings } from './environment.ts';
+import { noIdentityEnvironment, noIdentitySettings } from './environment.ts';
 
 /** What the ownership rule gives a ferret's Git, said once for a start and for a ferret that runs. */
 export type FerretGit =
@@ -63,26 +63,45 @@ export class FerretSettings {
 
   constructor(private readonly deps: FerretSettingsDeps) {}
 
-  /** `undefined`: the file cannot be used; the start then hands everything over in the environment, as it did before there were files. */
-  start(ferret: string, git: FerretGit): Promise<SettingsStart | undefined> {
-    return this.#inTurn(async () => {
-      const name = ferretSettingsName(ferret);
-      if (!FERRET_SETTINGS_NAME.test(name) || !(await this.deps.folder.isPrivate())) return undefined;
-      const line = parameter('include.path', `${this.deps.folder.path}/${name}`);
-      const old = await this.deps.folder.read(name);
-      if (git.kind === 'none' && old === undefined) return { env: { GIT_CONFIG_PARAMETERS: line }, accountGone: false };
-      const made = await this.#text(git, old);
-      if (made === undefined) return undefined;
-      if (made.text !== old) await this.deps.folder.publish(name, made.text, 0o600);
-      return {
-        env: {
-          GIT_CONFIG_PARAMETERS: [...CLOSED_WORDS, line].join(' '),
-          // Git takes this before the file, and a login may set it: it names the helper, which asks at each push.
-          ...(made.sshHelper === undefined ? {} : { GIT_SSH_COMMAND: made.sshHelper }),
-        },
-        accountGone: git.kind === 'none',
-      };
-    });
+  /**
+   * `undefined`: the file cannot be used; the start then hands everything over in the environment, as it did before there were files. For a
+   * folder without an account that would be the person's own Git, so a ferret that HAD a file is given no identity there instead.
+   */
+  async start(ferret: string, git: FerretGit): Promise<SettingsStart | undefined> {
+    const before: { had: boolean; text?: string | undefined } = { had: false };
+    const started = await this.#inTurn(async () => await this.#start(ferretSettingsName(ferret), git, before));
+    if (started !== undefined) return started;
+    this.deps.log.warn('git-accounts: a ferret starts without its own Git settings file');
+    if (git.kind !== 'none' || !before.had) return undefined;
+    return { env: noIdentityEnvironment(undefined, undefined, identityIn(before.text ?? '')), accountGone: true };
+  }
+
+  async #start(
+    name: string,
+    git: FerretGit,
+    before: { had: boolean; text?: string | undefined },
+  ): Promise<SettingsStart | undefined> {
+    if (!FERRET_SETTINGS_NAME.test(name)) return undefined;
+    const isPrivate = await this.deps.folder.isPrivate();
+    // In a private folder a name that cannot be read is a file, or something in its place: the ferret had one.
+    before.had = isPrivate;
+    const old = await this.deps.folder.read(name);
+    before.had = old !== undefined;
+    before.text = old;
+    if (!isPrivate) return undefined;
+    const line = parameter('include.path', `${this.deps.folder.path}/${name}`);
+    if (git.kind === 'none' && old === undefined) return { env: { GIT_CONFIG_PARAMETERS: line }, accountGone: false };
+    const made = await this.#text(git, old);
+    if (made === undefined) return undefined;
+    if (made.text !== old) await this.deps.folder.publish(name, made.text, 0o600);
+    return {
+      env: {
+        GIT_CONFIG_PARAMETERS: [...CLOSED_WORDS, line].join(' '),
+        // Git takes this before the file, and a login may set it: it names the helper, which asks at each push.
+        ...(made.sshHelper === undefined ? {} : { GIT_SSH_COMMAND: made.sshHelper }),
+      },
+      accountGone: git.kind === 'none',
+    };
   }
 
   /** The same for a ferret that runs: what changed for it, or `undefined`. A ferret without a file is given one only for an account. */
