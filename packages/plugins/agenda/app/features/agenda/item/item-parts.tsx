@@ -39,7 +39,6 @@ import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
   type SpecSeen,
-  TASK_DOCUMENTS,
   type TaskDocumentNamed,
 } from '../../../../contract/slots.ts';
 import type { PlanOnPage } from '../../../hooks/use-plan-ask.ts';
@@ -209,9 +208,6 @@ const DOCUMENT = {
   spec: { kind: 'own', id: 'plan', title: 'Spec', body: '' },
   design: { kind: 'own', id: 'design', title: 'Design', body: '' },
 } satisfies Record<PlanOnPage['plan']['kind'], ItemTab>;
-
-/** The order the documents of a task stand in. */
-const ORDER: readonly string[] = TASK_DOCUMENTS;
 
 /** The tab of a task that holds what a tab of an item shows, by the same name; its cards have none, so the task opens as it does by itself. */
 const taskTab = (work: WorkShown): string | undefined => (work === 'cards' ? undefined : work);
@@ -649,21 +645,14 @@ export function ItemParts({
   const pageList = (each: ItemTab): boolean =>
     byPanel !== undefined && plan?.plan.kind === 'design' && each.kind === 'own' && each.id === 'pages';
   const others = written.filter(each => !copies.includes(each) && !pageList(each));
-  const ofTask = task === undefined ? [] : documentTabs(task, documents, others);
-  // The document the yes is for stands among the others of its task, in the order they were written; a ferret's own tabs stand before them, for they are
-  // about the question.
-  const before = (kind: string): boolean => ORDER.indexOf(kind) < ORDER.indexOf(plan?.plan.kind ?? '');
-  const own =
-    plan === undefined
-      ? [...others, ...ofTask]
-      : [
-          ...ofTask.filter(each => before(each.work)),
-          ...asked,
-          ...ofTask.filter(each => each.work !== plan.plan.kind && !before(each.work)),
-          ...others,
-        ];
-  const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
-  const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
+  // A tab that stands is never moved by one that is heard of later, for a finger may be on its way to it: the document the yes is for comes first, then
+  // what the item itself holds, its topic's pages, and the documents of its task at the end. Those wait for the topic's pages, which stand before them.
+  const ofTask =
+    task === undefined || topicComing
+      ? []
+      : documentTabs(task, documents, others).filter(each => each.work !== plan?.plan.kind);
+  const named = new Set(others.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
+  const tabs = [...asked, ...others, ...topicPages.filter(each => !named.has(each)).map(fromTopic), ...ofTask];
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
   const now = (
     <>
