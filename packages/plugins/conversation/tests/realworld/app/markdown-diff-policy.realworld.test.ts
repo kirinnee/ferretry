@@ -232,6 +232,9 @@ describe('a changed file of a stranger, in Durian’s own diff viewer', () => {
           for (const { name, text } of linked) {
             await draw(text);
             await page.waitForTimeout(150);
+            // A link may stand there only after a button: a tab, a slide, a folded part.
+            await page.evaluate(press);
+            await page.waitForTimeout(150);
             const at = page.url();
             const to = await pressLinks(page).catch(() => []);
             links += to.length;

@@ -220,6 +220,7 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       const beside = besideOf()!;
       const outsider = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
       cleanups.push(() => void outsider.kill('SIGKILL'));
+      for (const each of [job, helper, beside]) should(await running(each.pid, each.start)).equal(true);
 
       // Act
       const left = await runner.endDescendants(
