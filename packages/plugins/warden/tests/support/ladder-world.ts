@@ -352,9 +352,15 @@ export function world(
     items: async () => (await findAll(asks, { state: ['open'] })).map(ask => ask.title),
     /** Everything that ever was on it, closed or not. */
     everItems: async () => (await findAll(asks, { state: [...ASK_STATES] })).map(ask => ask.title),
-    /** How many of them buzzed the phone. */
+    /** How many items buzzed the phone, closed ones too. */
     buzzes: async () =>
-      (await findAll(asks, { state: ['open'] })).filter(ask => ask.urgency >= NOTICE_BUZZ_URGENCY).length,
+      (await findAll(asks, { state: [...ASK_STATES] })).filter(ask => ask.urgency >= NOTICE_BUZZ_URGENCY).length,
+    /** The lead begins or ends a turn, as its record says it. */
+    leadTurn: async (state: 'working' | 'idle') => {
+      const boss = await ferrets.get(ferretId('boss'));
+      if (boss !== undefined)
+        ferrets.add({ ...boss, state, stateAt: new Date(fake.clock.nowMs()).toISOString() as never });
+    },
     /** The owner's ONE joint item for the stops that need them (the stop ladder's). */
     stopItems: async () =>
       (

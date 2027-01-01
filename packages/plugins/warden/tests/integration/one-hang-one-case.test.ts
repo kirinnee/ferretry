@@ -1,6 +1,5 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { CALM, LOAD, TOLD, world } from '../support/ladder-world.ts';
 
 /**
@@ -111,13 +110,11 @@ describe('one ferret that hangs is one case', () => {
 
   it('should be nothing for anybody else while the lead’s turn runs and the letter in it has no proof yet', async () => {
     const w = world({ chats: true, config: quiet });
-    const turn = (turnState: 'working' | 'your-turn'): void =>
-      w.ferrets.setPrompt(ferretId('boss'), { turnState, turnStateAt: new Date(w.clock.nowMs()).toISOString() });
-    turn('working');
+    await w.leadTurn('working');
     w.atLead.busy = 'unproven';
     await watch(w, 65);
     should(await w.items()).eql([]);
-    turn('your-turn');
+    await w.leadTurn('idle');
     w.atLead.busy = false;
     await watch(w, 5);
     should((await w.typedTo('boss')).filter(text => TOLD.test(text))).have.length(1);
@@ -125,12 +122,11 @@ describe('one ferret that hangs is one case', () => {
 
     // The turn ends and there is still no proof: the lead is passed over ten minutes later.
     const lost = world({ chats: true, config: quiet });
-    lost.ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+    await lost.leadTurn('working');
     lost.atLead.busy = 'unproven';
     await watch(lost, 40);
     should(await lost.items()).eql([]);
-    const turnStateAt = new Date(lost.clock.nowMs()).toISOString();
-    lost.ferrets.setPrompt(ferretId('boss'), { turnState: 'your-turn', turnStateAt });
+    await lost.leadTurn('idle');
     await watch(lost, 15);
     should(await lost.items()).have.length(1);
   });
