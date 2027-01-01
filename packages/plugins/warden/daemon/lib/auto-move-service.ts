@@ -385,6 +385,8 @@ export class WardenAutoMoveService {
     const live = new Set(fleet.map(view => view.config.id));
     // Moves between logins are switched off: the ferrets that stand still at a usage limit wait where they are, and the ONE list of waiting
     // ferrets says so (their line there is the only thing the owner reads of them), for as long as they wait.
+    // The owner's list of waiting ferrets never names a ferret that works: at every look of a Warden that is on, moves on or off.
+    if (config.enabled) await this.dropWorkingWaiters(fleet);
     if (config.enabled && !config.autoMove.enabled)
       await this.exclusive(async () => await this.listWaitingAtLimit(fleet, config, nowMs));
     // The Warden is off altogether: nothing here moves or resumes a ferret, so the list of waiting ferrets is closed.
@@ -3519,6 +3521,19 @@ export class WardenAutoMoveService {
     }
   }
 
+  /**
+   * A ferret the list says waits at a limit, that this look READS and finds at no limit: it works again (by a person, new money, a reset
+   * that came early), and the owner's item does not name it. One that could not be read (it is not in the fleet) stays as it was. Total.
+   */
+  private async dropWorkingWaiters(fleet: readonly WardenSessionView[]): Promise<void> {
+    const listed = await this.ports.waiting?.().catch(() => undefined);
+    for (const id of listed ?? []) {
+      const view = fleet.find(each => each.config.id === id);
+      if (view !== undefined && view.state.status !== 'rate_limited')
+        await this.ports.unlist?.(id).catch(() => undefined);
+    }
+  }
+
   /** The Warden is off: whatever it listed as waiting at a limit leaves the owner's item. Total. */
   private async closeWaitingList(): Promise<void> {
     const listed = await this.ports.waiting?.().catch(() => undefined);
@@ -3532,14 +3547,6 @@ export class WardenAutoMoveService {
     nowMs: number,
   ): Promise<void> {
     let memory = await this.load();
-    // A ferret the list says waits at a limit, that this look READS and finds at no limit: it works again (by a person, new money, a reset
-    // that came early), and the owner's item does not name it. One that could not be read (it is not in the fleet) stays as it was.
-    const listed = await this.ports.waiting?.().catch(() => undefined);
-    for (const id of listed ?? []) {
-      const view = fleet.find(each => each.config.id === id);
-      if (view !== undefined && view.state.status !== 'rate_limited')
-        await this.ports.unlist?.(id).catch(() => undefined);
-    }
     for (const view of fleet) {
       if (view.state.status !== 'rate_limited' || isWardenWork(view)) continue;
       const subject = subjectOf(view, 'rate_limited');
