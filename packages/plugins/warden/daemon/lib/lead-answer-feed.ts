@@ -1,5 +1,5 @@
 import { answerCursor, isOwner, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { proposalOfKey, type MoveProposal } from './move-proposal.ts';
+import { LEAVE_HERE, proposalOfKey, type MoveProposal } from './move-proposal.ts';
 
 /** Stored when the feed was empty on first boot: every row that appears later is new. */
 const FEED_SEEDED_EMPTY = 'seeded-empty';
@@ -29,7 +29,10 @@ export async function recordCommittedDeclines(
   const page = await asks.answers({}, stored === FEED_SEEDED_EMPTY ? undefined : stored);
   for (const answer of page.rows) {
     const proposal = proposalOfKey(answer.raiseKey);
-    if (proposal !== undefined && isOwner(answer.by) && answer.answer.effect === 'reject') {
+    // A No is the plain Reject, or "Leave it here" on the card with the logins in it.
+    const no =
+      answer.answer.effect === 'reject' || (answer.answer.effect === 'choose' && answer.answer.choice === LEAVE_HERE);
+    if (proposal !== undefined && isOwner(answer.by) && no) {
       // A failed outbox write must not consume this answer. Replay has the same incident and send id.
       if (!(await declined(proposal))) return;
     }

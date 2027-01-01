@@ -1,5 +1,6 @@
 import { findAll } from '../../daemon/ask-reads.ts';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { LEAVE_HERE, proposalOfKey } from '../../daemon/lib/move-proposal.ts';
+import type { AsksApiV2, AskRef } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 
 /** One machine's asks as the Warden sees them (caller `warden`), with the store so a test can speak as another caller. */
@@ -61,3 +62,20 @@ export const refusingFinds = (real: AsksApiV2): AsksApiV2 =>
       return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
     },
   });
+
+/**
+ * The move question as a person answers it: the plain yes or no, or the choice card with the logins in it (a Yes picks the login the question is
+ * about, the best one; a No is "Leave it here"). One helper so a rig does not care which of the two the Warden drew.
+ */
+export const moveAnswer = async (
+  asks: AsksApiV2,
+  ref: AskRef,
+  yes: boolean,
+): Promise<{ readonly effect: 'approve' | 'reject' | 'choose'; readonly choice?: string }> => {
+  const shown = await asks.show(ref);
+  if (shown?.type !== 'choice') return { effect: yes ? 'approve' : 'reject' };
+  if (!yes) return { effect: 'choose', choice: LEAVE_HERE };
+  const best = proposalOfKey(shown.raiseKey)?.to;
+  if (best === undefined) throw new Error('the move card names no login');
+  return { effect: 'choose', choice: best };
+};
