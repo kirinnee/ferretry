@@ -279,7 +279,7 @@ describe('the way back, per way of installing', () => {
       { kind: 'standalone', directory: '/home/a/.local/bin' },
       { kind: 'unknown', reason: 'x' },
     ] as const)
-      should(lines(method)).match(/VERSION=v4\.297\.4( BIN_DIR='[^']*')? bash/);
+      should(lines(method)).match(/VERSION=v4\.298\.1( BIN_DIR='[^']*')? bash/);
   });
   it('should end the answer with the restart and the page, after the kernel sentence', () => {
     const said = foreignHomeAnswer('THE SENTENCE', { kind: 'unknown', reason: 'x' }, 'fy');
