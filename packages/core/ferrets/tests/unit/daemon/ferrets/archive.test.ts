@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import {
   FerretConfigFile,
   FerretFiles,
@@ -7,7 +8,9 @@ import {
   FerretsPort,
   FerretStateFile,
   type FerretSummary,
+  type HarnessRuntimeSwitch,
   PERSON_ORIGIN,
+  type RuntimeSwitchPane,
 } from '../../../../contract/index.ts';
 import {
   archiveWorld,
@@ -255,6 +258,49 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
     expect((await h.request('GET', '/v1/ferrets')).status).toBe(200);
     expect(h.state('ferrets').raw(FerretStateFile, id)).toBe(registry);
     expect(await archivedIds(h)).toEqual([id]);
+    await h.stop();
+  });
+
+  test('its model list, which an open chat asks by itself, is read from its record on disk; changing the model brings it back', async () => {
+    const { h, harness } = await archiveWorld({ afterHours: 24 });
+    const id = await startFerret(h, 'aniya');
+    await finishFerret(h, id);
+    await pass(h, 25 * HOUR_MS);
+    await tickArchive(h);
+    expect(await archivedIds(h)).toEqual([id]);
+    const panes: RuntimeSwitchPane[] = [];
+    Object.assign(harness, {
+      runtimeSwitch: (pane: RuntimeSwitchPane): HarnessRuntimeSwitch => {
+        panes.push(pane);
+        return {
+          quirks: {
+            planSwitch: () => ({ kind: 'refused', reason: 'no such model' }),
+            recoverFromFailedDrive: async () => ({ kind: 'recovered' }),
+            report: () => '',
+          },
+          catalogs: {
+            claudeRuntimeCatalog: () => ({
+              harness: 'claude',
+              source: 'wrapper-inventory',
+              choices: [{ value: 'sonnet', label: 'Sonnet', reasoningEfforts: [] }],
+            }),
+          },
+        } as unknown as HarnessRuntimeSwitch;
+      },
+    });
+    const control = h.provided(FerretsPort).runtimeControl!;
+    const listed = await control.models(undefined, id).catch((error: unknown) => error);
+    await settle(h);
+    expect(await archivedIds(h)).toEqual([id]);
+    // This host has no Runtimes to say what the login serves, so the list ends there: in words, over the harness its record names.
+    expect(listed).toMatchObject({ failure: 'catalog_unavailable' });
+    expect(panes).toHaveLength(1);
+    await expect(panes[0]!.observe()).rejects.toThrow('terminal is off');
+    await expect(panes[0]!.command('/model')).rejects.toThrow('no_pane');
+
+    await control.control(undefined, id, { action: 'model', model: 'opus' }, randomUUID()).catch(() => undefined);
+    await settle(h);
+    expect(await archivedIds(h)).toEqual([]);
     await h.stop();
   });
 
