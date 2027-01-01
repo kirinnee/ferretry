@@ -387,6 +387,7 @@
       "prefixes": [
         "packages/app/tests/integration/real-registry/app-session-teardown.test.ts",
         "packages/cli/tests/integration/worker-commands-real-daemon.test.ts",
+        "packages/cli/tests/integration/worker-terminals-real-daemon.test.ts",
         "packages/plugins/chatgpt-signin/",
         "packages/plugins/dsh/",
         "packages/plugins/lessons/",
