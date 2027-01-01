@@ -1312,9 +1312,11 @@ under the next message to that ferret in the same delivery, whoever sends it.
 - Conversation leaves one too: a ferret that drew in its chat in Mermaid or fy-render, which show as code, is told ONCE what to write instead
   (`DRAWING_NOTES`, `daemon/turns/lib/old-drawings.ts`; looked at when a round ends, by the fences of its messages, so a text about Mermaid says nothing).
   Its id names the ferret alone, so leaving it again leaves nothing new.
+- Conversation leaves another after an update that reworded Ferretry's own rules: one line that names the command to read them (`RULES_NOTES`,
+  [launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 - Git accounts leaves one for a ferret at rest: its folder has no account any more, or has Git again (`{ kind: 'git-accounts', delivery:
 'with-next' }`, `GIT_ACCOUNT_NOTES`). The Mailbox makes its id, so the same sentence a second time is told a second time.
-- **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`, `GIT_ACCOUNT_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+- **Only the known sentences** (`AGENDA_NOTES`, `WORK_NOTES`, `TOPICS_NOTES`, `DRAWING_NOTES`, `RULES_NOTES`, `GIT_ACCOUNT_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
   same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
 - Of several waiting notes of one part only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped

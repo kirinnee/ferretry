@@ -40,6 +40,7 @@ import {
   AGENDA_NOTES,
   DRAWING_NOTES,
   GIT_ACCOUNT_NOTES,
+  RULES_NOTES,
   carriedNoteId,
   isCarriedNoteSend,
   parseHandoffPointer,
@@ -421,6 +422,41 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await started().look(F1);
       await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
       expect(typed().split(DRAWING_NOTES.old)).toHaveLength(2);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('after an update each living ferret whose rules changed is told once, under its next message and never by a turn; a second change before that is the same one line', async () => {
+    const changes: Record<string, string | undefined> = { f1: 'one' };
+    const asked: string[] = [];
+    const w = await conversation(ferrets => {
+      ferrets.add({ id: F3, state: 'stopped' });
+      Object.assign(ferrets, {
+        tellChangedRules: async (ferret: FerretId, leave: (change: string) => Promise<boolean>) => {
+          asked.push(ferret);
+          const change = changes[ferret];
+          if (change !== undefined) expect(await leave(change)).toBe(true);
+          if (ferret === F2) throw new Error('unreadable');
+        },
+      });
+    });
+    try {
+      await w.host.runJob('changed-rules');
+      await w.host.runJob('changed-rules');
+      changes.f1 = 'two';
+      await w.host.runJob('changed-rules');
+      expect(asked, 'the ended one is not looked at, and one that fails stops nobody').toEqual([F1, F2, F1, F2, F1, F2]);
+      await w.advance(120_000, 30_000);
+      expect([w.ferrets.typed, w.ferrets.documents], 'no turn').toEqual([[], []]);
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
+      await w.api().send(F1, { kind: 'owner' }, { message: '/compact', sendId: 'command' });
+      await w.api().send(F2, { kind: 'owner' }, { message: 'hello', sendId: 'other' });
+      expect(typed() + w.ferrets.typed.join('\n')).not.toContain(RULES_NOTES.changed);
+      await w.api().send(F1, { kind: 'owner' }, { message: 'the next one', sendId: 'next' });
+      await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(typed().split(RULES_NOTES.changed)).toHaveLength(2);
+      expect((await w.row('next'))?.message, 'the words stay the sender’s').toBe('the next one');
     } finally {
       await w.host.stop();
     }
