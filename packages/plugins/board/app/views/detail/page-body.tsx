@@ -10,7 +10,7 @@ import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, W
 import { everySignSeen } from '@ferretry/std';
 import { Code2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
+import { boxUpTo, type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
 import { svgHoldsWords } from '../../lib/svg-words.ts';
 import { BESIDE, WholeText } from '../whole-text.tsx';
@@ -351,7 +351,7 @@ export function PageBody({
       out.push(drawn[at]);
       continue;
     }
-    const end = parts.findIndex((each, index) => index > at && each.kind === 'end');
+    const end = boxUpTo(parts, at);
     out.push(
       <section className="fy-page-for" data-page-for={part.reader} key={`${docKey}#${String(at)}`}>
         <p className="fy-page-for__name" data-not-words="">

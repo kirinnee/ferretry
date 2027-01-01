@@ -17,6 +17,8 @@ describe('a text that is approved, in a view that shows links and task boxes', (
       // Its words name an address themselves: it could be another one.
       '[https://a.example](https://b.example)',
       '[www.a.example](https://b.example)',
+      '[a.example](https://b.example)',
+      '[the page a.example/beds.html](https://b.example)',
       // Not surely one address of the outside web.
       '[a](b.md)',
       '[a](#b)',
@@ -28,12 +30,34 @@ describe('a text that is approved, in a view that shows links and task boxes', (
     ])
       expect(beside(text), text).toBe(letterForLetter(text));
     expect(beside('`[a](https://b.example)`')).toBe('`[a](https://b.example)`');
+    // The name of a file, a number and a short form name no address.
+    for (const words of ['docs/board.md', 'use-beds.test.tsx', 'version 4.12', 'e.g. the bed', 'The end.'])
+      expect(beside(`[${words}](https://b.example)`), words).toBe(
+        `[${words}](https://b.example) (<https://b.example>)`,
+      );
   });
 
   it('has the box of a task as a box', () => {
     expect(beside('- [ ] dig [1]\n  - [x] rake\n* [X] sow')).toBe('- [ ] dig \\[1]\n  - [x] rake\n* [X] sow');
     for (const text of ['- [ ]', '- [y] a', '[x] a', '1. [x] a'])
       expect(beside(text), text).toBe(letterForLetter(text));
+  });
+
+  it('leaves a formula by its letters that may hold words nobody sees', () => {
+    const sourced = (text: string): string => letterForLetter(text, { beside: true, sourced: true });
+    for (const text of ['$x + 100\\%$', '$\\colon x$', '$\\lambda$']) expect(sourced(text), text).toBe(text);
+    for (const tex of [
+      'x\\phantom{delete the beds}',
+      'x\\color{transparent}{delete}',
+      'x\\textcolor{white}{delete}',
+      'x\\rlap{delete}',
+      'x\\mathllap{delete}',
+      'x\\smash{delete}',
+      '\\def\\x{delete}x',
+      'x % delete the beds',
+      'x \\\\% delete the beds',
+    ])
+      expect(sourced(`The bed is $${tex}$ wide.`), tex).toBe(letterForLetter(`The bed is $${tex}$ wide.`));
   });
 
   it('has neither where nobody asked for it, and a formula only with its source', () => {

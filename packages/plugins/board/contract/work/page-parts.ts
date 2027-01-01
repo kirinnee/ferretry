@@ -19,7 +19,7 @@
 import { closesBox, opensDrawnBox, opensDrawnFence } from '@ferretry/std/drawn-parts';
 import { everySignSeen } from '@ferretry/std';
 import type { DesignPicture } from './design.ts';
-import { letterForLetter, type WrittenLine, writtenLines } from './plan-letters.ts';
+import { letterForLetter, mayHideWords, type WrittenLine, writtenLines } from './plan-letters.ts';
 
 /** A picture as far as its place in a page goes. */
 type Named = Pick<DesignPicture, 'path'>;
@@ -82,14 +82,26 @@ const boxEnd = (written: readonly WrittenLine[], raw: readonly string[], from: n
   return undefined;
 };
 
+/**
+ * The place in `parts` behind all that stands in the box for one reader that begins at `at`: of its end, or behind the last part when it has none.
+ * It is never before `at`, so who goes on from there comes to an end.
+ */
+export const boxUpTo = (parts: readonly { readonly kind: PagePart['kind'] }[], at: number): number => {
+  const end = parts.findIndex((each, index) => index > at && each.kind === 'end');
+  return end < 0 ? parts.length : end;
+};
+
 /** The line alone that begins a formula and ends it. */
 const FORMULA = /^\$\$[ \t]*$/u;
 
-/** The place in `written` of the line that ends the formula `from` begins; undefined: none does before an empty line, or nothing stands in it. */
+/**
+ * The place in `written` of the line that ends the formula `from` begins; undefined: none does before an empty line or the end of a box, nothing
+ * stands in it, or it may hold words nobody sees.
+ */
 const formulaEnd = (written: readonly WrittenLine[], raw: readonly string[], from: number): number | undefined => {
   for (let index = from + 1; index < written.length; index += 1) {
     const own = raw[written[index]?.at ?? -1] ?? '';
-    if (own.trim() === '') return undefined;
+    if (own.trim() === '' || closesBox(own) || mayHideWords(own)) return undefined;
     if (FORMULA.test(own)) return index > from + 1 ? index : undefined;
   }
   return undefined;

@@ -36,6 +36,21 @@ const NOTHING: StaysLive = {};
 /** An outside link. Its address ends where every reader ends it, as a bare one does. */
 const OUTSIDE = /\[([^[\]]+)\]\((https?:\/\/(?:[^\s()<>"'\\`|&]|&(?!#?[\p{L}\p{N}]+;))+)\)/uy;
 const NAMES_AN_ADDRESS = /:\/\/|www\.|@/iu;
+/** Words with a dot inside them, as an address has: `garden.example`. */
+const DOTTED = /(?<![\p{L}\p{N}-])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** What a dot stands before in the name of a file, and no reader takes for an address. */
+const FILE_ENDING =
+  /\.(?:md|txt|pdf|csv|tsv|log|lock|json|ya?ml|toml|xml|html|css|[cm]?[jt]sx?|sh|py|rb|rs|go|java|sql|svg|png|jpe?g|gif|webp)$/iu;
+/** Whether the words of a link name an address themselves, which could be another one than the link's. */
+const nameAnAddress = (words: string): boolean =>
+  NAMES_AN_ADDRESS.test(words) ||
+  [...words.matchAll(DOTTED)].some(([word]) => /\.\p{L}{2,}$/u.test(word) && !FILE_ENDING.test(word));
+
+/** What draws the letters of a formula unseen, over each other, or not at all, and a name of its own for one of these. */
+const UNSEEN =
+  /\\(?:[hv]?phantom|(?:text)?color|f?colorbox|(?:math)?[rlc]lap|smash|mathchoice|raisebox|[gex]?def|let|futurelet|(?:re|provide)?newcommand|[mh]?skip|m?kern|hspace)(?!\p{L})|(?<!\\)(?:\\\\)*%/u;
+/** Whether the formula `tex` may hold words that nobody sees in its drawing: where somebody says yes to it, it stays letters. */
+export const mayHideWords = (tex: string): boolean => UNSEEN.test(tex);
 /** The small parts of a sentence, by the words that open them. A pipe would end a cell of a table. */
 const SMALL_PART = /:(?:kbd|mouse|spark)\[[^\]\n|]{1,500}\]/uy;
 
@@ -87,7 +102,7 @@ const outsideLink = (text: string, at: number): Drawn | undefined => {
   const [all, words = '', address = ''] = OUTSIDE.exec(text) ?? [];
   if (all === undefined || words.trim() === '') return undefined;
   if (words === address) return { end: at + all.length, kept: `<${address}>` };
-  return NAMES_AN_ADDRESS.test(words)
+  return nameAnAddress(words)
     ? undefined
     : { end: at + all.length, kept: `[${escaped(words)}](${address}) (<${address}>)` };
 };
@@ -95,7 +110,8 @@ const outsideLink = (text: string, at: number): Drawn | undefined => {
 const inSentence = (text: string, at: number): Drawn | undefined => {
   if (text.charAt(at) === '$') {
     const end = formulaEndAt(text, at);
-    return end === undefined ? undefined : { end, kept: text.slice(at, end) };
+    const kept = text.slice(at, end);
+    return end === undefined || mayHideWords(kept) ? undefined : { end, kept };
   }
   if (/[\p{L}\p{N}:]/u.test(text.charAt(at - 1))) return undefined;
   SMALL_PART.lastIndex = at;
