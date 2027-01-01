@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { holdFences } from '../../../app/hypermedia/held-fence-parse.ts';
 import { MESSAGE_LIMITS } from '../../../app/hypermedia/limits.ts';
 import { checkMessage, findingLine } from '../../../cli/reading/check.ts';
-import { PART_LIMITS } from '../../../contract/durian-fences.ts';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
@@ -257,7 +257,7 @@ describe('fy render check: a .dh.md file', () => {
     expect((await checked('numbers.dh.md', `# Numbers\n\n${chart('kind: bar')}`)).code).toBe(1);
   });
 
-  test('a chart and an animation are held to what the app draws', async () => {
+  test('a chart and an animation are held to Durian’s own caps for text nobody reviewed, as the app holds them', async () => {
     const block = (word: string, body: readonly string[]): string =>
       `${[`${FENCE}${word}`, ...body, FENCE].join('\n')}\n`;
     const steps = (count: number): string =>
@@ -266,19 +266,23 @@ describe('fy render check: a .dh.md file', () => {
         '@start Still.',
         ...Array.from({ length: count }, (_, at) => `@step ${String(at)}.\nhighlight a`),
       ]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps))).toEqual([]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 60');
-    const values = (count: number): string =>
+    // One as long as that is told to say itself in fewer words for an agent, and is not refused.
+    expect(
+      checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps)).filter(each => /the limit is \d/u.test(each.message)),
+    ).toEqual([]);
+    expect(checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 200');
+    const lines = (count: number): string =>
       block('chart', [
         'kind: line',
         'let:',
-        `  a: range(1,${String(count)})`,
+        '  a: range(1,1000)',
         'x: a',
         'series:',
-        '  - { name: s, data: a }',
+        ...Array.from({ length: count }, (_, at) => `  - { name: s${String(at)}, data: a }`),
       ]);
-    expect(checkMessage(values(100))).toEqual([]);
-    expect(checkMessage(values(PART_LIMITS.maxChartPoints + 1))[0]?.message).toContain('1,000');
+    // The places along its foot count as values too.
+    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000 - 1))).toEqual([]);
+    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000))[0]?.message).toContain('the limit is 5,000');
   });
 
   test('past the cap it says it was not checked, not that the file is shown as text', async () => {
@@ -352,10 +356,7 @@ describe('fy render check: input bounds', () => {
 
 describe('fy render check: terminal-safe output', () => {
   // Written as escapes in a string so no invisible character sits in this source.
-  const CONTROL = new RegExp(
-    '[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
-    'u',
-  );
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
 
   test('control bytes from the message never reach the terminal: they are shown as escapes', async () => {
     const hostile = `${FENCE}stats\nBeds "12" change=\u001b]0;pwned\u0007\u001b[2J\u009b31m‮\n${FENCE}\n`;

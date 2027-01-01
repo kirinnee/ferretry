@@ -281,9 +281,7 @@
   --tip-radius: var(--hm-radius, 9px);
   --tip-shadow: var(--fyhm-shadow-lg);
   --ring-hot: 0 0 0 4px color-mix(in srgb, var(--err) 18%, transparent);
-  --dur-fast: var(--motion-fast);
-  --dur: var(--motion-base);
-  --dur-slow: var(--motion-slow);
+  /* How long a movement takes is not here: that is Durian's own, in every style. */
 }
 
 /* ---- the document reads like the app's prose, not a page ---- */
@@ -551,22 +549,6 @@
 
 .fy-hm .dh-doc :is(.btn, .seg button, .tab-bar [role='tab'], .part-name) {
   font-family: var(--hm-font, var(--font-prose));
-}
-
-/* THE STAGE'S BUTTONS (Back, Play, Next, the speed) AND THE TWO-WAY SWITCH (Before / After): 40 high with a mouse, 44 for a finger (a coarse
-   pointer, or a phone-wide column), the letters as they were before 0.13. Durian 0.13 sets the footer's buttons 32 high, with its own rule
-   five classes deep (`.dh-selector-line > .ctl[data-dh-selector] > .btn`), so this one is one class deeper. */
-.fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
-.fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
-  font-size: var(--fs-xs);
-  min-height: 40px;
-}
-
-@media (pointer: coarse), (max-width: 560px) {
-  .fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
-  .fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
-    min-height: 44px;
-  }
 }
 
 /* ---- the terminal and the code: no colour of the package's own ---- */
