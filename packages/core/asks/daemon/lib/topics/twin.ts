@@ -97,17 +97,17 @@ export async function refusedAsAsked(
   for (const item of askedAlready(asked, await nearOpen(ctx, by))) {
     const id = numberOf(item.id as AskId);
     const side = await sideOf(ctx, id);
-    // The answer just given is filed with its round only when something is written after it: until then the words of now are the ones they answered.
-    // And what they put away is what stands there now: it takes no further round, whatever they answered on it before.
-    const answered = side.row.state === 'answered' || item.putAway === true ? 0 : lastAnswered(side.stored.rounds);
+    // Two words can be the ones they answered: what stands there now (an answer just given is filed only when something is written after it, and what they
+    // put away stands as it was), and what stood when they last answered (a result may stand there since). The very same as either is the same question.
+    const answered = side.row.state === 'answered' ? 0 : lastAnswered(side.stored.rounds);
     const kept =
       answered === 0 ? undefined : await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, answered));
-    if (answered > 0 && kept === undefined) continue;
-    const then = kept === undefined ? wordsOf(side) : (JSON.parse(kept.content_json) as Words);
-    const same =
+    const stood = [wordsOf(side), ...(kept === undefined ? [] : [JSON.parse(kept.content_json) as Words])];
+    const same = stood.some(then =>
       item.putAway === true
         ? restOf(mine, true) === restOf(then, true)
-        : oneSpace(mine.why) === oneSpace(then.why) && restOf(mine) === restOf(then);
+        : oneSpace(mine.why) === oneSpace(then.why) && restOf(mine) === restOf(then),
+    );
     if (same) return askedSentence(item);
   }
   return undefined;

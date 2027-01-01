@@ -275,6 +275,21 @@ describe('one yes never stands for two questions', () => {
     expect((await post(who, { item: question({ ...two, after: 'The table is gone.' }) })).id).not.toBe(first.id);
   });
 
+  test('a second question they answered in their own words is not asked again, and another one is', async () => {
+    const who = asker();
+    const two = { ...NEXT, title: 'Delete the old orders table?' };
+    const first = await post(who, { item: question({}) });
+    await answerYes(first.id);
+    const etagOf = async () => (jsonBody(await send('GET', `/v1/agendas/${first.id}`, human)) as { etag: string }).etag;
+    const put = { etag: await etagOf(), item: question(two) };
+    expect((await send('PUT', `/v1/agendas/${first.id}`, who, put)).status).toBe(200);
+    const typed = { etag: await etagOf(), reply: { type: 'words', text: 'Keep it until Monday.' } };
+    expect((await send('POST', `/v1/agendas/${first.id}/answer`, human, typed)).status).toBe(200);
+
+    expect(await refusedFor(who, question(two))).toStartWith(`The owner answered ^${first.id} «${two.title}»`);
+    expect((await post(who, { item: question({ ...two, after: 'The table is gone.' }) })).id).not.toBe(first.id);
+  });
+
   test('one put away as not needed comes back only with something else in it', async () => {
     const who = asker();
     const first = await post(who, { item: question() });
