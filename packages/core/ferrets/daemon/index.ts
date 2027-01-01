@@ -52,6 +52,7 @@ import {
   LimitsConfigFile,
   FerretLaunchBasisFiles,
   FerretLaunchRecordFiles,
+  FerretRulesReadFiles,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
@@ -726,6 +727,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     launchRecord: {
       write: async (ferret, record) => await kernel.state.write(FerretLaunchRecordFiles, record, ferret),
       forget: async ferret => await kernel.state.remove(FerretLaunchRecordFiles, ferret),
+      rules: async (ferret, rules) => await kernel.state.write(FerretRulesReadFiles, rules, ferret),
       files: async ferret => {
         const root = kernel.roots.root('work', { ferret });
         const found = await Promise.all(
