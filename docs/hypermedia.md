@@ -14,26 +14,26 @@ gaps are owned by [docs/fy-render.md](fy-render.md). **The teaching names only w
 prompt and this guide must not present a part whose renderer is not drawing, because it would show as text. One Durian
 part is deliberately NOT taught: the `codewalk` is held as plain code (r12 H4 review: its notes are set as HTML). `tests/unit/app/hypermedia/teaching-examples.test.tsx` fails the change that teaches a part the app does not draw:
 every example of the guide must pass `fy render check` and draw.
-An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is laid out on the page's
-own thread, so it is drawn only near the screen, one at a time, and only while the page has time for it (`drawing-room.ts`, which a `chart` stands in too): 1.5 seconds at once,
-filled again at a tenth of the time that passes. One that finds none left keeps its place and is drawn by itself when there is
-time again; where that is more than a second it has a button meanwhile, "Draw the animation" or "Draw the chart". One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
+An `animation` fence is drawn by Durian (`late-animation.tsx`): its engine is a chunk of its own, and its 3D stage another. It is drawn
+when it comes near the screen, and two that come near at once in two goes, so the page answers in between (`near-screen.tsx`, which a `chart` and a diagram use too);
+nobody is asked. How it moves and for how long is Durian's own. One the engine refuses is the code it is. A `:::tabs` and a `:::accordion` are drawn, in the chat and
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **Every part Durian has is drawn** where its fence reads as the part with no
 mistake in it: `compare`, `diff`, `sequence`, `stats`, `timeline`, `gantt`, `graph`, `math`, `sankey`, `calendar`, `fishbone`, `flame`, `trace`, `http`,
 `log`, `stacktrace`, `venn`, `wardley`, `weather`, `explore`, `chart-kinds`, `glossary`, `map`, `gallery`, `compare-image`, `audio`, `video`, `pdf`, `lottie` and
 `downloads`. One that does not (an old message that means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one
 alone. Their drawings and their stylesheet come in one chunk with the first text that holds one (`late-part.tsx`). **A `state`, `class` or `er` diagram** is drawn from
-a chunk of its own (`late-diagram.tsx`), near the screen and in its turn like an animation; only its engine finds some mistakes, and then it is the code it is.
+a chunk of its own (`late-diagram.tsx`); only its engine finds some mistakes, and then it is the code it is.
 A `map` is drawn from shapes the app has: it asks no server for tiles.
 **A picture, film, sound, PDF or Lottie file of a part** is named by `media:<file>` or `@<path>` (`contract/media-addresses.ts`) and read through the ferret whose
 text it is (`ReferenceSurface.media`, `use-media.ts`), in the chat and on every page that belongs to a ferret alike: a topic, a task, a design, an item of the agenda (one reader for all,
 `packages/core/ferrets/contract/ferret-files.ts`). A surface that lends no reader, and a text by a stranger, says that the file is not shown and asks for nothing; an
 address of the web is never fetched. A picture that is an SVG file is refused by Durian. **A `chart` fence is drawn by Durian
 too**, in a chunk of its own (`late-chart.tsx`), its marks in the palette's colours. Its formulas are read in the Durian worker, which is ended after its time, and once more on
-the page for what is drawn; so what is drawn is bounded: 1,000 values a chart, 12 steps, 3,000 values for all the charts of a text. `fy render check` holds a
-chart and an animation to the same numbers (`PART_LIMITS` in `contract/durian-fences.ts`). One that does not read as a chart, or
-is past that, is the code it is, that one alone. An `svg` and an
+the page for what is drawn. How much a chart or an animation may hold is Durian's own to say: its caps for text nobody reviewed (`UNTRUSTED_LIMITS`), here and in
+`fy render check` alike. One that does not read as a chart, or is past them, is the code it is, that one alone. **What would hold the page waits for a press**
+(`heavy.ts`): a chart of more than 600 values (scattered points: 450, candles: 300, a round one: 250; each step counts as a quarter more) and an animation of more than 2,000 things (boxes and lines) times steps (its first drawing counts as 15) stand
+as a line, "This chart has 300 points in 20 steps and may take a while.", with a button "Draw it". Each is asked alone: no count stands over a whole text. An `svg` and an
 `interactive` fence, which Durian refuses as a fence, and a `codewalk`, which reads the files of a repository, are the code they are; a formula in
 dollar signs, a `:spark[…]` and a `[[type:name]]` are the words they are
 (`@ferretry/std/drawn-parts`; a test fails when a release adds a part nobody decided about). A `mermaid` fence is a block of ours, not
