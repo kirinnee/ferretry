@@ -1,0 +1,70 @@
+import { randomBytes } from 'node:crypto';
+import { implementDaemon } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
+import { EMPTY_LEDGER, WorkerAccessChanged, WorkerAccessLedger } from '../contract/index.ts';
+import manifest from '../manifest.ts';
+import { asksOf } from './adapters/asks.ts';
+import { ferretsOf } from './adapters/ferrets.ts';
+import { taughtSource } from './lib/launch.ts';
+import { CommandLog } from './lib/log.ts';
+import type { RunsPorts } from './lib/runs.ts';
+import { Runs } from './lib/runs.ts';
+import { WorkerAccess } from './lib/service.ts';
+import { workerAccessRoutes } from './routes.ts';
+
+/** Commands on worker computers (daemon half): who may, each one written down before it leaves, and what ends it. */
+export default implementDaemon(manifest, {
+  build({ kernel, needs }) {
+    const { commands } = needs.remotes;
+    if (commands === undefined) throw new Error('the remotes plugin did not lend its commands to worker-access');
+    const after = (ms: number, run: () => void) => kernel.clock.after(milliseconds(Math.max(0, Math.ceil(ms))), run);
+    const runs: RunsPorts = { after, redaction: async fn => await kernel.redaction.read(fn) };
+    const access = new WorkerAccess(
+      {
+        ...runs,
+        commands,
+        nowMs: () => kernel.clock.nowMs(),
+        forwardMs: () => performance.now(),
+        once: () => randomBytes(12).toString('hex'),
+        ferrets: ferretsOf(needs.ferrets),
+        asks: asksOf(needs.asks),
+        ledger: {
+          read: async () => {
+            const read = await kernel.state.read(WorkerAccessLedger);
+            if (!read.ok)
+              kernel.log.error('the notes of the grants on worker computers could not be read; every grant ends');
+            return read.ok ? (read.value ?? EMPTY_LEDGER) : EMPTY_LEDGER;
+          },
+          write: async ledger => await kernel.state.write(WorkerAccessLedger, ledger),
+        },
+        security: async ({ actor, ...line }) =>
+          await needs.gate.audit({
+            ...line,
+            ...(actor === undefined ? { actor: { kind: 'host' }, cause: 'daemon' } : { actor }),
+          }),
+        changed: () => kernel.events.publish(WorkerAccessChanged, { at: kernel.clock.nowMs() }),
+        warn: line => kernel.log.warn(line),
+      },
+      new CommandLog(kernel.state),
+      new Runs(runs),
+    );
+    return {
+      routes: workerAccessRoutes(access),
+      subscribers: {
+        'access.devices-changed': async ({ device, change }) => {
+          if (change === 'revoked' || change === 'expired') await access.deviceGone(device);
+        },
+        'asks.v2.changed': async ({ ask }) => await access.asksChanged(ask),
+      },
+      hooks: {
+        'ferret.changed': async ({ ferret, state, replacing }) => {
+          if (state === 'stopped' && replacing !== true) await access.ferretChanged(ferret);
+        },
+        'launch.parts': () => [
+          { id: 'worker-commands', item: taughtSource(() => commands.workers().some(worker => worker.relay)) },
+        ],
+      },
+      beforeListen: async () => await access.start(),
+    };
+  },
+});

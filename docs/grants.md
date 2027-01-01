@@ -40,6 +40,11 @@ leave a worker looking like a browser by omission) and applies one rule, **befor
   the outcome is the same refusal, only the code differs. One shipped route declares `principal: 'worker'`: `GET /v1/remotes/link`
   ([remotes.md](remotes.md)). Its accept checks the session proved a device again, so the route does not trust the table above it.
 
+**What a ferret may do on a worker is no grant of this page.** No capability here opens one. The owner says yes for one ferret, one worker and a
+time, with a passkey the WORKER checks ([commands on a worker](remotes.md#commands-on-a-worker)), and the worker holds that yes. The daemon's doors around it:
+asking, running and reading want `fleet.use` and act only as the ferret the credential names; answering, ending and writing what a computer
+reaches are a person's, and want `fleet.configure` in the device's grants without the daemon's own passkey, since the worker asks for its own.
+
 ## A browser on the host is an ordinary device
 
 A **browser is a paired device wherever it runs**, including on the machine itself, and it is **governed like
