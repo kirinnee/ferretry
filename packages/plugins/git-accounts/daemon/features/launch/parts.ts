@@ -3,7 +3,7 @@ import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contra
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
-import { decideAccountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import { CHECKOUT_UNREAD, type CheckoutLook, decideAccountForFolder } from '../../lib/account-for-folder.ts';
 import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
@@ -13,7 +13,7 @@ import type { FerretGit, FerretSettings } from './ferret-settings.ts';
 const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
 
 export interface AccountLaunchDeps {
-  readonly commonDirectory: CommonDirectory;
+  readonly commonDirectory: CheckoutLook;
   /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
   readonly home?: () => Promise<string>;
   /** The registered projects; empty when Projects is not there (a ferret then gets nothing). */
@@ -52,7 +52,12 @@ export interface FolderGit {
   readonly conflict?: readonly string[];
   /** The account stands and its key cannot be served right now: a ferret that runs keeps what it has. */
   readonly late?: true;
+  /** Git could not be asked what the folder is, so this is the answer for a folder in no repository: a ferret that has a file keeps it. */
+  readonly unread?: true;
 }
+
+/** No account: the person's own Git. */
+const NOTHING: FolderGit = { git: { kind: 'none' }, parts: [] };
 
 /**
  * Only a folder inside a project (or one of its work trees) that is linked to an account that exists is given anything:
@@ -60,15 +65,25 @@ export interface FolderGit {
  * start (this is an addition): the ferret starts with a one-sentence instruction that its account key is unavailable.
  */
 export async function folderGit(deps: AccountLaunchDeps, folder: string): Promise<FolderGit> {
-  const nothing: FolderGit = { git: { kind: 'none' }, parts: [] };
   const projects = await deps.projects();
-  if (projects.length === 0) return nothing;
+  if (projects.length === 0) return NOTHING;
+  const common = await deps.commonDirectory(folder);
+  const answer = await decidedGit(deps, folder, projects, common === CHECKOUT_UNREAD ? undefined : common);
+  return common === CHECKOUT_UNREAD ? { ...answer, unread: true } : answer;
+}
+
+async function decidedGit(
+  deps: AccountLaunchDeps,
+  folder: string,
+  projects: readonly ProjectInfo[],
+  common: string | undefined,
+): Promise<FolderGit> {
   const accounts = await deps.accounts();
   const found = await decideAccountForFolder(
     folder,
     projects,
     id => accounts.some(account => account.id === id),
-    deps.commonDirectory,
+    async () => common,
     await deps.home?.(),
   );
   const noIdentityNow = { kind: 'no-identity' } as const;
@@ -84,7 +99,7 @@ export async function folderGit(deps: AccountLaunchDeps, folder: string): Promis
       : { git: { kind: 'closed', file }, parts: closed(why, named, file) };
   }
   // No account (a known owner with none, or a folder no project names): the owner's own Git setup, owner Q7.
-  if (found === undefined) return nothing;
+  if (found === undefined) return NOTHING;
   const account = accounts.find(each => each.id === found?.account);
   if (account === undefined) return { git: noIdentityNow, parts: unavailable() };
   const without = (gpg?: GpgKit): FolderGit => ({
@@ -157,10 +172,10 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
     // A checkout that two projects claim refuses the launch with both names: an optional source's refusal is dropped.
     required: true,
     async parts(spec): Promise<readonly LaunchPart[]> {
-      const { git, parts, agent, conflict } = await folderGit(deps, spec.folder);
+      const { git, parts, agent, conflict, unread } = await folderGit(deps, spec.folder);
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (conflict !== undefined) throw new LaunchRefusal(claimedBy(conflict));
-      const started = await deps.settings?.start(spec.ferret, git);
+      const started = await deps.settings?.start(spec.ferret, git, unread);
       if (started === undefined) return parts;
       return [
         ...parts.filter(part => part.kind !== 'pane-env'),
@@ -229,7 +244,10 @@ function closed(why: WhyNoAccount, repositories: string, settings: string): read
       kind: 'pane-env',
       plugin: GIT_ACCOUNTS_PLUGIN,
       env: {
-        GIT_CONFIG_PARAMETERS: `${GUARDED_TRANSPORTS.map(name => `'protocol.${name}.allow'='never' `).join('')}'include.path'='${settings.replaceAll("'", "'\\''")}'`,
+        GIT_CONFIG_PARAMETERS: [
+          ...GUARDED_TRANSPORTS.map(name => gitParameter(`protocol.${name}.allow`, 'never')),
+          gitParameter('include.path', settings),
+        ].join(' '),
       },
     },
   ];

@@ -83,7 +83,6 @@ const settings = new FerretSettings({
       writeFileSync(join(gh, `.${name}`), text, { mode });
       renameSync(join(gh, `.${name}`), join(gh, name));
     },
-    remove: async name => rmSync(join(gh, name), { force: true }),
   },
   tools: async () => ({ sshHelper, refuseToSign }),
   person: async () => ({ rules: [], transports: new Map() }),
@@ -92,7 +91,7 @@ const settings = new FerretSettings({
 
 let made = 0;
 /** A ferret's own repository, with the person's own name in it, and its environment for life. */
-async function ferret(git: FerretGit) {
+async function ferret(git: FerretGit, own = '') {
   made += 1;
   const id = `f${String(made)}`;
   const work = join(base, id);
@@ -100,7 +99,9 @@ async function ferret(git: FerretGit) {
   run('git', ['init', '-q'], {}, work);
   run('git', ['config', 'user.name', 'person'], {}, work);
   run('git', ['config', 'user.email', 'person@example.com'], {}, work);
-  const env = { ...(await settings.start(id, git))?.env };
+  const started = (await settings.start(id, git))?.env;
+  // A launch appends our words to the ones a login brings.
+  const env = { ...started, GIT_CONFIG_PARAMETERS: `${own} ${started?.['GIT_CONFIG_PARAMETERS'] ?? ''}`.trim() };
   const git_ = (...argv: string[]) => run('git', argv, env, work);
   return {
     id,
@@ -142,6 +143,26 @@ describe('one environment for life, and only the file changes', () => {
     expect(f.push()).toContain('Refused: no Git account');
     await settings.start(f.id, { kind: 'none' });
     expect(f.push()).toContain('Refused: no Git account');
+  });
+  test('above linked repositories and the links go: Git answers as for a new ferret there, at once and after a restart', async () => {
+    writeFileSync(join(gh, 'closed'), gitSettingsText([['protocol.https.allow', 'never']]));
+    const f = await ferret({ kind: 'closed', file: join(gh, 'closed') });
+    expect(f.push()).toContain("transport 'https' not allowed");
+    await settings.renew(f.id, { kind: 'none' });
+    const fresh = await ferret({ kind: 'none' });
+    const words = (one: typeof f) => one.commit() + one.commit('-S').replaceAll(one.id, '') + one.push();
+    const asNew = words(fresh);
+    expect(words(f)).toBe(asNew);
+    expect(asNew).toContain('person <person@example.com> N');
+    expect(asNew).not.toContain('not allowed');
+    expect((await settings.start(f.id, { kind: 'none' }))?.env).toEqual({
+      GIT_CONFIG_PARAMETERS: `'include.path=${join(gh, ferretSettingsName(f.id))}'`,
+    });
+  });
+  test('words of a login in the newer spelling before ours: Git reads both, and ours last', async () => {
+    const f = await ferret(ann.git, `'user.name'='login' 'http.proxy'='http://login.example:1'`);
+    expect(f.git('config', 'http.proxy').out).toBe('http://login.example:1');
+    expect(f.git('config', 'user.name').out).toBe('ann');
   });
   test('the file gone under a ferret that had an account: no push at all, never the person’s', async () => {
     const f = await ferret(ann.git);

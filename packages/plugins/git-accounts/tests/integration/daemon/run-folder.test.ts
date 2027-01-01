@@ -119,7 +119,7 @@ describe('the agents’ folder over the downloads root', () => {
 
 describe('the ferrets’ settings files over the agent-homes root', () => {
   const NAME = 'ferret-f1.gitconfig';
-  test('beside the closed pushes, for the owner alone; read back as written, gone when removed', async () => {
+  test('beside the closed pushes, for the owner alone; read back as written', async () => {
     const w = world();
     const folder = rootSettingsFolder(w.roots);
     expect(folder.path).toBe(join(w.agentHomes, 'gh'));
@@ -130,9 +130,6 @@ describe('the ferrets’ settings files over the agent-homes root', () => {
     expect(mode(join(folder.path, NAME))).toBe(0o600);
     expect(await folder.read(NAME)).toBe('[user]\n');
     expect(readdirSync(folder.path)).toEqual([NAME]);
-    await folder.remove(NAME);
-    await folder.remove(NAME);
-    expect(existsSync(join(folder.path, NAME))).toBe(false);
   });
   test('a link in its place is neither read nor written through', async () => {
     const w = world();

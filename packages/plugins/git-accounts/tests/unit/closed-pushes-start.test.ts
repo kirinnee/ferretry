@@ -43,10 +43,10 @@ test('a folder above a linked repository: the start names the ferret’s own set
     const parts = await sources.find(each => each.id === 'git-accounts')?.item.parts({ ferret: 'f1', folder: '/code' });
     const env =
       parts?.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0]?.['GIT_CONFIG_PARAMETERS'] ?? '';
-    const file = /'include\.path'='([^']+)'$/u.exec(env)?.[1] ?? '';
+    const file = /'include\.path=([^']+)'$/u.exec(env)?.[1] ?? '';
     // The path is handed out only once the kernel's own folder has taken the file: that folder refuses every name it does not know.
     expect(file).toEndWith('/agent-homes/gh/ferret-f1.gitconfig');
-    expect(env).toStartWith("'protocol.ssh.allow'='never' ");
+    expect(env).toStartWith("'protocol.ssh.allow=never' ");
   } finally {
     await host.stop();
   }

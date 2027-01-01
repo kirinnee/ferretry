@@ -3,14 +3,17 @@ import { describe, expect, test } from 'bun:test';
 import { type FerretGit, FerretSettings, type SettingsFolder } from '../../daemon/features/launch/ferret-settings.ts';
 import { gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import type { GitAccount } from '../../contract/index.ts';
+import { CHECKOUT_UNREAD } from '../../daemon/lib/account-for-folder.ts';
 import { account, project } from '../support/launch-key-unavailable.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const NAME = 'ferret-f1.gitconfig';
-const LINE = `'include.path'='/gh/${NAME}'`;
-const CLOSED = "'protocol.ssh.allow'='never' 'protocol.https.allow'='never' 'protocol.http.allow'='never' ";
+const LINE = `'include.path=/gh/${NAME}'`;
+const CLOSED = "'protocol.ssh.allow=never' 'protocol.https.allow=never' 'protocol.http.allow=never' ";
 
-function rig(options: { readonly folder?: Partial<SettingsFolder>; readonly tools?: undefined } = {}) {
+function rig(
+  options: { readonly folder?: Partial<SettingsFolder>; readonly tools?: undefined; readonly helper?: string } = {},
+) {
   const files = new Map<string, string>();
   const warned: string[] = [];
   const writes: string[] = [];
@@ -23,11 +26,12 @@ function rig(options: { readonly folder?: Partial<SettingsFolder>; readonly tool
         writes.push(`${name} ${mode.toString(8)}`);
         files.set(name, text);
       },
-      remove: async name => void files.delete(name),
       ...options.folder,
     },
     tools: async () =>
-      'tools' in options ? undefined : { sshHelper: '/gh/shims/git-ssh', refuseToSign: '/gh/shims/git-refuse-to-sign' },
+      'tools' in options
+        ? undefined
+        : { sshHelper: options.helper ?? '/gh/shims/git-ssh', refuseToSign: '/gh/shims/git-refuse-to-sign' },
     person: async () => ({ rules: [], transports: new Map([['http', 'never']]) }),
     log: { warn: message => void warned.push(message) },
   });
@@ -43,6 +47,7 @@ const named = (name: string): FerretGit => ({
   ],
 });
 const NONE: FerretGit = { kind: 'none' };
+const CLOSED_LIST: FerretGit = { kind: 'closed', file: '/gh/closed-pushes.gitconfig' };
 
 describe('a start', () => {
   test('without an account: the bare line, no file, no closed word', async () => {
@@ -103,7 +108,7 @@ describe('a start', () => {
       expect(started?.accountGone).toBe(true);
       expect(started?.env['GIT_SSH_COMMAND']).toContain('IdentityAgent=none');
       expect(Object.values(started?.env ?? {})).toContain('ann@example.com');
-      expect(started?.env['GIT_CONFIG_PARAMETERS']).toContain("'commit.gpgsign'='false'");
+      expect(started?.env['GIT_CONFIG_PARAMETERS']).toContain("'commit.gpgsign=false'");
       expect(r.warned).toContain('git-accounts: a ferret starts without its own Git settings file');
     },
   );
@@ -139,6 +144,34 @@ describe('a start', () => {
     broken = false;
     expect(await r.settings.start('f1', named('ann'))).toBeDefined();
   });
+  test('a blank in the path of Ferretry’s home: a shell reads the helper as one word', async () => {
+    const r = rig({ helper: '/my home/gh/git-ssh' });
+    expect((await r.settings.start('f1', named('ann')))?.env['GIT_SSH_COMMAND']).toBe("'/my home/gh/git-ssh'");
+    expect((await r.settings.start('f1', NONE))?.env['GIT_SSH_COMMAND']).toBe("'/my home/gh/git-ssh'");
+    expect(r.text()).toContain(`sshCommand = "'/my home/gh/git-ssh'"`);
+  });
+  test('Git could not be asked about the folder: a file that is there stays and is used; without one the start is as it was', async () => {
+    const r = rig();
+    await r.settings.start('f1', named('ann'));
+    const before = r.text();
+    expect(await r.settings.start('f1', NONE, true)).toEqual({
+      env: { GIT_CONFIG_PARAMETERS: CLOSED + LINE, GIT_SSH_COMMAND: '/gh/shims/git-ssh' },
+      accountGone: false,
+    });
+    expect(r.text()).toBe(before);
+    expect((await r.settings.start('f2', NONE, true))?.env).toEqual({
+      GIT_CONFIG_PARAMETERS: LINE.replace('f1', 'f2'),
+    });
+    // An answer by the path alone may be another project's account: it does not replace the file either.
+    await r.settings.start('f1', named('bob'), true);
+    expect(r.text()).toBe(before);
+    // A closed list stays closed, with its words.
+    await r.settings.start('f3', CLOSED_LIST);
+    expect((await r.settings.start('f3', NONE, true))?.env).toEqual({
+      GIT_CONFIG_PARAMETERS: CLOSED + LINE.replace('f1', 'f3'),
+    });
+    expect(r.files.get('ferret-f3.gitconfig')).toContain('closed-pushes');
+  });
   test('a name that is no ferret is never a file', async () => {
     expect(await rig().settings.start('../x', named('ann'))).toBeUndefined();
   });
@@ -167,7 +200,7 @@ describe('a ferret that runs', () => {
   test('taken away: no identity with the last name, also when asked again and after a restart; then linked again', async () => {
     const r = rig();
     await r.settings.start('f1', named('ann'));
-    expect(await r.settings.renew('f1', NONE)).toBe('no-identity');
+    expect(await r.settings.renew('f1', NONE)).toBe('account-gone');
     const first = r.text();
     expect(first).toContain('name = "ann"');
     expect(await r.settings.renew('f1', NONE)).toBeUndefined();
@@ -176,6 +209,33 @@ describe('a ferret that runs', () => {
     expect(await r.settings.renew('f1', named('ann'))).toBe('account');
     expect(r.text()).toContain('[commit]\n\tgpgsign = "true"\n');
   });
+  test('never had an account, above linked repositories: when the links go the person’s own Git is back at once, and a start is that of a new ferret', async () => {
+    const r = rig();
+    await r.settings.start('f1', CLOSED_LIST);
+    expect(await r.settings.renew('f1', NONE)).toBe('changed');
+    // The transports alone, with the person's own word on http.
+    expect(r.text()).not.toMatch(/user|sign|sshCommand|include/u);
+    expect(r.text()).toContain('[protocol "ssh"]\n\tallow = "always"\n');
+    expect(r.text()).toContain('[protocol "http"]\n\tallow = "never"\n');
+    expect(await r.settings.start('f1', NONE)).toEqual({ env: { GIT_CONFIG_PARAMETERS: LINE }, accountGone: false });
+    // Linked again below: closed again.
+    expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('changed');
+    expect(r.text()).toContain('closed-pushes');
+  });
+  test('had an account, then the closed list, then nothing: no identity, for the file still says that it had one', async () => {
+    const r = rig();
+    await r.settings.start('f1', named('ann'));
+    expect(await r.settings.renew('f1', CLOSED_LIST)).toBe('changed');
+    expect(r.text()).not.toContain('ann');
+    expect(await r.settings.renew('f1', NONE)).toBe('account-gone');
+    expect(r.text()).toContain('program = "/gh/shims/git-refuse-to-sign"');
+    expect((await r.settings.start('f1', NONE))?.accountGone).toBe(true);
+    // Also through a folder nobody can place, and for an account whose key was late at its start.
+    const late = rig();
+    await late.settings.start('f1', { kind: 'no-identity', who: [['user.name', 'ann']] });
+    await late.settings.renew('f1', { kind: 'no-identity' });
+    expect(await late.settings.start('f1', NONE)).toMatchObject({ accountGone: true });
+  });
   test('not known is not gone: the file stays as it is', async () => {
     const r = rig();
     await r.settings.start('f1', named('ann'));
@@ -183,14 +243,11 @@ describe('a ferret that runs', () => {
     expect(await r.settings.renew('f1', { kind: 'unknown' })).toBeUndefined();
     expect(r.text()).toBe(before);
   });
-  test('the same answer writes nothing; the file goes with the ferret', async () => {
+  test('the same answer writes nothing', async () => {
     const r = rig();
     await r.settings.start('f1', named('ann'));
     await r.settings.renew('f1', named('ann'));
     expect(r.writes).toHaveLength(1);
-    await r.settings.removed('f1');
-    await r.settings.removed('../x');
-    expect(r.files.size).toBe(0);
   });
 });
 
@@ -201,28 +258,32 @@ describe('the renewal over every ferret that runs', () => {
     const said: string[] = [];
     const warned: string[] = [];
     const told: string[] = [];
-    return {
-      said,
-      warned,
-      told,
-      run: gitSettingsRenewal({
-        commonDirectory: fakeCheckouts([linked]),
-        projects: async () => [linked],
-        accounts: async () => [who],
-        kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
-        settings: {
-          renew: async (ferret, git) => {
-            said.push(`${ferret} ${git.kind}`);
-            return undefined;
-          },
+    const timers: { minutes: number; look: () => void; off: boolean }[] = [];
+    const made = gitSettingsRenewal({
+      commonDirectory: fakeCheckouts([linked]),
+      projects: async () => [linked],
+      accounts: async () => [who],
+      kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
+      settings: {
+        renew: async (ferret, git) => {
+          said.push(`${ferret} ${git.kind}`);
+          return undefined;
         },
-        ferrets: async () => ['a', 'b'],
-        workFolder: async ferret => (ferret === 'a' ? '/work/app' : '/elsewhere'),
-        tell: async (ferret, message) => void told.push(`${ferret}: ${message}`),
-        log: { warn: message => void warned.push(message) },
-        ...over,
-      }),
-    };
+      },
+      ferrets: async () => ['a', 'b'],
+      workFolder: async ferret => (ferret === 'a' ? '/work/app' : '/elsewhere'),
+      tell: async (ferret, message) => void told.push(`${ferret}: ${message}`),
+      after: (minutes, look) => {
+        const timer = { minutes, look, off: false };
+        timers.push(timer);
+        return () => {
+          timer.off = true;
+        };
+      },
+      log: { warn: message => void warned.push(message) },
+      ...over,
+    });
+    return { said, warned, told, timers, run: made.all, one: made.one };
   };
   test('each by its own folder', async () => {
     const r = renewal();
@@ -276,6 +337,57 @@ describe('the renewal over every ferret that runs', () => {
     accounts = [project('/work/app')];
     await over.run();
     expect(over.told).toHaveLength(2);
+  });
+  test('Git does not answer for a work tree outside its project: the file stays, and it is looked at again until Git does', async () => {
+    const r = rig();
+    await r.settings.start('a', named('ann'));
+    const before = r.files.get('ferret-a.gitconfig');
+    const checkouts = fakeCheckouts([linked], { '/trees/x': '/work/app' });
+    let silent = true;
+    const over = renewal({
+      settings: r.settings,
+      commonDirectory: async folder => (silent ? CHECKOUT_UNREAD : await checkouts(folder)),
+      ferrets: async () => ['a'],
+      workFolder: async () => '/trees/x',
+      kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
+    });
+    await over.run();
+    expect(r.files.get('ferret-a.gitconfig')).toBe(before);
+    expect(over.told).toEqual([]);
+    for (const minutes of [1, 2, 5, 15, 60, 60]) {
+      expect(over.timers.at(-1)?.minutes).toBe(minutes);
+      over.timers.at(-1)?.look();
+      // Any call joins the look that waits, so this one ends with it.
+      await over.run();
+    }
+    const count = over.timers.length;
+    silent = false;
+    over.timers.at(-1)?.look();
+    await over.run();
+    expect(over.timers).toHaveLength(count);
+    expect(r.files.get('ferret-a.gitconfig')).toContain('name = "ann"');
+    // A true "no repository" beside it: that folder has no account, and the ferret had one.
+    const none = renewal({ settings: r.settings, ferrets: async () => ['a'], workFolder: async () => '/trees/x' });
+    await none.run();
+    expect(none.told).toHaveLength(1);
+    expect(none.timers).toEqual([]);
+  });
+  test('a look that settles everything calls the next one off; one ferret can be looked at alone', async () => {
+    let late = true;
+    const r = renewal({
+      kit: async () => {
+        if (late) throw new Error('starting');
+        return { socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false };
+      },
+    });
+    await r.one('a');
+    expect(r.said).toEqual(['a unknown']);
+    expect(r.timers).toMatchObject([{ minutes: 1, off: false }]);
+    await r.run();
+    expect(r.timers).toHaveLength(1);
+    late = false;
+    await r.run();
+    expect(r.timers).toMatchObject([{ minutes: 1, off: true }]);
   });
   test('any number of calls while one runs make one more, never two at once', async () => {
     let now = 0;

@@ -150,8 +150,5 @@ export function rootSettingsFolder(roots: Pick<RootsPort, 'root'>): SettingsFold
     publish: async (name, text, mode) => {
       await managed.publish(at(name), new TextEncoder().encode(text), { mode });
     },
-    remove: async name => {
-      if ((await managed.lstat(at(name))) !== undefined) await managed.remove(at(name));
-    },
   };
 }

@@ -7,7 +7,7 @@ import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import { FerretChanged, type LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import type { ChildHandle, SpawnOptions, SpawnResult, StatePort } from '@ferretry/kernel/contract';
@@ -555,7 +555,7 @@ describe('a launch gets the project’s key', () => {
       const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
       // The line to a file that is not there, and nothing else: Git stays the person's own.
       expect(Object.keys(env ?? {})).toEqual(['GIT_CONFIG_PARAMETERS']);
-      expect(env?.['GIT_CONFIG_PARAMETERS']).toMatch(/^'include\.path'='[^']+\.gitconfig'$/u);
+      expect(env?.['GIT_CONFIG_PARAMETERS']).toMatch(/^'include\.path=[^']+\.gitconfig'$/u);
     }
   });
 
@@ -621,8 +621,22 @@ describe('a launch gets the project’s key', () => {
     );
     const again = await start();
     expect(again.some(part => part.kind === 'instruction' && part.id === 'git-accounts-account-gone')).toBe(true);
-    expect(envOf(again)?.['GIT_CONFIG_PARAMETERS']).toStartWith("'protocol.ssh.allow'='never' ");
+    expect(envOf(again)?.['GIT_CONFIG_PARAMETERS']).toStartWith("'protocol.ssh.allow=never' ");
     expect(file('f1')).toBe(gone);
+
+    // Three more moments the file is looked at, each after a change nobody announced: a GPG key made, one removed, and a start that is through.
+    const silently = (accounts: string[]) => {
+      (world.projects.list[0] as Project).accounts = accounts;
+    };
+    silently([A]);
+    await world.request('POST', `/v1/git-accounts/${A}/keys`, { purpose: 'signing', format: 'gpg' });
+    expect(await says('.ssh-sign')).toContain('name = "octo-fake"');
+    silently([]);
+    await world.request('DELETE', `/v1/git-accounts/${A}/keys/signing`);
+    expect(await says('git-refuse-to-sign')).not.toContain('.ssh-sign');
+    silently([A]);
+    world.host.emit(FerretChanged, { ferret: 'f1' as never, state: 'idle', previous: 'starting', change: 'state' });
+    expect(await says('.ssh-sign')).not.toContain('git-refuse-to-sign');
   });
 
   test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {

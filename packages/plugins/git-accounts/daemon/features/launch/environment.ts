@@ -7,7 +7,7 @@
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
-import type { GitSetting } from '../../lib/git-settings-text.ts';
+import { type GitSetting, gitParameter } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -34,7 +34,7 @@ export interface SshNickname {
 
 const SAFE = /^[A-Za-z0-9_./@:+,=-]+$/u;
 /** A path as one shell word: bare when it is plain, else single-quoted (git runs `core.sshCommand` through a shell). */
-const word = (text: string): string => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+export const word = (text: string): string => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 const clean = (text: string): string => text.replace(/[\p{Cc}]/gu, ' ').trim();
 
 /**
@@ -94,7 +94,7 @@ export function noIdentityEnvironment(
   const env: Record<string, string> = { ...base, GIT_SSH_COMMAND: NO_IDENTITY_SSH };
   if (gpg === undefined) {
     for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
-    env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => `'${key}'='false'`).join(' ');
+    env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => gitParameter(key, 'false')).join(' ');
   }
   const first = Number(base['GIT_CONFIG_COUNT'] ?? '0');
   env['GIT_CONFIG_COUNT'] = String(first + settings.length);

@@ -44,7 +44,7 @@ import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
 import { bootGitAccounts } from './lib/boot.ts';
 import { machinePorts, mergeWiring } from './features/merge-consent/wiring.ts';
 import { AccountBook } from './lib/accounts.ts';
-import { type CommonDirectory, folderWantsGithub } from './lib/account-for-folder.ts';
+import { type CommonDirectory, folderWantsGithub, readOnce } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
 import { closedPushSettings } from './features/launch/closed-push-settings.ts';
 import { launchWiring } from './features/launch/wiring.ts';
@@ -108,7 +108,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         'ssh-add': programLocator({ name: 'ssh-add', trustedWith: 'an account key' }, locatorPorts),
       };
       const git = programLocator({ name: 'git', trustedWith: 'checkout identity' }, locatorPorts);
-      const commonDirectory =
+      const checkout =
         overrides.commonDirectory ??
         checkoutCommonDirectory(kernel.spawn, git, async path => {
           const result = await kernel.paths.checkDirectory(path);
@@ -244,7 +244,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       );
       keys.gpg = gpgService;
       const folderDeps = {
-        commonDirectory,
+        commonDirectory: readOnce(checkout),
+        checkout,
         home: () => resolvedHome(kernel.paths),
         accounts: service,
         projects: async () => (await projects.current()?.list()) ?? [],
@@ -330,7 +331,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
               reconcile();
             },
           ),
-          ...keyRoutes(keyService, gpgService),
+          ...keyRoutes(keyService, gpgService, launch.renew),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRoutes(gh, kernel.config),

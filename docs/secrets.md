@@ -3741,26 +3741,31 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
 - **A ferret that runs gets the account at once, without a restart.** Every ferret has ONE settings file of its own
   (`ferret-<id>.gitconfig` in the plugin's private folder, `0700`, the file `0600`), and its start hands Git one line,
   `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. Git reads the file at every command. Ferretry writes it at a start and again
-  whenever a project, a link, an account or a key changes, and once after the daemon started. It is written whole or not at all, a link in its
+  whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
+  through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on. It is written whole or not at all, a link in its
   place is refused, and it holds names, addresses and paths: no key and no token.
 
-  | The folder now               | A ferret that has a file                              | One that never had an account |
-  | ---------------------------- | ----------------------------------------------------- | ----------------------------- |
-  | an account                   | that account                                          | that account, from now on     |
-  | no account                   | no identity                                           | nothing: the person's own Git |
-  | claimed twice, or not listed | no identity                                           | nothing                       |
-  | above linked repositories    | the closed pushes (above), by an include in this file | nothing                       |
-  | cannot be asked right now    | stays as it is                                        | nothing                       |
+  | The folder now               | A ferret that has a file                                               | One without a file            |
+  | ---------------------------- | ---------------------------------------------------------------------- | ----------------------------- |
+  | an account                   | that account                                                           | that account, from now on     |
+  | no account                   | no identity if it ever had an account, else the person's own Git       | nothing: the person's own Git |
+  | claimed twice, or not listed | no identity                                                            | nothing                       |
+  | above linked repositories    | the closed pushes (above), by an include in this file                  | nothing                       |
+  | cannot be asked right now    | stays as it is (Git gave no answer about the folder, or a key is late) | nothing                       |
 
   **No identity:** ssh is the managed helper, which refuses in a sentence; nothing is signed, and `git commit -S` is refused too (it would take
-  the person's key); the commits keep the last account's name and address. A file once written stays while the ferret lives, after
-  Restart CLI too, so a ferret whose account was taken away never goes on as the person. Where its file cannot be used at that start, it gets no
+  the person's key); the commits keep the last account's name and address. The first line of the file says that the
+  ferret once had an account, and it stays through every later state, after Restart CLI too, so a ferret whose account was taken away never
+  goes on as the person. A ferret that only ever had the closed pushes has no such line: when the links go, it has the person's own Git back
+  at once. Where its file cannot be used at that start, it gets no
   identity by its environment instead. (If the private folder itself is refused and the file cannot even be looked for, nobody can tell that there
   was one: the start is then that of a folder without an account, and the log says so.)
   A ferret that runs is told ONCE, when its file really changes to no identity: one notice of Ferretry (Git accounts), which starts no stopped ferret
   and waits for the end of a turn. Nothing is said when an account comes or changes.
   **The file gone:** a start with an account, with no identity or above linked repositories forbids Git ssh and https first and the file allows them
   again, so without it nothing is pushed.
+  Nothing removes the small files: one stays after its ferret is gone, and holds no secret.
+  The words in `GIT_CONFIG_PARAMETERS` have key and value in one pair of quotes, the spelling that a Git before 2.31 reads too.
   Names and nicknames are words of strangers, and the same file can name a program: every value goes through one writer that quotes it by Git's rules.
   **What it cannot do:** a ferret whose login sets `GIT_SSH_COMMAND` itself and that started without an account keeps that ssh until its
   next start. A ferret started before this version has no such line: it needs one restart. A ferret that started without an account has no forbidding
