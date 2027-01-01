@@ -39,6 +39,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   remotes: NEVER,
   runtimes: NEVER,
   updates: NEVER,
+  'worker-access': NEVER,
   // These watch, limit or guard: a ferret may ask for them, never against them.
   accounts: {
     on: true,
