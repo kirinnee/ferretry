@@ -1,5 +1,5 @@
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ChildHandle, RootsPort } from '@ferretry/kernel/contract';
@@ -67,6 +67,11 @@ export async function recordWorld(
   const putOwn = async (value: unknown) => {
     await mkdir(join(userHome, '.claude'), { recursive: true, mode: 0o700 });
     await writeFile(join(userHome, '.claude', '.credentials.json'), JSON.stringify(value), { mode: 0o600 });
+  };
+  /** A login of Ferretry's whose sign-in file is only a link to the one of the person's own terminal. */
+  const linkToOwn = async (id: string) => {
+    await mkdir(join(base, id), { recursive: true, mode: 0o700 });
+    await symlink(join(userHome, '.claude', '.credentials.json'), join(base, id, '.credentials.json'));
   };
   const roots: RootsPort = rootsPortFor(
     nodeFs(() => 'fixture'),
@@ -144,6 +149,7 @@ export async function recordWorld(
     clock,
     put,
     putOwn,
+    linkToOwn,
     asked,
     bearers,
     started,

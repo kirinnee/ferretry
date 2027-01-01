@@ -65,12 +65,15 @@ describe('every login is read about every 15 minutes, also while it rests', () =
       off: { ...owned, disabled: { reason: 'resting' } },
       rests: owned,
       own: { harness: 'claude-code', store: 'host' },
+      linked: owned,
     });
     try {
       await w.put('work/.credentials.json', key('work'));
       await w.put('off/.credentials.json', key('off'));
       await w.put('rests/.credentials.json', key('rests', NOW - HOUR));
       await w.putOwn(key('own'));
+      // A login of Ferretry's whose file is a link to the terminal's: the key behind it is the terminal's all the same.
+      await w.linkToOwn('linked');
       await w.minutes(90);
       expect({ off: w.asks('off'), rests: w.asks('rests'), own: w.asks('own') }).toEqual({ off: 0, rests: 0, own: 0 });
       expect(w.asks('work')).toBe(6);
