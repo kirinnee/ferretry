@@ -7748,7 +7748,7 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(r.recorded.brokenRaised.at(-1)).containEql({ login: 'claude-b-login', ferret: 's1' });
   });
 
-  it("should leave an owner's Yes to the login's ONE item when it stands, and keep the line of the failed move when it does not", async () => {
+  it("should leave an owner's Yes to the login's ONE item when it stands, and bring the card back when it does not", async () => {
     const yes = {
       sessionId: 's1',
       from: 'claude-a-wrapper',
@@ -7785,7 +7785,8 @@ describe('WardenAutoMoveService: a move that LANDS on a login whose claude does 
     should(standing.recorded.brokenRaised).have.length(2);
     should(standing.recorded.brokenRaised.at(-1)).containEql({ ferret: 's1', more: 1 });
     should(standing.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
-    should(away.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(1);
+    // Where the item does not stand, the owner's Yes that failed is not left in silence: the card with the logins comes back for it (not a line)
+    should(away.recorded.notices.filter(notice => notice.title.includes('failed'))).have.length(0);
   });
 
   it('should list the ferrets that stand at a usage limit as waiting for their login while moves between logins are switched off, until the limit resets', async () => {
@@ -8318,13 +8319,16 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
     await settle(r);
 
-    // Act: the second ferret is asked about a minute later
+    // Act: the person answers the first ferret's new card (it is gone from the ledger), and the second ferret is asked about a minute later
+    const kept = r.recorded.ledger as { sessions: Record<string, unknown> };
+    const { s1: _answered, ...others } = kept.sessions;
     const next = subject({
       withdraws: true,
       facts: async () => logins(60, 40, false),
-      ledger: r.recorded.ledger,
+      ledger: { ...kept, sessions: others },
       approvals: async () => ({ open: 0, rejected: false }),
     });
+    next.recorded.agents.set('s2', 'claude-a-wrapper');
     await next.sweep(NOW + MINUTE, config(), [limited('s2', 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR)]);
 
     // Assert: B is marked and last, C is the one recommended
@@ -8370,19 +8374,23 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
         if (down.now) throw new Error('the logins are busy');
         return logins(60, 40, false);
       },
+      // The logins go away a moment AFTER the move (it is read again only when the card is drawn)
+      move: () => {
+        down.now = true;
+      },
       landsThenFails: 'its new turn could not be typed into its pane',
     });
     await r.sweep();
     const [first] = r.recorded.proposed;
     if (first === undefined) throw new Error('nothing was asked');
     r.recorded.afters.length = 0;
-    down.now = true;
 
     await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
     await settle(r);
     should(r.recorded.proposed).have.length(1);
     down.now = false;
-    await r.sweep(NOW + MINUTE, config(), []);
+    // s1 stands on B (alive in the fleet: a ferret that is not in the fleet is pruned with its card)
+    await r.sweep(NOW + MINUTE, config(), [limited('s1', 'running', 'claude-b-wrapper')]);
 
     should(r.recorded.proposed).have.length(2);
     should(r.recorded.proposed[1]?.from).equal('claude-b-wrapper');
@@ -8407,8 +8415,12 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
 
     await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
     await settle(r);
-    await r.sweep(NOW + MINUTE, config(), [limited('s2', 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR)]);
-    await r.sweep(NOW + 2 * MINUTE, config(), [limited('s2', 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR)]);
+    const later = () => [
+      limited('s1', 'running', 'claude-b-wrapper'),
+      limited('s2', 'rate_limited', 'claude-a-wrapper', NOW + 5 * HOUR),
+    ];
+    await r.sweep(NOW + MINUTE, config(), later());
+    await r.sweep(NOW + 2 * MINUTE, config(), later());
 
     // The new card for s1 names ONE other ferret; s2 was asked nothing of its own
     should(r.recorded.standings[1]).equal(1);
@@ -8444,20 +8456,22 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
     should(r.recorded.agents.get('s1')).equal('claude-c-wrapper');
   });
 
-  it('should draw the same card when the Warden itself made the move that landed and failed, with no bare notice', async () => {
+  it('should NOT draw the card when the Warden itself made the move that landed and failed: 69.17 holds (the login\'s one item, the lead first)', async () => {
     const r = subject({
       withdraws: true,
       holdAfter: true,
       facts: async () => logins(60, 40),
       landsThenFails: 'the claude of the login ended at its start',
+      landsCode: 'ended_at_start',
     });
 
     await r.sweep();
     await settle(r);
 
+    // The card is for a pick of the OWNER that failed; a move the Warden made itself keeps the login's own item and asks nobody
     should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
-    should(r.recorded.proposed.at(-1)?.from).equal('claude-b-wrapper');
-    should(r.recorded.notices).deepEqual([]);
+    should(r.recorded.proposed).have.length(0);
+    should(r.recorded.brokenRaised).have.length(1);
   });
 });
 
