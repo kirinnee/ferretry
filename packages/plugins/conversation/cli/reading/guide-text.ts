@@ -142,8 +142,8 @@ The states of one thing and what moves it on. \`a -> b "event"\` is a way from o
 \`\`\`state title="An order"
 [start] -> cart
 cart -> paying "check out"
-paying -> cart "card declined"
-paying -> paid "card accepted"
+paying -> cart "payment declined"
+paying -> paid "payment accepted"
 paid -> [end]
 \`\`\`
 
