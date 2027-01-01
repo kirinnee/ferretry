@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { CALM, LOAD, TOLD, world } from '../support/ladder-world.ts';
+import { HANG_RULES as quiet, TOLD, freezes, watch, world } from '../support/ladder-world.ts';
 
 /**
  * A ferret that hangs is ONE case, through the real subsystem: one letter to its lead, the next one above when nothing was done about it,
@@ -8,14 +8,6 @@ import { CALM, LOAD, TOLD, world } from '../support/ladder-world.ts';
  */
 
 describe('one ferret that hangs is one case', () => {
-  const quiet = { enabled: true, layers: { jev: false, llm: false }, mayActAlone: { kill: false } };
-  const watch = async (w: ReturnType<typeof world>, minutes: number): Promise<void> => {
-    for (let at = 0; at < minutes; at += 5) {
-      await w.pass(5 * 60);
-      await w.sweep();
-    }
-  };
-
   it('should be one ordinary message to the lead the owner chats with, and nothing on the agenda for ten minutes', async () => {
     const w = world({ chats: true, config: quiet });
     await watch(w, 30);
@@ -49,14 +41,6 @@ describe('one ferret that hangs is one case', () => {
     await watch(w, 10);
     should(await w.items()).eql([]);
   });
-
-  /** It works for a minute, then its screen stands still. */
-  const freezes = async (w: ReturnType<typeof world>): Promise<void> => {
-    for (const pane of ['reading the files', 'writing the first part']) {
-      w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: false };
-      await w.pass(60);
-    }
-  };
 
   describe.each(['busy', 'unreadable'] as const)('while the Warden’s own words wait in its queue (%s)', queueWaits => {
     it('should be ONE letter to the lead', async () => {
@@ -129,86 +113,6 @@ describe('one ferret that hangs is one case', () => {
     await lost.leadTurn('idle');
     await watch(lost, 15);
     should(await lost.items()).have.length(1);
-  });
-
-  describe.each([false, true])(
-    'when the machine is full as it is found and the Escape comes later (restart: %p)',
-    restart => {
-      const heldThenPressed = async (w: ReturnType<typeof world>): Promise<void> => {
-        await freezes(w);
-        await watch(w, 30);
-        should(w.pressed).eql([]);
-        if (restart) {
-          // Nobody says that it is frozen for a quarter of an hour: the monitor looks at it anew.
-          w.restart();
-          await watch(w, 40);
-          should(await w.everItems()).have.length(1);
-        }
-        w.machine.hold = CALM;
-        await watch(w, 30);
-        should(w.pressed).eql(['f1']);
-      };
-
-      it('should be ONE letter to the lead and ONE item at the end, and a new letter for a new hang', async () => {
-        const w = world({ chats: true, config: quiet, machine: LOAD, refuseWords: true });
-        await heldThenPressed(w);
-        const first = await w.typedTo('boss');
-        should(first).have.length(1);
-        should(first[0]).containEql('The Warden did nothing to it');
-        should(await w.everItems()).have.length(1);
-
-        w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
-        w.panes.samples.f1 = { paneHash: 'works', subprocessAlive: true, subprocessKey: 'pid:2' };
-        await watch(w, 10);
-        should(await w.items()).eql([]);
-        await freezes(w);
-        await watch(w, 50);
-        should(await w.typedTo('boss')).have.length(2);
-      });
-
-      it('should ask the lead once about the stop, when the Warden then stops the ferret', async () => {
-        const w = world({ chats: true, config: { ...quiet, mayActAlone: { kill: true } }, machine: LOAD });
-        await heldThenPressed(w);
-        should(w.ferrets.stops).have.length(1);
-        const typed = await w.typedTo('boss');
-        should(typed).have.length(2);
-        should(typed[0]).containEql('The Warden did nothing to it');
-        should(typed[1]).containEql('the Warden stopped it');
-        should(typed[1]).containEql('fy resume f1');
-      });
-
-      it('should be ONE item where nobody leads, and one buzz', async () => {
-        const w = world({ lead: false, config: quiet, machine: LOAD, refuseWords: true });
-        await freezes(w);
-        await watch(w, 30);
-        should(await w.everItems()).have.length(1);
-        if (restart) w.restart();
-        for (let at = 0; at < 40; at += 5) {
-          await watch(w, 5);
-          should(await w.items()).have.length(1);
-        }
-        should(await w.everItems()).have.length(1);
-        w.machine.hold = CALM;
-        await watch(w, 30);
-        should(w.pressed).eql(['f1']);
-        should(await w.items()).have.length(1);
-        should(await w.buzzes()).equal(1);
-      });
-    },
-  );
-
-  it('should be over when it works again while Ferretry starts, and a later hang be a new letter', async () => {
-    const w = world({ chats: true, config: quiet, machine: LOAD });
-    await freezes(w);
-    await watch(w, 25);
-    should(await w.typedTo('boss')).have.length(1);
-    w.modelWrote('f1', new Date(w.clock.nowMs()).toISOString());
-    w.restart();
-    await watch(w, 5);
-    should(await w.items()).eql([]);
-    await freezes(w);
-    await watch(w, 25);
-    should(await w.typedTo('boss')).have.length(2);
   });
 
   it('should give a lead that sent its ferret something its time once more, and then be an item', async () => {

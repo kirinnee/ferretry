@@ -429,3 +429,22 @@ export function world(
 // A stop the Warden made is asked by the stop ladder (its question, after the one-message window); one it did not make is the lead's old notice.
 export const TOLD =
   /(does not answer(, so the Warden stopped it|\. The Warden did not stop it))|a stop needs your answer/u;
+
+/** The Warden may nudge and press Escape, and stops nothing. */
+export const HANG_RULES = { enabled: true, layers: { jev: false, llm: false }, mayActAlone: { kill: false } };
+
+/** Minutes go by, with a sweep every five. */
+export const watch = async (w: ReturnType<typeof world>, minutes: number): Promise<void> => {
+  for (let at = 0; at < minutes; at += 5) {
+    await w.pass(5 * 60);
+    await w.sweep();
+  }
+};
+
+/** It works for a minute, then its screen stands still. */
+export const freezes = async (w: ReturnType<typeof world>): Promise<void> => {
+  for (const pane of ['reading the files', 'writing the first part']) {
+    w.panes.samples.f1 = { pane, paneHash: pane, subprocessAlive: false };
+    await w.pass(60);
+  }
+};

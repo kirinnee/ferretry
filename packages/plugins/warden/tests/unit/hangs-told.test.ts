@@ -58,9 +58,9 @@ describe('the mark of a hang that was told', () => {
     const over = (now: Partial<HangSigns>, turnBefore?: string, of = mark): boolean =>
       hangIsOver(of, { ...still, ...now }, turnBefore);
     should([over({}), over({}, 'a')]).eql([false, false]);
-    should(over({ launch: undefined, wroteAt: undefined, tokensAt: undefined, turn: undefined }, 'a')).be.false();
-    should(over({ tokensAt: at(-20) })).be.false();
-    should([over({ runs: false }), over({ atRest: true }), over({ launch: '%2' }), over({ tokensAt: at(-1) })]).eql([
+    should(over({ launch: undefined, wroteAt: undefined, movedAt: undefined, turn: undefined }, 'a')).be.false();
+    should(over({ movedAt: at(-20) })).be.false();
+    should([over({ runs: false }), over({ atRest: true }), over({ launch: '%2' }), over({ movedAt: at(-1) })]).eql([
       true,
       true,
       true,

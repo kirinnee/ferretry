@@ -19,8 +19,11 @@ export interface HangSigns {
   readonly launch?: string | undefined;
   /** When the MODEL last wrote, as its transcript dates it. A word typed to it, or a key, never moves this. */
   readonly wroteAt?: string | undefined;
-  /** When the count of its tokens last rose on the screen. */
-  readonly tokensAt?: string | undefined;
+  /**
+   * When the monitor last saw it do something: a counter on its screen rose, or a command ran under it. A ferret is never called frozen
+   * while one runs, so a command seen after the mark is life. What is on the screen otherwise is none: a key moves that too.
+   */
+  readonly movedAt?: string | undefined;
   /** The turn it is in, as this run of Ferretry names it. */
   readonly turn?: string | undefined;
 }
@@ -52,7 +55,7 @@ export function hangIsOver(mark: Omit<HangMark, 'by'>, now: HangSigns, turnBefor
   return (
     (now.launch !== undefined && mark.launch !== '' && now.launch !== mark.launch) ||
     since(now.wroteAt, mark.wroteAt === '' ? mark.at : mark.wroteAt) ||
-    since(now.tokensAt, mark.at) ||
+    since(now.movedAt, mark.at) ||
     (now.turn !== undefined && turnBefore !== undefined && now.turn !== turnBefore)
   );
 }
