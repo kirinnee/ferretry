@@ -8,6 +8,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  parseWardenRuntimeState,
   type RebootRead,
   type LeadRequest,
   WARDEN_LABEL,
@@ -242,6 +243,10 @@ const harness = (
     tmuxProbes: () => probes,
   };
 };
+
+/** What the Warden's state file does to the record between two looks: written as JSON and read back by its own schema. */
+const throughTheFile = (revive: ReviveState): ReviveState =>
+  (parseWardenRuntimeState({ revive: JSON.parse(JSON.stringify(revive)) }) as { revive: ReviveState }).revive;
 
 const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveState, cfg: WardenConfig = config()) => {
   h.setFleet(fleet);
@@ -596,7 +601,7 @@ describe('auto-revive of a session that died', () => {
         // a look every 4 minutes (a longer silence is counted as a gap, not as a wait for a login)
         for (const minutes of Array.from({ length: 13 }, (_, i) => 1 + i * 4)) {
           const result = await runAt(minutes, state);
-          state = result.revive;
+          state = throughTheFile(result.revive);
           outcomes.push(result.actions.map(action => action.outcome).join(','));
         }
         free = true;
@@ -629,6 +634,7 @@ describe('auto-revive of a session that died', () => {
               h.persist,
             )
           ).revive;
+          state = throughTheFile(state as ReviveState);
         }
         struck = false;
 
@@ -657,6 +663,7 @@ describe('auto-revive of a session that died', () => {
           state = (
             await h.service.run({ fleet, config: config(), revive: state, nowMs: NOW + minutes * 60_000 }, h.persist)
           ).revive;
+          state = throughTheFile(state as ReviveState);
         }
 
         // Assert: an ordinary death of 20 minutes, past the window of 15: not started

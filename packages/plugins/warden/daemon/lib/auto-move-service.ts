@@ -209,6 +209,10 @@ const NUMBERS_NONE_AGAIN_MS = 60 * 60_000;
 const NUMBERS_READ_BOUND_MS = 10_000;
 
 /** A usage limit whose reset has already passed: the ferret is resumed, never moved. */
+/** Whether any login is struck off right now: the ledger says it, and nothing else has to be read for the answer "no". */
+const anyStruckNow = (memory: AutoMoveMemory, nowMs: number): boolean =>
+  Object.keys(memory.loginFailed ?? {}).some(login => loginFailedNow(memory, login, nowMs));
+
 const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowMs: number): boolean =>
   subject.trigger === 'rate_limited' && subject.resetAt !== undefined && subject.resetAt <= nowMs;
 
@@ -332,7 +336,14 @@ export class WardenAutoMoveService {
   /** The ferrets that stand dead on a login struck off, by the login's credential id: the first is named in the owner's item, the others counted. */
   private readonly waitingOnStruck = new Map<
     string,
-    { readonly first: string; readonly ids: Set<string>; readonly untilMs: number }
+    {
+      readonly first: string;
+      readonly firstId: string;
+      readonly ids: Set<string>;
+      readonly untilMs: number;
+      lookMs: number;
+      told: number;
+    }
   >();
   /** The ferrets this look found at a limit: an open question about one that is not among them is moot. */
   private lookSubjects: ReadonlySet<string> = new Set();
@@ -843,6 +854,8 @@ export class WardenAutoMoveService {
     const made = subjectOf(view, 'rate_limited');
     if (made === undefined) return false;
     const stored = await this.load();
+    // No login is struck off now: nothing to read (the logins are not asked for every dead ferret at every look).
+    if (!anyStruckNow(stored, nowMs)) return false;
     const known = await this.ports.facts().catch(() => undefined);
     const own = known?.runtimes.find(runtime => runtimeNamed(runtime, made.agent));
     return own !== undefined && loginFailedNow(stored, own.credential.id, nowMs);
@@ -862,6 +875,7 @@ export class WardenAutoMoveService {
     const subject: AutoMoveSubject = { ...bare, struck: true as const };
     return await this.exclusive(async () => {
       const stored = await this.load();
+      if (!anyStruckNow(stored, nowMs)) return { kind: 'not_struck' as const };
       // Which login it is cannot be read (Logins is away, or knows no such runtime): nothing says it is struck off, and the revive goes on as ever.
       const known = await this.ports.facts().catch(() => undefined);
       const own = known?.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
@@ -875,12 +889,28 @@ export class WardenAutoMoveService {
         await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
       if (result.moved) return { kind: 'moved' as const };
       // It waits where it is: a stopped ferret is on no list, so the login's item counts it ("and 2 more").
+      // The count is made anew at each look (one look = one `nowMs`): a ferret that was moved on, stopped or deleted is no longer in it.
       const waiting = this.waitingOnStruck.get(own.credential.id);
-      if (waiting !== undefined && !waiting.ids.has(subject.id)) {
+      if (waiting !== undefined) {
+        if (waiting.lookMs !== nowMs) {
+          const counted = waiting.ids.size - (waiting.ids.has(waiting.firstId) ? 1 : 0);
+          waiting.ids.clear();
+          waiting.lookMs = nowMs;
+          if (counted !== waiting.told) {
+            waiting.told = counted;
+            await this.ports.loginBroken
+              ?.raise(own.credential.id, own.wrapper, waiting.untilMs, waiting.first, counted)
+              .catch(() => undefined);
+          }
+        }
         waiting.ids.add(subject.id);
-        await this.ports.loginBroken
-          ?.raise(own.credential.id, own.wrapper, waiting.untilMs, waiting.first, waiting.ids.size - 1)
-          .catch(() => undefined);
+        const counted = waiting.ids.size - (waiting.ids.has(waiting.firstId) ? 1 : 0);
+        if (counted > waiting.told) {
+          waiting.told = counted;
+          await this.ports.loginBroken
+            ?.raise(own.credential.id, own.wrapper, waiting.untilMs, waiting.first, counted)
+            .catch(() => undefined);
+        }
       }
       return { kind: 'held' as const, reason: result.refused ?? result.action?.detail ?? 'it was not moved' };
     });
@@ -3066,8 +3096,11 @@ export class WardenAutoMoveService {
       if (struck && !struckBefore) {
         this.waitingOnStruck.set(target.credential.id, {
           first: subject.name ?? subject.id,
+          firstId: subject.id,
           ids: new Set([subject.id]),
           untilMs: nowMs + HOUR_MS,
+          lookMs: nowMs,
+          told: 0,
         });
         await this.ports.loginBroken
           ?.raise(target.credential.id, target.wrapper, nowMs + HOUR_MS, subject.name ?? subject.id)
