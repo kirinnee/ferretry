@@ -13,8 +13,14 @@ export interface RenewalDeps extends Omit<AccountLaunchDeps, 'projects' | 'setti
   /** The ferrets that are not stopped, and the folder each works in (`undefined`: it cannot be told now). */
   readonly ferrets: () => Promise<readonly string[]>;
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
+  /** One message to a ferret that had Git settings of an account and has none now. Never throws: what it says stands in the file already. */
+  readonly tell: (ferret: string, message: string) => Promise<void>;
   readonly log: Pick<Log, 'warn'>;
 }
+
+/** True for an account taken away and for a folder two projects claim. */
+export const NO_ACCOUNT_NOW =
+  'Git has no account of Ferretry in this folder any more: `git push` over ssh is refused, and your commits keep the last name and are not signed. If your work needs it, tell the person: once this folder is in one project with a linked account it works again at once, without a restart.';
 
 /** Answers the function to call after any change. Two calls never overlap, and any number of calls during a run make ONE more. */
 export function gitSettingsRenewal(deps: RenewalDeps): () => Promise<void> {
@@ -23,7 +29,9 @@ export function gitSettingsRenewal(deps: RenewalDeps): () => Promise<void> {
     if (folder === undefined) return;
     const { settings, ...rest } = deps;
     const { git, late } = await folderGit({ ...rest, projects: async () => projects }, folder);
-    await settings.renew(ferret, late === true ? { kind: 'unknown' } : git);
+    // Only when the file really changed, so once: not again at the next look, nor after a restart of the daemon.
+    if ((await settings.renew(ferret, late === true ? { kind: 'unknown' } : git)) === 'no-identity')
+      await deps.tell(ferret, NO_ACCOUNT_NOW);
   };
   const run = async (): Promise<void> => {
     try {

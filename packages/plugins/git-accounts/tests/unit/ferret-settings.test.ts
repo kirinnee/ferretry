@@ -1,7 +1,7 @@
 /** The settings file of one ferret: what a start hands over, and what changes for a ferret that runs. Real Git reads it in tests/integration/daemon/ferret-settings-real.test.ts. */
 import { describe, expect, test } from 'bun:test';
 import { type FerretGit, FerretSettings, type SettingsFolder } from '../../daemon/features/launch/ferret-settings.ts';
-import { gitSettingsRenewal } from '../../daemon/features/launch/renewal.ts';
+import { gitSettingsRenewal, NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import type { GitAccount } from '../../contract/index.ts';
 import { account, project } from '../support/launch-key-unavailable.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
@@ -200,9 +200,11 @@ describe('the renewal over every ferret that runs', () => {
   const renewal = (over: Partial<Parameters<typeof gitSettingsRenewal>[0]> = {}) => {
     const said: string[] = [];
     const warned: string[] = [];
+    const told: string[] = [];
     return {
       said,
       warned,
+      told,
       run: gitSettingsRenewal({
         commonDirectory: fakeCheckouts([linked]),
         projects: async () => [linked],
@@ -216,6 +218,7 @@ describe('the renewal over every ferret that runs', () => {
         },
         ferrets: async () => ['a', 'b'],
         workFolder: async ferret => (ferret === 'a' ? '/work/app' : '/elsewhere'),
+        tell: async (ferret, message) => void told.push(`${ferret}: ${message}`),
         log: { warn: message => void warned.push(message) },
         ...over,
       }),
@@ -252,6 +255,27 @@ describe('the renewal over every ferret that runs', () => {
     const r = renewal({ accounts: async (): Promise<readonly GitAccount[]> => [] });
     await r.run();
     expect(r.said[0]).toBe('a no-identity');
+  });
+  test('the ferret is told once that its account is gone; an account that comes or changes, and one that never had any, say nothing', async () => {
+    const r = rig();
+    await r.settings.start('a', named('ann'));
+    let accounts = [linked];
+    const over = renewal({ settings: r.settings, projects: async () => accounts });
+    await over.run();
+    expect(over.told).toEqual([]);
+    accounts = [project('/work/app')];
+    await over.run();
+    await over.run();
+    expect(over.told).toEqual([`a: ${NO_ACCOUNT_NOW}`]);
+    // A daemon that starts again finds the same file: nothing is new.
+    const again = renewal({ settings: r.settings, projects: async () => accounts });
+    await again.run();
+    expect(again.told).toEqual([]);
+    accounts = [linked];
+    await over.run();
+    accounts = [project('/work/app')];
+    await over.run();
+    expect(over.told).toHaveLength(2);
   });
   test('any number of calls while one runs make one more, never two at once', async () => {
     let now = 0;

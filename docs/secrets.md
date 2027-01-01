@@ -3757,6 +3757,8 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   Restart CLI too, so a ferret whose account was taken away never goes on as the person. Where its file cannot be used at that start, it gets no
   identity by its environment instead. (If the private folder itself is refused and the file cannot even be looked for, nobody can tell that there
   was one: the start is then that of a folder without an account, and the log says so.)
+  A ferret that runs is told ONCE, when its file really changes to no identity: one notice of Ferretry (Git accounts), which starts no stopped ferret
+  and waits for the end of a turn. Nothing is said when an account comes or changes.
   **The file gone:** a start with an account, with no identity or above linked repositories forbids Git ssh and https first and the file allows them
   again, so without it nothing is pushed.
   Names and nicknames are words of strangers, and the same file can name a program: every value goes through one writer that quotes it by Git's rules.

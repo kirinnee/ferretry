@@ -41,6 +41,16 @@ describe('the terminals plugin speaking through the Mailbox', () => {
     should(submitted[0]).not.have.property('loops');
   });
 
+  it('should hand Git accounts’ notice over the same way, under its own chip and with its words as they are', async () => {
+    const { go, submitted } = world();
+
+    should((await go({ kind: 'git-accounts' })).ok).be.true();
+
+    should(submitted[0]).containEql({ notice: true, gitAccounts: true, origin: { kind: 'agent' } });
+    for (const other of ['terminals', 'by', 'senderSessionId', 'warden', 'agenda', 'loops', 'board'])
+      should(submitted[0]).not.have.property(other);
+  });
+
   it('should leave every other caller without a notice or a chip', async () => {
     for (const caller of [{ kind: 'owner' }, { kind: 'warden' }, { kind: 'agenda' }, { kind: 'loops' }] as const) {
       const { go, submitted } = world();
@@ -49,6 +59,7 @@ describe('the terminals plugin speaking through the Mailbox', () => {
 
       should(submitted[0]).not.have.property('notice');
       should(submitted[0]).not.have.property('terminals');
+      should(submitted[0]).not.have.property('gitAccounts');
       should(submitted[0]).not.have.property('by');
     }
   });

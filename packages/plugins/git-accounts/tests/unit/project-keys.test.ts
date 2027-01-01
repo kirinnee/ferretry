@@ -22,6 +22,7 @@ import {
   projectKeyName,
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { NO_ACCOUNT_NOW } from '../../daemon/features/launch/renewal.ts';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
@@ -168,6 +169,8 @@ interface BootOptions {
   readonly table?: AgentProcessTable;
   /** The ferrets that run, each with its folder. */
   readonly running?: Readonly<Record<string, string>>;
+  /** What Conversation is asked to tell a ferret, and how it answers. */
+  readonly tell?: (ferret: string, caller: unknown, request: unknown) => Promise<{ readonly ok: boolean }>;
 }
 
 async function boot(
@@ -221,6 +224,7 @@ async function boot(
     fakes: { sealed, gate },
     uses: {
       sshAgents: lent,
+      ...(options.tell === undefined ? {} : { conversation: { send: options.tell } }),
       ...(options.running === undefined
         ? {}
         : {
@@ -557,7 +561,14 @@ describe('a launch gets the project’s key', () => {
 
   test('a ferret that runs: its file comes with the account, says no identity when the link goes, and stays when Projects cannot be asked', async () => {
     const github = new KeyGithub();
-    const world = await boot(github, [app()], new SpySealed(), { running: { f1: '/work/app', f2: '/elsewhere' } });
+    const told: unknown[] = [];
+    const world = await boot(github, [app()], new SpySealed(), {
+      running: { f1: '/work/app', f2: '/elsewhere' },
+      tell: async (...asked) => {
+        told.push(asked);
+        return { ok: false };
+      },
+    });
     await world.connect({ id: 4242, login: 'octo-fake' });
     const file = (ferret: string) => world.host.rootText('agent-homes', `gh/ferret-${ferret}.gitconfig`);
     const says = async (word: string) => {
@@ -575,6 +586,7 @@ describe('a launch gets the project’s key', () => {
     (world.projects.list[0] as Project).accounts = [A];
     world.host.emit(ProjectAccountsChanged, { id: P1 as never });
     const linked = await says('name = "octo-fake"');
+    expect(told).toEqual([]);
     expect(linked).toContain(`sshCommand = "${world.runFolder.path}/shims/git-ssh"`);
     expect(linked).toContain(`program = "${world.runFolder.path}/${agentKey(P1, A)}.ssh-sign"`);
     expect(linked).not.toMatch(/PRIVATE|\.sock/u);
@@ -601,6 +613,12 @@ describe('a launch gets the project’s key', () => {
     const gone = await says('git-refuse-to-sign');
     expect(gone).toContain('name = "octo-fake"');
     expect(gone).not.toContain('.ssh-sign');
+    await world.host.settle();
+    expect(told).toEqual([['f1', { kind: 'git-accounts' }, { message: NO_ACCOUNT_NOW, label: 'fyi' }]]);
+    // It could not be told here: that stands in the log, and nothing else is different.
+    expect(world.host.logs.map(log => log.message)).toContain(
+      'git-accounts: a ferret could not be told that its Git account is gone',
+    );
     const again = await start();
     expect(again.some(part => part.kind === 'instruction' && part.id === 'git-accounts-account-gone')).toBe(true);
     expect(envOf(again)?.['GIT_CONFIG_PARAMETERS']).toStartWith("'protocol.ssh.allow'='never' ");

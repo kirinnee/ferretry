@@ -46,6 +46,8 @@ export type TypedSend = UnwiredSend & {
   readonly notice?: true;
   /** The terminals plugin's notice (also a `notice`): its sender chip reads Terminals, not Delivery. */
   readonly terminals?: true;
+  /** Git accounts' notice (also a `notice`): its sender chip reads Git accounts. */
+  readonly gitAccounts?: true;
   /** The session monitor is waking a ferret whose declared wait ended: Ferretry · Monitor, never reviving a stopped one. */
   readonly monitor?: true;
   /** The queue's own entry under `sendId` is what is delivered, so it is not an earlier send of that id. */

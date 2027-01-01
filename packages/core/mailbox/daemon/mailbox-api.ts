@@ -115,6 +115,7 @@ export function sendApi({
             ...(caller.kind === 'board' ? { board: true as const } : {}),
             // Terminals' one notice rides the daemon-notice path (the failed-send notice's), recorded as the daemon's and chipped Terminals.
             ...(caller.kind === 'terminals' ? { notice: true as const, terminals: true as const } : {}),
+            ...(caller.kind === 'git-accounts' ? { notice: true as const, gitAccounts: true as const } : {}),
           }),
         );
       } catch (error) {

@@ -4,6 +4,7 @@ import type { KernelPorts, Log } from '@ferretry/kernel/contract';
 import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../../contract/index.ts';
+import type { ConversationNoticeApi } from '../../../contract/others.ts';
 import { personGit } from '../../adapters/push-rules.ts';
 import type { TrustedLaunch } from '../../lib/program-locator.ts';
 import type { GhShimFolders } from '../gh-shim/shim.ts';
@@ -34,10 +35,11 @@ export interface LaunchKeys {
   readonly runFolder: Pick<RunFolder, 'path' | 'publish'>;
 }
 
-/** The two plugins that may be off: `undefined` is not "there are none". */
+/** The plugins that may be off: `undefined` is not "there are none". */
 export interface LaunchNeighbours {
   projects(): { list(): Promise<readonly ProjectInfo[]> } | undefined;
   ferrets(): { list(filter: { readonly live: true }): Promise<readonly { readonly id: string }[]> } | undefined;
+  conversation(): ConversationNoticeApi | undefined;
 }
 
 export interface LaunchWiring {
@@ -83,6 +85,13 @@ export function launchWiring(
       settings,
       ferrets: async () => ((await neighbours.ferrets()?.list({ live: true })) ?? []).map(each => each.id),
       workFolder,
+      tell: async (ferret, message) => {
+        const sent = await neighbours
+          .conversation()
+          ?.send(ferret, { kind: 'git-accounts' }, { message, label: 'fyi' })
+          .catch(() => undefined);
+        if (sent?.ok !== true) kernel.log.warn('git-accounts: a ferret could not be told that its Git account is gone');
+      },
       log: kernel.log,
     }),
     changed: ({ ferret, change }) => {

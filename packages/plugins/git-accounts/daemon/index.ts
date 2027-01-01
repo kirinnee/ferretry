@@ -80,7 +80,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks, board, loops, sshAgents, access } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents, access, conversation } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -255,7 +255,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const launch = launchWiring(
         { ...folderDeps, kernel, git, shims: shimFolders, folder: rootSettingsFolder(kernel.roots), closedPushes },
         { accounts: service, project: keyService, gpg: gpgService, signing, runFolder },
-        { projects: () => projects.current(), ferrets: () => ferrets.current() },
+        { projects: projects.current, ferrets: ferrets.current, conversation: conversation.current },
       );
       // A ferret merges (owner, Q4; D18): never a helper; a lead on its topic grant, else the owner's yes. The judge's pass is no condition.
       const overwrites = pushOverwrites(kernel.spawn, git, folderDeps.workFolder);
