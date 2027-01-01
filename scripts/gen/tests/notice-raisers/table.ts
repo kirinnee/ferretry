@@ -173,6 +173,13 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: ['packages/plugins/accounts/tests/integration/daemon/ssh-end-to-end.test.ts'],
   },
   'packages/plugins/warden/daemon/asks.ts': { tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'] },
+  'packages/plugins/warden/daemon/lib/login-broken-notice.ts': {
+    tests: ['packages/plugins/warden/tests/unit/login-broken-words.test.ts'],
+  },
+  'packages/plugins/warden/daemon/lib/auto-move-service.ts': {
+    tests: ['packages/plugins/warden/tests/unit/login-broken-words.test.ts'],
+    via: 'LoginBrokenNotices',
+  },
   'packages/plugins/warden/daemon/lib/driven-sightings.ts': {
     tests: ['packages/plugins/warden/tests/unit/driven-sightings-words.test.ts'],
   },
@@ -218,6 +225,10 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/design-service.ts`]: {
     to: `${P}plugins/board/daemon/adapters/design-asks.ts`,
     reason: 'hands the version to its items port; the words are made for design-asks.ts by design-item.ts',
+  },
+  'packages/plugins/warden/daemon/lib/auto-move-service.ts': {
+    to: 'packages/plugins/warden/daemon/lib/login-broken-notice.ts',
+    reason: 'hands the login and the ferret to its login item port; the item is worded in login-broken-notice.ts',
   },
   'packages/plugins/warden/daemon/lib/agenda.ts': {
     to: 'packages/plugins/warden/daemon/asks.ts',
