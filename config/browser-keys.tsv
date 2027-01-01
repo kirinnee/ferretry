@@ -82,6 +82,7 @@ fy:voice:runtime-mediapipe
 fy:voice:runtime-sherpa
 fy:voice:stt-settings
 fy:voice:voice-mode-hint
+fy:worker-access:passkey
 idb:fy-access
 idb:fy-agenda-outbox
 idb:fy-app
