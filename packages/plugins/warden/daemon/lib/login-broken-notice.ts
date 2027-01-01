@@ -20,7 +20,7 @@ export class LoginBrokenNotices {
   ) {}
 
   /** `wrapper` is the login's name as the owner knows it; `untilMs` is when the Warden looks at it again; `ferret` is the one that was moved there. */
-  async raise(login: string, wrapper: string, untilMs: number, ferret?: string, more = 0): Promise<void> {
+  async raise(login: string, wrapper: string, untilMs: number, ferret?: string, more = 0, again = 0): Promise<void> {
     // A login's name may hold 64 characters and a title 50: the name is cut in the TITLE alone, the lines below keep it whole.
     const ending = ' did not start';
     // The first ferret is named, the others are counted: a stopped ferret is on no list, so this line is the one place that says there are more.
@@ -42,7 +42,8 @@ export class LoginBrokenNotices {
         notice: true,
         kind: 'info',
       },
-      [`${login}#${untilMs}`],
+      // `again`: the item comes back after a question that stood for it was closed; it is news again, and the owner's earlier close does not hide it.
+      [again === 0 ? `${login}#${untilMs}` : `${login}#${untilMs}#${String(again)}`],
     );
   }
 
