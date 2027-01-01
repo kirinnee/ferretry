@@ -13,6 +13,7 @@ export interface UsageReading extends UsageRows {
 }
 
 import { LoginPaused, LoginResumed } from '@ferretry/plugin-usage/contract';
+import { keptFirst } from '@ferretry/app';
 import { useEffect, useState } from 'react';
 import type { LiveRuntimesClient } from '../lib/client.ts';
 import { NO_USAGE, type UsageRows, readUsageRows } from '../lib/usage-feed.ts';
@@ -33,13 +34,14 @@ export const useUsageRows = (client: LiveRuntimesClient): UsageReading => {
       USAGE_FIRST_READ_MS,
     );
     const load = (): void => {
-      void readUsageRows(client).then(next => {
+      const show = (next: UsageRows): void => {
         if (!live) return;
         clearTimeout(giveUp);
         setRead(held =>
           next.error !== null && held.error === null && held.at !== null ? held : { ...next, settled: true },
         );
-      });
+      };
+      void keptFirst(client, readUsageRows, show).then(show);
     };
     load();
     const stops = [client.subscribe?.(LoginPaused, load), client.subscribe?.(LoginResumed, load)];

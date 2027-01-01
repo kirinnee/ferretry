@@ -5,7 +5,7 @@ import { McpScreensPanel } from '../mcp-apps/review.tsx';
  * it lives under, Sign out). Signing in is the daemon's OAuth client at work (docs/mcp-oauth.md): the app only opens the
  * provider's page and hands the daemon back the address the provider sent the browser to, and no token ever reaches it.
  */
-import { useRead } from '@ferretry/app';
+import { useKeptRead } from '@ferretry/app';
 import {
   ContextFailure,
   ContextFilterBar,
@@ -41,7 +41,7 @@ export interface McpSettingsProps {
 }
 
 export function McpSettings({ client, now = Date.now, origin, linkedStored }: McpSettingsProps) {
-  const { value: inventory, error, reload, refresh } = useRead(call => readMachineMcpServers(client, call), [client]);
+  const { value: inventory, error, reload, refresh } = useKeptRead(client, readMachineMcpServers, []);
   const runtimeNames = useRuntimeNames(client);
   const actions = useMcpServerActions(
     { client, machineName: MACHINE_NAME, now, ...(origin === undefined ? {} : { origin }) },
@@ -53,7 +53,7 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<McpChip>('all');
   const [adding, setAdding] = useState(false);
-  const stored = useRead(call => readStoredMcpServers(client, call), [client]);
+  const stored = useKeptRead(client, readStoredMcpServers, []);
   const [storedNote, setStoredNote] = useState('');
   const storedRead: StoredRead =
     stored.error !== undefined
