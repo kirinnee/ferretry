@@ -154,8 +154,11 @@ export function proposalWords(
   why?: AskedWhy,
   /** The logins the owner may pick in the card (best first). Given: the card is a choice, with no command line and no queue of other ferrets. */
   logins?: readonly LoginChoice[],
+  /** The login the LIMIT (or the end) is on, when the card is drawn from where a ferret stands after a move that failed: the words speak of it, and of the ferrets still on it. */
+  limitLogin?: string,
 ): MoveProposalWords {
-  const card = optionsOf(logins, proposal.from, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
+  const limit = limitLogin ?? proposal.from;
+  const card = optionsOf(logins, limit, proposal.trigger === 'login_ended' ? 0 : (standing ?? 0));
   const options = card?.options;
   const leftOut =
     card === undefined || card.leftOut < 1
@@ -165,7 +168,7 @@ export function proposalWords(
   const to = clipAtWord(proposal.to, 18);
   // A login that ended is ONE question for every ferret that stands on it: a Yes moves them all, each once, a No leaves them all.
   if (proposal.trigger === 'login_ended') {
-    const from = clipAtWord(proposal.from, 22);
+    const from = clipAtWord(limit, 22);
     const count =
       standing === undefined || standing < 1
         ? 'Ferrets stand on it.'
@@ -173,7 +176,7 @@ export function proposalWords(
     return {
       because,
       title: `Move ${from} ferrets to ${to}?`,
-      why: `${clipAtWord(proposal.from, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
+      why: `${clipAtWord(limit, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
       ...(options === undefined ? {} : { options }),
       details:
         options === undefined
@@ -185,12 +188,14 @@ export function proposalWords(
           : [askedLine(reading, why), 'One answer moves all of them, each once.'],
       recommendation:
         options === undefined
-          ? `Approve, so the ferrets on ${clipAtWord(proposal.from, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`
+          ? `Approve, so the ferrets on ${clipAtWord(limit, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`
           : `Move them to ${clipAtWord(proposal.to, 60)}, the login with the most room.`,
       howToResolve:
         options === undefined
-          ? `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(proposal.from, 60)} until it is signed in again.`
-          : `Pick a login to move all of them, each once, or "${LEAVE_HERE}" to keep them all on ${clipAtWord(proposal.from, 60)} until it is signed in again.`,
+          ? `Approve to move all of them, each once. Reject to leave them all on ${clipAtWord(limit, 60)} until it is signed in again.`
+          : logins?.some(login => login.back === true) === true
+            ? 'Pick a login to move all of them, each once, or put this one back on the login it came from.'
+            : `Pick a login to move all of them, each once, or "${LEAVE_HERE}" to keep them all on ${clipAtWord(limit, 60)} until it is signed in again.`,
     };
   }
   // One question per login: the others on it wait behind THIS answer, and the owner is told how many they are.
@@ -198,7 +203,7 @@ export function proposalWords(
     standing === undefined || standing < 1
       ? []
       : [
-          `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(proposal.from, 40)} too and wait behind this question.`,
+          `${String(standing)} other ferret${standing === 1 ? '' : 's'} stand${standing === 1 ? 's' : ''} on ${clipAtWord(limit, 40)} too and wait behind this question.`,
         ];
   return {
     because,
@@ -237,10 +242,10 @@ export function proposalWords(
             : `Pick a login, or leave it here.`,
     howToResolve:
       options === undefined
-        ? `Approve to move it now. Reject to leave it on ${clipAtWord(proposal.from, 60)}.`
+        ? `Approve to move it now. Reject to leave it on ${clipAtWord(limit, 60)}.`
         : logins?.some(login => login.back === true) === true
           ? 'Pick a login to move it now, or put it back on the login it came from.'
-          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(proposal.from, 60)}.`,
+          : `Pick a login to move it now, or "${LEAVE_HERE}" to keep it on ${clipAtWord(limit, 60)}.`,
   };
 }
 

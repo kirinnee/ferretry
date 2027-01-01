@@ -278,12 +278,22 @@ function register({
     withdraw: async (sessionId, from, askId) => {
       await agenda.withdrawMove(sessionId, from, askId);
     },
-    propose: async (proposal, because, reading, standing, ranOut, why, logins) => {
+    propose: async (proposal, because, reading, standing, ranOut, why, logins, limitLogin) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
         await agenda.proposeMove(
           proposal,
-          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing, ranOut, why, logins),
+          proposalWords(
+            proposal,
+            ferret?.name ?? proposal.sessionId,
+            because,
+            reading,
+            standing,
+            ranOut,
+            why,
+            logins,
+            limitLogin,
+          ),
         );
         return 'raised';
       } catch (error) {
