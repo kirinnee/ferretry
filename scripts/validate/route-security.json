@@ -5599,6 +5599,21 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/renders/:id",
+      "minimum": "operator",
+      "caller": "any",
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/renders/:id/meta",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/requests",
       "minimum": "operator",
       "caller": "any",
@@ -12223,6 +12238,14 @@
         "capability": "fleet",
         "axis": "configure"
       }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/renders",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
     },
     {
       "table": "route",

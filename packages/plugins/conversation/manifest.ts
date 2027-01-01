@@ -10,7 +10,7 @@ import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 
 /**
  * Conversation (§2.3): what you say to a ferret and what it says back. Descriptors are today's mounts
- * (session-send, session-reads, session-answer, session-attachments, session-compact-at, session-hypermedia,
+ * (session-send, session-reads, session-answer, session-attachments, session-compact-at, session-hypermedia, renders,
  * shared-drafts, conversation-import, foreign-history, work-search), with `/v1/sessions/:sessionId/…` now
  * `/v1/ferrets/:ferretId/…` and `/v1/imports/…` now `/v1/links/…`. Gate's per-route `capability` is copied unchanged.
  *
