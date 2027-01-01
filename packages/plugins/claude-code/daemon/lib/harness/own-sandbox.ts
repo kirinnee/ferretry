@@ -1,7 +1,6 @@
 /**
- * A ferret whose Git is an account of Ferretry, in CLAUDE'S OWN SANDBOX (`pane-env.personSshKeys`). That sandbox starts Git with an ssh command of
- * its own in the place of the pane's, so neither the account's key nor Ferretry's check is asked there. Claude keeps `~/.ssh` from
- * sandboxed commands by itself since {@link HIDES_SSH_SINCE}; an older one is told the same by this launch, so both behave alike.
+ * A ferret whose Git is an account of Ferretry (`pane-env.personSshKeys`). In Claude's own sandbox Git over ssh does not reach the account; such a
+ * launch keeps `~/.ssh` from sandboxed commands there, as newer Claude versions do by themselves ({@link HIDES_SSH_SINCE}).
  */
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { compareVersions } from '../update/recipes.ts';

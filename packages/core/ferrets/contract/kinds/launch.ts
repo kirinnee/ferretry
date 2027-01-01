@@ -123,8 +123,8 @@ export type LaunchPart =
        */
       readonly pathPrepend?: readonly string[];
       /**
-       * This ferret's Git is an account of Ferretry, or it had one: the person's own ssh keys are not for it. A harness whose sandbox puts an
-       * ssh of its own in the place of the pane's keeps `~/.ssh` unreadable there. Nothing outside that sandbox changes.
+       * This ferret's Git is an account of Ferretry, or it had one: the person's own ssh keys are not for it. A harness with a sandbox of
+       * its own keeps `~/.ssh` unreadable in it. Nothing outside that sandbox changes.
        */
       readonly personSshKeys?: 'hidden-in-sandbox';
     }
