@@ -359,7 +359,12 @@ describe('the plan in its item', () => {
       expect(seen(root)).not.toContain('It is hard to undo.');
       const panel = root.querySelector('.fy-item__panel');
       const shown = [...(panel?.children ?? [])].filter(each => !each.hasAttribute('hidden'));
-      expect(shown[0]?.hasAttribute('data-item-full-bar')).toBe(true);
+      // Over the Board's own view the bar lies in the row of its version; over the item's own copy it stands in the row of tabs.
+      const bar = root.querySelector('[data-item-full-bar]');
+      expect(bar).not.toBeNull();
+      const ownCopy = options?.panel === false;
+      expect(shown[0] === bar).toBe(!ownCopy);
+      expect(bar?.parentElement?.className).toBe(ownCopy ? 'fy-item__top' : 'fy-item__panel');
       expect(root.querySelector('.fy-ask-foot')?.textContent).toBe(
         [...root.querySelectorAll('.fy-ask-foot [data-answer]')].map(each => each.textContent).join(''),
       );
