@@ -14,9 +14,18 @@
  * Nothing runs this automatically (no hook, no gate on an agent's output): it is a command an agent chooses to run.
  */
 import { readConfigText } from '@ferretry/std/yaml';
-import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
+import {
+  type Block,
+  check,
+  type ParseOptions,
+  type Problem,
+  parse,
+  setYamlParser,
+  UNTRUSTED_LIMITS,
+} from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
 import { plainFences, writtenText } from '../../contract/durian-fences.ts';
+import { heavyOf, heavyWords } from '../../contract/heavy-drawings.ts';
 import { ownFences, readInteractive } from '../../contract/interactive.ts';
 import { INTERACTIVE_BLOCK_NAME, INTERACTIVE_WORD } from '../../contract/interactive-name.ts';
 import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
@@ -181,6 +190,29 @@ function asRead(text: string): { readonly text: string; readonly cited: boolean 
   return { text: lines.join('\n'), cited: cited !== undefined };
 }
 
+/** The charts and animations that are so big that the app draws them only after a press: who writes one can make it smaller. */
+function waiting(blocks: readonly Block[]): readonly Finding[] {
+  return blocks.flatMap(block => {
+    const heavy = heavyOf(block);
+    if (heavy !== undefined)
+      return [
+        {
+          line: block.line,
+          level: 'warn' as const,
+          message: `${heavyWords(heavy)} A reader has to press "Draw it" to see it; make it smaller, and it is drawn by itself`,
+        },
+      ];
+    const { body, items = [] } = block as {
+      readonly body?: unknown;
+      readonly items?: readonly { readonly body: readonly Block[] }[];
+    };
+    return [
+      ...(Array.isArray(body) ? waiting(body as readonly Block[]) : []),
+      ...items.flatMap(item => waiting(item.body ?? [])),
+    ];
+  });
+}
+
 /**
  * Durian's problems for one message, as it is read in chat: no front matter, the message size cap, and Durian's
  * `UNTRUSTED_LIMITS` (the caps the chat reads every message with, `app/hypermedia/parse-message.ts`), so a message over one of its
@@ -198,9 +230,10 @@ function durianFindings(text: string, as: Checked): Finding[] {
     limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: INTERACTIVE_BLOCK_NAME }],
   };
-  return check(read.text, options)
+  const wrong = check(read.text, options)
     .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))
     .map((problem: Problem) => ({ line: problem.line, level: problem.level, message: writtenText(problem.message) }));
+  return [...wrong, ...waiting(parse(read.text, options).blocks)];
 }
 
 /**

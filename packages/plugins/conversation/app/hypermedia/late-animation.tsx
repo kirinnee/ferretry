@@ -50,7 +50,7 @@ export default function LateAnimation({ block: given }: { readonly block: Animat
   const [refused, setRefused] = useState<AnimationBlock | null>(null);
   if (refused === block) return <HypermediaCode lang="animation" meta="" text={sourceOf(block)} />;
   return (
-    <DrawnUnlessHeavy block={block} what="animation">
+    <DrawnUnlessHeavy block={block}>
       <Drawing block={block} refused={() => setRefused(block)} />
     </DrawnUnlessHeavy>
   );
