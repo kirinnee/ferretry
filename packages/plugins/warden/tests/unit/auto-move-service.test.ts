@@ -8370,13 +8370,16 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
         if (down.now) throw new Error('the logins are busy');
         return logins(60, 40, false);
       },
+      // The logins go away a moment AFTER the move (it is read again only when the card is drawn)
+      move: () => {
+        down.now = true;
+      },
       landsThenFails: 'its new turn could not be typed into its pane',
     });
     await r.sweep();
     const [first] = r.recorded.proposed;
     if (first === undefined) throw new Error('nothing was asked');
     r.recorded.afters.length = 0;
-    down.now = true;
 
     await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
     await settle(r);
