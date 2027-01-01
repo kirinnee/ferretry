@@ -15,6 +15,10 @@ interface Command {
   readonly cpu: (second: number) => number;
   /** A small program passes at this second, for one look: a status line, a hook. Terminals names the youngest. */
   readonly passes?: (second: number) => boolean;
+  /** A younger command that is there from this second on, beside the first: Terminals names it from then. */
+  readonly youngerFrom?: number;
+  /** How often the transcript has grown by this second. */
+  readonly wrote?: (second: number) => number;
 }
 const still = (): number => 40;
 const works = (second: number): number => second * 100;
@@ -29,9 +33,12 @@ const watched = async (command: Command, minutes: number, each?: (w: ReturnType<
       pane,
       paneHash: pane,
       subprocessAlive: true,
+      ...(command.wrote === undefined ? {} : { transcriptHash: `lines ${String(command.wrote(second))}` }),
       ...(command.passes?.(second) === true
         ? { subprocessKey: `pid:${String(1000 + second)}`, subprocessName: 'sh', treeCpuMs: 20 }
-        : { subprocessKey: 'pid:2', subprocessName: command.name, treeCpuMs: command.cpu(second) }),
+        : second >= (command.youngerFrom ?? Number.POSITIVE_INFINITY)
+          ? { subprocessKey: 'pid:3', subprocessName: 'tail', treeCpuMs: 10 }
+          : { subprocessKey: 'pid:2', subprocessName: command.name, treeCpuMs: command.cpu(second) }),
     };
     await w.pass(30);
     const typed = await w.typedTo('boss');
@@ -65,6 +72,12 @@ describe('the minute a lead hears of a command that stands still', () => {
     should(said).be.within(minute - died - 3, minute - died);
   });
 
+  it('should count from the younger of two that stand still, which is the one Terminals names: late by as much, never early', async () => {
+    const letters = await lettersOf({ name: 'sleep', cpu: still, youngerFrom: 5 * 60 }, 60);
+    should(letters).have.length(1);
+    should(letters[0]?.[0]).be.within(25, 34);
+  });
+
   it.each([
     ['once, five minutes before the letter', (second: number) => second === 15 * 60],
     ['at every second look', (second: number) => second % 60 === 30],
@@ -89,6 +102,15 @@ describe('the minute a lead hears of a command that stands still', () => {
   it.each([
     ['a quiet build that works', { name: 'cargo', cpu: works }],
     ['a quiet command that works', { name: 'sh', cpu: works }],
+    [
+      'a ferret that left a program running and works on beside it, a short command and new lines every three minutes',
+      {
+        name: 'tail',
+        cpu: still,
+        passes: (second: number) => second % 180 < 60,
+        wrote: (second: number) => Math.floor(second / 180),
+      },
+    ],
   ] as const)('should never be told: %s', async (_what, command) => {
     should(await lettersOf(command, 100)).eql([]);
   });
