@@ -8,7 +8,7 @@ import { ASKER, HELPER, MODELS, OTHER, topLevelWorld } from './support/top-level
  */
 setDefaultTimeout(240_000);
 
-const world = topLevelWorld({ preload: join(import.meta.dir, 'support/quick-asks-preload.ts') });
+const world = topLevelWorld({ preload: join(import.meta.dir, 'support/quick-held-calls-preload.ts') });
 const { fleet, open, press, asks, one } = world;
 
 describe('a ferret asks for a top-level ferret', () => {
