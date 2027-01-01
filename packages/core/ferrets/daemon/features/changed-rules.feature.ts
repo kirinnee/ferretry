@@ -2,8 +2,8 @@ import {
   FerretLaunchEnvironmentFiles,
   FerretLaunchRecordFiles,
   type FerretId,
+  FerretRulesReadFiles,
   LaunchParts,
-  type LaunchRecord,
 } from '../../contract/index.ts';
 import { ChangedRules, type RuleWords } from '../lib/ferrets/changed-rules.ts';
 import { applicableInstructions } from '../lib/ferrets/launch-sections.ts';
@@ -15,13 +15,21 @@ export default {
   register: f => {
     const { kernel, hooks, registry } = f;
     const rules = new ChangedRules({
-      record: async ferret => {
+      launched: async ferret => {
         const read = await kernel.state.read(FerretLaunchRecordFiles, ferret);
         return read.ok ? read.value : undefined;
       },
-      update: async (ferret, change) => {
-        // The same value back writes nothing, a record that is gone included.
-        await kernel.state.update(FerretLaunchRecordFiles, current => change(current) as LaunchRecord, ferret);
+      read: async ferret => {
+        const read = await kernel.state.read(FerretRulesReadFiles, ferret);
+        return read.ok ? read.value : undefined;
+      },
+      write: async (ferret, before, next) => {
+        // Another launch wrote its own meanwhile: that one stays (the same value back writes nothing).
+        await kernel.state.update(
+          FerretRulesReadFiles,
+          current => (current === undefined || current.at === before?.at ? next : current),
+          ferret,
+        );
       },
       words: async ferret => {
         const record = registry.get(ferret);

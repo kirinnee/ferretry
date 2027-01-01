@@ -6,9 +6,9 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
 /**
  * `GET /v1/instructions/:part` (`fy instructions --text <part>`): the text of ONE part of the instructions as THIS computer has it now, for a ferret
  * that was started without it (a mode was off) and has just been told the mode is on. A ferret reads its own role's entries only, and only the
- * variant for a part that is ON; nothing here is a secret and nothing changes.
+ * variant for a part that is ON; nothing here is a secret.
  *
- * `changed` is every one of Ferretry's own rules that was reworded since THIS ferret read them (`changed-rules.feature.ts`); that it read them is written down.
+ * `changed` is every one of Ferretry's own rules that was reworded since THIS ferret read them (`changed-rules.feature.ts`); that it read them is written down, and nothing else here changes anything.
  */
 const PARTS: Readonly<Record<string, string>> = { agenda: 'agenda', work: 'board', topics: 'topics' };
 /** The part that is no plugin's: what was reworded for the ferret that asks. */

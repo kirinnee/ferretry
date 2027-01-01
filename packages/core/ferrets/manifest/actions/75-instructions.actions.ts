@@ -10,6 +10,7 @@ export default fragment({
       minimum: 'authenticated',
       caller: 'any',
       noStore: true,
+      // `changed` also notes that the ferret has read them. The reason below is part of the published route, so it says so when that changes anyway.
       audit: { skip: 'a read of Ferretry’s own instruction text: it changes nothing' },
       guard: { none: 'Ferretry’s own instruction text for one part; never a value' },
     }),
