@@ -72,7 +72,7 @@ const TOLD_HEARD = ' (told, heard)';
 /** Its message went out as one with a later one: it was none of its own. */
 export const FOLDED = ' (told with a later one)';
 /** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
-export const once = (task: string): string =>
+const once = (task: string): string =>
   `While the checks find only this, you hear of it once a day; if it comes and goes, once an hour. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
 const SEEN = ' (already reported)';
 /** Heard, on a line that was no message. */
