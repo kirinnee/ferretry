@@ -53,6 +53,60 @@ describe('a file of an item is put in shape', () => {
     expect(said).toEqual([expect.stringContaining('of overview stands in `now`')]);
   });
 
+  test.each([
+    ['a part of before as a list', { context: ['The first.', 'The second.'] }, '- The first.\n- The second.'],
+    ['a part of before as a number', { where: 42 }, '42'],
+    [
+      'a box with a list in `more`',
+      { overview: [{ label: 'Said', text: '> Fine', more: ['One.', 'Two.'] }] },
+      '**Said:**\n\n> Fine\n\n- One.\n- Two.',
+    ],
+    [
+      'a pick whose reason is a list',
+      { recommended: 'Green', why: ['It is calm.', 'It is cheap.'] },
+      'My pick: Green. - It is calm.\n- It is cheap.',
+    ],
+  ])('a list or a number is written out as text: %s', (_name, over, words) => {
+    const { item, said } = tidied(over);
+    expect(item.now).toBe(`The gate stands.\n\n${words}\n\nPress Got it.`);
+    expect(said).toHaveLength(1);
+  });
+
+  test('a box with a number, or a list in `more`, that fits stays over the tabs as text', () => {
+    const { item, said } = tidied({
+      overview: [
+        { label: 2027, text: 4711 },
+        { label: 'Said', text: 'Fine.', more: ['One.'] },
+      ],
+    });
+    expect(item.overview).toEqual([
+      { label: '2027', text: '4711' },
+      { label: 'Said', text: 'Fine.', more: 'One.' },
+    ]);
+    expect([item.now, said]).toEqual([GOOD.now, []]);
+  });
+
+  test.each([
+    ['a part of before that is a map', { need: { text: 'Say yes.' } }, 'need'],
+    ['a list that holds a map', { context: ['One.', { a: 'Two.' }] }, 'context'],
+    [
+      'a box that would move and has a part nobody knows',
+      { overview: [{ label: 'n'.repeat(25), text: 'Fine.', detail: 'Kept.' }] },
+      'overview',
+    ],
+    ['a pick that is a map, on a Got it', { why: { a: 'It is calm.' } }, 'why'],
+    [
+      'words to move while the first text is a map',
+      { now: { a: 'The gate stands.' }, about: 'The old one fell.' },
+      'about',
+    ],
+  ])('what is no text stays where it was, nothing is said of it, and the check names it: %s', (_name, over, part) => {
+    const { item, said } = tidyItem({ ...GOOD, ...over });
+    expect([item[part], said]).toEqual([(over as Record<string, unknown>)[part], []]);
+    const parsed = ItemCreateSchema.safeParse({ item });
+    expect(JSON.stringify(parsed.success ? 'taken' : parsed.error.issues)).toContain(part);
+  });
+
   test('nothing over the tabs, no tabs and nothing after are said in the words the page reads', () => {
     for (const none of [null, [], 'not-needed']) {
       const { item, said } = tidied({ overview: none, tabs: none, after: none === null ? null : 'not-needed' });
@@ -98,6 +152,24 @@ describe('a file of an item is put in shape', () => {
     });
     expect(['sections' in item, said.length]).toEqual([false, 1]);
   });
+
+  test.each([
+    ['fields', { id: 'f', type: 'text', label: 'How many?' }],
+    ['question', 'How many?'],
+    ['field', null],
+  ])(
+    'a long form with a section that holds more than a page is left as it is, and the check names it: %s',
+    (key, value) => {
+      const written = {
+        ...GOOD,
+        type: 'long-form',
+        sections: [{ id: 'beds', title: 'The beds', body: 'Two of them.', [key]: value }],
+      };
+      const { item, said } = tidyItem(written);
+      expect([item.type, item.sections, said]).toEqual(['long-form', written.sections, []]);
+      expect(ItemCreateSchema.safeParse({ item }).success).toBe(false);
+    },
+  );
 
   test('a pick on what is no choice stands in the text; on a choice it stays, and an empty one is left out', () => {
     const { item, said } = tidied({ recommended: 'Green', why: 'It is calm.' });

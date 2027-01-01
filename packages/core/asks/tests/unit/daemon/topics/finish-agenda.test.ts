@@ -141,6 +141,18 @@ describe('done --result on an agenda', () => {
     expect(after.agenda.rounds).toHaveLength(2);
     expect(after.agenda.whereWeAre).toContain('The rest is not needed.');
     expect(after.agenda.whereWeAre).toContain('Not done: “Do the third job”.');
+    // The same result again is nothing, and another one keeps what was not done.
+    const finish = async (result: string) =>
+      (await topics.finishAgenda(id as never, result, { requestId: crypto.randomUUID(), by: 'f-fin-3' })).finished;
+    expect(await finish('The rest is not needed.')).toBe(false);
+    expect((await readOf(id)).agenda.whereWeAre).toBe(after.agenda.whereWeAre);
+    expect(await finish('The rest comes later.')).toBe(true);
+    const last = (await readOf(id)).agenda.whereWeAre;
+    expect(last).toEndWith('The rest comes later.\n\nNot done: “Do the third job”.');
+    // So does a long one, whose words stand on a tab.
+    const long = 'The rest waits for the rain to stop. '.repeat(20).trim();
+    expect([await finish(long), await finish(long)]).toEqual([true, false]);
+    expect(JSON.stringify(await readOf(id))).toContain('Not done: “Do the third job”.');
   });
 
   test('an answered item keeps his answer and the Got it is the next round', async () => {

@@ -103,7 +103,116 @@ describe('topic agenda new and put carry the same checks as add and put', () => 
   });
 });
 
-describe('a ferret’s whole write of a choice round names the options and recommendation it kept', () => {});
+describe('one yes never stands for two questions', () => {
+  const question = (over: Record<string, unknown> = {}) => ({
+    type: 'choice',
+    title: 'May I merge this?',
+    overview: [{ label: 'Context', text: 'It waits since noon.' }],
+    now: 'Pull request 5143 cures the shop page on phones.\n\nSay whether I merge it.',
+    tabs: [{ id: 'plan', title: 'Plan', body: 'Merge, then look.' }],
+    options: [{ label: 'Yes' }, { label: 'No', detail: 'It waits.' }],
+    recommended: 'Yes',
+    why: 'It is ready.',
+    after: 'It is merged.',
+    ...over,
+  });
+  let run = 0;
+  const asker = () => {
+    run += 1;
+    return agentIn(`f-two-${String(run)}`);
+  };
+  const post = async (who: object, body: object) => {
+    const made = await send('POST', '/v1/agendas', who, body);
+    expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+    return jsonBody(made) as { id: string; existing?: true; hint?: string };
+  };
+
+  test.each([
+    ['another text', { now: 'Pull request 5200 deletes the old orders table.\n\nSay whether I merge it.' }],
+    ['another box', { overview: [{ label: 'Context', text: 'It waits since yesterday.' }] }],
+    [
+      'a box more',
+      {
+        overview: [
+          { label: 'Context', text: 'It waits since noon.' },
+          { label: 'Cost', text: 'None.' },
+        ],
+      },
+    ],
+    ['another answer', { options: [{ label: 'Yes' }, { label: 'Delete all' }] }],
+    ['another detail of an answer', { options: [{ label: 'Yes' }, { label: 'No', detail: 'It is thrown away.' }] }],
+    ['another tab', { tabs: [{ id: 'plan', title: 'Plan', body: 'Merge, then delete.' }] }],
+    ['another thing that follows', { after: 'The table is gone.' }],
+    ['another task', { links: { tasks: ['F12'], artifacts: [] } }],
+  ])('the same title with %s is a second item, and the ferret is told of the first', async (_name, over) => {
+    const who = asker();
+    const first = await post(who, { item: question() });
+    const second = await post(who, { item: question(over) });
+    expect([second.id === first.id, second.existing]).toEqual([false, undefined]);
+    expect(second.hint).toContain(`^${first.id}`);
+  });
+
+  test('the same title and text with other steps, other fields or other sections is a second item', async () => {
+    const bare = { options: undefined, recommended: undefined, why: undefined };
+    const step = (text: string) => ({ ...bare, type: 'todo', steps: [{ id: 's', text }] });
+    const field = (label: string) => ({ ...bare, type: 'form', fields: [{ id: 'f', type: 'text', label }] });
+    const section = (body: string) => ({
+      ...bare,
+      type: 'long-form',
+      sections: [{ id: 'one', title: 'One', body, field: { id: 'f', type: 'text', label: 'How many?' } }],
+    });
+    for (const shape of [step, field, section]) {
+      const who = asker();
+      const first = await post(who, { item: question(shape('The red one')) });
+      expect((await post(who, { item: question(shape('The blue one')) })).id).not.toBe(first.id);
+      expect((await post(who, { item: question(shape('The red one')) })).id).toBe(first.id);
+    }
+  });
+
+  test('the very same goes onto the first, also past a newer one that only looks like it, and with another pick', async () => {
+    const who = asker();
+    const first = await post(who, { item: question() });
+    const other = await post(who, { item: question({ now: 'Another one.\n\nSay whether I merge it.' }) });
+    expect(other.id).not.toBe(first.id);
+    const again = await post(who, { item: question({ recommended: 'No', why: 'It is late.' }) });
+    expect(again).toMatchObject({ id: first.id, existing: true });
+    expect(again.hint).toContain('fy agenda merge --undo A');
+    // And once more, with the tab the join put there.
+    expect(await post(who, { item: question() })).toMatchObject({ id: first.id, existing: true });
+  });
+
+  test('on another topic it is a second item; one answered already is refused under a new topic too, and no topic is made', async () => {
+    const who = asker();
+    const [one, two] = [await topicOf(who, 'The shop page'), await topicOf(who, 'Old orders')];
+    const first = await post(who, { item: question({ topic: one }) });
+    expect((await post(who, { item: question({ topic: two }) })).id).not.toBe(first.id);
+
+    const asked = asker();
+    const { id } = await post(asked, { item: question() });
+    const { etag } = jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string };
+    const reply = { type: 'choice', choice: 'yes' };
+    expect((await send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply })).status).toBe(200);
+    const again = await send('POST', '/v1/agendas', asked, { item: question({ newTopic: 'Merges of today' }) });
+    expect(again.status).toBe(400);
+    expect(JSON.stringify(jsonBody(await send('GET', '/v1/topics', human)))).not.toContain('Merges of today');
+  });
+
+  test('an agenda in the words of before: another text, context or answer is a second one', async () => {
+    const who = asker();
+    const topic = await topicOf(who, 'Relay words');
+    const doc = (over: object = {}) => ({
+      agenda: agenda(topic, 'Pick the relay words', { rounds: [CHOICE], ...over }),
+    });
+    const first = await post(who, doc());
+    const others = [
+      await post(who, doc({ whereWeAre: 'It is the one in Asia.' })),
+      await post(who, doc({ context: 'Another context.' })),
+      await post(who, doc({ rounds: [{ ...CHOICE, after: 'It is deleted.' }] })),
+    ];
+    expect(new Set([first, ...others].map(each => each.id)).size).toBe(4);
+    expect((await post(who, doc())).id).toBe(first.id);
+  });
+});
 
 describe('the reason is text like any other', () => {
   test('a reason the store cannot keep refuses the raise and makes no object', async () => {

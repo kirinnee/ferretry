@@ -51,7 +51,8 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     const word = `T${id.slice(1)}`;
     const same = await create(agentIn('f-near-1'), 'Release five checklist');
     expect([same.status, jsonBody(same)]).toMatchObject([200, { id, existing: true }]);
-    expect(hintOf(same)).toContain(`#${word} is this topic already, word for word, so no second one was made`);
+    expect(hintOf(same)).toContain(`#${word} has this very name and first line and is open, so no second one was made`);
+    expect(hintOf(same)).toContain('nothing of this file was written');
     expect(hintOf(same)).toContain(`fy topic put ${id} --file f`);
     const like = await create(agentIn('f-near-1'), 'The release five checklist');
     expect(like.status).toBe(200);

@@ -1220,8 +1220,8 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   plain version stays what an older build reads: `premise` is the text of the first line, `whereWeAre` is `now`; `page.overview` holds the lines.
 - **A file a little out of shape is put in shape, never sent back** (`tidyItem`, `packages/core/asks/contract/v2/item-tidy.ts`, asked by the command and the daemon). A box that does not fit
   (a fourth one, a long one, a quote, a name used twice) stands whole in `now` before its last paragraph; the parts of before (`about`, `context`, `where`, `need`, `basis`, `around`, `idea`) are read
-  into `now`; two equal steps get a number; a long form with no field is a Got it with its sections as tabs; a pick on anything but a choice stands in `now`. No word is lost, and the answer of the
-  write says what was done. A choice without `recommended` or `why` shows its options and no "My pick".
+  into `now`; two equal steps get a number; a long form whose sections are only pages (`id`, `title`, `body`) is a Got it with its sections as tabs; a pick on anything but a choice stands in `now`. No word
+  is lost, and the answer of the write says what was done: only what is text is moved (a list or a number is written out), and anything else stays where it was, so the check names it. A choice without `recommended` or `why` shows its options and no "My pick".
 - **Tabs** are one of four: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, a Request that waits for him
   `{id, from-request: A12}`, or something of a task
   `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last three are references: the words stay on the topic or the board and go stale nowhere; the
@@ -1358,8 +1358,9 @@ more, write it again.`). `--still-true overview,now` (or `stillTrue:` in the fil
 different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
 ferret opens one.
 
-A ferret that asks what it has open already, **word for word** (title and ask), asked it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), its words stand
-whole on a tab there, and the answer says which one it is. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
+A ferret that asks what it has open already, **word for word**, asked it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
+there, and the answer says which one it is and how to take it back. Word for word is **all a person reads and can press**: title, boxes, text, tabs, steps, sections, fields, the answers with their details, what
+follows, the links and the topic; only the ferret's pick and its reason may differ. One yes never stands for two things, so what differs in one word is another question. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
 one. `--new` (with `--reason "<why>"` when it wants to say why: the reason is the item's first message) says beforehand that it is another one: nothing is compared. A saved
 secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
 
@@ -1503,9 +1504,9 @@ addresses and the command and mounts Asks' handlers (`AsksApiV2.itemJoinRoutes`)
 leads to the other. The shape is the one of
 [joining topics](topics.md#joining-topics).
 
-- **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
-  (`GET /v1/tidy`, `what: item`). **An item belongs to its ferret:** every other ferret is refused, on the same topic too, and also when the ferret of the item stopped long ago or ended. A lead
-  and its helper are joined only inside one project that is known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
+- **Who.** The owner any items. A ferret its own, a lead also two of ONE ferret below it; a ferret always says why, and leaves a line with Undo
+  (`GET /v1/tidy`, `what: item`). **An item belongs to its ferret:** every other ferret is refused, on the same topic too, and also when the ferret of the item stopped long ago or ended. Items
+  of TWO ferrets are joined by nobody but the owner, also not by a lead above both: what is over there a lead closes (`fy agenda dismiss`), with the owner's words kept. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
   The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
@@ -1531,8 +1532,7 @@ leads to the other. The shape is the one of
   types beside "Not needed" on a page from before the join goes the same way.
 - **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
   the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
-- **An item the owner wrote on, or answered, stays with its ferret.** A lead above it may join or dismiss its helper's items, but not one that holds words of the owner: they were said to that ferret. Only that
-  ferret and the owner join or close it. A bare press on a Got it holds no words.
+- **Words of the owner stay with the ferret they were said to.** They go along only inside that ferret's own items. A lead above it may close such an item; its ferret is told that the words still count.
 - **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
   so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
 - **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of

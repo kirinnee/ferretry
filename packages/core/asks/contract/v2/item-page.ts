@@ -2,7 +2,7 @@ import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { askReference, topicReference } from '../snapshot/ask-reference.ts';
 import { AskIdSchema } from './ids.ts';
-import { NOT_NEEDED, tidyItem } from './item-tidy.ts';
+import { GONE_PARTS, NOT_NEEDED, tidyItem } from './item-tidy.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTIONS, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
@@ -283,6 +283,13 @@ export const ItemDocumentSchema = z
   })
   .superRefine((value, context) => {
     if ('ticks' in value) context.addIssue({ code: 'custom', path: ['ticks'], message: TICKS_REFUSAL });
+    // One that is all text is in `now` already ({@link tidyItem}).
+    for (const name of GONE_PARTS.filter(part => part in value))
+      context.addIssue({
+        code: 'custom',
+        path: [name],
+        message: `${name} is no part of an item any more, and it holds something that is no plain text, so it was not moved: write its words into \`now\`, or a box of \`overview\``,
+      });
   })
   .pipe(ItemBaseSchema)
   .superRefine((item, context) => {

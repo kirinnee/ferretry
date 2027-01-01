@@ -463,7 +463,7 @@ describe('what waits for the owner is never lost and never answered by a join', 
 });
 
 describe('who may join, and what', () => {
-  test('a helper its own, a lead those below it, another lead and a helper on others are told whom to ask', async () => {
+  test('a helper its own, a lead two of one helper; of two ferrets nobody but the owner, a lead above both neither', async () => {
     const mine = await topic('helper-1');
     const [one, two] = [await item(mine, gotIt(), 'helper-1'), await item(mine, gotIt(), 'helper-1')];
     await answer(two, { type: 'got-it' });
@@ -474,8 +474,15 @@ describe('who may join, and what', () => {
     expect(await refusal(join('ferret-b', one, other))).toContain('an item belongs to its ferret');
     expect(await stateOf(other)).toBe('answered');
     const theirs = await item(await topic('ferret-b'), gotIt(), 'ferret-b');
+    const both = await dump(theirs, other);
     told.length = 0;
-    expect(await join('lead-up', theirs, other)).toMatchObject({ joined: [other] });
+    for (const same of [false, true]) {
+      const said = await refusal(join('lead-up', theirs, other, same));
+      expect(said).toContain('are of two ferrets, and an item belongs to its ferret');
+      expect(said).toContain(`fy agenda dismiss ${other}`);
+    }
+    expect([await dump(theirs, other), told]).toEqual([both, []]);
+    expect(await join('host', theirs, other)).toMatchObject({ joined: [other] });
     expect(told.map(each => each.ferret).sort()).toEqual(['ferret-a', 'ferret-b']);
   });
 
@@ -545,16 +552,11 @@ describe('who may join, and what', () => {
     expect(await stateOf(own)).toBe('answered');
   });
 
-  test('two projects, Unfiled, what the owner put away and a call with no reason are refused; the owner may', async () => {
+  test('two ferrets, what the owner put away and a call with no reason are refused; the owner may', async () => {
     const own = await item(await topic(), gotIt());
     await answer(own, { type: 'got-it' });
     const shed = await item(await topic('ferret-c'), gotIt(), 'ferret-c');
-    expect(await refusal(join('lead-up', shed, own))).toContain('not known to be in one project');
-    const [u, v] = [
-      await item(await topic('ferret-u'), gotIt(), 'ferret-u'),
-      await item(await topic('ferret-v'), gotIt(), 'ferret-v'),
-    ];
-    expect(await refusal(join('lead-up', u, v))).toContain('not known to be in one project');
+    expect(await refusal(join('lead-up', shed, own))).toContain('are of two ferrets');
     expect(await refusal(topics.joinItems('ferret-a', own, { from: [own] }))).toContain('into itself');
 
     const [here, away] = [await item(await topic()), await item(await topic())];
@@ -865,7 +867,7 @@ describe('a sentence of a ferret never stands as the owner’s', () => {
       await item(await topic(), gotIt()),
     ];
     await answer(from, { type: 'got-it' });
-    await join('lead-up', into, from);
+    await join('host', into, from);
     told.length = 0;
     const words = `more ${signs()}`;
     await topics.addWords('asks', from, words, meta('device:phone'));
@@ -1214,7 +1216,7 @@ describe('what is refused, and what a failure leaves', () => {
     const deaf = service(rig.store(), async () => {
       throw new Error('gone');
     });
-    expect(await deaf.joinItems('lead-up', into, { from: [from], why: 'x' })).toMatchObject({ joined: [from] });
+    expect(await deaf.joinItems('host', into, { from: [from], why: 'x' })).toMatchObject({ joined: [from] });
     expect(await stateOf(from)).toBe('archived');
   });
 });

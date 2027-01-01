@@ -129,7 +129,7 @@ export const planTabPart = (id: number, at: number, from: number, size: number):
 
 /** The kinds a near check compares: a ferret's question or update. A notice, an approval, an input, a task and a review are never compared. */
 const NEAR_KINDS = "('choice', 'yesno', 'form', 'reply')";
-const NEAR_COLUMNS = 'SELECT id, title, why FROM asks';
+const NEAR_COLUMNS = 'SELECT id, title, why, wording FROM asks';
 
 /** The open items a ferret raised (index `asks_ferret`), newest first, at most `limit`. */
 export const planNearOwn = (ferret: string, limit: number): Plan => ({

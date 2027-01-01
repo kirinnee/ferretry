@@ -40,7 +40,7 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { answeredLike, askedRefusal, likeOpen, likeSentence, type NearNew, openTwin, sameTitled } from '../near.ts';
+import { answeredLike, askedRefusal, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
 import { askedAgain, unchangedFields, unchangedLine } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -89,7 +89,7 @@ import {
   waitsForThem,
 } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
-import { NO_TOPIC, type NewObjectWrite, requireSameTopic, topicOf } from './no-topic.ts';
+import { NO_TOPIC, type NewObjectWrite, topicOf } from './no-topic.ts';
 
 /** A new `got-it` nobody has to press is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
 const SAY_IT = 'if there is an answer or a result to read, leave `ack` out';
@@ -204,7 +204,7 @@ async function itemCreatedOf(
       `${askReference(parsed.sameAs.id)}: an item belongs to its ferret. Ask your own, and look only for doubles of your own`,
       'invalid',
     );
-  // A new topic whose name an open one of this ferret has is that topic, and a question it has open already goes to where that one stands.
+  // A new topic whose name an open one of this ferret has is that topic.
   const own =
     wantedTopic !== undefined && near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))
       ? await ownPlace(ctx, by, wantedTopic, asked)
@@ -307,9 +307,7 @@ async function ownPlace(
   by: string,
   title: string,
   asked: NearNew,
-): Promise<{ readonly there: boolean; readonly topic?: AskId | undefined; readonly said?: string }> {
-  const twin = openTwin(asked, await nearOpen(ctx, by));
-  if (twin !== undefined) return { there: true, topic: topicOf(await objectOf(ctx, numberOf(twin.id as AskId))) };
+): Promise<{ readonly there: boolean; readonly topic?: AskId; readonly said?: string }> {
   const topics = await nearTopics(ctx, by);
   const same = sameTitled(title, topics);
   if (same !== undefined) {
@@ -377,7 +375,17 @@ export async function finishAgenda(
   const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
   const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
-  const words = `${lead}${text}${open.length === 0 ? '' : `\n\nNot done: ${open.map(step => `“${step.text}”`).join(', ')}.`}`;
+  const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
+    tab => tab.id === 'result',
+  )?.body;
+  // The first time told which steps were not done; the item holds no steps since, so a second result keeps that line.
+  const undone =
+    open.length > 0
+      ? `\n\nNot done: ${open.map(step => `“${step.text}”`).join(', ')}.`
+      : kept === undefined
+        ? ''
+        : (/\n\nNot done: “[^\n]*”\.$/u.exec(storedWords ?? read.agenda.whereWeAre)?.[0] ?? '');
+  const words = `${lead}${text}${text.endsWith(undone) ? '' : undone}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
   // A result that does not fit in a line keeps every word in a page of the item.
   const item = {
@@ -393,9 +401,6 @@ export async function finishAgenda(
     links: read.agenda.links,
   };
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
-  const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
-    tab => tab.id === 'result',
-  )?.body;
   if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
   await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
   return { finished: true };
@@ -505,7 +510,7 @@ export async function replaceItem(
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
   const detailChanged: string[] = [];
-  const said: { line?: string | undefined } = {};
+  const said: { line?: string | undefined; place?: string } = {};
   const replaced = await replacedOf(
     ctx,
     by,
@@ -527,8 +532,12 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      requireSameTopic(object, await followedTopic(ctx, item.topic), 'the topic of an item cannot change');
-      const topic = idText(object.topic_id as number);
+      if (object.topic_id === null) throw new AskRefusedError('the topic of an item cannot change', 'invalid');
+      const topic = idText(object.topic_id);
+      const named = await followedTopic(ctx, item.topic);
+      // What the owner says on an item counts for the work of its topic, so a rewrite never moves it: the words are written, and the ferret is told.
+      if (named !== undefined && named !== topic)
+        said.place = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(topic)}`}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`;
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       const projection = await projectedOf(
@@ -668,9 +677,14 @@ export async function replaceItem(
     ...replaced,
     ...(hadTicked.length === 0 ? {} : { hadTicked: [...hadTicked] }),
     ...(detailChanged.length === 0 ? {} : { detailChanged: [...detailChanged] }),
-    ...(said.line === undefined || !replaced.changed ? {} : { hint: said.line }),
+    ...hintOf([said.place, replaced.changed ? said.line : undefined]),
   };
 }
+
+const hintOf = (lines: readonly (string | undefined)[]): { readonly hint?: string } => {
+  const said = lines.filter(line => line !== undefined);
+  return said.length === 0 ? {} : { hint: said.join('\n') };
+};
 
 /**
  * HIS tick: one step of the current round, done or not. Only the owner ticks (a ferret, its lead included, cannot), inside the item's own

@@ -178,7 +178,7 @@ describe('raising an item', () => {
 });
 
 describe('rewriting an item', () => {
-  test('without the topic it is on it stays there; an item never moves to another topic', async () => {
+  test('without the topic it is on it stays there; one that names another topic is written and stays too', async () => {
     const lead = agentIn('f-ref-5');
     const topic = await topicOf(lead, 'First topic');
     const other = await topicOf(lead, 'Second topic');
@@ -194,9 +194,13 @@ describe('rewriting an item', () => {
       etag: await etagOf(id),
       item: item(other, 'Stays here', { where: 'Moved.' }),
     });
-    expect(moved.status).toBe(400);
-    expect(textOf(moved)).toContain('the topic of an item cannot change');
+    // The words are written, the item stays, and the ferret reads where.
+    expect([moved.status, jsonBody(moved)]).toMatchObject([
+      200,
+      { changed: true, hint: expect.stringContaining(`^${id} stays on #T${topic.slice(1)}, not #T${other.slice(1)}`) },
+    ]);
     expect(await topicNow()).toBe(topic);
+    expect(JSON.stringify(jsonBody(await send('GET', `/v1/agendas/${id}`, human)))).toContain('Moved.');
   });
 
   test('that is closed takes no further rounds', async () => {

@@ -708,18 +708,21 @@ describe('the checks a ferret meets (checks on)', () => {
     expect(done.agenda.whereWeAre).toBe('You did not answer this: Three jobs on the frame. The frame is done.');
   });
 
-  test('the same question again goes onto the open one, its new words on a tab there; --new makes another, and its reason stands on it', async () => {
+  test('the same question again goes onto the open one, whole on a tab there; with other words, or with --new, it is another, and the reason stands on it', async () => {
     const topic = await makeTopic('Near shed');
     const first = await makeItem(topic.id);
-    const again = todo(topic.id, { where: 'The base is wet since the rain.' });
-    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: again }, { strict: true });
+    const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
     expect([near.status, jsonBody(near)]).toMatchObject([200, { id: first.id, existing: true, topic: topic.id }]);
     expect(hintOf(near)).toContain(`^${first.id} asks this already, word for word`);
-    expect(hintOf(near)).toContain(`fy agenda show ${first.id}`);
+    expect(hintOf(near)).toContain('fy agenda merge --undo A');
     for (const old of ['fy agenda doc', 'topic new']) expect(hintOf(near)).not.toContain(old);
     const kept = await read(first.id);
     expect(kept.etag).toBe((jsonBody(near) as { etag: string }).etag);
-    expect(JSON.stringify(kept.page.tabs)).toContain('The base is wet since the rain.');
+    expect(kept.page.tabs).toHaveLength(1);
+    const wet = todo(topic.id, { where: 'The base is wet since the rain.' });
+    const words = await send('POST', '/v1/agendas', agentIn(LEAD), { item: wet }, { strict: true });
+    expect([words.status, (jsonBody(words) as { id: string }).id === first.id]).toEqual([200, false]);
+    expect(hintOf(words)).toContain(`^${first.id}`);
     const passed = await send(
       'POST',
       '/v1/agendas',
@@ -872,7 +875,7 @@ describe('read 3, the two parts meeting', () => {
     expect([other.status, other.status === 200 ? '' : other.body]).toEqual([200, '']);
   });
 
-  test('the same question under a NEW topic title goes to where it stands, and no topic is made; --new makes both', async () => {
+  test('the same question under a NEW topic title is another one: both are made, and the ferret is told of the first', async () => {
     const fence = await makeTopic('Fence topic');
     const first = await makeItem(
       fence.id,
@@ -891,9 +894,10 @@ describe('read 3, the two parts meeting', () => {
       (jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] }).rows.filter(
         row => row.title === 'Quarry gates',
       );
-    const joined = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
-    expect([joined.status, jsonBody(joined)]).toMatchObject([200, { id: first.id, existing: true, topic: fence.id }]);
-    expect(await quarries()).toHaveLength(0);
+    const other = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
+    expect([other.status, (jsonBody(other) as { id: string }).id === first.id]).toEqual([200, false]);
+    expect(hintOf(other)).toContain(`^${first.id}`);
+    expect(await quarries()).toHaveLength(1);
     const reason = 'a different fence entirely';
     const passed = await send('POST', '/v1/agendas', agentIn(LEAD), again({ newItem: { reason } }), { strict: true });
     expect(passed.status).toBe(200);

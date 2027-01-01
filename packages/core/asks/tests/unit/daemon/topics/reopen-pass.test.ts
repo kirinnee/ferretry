@@ -5,7 +5,7 @@
  * nothing is asked twice.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type AskId, type ItemDocument } from '../../../../contract/v2/index.ts';
+import type { AskId, ItemDocument } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { joinedByAnOlderBuild } from '../../../support/daemon/joined-by-an-older-build.ts';
@@ -21,7 +21,7 @@ let topics: TopicsService;
 let tick = 0;
 let facts: Record<string, Facts> = {};
 const clock = { now: () => new Date(START + tick * 1000).toISOString() };
-let namesFail = false;
+const namesFail = false;
 const name = (ferret: string): Promise<string> => {
   if (namesFail) throw new Error('the names cannot be read');
   return Promise.resolve(`Name-${ferret}`);
@@ -136,6 +136,16 @@ const join = async (by: string, mine: string, into: string, tells = false) => {
     ...(tells ? { tells: true } : {}),
   });
 };
+/** Two open questions an older build's lead tied to each other (no ferret ties those of two any more): the owner's own tie writes the same, but for who. */
+const tied = async (by: string, mine: AskId, theirs: AskId) => {
+  await topics.joinItems('host', theirs, { from: [mine], why: 'the same question' });
+  await write(
+    "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', ?) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+    by,
+    num(mine),
+    num(mine),
+  );
+};
 const undo = async (by: string, id: string) => {
   tick += 1;
   return await topics.unjoinItem(by, id as AskId);
@@ -236,7 +246,7 @@ describe("a question that stood with another ferret's opens again at its own fer
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await tied('boss', mine, theirs);
     expect(await stateOf(mine)).toBe('open');
     expect(await pass()).toBe(0);
     expect(await pass()).toBe(0);
@@ -268,7 +278,7 @@ describe("a question that stood with another ferret's opens again at its own fer
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await tied('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -571,7 +581,7 @@ describe('the opened question is in sight', () => {
     const mine = await item('mara');
     await putOn(mine, was);
     tick += 1;
-    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await tied('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -699,7 +709,7 @@ describe('what cannot be read is waited for also by items only tied', () => {
     const theirs = await item('theo');
     const mine = await item('mara');
     tick += 1;
-    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await tied('boss', mine, theirs);
     await write(
       "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
       num(mine),
@@ -932,7 +942,7 @@ describe('many at once, and rest', () => {
     for (let each = 0; each < 3; each += 1) {
       const [theirs, mine] = [await item('theo'), await item('mara')];
       tick += 1;
-      await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+      await tied('boss', mine, theirs);
       await write(
         "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
         num(mine),
@@ -959,7 +969,7 @@ describe('many at once, and rest', () => {
     for (let each = 0; each < 2; each += 1) {
       const [theirs, mine] = [await item('theo'), await item('mara')];
       tick += 1;
-      await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+      await tied('boss', mine, theirs);
       await write(
         "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
         num(mine),

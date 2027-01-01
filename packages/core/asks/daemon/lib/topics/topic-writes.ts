@@ -70,7 +70,7 @@ export async function createTopic(
         id,
         existing: true as const,
         etag: etagOf(id, row.version),
-        hint: `${named} is this topic already, word for word, so no second one was made. What is new goes on it: fy topic show ${id} --yaml > f; edit f; fy topic put ${id} --file f`,
+        hint: `${named} has this very name and first line and is open, so no second one was made and nothing of this file was written. What is new goes on it: fy topic show ${id} --yaml > f; edit f; fy topic put ${id} --file f`,
       };
     }
     const like = likeOpen(asked, others);

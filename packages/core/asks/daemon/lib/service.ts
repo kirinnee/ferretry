@@ -147,6 +147,7 @@ import {
   deleteTabs,
   backfillVersionShape,
   finishAsk,
+  MAX_OPEN_PER_FERRET,
   wordingOf,
 } from './store/statements.ts';
 import {
@@ -548,7 +549,7 @@ export class AsksService {
         // Statement 0 is the insert (a ferret already holding the most open asks); any other is the key (somebody raised it first): read again.
         if (done.error.statement === 0)
           throw new AskRefusedError(
-            `${parsed.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+            `${parsed.from ?? 'that ferret'} already has the most open asks it may (${String(MAX_OPEN_PER_FERRET)}): answer or close one first`,
             'full',
           );
         continue;
@@ -1161,26 +1162,27 @@ export class AsksService {
     return { finished };
   }
 
-  /** The open one of `ferret` that asks this very question, word for word. */
-  async openTwin(
-    ferret: string,
-    asked: { readonly title: string; readonly why: string },
-  ): Promise<NearCandidate | undefined> {
-    return openTwin({ title: asked.title, ask: asked.why }, await this.nearOpen(ferret));
+  /** The open one of `ferret` that asks this very question: every word a person reads and every answer they can press. */
+  async openTwin(ferret: string, asked: RaiseInput): Promise<NearCandidate | undefined> {
+    const wording = wordingOf(RaiseInputSchema.parse(asked));
+    const same = (await this.nearOpen(ferret)).filter(item => item.wording === wording);
+    return openTwin({ title: asked.title, ask: asked.why }, same);
   }
 
   /** The open items a new ask of `ferret` may repeat: its own, at most 50, by the index `asks_ferret`; no scan. */
-  async nearOpen(ferret: string): Promise<readonly NearCandidate[]> {
+  async nearOpen(ferret: string): Promise<readonly (NearCandidate & { readonly wording: string })[]> {
     const { store } = this.#deps;
     type Row = {
       id: number;
       title: string;
       why: string;
+      wording: string;
     };
     return (await store.rows<Row>(planNearOwn(ferret, NEAR_LIMIT))).map(row => ({
       id: idText(row.id),
       title: row.title,
       ask: row.why,
+      wording: row.wording,
     }));
   }
 
