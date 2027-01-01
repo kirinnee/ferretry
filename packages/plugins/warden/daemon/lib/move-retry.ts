@@ -80,6 +80,12 @@ const recordReset = (record: Pick<FailedMoves, 'key' | 'reset'>): number | undef
 };
 
 /**
+ * Two readings of one limit's reset time differ by seconds or a minute from one look to the next; a reset further away than this is another limit
+ * (the next window), which is told of again.
+ */
+const RESET_JITTER_MS = 5 * 60_000;
+
+/**
  * Whether a stored record is THIS episode of the subject. A sign-in is its own number. A limit is one episode from the
  * moment it began: learning its reset time (or losing sight of it) does not end it — only a DIFFERENT known reset does.
  */
@@ -87,7 +93,7 @@ export const sameEpisode = (record: Pick<FailedMoves, 'key' | 'reset'>, subject:
   if (!record.key.startsWith(episodeStem(subject))) return false;
   if (subject.trigger === 'login_ended') return record.key === episodeStem(subject) + stableEpisode(subject);
   const known = recordReset(record);
-  return known === undefined || subject.resetAt === undefined || known === subject.resetAt;
+  return known === undefined || subject.resetAt === undefined || Math.abs(known - subject.resetAt) <= RESET_JITTER_MS;
 };
 
 /** A record that began without a reset time keeps the first one it sees, so a later DIFFERENT one is told apart. */
