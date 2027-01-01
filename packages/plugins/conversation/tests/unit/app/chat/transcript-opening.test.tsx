@@ -296,6 +296,23 @@ test('where the first row in view is gone, the next one below it is the place; w
   }
 });
 
+for (const [length, row, kept] of [
+  [640, 'r300', ['r300']],
+  [960, 'r300', ['r300']],
+  [960, 'r100', ['r100']],
+  [960, 'r320', ['gone', 'r320']],
+] as const)
+  test(`a chat of ${length} rows, too long to be drawn whole, opens again at the row ${kept.join(', then ')} it was left at`, async () => {
+    const at = (name: string) => (name === row ? 40 : -60);
+    const memory = placeOf({ top: 500, atLatest: false, rows: kept.map(name => ({ row: name, at: at(name) })) });
+    view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(length)} readingPosition={memory} />);
+    expect(drawn(), 'only what is near is drawn').toBeLessThan(200);
+    layOut();
+    await time(4_100);
+    expect(topOfRow(row)).toBe(40);
+    expect(drawn()).toBeLessThan(length);
+  });
+
 test('a fast switch to another chat writes no place of one under the other', async () => {
   const [one, other] = [placeOf(), placeOf()];
   view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows(64)} readingPosition={one} />);
