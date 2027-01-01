@@ -469,8 +469,9 @@ start, and the command raises **one Request** for it, by the same way every refu
 - **It runs as the person who pressed**, behind the same rights, passkey and folder rules as their own start; the security log names them, and the
   ferret that asked. Two presses start it once.
 - **The new ferret's first message ends with who wrote it**: the words of a ferret never stand there as the owner's.
-- **You read which ferret it is.** In the window and on the item's own page "Started: <name>" stands where the button was; when the start takes too
-  long to wait for, it says what was sent. In the chat the question folds to "Allowed", and the ferret's name stands below it.
+- **You read which ferret it is.** In the window "Started: <name>" stands where the button was; when the start takes too long to wait for, it says
+  what was sent. The item's own page closes, and the chat says "Answered …: Start". In the chat the question folds to "Allowed". In both the
+  ferret's name stands in the line below.
 - **The ferret that asked** hears the callsign, or the no with the owner's words. It gets no rights over the new ferret: it can write to it with
   `fy send`, as to any other. Its lead, when it has one, gets one line when it asks.
 - The Request goes when the ferret that asked has ended. **After a restart** of Ferretry it goes too, and the ferret is told to run the same command
