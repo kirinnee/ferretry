@@ -1,181 +1,31 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { NO_DEVICE_GRANTS } from '../../../core/gate/contract/policy.ts';
-import { startLocalRelay, type LocalRelay } from '../../../../scripts/test/local-relay/index.ts';
-import { addYesKey } from '../../../plugins/remotes/agent/commands/owner.ts';
-import { prepareDirectory, saveIdentity } from '../../../plugins/remotes/agent/key-file.ts';
 import { ownerPasskey } from '../../../plugins/remotes/tests/support/owner-passkey.ts';
 import { runs } from '../../../plugins/remotes/tests/support/real-command-worker.ts';
-import { pairedDevice, type PairedDevice } from './support/paired-device.ts';
-import { bootRealDaemon, FY_COMMAND, type RealDaemon } from './support/real-daemon.ts';
+import { FY_COMMAND, type RealDaemon } from './support/real-daemon.ts';
+import { HELPER, LEAD, STRANGER, WORKER, workerComputer, type WorkerComputer } from './support/worker-computer.ts';
 
-/**
- * COMMANDS ON A WORKER COMPUTER, WHOLE: the real daemon with every plugin, a relay on loopback it dials, the worker's own program as a process, a
- * person's paired device with a passkey in software, and the real `fy` as the ferret types it. Every name is made up.
- */
+/** COMMANDS ON A WORKER COMPUTER, WHOLE (`support/worker-computer.ts`), with the real `fy` as the ferret types it. */
 setDefaultTimeout(120_000);
 
-const LEAD = 'mleadaaa-0000000a';
-const HELPER = 'mhelpera-0000000b';
-const STRANGER = 'mstrange-0000000c';
-const WORKER = `fy_device_id_${'w'.repeat(22)}`;
-const AGENT = join(import.meta.dir, '../../../plugins/remotes/agent');
-const PRELOAD = join(import.meta.dir, '../../../plugins/remotes/tests/support/relay-preload.ts');
-
-let relay: LocalRelay;
+let it: WorkerComputer;
 let daemon: RealDaemon;
-let phone: PairedDevice;
-let passkey: Awaited<ReturnType<typeof ownerPasskey>>;
-let worker: ReturnType<typeof Bun.spawn> | undefined;
 let root = '';
-let said = '';
-
-const until = async (what: string, holds: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await holds()) return;
-    await Bun.sleep(100);
-  }
-  throw new Error(
-    `never came: ${what}; the worker said: ${said.slice(-1_500)}; the daemon: ${await daemon.warnings()}`,
-  );
-};
-const person = async (method: string, path: string, body?: unknown) => {
-  const answer = await phone.call(daemon, method, path, body);
-  if (answer.status !== 200)
-    throw new Error(`${method} ${path} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
-  return JSON.parse(answer.text);
-};
-interface Asked {
-  readonly ask: string;
-  readonly ferret: string;
-  readonly minutes: number;
-  readonly why: string;
-}
-const view = async (): Promise<{ asks: Asked[]; workers: unknown[] }> => await person('GET', '/v1/worker-access');
-
-/** The person's press: what the worker says of itself, signed as it is shown, and the worker's own word on it. */
-const sayYes = async (signer = passkey) => {
-  const [ask] = (await view()).asks;
-  if (ask === undefined) throw new Error('nothing is asked');
-  const press = crypto.randomUUID().replaceAll('-', '');
-  const drawn = await person('POST', `/v1/worker-access/asks/${ask.ask}/press`, { press });
-  const { id, name, user, reaches } = drawn.worker;
-  const proof = await signer.sign({
-    for: 'run',
-    worker: id,
-    number: drawn.number,
-    name,
-    user,
-    reaches,
-    ferret: ask.ferret,
-    minutes: ask.minutes,
-    why: ask.why,
-  });
-  return await person('POST', `/v1/worker-access/asks/${ask.ask}/answer`, {
-    say: 'yes',
-    press,
-    minutes: ask.minutes,
-    proof,
-  });
-};
-const ask = async (ferret = LEAD) =>
-  await daemon.fy(ferret, ['remote', 'ask', 'office-box', '--for', '4h', '--why', 'Read why it is slow.']);
+const until: WorkerComputer['until'] = async (...args) => await it.until(...args);
+const person: WorkerComputer['person'] = async (...args) => await it.person(...args);
+const view: WorkerComputer['view'] = async () => await it.view();
+const sayYes: WorkerComputer['sayYes'] = async (...args) => await it.sayYes(...args);
+const ask: WorkerComputer['ask'] = async ferret => await it.ask(ferret);
+const pidIn: WorkerComputer['pidIn'] = async name => await it.pidIn(name);
+const inHome = (name: string) => it.inHome(name);
 const remote = async (ferret: string, ...command: string[]) =>
   await daemon.fy(ferret, ['remote', 'run', 'office-box', '--', ...command]);
-const inHome = (name: string) => join(root, name);
-const pidIn = async (name: string): Promise<number> => {
-  await until(
-    `${name} written`,
-    async () => existsSync(inHome(name)) && (await readFile(inHome(name), 'utf8')).trim() !== '',
-  );
-  return Number(await readFile(inHome(name), 'utf8'));
-};
 
 beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'fyw-real-'));
-  relay = startLocalRelay();
-  phone = await pairedDevice();
-  passkey = await ownerPasskey();
-  const pair = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
-  const b64 = (bytes: ArrayBuffer): string => Buffer.from(bytes).toString('base64url');
-  const key = {
-    publicKey: b64(await crypto.subtle.exportKey('spki', pair.publicKey)),
-    privateKey: b64(await crypto.subtle.exportKey('pkcs8', pair.privateKey)),
-  };
-  const devices = JSON.parse(phone.seed['state/access/devices.json'] as string);
-  const at = new Date().toISOString();
-  devices.devices.push({
-    id: WORKER,
-    daemonId: devices.daemonId,
-    name: 'office-box',
-    platform: 'worker',
-    createdAt: at,
-    lastSeenAt: at,
-    publicKey: key.publicKey,
-    grants: NO_DEVICE_GRANTS,
-  });
-  daemon = await bootRealDaemon(
-    [
-      { id: LEAD, mode: 'interactive' },
-      { id: HELPER, mode: 'auto', parent: LEAD },
-      { id: STRANGER, mode: 'interactive' },
-    ],
-    {
-      ...phone.seed,
-      'state/access/devices.json': JSON.stringify(devices),
-      'config/connections.yaml': `direct:\n  host: 127.0.0.1\n  port: 0\nrelay:\n  - url: ${relay.url}\n    enabled: true\n    reconnectSeconds: 2\n`,
-    },
-  );
-  const off = await daemon.call('PATCH', '/v1/security', { unlockOnOpen: false });
-  if (off.status !== 200) throw new Error(`the unlock could not be turned off: ${off.text}`);
-  const file = JSON.parse((await daemon.call('GET', '/v1/config/file?path=connections.yaml')).text);
-  if (file.state === 'pending')
-    await daemon.call('POST', '/v1/config/confirm', { path: 'connections.yaml', etag: file.etag });
-  await until('the daemon on the relay', () => relay.open().daemon > 0);
-
-  const keys = join(root, 'keys');
-  prepareDirectory(keys);
-  saveIdentity(keys, {
-    version: 1,
-    daemonId: devices.daemonId,
-    deviceId: WORKER,
-    daemonName: 'workstation',
-    publicKey: key.publicKey,
-    privateKey: key.privateKey,
-    appSession: b64(crypto.getRandomValues(new Uint8Array(16)).buffer),
-    registeredAt: at,
-  });
-  addYesKey(passkey.key, { directory: keys });
-  worker = Bun.spawn([process.execPath, '--preload', PRELOAD, join(AGENT, 'main.ts'), 'run', '--offer', 'terminal'], {
-    env: {
-      PATH: process.env.PATH ?? '',
-      HOME: root,
-      FYW_HOME: keys,
-      // Not the name it was added under: every line below still calls it, and finds it by, that one.
-      FYW_NAME: 'build-07',
-      FYW_TEST_RELAY_PORT: new URL(relay.url).port,
-    },
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  for (const stream of [worker.stdout, worker.stderr] as ReadableStream<Uint8Array>[])
-    void (async () => {
-      for await (const chunk of stream) said += new TextDecoder().decode(chunk);
-    })();
-  await until('the worker', async () => (await view()).workers.length === 1);
+  it = await workerComputer();
+  ({ daemon, root } = it);
 });
-afterAll(async () => {
-  worker?.kill('SIGTERM');
-  await worker?.exited;
-  await daemon?.dispose();
-  relay?.stop();
-  await rm(root, { recursive: true, force: true });
-});
+afterAll(async () => await it?.dispose());
 
 describe('a ferret, a person and a worker computer', () => {
   test('before the yes nothing runs; the ferret is told how to ask', async () => {
