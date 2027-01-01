@@ -102,3 +102,6 @@ export function oldDrawingsLine(texts: readonly string[]): string | undefined {
     ? `${names[0]} shows as code here. Write it as ${parts}.`
     : `${names.join(' and ')} show as code here. Write them as ${parts}.`;
 }
+
+/** A formula in a sentence is drawn too: which dollar signs open one. */
+export { formulaEndAt, isFormulaInWords } from './formula-signs.ts';

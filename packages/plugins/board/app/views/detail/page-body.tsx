@@ -10,10 +10,10 @@ import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, W
 import { everySignSeen } from '@ferretry/std';
 import { Code2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
+import { boxUpTo, type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
 import { svgHoldsWords } from '../../lib/svg-words.ts';
-import { WholeText } from '../whole-text.tsx';
+import { BESIDE, WholeText } from '../whole-text.tsx';
 
 export interface PageStands {
   readonly whole: boolean;
@@ -29,6 +29,9 @@ type Told = (stands: boolean) => void;
 const HIDDEN_WORDS = 'This picture may hold words it does not show.';
 
 const linesOf = (count: number): string => `Source, ${String(count)} ${count === 1 ? 'line' : 'lines'}`;
+
+/** Who a piece of the text is for, when it is for one reader only. */
+const FOR = { human: 'For people only', llm: 'For an agent only' } as const;
 
 /** What stands behind a drawing, letter for letter: one small sign in the corner of the drawing, which takes no line of its own, and the text under it once somebody asks. */
 function Source({
@@ -220,6 +223,8 @@ export const marked =
     else after.delete(part);
     return after;
   };
+/** A yes does not wait for these: a source stands beside a drawing, the words and the address under a file, and the others are marks. */
+const NOT_LOOKED_AT: ReadonlySet<string> = new Set(['drawing', 'file', 'for', 'end']);
 const linesIn = (text: string): readonly string[] => (text === '' ? [] : text.split('\n'));
 
 export function PageBody({
@@ -249,7 +254,7 @@ export function PageBody({
   const [undrawn, setUndrawn] = useState<ReadonlySet<number>>(new Set());
   const told = useCallback((part: number, stands: boolean): void => setStanding(marked(part, stands)), []);
   const toldBroken = useCallback((part: number, broken: boolean): void => setUndrawn(marked(part, broken)), []);
-  const whole = parts.every((part, at) => standing.has(at) || part.kind === 'drawing' || part.kind === 'file');
+  const whole = parts.every((part, at) => standing.has(at) || NOT_LOOKED_AT.has(part.kind));
   const missing = parts
     .flatMap(part => {
       if (part.kind !== 'picture') return [];
@@ -265,7 +270,8 @@ export function PageBody({
   useEffect(() => {
     tell.current({ whole, missing: linesIn(missing), broken: linesIn(broken) });
   }, [whole, missing, broken]);
-  return parts.map((part, at) => {
+  const sentence = useMemo(() => ({ ...live, ...BESIDE, sourced: true }), [live]);
+  const drawn = parts.map((part, at) => {
     const key = at === 0 ? docKey : `${docKey}#${String(at)}`;
     const onPart: Told = stands => told(at, stands);
     if (part.kind === 'picture' && pictures !== undefined)
@@ -314,7 +320,23 @@ export function PageBody({
           <PictureName path={part.address} words={part.words} />
         </figure>
       );
-    if (part.kind === 'picture') return null;
+    if (part.kind === 'sentence')
+      return (
+        <div className="fy-page-drawing fy-page-sentence" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
+          <ShownWhole live={sentence} onShown={onPart} plain={everySignSeen(part.plain)} written={part.written}>
+            <WorkProse
+              by="ferret"
+              className="fy-seg"
+              docKey={key}
+              fileKey={`page:${key}`}
+              text={part.written}
+              {...(terms === undefined ? {} : { terms })}
+            />
+          </ShownWhole>
+          <Source docKey={`${key}:source`} lines={part.lines} plain={part.plain} written={part.source} />
+        </div>
+      );
+    if (part.kind !== 'drawing') return null;
     return (
       <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
         <WorkProse by="ferret" className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
@@ -322,4 +344,23 @@ export function PageBody({
       </div>
     );
   });
+  const out: ReactNode[] = [];
+  for (let at = 0; at < parts.length; at += 1) {
+    const part = parts[at];
+    if (part?.kind !== 'for') {
+      out.push(drawn[at]);
+      continue;
+    }
+    const end = boxUpTo(parts, at);
+    out.push(
+      <section className="fy-page-for" data-page-for={part.reader} key={`${docKey}#${String(at)}`}>
+        <p className="fy-page-for__name" data-not-words="">
+          {FOR[part.reader]} <code>{part.line}</code>
+        </p>
+        {drawn.slice(at + 1, end)}
+      </section>,
+    );
+    at = end;
+  }
+  return out;
 }

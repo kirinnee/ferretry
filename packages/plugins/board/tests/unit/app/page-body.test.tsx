@@ -122,6 +122,17 @@ describe('a drawing on a page of a design', () => {
   });
 });
 
+it('draws a box for one reader once, also when a formula in it runs over the end of the box', async () => {
+  const { root, told } = await show('Before.\n\n:::human\n\n$$\nx\n:::\n$$\n\nAfter.');
+  const [box, ...more] = [...root.querySelectorAll('[data-page-for="human"]')];
+  expect(more).toEqual([]);
+  expect(box?.textContent).toContain('For people only');
+  expect(box?.textContent).not.toContain('After.');
+  expect((root.textContent ?? '').split('After.')).toHaveLength(2);
+  expect((root.textContent ?? '').split('Before.')).toHaveLength(2);
+  expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
+});
+
 describe('a picture of a text that has none of its own', () => {
   it('goes to the reader that draws, with its words and its address under it, and holds no yes', async () => {
     const told: PageStands[] = [];
