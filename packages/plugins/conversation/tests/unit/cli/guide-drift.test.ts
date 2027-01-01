@@ -30,7 +30,7 @@ describe('the shipped guide equals the doc section', () => {
     expect(guideTextModule(guideSectionOf(edited) as string)).not.toBe(SHIPPED);
   });
 
-  test('the section names the per-part topics `fy render guide <topic>` answers, and carries no fy-render fence opener', () => {
+  test('the section names the per-part topics `fy render guide <topic>` answers', () => {
     const section = guideSectionOf(DOC) as string;
     for (const topic of [
       'overview',
@@ -49,6 +49,7 @@ describe('the shipped guide equals the doc section', () => {
       'human',
       'references',
       'files',
+      'interactive',
     ])
       expect(section).toContain(`### ${topic}\n`);
     // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example); the one it holds as code is not, and mermaid is no part.
@@ -59,7 +60,5 @@ describe('the shipped guide equals the doc section', () => {
     expect(section).not.toMatch(/mermaid/iu);
     // The legacy agenda sigil is never spelled out: no guide, prompt or doc teaches it (ask-reference-sigil guard).
     expect(section).not.toContain('!A3');
-    // guide-text.ts is source, where no-fy-render-in-docs.sh refuses an opener.
-    expect(section).not.toMatch(/^\s*(`{3,}|~{3,})fy-render\s*$/mu);
   });
 });

@@ -1,6 +1,5 @@
 import { type ConfigDef, defineConfig, defineState, neverLoosens } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { StoredRenderMetaSchema } from './wire-media.ts';
 import { FinderFileSchema, LinksFileSchema } from './wire-link.ts';
 import { QuestionSchema } from './wire-question.ts';
 import { PromptWaitRecordSchema } from './wire-prompt.ts';
@@ -192,23 +191,6 @@ export const ATTACHMENT_MANIFEST_STATE = defineState({
   format: 1,
   schema: BYTES,
 });
-/** A render is two files: `renders/<id>.json`, its meta, and `renders/<id>.payload`, the payload text exactly as saved. */
-export const RENDER_META_STATE = defineState({
-  name: 'render-meta',
-  path: 'renders/*.json',
-  store: 'json',
-  format: 1,
-  schema: StoredRenderMetaSchema,
-  // A meta that does not parse is not a render and is never served; it does not take the plugin down.
-  onDamaged: { narrower: 'a render whose meta does not parse is skipped: it is not served, so it grants nothing' },
-});
-export const RENDER_PAYLOAD_STATE = defineState({
-  name: 'render-payload',
-  path: 'renders/*.payload',
-  store: 'opaque',
-  format: 1,
-  schema: BYTES,
-});
 export const LINKS_STATE = defineState({
   name: 'links',
   path: 'links.json',
@@ -275,8 +257,6 @@ export const CONVERSATION_STATE = [
   ATTACHMENT_LARGE_STATE,
   ATTACHMENT_UPLOAD_STATE,
   RELAY_DAY_STATE,
-  RENDER_META_STATE,
-  RENDER_PAYLOAD_STATE,
   LINKS_STATE,
   FINDER_STATE,
   SEARCH_STATE,

@@ -2445,8 +2445,6 @@ route	GET /v1/relocate/offers/:offerId/chunks
 route	GET /v1/relocate/offers/:offerId/outcome
 route	GET /v1/remotes
 route	GET /v1/remotes/link
-route	GET /v1/renders/:id
-route	GET /v1/renders/:id/meta
 route	GET /v1/rendezvous/:daemonId/client
 route	GET /v1/requests
 route	GET /v1/requests/ends
@@ -2901,7 +2899,6 @@ route	POST /v1/relocate/offers/:offerId/begin
 route	POST /v1/relocate/offers/:offerId/cancel
 route	POST /v1/relocate/offers/:offerId/import
 route	POST /v1/relocate/offers/:offerId/preflight
-route	POST /v1/renders
 route	POST /v1/requests/:id/end
 route	POST /v1/requests/:id/later
 route	POST /v1/requests/:id/put-away

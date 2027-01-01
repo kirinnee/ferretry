@@ -146,7 +146,7 @@ export function SentMessageRow({
         {sent.body === null ? (
           <p className="fy-sent-unseen">{unseenBody(sent)}</p>
         ) : (
-          <LetterWords className="fy-sent-body" text={sent.body} />
+          <LetterWords by="ferret" className="fy-sent-body" text={sent.body} />
         )}
       </div>
       <button

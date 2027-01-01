@@ -170,7 +170,7 @@ const entryNode = (entry: ItemTalkEntry, at: number, round: AgendaRound, names: 
           <span className="fy-item-talk__who">{who}</span>
           {when === undefined ? null : <time className="fy-item-talk__time">{when}</time>}
         </p>
-        <WorkProse docKey={`agenda:${round.id}:talk:${at}`} text={entry.words} />
+        <WorkProse by="ferret" docKey={`agenda:${round.id}:talk:${at}`} text={entry.words} />
       </section>
     );
   }

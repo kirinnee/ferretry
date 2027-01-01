@@ -67,7 +67,7 @@ describe('the Durian worker chunk', () => {
   test("holds Durian's parser and our parse halves", () => {
     expect(has(/durian-markdown\/src\/document\.ts$/u).length).toBe(1);
     expect(has(/durian-markdown\/src\/core\/dh-lib\.ts$/u).length).toBe(1);
-    expect(has(/hypermedia\/fy-render-parse\.ts$/u).length).toBe(1);
+    expect(has(/hypermedia\/interactive-parse\.ts$/u).length).toBe(1);
     expect(has(/hypermedia\/fence-boundaries\.ts$/u).length).toBe(1);
   });
 
@@ -79,16 +79,15 @@ describe('the Durian worker chunk', () => {
 
   test('holds none of the shell: its barrel and everything it starts are not in the worker', () => {
     expect(has(/packages\/app\/src\/index\.ts$/u)).toEqual([]);
-    // What the worker takes from the shell is the `fy-render` numbers and palette and the reference grammar, by their own subpaths.
+    // What the worker takes from the shell is the reference grammar, by its own subpath.
     const shell = has(/packages\/app\/src\//u).map(path => path.replace(/^.*packages\/app\/src\//u, ''));
     expect(shell.length).toBeGreaterThan(0);
-    for (const path of shell)
-      expect(path.startsWith('fy-render/') || path === 'references/grammar.ts', path).toBe(true);
+    for (const path of shell) expect(path, path).toBe('references/grammar.ts');
   });
 
-  test('needs no `document`: the entity decoder is its table build, not the DOM one (a worker has no document)', () => {
+  // Nothing in it asks for the decoder now: Durian reads a text itself. A library that does would bring the build that makes an element.
+  test('needs no `document`: the entity decoder that reads through an element is not in it (a worker has no document)', () => {
     expect(has(/decode-named-character-reference\/index\.dom\.js$/u)).toEqual([]);
-    expect(has(/decode-named-character-reference\/index\.js$/u).length).toBe(1);
   });
 
   // A state, a class and an entity diagram are READ there (`core/diagrams.ts` makes a scene's text of them); a scene is laid out and drawn on the page.

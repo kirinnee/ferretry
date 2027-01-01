@@ -421,7 +421,7 @@ const devWorkerUrlPlugin = {
 };
 
 /**
- * WHAT THE DURIAN WORKER ADDS (r12 H11): no DOM. micromark (which reads every message's fences) decodes character references
+ * WHAT THE DURIAN WORKER ADDS (r12 H11): no DOM. micromark decodes character references
  * through `decode-named-character-reference`, whose `browser` condition is a build that makes a `<i>` element and reads its text;
  * a worker has no `document`, so that build throws the moment the worker loads. The worker is given the same package's table
  * build (`index.js`), the one the page's own build is already redirected to for Trusted Types

@@ -653,7 +653,7 @@ const AgendaBriefShape = {
    */
   questionAnswer: longProse('the question answer', MAX_AGENDA_BODY_LENGTH).optional(),
   /**
-   * WHERE WE ARE NOW — THE MAIN TAB (&F923), as Markdown and fy-render, as long and rich as it needs to be: the
+   * WHERE WE ARE NOW — THE MAIN TAB (&F923), as Durian Markdown, as long and rich as it needs to be: the
    * current situation, in the reader's terms. It opens first, under the ferret's answer to the owner's question,
    * what is decided and what is still open (`agendaTabs`).
    */

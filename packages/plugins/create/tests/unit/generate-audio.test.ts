@@ -209,7 +209,7 @@ describe('generate_speech: ElevenLabs’ JSON endpoint, priced from the table be
     // 19 characters at $0.05 per 1 000 = $0.00095
     expect(answer.text).toContain('Made one voiceover with flash for $0.001 (the listed price');
     expect(answer.text).toContain(
-      'Put these lines in your reply:\nflash voice, 19 characters · $0.001 · $0.001 of $5.00 today\n```fy-render\ntype: audio\nalt: Hello from the fox.\nsrc: media:create-speech-flash-',
+      'Put these lines in your reply:\nflash voice, 19 characters · $0.001 · $0.001 of $5.00 today\n```audio src="media:create-speech-flash-',
     );
     expect(w.delivered).toEqual([
       {
@@ -318,7 +318,7 @@ describe('generate_speech: ElevenLabs’ JSON endpoint, priced from the table be
     w.fake.speech = new Uint8Array(1024 * 1024 + 1);
     const answer = await speak(w);
     expect(answer.text).toContain('over the 1 MB the chat plays');
-    expect(answer.text).not.toContain('fy-render');
+    expect(answer.text).not.toContain('```');
     expect(w.delivered).toHaveLength(1);
   });
 
@@ -349,7 +349,7 @@ describe('generate_sfx: fal’s sound-effects endpoint, priced by the second', (
     // 5 s at $0.002 a second
     expect(answer.text).toContain('Made a 5 s sound effect for $0.01 (fal’s price');
     expect(answer.text).toContain(
-      'Put these lines in your reply:\nsound effect, 5 s · $0.01 · $0.01 of $5.00 today\n```fy-render\ntype: audio\nalt: a small bell\nsrc: media:create-sfx-',
+      'Put these lines in your reply:\nsound effect, 5 s · $0.01 · $0.01 of $5.00 today\n```audio src="media:create-sfx-',
     );
     expect(ledgerLines(w)).toMatchObject([
       { tool: 'generate_sfx', model: 'sound-effects', microUsd: 10_000, priced: 'fal' },
@@ -473,7 +473,7 @@ describe('generate_music: fal’s ElevenLabs music, billed by the whole minute',
     });
     expect(answer.text).toContain('Made 10 s of music for $0.60');
     expect(answer.text).toContain('music, 10 s · $0.60 · $0.60 of $5.00 today');
-    expect(answer.text).toContain('type: audio');
+    expect(answer.text).toContain('```audio src="media:');
     expect(ledgerLines(w)).toMatchObject([
       { tool: 'generate_music', model: 'music', microUsd: 600_000, priced: 'fal' },
     ]);

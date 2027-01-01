@@ -44,6 +44,7 @@ export type {
 } from './stores.ts';
 export {
   AGENDA_NOTES,
+  DRAWING_NOTES,
   TOPICS_NOTES,
   WORK_NOTES,
   partOfNote,

@@ -46,21 +46,16 @@ describe('what a page asks before the text is read', () => {
   it('names every part by its fence, and no other word', () => {
     // Boxes, and what a page's author cannot open with a fence. A list of sources is drawn only where the same text cites one, which the reader finds
     // out by itself; the other three are held as code, or need the files of a repository.
-    const others = [
-      'toc',
-      'human',
-      'llm',
-      'tabs',
-      'accordion',
-      'columns',
-      'codewalk',
-      'references',
-      'svg',
-      'interactive',
-    ];
+    const others = ['toc', 'human', 'llm', 'tabs', 'accordion', 'columns', 'codewalk', 'references', 'svg'];
     expect(PART_NAMES.filter(name => !opensDrawnFence(name) && !others.includes(name))).toEqual([]);
     expect(others.filter(name => opensDrawnFence(name))).toEqual([]);
-    for (const info of ['filetree title="The shed"', 'console', 'json explore', 'yaml  explore title=x'])
+    for (const info of [
+      'filetree title="The shed"',
+      'console',
+      'json explore',
+      'yaml  explore title=x',
+      'interactive title="Rain"',
+    ])
       expect(opensDrawnFence(info), info).toBe(true);
     for (const info of ['', 'ts', 'json', 'mermaid', 'fy-render', 'explore-it', 'Chart', 'tierlists', 'json explorer'])
       expect(opensDrawnFence(info), info).toBe(false);
@@ -88,7 +83,6 @@ describe('a fence of a word Durian made a part since', () => {
     ...[...DRAWN_PART_WORDS].filter(each => !READS_ANYTHING.has(each)),
     'svg',
     'SVG',
-    'interactive',
     'references',
   ])
     it(`${word} is the code it was, with its language and text`, () => {

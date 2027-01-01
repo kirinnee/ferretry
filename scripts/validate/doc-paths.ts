@@ -1,7 +1,7 @@
 /**
  * THE DOC-PATHS CHECK: every repository path a contract document names is a path that exists.
  *
- * `docs/fy-render.md` and `docs/reference-standard.md` tell an implementer where the code is ("the reference
+ * `docs/hypermedia.md` and `docs/reference-standard.md` tell an implementer where the code is ("the reference
  * implementation is …", "the test that pins this is …"). A path that was moved or deleted turns those sentences into
  * a trap that reads as an instruction, so the two documents are held to the tree: a named path that is not tracked
  * fails here, naming the document, the line and the path (r12 H9; the package the documents named for a year,
@@ -29,7 +29,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, normalize, resolve } from 'node:path';
 
 /** The documents whose named paths are held to the tree. */
-export const CONTRACT_DOCS: readonly string[] = ['docs/fy-render.md', 'docs/reference-standard.md'];
+export const CONTRACT_DOCS: readonly string[] = ['docs/hypermedia.md', 'docs/reference-standard.md'];
 
 /** One path a document names that is not in the tree. */
 export interface MissingPath {

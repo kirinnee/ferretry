@@ -202,6 +202,16 @@ describe('the reading verbs', () => {
     expect(await run(verbs.render, [])).toBe(0);
   });
 
+  test('render with a file saves nothing and says in one line what to write', async () => {
+    const { verbs, out, err } = harness();
+    expect(await run(verbs.render, ['plan.svg'])).toBe(2);
+    expect(out).toEqual([]);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toMatch(
+      /^no picture is saved any more: write a chart.*!\[what it shows\]\(media:name\.png\); see fy render guide\n$/u,
+    );
+  });
+
   test('render guide answers every topic it lists, and `llm` answers with the human section', async () => {
     const { verbs, out } = harness();
     for (const topic of RENDER_GUIDE_TOPICS) {
@@ -240,20 +250,6 @@ describe('the reading verbs', () => {
     await run(verbs['render guide'], ['chart']);
     expect(out.join('')).toContain('controls:');
     expect(out.join('')).not.toContain('fy-render');
-  });
-
-  test('render guide answers for the task and board types', async () => {
-    const { verbs, out } = harness();
-    expect(await run(verbs['render guide'], [])).toBe(0);
-    expect(out.join('')).toContain('fy render guide task');
-    expect(out.join('')).not.toContain('fy render guide card');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['task'])).toBe(0);
-    const task = out.join('');
-    expect(task).toContain('`task` and `board` point at tasks on the board');
-    out.length = 0;
-    expect(await run(verbs['render guide'], ['board'])).toBe(0);
-    expect(out.join('')).toBe(task);
   });
 
   test('search takes task for --kind', async () => {
