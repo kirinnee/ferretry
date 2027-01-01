@@ -345,7 +345,7 @@ describe('the spec tab', () => {
 
   describe('a drawing in the text', () => {
     const FENCE = '```';
-    const DRAWN = `# Kettle\n\n${FENCE}mermaid\nflowchart TD\n  a --> b\n  %% and no lid\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}fy-render\ntype: chart\nalt: Water\n---\n{kind: bar}\n${FENCE}\n`;
+    const DRAWN = `# Kettle\n\n${FENCE}state title="Lid"\nshut -> open\nopen -> shut\n${FENCE}\n\n## Lid\n\n${FENCE}tierlist title="Lids"\nS: Round\n${FENCE}\n\nA round lid.\n\n## Plans\n\n${FENCE}chart\nkind: bar\ntitle: Water\n${FENCE}\n`;
     const sources = (root: HTMLElement) =>
       [...root.querySelectorAll<HTMLElement>('[data-source]')].map(each => each.dataset.source);
     const holds = (root: HTMLElement, wanted: string) =>
@@ -355,37 +355,42 @@ describe('the spec tab', () => {
         interact,
       );
 
-    it('stands above its source, which is open while the version waits: the yes waits for every one of them', async () => {
+    it('stands above a button for its source, and no yes waits for one: only for the text', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
-      await holds(root, 'open open open');
+      await holds(root, 'folded folded folded');
       await stoodStill();
-      expect(root.querySelectorAll('[data-page-drawing] > :first-child[data-work-illustrations]')).toHaveLength(3);
-      for (const each of ['mermaid', '%% and no lid', 'tierlist title="Lids"', 'S: Round', 'alt: Water'])
-        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
-      await settleUntil(
-        () => approve(root)?.disabled === false,
-        () => 'the yes is held',
-        interact,
-      );
-      // One source that is being read again takes the yes back.
-      const last = [...root.querySelectorAll('[data-source] [data-shown-whole]')].at(-1)?.firstElementChild;
-      await interact(() => last?.setAttribute('data-fy-hm-pending', ''));
-      await interact(() => flush());
-      expect(approve(root)?.disabled).toBe(true);
-      await interact(() => last?.removeAttribute('data-fy-hm-pending'));
-      await stoodStill();
+      expect(root.querySelectorAll('[data-page-drawing]')).toHaveLength(3);
       expect(approve(root)?.disabled).toBe(false);
+      for (const each of root.querySelectorAll<HTMLElement>('[data-source] button')) await interact(() => each.click());
+      await holds(root, 'asked asked asked');
+      for (const each of ['state title="Lid"', 'open -> shut', 'tierlist title="Lids"', 'S: Round', 'title: Water'])
+        expect([...root.querySelectorAll('[data-source]')].map(source => source.textContent).join('')).toContain(each);
+      // A source that is being read holds nothing; the text that is being read again takes the yes back.
+      const again = async (ofSource: boolean, held: boolean): Promise<void> => {
+        const parts = [...root.querySelectorAll('[data-shown-whole]')];
+        const part = parts
+          .filter(each => (each.closest('[data-source]') !== null) === ofSource)
+          .at(-1)?.firstElementChild;
+        expect(part).toBeDefined();
+        await interact(() => part?.setAttribute('data-fy-hm-pending', ''));
+        await interact(() => flush());
+        expect(approve(root)?.disabled).toBe(held);
+        await interact(() => part?.removeAttribute('data-fy-hm-pending'));
+        await stoodStill();
+        expect(approve(root)?.disabled).toBe(false);
+      };
+      await again(true, false);
+      await again(false, true);
     });
 
-    it('that is still being made holds no yes back: its source stands open under it', async () => {
+    it('that is still being made holds no yes back', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
-      await holds(root, 'open open open');
+      await holds(root, 'folded folded folded');
       await stoodStill();
       expect(approve(root)?.disabled).toBe(false);
       const drawing = root.querySelector('[data-page-drawing]');
       await interact(() => drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, ''));
       await stoodStill();
-      expect(sources(root)).toEqual(['open', 'open', 'open']);
       expect(approve(root)?.disabled).toBe(false);
     });
 
@@ -401,9 +406,9 @@ describe('the spec tab', () => {
       expect(sources(root).join(' ')).toBe('folded folded folded');
     });
 
-    it('is drawn in the plans of the task too, where no source folds', async () => {
+    it('is drawn in the plans of the task too', async () => {
       const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'plans' });
-      await holds(root, 'open');
+      await holds(root, 'folded');
       expect(root.querySelector('[data-page-drawing]')).not.toBeNull();
     });
   });

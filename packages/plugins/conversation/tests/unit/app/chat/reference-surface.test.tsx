@@ -413,3 +413,25 @@ describe('chatReferenceSurface @file with lines', () => {
     ]);
   });
 });
+
+describe('the files a text shows', () => {
+  test('are read from this ferret, and those of another ferret’s words from that one, by one reader each', async () => {
+    const asked: unknown[] = [];
+    const machine = {
+      call: async (_route: string, request: { params: { ferretId: string }; query: { path: string } }) => {
+        asked.push([request.params.ferretId, request.query.path]);
+        return { base64: btoa('x') };
+      },
+    } as never;
+    const surface = () => chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1', client: machine, fleet: FLEET });
+    const signal = new AbortController().signal;
+    await surface().media?.read({ folder: 'workspace', path: '/repo/out/after.png' }, signal);
+    await surface().mediaOf?.('f2').read({ folder: 'workspace', path: '/other/out/after.png' }, signal);
+    should(asked).deepEqual([
+      ['f1', 'out/after.png'],
+      ['f2', 'out/after.png'],
+    ]);
+    should(surface().media).equal(surface().media);
+    should(surface().mediaOf?.('f2')).equal(surface().mediaOf?.('f2'));
+  });
+});

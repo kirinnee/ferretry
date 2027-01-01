@@ -20,9 +20,7 @@ import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rende
  * THE CHAT'S DOOR IS NEVER LENT, WHEREVER IT SITS (docs/fy-render.md): the door belongs to the chat's own surface, and a React
  * context reaches every descendant, a portal included, so a Work text drawn inside the ferret-side drawer would otherwise
  * inherit the chat's. This view therefore sets its OWN surface: what the reader above proved and may open, with the fence
- * capability removed. A page that asks (`illustrations`) is lent a NARROWER door by Conversation's view
- * (`render/page-fences.ts`): a diagram, a chart, an inline picture; no `src:` picture, map, script or task pointer; a FILE (`'diagrams'`) a diagram and a chart alone. A page
- * that does not ask keeps every such fence as code, never a hole.
+ * capability removed. Every part of Durian Markdown is drawn, in every place: no page asks for it, and none is without it.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
  * page), so a document arrives after the first paint and the plain text drawn meanwhile is another height. The box remembers per
@@ -71,7 +69,6 @@ export function WorkProse({
   terms,
   docKey,
   fileKey,
-  illustrations,
   mergeCards,
   heights = deviceHeights,
   postProcessing,
@@ -84,8 +81,6 @@ export function WorkProse({
   readonly docKey?: string;
   /** The text is a FILE's (see `ProseProps.fileKey`): read without the chat's pre-parse limits, and its last drawing kept while a rewrite of the same key is read. */
   readonly fileKey?: string;
-  /** The page may draw diagrams, charts and inline pictures through Conversation's narrower page door (`ProseProps.illustrations`). Absent: such a block stays code. */
-  readonly illustrations?: ProseProps['illustrations'];
   /** A ferret's own words, which may hold a merge card (`ProseProps.mergeCards`). Absent: none. */
   readonly mergeCards?: boolean;
   /** Where this device remembers heights. Absent: the browser's own storage. */
@@ -93,11 +88,10 @@ export function WorkProse({
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
   readonly postProcessing?: ProseProps['postProcessing'];
 }) {
-  const asks = illustrations !== undefined && illustrations !== false;
-  // THE WORDS OF WHAT THE PAGE SHOWS (`shown-words.tsx`), never for a text of strangers or a file: those may bring any words, and a meaning
+  // THE WORDS OF WHAT THE PAGE SHOWS (`shown-words.tsx`), never for a file: it may bring any words, and a meaning
   // is the page's own voice. The page's own terms stand first.
   const explained = useShownWords(terms);
-  const words = fileKey !== undefined || illustrations === 'diagrams' ? terms : explained;
+  const words = fileKey !== undefined ? terms : explained;
   const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
   const surface = useMemo<ReferenceSurface>(() => {
@@ -117,7 +111,6 @@ export function WorkProse({
     <div
       className="flow-root min-w-0 max-w-full"
       {...{ [WORK_PROSE_ATTRIBUTE]: '' }}
-      {...(asks ? { 'data-work-illustrations': illustrations === true ? '' : illustrations } : {})}
       onKeyDown={usedByOpenWord}
       ref={box}
       tabIndex={-1}
@@ -129,7 +122,6 @@ export function WorkProse({
             {...(words === undefined ? {} : { terms: words })}
             {...(postProcessing === undefined ? {} : { postProcessing })}
             {...(fileKey === undefined ? {} : { fileKey })}
-            {...(asks ? { illustrations } : {})}
             {...(mergeCards === true ? { mergeCards } : {})}
             text={text}
           />

@@ -95,12 +95,12 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           {item.subject}
         </p>
       ) : (
-        <WorkProse className="text-cell text-fg-soft" illustrations text={item.subject} />
+        <WorkProse className="text-cell text-fg-soft" text={item.subject} />
       )}
       {sameWords(item.why, [title, item.subject]) ? null : asWritten ? (
         <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-cell leading-base text-muted">{item.why}</p>
       ) : (
-        <WorkProse className="text-cell text-muted" illustrations text={item.why} />
+        <WorkProse className="text-cell text-muted" text={item.why} />
       )}
       {control.kind === 'choice' ? (
         <ul

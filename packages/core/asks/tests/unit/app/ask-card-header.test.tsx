@@ -129,4 +129,27 @@ describe('the cards', () => {
     expect(header.textContent).toContain('Needs your OK · ');
     expect(header.textContent).not.toMatch(/\bA\d+\b/);
   });
+
+  it('stand letter by letter for what somebody says yes to, and are drawn for every other question', async () => {
+    // Arrange: marks a branch, a path or a command can hold
+    const WORDS = { title: 'Delete **all** of __old__', why: 'It takes _40 GB_ of `*.log`.' };
+    const w = await world();
+    await w.raise('f1', { ...PERMISSION, ...WORDS });
+    await w.raise('f1', { ...REPLY, ...WORDS });
+
+    // Act
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    // Assert
+    const card = (kind: string) =>
+      must(mounted?.container.querySelector(`[data-ask-kind='${kind}']`), `the ${kind} card`);
+    expect(card('permission').querySelector('h3')?.textContent).toBe(WORDS.title);
+    expect(card('permission').textContent).toContain(WORDS.why);
+    expect(card('reply').querySelector('h3')?.textContent).toBe('Delete all of old');
+  });
 });

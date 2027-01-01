@@ -38,7 +38,7 @@ import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
  * The fence node the door (`render/fences.tsx`) reads for this body, which is the one shape the surface's fences read:
  * their `draw` is the host's door (it holds the board and the file reader), and only it may open it.
  */
-export function synthesizedFence(body: string): MarkdownAstFenceNode {
+function synthesizedFence(body: string): MarkdownAstFenceNode {
   return {
     children: [
       {

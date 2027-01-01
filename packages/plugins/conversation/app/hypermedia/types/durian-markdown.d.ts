@@ -305,16 +305,39 @@ export interface ReferencesBlock extends PartBase {
     problems: { line: number; msg: string; level: 'error' | 'warn' }[];
   };
 }
-/** What a part of a folder of its own read (`src/parts/<name>/part.ts`): each has a list of its mistakes; the rest is the drawing's own. */
+/** What a part of a folder of its own read (`src/parts/<name>/part.ts`): each says its mistakes in a field of its own; the rest is the drawing's own. */
 interface PartData {
   readonly errors: readonly { readonly line: number; readonly msg: string }[];
 }
-/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `contract/durian-fences.ts`), by fence word. */
+/** The parts of folders of their own that are drawn (`DRAWN_PART_WORDS` in `@ferretry/std/drawn-parts`), by fence word. */
 export type DrawnPart =
   | (PartBase & { type: 'compare'; data: PartData })
   | (PartBase & { type: 'diff'; data: PartData & { readonly plain: boolean } })
   | (PartBase & { type: 'sequence'; data: PartData })
   | (PartBase & { type: 'stats'; data: PartData })
+  | (PartBase & {
+      type: 'calendar' | 'fishbone' | 'flame' | 'gantt' | 'graph' | 'log' | 'sankey' | 'trace' | 'weather';
+      data: PartData;
+    })
+  | (PartBase & {
+      type:
+        | 'audio'
+        | 'chart-kinds'
+        | 'compare-image'
+        | 'downloads'
+        | 'gallery'
+        | 'glossary'
+        | 'lottie'
+        | 'map'
+        | 'pdf'
+        | 'video';
+      data: PartData;
+    })
+  | (PartBase & { type: 'explore'; data: PartData & { readonly queryError: string | null } })
+  | (PartBase & { type: 'http'; data: PartData & { readonly plain: boolean } })
+  | (PartBase & { type: 'math'; data: { readonly problem?: string } })
+  | (PartBase & { type: 'stacktrace'; data: { readonly issues: readonly { readonly level?: 'error' | 'warn' }[] } })
+  | (PartBase & { type: 'venn' | 'wardley'; data: PartData & { readonly attrs: readonly string[] } })
   | (PartBase & { type: 'timeline'; data: PartData });
 export interface AnimationBlock extends PartBase {
   type: 'animation';
@@ -327,6 +350,15 @@ export interface AnimationBlock extends PartBase {
     info: Record<string, string>;
   };
   /** what a reader sees as text in this animation, in story order */
+  texts: string[];
+}
+/** A state, class or ER diagram: its own small language, read into a scene the older animation engine lays out. `refused` says why it is not one. */
+export interface DiagramBlock extends PartBase {
+  type: 'state' | 'class' | 'er';
+  anim: AnimationBlock['anim'] & { part: 'state' | 'class' | 'er'; title: string };
+  refused: { line: number; msg: string }[];
+  /** its source, as written */
+  body: string;
   texts: string[];
 }
 export interface TierListBlock extends PartBase {
@@ -365,9 +397,8 @@ export interface HostBlock extends PartBase {
 }
 
 /**
- * The blocks a document of ours can hold. Durian has more (a state, class or ER diagram, columns, a part a reference stands for, and one
- * for each other folder of `src/parts/`): their words are plain code before it reads the text (`contract/durian-fences.ts`), and
- * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the two lists to its `PART_NAMES`.
+ * The blocks a document of ours can hold. Durian has two more, columns and a part a reference stands for, which no text of ours reaches;
+ * `tests/unit/app/hypermedia/plain-fences.test.ts` holds the parts that are drawn to its `PART_NAMES`.
  */
 export type Block =
   | MarkdownBlock
@@ -380,6 +411,7 @@ export type Block =
   | ReferencesBlock
   | DrawnPart
   | AnimationBlock
+  | DiagramBlock
   | TierListBlock
   | AlignmentBlock
   | TabsBlock
@@ -421,6 +453,8 @@ export interface ParseOptions {
    * carrying its raw text. Pass the same array every time (Durian caches the lexer by its identity).
    */
   readonly inlines?: readonly InlineDef[];
+  /** What the addresses of the host's own files begin with (`media:`, `@`): kept as written, for the renderer's `loadMedia` alone. */
+  readonly mediaPrefixes?: readonly string[];
   /** A host's word list: the first use of each word in every section is marked, and its card says the meaning. */
   readonly glossary?: readonly { readonly term: string; readonly aliases?: readonly string[]; readonly def: string }[];
   /** Which engine reads an animation (default: the new one). */

@@ -26,7 +26,7 @@ import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import { LetterWords } from '../hypermedia/letter-words.tsx';
 import { Markdown } from '@ferretry/app';
-import { type ReferenceSurface, useReferenceSurface } from '@ferretry/app';
+import { type ReferenceSurface, useReferenceSurface, WrittenBy } from '@ferretry/app';
 import { MessageFooter } from '../chat/send-receipt.tsx';
 
 /**
@@ -160,15 +160,17 @@ export function PeerMessageRow({
         <MessageFooter clock={clockOfInstant(entry.at)} record={entry.send} side="other" />
       </header>
       <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
-        {body ??
-          (files === null ? (
-            <LetterWords className="fy-peer-body" text={framed} />
-          ) : (
-            <>
-              {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
-              <HandoffFiles attachments={files.attachments} source={filesSource} />
-            </>
-          ))}
+        <WrittenBy ferret={peer.sessionId}>
+          {body ??
+            (files === null ? (
+              <LetterWords className="fy-peer-body" text={framed} />
+            ) : (
+              <>
+                {files.message.trim() === '' ? null : <LetterWords className="fy-peer-body" text={files.message} />}
+                <HandoffFiles attachments={files.attachments} source={filesSource} />
+              </>
+            ))}
+        </WrittenBy>
       </PeerBody>
       <button
         aria-controls={detailId}
@@ -195,7 +197,6 @@ export function SystemNoticeRow({
   readonly folds?: boolean;
 }) {
   const framed = stripFraming(entry.text);
-  const surface = useReferenceSurface();
   const [open, setOpen] = useState(false);
   const detailId = useId();
   // As for a notice that came through a file: the first paragraph is what a person reads, what follows a blank line is for the agent.
@@ -210,7 +211,9 @@ export function SystemNoticeRow({
       <span className="fy-system-label" data-sender-chip>
         {ferretryChip(framed)}
       </span>
-      <Markdown className="fy-system-text" text={details === null ? framed.body : headline} {...surface} />
+      <WrittenBy ferret={undefined}>
+        <LetterWords className="fy-system-text" text={details === null ? framed.body : headline} />
+      </WrittenBy>
       {details === null ? null : (
         <button
           aria-controls={detailId}
@@ -353,7 +356,6 @@ export function BoardNudgeRow({
   readonly text: string;
 }) {
   const tasks = useTaskPullRequests();
-  const surface = useReferenceSurface();
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -366,7 +368,9 @@ export function BoardNudgeRow({
       <span className="fy-system-label" data-sender-chip>
         Board
       </span>
-      <Markdown className="fy-system-text" text={linkNudgePullRequests(stripFraming(text).body, tasks)} {...surface} />
+      <WrittenBy ferret={undefined}>
+        <LetterWords className="fy-system-text" text={linkNudgePullRequests(stripFraming(text).body, tasks)} />
+      </WrittenBy>
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
     </div>
   );

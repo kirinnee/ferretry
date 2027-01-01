@@ -9,7 +9,7 @@ import { SkillSheet } from './skill-sheet.tsx';
 export type SkillFileLoader = (path: string, call: ReadCall) => Promise<SkillFile>;
 
 /** The front matter as the lines it is, then the body as the document it is. */
-function SkillDocument({ content }: { readonly content: string }) {
+function SkillDocument({ path, content }: { readonly path: string; readonly content: string }) {
   const { frontMatter, body } = splitFrontMatter(content);
   return (
     <div className="flex min-w-0 flex-col gap-sm overflow-auto">
@@ -21,7 +21,7 @@ function SkillDocument({ content }: { readonly content: string }) {
           {frontMatter}
         </pre>
       )}
-      <WorkProse illustrations="diagrams" text={body} />
+      <WorkProse fileKey={`skill:${path}`} text={body} />
     </div>
   );
 }
@@ -50,7 +50,7 @@ export function SkillFileSheet({
             onRetry={() => void file.reload()}
           />
         ) : file.value !== undefined ? (
-          <SkillDocument content={file.value.content} />
+          <SkillDocument content={file.value.content} path={skill.path} />
         ) : (
           <Loading kind="page" label="Reading SKILL.md…" />
         )}
