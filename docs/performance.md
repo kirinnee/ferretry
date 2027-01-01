@@ -236,6 +236,14 @@ where it differs. There is one way to do it, `useKeptRead` in `packages/app/src/
 ferret are read ahead in a quiet moment after the ferret is opened. What may be kept, and what never is, is
 [the last answers this device shows at the press](security/kept-answers.md).
 
+## The chats a person talks in are followed before they are opened
+
+A chat that was not followed has to ask for what came meanwhile, and the reader waits for the way there and back. So the six interactive
+ferrets that moved last on the machine on screen are followed from a quiet moment on, one after the other, over the connection that is open
+anyway (Device Sync, which sends only what is new). Opening one draws what is already there. A ferret that works by itself is not followed,
+nor one that ended, and a person whose browser asks to save data gets nothing ahead
+(`packages/plugins/conversation/app/chat/ready-chats.ts`).
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
