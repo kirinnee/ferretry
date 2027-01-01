@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import type { GateTokens } from '../../lib/api/authentication.ts';
+import type { KeyStore } from '../../lib/tokens/host-keys.ts';
 
 /** 32 bytes of CSPRNG output, base64url so it survives a header and a shell (today's `mintToken`). */
 function mintToken(): string {
@@ -15,18 +16,27 @@ function mintToken(): string {
  * first boot. A blank file is treated as absent: an empty secret authenticates nothing, so leaving it would lock the
  * operator out of their own daemon. The kernel's secret store writes `0600` and refuses links and device files.
  */
-export class StateTokens {
+export class StateTokens implements KeyStore {
+  #file: StateFileDef;
+
   constructor(
     private readonly state: StatePort,
     private readonly files: { readonly admin: StateFileDef; readonly warden: StateFileDef },
     private readonly mint: () => string = mintToken,
-  ) {}
+  ) {
+    this.#file = files.admin;
+  }
+
+  at(): string {
+    return `state/gate/${this.#file.path}`;
+  }
 
   async load(): Promise<GateTokens> {
     return { admin: await this.#tokenAt(this.files.admin), warden: await this.#tokenAt(this.files.warden) };
   }
 
   async #tokenAt(file: StateFileDef): Promise<string> {
+    this.#file = file;
     const read = await this.state.read(file as StateFileDef<string, Uint8Array | string>);
     if (!read.ok) throw new Error(read.error.sentence);
     const existing = decode(read.value)?.trim();

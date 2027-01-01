@@ -15,7 +15,7 @@ import type {
 import { config as kernelConfig, state as kernelState } from '@ferretry/kernel/host';
 import { readConfigText } from '@ferretry/std/yaml';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import {
   AdminTokenFile,
   type Admission,
@@ -56,6 +56,8 @@ export interface FakeKernelOptions {
   readonly jsonl?: Readonly<Record<string, string>>;
   /** Holds every state read until released: a slow disk, to race the eager load against the start job. */
   readonly slowReads?: boolean;
+  /** A state file whose every read fails, as a folder in its place or a broken disk does; cleared, it reads again. */
+  readonly unreadable?: Set<string>;
   /** The `credentials` providers the hooks answer, by kind; a kind left out is "that plugin is off". */
   readonly credentials?: Readonly<Partial<Record<'device' | 'member', CredentialProvider>>>;
   /** Access's `step-up:device` value; left out, "Access is off" (every device must unlock, fail closed). */
@@ -87,6 +89,7 @@ export function boot(options: FakeKernelOptions = {}) {
     async read(file: StateFileDef) {
       reads.push(file.path);
       await held();
+      if (options.unreadable?.has(file.path) === true) return err({ sentence: 'the disk said no' });
       return ok(secrets.get(file.path));
     },
     async write(file: StateFileDef, value: unknown) {

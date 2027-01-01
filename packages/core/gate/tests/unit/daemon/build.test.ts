@@ -87,6 +87,32 @@ describe('the daemon tokens in the built daemon', () => {
     expect(admit()).toBe('admitted');
     expect(built.reads.filter(path => path === AdminTokenFile.path)).toHaveLength(1);
   });
+
+  test('while the keys are read a caller on this machine is told to try again; keys that can not be read are named, until they are', async () => {
+    const answer = (built: ReturnType<typeof boot>) => {
+      const decision = built.half.provides.admission.admit({
+        table: 'route',
+        descriptor: descriptor(),
+        request: call('GET', '/v1/test', { bearer: ADMIN }),
+        params: new Map(),
+      });
+      return decision.outcome === 'admitted' ? 'admitted' : JSON.parse(String(decision.response.body));
+    };
+    const slow = boot({ slowReads: true, secrets: seeded });
+    expect(answer(slow)).toMatchObject({ code: 'daemon_starting' });
+
+    const unreadable = new Set([WardenTokenFile.path]);
+    const broken = boot({ unreadable, secrets: seeded });
+    await broken.half.beforeListen().catch(() => undefined);
+    expect(answer(broken)).toMatchObject({
+      code: 'admission_unavailable',
+      error: expect.stringContaining('state/gate/warden-token'),
+    });
+
+    unreadable.clear();
+    await broken.jobs.get('gate.tokens')?.();
+    expect(answer(broken)).toBe('admitted');
+  });
 });
 
 describe('config writes in the built daemon', () => {

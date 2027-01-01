@@ -33,6 +33,7 @@ import { GateAdmission } from '../../../daemon/lib/api/admission.ts';
 import { bearerDigest } from '../../../daemon/lib/api/authentication.ts';
 import { CredentialWatch } from '../../../daemon/lib/api/credential-watch.ts';
 import { FailClosedStepUps } from '../../../daemon/lib/step-up/witness.ts';
+import type { KeysUnread } from '../../../daemon/lib/tokens/host-keys.ts';
 import { loadManifests, loadWorkspace } from '../../../../../../scripts/gen/lib/workspace.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../../../../..');
@@ -134,6 +135,8 @@ export interface World {
   /** The warden-remedy authorizer the daemon was built with; absent until a test wires one. */
   remedies: WardenRemedyAuthorizer | undefined;
   now: Instant;
+  /** The host's own keys are not read (yet): then no token is known either. */
+  keysUnread: KeysUnread | undefined;
   devicesOff: boolean;
   /** No `step-up:device` provider (Access off), or one that throws. */
   stepUpsOff: boolean | 'throwing';
@@ -163,6 +166,7 @@ export function world(
     policy: 'policy' in initial ? initial.policy : DEFAULT_GATE_CONFIG,
     remedies: undefined,
     now: T0,
+    keysUnread: undefined,
     devicesOff: false,
     stepUpsOff: false,
     stepUps: undefined as never,
@@ -189,7 +193,8 @@ export function world(
   // Followed as the built daemon follows them (G149): a provider's own notice re-asks the open streams.
   const credentialWatch = new CredentialWatch(() => gate.policyChanged());
   const gate = new GateAdmission({
-    tokens: () => ({ admin: ADMIN, warden: WARDEN }),
+    tokens: () => (state.keysUnread === undefined ? { admin: ADMIN, warden: WARDEN } : undefined),
+    keysUnread: () => state.keysUnread,
     ferrets: () => ferrets,
     devices: () => credentialWatch.follow('device', state.devicesOff ? undefined : devices),
     members: () => credentialWatch.follow('member', members as never),
