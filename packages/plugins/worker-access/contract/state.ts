@@ -1,6 +1,7 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { defineEvent, defineState } from '@ferretry/kernel/contract';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
+import { YES_ALLOWS } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
 import { CommandLineSchema, WorkerCardSchema } from './wire.ts';
 
@@ -29,6 +30,8 @@ export const LedgerSchema = z.strictObject({
       worker: PairedDeviceIdSchema,
       workerName: z.string(),
       why: z.string(),
+      /** What the yes covers. One written down before there was a list covers commands. */
+      allows: z.array(z.enum(YES_ALLOWS)).min(1).default(['run']),
       since: Ms,
       until: Ms,
       /** The paired device the yes came from; absent from a browser that gave none. Revoked, it takes the grant along. */

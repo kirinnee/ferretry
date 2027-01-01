@@ -301,9 +301,9 @@ export class RemoteCommands implements RemoteCommandsApi {
   }
 
   async yes(worker: string, yes: Parameters<RemoteCommandsApi['yes']>[1]): ReturnType<RemoteCommandsApi['yes']> {
-    return await this.#press(worker, { t: 'yes', ...yes }, answer =>
-      answer.t === 'granted' ? { leftMs: answer.leftMs } : undefined,
-    );
+    const { allows, ...asked } = yes;
+    const frame = { t: 'yes', ...asked, ...(allows === undefined ? {} : { allows: [...allows] }) } as const;
+    return await this.#press(worker, frame, answer => (answer.t === 'granted' ? { leftMs: answer.leftMs } : undefined));
   }
 
   async reaches(

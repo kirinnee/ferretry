@@ -109,7 +109,8 @@ describe('fy remote mine, with computers', () => {
     const mine = { comingBack: ['attic'], workers: [{ ...box, stands: 'not-asked' }] };
     const { call, out } = cli({ [MINE]: [mine], [RUNS]: [{ runs }] });
     expect(await call('remote mine', [], { json: true })).toBe(0);
-    expect(JSON.parse(out())).toEqual({ ...mine, runs });
+    const workers = [{ ...box, can: ['run'], stands: 'not-asked' }];
+    expect(JSON.parse(out())).toEqual({ ...mine, workers, runs });
   });
 });
 
