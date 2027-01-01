@@ -71,7 +71,14 @@ type CannotMoveWhy =
       readonly resumesItself?: boolean;
     }
   | { readonly code: 'resume_refused'; readonly reason: string }
-  | { readonly code: 'move_refused'; readonly to: string; readonly reason: string; readonly never?: true }
+  | {
+      readonly code: 'move_refused';
+      readonly to: string;
+      readonly reason: string;
+      readonly never?: true;
+      /** The move LANDED on `to` and failed after it: its new program `ended` at its start, or the ferret stands there `unfed` (not handed its turn). */
+      readonly landed?: 'ended' | 'unfed';
+    }
   | { readonly code: 'unexpected'; readonly reason: string };
 
 /** One cause and the facts that make its message. */
@@ -580,6 +587,24 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
             ...reset,
             stopIt,
           ],
+        };
+      // The move LANDED: the ferret stands on `to` now, not on `from`. Never the command that moves it to that login, never the reset of
+      // the login it left.
+      if (why.landed === 'ended')
+        return {
+          kind: 'cannot_move',
+          ferret,
+          happened: `${ferret.name} was moved from ${from} to ${why.to} and ended at its start there.`,
+          why: `${because}. The Warden sends nobody to ${why.to} for an hour. ${why.reason}`,
+          options: [MOVE_TO_ANOTHER_FOR(ferret), stopIt],
+        };
+      if (why.landed === 'unfed')
+        return {
+          kind: 'cannot_move',
+          ferret,
+          happened: `${ferret.name} stands on ${why.to} now and was not handed its turn.`,
+          why: `It was moved from ${from} because ${because}. ${why.reason}`,
+          options: [{ label: 'Send it a word, so that it goes on', commands: [] }, stopIt],
         };
       return {
         kind: 'cannot_move',
