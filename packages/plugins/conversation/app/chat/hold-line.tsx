@@ -25,10 +25,11 @@ export class HoldLine extends Component<HoldLineProps, object, Line | null> {
     if (before.drawn === this.props.drawn || !this.props.readsFurtherUp()) return null;
     const viewport = this.#mark?.closest<HTMLElement>('.fy-transcript');
     if (viewport === undefined || viewport === null) return null;
-    const edge = viewport.getBoundingClientRect().top;
+    const { top: edge, bottom: foot } = viewport.getBoundingClientRect();
     for (const piece of viewport.querySelectorAll<HTMLElement>('[data-transcript-piece]')) {
       const box = piece.getBoundingClientRect();
-      if (box.height > 0 && box.bottom > edge) return { viewport, piece, top: box.top };
+      // Somebody who jumped to where nothing is drawn yet reads no line, and one far below the window is none to hold.
+      if (box.height > 0 && box.bottom > edge) return box.top < foot ? { viewport, piece, top: box.top } : null;
     }
     return null;
   }

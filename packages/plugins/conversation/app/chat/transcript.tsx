@@ -277,6 +277,7 @@ export function Transcript({
               key={`${daemonId}\u0000${sessionId}`}
               onLayout={layoutChanged}
               whole={detached}
+              olderAsked={historyStatus === 'loading'}
               readsFurtherUp={readsFurtherUp}
               scrollTo={scrollTo}
               items={items}
