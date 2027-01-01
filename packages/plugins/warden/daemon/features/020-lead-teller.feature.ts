@@ -114,25 +114,23 @@ function register({
       // The reason's first line is the sentence the card shows (cut at a word); the whole of it, and the rest, are the details.
       const [first = '', ...rest] = why.split('\n');
       const line = clipAtWord(first, NOTICE_LINE_LENGTH);
-      const ferret = notice.sessionId;
-      const rings = notice.ping === true && !(await toldOfHang(ferret)) && !(await hangsTold.rang(ferret));
-      const written = (
-        await agenda.noticeOutcome(notice.sessionId, {
-          sourceRef: notice.sourceRef,
-          subject: notice.subject,
-          why: line,
-          context: [
-            ...(line === first ? [] : [first]),
-            ...rest,
-            'Warden could not deliver this notice to a live autonomous lead.',
-          ].join('\n'),
-          howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
-          ...(rings ? { ping: true as const } : {}),
-        })
-      ).write;
-      // One that stands already had its alert when it was written.
-      if (rings && written !== 'rejected') await hangsTold.ring(ferret).catch(() => undefined);
-      return written;
+      const write = async (buzzes: boolean) =>
+        (
+          await agenda.noticeOutcome(notice.sessionId, {
+            sourceRef: notice.sourceRef,
+            subject: notice.subject,
+            why: line,
+            context: [
+              ...(line === first ? [] : [first]),
+              ...rest,
+              'Warden could not deliver this notice to a live autonomous lead.',
+            ].join('\n'),
+            howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
+            ...(buzzes ? { ping: true as const } : {}),
+          })
+        ).write;
+      if (notice.ping !== true || (await toldOfHang(notice.sessionId))) return await write(false);
+      return await hangsTold.item(notice.sessionId, write, made => made === 'created');
     },
     // A move that did not happen joins the ONE list notice (set by the moves feature), never a card of its own.
     // The list answers whether the ferret is on it now (`false`: stopped, gone or not written); an answer that is not `false` counts as on it.

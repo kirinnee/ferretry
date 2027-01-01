@@ -20,6 +20,7 @@ const marks = () => {
   let stored: Readonly<Record<string, readonly string[]>> = {};
   const stands = new Map<string, boolean | 'unread'>();
   const turns = new Map<string, string>();
+  let now = Date.parse('2026-12-18T18:00:00.000Z');
   const ports = {
     memory: {
       read: async () => stored,
@@ -32,9 +33,12 @@ const marks = () => {
       if (known === 'unread') throw new Error('not read');
       return { onLadder: false, runs: known, atRest: false, turn: turns.get(ferret) };
     },
-    nowIso: () => '2026-12-18T18:00:00.000Z',
+    nowIso: () => new Date(now).toISOString(),
   };
-  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, turns, stored: () => stored };
+  const pass = (minutes: number): void => {
+    now += minutes * 60_000;
+  };
+  return { told: new HangsTold(ports), again: () => new HangsTold(ports), stands, turns, stored: () => stored, pass };
 };
 
 describe('the mark of a hang that was told', () => {
@@ -52,24 +56,52 @@ describe('the mark of a hang that was told', () => {
     should([await m.told.told('kid'), await m.told.told('other')]).eql([false, true]);
   });
 
-  it('should keep that the owner heard of this hang once, over a restart and a later word, until the hang is over', async () => {
+  it('should alert the owner once for one hang, over a restart, a later word and an item put away, and anew for a new hang', async () => {
     const m = marks();
-    await m.told.ring('kid');
-    should([await m.told.rang('kid'), await m.told.stands('kid')]).eql([false, false]);
+    const item = async (told = m.told, made = true): Promise<boolean> =>
+      await told.item(
+        'kid',
+        async buzzes => buzzes,
+        () => made,
+      );
     await m.told.mark('kid', 'seen');
-    should(await m.told.rang('kid')).be.false();
-    await m.told.ring('kid');
+    should([await item(m.told, false), await item()]).eql([true, true]);
     await m.told.mark('kid');
-    should([await m.again().rang('kid'), await m.again().told('kid'), await m.told.rang('other')]).eql([
-      true,
-      true,
-      false,
-    ]);
+    m.pass(60);
+    should([await item(), await item(m.again()), await m.again().told('kid')]).eql([false, false, true]);
     m.stands.set('kid', false);
     await m.told.look();
     m.stands.set('kid', true);
     await m.told.mark('kid');
-    should(await m.told.rang('kid')).be.false();
+    should(await item()).be.true();
+    await should(
+      m.told.item(
+        'kid',
+        async () => await Promise.reject(new Error('disk full')),
+        () => true,
+      ),
+    ).be.rejected();
+    should(await item()).be.false();
+  });
+
+  it('should be one alert for ten ferrets that hang together, and one more for an item that comes after ten minutes', async () => {
+    const m = marks();
+    const kids = Array.from({ length: 10 }, (_, each) => `kid${String(each)}`);
+    for (const kid of [...kids, 'late', 'later']) await m.told.mark(kid);
+    const item = async (kid: string): Promise<boolean> =>
+      await m.told.item(
+        kid,
+        async buzzes => buzzes,
+        () => true,
+      );
+    should((await Promise.all(kids.map(item))).filter(Boolean)).have.length(1);
+    m.pass(10);
+    should(await item('late')).be.false();
+    m.pass(1);
+    should(await item('later')).be.true();
+    // One that stood there quietly is not louder later on.
+    m.pass(60);
+    should(await item('late')).be.false();
   });
 
   it('should end only on life seen since, an end or another start, and never because nobody looked', () => {

@@ -39,9 +39,13 @@ interface HangMark {
   readonly wroteAt: string;
   /** The command that ran under it then. Seen again, also after a restart, it is no life. */
   readonly command: string;
-  /** The owner's item of this hang had its one alert. */
-  readonly rang: 'rang' | '';
+  /** When the owner's item of this hang buzzed; `quiet`: it was written without, beside another one's alert. Empty: there is none yet. */
+  readonly rang: string;
 }
+
+/** Ferrets that hang together are one alert: an item this soon after another one's alert stands there quietly. A full machine makes just this. */
+export const ONE_ALERT_MS = 10 * 60_000;
+const QUIET = 'quiet';
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
@@ -58,7 +62,7 @@ const readMark = ([
   launch,
   wroteAt,
   command,
-  rang: rang === 'rang' ? 'rang' : '',
+  rang,
 });
 
 /** Whether the ferret showed life since the mark, ended, or was started again. */
@@ -88,6 +92,8 @@ export interface HangsToldPorts {
 export class HangsTold {
   /** One change of the memory at a time. */
   private chain: Promise<unknown> = Promise.resolve();
+  /** One item of the owner at a time, so two written together are not two alerts. */
+  private items: Promise<unknown> = Promise.resolve();
   /** The turn each marked ferret was last seen in. A turn has no name that outlives this run of Ferretry. */
   private readonly turns = new Map<string, string>();
 
@@ -121,18 +127,31 @@ export class HangsTold {
     });
   }
 
-  /** Whether the owner's item of this hang had its alert already. One hang is one alert, whatever is said of it later. */
-  async rang(ferret: string): Promise<boolean> {
-    const mark = (await this.ports.memory.read())[ferret];
-    return mark !== undefined && readMark(mark).rang === 'rang';
+  /**
+   * Writes the owner's item of a hang: with an alert for its first one, without for every later one and for one that comes {@link ONE_ALERT_MS}
+   * or less after the alert of another ferret that hangs. `write` answers whether the item was made now; only then is it remembered.
+   */
+  async item<T>(ferret: string, write: (buzzes: boolean) => Promise<T>, made: (written: T) => boolean): Promise<T> {
+    const written = this.items.then(async () => {
+      const now = this.ports.nowIso();
+      const marks = await this.ports.memory.read();
+      const first = (marks[ferret] === undefined ? '' : readMark(marks[ferret]).rang) === '';
+      const near = (instantMs(now) ?? 0) - ONE_ALERT_MS;
+      const buzzes = first && !Object.values(marks).some(mark => (instantMs(readMark(mark).rang) ?? -Infinity) >= near);
+      const answer = await write(buzzes);
+      if (first && made(answer)) await this.rings(ferret, buzzes ? now : QUIET).catch(() => undefined);
+      return answer;
+    });
+    this.items = written.catch(() => undefined);
+    return await written;
   }
 
-  async ring(ferret: string): Promise<void> {
+  private async rings(ferret: string, rang: string): Promise<void> {
     await this.change(marks => {
       const before = marks[ferret];
       if (before === undefined) return marks;
       const { at, by, launch, wroteAt, command } = readMark(before);
-      return { ...marks, [ferret]: [at, by, launch, wroteAt, command, 'rang'] };
+      return { ...marks, [ferret]: [at, by, launch, wroteAt, command, rang] };
     });
   }
 
