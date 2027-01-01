@@ -147,7 +147,7 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
           {parts.map(part => (
             <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
               <h5 className="fy-card__status-label">{part.label}</h5>
-              {taskProse(part.text)}
+              {taskProse(part.text, 'ferret')}
             </div>
           ))}
         </section>

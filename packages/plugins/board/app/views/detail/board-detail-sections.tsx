@@ -64,11 +64,11 @@ export function Prose({
   text,
   docKey,
   terms,
-  by = 'ferret',
+  by,
 }: {
   readonly text: string;
-  /** Whose words they are: a task's texts are a ferret's, but for what the person asked. */
-  readonly by?: WhoseWords;
+  /** Whose words they are. */
+  readonly by: WhoseWords;
   readonly docKey?: string;
   /** The task's glossary, for the text as it is now. */
   readonly terms?: readonly ProseTerm[];
@@ -93,7 +93,7 @@ export function Prose({
 export function HowToTest({ text, renderProse }: { readonly text: string; readonly renderProse: ProseRenderer }) {
   const parsed = testSteps(text);
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
-  if (parsed === null) return <div className="fy-board-test">{renderProse(text)}</div>;
+  if (parsed === null) return <div className="fy-board-test">{renderProse(text, 'ferret')}</div>;
   const toggle = (step: number): void =>
     setTicked(current => {
       const next = new Set(current);
@@ -105,13 +105,13 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
   let place = 0;
   return (
     <div className="fy-board-test" data-test-steps={total}>
-      {parsed.lead === null ? null : <div className="fy-board-test__lead">{renderProse(parsed.lead)}</div>}
+      {parsed.lead === null ? null : <div className="fy-board-test__lead">{renderProse(parsed.lead, 'ferret')}</div>}
       {blocks.map((block, at) => {
         if (block.kind === 'section')
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: a block's place is its identity
             <div className="fy-board-test__section" data-test-section="" key={at}>
-              {renderProse(block.text)}
+              {renderProse(block.text, 'ferret')}
             </div>
           );
         return (
@@ -134,7 +134,7 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
                   <span aria-hidden="true" className="fy-board-test__n">
                     {step.n}
                   </span>
-                  <div className="fy-board-test__text">{renderProse(step.text)}</div>
+                  <div className="fy-board-test__text">{renderProse(step.text, 'ferret')}</div>
                 </li>
               );
             })}
@@ -234,7 +234,7 @@ export function TermsTable({ terms }: { readonly terms: TaskView['terms'] }) {
         {terms.map(entry => (
           <tr key={entry.term}>
             <th scope="row">{entry.term}</th>
-            <td>{taskProse(entry.meaning)}</td>
+            <td>{taskProse(entry.meaning, 'ferret')}</td>
           </tr>
         ))}
       </tbody>
@@ -449,7 +449,9 @@ export function HistorySection({
               {plainWords(entry.text)}
               <span className="fy-board-detail__quiet"> · {ageLabel(entry.at, now) ?? ''}</span>
             </p>
-            {entry.detail === null ? null : <div className="fy-board-detail__detail">{taskProse(entry.detail)}</div>}
+            {entry.detail === null ? null : (
+              <div className="fy-board-detail__detail">{taskProse(entry.detail, entry.by)}</div>
+            )}
           </div>
         </li>
       ))}

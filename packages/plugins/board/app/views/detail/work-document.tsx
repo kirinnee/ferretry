@@ -405,7 +405,7 @@ export function WorkDocument({
                     Reading {plainWords(shown.title)}…
                   </p>
                 ) : pageHref === undefined && !inParts ? (
-                  <Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
+                  <Prose by="ferret" docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
