@@ -5,7 +5,6 @@ import { renderAgendaList } from '../../../../cli/lib/item-render.ts';
 import { agentItem, snapshot } from '../../cli/fixtures.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -212,10 +211,7 @@ describe('what the sentence teaches, run through the real door', () => {
       method: 'PUT',
       path: `${base}/${id}`,
       headers: agentIn(who) as never,
-      body: JSON.stringify({
-        ...written,
-        stillTrue: unchangedFields(comparedOfDocument(before as never), comparedOfDocument(written as never)),
-      }),
+      body: JSON.stringify(written),
     });
     expect([put.status, put.status === 200 ? '' : JSON.stringify(put.body)]).toEqual([200, '']);
     // The answer stands in what the app's own routes give, not only in the database: the document, and the conversation the owner reads.

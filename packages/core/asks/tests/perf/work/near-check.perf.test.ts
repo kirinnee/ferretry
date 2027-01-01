@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
-import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
+import { askedAlready, likeOpen, openTwin } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
 import { ownOpen } from '../../../daemon/lib/topics/own-open.ts';
@@ -96,9 +96,8 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 const looks: readonly (readonly [string, () => Promise<number>])[] = [
-  ['a new topic', async () => refusal(await topics.nearTopics(LEAD), undefined)],
-  ['a new item on a topic', async () => refusal(await topics.nearOpen(LEAD, topic as never), topic)],
-  ['a new item on no topic', async () => refusal(await topics.nearOpen(LEAD, undefined), undefined)],
+  ['a new topic', async () => refusal(await topics.nearTopics(LEAD))],
+  ['a new item', async () => refusal(await topics.nearOpen(LEAD))],
   [
     'the list of what it asks already',
     async () => {
@@ -107,13 +106,9 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
     },
   ],
 ];
-const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>, card: string | undefined): number => {
-  const made = { title: 'New wood for the garden fence', ask: 'The boards are rotten.', card };
-  nearRefusal(
-    nearItems(made, open),
-    each => each.id,
-    () => 'item',
-  );
+const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>): number => {
+  const made = { title: 'New wood for the garden fence', ask: 'The boards are rotten.' };
+  if (openTwin(made, open) === undefined && askedAlready(made, open).length === 0) likeOpen(made, open);
   return open.length;
 };
 

@@ -52,6 +52,35 @@ test('far pieces use placeholders, exact search mounts its piece, and an open ca
   expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBeLessThan(240);
 });
 
+test('a card stays open while new rows come, and still folds and takes a late result', async () => {
+  const card = (result?: string): TranscriptEntry => ({
+    id: 'card',
+    kind: 'tool',
+    text: 'ran a tool',
+    tools: [
+      {
+        key: 'call',
+        use: { name: 'Read', input: { path: 'invented.txt' } },
+        ...(result === undefined ? {} : { result: { text: result } }),
+      },
+    ],
+  });
+  const [first, second, ...more] = rows();
+  const before = [first!, card(), second!];
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={before} />);
+  const toggle = (): HTMLButtonElement =>
+    must(view?.container.querySelector<HTMLButtonElement>('[data-transcript-kind="tool"] button'), 'the tool toggle');
+  await interact(() => toggle().click());
+  await view.render(<Transcript daemonId="d" sessionId="s" entries={[...before, more[0]!]} />);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  await view.render(
+    <Transcript daemonId="d" sessionId="s" entries={[first!, card('invented late contents'), second!, more[0]!]} />,
+  );
+  expect(view.container.textContent).toContain('invented late contents');
+  await interact(() => toggle().click());
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+});
+
 test('X12 a completed phone gesture releases its distant piece', async () => {
   // Lifting the finger arms a 220 ms settle: on a slow machine it came due inside this test, as a real wait.
   jest.useFakeTimers();

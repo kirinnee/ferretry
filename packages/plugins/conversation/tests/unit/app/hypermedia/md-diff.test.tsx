@@ -66,13 +66,13 @@ describe('a part of a changed file is drawn in both versions', () => {
       await unmount();
     });
 
-  it('mermaid, by our own renderer, and other code by the package', async () => {
+  it('and a word that names no part is the package’s own code, line by line', async () => {
     const { container, unmount } = await draw(
-      fence('mermaid', 'flowchart LR', '  A --> B') + '\n' + fence('ts', 'const a = 1;'),
-      fence('mermaid', 'flowchart LR', '  A --> C') + '\n' + fence('ts', 'const a = 1;'),
+      fence('mermaid', 'flowchart LR', '  A --> Beans') + '\n' + fence('ts', 'const a = 1;'),
+      fence('mermaid', 'flowchart LR', '  A --> Leeks') + '\n' + fence('ts', 'const a = 1;'),
     );
-    for (const version of ['old', 'new'] as const)
-      expect(side(container, version).querySelector('.dh-mermaid .dg'), version).not.toBeNull();
+    expect(container.querySelector('.dh-mermaid, iframe')).toBeNull();
+    for (const word of ['Beans', 'Leeks']) expect(container.textContent).toContain(word);
     expect(container.querySelector('.code-block .ch-pre')?.textContent).toContain('const a = 1;');
     await unmount();
   });

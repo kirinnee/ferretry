@@ -5,22 +5,21 @@ import { byText, click, textOf, waitFor, waitForText } from '../../support/app/d
 import { interact, mount, must } from '../../support/app/dom.ts';
 import { AT, fakeLessonsDaemon } from '../../support/app/lessons.ts';
 
-const FERRETS = [{ ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' }];
-
 describe('Settings › Lessons', () => {
   it('switches the machine default and each ferret, showing the daemon’s note', async () => {
     const daemon = fakeLessonsDaemon();
     daemon.state.ferrets = [
-      { ferretId: 'ferret-hadi', passive: true, since: AT, setBy: 'default' },
+      { ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' },
       { ferretId: 'ferret-kofi-long-id', passive: false, since: AT, setBy: 'owner' },
     ];
-    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} ferrets={FERRETS} />);
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
     await waitForText(view.container, 'On');
     const toggle = must(view.container.querySelector<HTMLButtonElement>('[role="switch"]'), 'switch');
     await waitForText(view.container, 'Hadi');
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     expect(textOf(view.container)).toContain('Passive lessons for new ferrets');
-    expect(textOf(view.container)).toContain('ferretry');
+    // The directory of every ferret of the machine is not read for a page that needs their names alone.
+    expect(daemon.calls.filter(call => call.route === 'GET /v1/lessons/directory')).toEqual([]);
     expect(textOf(view.container)).toContain('ferret-k…');
 
     await click(toggle);
@@ -58,7 +57,7 @@ describe('Settings › Lessons', () => {
     const broken = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
     await waitForText(broken.container, 'lessons.yaml is invalid');
     expect(must(broken.container.querySelector<HTMLButtonElement>('[role="switch"]'), 'switch').disabled).toBe(true);
-    await waitForText(broken.container, 'No ferrets on this machine yet.');
+    await waitForText(broken.container, 'No ferret runs on this machine now.');
     await broken.unmount();
 
     const refusing = fakeLessonsDaemon();
@@ -82,10 +81,60 @@ describe('Settings › Lessons', () => {
     await view.unmount();
   });
 
+  it('asks for the ferrets that ended only when a person presses for them, and switches one there', async () => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.ferrets = [
+      { ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' },
+      { ferretId: 'ferret-kofi', name: 'kofi', passive: true, since: AT, setBy: 'default' },
+    ];
+    daemon.state.ended = ['ferret-kofi'];
+    const asked = () => daemon.calls.filter(call => call.route === 'GET /v1/lessons/ferrets').map(call => call.query);
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
+    try {
+      await waitForText(view.container, 'Hadi');
+      expect(textOf(view.container)).not.toContain('Kofi');
+      expect(asked()).toEqual([{ which: 'running' }]);
+
+      await click(byText(view.container, 'button', 'Show them'));
+      await waitForText(view.container, 'Kofi');
+      expect(asked()).toHaveLength(2);
+      // The one that runs stands above, once.
+      expect(view.container.querySelectorAll('[data-lessons-ferret="ferret-hadi"]')).toHaveLength(1);
+      await click(byText(view.container, '[data-lessons-ferret="ferret-kofi"] button', 'Turn off'));
+      await waitForText(view.container, 'Re-instructed; it costs one turn.');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('says that no ferret has ended, and when the ended ones could not be read', async () => {
+    for (const [refused, sentence] of [
+      [false, 'No ferret has ended on this machine.'],
+      [true, 'The ferrets that ended could not be read.'],
+    ] as const) {
+      const daemon = fakeLessonsDaemon();
+      daemon.state.ferrets = [{ ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' }];
+      const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
+      try {
+        await waitForText(view.container, 'Hadi');
+        if (refused)
+          daemon.once('GET /v1/lessons/ferrets', {
+            refuse: { status: 500, code: 'internal', message: 'the machine is busy' },
+          });
+        await click(byText(view.container, 'button', 'Show them'));
+        await waitForText(view.container, sentence);
+        // The one that runs is there as before, and can still be switched.
+        expect(view.container.querySelectorAll('[data-lessons-ferret="ferret-hadi"]')).toHaveLength(1);
+      } finally {
+        await view.unmount();
+      }
+    }
+  });
+
   it('B5-24 shows the default switch and a ferret’s Turn on/off as working while the daemon answers', async () => {
     const daemon = fakeLessonsDaemon();
-    daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: true, since: AT, setBy: 'default' }];
-    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} ferrets={FERRETS} />);
+    daemon.state.ferrets = [{ ferretId: 'ferret-hadi', name: 'hadi', passive: true, since: AT, setBy: 'default' }];
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);
     await waitForText(view.container, 'Hadi');
     const toggle = must(view.container.querySelector<HTMLButtonElement>('[role="switch"]'), 'switch');
 
@@ -112,7 +161,7 @@ describe('Settings › Lessons', () => {
           releaseFerret = () =>
             resolve({
               body: {
-                lessons: { ferretId: 'ferret-hadi', passive: false, since: AT, setBy: 'owner' },
+                lessons: { ferretId: 'ferret-hadi', name: 'hadi', passive: false, since: AT, setBy: 'owner' },
                 reinstructed: true,
                 sendId: 'send-1',
                 note: 'Re-instructed; it costs one turn.',

@@ -33,7 +33,7 @@ const byYou = { causes: [stopByYou] };
 const revivedAfterStop = { causes: [stopByYou, revive] };
 
 const client = (row: Record<string, unknown>, causes: unknown): PluginClient =>
-  ({ call: async (route: string) => (route === 'GET /v1/ferrets' ? [{ ...base, ...row }] : causes) }) as never;
+  ({ call: async (route: string) => (route === 'GET /v1/ferrets/:ferretId' ? { ...base, ...row } : causes) }) as never;
 
 describe('readFerretWhy for a ferret that ended on its own', () => {
   it('should say the agent was killed by a signal when there is no stop cause at all', async () => {

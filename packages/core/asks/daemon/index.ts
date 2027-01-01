@@ -42,6 +42,7 @@ import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
+import { RulesAgenda } from './lib/rules/agenda.ts';
 import { RulesService } from './lib/rules/service.ts';
 import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { questionRoutes } from './lib/routes/question-routes.ts';
@@ -336,6 +337,8 @@ export default implementDaemon(manifest, {
 
     const rules = new RulesService({
       state: kernel.state,
+      agenda: new RulesAgenda(v2, ref => topics.readAgenda(ref, { existing: false })),
+      changed: () => announceChanged({}),
       now,
       warn,
       // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.

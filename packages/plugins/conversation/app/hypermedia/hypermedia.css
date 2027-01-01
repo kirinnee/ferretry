@@ -9,14 +9,46 @@
  */
 .fy-hm
   .dh-doc
-  ul:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ul:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: var(--md-ul-marker);
   padding-inline-start: 1.5em;
 }
 
 .fy-hm
   .dh-doc
-  ol:not([class], :is(.ftree, .ide-side, .toc-block, .toc-inline, .scn-steps, .scn-legend, .cites, .fx) *) {
+  ol:not(
+    [class],
+    :is(
+        .ftree,
+        .ide-side,
+        .toc-block,
+        .toc-inline,
+        .scn-steps,
+        .scn-legend,
+        .cites,
+        .fx,
+        .gr-list,
+        .map-values,
+        .chart-note-key
+      )
+      *
+  ) {
   list-style: var(--md-ol-marker);
   padding-inline-start: 1.5em;
 }
@@ -37,44 +69,6 @@
   margin: 0;
 }
 
-/* A mermaid diagram's box and its steps (`mermaid-slot.tsx`): Durian's own rules until 0.6.2, kept here since its sheet has none for a
-   part it no longer draws. The bar of buttons and the caption are the sheet's (`.ctl`, `.anim-cap`, `.cw-num`), shared with every
-   stepped part. One `.dh-doc` in front, as in that sheet, so the theme file still has the last word. */
-.dh-doc .diagram {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-l);
-  overflow-x: auto;
-  padding: 16px;
-}
-.dh-doc .dg {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-l);
-  overflow: hidden;
-}
-.dh-doc .dg:focus-visible {
-  outline: 2px solid var(--acc);
-}
-.dh-doc .dg-stack {
-  display: grid;
-}
-.dh-doc .dg-stack > .diagram {
-  border: 0;
-  border-radius: 0;
-  grid-area: 1 / 1;
-  opacity: 0;
-  transition: opacity 0.35s;
-  visibility: hidden;
-}
-.dh-doc .dg-stack > .diagram.is-active {
-  opacity: 1;
-  visibility: visible;
-}
-.dh-doc .dg .ctl {
-  border-top: 0;
-}
-
 /* THE ROW OF STEP BUTTONS keeps the size a finger had until Durian 0.12 made it a row of small chips, and its slider is a drawn track, so
    the frame every text field of the app wears is not its. */
 .fy-hm .dh-doc .ctl[data-dh-selector] .btn {
@@ -86,6 +80,21 @@
 .fy-hm .dh-doc .ctl-range {
   border: 0;
   border-radius: 0;
+}
+
+/* A drawing that is not near the screen yet holds about the room it takes: the text does not jump when it comes, and those below it are not all
+   near the screen at once. */
+.dh-doc .fy-hm-drawing-far {
+  min-height: 320px;
+}
+
+/* The line in place of a drawing that waits for a press (`heavy-part.tsx`). */
+.fy-hm .dh-doc .fy-hm-heavy {
+  align-items: center;
+  color: var(--fg-soft);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
 }
 
 /* The number of an entry of the references list stands in its first line, so it is not blown up to a button's size on a phone. */
@@ -102,29 +111,6 @@
 /* Where a word came from is a line of its own under its meaning (`prose-words.ts`). */
 .fy-hm .dh-doc .glossary-def {
   white-space: pre-line;
-}
-
-/* A diagram's source when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
-   dimmed line is a contrast failure the theme audit measured (4.16:1). */
-.fy-hm .dh-doc .fy-hm-note {
-  color: var(--muted);
-  font-size: 0.85em;
-  margin-block: 0.25rem;
-}
-
-.fy-hm .dh-doc pre.fy-hm-mermaid-source {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-/* The source is ONE block: its code is part of the block, never an inline code chip. Without this a rule for a code word in a sentence (a
-   fill, an edge, padding, a rounded corner) drew every line of the source as its own strip with a broken border (Markdown files, Paint). */
-.fy-hm .dh-doc pre.fy-hm-mermaid-source > code {
-  background: none;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 0;
 }
 
 /* The "LLM-only text" disclosure (`llm-text.tsx`): a quiet, collapsed line under its part; wrapped, never sideways. Quiet
@@ -207,8 +193,9 @@
   vertical-align: baseline;
 }
 
-/* A chart or an animation that waits for the screen, or for its turn, holds about the room it takes: the text does not jump when it comes, and those
-   below it are not all near the screen at once. */
-.dh-doc .fy-hm-drawing-far {
-  min-height: 320px;
+/* A formula in a sentence that is wider than its column scrolls in itself (Durian gives that only to one on lines of its own). A flex box,
+   for by CSS 2.1 an inline block that scrolls stands on its lower edge (Chrome does not do so); a formula that fits stands as it did. */
+.fy-hm .dh-doc .math-inline {
+  display: inline-flex;
+  overflow: auto hidden;
 }

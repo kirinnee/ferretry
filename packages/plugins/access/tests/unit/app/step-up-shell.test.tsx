@@ -30,7 +30,7 @@ import { AccountImports } from '../../../../accounts/daemon/lib/import/stages.ts
 import { importRoutes } from '../../../../accounts/daemon/routes/imports.ts';
 
 const INSTANT = '2026-10-13T10:00:00.000Z';
-const CHALLENGE = toBase64Url(Uint8Array.of(5, 6, 7, 8));
+const CHALLENGE = toBase64Url(new Uint8Array(32).fill(5));
 const buffer = (...values: number[]) => Uint8Array.from(values).buffer as ArrayBuffer;
 
 const paired = (daemon: string, machine: string, address: string, pairedAt = 1): PairedDaemon => ({

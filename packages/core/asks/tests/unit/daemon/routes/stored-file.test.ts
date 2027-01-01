@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
-import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -83,17 +82,14 @@ describe('a file written by the program of today', () => {
     }
   });
 
-  test('a ferret rewrites a stored item with a put that names what it kept; the answer goes in the same write', async () => {
+  test('a ferret rewrites a stored item with a put; the answer goes in the same write', async () => {
     const before = await doc('A2');
     const edited = { ...before, why: 'Rewritten by the new program.', answer: 'It is ready now.' };
     const put = await ask({
       method: 'PUT',
       path: `${base}/A2`,
       headers: agentIn(F) as never,
-      body: JSON.stringify({
-        ...edited,
-        stillTrue: unchangedFields(comparedOfDocument(before as never), comparedOfDocument(edited as never)),
-      }),
+      body: JSON.stringify(edited),
     });
     expect([put.status, put.status === 200 ? '' : JSON.stringify(put.body)].join(' ')).toMatch(/^200 /u);
     expect((await doc('A2')).why).toBe('Rewritten by the new program.');
@@ -131,22 +127,28 @@ describe('a file written by the program of today', () => {
     expect(JSON.stringify(first.item)).toContain('Who drives?');
   });
 
-  test('the near check sees a stored item: the same question again is refused, a different one is not', async () => {
-    const add = async (subject: string) =>
-      await ask({
+  test('a stored item is compared too: its title with other answers is another question, and that one again is the same', async () => {
+    const stored = await doc('A2');
+    const add = async (subject: string, why: string) => {
+      const made = await ask({
         method: 'POST',
         path: base,
         headers: agentIn(F) as never,
         body: JSON.stringify({
           action: 'add',
           subject,
-          why: 'Another try.',
+          why,
           howToResolve: 'Pick one.',
           ask: { kind: 'multiple-choice', options: [{ label: 'One' }, { label: 'Two' }] },
         }),
       });
-    expect((await add('Ship the sample page?')).status).toBe(400);
-    expect((await add('Which colour for the sample roof?')).status).toBe(200);
+      expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+      return (jsonBody(made) as { added: string }).added;
+    };
+    const other = await add(String(stored.title), String(stored.why));
+    expect(other).not.toBe('A2');
+    expect(await add(String(stored.title), String(stored.why))).toBe(other);
+    expect(await add('Which colour for the sample roof?', 'Another try.')).not.toBe('A2');
   });
 
   test('the stored topic and its two-round agenda read and rewrite', async () => {
@@ -167,26 +169,12 @@ describe('a file written by the program of today', () => {
     expect(agenda.agenda.rounds.length).toBe(2);
     const rounds = (agenda.agenda.rounds as Record<string, unknown>[]).map(({ reply: _reply, ...round }) => round);
     const body = { ...agenda.agenda, rounds, premise: 'The seeds are still here.' };
-    const stale = await topics({
-      method: 'PUT',
-      path: '/v1/agendas/A10',
-      query: [],
-      headers: agentIn(F) as never,
-      body: JSON.stringify({ etag: agenda.etag, agenda: body }),
-    });
-    expect(stale.status).toBe(400);
-    expect(JSON.stringify(stale.body)).toContain('--still-true');
-    // Naming what it kept lets the rewrite through, and the stored object really changes.
     const written = await topics({
       method: 'PUT',
       path: '/v1/agendas/A10',
       query: [],
       headers: agentIn(F) as never,
-      body: JSON.stringify({
-        etag: agenda.etag,
-        agenda: body,
-        stillTrue: ['whereWeAre'],
-      }),
+      body: JSON.stringify({ etag: agenda.etag, agenda: body }),
     });
     expect([written.status, written.status === 200 ? '' : JSON.stringify(written.body)].join(' ')).toMatch(/^200 /u);
     const after = jsonBody(await topics({ method: 'GET', path: '/v1/agendas/A10', query: [], headers: human })) as {

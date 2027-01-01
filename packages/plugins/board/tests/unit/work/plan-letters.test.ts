@@ -5,6 +5,73 @@ import { letterForLetter } from '../../../contract/index.ts';
 
 const lines = (...each: string[]): string => each.join('\n');
 
+describe('a text that is approved, in a view that shows links and task boxes', () => {
+  const beside = (text: string): string => letterForLetter(text, { beside: true });
+
+  it('has an outside link with its whole address behind it, and letters in every doubt', () => {
+    expect(beside('See [the *bed*](https://garden.example/a?b=1&c=2), or [x](http://b.example).')).toBe(
+      'See [the \\*bed\\*](https://garden.example/a?b=1&c=2) (<https://garden.example/a?b=1&c=2>), or [x](http://b.example) (<http://b.example>).',
+    );
+    expect(beside('[https://a.example/x](https://a.example/x)')).toBe('<https://a.example/x>');
+    for (const text of [
+      // Its words name an address themselves: it could be another one.
+      '[https://a.example](https://b.example)',
+      '[www.a.example](https://b.example)',
+      '[a.example](https://b.example)',
+      '[the page a.example/beds.html](https://b.example)',
+      // Not surely one address of the outside web.
+      '[a](b.md)',
+      '[a](#b)',
+      '[a](javascript:b)',
+      '[a](https://b.example "and dig")',
+      '![a](https://b.example)',
+      '\\[a](https://b.example)',
+      '[ ](https://b.example)',
+    ])
+      expect(beside(text), text).toBe(letterForLetter(text));
+    expect(beside('`[a](https://b.example)`')).toBe('`[a](https://b.example)`');
+    // The name of a file, a number and a short form name no address.
+    for (const words of ['docs/board.md', 'use-beds.test.tsx', 'version 4.12', 'e.g. the bed', 'The end.'])
+      expect(beside(`[${words}](https://b.example)`), words).toBe(
+        `[${words}](https://b.example) (<https://b.example>)`,
+      );
+  });
+
+  it('has the box of a task as a box', () => {
+    expect(beside('- [ ] dig [1]\n  - [x] rake\n* [X] sow')).toBe('- [ ] dig \\[1]\n  - [x] rake\n* [X] sow');
+    for (const text of ['- [ ]', '- [y] a', '[x] a', '1. [x] a'])
+      expect(beside(text), text).toBe(letterForLetter(text));
+  });
+
+  it('leaves a formula by its letters that may hold words nobody sees', () => {
+    const sourced = (text: string): string => letterForLetter(text, { beside: true, sourced: true });
+    for (const text of ['$x + 100\\%$', '$\\colon x$', '$\\lambda$']) expect(sourced(text), text).toBe(text);
+    for (const tex of [
+      'x\\phantom{delete the beds}',
+      'x\\color{transparent}{delete}',
+      'x\\textcolor{white}{delete}',
+      'x\\rlap{delete}',
+      'x\\mathllap{delete}',
+      'x\\smash{delete}',
+      '\\def\\x{delete}x',
+      'x % delete the beds',
+      'x \\\\% delete the beds',
+    ])
+      expect(sourced(`The bed is $${tex}$ wide.`), tex).toBe(letterForLetter(`The bed is $${tex}$ wide.`));
+  });
+
+  it('has neither where nobody asked for it, and a formula only with its source', () => {
+    for (const text of ['[a](https://b.example)', '- [x] a', '$x^2$ :spark[3,5]'])
+      expect(letterForLetter(text)).toContain('\\');
+    expect(beside('$x^2$ :spark[3,5]')).toBe(letterForLetter('$x^2$ :spark[3,5]'));
+  });
+
+  it('is read at once, however many signs begin a part that never ends', () => {
+    for (const sign of ['[', '$', ':kbd[', '[a](https://', '$a '])
+      expect(letterForLetter(sign.repeat(20_000), { beside: true, sourced: true }).length).toBeGreaterThan(20_000);
+  });
+});
+
 describe('a text that is approved, letter for letter', () => {
   it('keeps headings, lists, quotes, bold, code and an ordinary table as they are', () => {
     const page = lines(
@@ -33,6 +100,11 @@ describe('a text that is approved, letter for letter', () => {
     expect(letterForLetter(lines(':::llm', 'the peas too', ':::'))).toBe(lines('\\:::llm', 'the peas too', '\\:::'));
     expect(letterForLetter('- ::: is said')).toBe('- ::: is said');
     expect(letterForLetter('C:\\*')).toBe('C:\\\\\\*');
+  });
+
+  it('shows a dollar sign as the sign it is: a formula would not show its own signs', () => {
+    expect(letterForLetter('It is $a_1$, or $HOME.')).toBe('It is \\$a_1\\$, or \\$HOME.');
+    expect(letterForLetter('Run `echo $HOME`.')).toBe('Run `echo $HOME`.');
   });
 
   it('shows a character that takes no room by its number, and leaves scripts and emoji that need one alone', () => {
@@ -82,6 +154,19 @@ describe('a text that is approved, letter for letter', () => {
       ['https://a.example/(x)?a=1&b=2, and', '<https://a.example/(x)?a=1&b=2>, and'],
       ['| https://a.example | b |', '| <https://a.example> | b |'],
       ['www.a.example and https:// and `https://a.example`', 'www\\.a.example and https:// and `https://a.example`'],
+    ] as const)
+      expect(letterForLetter(written)).toBe(page);
+  });
+
+  it('keeps slanted words that stand by themselves, and no line or star of a name', () => {
+    for (const [written, page] of [
+      ['the _old_ hose, *not* this', 'the _old_ hose, *not* this'],
+      ['(_two words_). **bold _in_**', '(_two words_). **bold \\_in\\_**'],
+      ['_a_b_ and _a <b>_', '\\_a_b\\_ and _a &lt;b>_'],
+      [
+        '__init__ snake_case _.x_ src/_old_/x _a_x _ a_ *.log*',
+        '\\_\\_init\\_\\_ snake_case \\_.x\\_ src/\\_old\\_/x \\_a_x \\_ a\\_ \\*.log\\*',
+      ],
     ] as const)
       expect(letterForLetter(written)).toBe(page);
   });

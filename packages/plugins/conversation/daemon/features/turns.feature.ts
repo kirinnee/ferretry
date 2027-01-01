@@ -1,10 +1,12 @@
 import { compactAtUnused } from '@ferretry/core-ferrets/contract';
+import { carriedNoteId, DRAWING_NOTES } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
 import { TurnEnded } from '../../contract/index.ts';
 import { SessionCompactAtError, SessionCompactAtService } from '../turns/compact-at/lib/service.ts';
 import { TurnBoundaries } from '../turns/lib/index.ts';
+import { OldDrawings } from '../turns/lib/old-drawings.ts';
 import { sessionCompactAtRoutes } from '../turns/lib/mounts/session-compact-at.ts';
 import { routeTable } from '../seams/api.ts';
 import { parseSessionId, tryParseSessionId } from '../seams/ferret-id.ts';
@@ -21,6 +23,25 @@ export default {
   id: 'turns',
   register: f => {
     const { kernel, ferrets, hooks } = f;
+    const oldDrawings = new OldDrawings({
+      tail: async (ferret, limit) => {
+        const read = await built(f.late.reading, 'reading half').api.transcriptEvents(parseSessionId(ferret), {
+          limit,
+        });
+        return read.ok ? read.value.events : undefined;
+      },
+      leave: async ferret => {
+        const kept = await f.mailbox.send(
+          parseSessionId(ferret),
+          { kind: 'agenda', delivery: 'with-next' },
+          { message: DRAWING_NOTES.old, sendId: carriedNoteId('old-drawings', ferret) },
+        );
+        if (!kept.ok)
+          kernel.log.warn(`conversation could not leave ${ferret} the line about old drawings: ${kept.error.message}`);
+        return kept.ok;
+      },
+      warn: message => kernel.log.warn(message),
+    });
     // The round that ends is announced to whoever takes `turn.ended`; Ferrets' own phase is what the daemon can see.
     const boundaries = new TurnBoundaries(boundary => {
       hooks.observe(TurnEnded, {
@@ -29,6 +50,8 @@ export default {
         outcome: boundary.outcome,
         endedAt: boundary.endedAt as Instant,
       });
+      // A ferret that stopped gets no next message of its own accord, and one that failed is looked at when it goes on.
+      if (boundary.outcome !== 'failed') void oldDrawings.look(boundary.ferret);
     });
     f.late.boundaries = boundaries;
     f.late.turns = {
@@ -38,6 +61,7 @@ export default {
       forget: ferret => {
         built(f.late.channelOutbox, 'channel outbox').forget(ferret);
         boundaries.forget(ferret);
+        oldDrawings.forget(ferret);
       },
     };
 

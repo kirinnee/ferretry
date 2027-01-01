@@ -28,7 +28,7 @@ Everything else stands below the boxes, in this order: the news, what each answe
 \`after\` is one sentence: what you do the moment they answer. \`null\` when nothing follows. The steps of a to-do have the tab "To do" by themselves.
 
 Never put a form, a list of questions, the options or the steps into \`now\`: they are the item's own fields (\`options\`, \`fields\`, \`sections\`, \`steps\`) and stand under it in the whole width.
-More than about 80 words are refused: shorten, or put it in a tab. Your own tabs stand beside the first one: put the one they need most first. No tab says again what \`now\` says.
+Over about 80 words you are told so: shorten, or put it in a tab. Your own tabs stand beside the first one: put the one they need most first. No tab says again what \`now\` says.
 
 Bad, only you understand it:
   now: "P95 in r3 is still over the gate, B did not help."
@@ -40,7 +40,7 @@ Good, anybody can answer after it:
 - Every name, short form and number says what it is, or stays out.
 - It does not repeat the title.
 - Test: could a friend who has never seen this project answer now?
-- A \`now\` that reads thin ("as discussed", only codes, one line) comes back to you once with one sentence saying what is missing. Write it again, or send the same item once more and it goes through.
+- A \`now\` that reads thin ("as discussed", only codes, one line) is told to you with one sentence saying what is missing: write it again.
 
 ## A page: a tab of an item, or a page of a topic
 
@@ -57,7 +57,7 @@ Good, says it all:
 - **Nothing twice.** What stands on another page is named there, not copied.
 - **Old text goes out.** Rewrite the page as it is true today. No "update:" under the old words.
 
-The \`context\` of a topic follows the rules above, in 2 to 3 short sentences (at most 320 characters): what it is and why it is there. The news stands on the first page.
+The \`context\` of a topic follows the rules above, in 2 to 3 short sentences (up to 320 characters): what it is and why it is there. The news stands on the first page.
 
 A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
 
@@ -77,11 +77,11 @@ Pick the form that is quickest to read. A page is Durian Markdown (dh.md and dmd
 
 - Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
 - Steps in order: a numbered list.
-- Who talks to whom, what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
-- Numbers over time or across things: an \`fy-render\` block of type \`chart\`. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- What leads to what: a \`graph\` fence, at most about 8 boxes. Who tells whom what: a \`sequence\` fence. The states of one thing: a \`state\` fence.
+- Numbers over time or across things: a \`chart\` fence. Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
 - One fact: a sentence. No picture, no table.
 
-A page draws those, \`tierlist\`, \`alignment\`, \`editor\`, and \`fy-render\` blocks of type \`svg\`, \`lottie\`, an inline \`image\` and a static \`html\` fragment. It does not draw a picture or video named by \`src:\`, a \`map\`, \`html\` with script, a \`task\` pointer, \`animation\`, \`:::tabs\`, a Markdown image or raw HTML: they show as plain text. How to write a fence: \`fy render guide <name>\`.
+A page draws every part of Durian Markdown, as the chat does: those, \`tierlist\`, \`alignment\`, \`editor\`, \`animation\`, \`:::tabs\`, and a picture of yours, \`![what it shows](media:bed.png)\`. Raw HTML and a picture from the web are not drawn: they show as plain text. How to write a fence: \`fy render guide <name>\`.
 
 ## Tabs and subtabs
 

@@ -738,7 +738,7 @@ describe('what the person sees', () => {
     ]);
     const many = Array.from({ length: 4 }, (_, at) => ['-f', `k${at}=${'\u200b'.repeat(30_000)}`]).flat();
     expect(await w.gh(['workflow', 'run', 'release.yml', ...many])).toEqual({
-      refused: expect.stringContaining('too long to be shown'),
+      refused: expect.stringContaining('too long for the question'),
     });
     expect(w.store.asks.size).toBe(1);
   });

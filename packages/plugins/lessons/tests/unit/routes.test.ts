@@ -924,6 +924,96 @@ describe('the lessons mount', () => {
       should(listed.map(entry => [entry.ferretId, entry.passive])).deepEqual([['s1', true]]);
     });
 
+    it('should answer one ferret’s switch alone when it is named', async () => {
+      // Arrange
+      const subject = lessons();
+      subject.store.sessionLessons = ['s1', 's2'].map(ferretId => ({
+        ferretId,
+        passive: true,
+        since: AT,
+        setBy: 'owner' as const,
+      }));
+
+      // Act
+      const answer = await drive(subject.subsystem, {
+        method: 'GET',
+        path: '/v1/lessons/ferrets',
+        query: [['ferret', 's2']],
+      });
+
+      // Assert
+      should((answer.body as unknown as { ferretId: string }[]).map(entry => entry.ferretId)).deepEqual(['s2']);
+    });
+
+    it('should answer one ferret with the same bytes on a computer with a hundred ended ferrets and with ten thousand', async () => {
+      // Arrange
+      const bytes = async (ended: number): Promise<number> => {
+        const subject = lessons();
+        subject.store.sessionLessons = Array.from({ length: ended }, (_, at) => ({
+          ferretId: `ended-${at}`,
+          passive: true,
+          since: AT,
+          setBy: 'owner' as const,
+        })).concat([{ ferretId: 's1', passive: true, since: AT, setBy: 'owner' as const }]);
+        const answer = await drive(subject.subsystem, {
+          method: 'GET',
+          path: '/v1/lessons/ferrets',
+          query: [['ferret', 's1']],
+        });
+        return JSON.stringify(answer.body).length;
+      };
+
+      // Act
+      const few = await bytes(100);
+      const many = await bytes(10_000);
+
+      // Assert
+      should(few).be.greaterThan(2);
+      should(many).equal(few);
+    });
+
+    it('should answer the running and the quoted ferrets with the same bytes however many ended', async () => {
+      // Arrange
+      const bytes = async (which: string, ended: number): Promise<number> => {
+        const subject = lessons([{ id: 'proposal_a' }]);
+        subject.store.sessionLessons = [...Array.from({ length: ended }, (_, at) => `ended-${at}`), 'runs', 's1'].map(
+          ferretId => ({ ferretId, passive: true, since: AT, setBy: 'owner' as const }),
+        );
+        subject.world.sessions.sessions = [
+          lessonFacts({ ferretId: 'runs', running: true }),
+          lessonFacts({ ferretId: 'ended-1', running: false }),
+        ];
+        const answer = await drive(subject.subsystem, {
+          method: 'GET',
+          path: '/v1/lessons/ferrets',
+          query: [['which', which]],
+        });
+        should((answer.body as unknown as { ferretId: string }[]).map(entry => entry.ferretId)).deepEqual([
+          which === 'running' ? 'runs' : 's1',
+        ]);
+        return JSON.stringify(answer.body).length;
+      };
+
+      // Act
+      const few = [await bytes('running', 100), await bytes('named', 100)];
+      const many = [await bytes('running', 10_000), await bytes('named', 10_000)];
+
+      // Assert
+      should(many).deepEqual(few);
+    });
+
+    it('should refuse a group of ferrets it does not know', async () => {
+      // Act
+      const answer = await drive(lessons().subsystem, {
+        method: 'GET',
+        path: '/v1/lessons/ferrets',
+        query: [['which', 'elsewhere']],
+      });
+
+      // Assert
+      should(answer.status).equal(400);
+    });
+
     it('should switch a running ferret and tell it with a queued message', async () => {
       // Arrange
       const subject = lessons();

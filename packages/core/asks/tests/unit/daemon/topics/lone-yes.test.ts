@@ -10,9 +10,9 @@ test('an item says which task it is about in its links, in a tab or in its words
     expect(namesTask(item(over))).toBe(false);
 });
 
-test('the sentence says what waits, the one line to add, and the way on for an item about something else', () => {
+test('the sentence says what waits and the one line to add', () => {
   expect(loneSentence({ kind: 'spec', thing: 'F12' })).toBe(
-    'The plan of &F12 has no yes yet and stands on no item of yours. Is this item about it? Then name the task, and the yes stands on this item: links: {tasks: [F12]}. Else send the same item once more and it goes through',
+    'The plan of &F12 has no yes yet and stands on no item of yours. If this item is about it, name the task and the yes stands here: links: {tasks: [F12]}',
   );
   expect(loneSentence({ kind: 'design', thing: 'F3' })).toStartWith('The design of &F3 has no yes yet');
 });

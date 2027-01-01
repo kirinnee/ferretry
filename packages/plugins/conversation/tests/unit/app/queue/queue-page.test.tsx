@@ -156,14 +156,6 @@ describe('QueuePageView', () => {
     );
   });
 
-  test('draws a message the way the chat does, not as a raw run of text', () => {
-    mounted = view({ groups: [group([queued('q1', 'queued', { text: 'Fixed **it**, see `code`' })])] });
-    const body = text(mounted.root.findByProps({ 'data-queue-body': '' }));
-    expect(body).toContain('Fixed it, see code');
-    expect(body).not.toContain('**');
-    expect(body).not.toContain('`');
-  });
-
   test('a long message is clamped behind Show more; a short one has no control', () => {
     const long = 'a long line of words. '.repeat(30);
     mounted = view({ groups: [group([queued('q1', 'queued', { text: long }), queued('q22', 'queued')])] });
@@ -604,3 +596,9 @@ for (const fail of [false, true]) {
     if (fail) expect(text(row())).toContain('Cancel refused');
   });
 }
+
+test('a waiting message names the ferret that wrote it by its id; a person’s and the program’s name none', () => {
+  expect(queued('q1', 'queued', { sender: 'agent', from: 'f-torrey', fromName: 'torrey' }).senderId).toBe('f-torrey');
+  expect(queued('q2', 'queued').senderId).toBeUndefined();
+  expect(queued('q3', 'queued', { sender: 'daemon', from: 'f-torrey' }).senderId).toBeUndefined();
+});

@@ -5,7 +5,7 @@
  * Subpaths: `@ferretry/app/ui` (the shared UI kit) and `@ferretry/app/testing` (fakes for the connect interface).
  */
 
-// ─── the fy-render sandbox shells' and Conversation's shared numbers, palette and HTML kit ───────────────────────────
+// ─── the numbers and the page look the frames that run code share with the plugins that open them ───────────────────────────
 export * from './fy-render/index.ts';
 
 // ─── reaching a daemon: what Access and Connections provide (§4.8, §4.13) ─────────────────────────────────────────
@@ -118,7 +118,6 @@ export {
   usePageCovered,
 } from './shell/overlay-layers.tsx';
 export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
-export { publishRulesEntry, type RulesEntry, useRulesEntry } from './shell/rules-entry.ts';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -221,6 +220,10 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { useKeptRead } from './kept/use-kept-read.ts';
+export { andKeep, fromKept, isNotKept, isOver, type KeptClient, keptFirst } from './kept/kept-client.ts';
+export { ReadAhead, useAhead, useQuietMoment } from './kept/read-ahead.tsx';
+export { sameAnswer } from './kept/same-answer.ts';
 export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
@@ -287,7 +290,11 @@ export {
 } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
-export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export {
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+  useWorkspaceTabMark,
+} from './shell/workspace-instances-context.tsx';
 export { useVisitState } from './shell/visit-memory.ts';
 export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
@@ -364,6 +371,7 @@ export {
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
 /** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { DoorSchema as UpdateDoorSchema, type PublicBuild } from './shell/update-door.ts';
 export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
@@ -527,7 +535,6 @@ export {
 // ─── prose: Markdown and the kit around it (conversation-app plan C1-1 … C1-10) ───────────────────────────────────
 export {
   Markdown,
-  type MarkdownAstFenceNode,
   type MarkdownProps,
   locationFenceBody,
   referenceHasTrustedOrigin,
@@ -545,7 +552,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { MarkdownDiffView, type MarkdownDiffProps, type MarkdownDiffProvision } from './prose/markdown-diff.tsx';
-export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView, type WhoseWords } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export {
   PROSE_WORDS_HOOK,
@@ -596,10 +603,12 @@ export {
 } from './prose/highlight.ts';
 export {
   type PageLink,
-  type ReferenceFences,
+  type ReferenceMedia,
+  type ReferenceMediaFile,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   useReferenceSurface,
+  WrittenBy,
 } from './references/reference-surface.tsx';
 export {
   type BrowserStatus,

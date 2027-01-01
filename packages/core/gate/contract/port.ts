@@ -58,7 +58,7 @@ export function describeGrantRefusal(
   if (refusal === 'granted') return undefined;
   const name: string = demand.capability;
   const core = coreCapabilityName(demand.capability);
-  const noun = core === undefined ? name : CAPABILITY_NOUNS[core];
+  const noun = demand.noun ?? (core === undefined ? name : CAPABILITY_NOUNS[core]);
   if (refusal === 'undetermined')
     return `this daemon cannot say what it is allowed to do with ${noun}, so it is doing nothing with it. Its grant document could not be read as a complete decision — run \`${clientName} config read gate.yaml\` on the host to see and repair it.`;
   // A door that only a device which may do more than read and chat gets through: say so in the words the person reads. (A machine-wide

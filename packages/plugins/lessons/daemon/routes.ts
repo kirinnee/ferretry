@@ -135,8 +135,7 @@ async function status(subsystem: LessonsSubsystem): Promise<LessonsStatus> {
 }
 
 /** The proposal board, optionally narrowed to one lifecycle state. */
-async function listProposals(subsystem: LessonsSubsystem, call: CallContext): Promise<ProposalView[]> {
-  const state = requestedState(call);
+async function listProposals(subsystem: LessonsSubsystem, state?: ProposalState): Promise<ProposalView[]> {
   const [proposals, observations] = await Promise.all([
     subsystem.store.loadProposals(),
     subsystem.store.observationsById(),
@@ -403,7 +402,7 @@ export function lessonsRoutes(subsystem: LessonsSubsystem) {
     {
       status: async () => await status(subsystem),
       config: async () => await subsystem.config(),
-      list: async ({ call }) => await listProposals(subsystem, call),
+      list: async ({ call }) => await listProposals(subsystem, requestedState(call)),
       fromEvidence: async ({ call, body }) => {
         if (isFerretCall(call))
           throw new ApiError(
@@ -438,7 +437,15 @@ export function lessonsRoutes(subsystem: LessonsSubsystem) {
       applyPreview: async ({ params }) => await lessons.applyPreview(params.id),
       apply: async ({ call, params, body }) => await apply(subsystem, call, params.id, body.etag),
       directory: async () => [...(await lessons.directory())],
-      ferrets: async () => [...(await lessons.ferretLessons())],
+      ferrets: async ({ call }) => {
+        const only = queryValue(call.request, 'ferret');
+        if (only !== undefined) return (await lessons.ferretLessons()).filter(entry => entry.ferretId === only);
+        const which = queryValue(call.request, 'which');
+        if (which === undefined) return [...(await lessons.ferretLessons())];
+        if (which === 'running') return [...(await lessons.runningFerretLessons())];
+        if (which === 'named') return [...(await lessons.namedFerretLessons(await listProposals(subsystem)))];
+        throw new ApiError(400, `unknown ferrets ${which}: running or named`, 'invalid_parameter');
+      },
       setPassive: async ({ params, body }) =>
         await serial.run(async () => await lessons.setPassive(params.ferretId, body.passive)),
       estimate: async ({ body }) => await lessons.estimate(body),

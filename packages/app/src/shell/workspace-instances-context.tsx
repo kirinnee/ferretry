@@ -1,4 +1,4 @@
-import type { PanelInstance, PanelInstanceActions } from '@ferretry/kernel/manifest';
+import type { PanelInstance, PanelInstanceActions, PanelInstanceStatus } from '@ferretry/kernel/manifest';
 import { createContext, type ReactNode, useContext, useEffect, useRef } from 'react';
 import type { InstanceActions, WorkspaceInstances } from './workspace-instances.ts';
 
@@ -64,4 +64,23 @@ export function useWorkspaceInstanceList(
     first.current = false;
   }, [store, panel, identity, ready]);
   return store;
+}
+
+/**
+ * Marks ONE tab of the ferret's page from outside its panel, for something the person must not miss while the tab is shut (a file that cannot
+ * be read). A mark opens the tab beside the others, without going to it; with `undefined` the mark goes and the tab stays.
+ */
+export function useWorkspaceTabMark(panel: string, label: string, status: PanelInstanceStatus | undefined): void {
+  const store = useWorkspaceInstances();
+  useEffect(() => {
+    if (store === null) return;
+    if (status !== undefined) {
+      store.open({ key: panel, panel, label, status });
+      return;
+    }
+    const marked = store.list().find(tab => tab.key === panel && tab.status !== undefined);
+    if (marked === undefined) return;
+    const { status: _gone, ...tab } = marked;
+    store.open(tab);
+  }, [store, panel, label, status]);
 }

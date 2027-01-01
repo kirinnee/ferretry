@@ -253,9 +253,14 @@ const stripComments = (line: string, inComment: boolean): { readonly text: strin
  */
 const scanSections = (
   markdown: string,
-): { readonly sections: ReadonlyMap<string, readonly SpecLine[]>; readonly counts: ReadonlyMap<string, number> } => {
+): {
+  readonly sections: ReadonlyMap<string, readonly SpecLine[]>;
+  readonly counts: ReadonlyMap<string, number>;
+  readonly headings: readonly SectionHeading[];
+} => {
   const sections = new Map<string, SpecLine[]>();
   const counts = new Map<string, number>();
+  const headings: SectionHeading[] = [];
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
@@ -289,6 +294,7 @@ const scanSections = (
       current = heading.words.toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
       counts.set(current, (counts.get(current) ?? 0) + 1);
+      headings.push({ index: at, words: heading.words });
       continue;
     }
     if (ANY_HEADING.test(line)) {
@@ -297,8 +303,20 @@ const scanSections = (
     }
     put(raw, line, false, false);
   }
-  return { sections, counts };
+  return { sections, counts, headings };
 };
+
+/** A `## ` heading the scanner reads: the line it stands on (from 0) and its words as written. */
+interface SectionHeading {
+  readonly index: number;
+  readonly words: string;
+}
+
+/**
+ * The `## ` headings of a text that ARE headings, by the one reader of sections there is: a line inside a code block (however it is opened, a
+ * line of code in one line is none) or inside a remark is no heading. Whoever else needs to know where a section begins asks here.
+ */
+export const sectionHeadings = (markdown: string): readonly SectionHeading[] => scanSections(markdown).headings;
 
 const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly SpecLine[]> =>
   scanSections(markdown).sections;

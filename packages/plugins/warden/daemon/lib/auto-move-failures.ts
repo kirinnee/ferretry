@@ -18,9 +18,17 @@ export const AUTO_MOVE_FAILED_REF = 'warden:auto-move-failed';
  * incomplete roster, a failed read): an unread ferret is neither listed nor dropped, and the stored list is not rewritten without it.
  */
 export interface AutoMoveFacts {
-  current(
-    sessionId: string,
-  ): Promise<{ readonly agent: string; readonly name?: string; readonly midTurn?: boolean } | undefined>;
+  current(sessionId: string): Promise<
+    | {
+        readonly agent: string;
+        readonly name?: string;
+        readonly midTurn?: boolean;
+        readonly stateAt?: string;
+        /** Its state is idle now: the launch is over (starting, then working, then idle when the prompt is up). */
+        readonly idle?: boolean;
+      }
+    | undefined
+  >;
   /** The login the Warden's own candidate logic would move this ferret to now, or `undefined` when none can take it. */
   candidate(sessionId: string): Promise<string | undefined>;
   /**
@@ -50,6 +58,12 @@ export interface FailedFacts {
   readonly looked?: string;
   /** The move was refused for good (the conversation cannot be resumed on another login): no command to switch it is offered. */
   readonly never?: true;
+  /** The move LANDED: the ferret stands on its new login and was not handed its turn, so "it stays where it is" would be untrue. */
+  readonly landed?: true;
+  /** A landed ferret: when its state last changed as it was listed. A later change means it had a turn there (it worked, or was sent a word). */
+  readonly turnMark?: string;
+  /** The ferret was seen IDLE after the move: the launch is over, so from then on a change of its state is a turn. */
+  readonly turnIdle?: true;
 }
 
 const KINDS: readonly FailedKind[] = ['waiting', 'failed'];
@@ -69,6 +83,9 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.trigger ?? '',
   facts?.looked ?? '',
   facts?.never === true ? 'never' : '',
+  facts?.landed === true ? 'landed' : '',
+  facts?.turnMark ?? '',
+  facts?.turnIdle === true ? 'idle' : '',
 ];
 
 type Resumes = 'yes' | 'no' | 'unknown';
@@ -88,6 +105,10 @@ interface FailedRow {
   readonly looked: string;
   /** Refused for good: the one reason is the harness's own sentence, and no switch command is shown. */
   readonly never?: true;
+  /** Moved and standing on its new login without its turn. */
+  readonly landed?: true;
+  readonly turnMark?: string;
+  readonly turnIdle?: true;
   readonly midTurn: boolean;
   readonly candidate?: string;
   /** The ferret could not be read this time: it is shown as it was stored. */
@@ -111,6 +132,9 @@ const listedOf = (
     trigger: entry[6] ?? '',
     looked: entry[7] ?? '',
     ...(entry[8] === 'never' ? { never: true as const } : {}),
+    ...(entry[9] === 'landed' ? { landed: true as const } : {}),
+    ...(entry[10] === undefined || entry[10] === '' ? {} : { turnMark: entry[10] }),
+    ...(entry[11] === 'idle' ? { turnIdle: true as const } : {}),
   };
 };
 
@@ -193,13 +217,20 @@ function autoMoveFailedWords(
   // A list with even one ferret that waits is a list of waiting ferrets: "could not switch" is for a list where ALL failed.
   const failed = rows.every(row => row.kind === 'failed');
   const only = rows[0];
-  const ending = failed ? 'could not switch logins' : 'is waiting for its login';
+  const landed = failed && rows.every(row => row.landed === true);
+  const ending = landed
+    ? 'was moved and has not started'
+    : failed
+      ? 'could not switch logins'
+      : 'is waiting for its login';
   const title =
     count === 1 && only !== undefined
       ? `${clipAtWord(ferretInTitle(only.name), AGENDA_PUSH_TITLE_LENGTH - ending.length - 1)} ${ending}`
-      : failed
-        ? `${count} ferrets could not switch logins`
-        : `${count} ferrets are waiting for a login`;
+      : landed
+        ? `${count} ferrets were moved and have not started`
+        : failed
+          ? `${count} ferrets could not switch logins`
+          : `${count} ferrets are waiting for a login`;
   const ahead = (row: FailedRow): number | undefined =>
     row.resetAtMs !== undefined && row.resetAtMs > nowMs ? row.resetAtMs : undefined;
   const passed = (row: FailedRow): boolean => row.resetAtMs !== undefined && row.resetAtMs <= nowMs;
@@ -210,8 +241,10 @@ function autoMoveFailedWords(
   if (failed) {
     const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn && row.never !== true);
     const turn = rows.some(row => row.midTurn && row.never !== true);
-    why =
-      count === 1 && only?.never === true
+    why = landed
+      ? // It DID switch: nothing "stays where it is", and nothing here is waited for.
+        `${count === 1 ? 'It was moved' : 'They were moved'} and stand${count === 1 ? 's' : ''} on ${count === 1 ? 'its' : 'their'} new login${count === 1 ? '' : 's'} now. The reason${count === 1 ? ' is' : 's are'} below.`
+      : count === 1 && only?.never === true
         ? // An ended login has no limit to reset: it waits to be signed in again.
           `It stays where it is until ${only.trigger === 'login_ended' ? 'its login is signed in again' : `its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}`}. This chat cannot move to another login. The reason is below.`
         : rows.every(row => row.never === true)
@@ -348,10 +381,15 @@ export class AutoMoveFailures {
       if (now === undefined) return false;
       const held = await this.store.read();
       const before = held[sessionId];
-      const kept =
+      const kept0 =
         facts !== undefined && facts.episode === undefined && before !== undefined && before[0] === now.agent
           ? keepOf(listedOf(sessionId, before), facts)
           : facts;
+      // A moved ferret that was not handed its turn is marked by the state it stands in: a later change of it is a turn there.
+      const kept =
+        kept0?.landed === true && kept0.turnMark === undefined && now.stateAt !== undefined
+          ? { ...kept0, turnMark: now.stateAt, ...(now.idle === true ? { turnIdle: true as const } : {}) }
+          : kept0;
       await this.store.write({ ...held, [sessionId]: entryOf(now.agent, detail, kept) });
       await this.refresh(quiet);
       return sessionId in (await this.store.read());
@@ -386,6 +424,7 @@ export class AutoMoveFailures {
     const nowMs = Date.parse(this.nowIso());
     const kept: Record<string, readonly string[]> = {};
     const rows: FailedRow[] = [];
+    let marked = false;
     for (const [id, entry] of Object.entries(held)) {
       let now: Awaited<ReturnType<AutoMoveFacts['current']>>;
       try {
@@ -398,9 +437,26 @@ export class AutoMoveFailures {
       }
       if (now === undefined || now.agent !== entry[0]) continue;
       const listed = listedOf(id, entry);
+      let entryNow = entry;
+      if (listed.landed === true && listed.turnMark !== undefined && now.stateAt !== undefined) {
+        if (listed.turnIdle !== true) {
+          // The launch is not over (starting, then working by itself, then idle when the prompt is up): no turn was in any of that. The mark
+          // follows it until the ferret is first seen IDLE; from then on a change of its state is a turn.
+          if (now.stateAt !== listed.turnMark || now.idle === true) {
+            const marked12 = [...entry.slice(0, 12)];
+            marked12[10] = now.stateAt;
+            marked12[11] = now.idle === true ? 'idle' : '';
+            entryNow = marked12;
+            marked = true;
+          }
+        } else if (now.stateAt !== listed.turnMark) {
+          // It had a turn on its new login since: it is not "not started".
+          continue;
+        }
+      }
       // Its limit is over and it runs again: nothing is waiting any more.
       if (listed.resetAtMs !== undefined && listed.resetAtMs <= nowMs && now.midTurn === true) continue;
-      kept[id] = entry;
+      kept[id] = entryNow;
       rows.push({
         ...listed,
         // Without a reset time nothing resumes it, whatever its settings allow.
@@ -409,7 +465,7 @@ export class AutoMoveFailures {
         midTurn: now.midTurn === true,
       });
     }
-    if (Object.keys(kept).length !== Object.keys(held).length) await this.store.write(kept);
+    if (marked || Object.keys(kept).length !== Object.keys(held).length) await this.store.write(kept);
     if (rows.length === 0) {
       await this.machine.resolve(AUTO_MOVE_FAILED_REF, 'Every ferret is moved, stopped, running again or gone.');
       return;

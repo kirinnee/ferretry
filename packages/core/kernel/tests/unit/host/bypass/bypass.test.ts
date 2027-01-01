@@ -92,7 +92,9 @@ describe('the refusal', () => {
   test('only the newest calls of a ferret are kept, and never one that was asked for goes', async () => {
     const w = await asked();
     for (let n = 0; n < PER_FERRET + 5; n += 1) await w.refused(call('POST', `/v1/projects/p${String(n)}/archive`, {}));
-    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain('asked already');
+    expect(await w.way.ask({ code: w.code, why: 'again' }, FERRET, OWN)).toContain(
+      'asked already. It stands on their agenda: make no item',
+    );
     const first = await world().refused(call('POST', '/v1/projects/p0/archive', {}));
     await expect(w.way.ask({ code: `${String(first.bypass)}`, why: 'x' }, 'other' as FerretId, OWN)).rejects.toThrow(
       'no refused call',
@@ -136,7 +138,7 @@ describe('the card', () => {
       about: { kind: 'ferret', ref: FERRET },
     });
     expect(w.shelf.rows[0]?.raiseKey).toBe(`bypass:${FERRET}:${w.code}`);
-    expect(w.says).toContain('Go on with other work');
+    expect(w.says).toContain('make no item of yours for it, and go on with other work.');
   });
 
   test.each([
@@ -157,13 +159,13 @@ describe('the card', () => {
       'POST /v1/daemon/restart',
       '/v1/daemon/restart',
       'Wren asks for “daemon restart”',
-      'The owner is asked for “daemon restart”.',
+      'The owner is asked for “daemon restart”. It stands on their agenda: make no item of yours for it,',
     ],
     ['PUT /v1/ferrets/:ferretId/tags', '/v1/ferrets/f-2/tags', 'Wren asks for “set tags” on otis', 'on :otis.'],
     [
       'POST /v1/pulls/:project/:number/merge',
       '/v1/pulls/alpha/12/merge',
-      'Wren asks to merge the pull request 12 of the…',
+      'Wren asks to merge the pull request 12 of the project garden',
       'project garden.',
     ],
     [
@@ -177,8 +179,8 @@ describe('the card', () => {
     const { raised, says } = await asked({}, call(key.slice(0, key.indexOf(' ')), path, {}), key);
     expect(raised[0]?.title).toBe(title);
     expect(says).toContain(words);
-    // The sentence stands on the card only when its title does not say all of it.
-    expect(raised[0]?.why.includes(' asks ')).toBe(title.endsWith('…'));
+    // The title says all of it, so the card does not say it again.
+    expect(raised[0]?.why).not.toContain(' asks ');
   });
 
   test('asked twice it is one card; with no code it is the last call that was refused', async () => {
@@ -292,6 +294,19 @@ describe('Allow', () => {
     expect(await w.press('A1', ALLOW)).toBe('applied');
   });
 
+  test('a press from a device without the right is no answer: the presser reads why, the ferret hears nothing, and the question stands', async () => {
+    let may = false;
+    const w = await asked({
+      answer: () =>
+        may ? jsonResponse({}) : errorResponse(403, 'this device has not been given it', 'grant_device_not_granted'),
+    });
+    expect(await w.press('A1', ALLOW)).toEqual({ refused: 'Not done: this device has not been given it' });
+    expect(w.told).toEqual([]);
+    may = true;
+    expect(await w.press('A1', ALLOW)).toBe('applied');
+    expect(w.told).toHaveLength(1);
+  });
+
   test('a call that throws is no yes', async () => {
     const w = await asked({ answer: () => Promise.reject(new Error('x')) });
     expect(await w.press('A1', ALLOW)).toEqual({ refused: 'Not done: the call failed' });
@@ -301,6 +316,10 @@ describe('Allow', () => {
     for (const [end, words] of [
       [jsonResponse({ ok: true }), 'It is done.'],
       [errorResponse(500, 'the disk is full'), 'did not go through: the disk is full.'],
+      [
+        errorResponse(403, 'this device has not been given it', 'grant_device_not_granted'),
+        'did not go through: this device has not been given it.',
+      ],
       [
         errorResponse(403, 'confirm', 'grant_step_up_required'),
         'it needed the passkey of the owner. Run the command again',
@@ -332,6 +351,16 @@ describe('Allow', () => {
     expect(asks.told[0]?.text).not.toContain('P7');
   });
 
+  test('the answer stands after a blank line, so the first paragraph the chat shows holds none of it', async () => {
+    const w = await asked({ answer: () => jsonResponse({ id: 'P7' }) }, call('GET', '/v1/hosts'), 'GET /v1/hosts');
+    await w.press('A1', { ...ALLOW, text: 'thanks' });
+    const text = w.told[0]?.text ?? '';
+    const [shown, ...behind] = text.split('\n\n');
+    expect(shown).toMatch(/^\[ferretry\] The owner allowed “[^”]+”\. It is done\. Their words: “thanks”$/u);
+    expect(shown).not.toContain('P7');
+    expect(behind.join('\n\n')).toBe('The answer: {"id":"P7"}');
+  });
+
   test('a long answer is cut and says so', async () => {
     const w = await asked(
       { answer: () => jsonResponse({ rows: 'word '.repeat(TOLD_MAX) }) },
@@ -345,7 +374,7 @@ describe('Allow', () => {
   test('their words go along', async () => {
     const w = await asked();
     await w.press('A1', { ...ALLOW, text: 'but tell me\nafterwards' });
-    expect(w.told[0]?.text).toEndWith('Their words: “but tell me afterwards”');
+    expect(w.told[0]?.text.split('\n\n')[0]).toEndWith('Their words: “but tell me afterwards”');
   });
 
   test('a ferret that ended meanwhile: the call runs, and nothing starts it again', async () => {

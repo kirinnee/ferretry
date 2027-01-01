@@ -100,6 +100,11 @@ export function buildWatches(input: {
       return sent.ok;
     },
   };
+  const hearing = async (lead: FerretId, sendId: string): Promise<boolean> => {
+    const waiting = (await input.conversation()?.queue(lead))?.messages.find(message => message.id === sendId);
+    if (waiting?.state === 'queued' || waiting?.state === 'typing') return true;
+    return (await ferrets.get(lead))?.state === 'working';
+  };
   const github = githubReader({ pulls: input.pulls, board: input.board });
   // The probe runner asks the timer (built below) before every launch: a late reference, and until it is there the answer is no.
   let asked: Pick<WatchTimer, 'stillApproved'> | undefined;
@@ -137,6 +142,7 @@ export function buildWatches(input: {
     runner,
     clock: kernel.clock,
     wake,
+    hearing,
     ends,
     folderOf,
     leadStanding: lead => leadStandingOf(ferrets, lead),
@@ -162,6 +168,21 @@ export function buildWatches(input: {
         ferret,
         async id => (await ferrets.get(id as FerretId))?.parent,
       );
+    },
+    taskInProjectOf: async (task, ferret) => {
+      const view = await input.board()?.card(task as TaskId);
+      const project = await input.board()?.projectOf?.(ferret);
+      return view !== undefined && project !== undefined && project !== 'unfiled' && view.projectId === project;
+    },
+    lineage: {
+      // A lead is a ferret no other ferret started; one that is not in the registry is nobody's lead.
+      isLead: async ferret => {
+        const record = await ferrets.get(ferret);
+        return record !== undefined && record.parent === undefined;
+      },
+      // `ferret` is `ancestor` or was started by it, however far down.
+      below: async (ancestor, ferret) =>
+        await lineageHolds([ferret], ancestor, async id => (await ferrets.get(id as FerretId))?.parent),
     },
     clock: kernel.clock,
     github,

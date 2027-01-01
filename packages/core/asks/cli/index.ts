@@ -268,6 +268,7 @@ export default implementCli(manifest, {
             await words.positional(v.args.slice(1), `fy agenda rule replace ${v.args[0] as string}`),
           ),
         ),
+        'agenda rule on <item>': ruleVerb((c, v) => c.on(v.args[0] as string)),
         'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
         'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),
         'agenda guide': async () => {

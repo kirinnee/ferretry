@@ -12,6 +12,7 @@ import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { noticeWordsExemption } from './notice-words-exemption.ts';
 import { ownerWordsDoorsExemption } from './owner-words-doors-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
@@ -36,6 +37,7 @@ import { loginsRealAsksExemption } from './logins-real-asks-exemption.ts';
 import { moveRuntimesSceneExemption } from './move-runtimes-scene-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
+import { rulesItemSceneExemption } from './rules-item-scene-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
 
 /**
@@ -64,6 +66,7 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  ({ edge }) => rulesItemSceneExemption(edge), // One real Agenda page and Asks slot registration in the cold rules-item Chrome proof
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>
@@ -94,7 +97,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'tests' &&
-    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/chat-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
@@ -496,6 +499,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
+  ({ edge }) => noticeWordsExemption(edge), // The sentence a person reads in place of a notice, held against the notice as the Warden and the Agenda write it
   ({ edge }) => ownerWordsDoorsExemption(edge), // One Board test walks every door that reads the owner's words, over the real Conversation reader and Asks rules
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place

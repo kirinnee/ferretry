@@ -13,7 +13,7 @@
  * `MessageChannel`; every later global message is ignored. The plugin shares the shell's realm, so it could forge anything
  * the SHELL could say — which is why the GATE (`wall.ts`), not the shell, decides every request.
  *
- * WHAT IT CANNOT CLOSE is docs/fy-render.md gap 1, not softened here: script in an opaque frame can navigate the frame
+ * WHAT IT CANNOT CLOSE is docs/hypermedia.md, "What the frame does not close", not softened here: script in an opaque frame can navigate the frame
  * itself, prerender and open WebRTC. A SECOND `load` on the element is how a navigation shows itself, and it tears the
  * frame down. The watchdogs bound wall-clock life only: a handshake deadline and, for a drawn panel, a stall guard fed by
  * the shell's heartbeat. None is a CPU or memory quota.

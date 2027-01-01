@@ -18,6 +18,7 @@
 import type { FerretsFileOpen } from './app-hooks/file-open.provided-hook.ts';
 import { displayCallsign } from './callsign.ts';
 import { provedAgentReference } from './agent-address.ts';
+import { heldFerretMedia } from './ferret-files.ts';
 import { type FileProofClient, openReferencedFile, resolveFilePaths } from './file-reference.ts';
 
 /** The list every page reads. */
@@ -178,7 +179,7 @@ export interface FleetReferenceInput {
   readonly showFiles: () => void;
 }
 
-/** The reader fields of a reference surface this proves: `agentReferenceResolver`, `resolveFilePaths` and `onCodeReferenceOpen`. */
+/** The reader fields of a reference surface this proves: `agentReferenceResolver`, `resolveFilePaths` and `onCodeReferenceOpen`, and `media`: the files its text shows. */
 export const fleetReferenceFields = (input: FleetReferenceInput) => {
   const { daemonId, ferret, store, fleet, client, fileOpen, showFiles } = input;
   return {
@@ -196,6 +197,14 @@ export const fleetReferenceFields = (input: FleetReferenceInput) => {
       if (proved === null) store.noteUnknown();
       return proved === null ? null : { daemonId, sessionId: proved.id, name: proved.name };
     },
+    ...(ferret === undefined
+      ? {}
+      : {
+          media: heldFerretMedia(client, ferret, async () => {
+            await store.ensure();
+            return store.getSnapshot().get(ferret)?.cwd;
+          }),
+        }),
     ...(ferret === undefined || fileOpen === undefined
       ? {}
       : {

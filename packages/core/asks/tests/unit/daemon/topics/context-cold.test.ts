@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { contextTooPoor, neverHeld, SentBack } from '../../../../daemon/lib/topics/context-cold.ts';
+import { contextTooPoor, SaidOnce } from '../../../../daemon/lib/topics/context-cold.ts';
 
 /**
  * Point 112, tried with real words: five made-up contexts that only their writer understands and five a stranger can read. The judge is a
- * program, not a model, so the count is the same every run. A bad one is judged right when it is sent back, a good one when it goes.
+ * program, not a model, so the count is the same every run. A bad one is judged right when something is said of it, a good one when nothing is.
  */
 const ASK = 'Pick a colour for the shed door.';
 const ASKED = {
@@ -80,14 +80,14 @@ const GOOD: readonly (readonly [string, string])[] = [
 ];
 
 describe('a context that somebody with no clue can read', () => {
-  test('five poor ones are sent back with a sentence, five good ones go', () => {
-    const sentBack = BAD.filter(([, text]) => contextTooPoor(item(text)) !== undefined).length;
-    const let_ = GOOD.filter(([, text]) => contextTooPoor(item(text)) === undefined).length;
-    expect({ sentBack, let_ }).toEqual({ sentBack: 5, let_: GOOD.length });
+  test('five poor ones get a sentence, the good ones get none', () => {
+    const told = BAD.filter(([, text]) => contextTooPoor(item(text)) !== undefined).length;
+    const silent = GOOD.filter(([, text]) => contextTooPoor(item(text)) === undefined).length;
+    expect({ told, silent }).toEqual({ told: BAD.length, silent: GOOD.length });
     for (const [name, text] of BAD) {
       const sentence = contextTooPoor(item(text));
       expect(sentence, name).toStartWith('now is too thin for somebody who knows nothing of it:');
-      expect(sentence, name).toContain('send the same item once more and it goes through');
+      expect(sentence, name).toEndWith('`fy agenda guide` shows a good one');
       expect(sentence?.includes('\n'), name).toBe(false);
     }
   });
@@ -104,7 +104,7 @@ describe('a context that somebody with no clue can read', () => {
     ).toContain('begins with "it"');
   });
 
-  test('never held: urgent, a sign-in, a password, a Got it, "Commit it", and what has no context to judge', () => {
+  test('nothing is said: urgent, a sign-in, a password, a Got it, "Commit it", and what has no context to judge', () => {
     const thin = 'P95 on r3 still over the gate, B did not help.';
     expect(contextTooPoor(item(thin, { urgency: 2 }))).toBeUndefined();
     expect(contextTooPoor(item(thin, { urgency: 1 }))).toBeDefined();
@@ -113,13 +113,10 @@ describe('a context that somebody with no clue can read', () => {
     expect(contextTooPoor(item(thin, { type: 'got-it' }))).toBeUndefined();
     expect(contextTooPoor(item(thin, { options: [{ label: 'Commit it' }, { label: 'Leave it' }] }))).toBeUndefined();
     expect(contextTooPoor({ ...ASKED })).toBeUndefined();
-    const plain = { title: 'x', overview: [{ label: 'Now', text: 'y' }], now: 'z' };
-    expect(neverHeld({ ...plain, urgency: 3 })).toBe(true);
-    expect(neverHeld(plain)).toBe(false);
   });
 
-  test('one time back, then through: a key is new once, and the list stays bounded', () => {
-    const back = new SentBack(2);
+  test('said once: a key is new once, and the list stays bounded', () => {
+    const back = new SaidOnce(2);
     expect(back.first('a|one')).toBe(true);
     expect(back.first('a|one')).toBe(false);
     expect(back.first('a|two')).toBe(true);

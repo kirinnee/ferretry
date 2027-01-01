@@ -1,3 +1,4 @@
+import { carriesPrinted } from '@ferretry/kernel/contract/bypass';
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import {
   type AttachmentSource,
@@ -839,10 +840,12 @@ export function buildSendHalf(deps: SendHalfDeps) {
     ferret: SessionId,
     text: string,
     by: FerretTurnAuthor | undefined,
+    printed = false,
   ): Promise<TurnPayload> =>
     await writeTurnDocument({
       text,
       by,
+      printed,
       turns: async () => await turnsOf(ferret),
       target: async () => await readTarget(ferret),
       pane: async () => await lookAtPane.observe(ferret),
@@ -859,6 +862,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     sendId: string,
     text: string,
     sent: { readonly path: 'direct' | 'turn-file' },
+    printed: boolean,
   ): Promise<{ readonly typed: string; readonly path: SendPath } | undefined> => {
     const filing = isFileBackedQueue(text, defaultSessionSendSettings)
       ? (await turnsOf(ferret))?.writeQueued
@@ -882,7 +886,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       return undefined;
     });
     if (file === undefined) return undefined;
-    const pointer = queuedPayloadInstruction(file);
+    const pointer = queuedPayloadInstruction(file, printed);
     const revised = await ledger
       .revise(ferret, sendId, { path: 'native-file', matchText: pointer, payloadFile: file })
       .catch(() => undefined);
@@ -1185,6 +1189,13 @@ export function buildSendHalf(deps: SendHalfDeps) {
       deps.claude.push(ferret, { sendId: request.sendId, text, ...(from === undefined ? {} : { from }) });
       return { ferret, disposition: 'sent', sendId: request.sendId, fate: 'accepted', path: 'channel' };
     }
+    // What a command printed is pointed at as an answer, by the id its writer gave it. Joined with other messages or with a notice (or resumed
+    // from its row, which does not say) it keeps the ordinary pointer: what THOSE say may be a task, and each printed line has its mark.
+    const printed =
+      resume === undefined &&
+      carriesPrinted(request.sendId) &&
+      (request.parts?.length ?? 1) < 2 &&
+      text === payloadOf(request.message);
     // The turn document first (today's order): a message that goes by file has its pointer, which the row must name.
     const sent = await turnDocument(
       ferret,
@@ -1196,6 +1207,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         (request.senderSessionId === undefined
           ? undefined
           : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) }),
+      printed,
     );
     // What the transcript will hold is the message, or the pointer typed for it.
     const accepted = await accepting(
@@ -1238,7 +1250,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         request.sendId,
         async () => {
           viaQueue = true;
-          const going = await queuedText(ferret, request.sendId, text, sent);
+          const going = await queuedText(ferret, request.sendId, text, sent, printed);
           if (going !== undefined) busyPath = { path: going.path, busyTyped: true };
           return going?.typed;
         },

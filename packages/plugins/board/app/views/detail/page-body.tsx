@@ -1,16 +1,19 @@
 /**
  * ONE PAGE OF A DESIGN, OR ANOTHER TEXT SOMEBODY SAYS YES TO, AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
- * there; a drawing by the narrow door of a page (`illustrations`), with its source under it; a picture of this version as an `<img>` and nothing else.
+ * there; a part of Durian Markdown by the reader that draws every text (`WorkProse`), with its source behind one small sign in its corner; a picture of this version as an
+ * `<img>` and nothing else; a picture that is a file of the ferret's by that same reader, with its words and its address under it.
  *
- * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
- * the yes waits until each source stands there whole, as it does for the text. When nobody is asked they are folded behind a button.
+ * A yes waits for the text and for the pictures. It does not wait for a source: whoever wants to read what a drawing was made of opens it. Over a picture whose
+ * file may hold words the picture does not show, one line says so while the version waits, and opens them.
  */
 import { DRAWING_PLACE_ATTRIBUTE, type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
+import { Code2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
+import { boxUpTo, type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
 import { svgHoldsWords } from '../../lib/svg-words.ts';
+import { BESIDE, WholeText } from '../whole-text.tsx';
 
 export interface PageStands {
   readonly whole: boolean;
@@ -22,24 +25,34 @@ export interface PageStands {
 
 type Told = (stands: boolean) => void;
 
+/** Said over the folded source of a picture. "May": what is not surely a shape counts as words, and a label one can read in the picture is among them (`svg-words.ts`). */
+const HIDDEN_WORDS = 'This picture may hold words it does not show.';
+
 const linesOf = (count: number): string => `Source, ${String(count)} ${count === 1 ? 'line' : 'lines'}`;
 
-/** What stands behind a drawing, letter for letter. */
+/** Who a piece of the text is for, when it is for one reader only. */
+const FOR = { human: 'For people only', llm: 'For an agent only' } as const;
+
+/** What stands behind a drawing, letter for letter: one small sign in the corner of the drawing, which takes no line of its own, and the text under it once somebody asks. */
 function Source({
   written,
   plain,
   lines,
-  open,
+  open = false,
+  says,
   docKey,
   onStands,
 }: {
   readonly written: string;
   readonly plain: string;
   readonly lines: number;
-  /** It stands open and cannot be folded. */
-  readonly open: boolean;
+  /** It stands open and cannot be folded. Not said: it is folded. */
+  readonly open?: boolean;
+  /** One line in sight over the fold, which opens it too. */
+  readonly says?: string | undefined;
   readonly docKey: string;
-  readonly onStands: Told;
+  /** Told whether it stands there whole. */
+  readonly onStands?: Told;
 }): ReactNode {
   const [asked, setAsked] = useState(false);
   const id = useId();
@@ -54,18 +67,32 @@ function Source({
         <button
           aria-controls={shown ? id : undefined}
           aria-expanded={shown}
-          className="fy-page-source__name"
+          aria-label={linesOf(lines)}
+          className="fy-page-source__sign"
+          data-not-words=""
+          onClick={() => setAsked(!asked)}
+          title={linesOf(lines)}
+          type="button"
+        >
+          <Code2 aria-hidden="true" size={14} />
+        </button>
+      )}
+      {open || says === undefined ? null : (
+        <button
+          aria-controls={shown ? id : undefined}
+          aria-expanded={shown}
+          className="fy-page-source__says"
           data-not-words=""
           onClick={() => setAsked(!asked)}
           type="button"
         >
-          {linesOf(lines)}
+          {says}
         </button>
       )}
       {shown ? (
-        <div id={id}>
+        <div className="fy-page-source__text" id={id}>
           <ShownWhole onShown={onStands} plain={everySignSeen(plain)} written={written}>
-            <WorkProse className="fy-seg" docKey={docKey} fileKey={`page:${docKey}`} text={written} />
+            <WorkProse by="ferret" className="fy-seg" docKey={docKey} fileKey={`page:${docKey}`} text={written} />
           </ShownWhole>
         </div>
       ) : null}
@@ -89,6 +116,16 @@ const MIME = {
   gif: 'image/gif',
   svg: 'image/svg+xml',
 } as const;
+
+/** What the text says of a picture and where it is, always in sight: the picture itself does not show it. */
+function PictureName({ words, path }: { readonly words: string; readonly path: string }): ReactNode {
+  return (
+    <figcaption className="fy-page-picture__name">
+      {words === '' ? null : `${everySignSeen(words)} `}
+      <span className="fy-page-picture__path">{everySignSeen(path)}</span>
+    </figcaption>
+  );
+}
 
 function Picture({
   picture,
@@ -119,10 +156,8 @@ function Picture({
   const [drawn, setDrawn] = useState<'no' | 'yes' | 'never'>('no');
   const file = useMemo(() => svgText(read), [read]);
   // An SVG file that cannot be drawn is read as its text instead.
-  const open = useMemo(
-    () => waits && file !== undefined && (drawn === 'never' || svgHoldsWords(file)),
-    [waits, file, drawn],
-  );
+  const open = waits && file !== undefined && drawn === 'never';
+  const hides = useMemo(() => waits && file !== undefined && svgHoldsWords(file), [waits, file]);
   const source = useMemo(() => {
     if (file === undefined) return undefined;
     const mark = longerThanAny(file);
@@ -130,7 +165,7 @@ function Picture({
   }, [file]);
   const [sourced, setSourced] = useState(false);
   // Nobody says yes to a picture they did not see: it is drawn, or its whole text stands there.
-  const stands = open ? sourced && drawn !== 'no' : drawn === 'yes';
+  const stands = open ? sourced : drawn === 'yes';
   const broken = drawn === 'never' && file === undefined;
   const tell = useRef({ onStands, onBroken });
   tell.current = { onStands, onBroken };
@@ -163,10 +198,7 @@ function Picture({
           src={`data:${MIME[read.type]};base64,${read.base64}`}
         />
       )}
-      <figcaption className="fy-page-picture__name">
-        {words === '' ? null : `${everySignSeen(words)} `}
-        <span className="fy-page-picture__path">{picture.path}</span>
-      </figcaption>
+      <PictureName path={picture.path} words={words} />
       {source === undefined || file === undefined ? null : (
         <Source
           docKey={`${docKey}:source`}
@@ -174,20 +206,13 @@ function Picture({
           onStands={setSourced}
           open={open}
           plain={file}
+          says={hides ? HIDDEN_WORDS : undefined}
           written={source.written}
         />
       )}
     </figure>
   );
 }
-
-/** For a text that has no pictures of its own: such a line stays the text it is. */
-export const NO_PICTURES: PagePictures = {
-  pictures: [],
-  read: () => undefined,
-  want: () => () => undefined,
-  retry: () => undefined,
-};
 
 export const marked =
   (part: number, is: boolean) =>
@@ -198,6 +223,8 @@ export const marked =
     else after.delete(part);
     return after;
   };
+/** A yes does not wait for these: a source stands beside a drawing, the words and the address under a file, and the others are marks. */
+const NOT_LOOKED_AT: ReadonlySet<string> = new Set(['drawing', 'file', 'for', 'end']);
 const linesIn = (text: string): readonly string[] => (text === '' ? [] : text.split('\n'));
 
 export function PageBody({
@@ -211,7 +238,8 @@ export function PageBody({
 }: {
   readonly markdown: string;
   readonly live: LiveOnPage;
-  readonly pictures: PagePictures;
+  /** The pictures of this version; undefined: the text has none of its own, and a picture in it is a file of the ferret's. */
+  readonly pictures: PagePictures | undefined;
   /** The version waits for the owner's yes. */
   readonly waits: boolean;
   readonly docKey: string;
@@ -219,18 +247,18 @@ export function PageBody({
   readonly onStands: (stands: PageStands) => void;
 }): ReactNode {
   const parts = useMemo(
-    () => pageParts(markdown, live.written === undefined ? {} : { link: live.written }, pictures.pictures),
-    [markdown, live, pictures.pictures],
+    () => pageParts(markdown, live.written === undefined ? {} : { link: live.written }, pictures?.pictures),
+    [markdown, live, pictures?.pictures],
   );
   const [standing, setStanding] = useState<ReadonlySet<number>>(new Set());
   const [undrawn, setUndrawn] = useState<ReadonlySet<number>>(new Set());
   const told = useCallback((part: number, stands: boolean): void => setStanding(marked(part, stands)), []);
   const toldBroken = useCallback((part: number, broken: boolean): void => setUndrawn(marked(part, broken)), []);
-  const whole = parts.every((part, at) => standing.has(at) || (part.kind === 'drawing' && !waits));
+  const whole = parts.every((part, at) => standing.has(at) || NOT_LOOKED_AT.has(part.kind));
   const missing = parts
     .flatMap(part => {
       if (part.kind !== 'picture') return [];
-      const read = pictures.read(part.picture.sha);
+      const read = pictures?.read(part.picture.sha);
       return read !== undefined && 'why' in read ? [part.picture.path] : [];
     })
     .join('\n');
@@ -242,10 +270,11 @@ export function PageBody({
   useEffect(() => {
     tell.current({ whole, missing: linesIn(missing), broken: linesIn(broken) });
   }, [whole, missing, broken]);
-  return parts.map((part, at) => {
+  const sentence = useMemo(() => ({ ...live, ...BESIDE, sourced: true }), [live]);
+  const drawn = parts.map((part, at) => {
     const key = at === 0 ? docKey : `${docKey}#${String(at)}`;
     const onPart: Told = stands => told(at, stands);
-    if (part.kind === 'picture')
+    if (part.kind === 'picture' && pictures !== undefined)
       return (
         <Picture
           docKey={key}
@@ -260,28 +289,78 @@ export function PageBody({
       );
     if (part.kind === 'text')
       return (
-        <ShownWhole key={key} live={live} onShown={onPart} plain={everySignSeen(part.plain)} written={part.written}>
+        <WholeText
+          docKey={key}
+          key={key}
+          live={live}
+          onShown={onPart}
+          plain={part.plain}
+          terms={terms}
+          written={part.written}
+        >
           <WorkProse
+            by="ferret"
             className="fy-seg"
             docKey={key}
             fileKey={`page:${key}`}
             text={part.written}
             {...(terms === undefined ? {} : { terms })}
           />
-        </ShownWhole>
+        </WholeText>
       );
+    if (part.kind === 'file')
+      return (
+        <figure
+          className="fy-page-picture"
+          data-page-file={part.address}
+          key={key}
+          {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}
+        >
+          <WorkProse by="ferret" className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
+          <PictureName path={part.address} words={part.words} />
+        </figure>
+      );
+    if (part.kind === 'sentence')
+      return (
+        <div className="fy-page-drawing fy-page-sentence" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
+          <ShownWhole live={sentence} onShown={onPart} plain={everySignSeen(part.plain)} written={part.written}>
+            <WorkProse
+              by="ferret"
+              className="fy-seg"
+              docKey={key}
+              fileKey={`page:${key}`}
+              text={part.written}
+              {...(terms === undefined ? {} : { terms })}
+            />
+          </ShownWhole>
+          <Source docKey={`${key}:source`} lines={part.lines} plain={part.plain} written={part.source} />
+        </div>
+      );
+    if (part.kind !== 'drawing') return null;
     return (
       <div className="fy-page-drawing" key={key} {...{ [DRAWING_PLACE_ATTRIBUTE]: '' }}>
-        <WorkProse className="fy-seg" docKey={key} fileKey={`page:${key}`} illustrations text={part.block} />
-        <Source
-          docKey={`${key}:source`}
-          lines={part.lines}
-          onStands={onPart}
-          open={waits}
-          plain={part.plain}
-          written={part.source}
-        />
+        <WorkProse by="ferret" className="fy-seg" docKey={key} fileKey={`page:${key}`} text={part.block} />
+        <Source docKey={`${key}:source`} lines={part.lines} plain={part.plain} written={part.source} />
       </div>
     );
   });
+  const out: ReactNode[] = [];
+  for (let at = 0; at < parts.length; at += 1) {
+    const part = parts[at];
+    if (part?.kind !== 'for') {
+      out.push(drawn[at]);
+      continue;
+    }
+    const end = boxUpTo(parts, at);
+    out.push(
+      <section className="fy-page-for" data-page-for={part.reader} key={`${docKey}#${String(at)}`}>
+        <p className="fy-page-for__name" data-not-words="">
+          {FOR[part.reader]} <code>{part.line}</code>
+        </p>
+        {drawn.slice(at + 1, end)}
+      </section>,
+    );
+    at = end;
+  }
+  return out;
 }

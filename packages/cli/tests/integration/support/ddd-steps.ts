@@ -38,9 +38,10 @@ export const steps = (daemon: RealDaemon) => {
     expect(done.code, done.err).toBe(0);
     return done;
   };
-  const wish = async (): Promise<string> => {
-    const flags = ['--kind', 'feature', '--ask', 'Show the delivery day.', '--ask-source', 'the owner'];
-    const made = await ran('owner', 'task', 'new', 'Delivery Day', ...flags, '--assignee', 'f1', '--json');
+  /** A task of the shop; a second one needs another title and another wish, or the daemon says that related work exists. */
+  const wish = async (title = 'Delivery Day', ask = 'Show the delivery day.'): Promise<string> => {
+    const flags = ['--kind', 'feature', '--ask', ask, '--ask-source', 'the owner'];
+    const made = await ran('owner', 'task', 'new', title, ...flags, '--assignee', 'f1', '--json');
     return (made.json as { task: { id: string } }).task.id;
   };
   const triage = async (id: string) =>

@@ -1,12 +1,12 @@
 /**
  * DURIAN'S CHART, drawn: from the fence a ferret writes to the shapes on the page, wherever it stands. What does not read as a chart, and what is
- * past what a text may draw (`app/hypermedia/chart-limits.ts`), is the code it is, that one alone.
+ * past Durian's own caps, is the code it is, that one alone.
  */
 import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, settleUntil } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { PART_LIMITS } from '../../../../contract/durian-fences.ts';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { checkMessage } from '../../../../cli/reading/check.ts';
 import { mustRead } from './must-read.ts';
@@ -132,6 +132,8 @@ describe('a chart before it is drawn', () => {
       const { container, chart, drawn, render, unmount } = await draw(BARS);
       await settleUntil(() => container.querySelector('.fy-hm-drawing-far') !== null, 'its place', interact);
       expect(chart()).toBeNull();
+      await interact(() => tell([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver));
+      expect(chart()).toBeNull();
       await interact(() => tell([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
       await drawn();
       const first = chart();
@@ -143,6 +145,36 @@ describe('a chart before it is drawn', () => {
       globalThis.IntersectionObserver = NEAR_SCREEN;
     }
   });
+
+  it('many that are near at once are drawn one after the other, and the page answers in between', async () => {
+    const given = globalThis.setTimeout;
+    /** What stands and what is to come, each time the page is given back to who uses it. */
+    const seen = new Set<string>();
+    globalThis.setTimeout = ((work: () => void, after?: number) => {
+      const charts = document.querySelectorAll('.chart[data-dh-part="chart"]').length;
+      if (after === 0 && charts > 0)
+        seen.add(`${String(charts)},${String(document.querySelectorAll('.fy-hm-drawing-far').length)}`);
+      return given(work, after);
+    }) as typeof setTimeout;
+    try {
+      const mounted = await mount(shown(Array.from({ length: 4 }, () => BARS).join('\n\n')));
+      const charts = () => mounted.container.querySelectorAll('.chart[data-dh-part="chart"]').length;
+      await settleUntil(() => charts() === 4, 'all four', interact);
+      expect([...seen]).toEqual(['1,3', '2,2', '3,1', '4,0']);
+      await mounted.unmount();
+    } finally {
+      globalThis.setTimeout = given;
+    }
+  });
+
+  it('one that goes before its turn, or while it is drawn, keeps nobody waiting', async () => {
+    const first = await mount(shown([BARS, BARS, BARS].join('\n\n')));
+    await settleUntil(() => first.container.querySelector('.fy-hm-drawing-far, .chart') !== null, 'a place', interact);
+    await first.unmount();
+    const { drawn, unmount } = await draw(BARS);
+    await drawn();
+    await unmount();
+  });
 });
 
 describe('a chart that is not drawn is the code it is, and the text around it stays', () => {
@@ -151,12 +183,13 @@ describe('a chart that is not drawn is the code it is, and the text around it st
     '  h0(x): x+x',
     ...Array.from({ length: 14 }, (_, at) => `  h${at + 1}(x): h${at}(x)+h${at}(x)`),
   ];
-  const many = `${PART_LIMITS.maxChartPoints}`;
+  const tooMany = UNTRUSTED_LIMITS.maxChartPoints / 1_000 + 1;
   const CODE: Readonly<Record<string, readonly string[]>> = {
     'an old word that meant code': ['a -> b -> c'],
     'not YAML': ['kind: [bar'],
     'an unknown kind': ['kind: blobs', 'x: [1]', ...series(1)],
-    'no series': ['kind: bar'],
+    'nothing but a kind': ['kind: bar'],
+    'no series': ['kind: bar', 'x: [Mon]'],
     'a formula with an unknown name': ['kind: bar', 'x: [1]', 'series:', '  - { name: s, data: nothing }'],
     'formulas past the budget': [
       'kind: line',
@@ -176,12 +209,12 @@ describe('a chart that is not drawn is the code it is, and the text around it st
       '  - { name: s, data: big }',
     ],
     'more values than one may draw': [
-      'kind: pie',
+      'kind: line',
       'let:',
-      `  a: range(1,${many})`,
+      '  a: range(1,1000)',
       'x: a',
       'series:',
-      '  - { name: s, data: a }',
+      ...Array.from({ length: tooMany }, (_, at) => `  - { name: s${String(at)}, data: a }`),
     ],
   };
   for (const [name, body] of Object.entries(CODE))
@@ -198,7 +231,7 @@ describe('a chart that is not drawn is the code it is, and the text around it st
       await unmount();
     });
 
-  it('the charts of one text share one room: those past it are code, the ones before are drawn', () => {
+  it('no count of ours stands over Durian’s: ten charts of 400 values are ten charts', () => {
     const big = fence(
       'chart',
       'kind: line',
@@ -209,7 +242,6 @@ describe('a chart that is not drawn is the code it is, and the text around it st
       '  - { name: s, data: a }',
     );
     const read = mustRead(Array.from({ length: 10 }, () => big).join('\n\n'), 'p-').doc.blocks;
-    expect(read.filter(block => block.type === 'chart')).toHaveLength(7);
-    expect(JSON.stringify(read).match(/"lang":"chart"/gu)).toHaveLength(3);
+    expect(read.filter(block => block.type === 'chart')).toHaveLength(10);
   });
 });

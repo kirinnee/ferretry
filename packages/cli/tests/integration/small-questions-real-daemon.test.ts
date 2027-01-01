@@ -6,8 +6,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `plugins/agenda/instructions/agenda.md` ("Every such
- * message gets an item they can press Got it on" and the YAML example under "Items") teaches that small answers go on ONE topic,
- * `newTopic: "Small questions"` the first time and `topic: <its id>` from then on, each a `got-it` item with its own title. A made-up
+ * message gets an item they can press Got it on" and the YAML example under "Items") teaches the item, and the text for topics how one is named:
+ * `newTopic: "<title>"` the first time and `topic: <its id>` from then on, each a `got-it` item with its own title. A made-up
  * ferret does exactly that with the REAL `fy` against a REAL `fyd`: the first message makes the topic and its item (the example of the
  * text, word for word), a second message adds an item on that topic, `fy agenda all` shows both, a later answer goes into `where` by
  * `put`, the owner presses Got it on the first, and a third message after it adds a third item on the same topic. Any step the daemon
@@ -75,8 +75,9 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
 
     // First message: the example of the text, with its topic line, makes the topic "Small questions" and its item.
     // The example names no topic (with topics off an item has none); the text for items AND topics says the line to put under `type`.
-    const topicLine = /newTopic: "Small questions"/u.exec(await readFile(WITH_TOPICS, 'utf8'))?.[0] ?? '';
-    expect(topicLine).not.toBe('');
+    const taught = /newTopic: "<title>"/u.exec(await readFile(WITH_TOPICS, 'utf8'))?.[0] ?? '';
+    expect(taught).not.toBe('');
+    const topicLine = taught.replace('<title>', 'Small questions');
     const bare = exampleOf(await readFile(ASKS_RULE, 'utf8'));
     expect(bare).toStartWith('type: got-it\n');
     const example = bare.replace('type: got-it\n', `type: got-it\n${topicLine}\n`);

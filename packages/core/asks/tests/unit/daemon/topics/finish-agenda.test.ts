@@ -105,7 +105,7 @@ describe('done --result on an agenda', () => {
     expect((await readOf(id)).agenda.rounds).toHaveLength(1);
   });
 
-  test('a to-do he answered with steps still open is refused, naming them, and nothing changes', async () => {
+  test('a to-do they answered with steps still open ends, and says which were not done', async () => {
     const lead = agentIn('f-fin-3');
     const topic = await topicOf(lead, 'Finish steps');
     const id = await raise(
@@ -132,16 +132,47 @@ describe('done --result on an agenda', () => {
       reply: { type: 'form', values: { steps: ['Do the first job', 'Do the second job'] } },
     });
     expect(reply.status).toBe(200);
-    let refused = '';
-    try {
-      await topics.finishAgenda(id as never, 'Done.', { requestId: 'fin-3', by: 'f-fin-3' });
-    } catch (error) {
-      refused = String((error as Error).message);
-    }
-    expect(refused).toContain('Do the third job');
-    expect(refused).not.toContain('Do the first job');
+    const done = await topics.finishAgenda(id as never, 'The rest is not needed.', {
+      requestId: 'fin-3',
+      by: 'f-fin-3',
+    });
+    expect(done.finished).toBe(true);
     const after = await readOf(id);
-    expect(after.agenda.rounds).toHaveLength(1);
+    expect(after.agenda.rounds).toHaveLength(2);
+    expect(after.agenda.whereWeAre).toContain('The rest is not needed.');
+    expect(after.agenda.whereWeAre).toContain('Not done: “Do the third job”.');
+    // The same result again is nothing, and another one keeps what was not done.
+    const finish = async (result: string) =>
+      (await topics.finishAgenda(id as never, result, { requestId: crypto.randomUUID(), by: 'f-fin-3' })).finished;
+    expect(await finish('The rest is not needed.')).toBe(false);
+    expect((await readOf(id)).agenda.whereWeAre).toBe(after.agenda.whereWeAre);
+    expect(await finish('The rest comes later.')).toBe(true);
+    const last = (await readOf(id)).agenda.whereWeAre;
+    expect(last).toEndWith('The rest comes later.\n\nNot done: “Do the third job”.');
+    // The ferret hears that the line stays, and the way it is told is taken: the file without it is written.
+    const third = await topics.finishAgenda(id as never, 'The third is done too.', {
+      requestId: 'fin-3c',
+      by: 'f-fin-3',
+    });
+    expect(third.hint).toBe(
+      `^${id} still says under your result: Not done: “Do the third job”. If that is done by now, take the line out: fy agenda show ${id} --yaml > f; change now; fy agenda put ${id} --file f.`,
+    );
+    const without = await send('PUT', `/v1/agendas/${id}`, lead, {
+      etag: (await readOf(id)).etag,
+      item: item(topic, 'Three jobs', { where: 'Finished: The third is done too.' }),
+    });
+    expect([without.status, without.status === 200 ? '' : JSON.stringify(without.body)]).toEqual([200, '']);
+    expect((await readOf(id)).agenda.whereWeAre).not.toContain('Not done');
+    const plain = await topics.finishAgenda(id as never, 'All three are done.', { requestId: 'fin-3d', by: 'f-fin-3' });
+    expect(plain).toEqual({ finished: true });
+    await topics.finishAgenda(id as never, 'The rest comes later.\n\nNot done: “Do the third job”.', {
+      requestId: 'fin-3e',
+      by: 'f-fin-3',
+    });
+    // So does a long one, whose words stand on a tab.
+    const long = 'The rest waits for the rain to stop. '.repeat(20).trim();
+    expect([await finish(long), await finish(long)]).toEqual([true, false]);
+    expect(JSON.stringify(await readOf(id))).toContain('Not done: “Do the third job”.');
   });
 
   test('an answered item keeps his answer and the Got it is the next round', async () => {

@@ -1,7 +1,6 @@
 import type { MarkdownDiffProps } from '@ferretry/app';
-import type { DiffModel, DiffOptions } from 'durian-markdown/diff';
+import type { DiffOptions } from 'durian-markdown/diff';
 import type { DiffViewOptions } from 'durian-markdown/diff/view';
-import { DiffCode } from './md-diff-code.tsx';
 import { DiffLink } from './md-diff-link.tsx';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 
@@ -41,31 +40,10 @@ export const viewOptions = (
   theme,
   loadMedia: async () => ({ refused: REFUSED }),
   urlPolicy: hypermediaUrlPolicy,
-  slots: { Link: DiffLink, Code: DiffCode },
+  slots: { Link: DiffLink },
   history: false,
   idPrefix: `fy-md-diff-${names}-`,
 });
-
-/**
- * A CHANGED ```mermaid DIAGRAM IS DRAWN IN BOTH VERSIONS. Durian has had no mermaid part since 0.7.0, so to it the fence is code and a change of
- * it is a line diff. Its rows are plain data, and it has one for a part that changed: the old one and the new one, each drawn. A changed diagram is
- * given that row; `DiffCode` draws the two. (Raw still shows the lines.)
- */
-export function withDiagramsDrawn(model: DiffModel): DiffModel {
-  const diagrams = (side: 'old' | 'new') =>
-    new Set(model.blocks[side].filter(block => block.kind === 'code' && block.name === 'mermaid').map(({ id }) => id));
-  const [before, after] = [diagrams('old'), diagrams('new')];
-  const drawn = new Set<string>();
-  const rows = model.rows.map((row): DiffModel['rows'][number] => {
-    if (row.op !== 'changed' || row.ws === true || !before.has(row.old) || !after.has(row.new)) return row;
-    drawn.add(row.old).add(row.new);
-    return { id: row.id, op: 'stacked', old: row.old, new: row.new, sourceLines: row.sourceLines };
-  });
-  if (drawn.size === 0) return model;
-  const asPart = (blocks: DiffModel['blocks']['old']) =>
-    blocks.map(block => (drawn.has(block.id) ? { ...block, kind: 'part' as const } : block));
-  return { ...model, rows, blocks: { old: asPart(model.blocks.old), new: asPart(model.blocks.new) } };
-}
 
 /**
  * HOW MUCH TEXT THE VIEWER MAY BE HANDED. The package caps blocks and lines, not characters, and a file of one long line (or of

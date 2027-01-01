@@ -4,7 +4,7 @@
  *
  * It decides nothing and reads nothing: the text, the version and where it stands come from outside, and so do its buttons (`actions`: beside
  * the version where the view is wide, at the foot where it is narrow). A document of one page is just its text. One of several gets the list of
- * its pages (`page-list.tsx`), a column at the left where the view is wide; where it is narrow, a row that stays in sight with a menu button,
+ * its pages (`page-list.tsx`), a column at the left where the text keeps its full width next to it; where it does not, a row that stays in sight with a menu button,
  * the page's name and "4 of 9", and the list as a panel from the left. Previous and Next stand at the end of each page. Wide and narrow are the
  * VIEW's own width, never the screen's. The root says which task, page and version is drawn (`data-doc-*`), so words taken from it can say
  * where they stand.
@@ -17,13 +17,12 @@ import {
   type HeadingRequest,
   type ProseTerm,
   ReferenceSurfaceProvider,
-  ShownWhole,
   useHeadingLanding,
   useReferenceSurface,
   WorkProse,
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
-import { everySignSeen, plainWords } from '@ferretry/std';
+import { plainWords } from '@ferretry/std';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import {
   type ReactNode,
@@ -39,12 +38,15 @@ import {
 import { formatTaskRef, letterForLetter } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
+import { useFootOver } from '../../hooks/use-foot-over.ts';
 import { knownLink, pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import type { PagePictures } from '../../hooks/use-page-pictures.ts';
 import { Prose } from './board-detail-sections.tsx';
-import { NO_PICTURES, PageBody } from './page-body.tsx';
+import { PageBody } from './page-body.tsx';
 import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
+import { WholeText } from '../whole-text.tsx';
+import { RunningTitle } from './running-title.tsx';
 
 export interface WorkDocumentPage {
   readonly id: string;
@@ -88,7 +90,7 @@ export interface WorkDocumentProps {
   /** The words after the version ("waiting for your yes"); absent: the version and the task alone. */
   readonly stateText?: string | undefined;
   /**
-   * The document's own title, first at the top; the version then goes on as a sentence, `stateText` its end ("Version 3 waits for your yes").
+   * The document's own title, on the line of the version ("version 3, Water the garden"); `stateText` then stands under them.
    * `null`: the host has the title above it already. Absent: the version names the task ("version 3 of &C12: waiting for your yes").
    */
   readonly title?: string | null;
@@ -232,6 +234,7 @@ export function WorkDocument({
   }, []);
   const end = useRef<HTMLSpanElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
+  useFootOver(buttons, actions !== undefined);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
@@ -271,7 +274,7 @@ export function WorkDocument({
     () =>
       shown?.markdown === undefined || shown.approved !== true
         ? shown?.markdown
-        : letterForLetter(shown.markdown, { link: live.written }),
+        : letterForLetter(shown.markdown, { link: live.written, beside: true }),
     [shown?.markdown, shown?.approved, live],
   );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
@@ -291,14 +294,16 @@ export function WorkDocument({
     shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
       prose
     ) : (
-      <ShownWhole
+      <WholeText
+        docKey={docKey}
         live={live}
         onShown={now => setStands(now ? docKey : null)}
-        plain={everySignSeen(shown.markdown)}
+        plain={shown.markdown}
+        terms={terms}
         written={written}
       >
         {prose}
-      </ShownWhole>
+      </WholeText>
     );
   useEndSeen(
     end,
@@ -322,6 +327,7 @@ export function WorkDocument({
   return (
     <div
       className="fy-work-doc"
+      data-comments={beside === undefined || beside === null ? undefined : ''}
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
@@ -332,17 +338,20 @@ export function WorkDocument({
       <div className="fy-work-doc__grid">
         {version === null ? null : (
           <div className="fy-work-doc__head">
-            {typeof title === 'string' ? <h2 className="fy-work-doc__title">{plainWords(title)}</h2> : null}
             <p className="fy-work-state" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
               <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
                 version {version}
               </span>
               {title === undefined
                 ? ` of ${formatTaskRef({ id: task })}${stateText === undefined ? '' : `: ${stateText}`}`
-                : stateText === undefined
+                : stateText === undefined || title !== null
                   ? null
                   : ` ${stateText}`}
             </p>
+            {typeof title === 'string' ? <RunningTitle title={plainWords(title)} /> : null}
+            {typeof title !== 'string' || stateText === undefined ? null : (
+              <p className="fy-work-state fy-work-doc__said">{stateText}</p>
+            )}
           </div>
         )}
         {note === undefined || note === null ? null : <div className="fy-work-doc__note">{note}</div>}
@@ -405,7 +414,7 @@ export function WorkDocument({
                     Reading {plainWords(shown.title)}…
                   </p>
                 ) : pageHref === undefined && !inParts ? (
-                  <Prose docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
+                  <Prose by="ferret" docKey={docKey} text={written} {...(terms === undefined ? {} : { terms })} />
                 ) : (
                   // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
                   <ReferenceSurfaceProvider surface={linked}>
@@ -420,13 +429,14 @@ export function WorkDocument({
                             setStands(now.whole ? docKey : null);
                             setLost({ of: docKey, pictures: { missing: now.missing, broken: now.broken } });
                           }}
-                          pictures={pictures ?? NO_PICTURES}
+                          pictures={pictures}
                           terms={terms}
                           waits={state === 'waits' || pictures === undefined}
                         />
                       ) : (
                         looked(
                           <WorkProse
+                            by="ferret"
                             className="fy-seg"
                             docKey={docKey}
                             fileKey={`page:${docKey}`}

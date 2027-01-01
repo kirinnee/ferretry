@@ -1,13 +1,13 @@
 /**
  * `fy render check <file|->` (r12 H6): the doccheck an agent can run on a message BEFORE sending it. Nothing runs it
- * automatically. It prints one `line N: message` per problem Durian's `check` finds plus the problems of every
- * `fy-render` fence, and exits 1 on any error, 0 otherwise.
+ * automatically. It prints one `line N: message` per problem Durian's `check` finds plus those of the fences only the app decides,
+ * and exits 1 on any error, 0 otherwise.
  */
 import { describe, expect, test } from 'bun:test';
 import { holdFences } from '../../../app/hypermedia/held-fence-parse.ts';
 import { MESSAGE_LIMITS } from '../../../app/hypermedia/limits.ts';
 import { checkMessage, findingLine } from '../../../cli/reading/check.ts';
-import { PART_LIMITS } from '../../../contract/durian-fences.ts';
+import { UNTRUSTED_LIMITS } from 'durian-markdown';
 import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
@@ -60,7 +60,7 @@ describe('fy render check', () => {
   });
 
   test('`-` reads standard input through the shell, and a missing argument is a usage error', async () => {
-    const { check, read, err } = harness({ '-': `${FENCE}fy-render\ntype: mermaid\n---\nflowchart TB\n${FENCE}\n` });
+    const { check, read, err } = harness({ '-': `${FENCE}interactive\n<p>no section</p>\n${FENCE}\n` });
     expect(await check(['-'])).toBe(1);
     expect(read).toEqual(['-']);
     expect(await check([])).toBe(2);
@@ -86,60 +86,52 @@ describe('fy render check', () => {
   });
 });
 
-describe('fy render check: fy-render fences (our host block)', () => {
-  const block = (...lines: string[]) => [`${FENCE}fy-render`, ...lines, FENCE].join('\n');
+describe('fy render check: an interactive part (our own)', () => {
+  const block = (...lines: string[]) => [`${FENCE}interactive`, ...lines, FENCE].join('\n');
 
-  test('a good block draws no problem', () => {
-    expect(checkMessage(block('type: mermaid', 'alt: Request flow', '---', 'flowchart TB', '  A --> B'))).toEqual([]);
+  test('a good one draws no problem, with a title too', () => {
+    expect(checkMessage(block('@html', '<p>1</p>', '@script', 'let n = 1;'))).toEqual([]);
+    expect(checkMessage(`${FENCE}interactive title="Rain"\n@html\n<p>1</p>\n${FENCE}\n`)).toEqual([]);
   });
 
-  test('a block with no alt says which line and why: it would render as a plain code fence', () => {
-    const text = `Intro\n\n${block('type: mermaid', '---', 'flowchart TB')}\n`;
-    const found = checkMessage(text);
+  test('one that is none says which line and why, in the words the app reads it by', () => {
+    const found = checkMessage(`Intro\n\n${block('<p>1</p>')}\n`);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ line: 3, level: 'error' });
-    expect(found[0]?.message).toContain('Missing required alt header');
+    expect(found[0]?.message).toContain('begins with a line @html');
+    expect(found[0]?.message).toContain('shown as plain code');
     expect(findingLine(found[0] as never)).toMatch(/^line 3: /u);
   });
 
-  test('a missing --- boundary, an unknown type and an oversize payload are each an error on the fence', () => {
-    expect(checkMessage(block('type: mermaid', 'alt: x', 'flowchart TB'))[0]?.message).toContain('--- boundary');
-    expect(checkMessage(block('type: hologram', 'alt: x', '---', 'x'))[0]?.message).toContain('Unknown fy-render type');
-    const huge = 'A'.repeat(20_001);
-    expect(checkMessage(block('type: mermaid', 'alt: x', '---', huge))[0]?.message).toContain('20,000');
+  test('a fence inside another fence is an example, not a part', () => {
+    expect(checkMessage(`\`\`\`\`markdown\n${block('x')}\n\`\`\`\`\n`)).toEqual([]);
   });
 
-  test('an svg that carries a script is refused with the sink’s own reason', () => {
-    const found = checkMessage(block('type: svg', 'alt: x', '---', '<svg viewBox="0 0 1 1"><script>1</script></svg>'));
-    expect(found).toHaveLength(1);
-    expect(found[0]?.level).toBe('error');
+  test('it is reported on the same line whatever the line ending (LF, CRLF, bare CR)', () => {
+    const lines = ['intro', '', `${FENCE}interactive`, 'x', FENCE, ''];
+    for (const eol of ['\n', '\r\n', '\r'])
+      expect(checkMessage(lines.join(eol)).map(each => ({ line: each.line, level: each.level }))).toEqual([
+        { line: 3, level: 'error' },
+      ]);
   });
+});
 
-  test('an info string with attributes is plain code, said as a warning that does not fail the check', () => {
-    const found = checkMessage(`${FENCE}fy-render notes\ntype: mermaid\n${FENCE}\n`);
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatchObject({ line: 1, level: 'warn' });
-    expect(found[0]?.message).toContain('plain code');
-  });
-
-  test('a fence inside another fence is an example, not a block', () => {
-    const text = `\`\`\`\`markdown\n${block('type: mermaid', '---', 'x')}\n\`\`\`\`\n`;
-    expect(checkMessage(text)).toEqual([]);
-  });
-
-  test('the same missing-alt block is reported on the same line whatever the line ending (LF, CRLF, bare CR)', () => {
-    const lines = ['intro', '', `${FENCE}fy-render`, 'type: mermaid', '---', 'flowchart TB', FENCE, ''];
-    const found = (eol: string) => checkMessage(lines.join(eol)).map(each => ({ line: each.line, level: each.level }));
-    expect(found('\n')).toEqual([{ line: 3, level: 'error' }]);
-    expect(found('\r\n')).toEqual([{ line: 3, level: 'error' }]);
-    expect(found('\r')).toEqual([{ line: 3, level: 'error' }]);
-  });
-
-  test('warnings alone leave the exit code 0 and are still printed', async () => {
-    const { check, out } = harness({ 'w.md': `${FENCE}fy-render notes\nx\n${FENCE}\n` });
-    expect(await check(['w.md'])).toBe(0);
-    expect(out.join('')).toContain('line 1: warning:');
-  });
+describe('fy render check: words the app draws as the code they are', () => {
+  for (const [word, instead] of [
+    ['mermaid', '`graph`'],
+    ['fy-render', '`interactive`'],
+  ] as const)
+    test(`a ${word} fence is a warning that names what to write, and the exit code stays 0`, async () => {
+      const text = `Intro\n\n${FENCE}${word}\nx --- y\n${FENCE}\n`;
+      const found = checkMessage(text);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatchObject({ line: 3, level: 'warn' });
+      expect(found[0]?.message).toContain('shown as plain code');
+      expect(found[0]?.message).toContain(instead);
+      const { check, out } = harness({ 'w.md': text });
+      expect(await check(['w.md'])).toBe(0);
+      expect(out.join('')).toContain('line 3: warning:');
+    });
 });
 
 describe('fy render check: parts the app does not draw, and the parts it does', () => {
@@ -180,7 +172,7 @@ describe('fy render check: parts the app does not draw, and the parts it does', 
   });
 
   test('a held fence does not hide a real error elsewhere in the message', async () => {
-    const text = `${FENCE}codewalk\nkind: bar\n${FENCE}\n\n${FENCE}fy-render\ntype: mermaid\n---\nflowchart TB\n${FENCE}\n`;
+    const text = `${FENCE}codewalk\nkind: bar\n${FENCE}\n\n${FENCE}interactive\nx\n${FENCE}\n`;
     const { check } = harness({ 'both.md': text });
     expect(await check(['both.md'])).toBe(1);
   });
@@ -225,34 +217,9 @@ describe('fy render check: a cited list of references', () => {
   });
 });
 
-describe('fy render check: a mermaid diagram’s steps', () => {
-  // The pinned parser reads `%% @step <title>` as a step (two make a stepped diagram); a bare `@step` line is one frame.
-  test('a bare @step inside a mermaid fence is a warning that names the real marker; `%% @step` is clean', async () => {
-    const bare = `${FENCE}mermaid\nflowchart LR\n@step First\n  A --> B\n@step Second\n  B --> C\n${FENCE}\n`;
-    const found = checkMessage(bare).filter(each => each.message.includes('@step'));
-    expect(found.map(each => each.line)).toEqual([3, 5]);
-    expect(found[0]).toMatchObject({ level: 'warn' });
-    expect(found[0]?.message).toContain('%% @step');
-    const { check, out } = harness({ 'bare.md': bare });
-    expect(await check(['bare.md'])).toBe(0);
-    expect(out.join('')).toContain('line 3: warning:');
-    const marked = `${FENCE}mermaid\nflowchart LR\n%% @step First\n  A --> B\n%% @step Second\n  B --> C\n${FENCE}\n`;
-    expect(checkMessage(marked)).toEqual([]);
-  });
-
-  test('a bare @step in an animation or a terminal is the right marker and is left alone', () => {
-    for (const part of ['animation', 'terminal'])
-      expect(
-        checkMessage(`${FENCE}${part}\n@step One\n$ ls\n@step Two\n${FENCE}\n`).filter(each =>
-          each.message.includes('@step'),
-        ),
-      ).toEqual([]);
-  });
-});
-
 describe('fy render check: a .dh.md file', () => {
   const terminal = `${FENCE}terminal\n$ bun test\n12 pass\n${FENCE}\n`;
-  const picture = `${FENCE}fy-render\ntype: svg\nalt: A dot\n---\n<svg viewBox="0 0 1 1"><circle r="1"/></svg>\n${FENCE}\n`;
+  const interactive = `${FENCE}interactive\n@html\n<p>1</p>\n${FENCE}\n`;
   const checked = async (path: string, text: string) => {
     const { check, out } = harness({ [path]: text });
     return { code: await check([path]), lines: out.join('').trim().split('\n') };
@@ -263,21 +230,15 @@ describe('fy render check: a .dh.md file', () => {
       expect(await checked(path, `# Run\n\n${terminal}`)).toEqual({ code: 0, lines: ['no problems found'] });
   });
 
-  test('a mermaid diagram alone is a part: the file is clean', async () => {
-    const diagram = `${FENCE}mermaid\nflowchart TB\n  A --> B\n${FENCE}\n`;
-    expect(await checked('flow.dh.md', `# Flow\n\n${diagram}`)).toEqual({ code: 0, lines: ['no problems found'] });
+  test('an interactive part alone is a part, and is as fine in a file as in a message', async () => {
+    for (const path of ['run.dh.md', 'message.md', '-'])
+      expect(await checked(path, `# Run\n\n${interactive}`)).toEqual({ code: 0, lines: ['no problems found'] });
   });
 
-  test('an fy-render block is a problem on its line, a good one too; in a message the same block is fine', async () => {
-    const text = `# Run\n\n${terminal}\n${picture}`;
-    expect(await checked('run.dh.md', text)).toEqual({
-      code: 1,
-      lines: [
-        'line 8: an fy-render block in a file is shown as code; keep it for a chat message or a page (a topic, an agenda item, a design)',
-      ],
-    });
-    expect(await checked('message.md', text)).toEqual({ code: 0, lines: ['no problems found'] });
-    expect(await checked('-', text)).toEqual({ code: 0, lines: ['no problems found'] });
+  test('a mermaid fence is no part: with it alone the file should be a plain .md', async () => {
+    const found = await checked('flow.dh.md', `# Flow\n\n${FENCE}mermaid\nflowchart TB\n  A --> B\n${FENCE}\n`);
+    expect(found.code).toBe(1);
+    expect(found.lines.join('\n')).toContain('name it .md');
   });
 
   test('with no part it should be a plain .md, and a plain .md with none is fine', async () => {
@@ -296,7 +257,7 @@ describe('fy render check: a .dh.md file', () => {
     expect((await checked('numbers.dh.md', `# Numbers\n\n${chart('kind: bar')}`)).code).toBe(1);
   });
 
-  test('a chart and an animation are held to what the app draws', async () => {
+  test('a chart and an animation are held to Durian’s own caps for text nobody reviewed, as the app holds them', async () => {
     const block = (word: string, body: readonly string[]): string =>
       `${[`${FENCE}${word}`, ...body, FENCE].join('\n')}\n`;
     const steps = (count: number): string =>
@@ -305,19 +266,36 @@ describe('fy render check: a .dh.md file', () => {
         '@start Still.',
         ...Array.from({ length: count }, (_, at) => `@step ${String(at)}.\nhighlight a`),
       ]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps))).toEqual([]);
-    expect(checkMessage(steps(PART_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 60');
-    const values = (count: number): string =>
+    // One as long as that is told to say itself in fewer words for an agent, and is not refused.
+    expect(
+      checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps)).filter(each => /the limit is \d/u.test(each.message)),
+    ).toEqual([]);
+    expect(checkMessage(steps(UNTRUSTED_LIMITS.maxAnimSteps + 1))[0]?.message).toContain('the limit is 200');
+    const lines = (count: number): string =>
       block('chart', [
         'kind: line',
         'let:',
-        `  a: range(1,${String(count)})`,
+        '  a: range(1,1000)',
         'x: a',
         'series:',
-        '  - { name: s, data: a }',
+        ...Array.from({ length: count }, (_, at) => `  - { name: s${String(at)}, data: a }`),
       ]);
-    expect(checkMessage(values(100))).toEqual([]);
-    expect(checkMessage(values(PART_LIMITS.maxChartPoints + 1))[0]?.message).toContain('1,000');
+    // The places along its foot count as values too. One just below is drawn, after a press.
+    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000 - 1)).map(each => each.level)).toEqual(['warn']);
+    expect(checkMessage(lines(UNTRUSTED_LIMITS.maxChartPoints / 1_000))[0]?.message).toContain('the limit is 5,000');
+  });
+
+  test('a chart so big that a reader has to press for it is a warning with its line, in a fold too, and one below that is none', () => {
+    const chart = (values: number): string =>
+      `${FENCE}chart\nkind: pie\nlet:\n  a: range(1,${String(values)})\nx: a\nseries:\n  - { name: s, data: a }\n${FENCE}`;
+    expect(checkMessage(chart(250))).toEqual([]);
+    const told =
+      'This chart has 251 points and may take a while. A reader has to press "Draw it" to see it; make it smaller, and it is drawn by itself';
+    expect(checkMessage(`Words.\n\n${chart(251)}`)).toEqual([{ line: 3, level: 'warn', message: told }]);
+    expect(checkMessage(`:::human llm=none\n${chart(251)}\n:::`).map(each => each.message)).toEqual([told]);
+    expect(checkMessage(`:::tabs\n#### One\n${chart(251)}\n#### Two\nWords.\n:::`).map(each => each.message)).toEqual([
+      told,
+    ]);
   });
 
   test('past the cap it says it was not checked, not that the file is shown as text', async () => {
@@ -328,7 +306,7 @@ describe('fy render check: a .dh.md file', () => {
 
 describe('fy render check: input bounds', () => {
   const cap = MESSAGE_LIMITS.maxInputBytes;
-  const badBlock = `${FENCE}fy-render\ntype: mermaid\n---\nflowchart TB\n${FENCE}\n`;
+  const badBlock = `${FENCE}interactive\nx\n${FENCE}\n`;
 
   test('a file and standard input are both read with a bound of one byte past the cap, never whole', async () => {
     const { check, limits } = harness({ 'a.md': 'hello\n', '-': 'hello\n' });
@@ -353,27 +331,26 @@ describe('fy render check: input bounds', () => {
   });
 
   test('a message exactly at the cap is still read and scanned', () => {
-    const text = `${badBlock}${'a'.repeat(cap - badBlock.length)}`;
-    expect(new TextEncoder().encode(text).length).toBe(cap);
-    expect(checkMessage(text).map(found => found.message)).toEqual([expect.stringContaining('alt')]);
+    // The block's word is two letters longer for the reader, and a line end is added: a message that leaves room for them.
+    const text = `${badBlock}${'a'.repeat(cap - badBlock.length - 8)}`;
+    expect(checkMessage(text).map(found => found.message)).toEqual([expect.stringContaining('@html')]);
   });
 
   describe('a byte order mark (2312 L138)', () => {
     const BOM = '\u{feff}';
-    const noAlt = `${FENCE}fy-render\ntype: mermaid\n---\nflowchart TB\n${FENCE}\n`;
 
-    test('a small BOM-prefixed message whose first fence has no alt is reported on line 1, like the same text without it', () => {
-      const plain = checkMessage(noAlt).map(found => ({ line: found.line, level: found.level }));
+    test('a small BOM-prefixed message whose first fence is no part is reported on line 1, like the same text without it', () => {
+      const plain = checkMessage(badBlock).map(found => ({ line: found.line, level: found.level }));
       expect(plain).toEqual([{ line: 1, level: 'error' }]);
-      const marked = checkMessage(`${BOM}${noAlt}`);
+      const marked = checkMessage(`${BOM}${badBlock}`);
       expect(marked.map(found => ({ line: found.line, level: found.level }))).toEqual(plain);
-      expect(marked[0]?.message).toContain('Missing required alt header');
+      expect(marked[0]?.message).toContain('@html');
     });
 
     test('a BOM-prefixed file exits 1 and names the problem; it never answers "no problems found"', async () => {
-      const { check, out } = harness({ 'bom.md': `${BOM}${noAlt}` });
+      const { check, out } = harness({ 'bom.md': `${BOM}${badBlock}` });
       expect(await check(['bom.md'])).toBe(1);
-      expect(out.join('')).toMatch(/^line 1: .*alt/u);
+      expect(out.join('')).toMatch(/^line 1: .*@html/u);
     });
 
     test('the cap counts the bytes read, the mark included: cap-2 characters behind a mark are cap+1 bytes', () => {
@@ -385,7 +362,7 @@ describe('fy render check: input bounds', () => {
     });
 
     test('only ONE leading mark is dropped: a second one is text, and no fence is found behind it', () => {
-      expect(checkMessage(`${BOM}${BOM}${noAlt}`)).toEqual([]);
+      expect(checkMessage(`${BOM}${BOM}${badBlock}`)).toEqual([]);
     });
   });
 });
@@ -398,11 +375,11 @@ describe('fy render check: terminal-safe output', () => {
   );
 
   test('control bytes from the message never reach the terminal: they are shown as escapes', async () => {
-    const hostile = `${FENCE}fy-render \u001b]0;pwned\u0007 \u001b[2J\u009b31m ‮\n---\n${FENCE}\n`;
+    const hostile = `${FENCE}stats\nBeds "12" change=\u001b]0;pwned\u0007\u001b[2J\u009b31m‮\n${FENCE}\n`;
     const { check, out } = harness({ 'h.md': hostile });
     await check(['h.md']);
     const printed = out.join('').replace(/\n$/u, '');
-    expect(CONTROL.test(printed)).toBe(false);
+    for (const line of printed.split('\n')) expect(CONTROL.test(line)).toBe(false);
     expect(printed).toContain('\\u{1b}');
   });
 

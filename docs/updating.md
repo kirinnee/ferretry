@@ -139,6 +139,12 @@ button and `fy update` take it, with the copy and the way back of every update.
 Every preview is `5.0.0`, so a version says nothing. Each program carries the time of the commit it was built from (`BUILD_TIME`), and
 `preview.txt` names the same number as `stamp=`: a computer is behind when that one is greater than its own.
 
+**The number a person sees** is the first word of `config/public-versions.txt`: one line for each public version, newest first,
+`<number> | <time it came out, or - while it is not out> | <title>`. Whoever puts a version out adds its line on top and the time of the one before. Every
+build reads the file: the programs and the app carry the number, `preview.txt` names it as `number=`, and "What's new" shows the list. Settings ›
+Updates, and the computer's first page, name the version that runs and the one that waits; `/v1/update-door` says both as `runs` and `newest`, which an
+older computer leaves out. Nothing compares this number. A release carries none: it goes by its own.
+
 - **Who follows the preview:** a program built as one (`FY_RELEASE_TAG=v5-preview`, `PREVIEW_BUILD`), or a Nix profile entry whose own address names the
   branch `rebuild/preview`. A release build never does, neither in the app nor in `fy update`.
 - **What it trusts:** GitHub over TLS and the checksums there, no signature. A Nix entry trusts the
@@ -732,7 +738,7 @@ directly: Antigravity, OpenCode, Copilot, dsh, Ferretry Free and Strict.** Each 
 outlives the daemon, and the new daemon reads on where the old one stopped. Kiro, every agent spoken to directly on a Mac, and one on a
 disk that cannot give space back (a file with a hole in it) are children of the daemon: they lose the turn they are in, their chat says
 so, and the conversation stays. The daemon's log names such a disk when an agent starts on it. "Update now" goes ahead with one sentence
-saying which is which (`RESTART_AND_FERRETS` in `packages/std`).
+saying that ferrets keep working and who loses the answer it is writing (`RESTART_AND_FERRETS` in `packages/std`: "Your ferrets keep working. Only Ferretry itself is away for about a minute.", then the Kiro sentence, which names a Mac too because no place knows the computer; the callsigns of the ferrets that lose their turn need the update view to carry them, and are not said yet).
 
 **The same holds for `fy daemon stop`:** the ferrets that go on keep working, and spending, with no Ferretry there. To end one, stop the
 ferret first (`fy stop`), then the daemon.

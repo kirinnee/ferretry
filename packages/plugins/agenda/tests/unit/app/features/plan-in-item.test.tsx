@@ -648,9 +648,9 @@ describe('the documents of the task an item is about', () => {
   const WAITS = { task: 'F12', version: 4, newest: 4, canApprove: true, whole: true, asks: 'A10' };
   const COST = { id: 'cost', title: 'Cost', body: 'Two pots of paint.' };
 
-  it('stand as tabs by themselves, in the order they were written; the one the yes is for is open, and there once', async () => {
+  it('stand as tabs by themselves, in the order they were written, behind the one the yes is for, which is open and there once', async () => {
     const spec = await open({ documents: ALL, tabs: [...COPY, COST] });
-    expect(spec.tabs()).toEqual(['Now', 'From discovery', 'Discovery', 'Design', '> Spec', 'Plans', 'Cost']);
+    expect(spec.tabs()).toEqual(['Now', '> Spec', 'Cost', 'From discovery', 'Discovery', 'Design', 'Plans']);
     await click(spec.root, '[data-item-tab="work:F12:plans"]');
     await settle();
     expect(spec.given.at(-1)).toMatchObject({ kind: 'plans', task: 'F12' });
@@ -662,7 +662,7 @@ describe('the documents of the task an item is about', () => {
       documents: ALL.slice(0, 3),
       says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
     });
-    expect(design.tabs()).toEqual(['Now', 'From discovery', 'Discovery', '> Design']);
+    expect(design.tabs()).toEqual(['Now', '> Design', 'From discovery', 'Discovery']);
     expect(design.yes()?.disabled).toBe(false);
   });
 
@@ -678,6 +678,15 @@ describe('the documents of the task an item is about', () => {
     await hear(null);
     expect(tabs()).toEqual(['Now', '> Cost']);
     expect(root.textContent).toContain('Two pots of paint.');
+  });
+
+  it('move no tab that stands when they are heard of later', async () => {
+    const { tabs, hear } = await open({ tabs: [...COPY, COST] });
+    const before = tabs();
+    expect(before).toEqual(['Now', '> Spec', 'Cost']);
+    await hear(ALL);
+    expect(tabs().slice(0, before.length)).toEqual(before);
+    expect(tabs().slice(before.length)).toEqual(['From discovery', 'Discovery', 'Design', 'Plans']);
   });
 
   it('never stand twice, and a ferret’s own tab of the same name does not take the place of the real one', async () => {
@@ -733,7 +742,7 @@ describe('the documents of the task an item is about', () => {
   it('are read from the Discovery the task came from, where they are its', async () => {
     const theirs = [ALL[0], { ...ALL[2], task: 'F3' }, ALL[3]];
     const { root, tabs, given } = await open({ documents: theirs, tabs: COPY });
-    expect(tabs()).toEqual(['Now', 'From discovery', 'Design', '> Spec']);
+    expect(tabs()).toEqual(['Now', '> Spec', 'From discovery', 'Design']);
     await click(root, '[data-item-tab="work:F3:design"]');
     await settle();
     // To read, not to approve: the yes of this item is for the spec.

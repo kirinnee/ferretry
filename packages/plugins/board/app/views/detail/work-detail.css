@@ -1,5 +1,6 @@
 /* ONE DOCUMENT OF THE WORK (work-document.tsx). Narrow (a phone, the column beside a chat): version, what is asked, the row with the menu button, the
-   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version and the pages as a column at the left. The width is the VIEW's own. */
+   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version. Wider, where the text keeps 640px
+   next to it (880px, and 1160px with comments beside the page): the pages as a column at the left. The width is the VIEW's own. */
 .fy-work-doc {
   min-width: 0;
   container-type: inline-size;
@@ -238,11 +239,61 @@
   overflow-y: auto;
   gap: 0 var(--gap-md);
 }
+/* The version, the title beside it, and under both what is said of the version. */
+.fy-work-doc__head:has(> .fy-work-doc__title) {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
 .fy-work-doc__title {
-  margin: 0 0 var(--gap-xs);
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
   font-size: var(--text-display);
   font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+}
+.fy-work-doc__title-words {
+  display: inline-block;
+}
+.fy-work-doc__said {
+  flex: 1 0 100%;
+}
+/* Narrow: a title that does not fit gives way (its place stays, so nothing moves). */
+@container (max-width: 639.98px) {
+  .fy-work-doc__title[data-runs] {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-work-doc__title[data-runs] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+  }
+  .fy-work-doc__title[data-runs] > .fy-work-doc__title-words {
+    animation: fy-work-doc-title var(--fy-run-seconds, 12s) ease-in-out infinite alternate;
+  }
+  .fy-work-doc__title[data-runs]:hover > .fy-work-doc__title-words {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-work-doc__title {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+@keyframes fy-work-doc-title {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(calc(-1 * var(--fy-run-distance, 0px)));
+  }
 }
 /* The end of a page's text (it takes no room), and the line beside a part that changed since it was read: over the edge, so nothing moves. */
 .fy-work-doc__end {
@@ -373,6 +424,20 @@
     grid-row: 1;
     grid-column: 2;
   }
+  .fy-work-doc__bar {
+    grid-column: 1 / -1;
+  }
+  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
+  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+}
+/* THE PAGES AS A COLUMN, only where the text keeps its width: 13rem of names, the gap, 640px of text. Under that the row with the menu button stands. */
+@container (min-width: 880px) {
   .fy-work-doc[data-pages] .fy-work-doc__grid {
     grid-template-columns: 13rem minmax(0, 1fr) auto;
     column-gap: calc(var(--space-unit) * 6);
@@ -390,12 +455,7 @@
   .fy-work-doc[data-pages] .fy-work-doc__main {
     grid-column: 2 / -1;
   }
-  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
-  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
-    grid-column: 1 / -1;
-  }
-  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
-    grid-row: auto;
+  .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__head {
     grid-column: 1 / -1;
   }
   .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__actions {
@@ -418,6 +478,32 @@
     align-self: start;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+}
+
+/* With comments beside the page there is room for one column only: the comments keep theirs and the pages stay behind the menu button. */
+@container (min-width: 880px) and (max-width: 1159.98px) {
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--gap-md);
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__head {
+    grid-column: 1;
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__actions {
+    grid-column: 2;
+  }
+  .fy-work-doc[data-pages][data-comments] .fy-work-doc__main {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-pages][data-comments][data-foot='always'] :is(.fy-work-doc__head, .fy-work-doc__actions) {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-comments] .fy-work-doc__bar {
+    display: flex;
+  }
+  .fy-work-doc[data-comments] .fy-work-doc__pages {
+    display: none;
   }
 }
 
@@ -621,9 +707,31 @@
   font-size: var(--text-sm);
 }
 
+/* The pieces of a text that is drawn piece by piece (whole-text.tsx). Each is a text of its own, which keeps no room over its first line: what stands
+   between two paragraphs, and over a heading, is said here. */
+[data-shown-whole='pieces'] > [data-shown-whole] + [data-shown-whole] {
+  margin-top: var(--flow-paragraph);
+}
+[data-shown-whole='pieces']
+  > [data-shown-whole]
+  + [data-shown-whole]:has(:is(.dh-doc, .md) > :is(h1, h2, h3, h4):first-child) {
+  margin-top: 1.6em;
+}
+/* A piece of the text that is for one reader only: whoever says yes sees it, and for whom it is. */
+.fy-page-for {
+  margin: var(--gap-md) 0;
+  border-left: 3px solid var(--border);
+  padding-left: var(--gap-md);
+}
+.fy-page-for__name {
+  margin: 0 0 var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 /* A drawing or a picture on a page of a design, and what stands behind it (page-body.tsx). */
 .fy-page-drawing,
 .fy-page-picture {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -631,7 +739,21 @@
   gap: var(--gap-xs);
   margin: var(--gap-md) 0;
 }
-.fy-page-drawing > :first-child {
+.fy-page-drawing {
+  gap: 0;
+}
+/* Text side by side begins with words, with no frame of its own: they start under the half of the sign that stands inside. */
+.fy-page-drawing:has(.columns) {
+  padding-top: var(--gap-md);
+}
+/* A sentence begins with words too: its first line ends before the sign, and no other line gives up any of its width. */
+.fy-page-sentence .fy-seg::before {
+  float: right;
+  width: calc(24px + var(--gap-sm) * 2);
+  height: var(--gap-md);
+  content: '';
+}
+:is(.fy-page-drawing, .fy-page-picture[data-page-file]) > :first-child {
   align-self: stretch;
 }
 .fy-page-picture > img {
@@ -661,19 +783,59 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-button.fy-page-source__name {
-  min-height: var(--control-h);
+/* On the upper edge of the drawing, half outside it: over nothing the drawing says, and with no line of its own. It is as small on a phone, where every
+   button would be 44 px: a finger's room lies around it, unseen. */
+.fy-page-source .fy-page-source__sign {
+  position: absolute;
+  z-index: 1;
+  top: -12px;
+  right: var(--gap-sm);
+  display: grid;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+}
+/* A finger needs more room than the sign shows. */
+.fy-page-source__sign::after {
+  position: absolute;
+  inset: -11px;
+  content: '';
+}
+:is(.fy-page-drawing, .fy-page-picture):is(:hover, :focus-within) .fy-page-source .fy-page-source__sign,
+.fy-page-source .fy-page-source__sign[aria-expanded='true'] {
+  opacity: 1;
+}
+/* Folded, it is the sign alone, so nothing under the drawing makes room for it. */
+.fy-page-source[data-source='folded'] {
+  display: contents;
+}
+.fy-page-source__says {
+  justify-self: start;
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
+  color: var(--muted);
   font-size: var(--text-sm);
+  text-align: start;
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
 }
-@media (pointer: coarse) {
-  button.fy-page-source__name {
-    min-height: 44px;
+.fy-page-source__text {
+  margin-top: var(--gap-xs);
+}
+/* Nothing hovers there: the sign is always in sight. */
+@media (hover: none) {
+  .fy-page-source .fy-page-source__sign {
+    opacity: 1;
   }
 }

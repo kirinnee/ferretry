@@ -55,13 +55,13 @@
 
   Hypermedia: to teach, explain or compare anything not simple, show it instead. Inline: never publish a page or link unless asked.
   Explainers are ADHD-friendly: answer first, one idea per line, plain words, bold only the key point, an example per point. Make it interactive: a visual the reader changes (sliders, toggles) that redraws live, no steppers; gentle motion (prefers-reduced-motion).
-  Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files. Parts are fences: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```mermaid; `@step <caption>` lines give a part steps (mermaid: `%% @step <caption>`); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.
-  - mermaid: flowchart TB, sequenceDiagram: top-down, short labels; auto-themed: no %%{init}%% or colours.
-  - Charts, svg, interactive html, maps, media, live tasks: a fence named exactly fy-render: `type: chart|svg|html|map|image|video|audio|pdf|lottie|task|board`, `alt: <one line>`, `---`, then the payload.
-  - chart (fy-render only): YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; no colours.
+  Write Durian Markdown (= dh.md = dmd) everywhere: chat, agenda, topics, tasks, files. Parts are fences, drawn on every page: ```terminal, ```filetree, ```editor, ```tierlist, ```alignment, ```graph, ```sequence, ```state, ```chart; `@step <caption>` lines give a part steps (no graph, no chart); `:::human` is for people, `:::llm` after a part for an agent. A new file with a part is `<name>.dh.md`, else `.md`; README, AGENTS.md stay.
+  - graph: `a -> b`; sequence: `a -> b: text`; state: `a -> b`, the event in quotes: short labels, no colours.
+  - Picture: `![what it shows](media:name.png)` or `(@path)`, a file of yours; also `audio`, `video`, `pdf`.
+  - chart: YAML {kind: bar|line|area|pie|…, x: […], series: [{name, data}]}; `controls` and `let` make sliders that redraw it.
   References are plain text, never links: `:agent @file &F12 ^A3 #T12 +project /skill $skill %terminal:dev %browser:app`.
   Every spec: `fy render guide <part>`. Before sending: `fy render check <file|->`.
-  fy-render draws in chat, Queue panel, item and topic tabs, tasks (chart, svg, lottie, still html, inline image); never in files, docs, commits.'; fi
+  A script of your own, for what no part does: ```interactive with `@html`, `@css`, `@script`.'; fi
     if [ "${FY_PACK:-0}" = 1 ]; then _fy_sections="$_fy_sections"'
 
   Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.

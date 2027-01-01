@@ -4,6 +4,7 @@ import {
   type LayoutOverrides,
   LayoutOverridesSchema,
   LayoutSchema,
+  withLaterPanels,
 } from '@ferretry/plugin-layouts/contract';
 import { isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './slots.ts';
 
@@ -174,7 +175,10 @@ export function chooseLayout(candidates: readonly unknown[], installed: Installe
     const layout = withCurrentPanelIds(parsed.data);
     const issues = checkLayout(layout, installed);
     if (issues.length === 0) {
-      return firstRefusal === undefined ? { kind: 'applied', layout } : { kind: 'refused', layout, ...firstRefusal };
+      const shown = withLaterPanels(layout);
+      return firstRefusal === undefined
+        ? { kind: 'applied', layout: shown }
+        : { kind: 'refused', layout: shown, ...firstRefusal };
     }
     firstRefusal ??= { refused: layout.id, issues };
   }

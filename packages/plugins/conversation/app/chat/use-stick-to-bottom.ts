@@ -9,7 +9,8 @@
  *     growing in place, a block laying out late, a fresh pane capture) pins to the tail before paint,
  *     by plain assignment: a smooth animation restarted on every delta IS the bounce.
  *   DETACHED — the reader scrolled up, with an input event to prove it was them. Nothing here writes
- *     `scrollTop` again until they come back within reach of the bottom or press "jump to latest".
+ *     `scrollTop` again until they come back within reach of the bottom or press "jump to latest",
+ *     but for one reason: rows above them got another height, and their line is put back (`reading-line.ts`).
  *   OPENED — a new `resetKey` (another session, or a deliberate return such as a send) lands at the
  *     tail and follows, now and again next frame.
  *
@@ -20,6 +21,8 @@
 
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type ChatScroll, type ChatScrollSlot, restorableTop } from '@ferretry/app';
+import { lineMoved, pressedLine, type ReadingLine, readingLine, unscrolled } from './reading-line.ts';
+import { offFromKept, rowsInView } from './rows-in-view.ts';
 import {
   followPinBlocked,
   gapFromBottom,
@@ -27,6 +30,8 @@ import {
   scrollIsByReader,
   scrollVerdict,
   TRANSCRIPT_SCROLL_KEYS,
+  TRANSCRIPT_UP_KEYS,
+  turnsUp,
 } from './transcript-follow.ts';
 import { TOUCH_SELECTION_RELEASE_SETTLE_MS } from '@ferretry/app/ui';
 
@@ -50,6 +55,8 @@ export interface StickToBottomOptions {
 const READING_RESTORE_PATIENCE_MS = 4_000;
 /** How long the reader's position settles before it is written: a fling is one write, not hundreds. */
 const READING_WRITE_SETTLE_MS = 150;
+/** The chat is still moving this long after its last step: a write now would stop a fling, so the line is only looked at again. */
+const SCROLL_REST_MS = 150;
 
 export interface StickToBottom {
   readonly viewportRef: MutableRefObject<HTMLDivElement | null>;
@@ -66,6 +73,8 @@ export interface StickToBottom {
    * tail never toggles it). A host renders the pill from this and keeps its box the same either way.
    */
   readonly jumpShown: boolean;
+  /** The rows that stood in view when the chat was left, by name, where it opens further up: they are to be drawn first. */
+  readonly leftAt: readonly string[];
   /** A virtual piece changed its measured layout without changing the rows. Preserve follow before paint. */
   readonly layoutChanged: () => void;
   readonly onScroll: () => void;
@@ -90,6 +99,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const saved = memory?.read() ?? null;
     opening.current = saved !== null && !saved.atLatest ? saved : null;
   }
+  const [leftAt] = useState(() => opening.current?.rows?.map(({ row }) => row) ?? []);
   /** The reset key the view opened under: only that open restores; every later key is a return. */
   const openKey = useRef(resetKey);
   const following = useRef(opening.current === null);
@@ -104,6 +114,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const gap = useRef(0);
   /** performance.now() of the last discrete input on the viewport. */
   const intentAt = useRef(Number.NEGATIVE_INFINITY);
+  /** Whether that input says itself that it leads up. */
+  const turnedUp = useRef(false);
   /** A pointer held on the viewport, latched for the whole gesture (a scrollbar drag, a finger). */
   const pointerHeld = useRef(false);
   const repinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,17 +124,30 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const memoryRef = useRef(memory);
   memoryRef.current = memory;
   /** A saved reading position still waiting for content tall enough to hold it. */
-  const pendingRestore = useRef<number | null>(opening.current?.top ?? null);
+  const pendingRestore = useRef<ChatScroll | null>(opening.current);
+  /** What waits to be written: where the reader was at the last look, and for which chat. */
+  const place = useRef<{ readonly chat: ChatScrollSlot; readonly at: ChatScroll } | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const layoutFrame = useRef<number | undefined>(undefined);
+  /** The line of a reader further up, as of the last scroll or the last layout. */
+  const line = useRef<ReadingLine | null>(null);
+  /** performance.now() of the last step the chat did not make itself. */
+  const movedAt = useRef(Number.NEGATIVE_INFINITY);
 
   /** Writes where the reader is, once the movement settles. */
   const record = useCallback((element: HTMLElement) => {
     if (memoryRef.current === undefined) return;
+    const rows = following.current
+      ? []
+      : rowsInView(element).map(({ row, at }) => ({ row: row.dataset.transcriptRow ?? '', at }));
+    place.current = {
+      chat: memoryRef.current,
+      at: { top: element.scrollTop, atLatest: following.current, ...(rows.length === 0 ? {} : { rows }) },
+    };
     if (writeTimer.current !== null) clearTimeout(writeTimer.current);
     writeTimer.current = setTimeout(() => {
       writeTimer.current = null;
-      memoryRef.current?.write({ top: element.scrollTop, atLatest: following.current });
+      place.current?.chat.write(place.current.at);
     }, READING_WRITE_SETTLE_MS);
   }, []);
 
@@ -130,6 +155,17 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     lastScrollTop.current = element.scrollTop;
     prevScrollHeight.current = element.scrollHeight;
     prevClientHeight.current = element.clientHeight;
+  }, []);
+
+  const scrollTo = useCallback((top: number): void => {
+    const element = viewportRef.current;
+    if (element === null) return;
+    const held = line.current !== null && unscrolled(element, line.current) ? line.current : null;
+    element.scrollTop = top;
+    lastScrollTop.current = element.scrollTop;
+    // Each step the chat makes holds the line: where it is to stand stays what it was. A browser rounds each step, and a hundred steps would be a
+    // hundred roundings.
+    if (held !== null) line.current = { ...held, scrollTop: element.scrollTop };
   }, []);
 
   /** Re-decides the pill from where the reader is; a state write only when the answer changes. */
@@ -159,17 +195,27 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   /**
    * Puts a saved reading position back once the content can hold it. `final` takes the nearest offset
    * instead: the content has had its chance to arrive.
+   *
+   * The rows that stood in view are asked first. What lies above them may be of another height than it was: a chat that was left before its older
+   * rows were drawn kept only an estimated room for them.
    */
   const restore = useCallback(
     (final: boolean): void => {
       const element = viewportRef.current;
       const saved = pendingRestore.current;
       if (element === null || saved === null) return;
-      const target = restorableTop(saved, element, final);
+      const off = saved.rows === undefined ? undefined : offFromKept(element, saved.rows);
+      const target = restorableTop(
+        off === undefined ? saved.top : Math.max(0, element.scrollTop + off),
+        element,
+        final,
+      );
       if (target === undefined) return;
       pendingRestore.current = null;
       element.scrollTop = target;
       remember(element);
+      // At once: the browser tells of this step a picture later, and the mouse may rest on a message above, whose time comes in between.
+      line.current = readingLine(element);
       gap.current = gapFromBottom(element);
     },
     [remember],
@@ -191,7 +237,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       following.current = false;
       setDetached(true);
       setJumpShown(true);
-      pendingRestore.current = saved.top;
+      pendingRestore.current = saved;
       restore(false);
       const deadline = setTimeout(() => restore(true), READING_RESTORE_PATIENCE_MS);
       return () => clearTimeout(deadline);
@@ -216,8 +262,8 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (writeTimer.current === null) return;
       clearTimeout(writeTimer.current);
       writeTimer.current = null;
-      // The scroller has already left the document here, so its last OBSERVED offset is what is written.
-      memoryRef.current?.write({ top: lastScrollTop.current, atLatest: following.current });
+      // The scroller has already left the document here, so what was last OBSERVED is what is written.
+      place.current?.chat.write(place.current.at);
     },
     [],
   );
@@ -231,9 +277,12 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const element = viewportRef.current;
     const view = globalThis.window;
     if (element === null || view === undefined) return;
-    const mark = (): void => {
+    const mark = (up = false): void => {
       intentAt.current = performance.now();
+      turnedUp.current = up;
     };
+    const wheel = (event: WheelEvent): void => mark(turnsUp(event, element));
+    const drag = (): void => mark();
     const down = (event: Event): void => {
       if (!(event.target instanceof Node) || !element.contains(event.target)) return;
       pointerHeld.current = true;
@@ -258,7 +307,9 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true) return;
       // Enter on something in the chat is a press like a finger's: where it leads, the reader went.
       const isPress = event.key === 'Enter' && target !== null && element.contains(target);
-      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark();
+      // Up in a menu or in another list of the page is no way up in the chat.
+      const ours = !(target instanceof Node) || target === document.body || element.contains(target);
+      if (isPress || TRANSCRIPT_SCROLL_KEYS.has(event.key)) mark(ours && TRANSCRIPT_UP_KEYS.has(event.key));
     };
     // A screen reader and a voice press by a click alone, with no finger and no key before it: where it leads, the reader went too.
     const click = (event: Event): void => {
@@ -267,18 +318,19 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     const passive = { passive: true } as const;
     const capture = { passive: true, capture: true } as const;
     const presses = ['touchstart', 'pointerdown'] as const;
-    const moves = ['wheel', 'touchmove'] as const;
     const releases = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur'] as const;
     // A descendant's capture handler can commit layout before the event reaches this viewport.
     // Latch at the window first, so that commit cannot pin under the reader's finger.
     for (const type of presses) view.addEventListener(type, down, capture);
-    for (const type of moves) element.addEventListener(type, mark, passive);
+    element.addEventListener('wheel', wheel, passive);
+    element.addEventListener('touchmove', drag, passive);
     for (const type of releases) view.addEventListener(type, up, passive);
     view.addEventListener('click', click, capture);
     view.addEventListener('keydown', key, passive);
     return () => {
       for (const type of presses) view.removeEventListener(type, down, true);
-      for (const type of moves) element.removeEventListener(type, mark);
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('touchmove', drag);
       for (const type of releases) view.removeEventListener(type, up);
       view.removeEventListener('click', click, true);
       view.removeEventListener('keydown', key);
@@ -307,10 +359,20 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   useEffect(() => {
     const element = viewportRef.current;
     if (element === null || typeof ResizeObserver === 'undefined') return;
+    // After the layout and before the picture. A browser that holds the line itself has scrolled by now, and nothing is left to do.
+    const hold = (): void => {
+      const still =
+        !pinBlockedNow(element, pointerHeld.current) && performance.now() - movedAt.current >= SCROLL_REST_MS;
+      const held = still && line.current !== null && unscrolled(element, line.current) ? line.current : null;
+      const moved = held === null ? undefined : lineMoved(element, held);
+      if (held === null || moved === undefined) line.current = readingLine(element);
+      else if (Math.abs(moved) >= 1) scrollTo(element.scrollTop + moved);
+    };
     const observer = new ResizeObserver(() => {
       if (following.current) pin();
       else {
         restore(false);
+        hold();
         gap.current = gapFromBottom(element);
         showJump(true, gap.current);
       }
@@ -319,12 +381,28 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     });
     observer.observe(element);
     if (contentRef.current !== null) observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [pin, restore, showJump]);
+    // A message shows its time while the mouse is on it. Going from one message to the next the time takes its room along: the line goes, and the whole
+    // is as high as before, so no observer tells of it.
+    const mouseOnAnother = (): void => {
+      if (!following.current) hold();
+    };
+    // Before anybody answers the press, a key's too: until the next scroll the row it was made in is the line.
+    const pressed = ({ target }: Event): void => {
+      if (!following.current) line.current = pressedLine(element, target) ?? line.current;
+    };
+    element.addEventListener('mouseover', mouseOnAnother, { passive: true });
+    element.addEventListener('click', pressed, { capture: true, passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('mouseover', mouseOnAnother);
+      element.removeEventListener('click', pressed, { capture: true });
+    };
+  }, [pin, restore, scrollTo, showJump]);
 
   const onScroll = useCallback((): void => {
     const element = viewportRef.current;
     if (element === null) return;
+    if (Math.abs(element.scrollTop - lastScrollTop.current) > 1) movedAt.current = performance.now();
     const verdict = scrollVerdict(
       element,
       {
@@ -335,6 +413,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       {
         following: following.current,
         byReader: scrollIsByReader(pointerHeld.current, intentAt.current, performance.now()),
+        turnedUp: turnedUp.current,
       },
     );
     if (verdict === 'detach') {
@@ -345,17 +424,13 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
       follow();
     }
     remember(element);
+    // The chat's own step is told of here too, a frame later: what changed in between is not where the line is to stand.
+    if (following.current) line.current = null;
+    else if (line.current === null || !unscrolled(element, line.current)) line.current = readingLine(element);
     gap.current = gapFromBottom(element);
     showJump(!following.current, gap.current);
     record(element);
   }, [follow, record, remember, showJump]);
-
-  const scrollTo = useCallback((top: number): void => {
-    const element = viewportRef.current;
-    if (element === null) return;
-    element.scrollTop = top;
-    lastScrollTop.current = element.scrollTop;
-  }, []);
 
   const layoutChanged = useCallback(() => {
     if (following.current) pin();
@@ -375,6 +450,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     [],
   );
   return {
+    leftAt,
     viewportRef,
     contentRef,
     following,

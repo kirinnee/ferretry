@@ -6,7 +6,8 @@
  * bundle must read that source (the `bun` export condition) and build the stylesheet itself. This file proves, on the
  * real installed package and a real Vite build:
  *   1. the install is exactly the pinned release at its pinned commit, and `prepare` did not run (no `dist/`);
- *   2. nothing the package installs for the parts we do not draw is in the build, in any chunk;
+ *   2. nothing the package installs for the drawing of a part is in the build, in any chunk, and of the parts' own drawings only the small
+ *      one of a formula in a sentence;
  *   3. a chunk holds Durian's `VERSION` of the pinned release;
  *   4. the stylesheet is built, scoped under `.dh-doc`, with only the sheets of what is drawn.
  * The plugin under test is the one the app's REAL `vite.config.ts` registers (found there by name), so the seam that
@@ -34,7 +35,7 @@ const PINNED_INTEGRITY =
 
 /** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is in the chat's build (the diff viewer's own copy of the package has its engines: `packages/app/scripts/vite-durian-diff.ts`). */
 const NEVER_SHIPPED = [
-  ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'katex', 'd3-sankey', 'three'],
+  ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'd3-sankey', 'three'],
   ...['chart.js', 'dompurify', 'mermaid', 'leaflet', 'maplibre-gl', 'kokoro-js', '@googlemaps/js-api-loader'],
 ];
 
@@ -103,18 +104,17 @@ describe('one Vite build of the renderer entry', () => {
 
   const count = (pattern: RegExp): number => chunks.filter(c => pattern.test(c.code)).length;
 
-  it('holds nothing the package installs for the parts that are not drawn, in any chunk', () => {
+  it('holds nothing the package installs for the drawing of a part, in any chunk, and of the parts themselves only the small drawing of a formula in a sentence', () => {
     const modules = chunks.flatMap(chunk => Object.keys(chunk.modules));
     expect(modules.some(path => path.includes('/durian-markdown/src/document.ts'))).toBe(true);
     const shipped = NEVER_SHIPPED.filter(name => modules.some(path => path.includes(`/node_modules/${name}/`)));
     expect(shipped).toEqual([]);
-    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and no part's drawing is beside it.
+    // Durian's own text diff (and its `diff` 9) is the diff part's: the reading of it is the parser's, and its drawing is not beside it.
     expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toHaveLength(1);
-    expect(
-      modules.filter(path =>
-        /\/durian-markdown\/src\/parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx$/u.test(path),
-      ),
-    ).toEqual([]);
+    const drawn = modules.flatMap(
+      path => /\/durian-markdown\/src\/(parts\/(?!references|glossary|kit)[\w-]+\/view\.tsx)$/u.exec(path)?.[1] ?? [],
+    );
+    expect(drawn).toEqual(['parts/math/view.tsx']);
   });
 
   it('holds the chunk with the pinned Durian VERSION', () => {

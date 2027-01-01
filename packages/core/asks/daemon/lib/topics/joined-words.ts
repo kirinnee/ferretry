@@ -56,6 +56,8 @@ export const tabTitleOf = (from: Pick<AskDb, 'id' | 'title'>): string =>
   clip(`${refOf(from.id)} · ${from.title}`, MAX_TAB_TITLE);
 
 export const tabIdOf = (from: Pick<AskDb, 'id'>): string => `from-a${String(from.id)}`;
+/** The id of a tab a join put there ({@link tabIdOf}, with a number where it was taken). */
+export const JOINED_TAB = /^from-a\d+(?:-\d+)?$/u;
 
 /** The same words in the plain text an older build reads (`plainContext`). */
 export const sectionOf = (tab: { readonly title: string; readonly body: string }): string =>

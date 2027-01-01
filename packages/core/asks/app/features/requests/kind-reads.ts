@@ -19,6 +19,32 @@ interface Held {
 }
 
 const held = new WeakMap<RequestKind, Held>();
+const listeners = new WeakMap<RequestKind, Set<() => void>>();
+
+/** Hears each good answer of `kind`, whoever asked: a reader whose own read failed takes it with a read that is not `fresh`. */
+export function whenKindAnswers(kind: RequestKind, listener: () => void): () => void {
+  const heard = listeners.get(kind) ?? new Set();
+  listeners.set(kind, heard.add(listener));
+  return () => heard.delete(listener);
+}
+
+/** Gate's codes for "this device may not see that", for good (`grantRefusalCode`). */
+const NOT_FOR_THIS_DEVICE: ReadonlySet<unknown> = new Set(['grant_not_granted', 'grant_device_not_granted']);
+
+const refusalOf = (reason: unknown): { readonly status?: unknown; readonly code?: unknown } =>
+  typeof reason === 'object' && reason !== null ? reason : {};
+
+/**
+ * The machine never shows these cards to this device (one that only reads and chats): for it there are none, and trying again could never
+ * help. ONLY that clear answer counts. A device that must unlock first, a machine that cannot say, or no answer stays "could not be read":
+ * something may be waiting.
+ */
+export const notForThisDevice = (reason: unknown): boolean =>
+  refusalOf(reason).status === 403 && NOT_FOR_THIS_DEVICE.has(refusalOf(reason).code);
+
+/** The machine wants this device's unlock, and the person closed the prompt for it: read again once it is unlocked. */
+export const wantsUnlock = (reason: unknown): boolean =>
+  refusalOf(reason).status === 401 && refusalOf(reason).code === 'unlock_required';
 
 export function listKind(
   kind: RequestKind,
@@ -40,6 +66,7 @@ export function listKind(
     promise: kind.list().then(
       cards => {
         entry.settledAt = now();
+        for (const listener of [...(listeners.get(kind) ?? [])]) listener();
         return cards;
       },
       (reason: unknown) => {

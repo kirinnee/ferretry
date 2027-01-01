@@ -281,9 +281,7 @@
   --tip-radius: var(--hm-radius, 9px);
   --tip-shadow: var(--fyhm-shadow-lg);
   --ring-hot: 0 0 0 4px color-mix(in srgb, var(--err) 18%, transparent);
-  --dur-fast: var(--motion-fast);
-  --dur: var(--motion-base);
-  --dur-slow: var(--motion-slow);
+  /* How long a movement takes is not here: that is Durian's own, in every style. */
 }
 
 /* ---- the document reads like the app's prose, not a page ---- */
@@ -348,8 +346,9 @@
   }
 }
 
-/* A merge card stands in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
-.fy-hm .dh-doc .part-fy-merge-card {
+/* A merge card and a live task stand in the text like a paragraph, not as far apart as a chart. Its "Open the changes" is a button, so the link rules below leave it. */
+.fy-hm .dh-doc .part-fy-merge-card,
+.fy-hm .dh-doc .part-fy-task-box {
   margin-block: var(--flow-paragraph);
 }
 
@@ -364,8 +363,22 @@
   }
 }
 
+/* WHAT STANDS OVER A PART STAYS IN THE PART: the buttons over a graph and the marks over a chart have a layer of their own, and a bar of the page that the text
+   scrolls under would lie below them. Not while a card, a menu or a list of the part is open: that may lie over what is beside the part, so then only
+   the boxes that hold the marks keep their layers, as they always do: no card stands inside one of them. The card goes when the text scrolls (`cards-go-on-scroll.ts`). A tip, an enlarged picture and a
+   phone's sheet are children of the document, never of a part. A card in its own place in the text (`dh-pop-slotted`) is no open one: a phone holds that place with
+   a card nobody sees, in every chart. */
+.dh-doc .part:not(:has(.dh-pop:not(.dh-pop-slotted), .dh-menu, .gr-hits, .pv-pop)),
+.dh-doc .part :is(.dh-cbox, .dx-body, .cal-body, .cmp-wrap) {
+  isolation: isolate;
+}
+/* The text scrolls under it, and it is about to go (`cards-go-on-scroll.ts`). */
+.dh-doc .dh-pop[data-fy-card-going] {
+  visibility: hidden;
+}
+
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
-.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act) {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .btn, .dl-btn, .m-ctl, .dh-pop-act) {
   background: var(--md-link-bg);
   border-radius: var(--md-link-radius);
   color: var(--accent-strong, var(--accent));
@@ -375,9 +388,29 @@
   text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
-.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .dh-pop-act):hover {
+.fy-hm .dh-doc a:not(.h-anchor, .kt-btn, .btn, .dl-btn, .m-ctl, .dh-pop-act):hover {
   color: var(--accent-strong, var(--accent));
   text-decoration-color: var(--accent);
+}
+
+/* A TEXT OF STRANGERS: the address of a link stands beside its words. A link in prose says it itself (`TextLink`); one that a part draws (a file to
+   download, a reference, the meaning of a word) has the words its author chose, so its address follows them. The map's two links are the package's
+   own, to OpenStreetMap. The same rule holds in the rendered diff (`md-diff.css`). */
+.fy-hm[data-fy-strangers] .dh-doc a[href^='http' i]:not([data-prose-link], .map-attr *, .map-place-acts *)::after {
+  content: ' (' attr(href) ')';
+  overflow-wrap: anywhere;
+}
+
+/* A long address has a line of its own under the file, and may break anywhere. */
+.fy-hm[data-fy-strangers] .dh-doc .dl-card {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.fy-hm[data-fy-strangers] .dh-doc a.dl-btn {
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-block: 4px;
 }
 
 .fy-hm .dh-doc code a[data-fy-reference] {
@@ -516,22 +549,6 @@
 
 .fy-hm .dh-doc :is(.btn, .seg button, .tab-bar [role='tab'], .part-name) {
   font-family: var(--hm-font, var(--font-prose));
-}
-
-/* THE STAGE'S BUTTONS (Back, Play, Next, the speed) AND THE TWO-WAY SWITCH (Before / After): 40 high with a mouse, 44 for a finger (a coarse
-   pointer, or a phone-wide column), the letters as they were before 0.13. Durian 0.13 sets the footer's buttons 32 high, with its own rule
-   five classes deep (`.dh-selector-line > .ctl[data-dh-selector] > .btn`), so this one is one class deeper. */
-.fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
-.fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
-  font-size: var(--fs-xs);
-  min-height: 40px;
-}
-
-@media (pointer: coarse), (max-width: 560px) {
-  .fy-hm .dh-doc .dh-selector-line > .ctl[data-dh-selector] > .btn,
-  .fy-hm .dh-doc .dh-pill > button[type][aria-pressed] {
-    min-height: 44px;
-  }
 }
 
 /* ---- the terminal and the code: no colour of the package's own ---- */

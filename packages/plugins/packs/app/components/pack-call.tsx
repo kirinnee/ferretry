@@ -32,7 +32,7 @@ import type {
   PackWaitOutcome,
 } from '../lib/pack-calls.ts';
 import { clockOfInstant, stateLabel, type TranscriptEntry } from '../lib/shell-ports.ts';
-import { MessageFooter, PeerName, ToolGroup, useReferenceSurface, WorkProse } from '../ui.ts';
+import { MessageFooter, PeerName, ToolGroup, useReferenceSurface, WorkProse, WrittenBy } from '../ui.ts';
 import { HelperStateLabel } from './helpers.tsx';
 
 // ── The live pack table ─────────────────────────────────────────────────────────────────────────
@@ -128,13 +128,13 @@ function Brief({ call }: { readonly call: PackStartCall }) {
   if (call.brief === '') return null;
   return (
     <Fold label="Brief" preview={firstLine(call.brief)}>
-      <WorkProse illustrations text={call.brief} />
+      <WorkProse by="ferret" text={call.brief} />
     </Fold>
   );
 }
 
-/** A wait's answer: the status it ended on and the result the helper reported. */
-function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
+/** A wait's answer: the status it ended on and the result the helper reported: the helper's own words, which show the helper's own files. */
+function WaitResult({ helper, outcome }: { readonly helper: string; readonly outcome: PackWaitOutcome }) {
   return (
     <>
       <p className="fy-pack-line">
@@ -144,7 +144,9 @@ function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
       {outcome.summary === undefined ? (
         <p className="fy-pack-muted fy-pack-line">It reported no result.</p>
       ) : (
-        <WorkProse className="fy-pack-result-body" illustrations text={outcome.summary} />
+        <WrittenBy ferret={helper}>
+          <WorkProse by="ferret" className="fy-pack-result-body" text={outcome.summary} />
+        </WrittenBy>
       )}
       {outcome.note === undefined ? null : <p className="fy-pack-muted fy-pack-line">{outcome.note}</p>}
     </>
@@ -152,7 +154,13 @@ function WaitResult({ outcome }: { readonly outcome: PackWaitOutcome }) {
 }
 
 /** Where a wait got to, inside a start's card or on its own. */
-function Collected({ progress }: { readonly progress: PackProgress<PackWaitOutcome> }) {
+function Collected({
+  helper,
+  progress,
+}: {
+  readonly helper: string;
+  readonly progress: PackProgress<PackWaitOutcome>;
+}) {
   return (
     <section className="fy-pack-result" data-pack-collected={progress.state}>
       <p className="fy-pack-section-title">
@@ -164,7 +172,7 @@ function Collected({ progress }: { readonly progress: PackProgress<PackWaitOutco
               ? 'Could not collect its result'
               : 'Result collected — not recognised; see the command'}
       </p>
-      {progress.state === 'done' ? <WaitResult outcome={progress.value} /> : null}
+      {progress.state === 'done' ? <WaitResult helper={helper} outcome={progress.value} /> : null}
       {progress.state === 'failed' ? <p className="fy-pack-error fy-pack-line">{progress.reason}</p> : null}
     </section>
   );
@@ -300,7 +308,7 @@ function StartCard({ call }: { readonly call: PackStartCall }) {
       ) : null}
       <LiveState id={outcome.id} />
       <Brief call={call} key="brief" />
-      {call.collected === undefined ? null : <Collected progress={call.collected} />}
+      {call.collected === undefined ? null : <Collected helper={outcome.id} progress={call.collected} />}
     </>
   );
 }
@@ -314,7 +322,7 @@ function WaitCard({ call }: { readonly call: PackWaitCall }) {
         <PeerName peer={{ name: call.id, ferretId: call.id }} surface={surface} />
       </header>
       <LiveState id={call.id} />
-      <Collected progress={call.progress} />
+      <Collected helper={call.id} progress={call.progress} />
     </>
   );
 }
@@ -331,7 +339,7 @@ function RoutingPrompt({ advice }: { readonly advice: PackAdvice }) {
   return (
     <Fold label="Routing prompt" preview={firstLine(advice.routing)}>
       {advice.source === undefined ? null : <p className="fy-pack-muted fy-pack-line">{advice.source}</p>}
-      <WorkProse illustrations text={advice.routing} />
+      <WorkProse text={advice.routing} />
     </Fold>
   );
 }

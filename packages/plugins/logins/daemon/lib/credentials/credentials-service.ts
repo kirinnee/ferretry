@@ -75,6 +75,7 @@ import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { ProviderPreset } from '../presets/schema.ts';
 import {
   allowsAutoMove,
+  isResting,
   type LoginAct,
   type LoginFile,
   type LoginId,
@@ -1121,7 +1122,11 @@ export class FleetCredentialsService {
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
         word: status.word,
-        label: credentialStatusLabel(status.word, entry.credential.store),
+        label: credentialStatusLabel(
+          status.word,
+          entry.credential.store,
+          isResting({ harness: harnessKey(entry.credential.harness), status }),
+        ),
         reason: status.reason,
         explanation: REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),

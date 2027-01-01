@@ -262,9 +262,9 @@ describe('hosted relay control Durable Object', () => {
     });
   });
 
-  it('should lift the stored defaults of the sixteen-connection relay, and keep all of them once one field was chosen', async () => {
+  it('should lift the stored defaults of every former connection ceiling, and keep all of them once one field was chosen', async () => {
     const before = SUPERSEDED_HOSTED_RELAY_LIMITS.at(-1);
-    should(before).match({ maxConcurrentConnectionsPerDaemon: 16, maxBytesPerDayPerDaemon: 20 * 1024 * 1024 * 1024 });
+    should(before).match({ maxConcurrentConnectionsPerDaemon: 24, maxBytesPerDayPerDaemon: 20 * 1024 * 1024 * 1024 });
     if (before === undefined) throw new Error('no superseded default set');
     const reserved = async (limits: typeof before) => {
       const harness = makeObject();
@@ -284,13 +284,19 @@ describe('hosted relay control Durable Object', () => {
 
     // Stored exactly as the former defaults: read as today's, and the operator's own read says so.
     const lifted = await reserved(before);
-    should(lifted).match({ admitted: 24, last: { ok: false, code: SESSION_CLOSE_CODES.hostedCapacity } });
+    should(lifted).match({ admitted: 48, last: { ok: false, code: SESSION_CLOSE_CODES.hostedCapacity } });
     should(lifted.shown.limits).deepEqual(DEFAULT_HOSTED_RELAY_LIMITS);
 
-    // One chosen field is a choice about the whole document: sixteen stays sixteen.
+    // The ceiling before that one is lifted too, for a relay nobody has touched since.
+    const older = SUPERSEDED_HOSTED_RELAY_LIMITS.at(-2);
+    if (older === undefined) throw new Error('no older default set');
+    should(older.maxConcurrentConnectionsPerDaemon).equal(16);
+    should(await reserved(older)).match({ admitted: 48, shown: { limits: DEFAULT_HOSTED_RELAY_LIMITS } });
+
+    // One chosen field is a choice about the whole document: twenty-four stays twenty-four.
     const chosen = { ...before, maxBytesPerDayGlobal: before.maxBytesPerDayGlobal + 1 };
     const kept = await reserved(chosen);
-    should(kept).match({ admitted: 16, last: { ok: false, code: SESSION_CLOSE_CODES.hostedCapacity } });
+    should(kept).match({ admitted: 24, last: { ok: false, code: SESSION_CLOSE_CODES.hostedCapacity } });
     should(kept.shown.limits).deepEqual(chosen);
   });
 

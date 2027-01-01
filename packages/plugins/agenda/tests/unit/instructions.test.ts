@@ -33,9 +33,11 @@ describe('the Agenda instructions', () => {
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
-      'is written down in their exact words',
+      'What you do not finish in this reply is written down in their exact words, on an item if it has no better place.',
+      'A standing order ("Always use metric.") is a rule:',
       "is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`",
       'What you learn from a correction is a lesson.',
+      'Waiting rules: ONE got-it for them alone, `fy agenda rule on <item>`; reuse it.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'Say on it what is still weak.',
       // An answered item wakes for a new question only, and that question is never a second item.
@@ -65,7 +67,7 @@ describe('the Agenda instructions', () => {
       '`detail`: what it does',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
       'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
-      // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
+      // Past 90 the ferret is told so under its write (`first-tab-words.ts` in Asks): said here, so the first try reads well.
       '`now`, what they read first, about 80 words, more in `tabs`',
       'In an item that asks, the LAST paragraph says what they do',
       '`fy agenda guide`',
@@ -75,7 +77,7 @@ describe('the Agenda instructions', () => {
       'never disturb them for it, nor with progress.',
       'Unclear, and the difference matters: an item that asks.',
       'it never asks ("shall I?")',
-      '`--still-true now`',
+      'Then do what its answer says.',
       // One command with no temporary file: a ferret copies it as it stands, and nothing in the text is worked out by the shell.
       "New, in one command:\n  ```text\n  fy agenda add --file - <<'E'\n  type: got-it\n",
       'after: "Nothing more."\n  E\n  ```\n',

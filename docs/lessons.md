@@ -41,6 +41,10 @@ The **only** thing the passive switch controls is whether a ferret is _instructe
   `batchSize`), or its cadence shortened (`intervalMinutes`, `minSpawnGapMinutes` lowered). Tightening,
   and the miner's `agent`, `model` or `passiveDefault`, apply at once.
 - `PATCH /v1/ferrets/:ferretId/lessons {passive}` switches one ferret.
+- `GET /v1/lessons/ferrets` answers one record for every ferret that was ever started, so no page asks for all of it unless a person
+  presses for the ferrets that ended (Settings › Lessons). The options of a ferret ask for `?ferret=<id>`, the Settings page for
+  `?which=running`, the Lessons page for `?which=named`: the ferrets its lessons quote. The directory of ferrets
+  (`GET /v1/lessons/directory`) grows the same way: only the scan dialog reads it, when a person opens it.
 - The teaching is a per-ferret part of the launch, contributed through the `launch.parts` hook: Lessons
   answers the hook with the teaching when the ferret is instructed, and nothing otherwise.
 - A ferret's launch is fixed once it runs, so switching a RUNNING ferret also sends it a queued message

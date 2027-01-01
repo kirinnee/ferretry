@@ -176,6 +176,17 @@ for (const line of stamp.stdout.toString().split('\n')) {
   const split = line.indexOf('=');
   if (split > 0) options.define[line.slice(0, split)] = line.slice(split + 1);
 }
+// The public number of a test build, the first word of the list's first line; a release is told apart by its own number.
+if (!/^v\d+\.\d/u.test(process.env.FY_RELEASE_TAG ?? '')) {
+  const number = /^\d+\.\d+(?= \| )/u.exec(
+    readFileSync(join(import.meta.dir, '../../config/public-versions.txt'), 'utf8'),
+  )?.[0];
+  if (number === undefined) {
+    console.error('❌ config/public-versions.txt does not begin with a number ("69.13 | <time> | <title>")');
+    process.exit(1);
+  }
+  options.define.__FY_PUBLIC_NUMBER__ = JSON.stringify(number);
+}
 // A build of the rolling preview says so (`PREVIEW_BUILD`): only that one is offered the next preview. Any other tag, or none, is not one.
 options.define.__FY_PREVIEW_BUILD__ = String(process.env.FY_RELEASE_TAG === 'v5-preview');
 /**

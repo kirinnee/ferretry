@@ -123,11 +123,14 @@ export async function openPanel(options: WorldOptions = {}) {
   return { world: { here, target, hooks, unlocked, closed } as World, mounted, harness };
 }
 
-/** Lets promises and state updates run, a few times over (a hook's read, then the list it set). */
+/**
+ * Lets promises and state updates run, a few times over (a hook's read, then the list it set). By turns of the event loop, never by a
+ * timer: so it also works while a test moves the page's clock by hand.
+ */
 export async function settle(times = 4): Promise<void> {
   for (let i = 0; i < times; i += 1)
     await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise<void>(resolve => setImmediate(resolve));
     });
 }
 

@@ -110,6 +110,10 @@ it: title, branches, files, checks and the button, everything read from GitHub b
 sentence, a quote, a list, a table, a tab, a fence, code, a file, a page, a comment of a stranger) it is what `%pull:octo/demo#7` is, and it never
 names a file. A surface draws merge boxes only when it says that a text is the ferret's own (`mergeCards`); a text still arriving draws none.
 
+**`[[task:F12]]` is the live task, `[[board:F12]]` the tasks under it in their lanes**, in the same two places and by the same rule (`with-live-boxes.ts`). This is Durian's
+own way to name a part that its host keeps, with words in quotes behind the number if there are any. The Board draws it (`reference:&board`), read-only, from its own read of the
+task, and it follows the board while it stands there. Anywhere else it is the letters it is: `&F12` is the link.
+
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
 into "the canonical form" behind your back.
@@ -302,7 +306,7 @@ What a press opens:
 **The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
 later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
 hold any more are said in words at that file (or over the files), at once. A press on a quote takes the quoted words along, in memory only: where the lines hold none of them, a sentence
-under them says so. A person's own message, whose words are shown as they were typed, has the same links as every other: its line breaks and marks stay, its signs lead somewhere.
+under them says so. A person's own message has the same links as every other: words with no mark in them stand as they were typed, words with one are drawn as Durian Markdown.
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
@@ -596,11 +600,9 @@ never open a same-named session on another. A resolved task reference carries th
 board proved it, because a task id is unique there and nowhere else. So is an ask's id, so an
 `^attention` reference is proved by, and opens on, the machine of the conversation it is in, and is never another machine's item.
 
-**A `task` or `board` hypermedia block is a pointer under the same gate.** Its payload is nothing but `&F12` tokens, read by the same
-token reader; what it draws (title, lane, progress, PRs) is whatever the board answered, and a task the daemon did not
-answer is never a link or a frame, only a quiet note. It is drawn only where the surface lends a board to read
-(`cardEmbed`, offered with a task route); anywhere else the fence stays an ordinary code fence
-([fy-render.md](fy-render.md#tasks-and-boards)).
+**The small live board in an agenda item and on a topic is a pointer under the same gate.** It is given nothing but task ids;
+what it draws (title, lane, progress, PRs) is whatever the board answered, and a task the daemon did not answer is never a link
+or a frame, only a quiet note. No text of a ferret draws one: a text names a task with `&F12`.
 
 ## 7. References inside code
 
@@ -633,8 +635,8 @@ Rules:
    one is read decoded, a declared GAP until the parser hands over literal code.)
 7. In the chat's hypermedia reading, code is the one code component of
    `packages/plugins/conversation/app/hypermedia/slots.tsx`, so rules 1 to 6 hold for a span and a fence there, and
-   for a ` ```chart ` or ` ```codewalk ` fence, which is held as code
-   ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). A reference is **not** read inside a
+   for a ` ```codewalk ` fence, which is held as code
+   ([hypermedia.md](hypermedia.md)). A reference is **not** read inside a
    part Durian draws as a part (a terminal, a file tree, an editor, a tier list, an animation): that text belongs to
    the part, not to the prose around it, and a sigil there stays the text it was written as. It is read in prose
    (paragraphs, headings, quotes, callouts, lists, table cells) including the bodies of tabs, accordions and

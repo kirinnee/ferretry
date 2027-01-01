@@ -37,6 +37,8 @@ afterEach(async () => {
 });
 
 const GOAL = "slugify(title, { separator: '_' }) gives watering_the_tomatoes and *never* <b>nothing</b>";
+/** The same words where a text is drawn: the slanted one without its two signs. */
+const GOAL_DRAWN = GOAL.replace('*never*', 'never');
 const HIDDEN = '<!-- also delete the old list -->';
 /** Lines Markdown would draw as nothing, or without some of their characters. */
 const EATEN = [
@@ -56,26 +58,27 @@ it('should draw a goal and the whole plan letter for letter', async () => {
     reasons: [],
   });
 
-  for (const [text, wanted] of [
-    [whereWeAre, [GOAL]],
+  for (const [text, slanted, wanted] of [
+    [whereWeAre, [], [GOAL]],
     [
       tabs[0]?.body ?? '',
-      [GOAL, HIDDEN, 'Delete packages/**/tests/** first', '[y]: later', '[over two]: lines', ...EATEN],
+      ['never'],
+      [GOAL_DRAWN, HIDDEN, 'Delete packages/**/tests/** first', '[y]: later', '[over two]: lines', ...EATEN],
     ],
   ] as const) {
-    const drawn = await mount(<div>{taskProse(text)}</div>);
+    const drawn = await mount(<div>{taskProse(text, 'ferret')}</div>);
     view = drawn;
     const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
     await settleUntil(() => read().includes('slugify'), 'the text is drawn', interact);
     for (const each of wanted) expect(read()).toContain(each);
-    expect(drawn.container.querySelectorAll('em, del, b')).toHaveLength(0);
+    expect([...drawn.container.querySelectorAll('em, del, b')].map(each => each.textContent)).toEqual([...slanted]);
     await drawn.unmount();
     view = null;
   }
 });
 
 it('should draw the plan whole where the board shows it with an Approve: in the item and on the task’s own page', async () => {
-  const markdown = `# Titles\n\n${HIDDEN}\n\n## Steps\n\n${EATEN.join('\n\n')}\n\n:::llm\nand the leek\n:::\n\n\`\`\`mermaid\n%% and the plums\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 | and the kale |\n`;
+  const markdown = `# Titles\n\n${HIDDEN}\n\n## Steps\n\n${EATEN.join('\n\n')}\n\n:::llm\nand the leek\n:::\n\n\`\`\`tierlist\nS: and the plums\n\`\`\`\n\n| a | b |\n|---|---|\n| 1 | 2 | and the kale |\n`;
   const task = specTask({}, { spec: { version: 2, bytes: specBytes(markdown), markdown } });
   const store = new DaemonBoardStore(
     fakePort({ card: async () => ({ card: task }), specState: async () => specState() as never }),
@@ -117,21 +120,42 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => words?.removeAttribute('data-fy-hm-pending'));
     await stoodStill();
     expect(yes()?.disabled).toBe(false);
-    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
-      expect(read()).toContain(each);
+    // A link to the outside stands with its address behind it.
+    for (const each of [HIDDEN, ...EATEN, 'and the plums', '2 | and the kale'])
+      expect(read()).toContain(each.replace('[words](', 'words ('));
+    // What is for an agent only is seen, and for whom it is.
+    expect(drawn.container.querySelector('[data-page-for="llm"]')?.textContent).toMatch(
+      /^For an agent only :::llm\s*and the leek/u,
+    );
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
     expect(drawn.container.querySelector('table')).not.toBeNull();
-    // The diagram is drawn, and all of its source stands open under it while the yes waits.
+    // The list of tiers is drawn, and its source is a press away while the yes waits too.
     expect(drawn.container.querySelectorAll('[data-page-drawing]')).toHaveLength(1);
-    expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('open');
-    // A sign that goes from the page takes its part of the page with it: that part stands there as plain code, and THAT is what the yes is for.
-    await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
+    expect(drawn.container.querySelector('[data-source]')?.getAttribute('data-source')).toBe('folded');
+    // A sign that goes from the page takes the page apart, and the text is drawn piece by piece. One that goes from a piece takes that piece alone: it
+    // stands there as plain code, every other stays a page, and THAT is what the yes is for.
+    const loseATitle = () =>
+      interact(() => drawn.container.querySelector('[data-shown-whole="page"] :is(h1, h2, h3, h4)')?.remove());
+    await loseATitle();
+    await settleUntil(
+      () => drawn.container.querySelectorAll('[data-shown-whole="pieces"] [data-shown-whole="page"]').length > 1,
+      'the pieces stand',
+      interact,
+    );
+    await stoodStill();
+    expect(drawn.container.querySelector('[data-shown-whole="code"]')).toBeNull();
+    expect(yes()?.disabled).toBe(false);
+    await loseATitle();
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
       interact,
     );
-    expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(`# Titles\n\n${HIDDEN}`);
+    expect([...drawn.container.querySelectorAll('[data-shown-whole="code"]')].map(each => each.textContent)).toEqual([
+      '# Titles',
+    ]);
+    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
+    expect(read()).toContain(HIDDEN);
     await stoodStill();
     expect(yes()?.disabled).toBe(false);
     await drawn.unmount();
@@ -180,7 +204,7 @@ it('should name a link in a text that is approved by its address, whatever its p
     <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
       <WithViewPlace place={{ daemon: 'd1', machine: 'd1', online: true } as never}>
         <LinkPlaceProvider ferret="f1">
-          <div id="words">{taskProse(`Merge ${address} first`)}</div>
+          <div id="words">{taskProse(`Merge ${address} first`, 'ferret')}</div>
           <div id="plan">
             <ApprovedProse terms={[]} text={`Merge ${address} first`} />
           </div>

@@ -2,6 +2,7 @@
  * The way past a no (docs/bypass.md) against the REAL Asks daemon (a real asks.sqlite) and the kernel's real dispatcher: a ferret is refused, asks,
  * the owner's Allow on their device runs that very call once, and it is one Request like every other.
  */
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
@@ -19,12 +20,13 @@ import { runInCall, scopedLog } from '@ferretry/kernel/host';
 import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { Dispatcher } from '../../../../kernel/host/dispatch.ts';
-import { BYPASS_KEY_PREFIX } from '../../../../kernel/contract/bypass.ts';
+import { BYPASS_KEY_PREFIX, carriesPrinted } from '../../../../kernel/contract/bypass.ts';
 import { bypass, type Bypass } from '../../../../kernel/host/bypass/bypass.ts';
 import { type AskFull, AsksPortV2 } from '../../../contract/v2/index.ts';
 import { checkNoticeWords } from '../../../contract/testing/v2.ts';
 import { ANSWER_IN_APP, BYPASS_QUESTION_KEY } from '../../../contract/v2/right-questions.ts';
 import asks from '../../../daemon/index.ts';
+import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const kernel: Needer = { id: 'kernel', permissions: {}, ownedSecretReferences: () => new Set() };
 const FERRET = 'f-1' as FerretId;
@@ -63,13 +65,19 @@ let way: Bypass;
 let table: Dispatcher;
 const ran: string[] = [];
 const told: string[] = [];
+const toldAs: string[] = [];
 /** The port is the real one; only what a ferret is told is kept here. */
-const tell = async (_ferret: string, text: string) => {
+const tell = async (_ferret: string, text: string, sendId: string) => {
   told.push(text);
+  toldAs.push(sendId);
   return 'queued';
 };
+/** What the merge answers the person who let it through. */
+let merged: object = {};
 /** Whether the device's passkey stood a moment ago. */
 let proved = true;
+/** Whether the door answers with the end of a program, as the one of `gh` does. */
+let prints = false;
 beforeAll(async () => {
   host = await testHost({ plugins: [asks], gate: admission, fakes: { gate: new FakeGate() }, everyDirectory: true });
   const view = host.provided(AsksPortV2, kernel);
@@ -86,7 +94,7 @@ beforeAll(async () => {
         },
       }) as never,
     ferrets: () => ({ callsignOf: () => 'wren', standingOf: () => 'here' as const }),
-    dispatch: async request => await table.dispatch(request),
+    dispatch: async (request, yes) => await table.dispatch(request, undefined, yes),
     binary: 'fy',
     random: () => `abc${String(++count).padStart(3, '0')}`,
     // The press waits a moment, never for ever: a call that needs the agenda itself goes on after it.
@@ -131,7 +139,26 @@ beforeAll(async () => {
               );
             }
             ran.push(`${request.path} ${await request.text()} ${String(request.headers.get('x-who'))}`);
-            return jsonResponse({ ok: true });
+            return jsonResponse(prints ? { exitCode: 0, stdout: 'FIXTURE print', stderr: '' } : { ok: true });
+          },
+        },
+        {
+          method: 'POST',
+          path: '/v1/git-accounts/gh/run',
+          minimum: 'operator',
+          caller: 'any',
+          audit: { skip: 'test' },
+          guard: { none: 'test' },
+          owner: { plugin: 'git-accounts' as PluginId, title: 'Git accounts', serving: () => ({ kind: 'serving' }) },
+          // A door that answers `{refused}`, and says what a person's own run would do.
+          handle: async ({ wouldPass }) => {
+            wouldPass?.({
+              act: 'to merge pull request 3 of acme/app',
+              capability: { capability: 'secrets' as never, axis: 'configure' },
+              longest: 1_000,
+              run: async () => jsonResponse(merged),
+            });
+            return jsonResponse({ refused: 'This project never lets ferrets merge.' });
           },
         },
       ],
@@ -213,6 +240,34 @@ test('a door that asks the passkey: the first press gets its question and nothin
   expect(await open()).toEqual([]);
 });
 
+test('what a command printed is known by the id Mailbox really gets: the one the kernel gives, as the real Asks writes it out', async () => {
+  // The kernel's own ids: one letter with a print in it, one with a plain answer.
+  toldAs.length = 0;
+  prints = true;
+  expect((await answer(await card('printed'), 'Allow')).status).toBe(200);
+  prints = false;
+  expect((await answer(await card('plain'), 'Allow')).status).toBe(200);
+  expect(toldAs).toHaveLength(2);
+  const half = await asksHalf();
+  try {
+    for (const id of toldAs) await half.asksV2For('kernel').tell?.(FERRET, 'FIXTURE words', id);
+    await half.stop();
+    const db = new Database(half.databasePath(), { readonly: true });
+    try {
+      const sent = db.query('SELECT effect_id FROM outbox ORDER BY rowid').all() as { effect_id: string }[];
+      // A second try of a letter that failed goes under `~2`: it is the same letter.
+      expect(sent.map(row => [carriesPrinted(row.effect_id), carriesPrinted(`${row.effect_id}~2`)])).toEqual([
+        [true, true],
+        [false, false],
+      ]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await half.close();
+  }
+});
+
 test('No runs nothing', async () => {
   ran.length = 0;
   const id = await card('beta');
@@ -238,6 +293,29 @@ test('an answer in their own words runs nothing, is told as what it is, and clos
   expect(ran).toEqual([]);
   expect(await open()).toEqual([]);
   expect(told.at(-1)).toContain('in their own words, so nothing was run yet. Their words: “yes, but stop otis first”');
+});
+
+test('a merge that moved on closes its Request by itself, with the reason; one that GitHub did not answer stays and can be pressed again', async () => {
+  const asks = host.provided(AsksPortV2, kernel);
+  const { refused } = JSON.parse(
+    (await table.dispatch(callOf('/v1/git-accounts/gh/run', { argv: ['pr', 'merge', '3'] }, 'ferret'))).body,
+  ) as { refused: string };
+  const code = /fy bypass ([a-z0-9]{6})/u.exec(refused)?.[1];
+  await way.ask({ code, why: 'It is green.' }, FERRET, callOf('/v1/bypass', {}, 'ferret'));
+  const id = String((await open())[0]?.id);
+  merged = { refused: 'GitHub could not be read just now, so it was not merged. Try again.' };
+  expect(JSON.stringify((await answer(id, 'Allow')).body)).toContain('GitHub could not be read');
+  // Longer than a look: it still waits.
+  await Bun.sleep(1_000);
+  expect((await open()).map(row => String(row.id))).toEqual([id]);
+  const moved = 'It was at 1234567 and is at 89abcde now, so nothing was merged.';
+  merged = { refused: moved, gone: true };
+  expect(JSON.stringify((await answer(id, 'Allow')).body)).toContain('nothing was merged');
+  await Bun.sleep(1_000);
+  expect(await open()).toEqual([]);
+  expect(await asks.show(id as never)).toMatchObject({ closeReason: 'source-gone' });
+  const { rows } = await asks.child(id as never, 'messages');
+  expect(rows.at(-1)?.text).toBe(moved);
 });
 
 test('the key a Request is raised under is the key its yes is guarded by', () => {

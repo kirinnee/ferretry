@@ -1,18 +1,18 @@
 import { afterEach, expect, it } from 'bun:test';
 import { ShownWhole, WorkProse } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
-import { draw, installFyRenderDom } from '../../../../conversation/tests/unit/app/hypermedia/fy-render-draw.tsx';
+import { draw, installFrameDom } from '../../../../conversation/tests/unit/app/hypermedia/chat-draw.tsx';
 import { ApprovedProse } from '../../../app/views/prose.tsx';
 import { letterForLetter } from '../../../contract/index.ts';
 
 /**
  * WHAT IS APPROVED IS SHOWN WHOLE, WHATEVER THE TEXT IS: pieces of Markdown put together at random, written out and drawn by both readers a page may
  * have (Conversation's and the shell's own). Every sign of the text stands on the page in its order, no link leads elsewhere than it says, and no
- * picture is there. The seed is fixed; `SEED` and `N` in the environment try others. Made-up words.
+ * picture is there. Where the board draws an outside link and the box of a task, only their brackets are gone: the address stands behind the words. The seed is fixed; `SEED` and `N` in the environment try others. Made-up words.
  */
 
 ensureDom();
-installFyRenderDom();
+installFrameDom();
 let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
@@ -95,6 +95,11 @@ const PIECES: readonly (string | (() => string))[] = [
   () => `\n|${word()}\n---\n`,
   () => `\n- ${word()}\n---\n`,
   '\n\n    ',
+  '\n- [x] ',
+  '\n\n:::llm\n',
+  '\n:::\n\n',
+  () => `$${word()}$`,
+  () => `[a ${word()}](https://${word()}.example/a?b=1&c=2)`,
 ];
 
 /** The signs that are never only a mark of Markdown, and no space. A list's number is drawn beside the words, not in them. */
@@ -107,19 +112,31 @@ const readable = (address: string): string => {
     return address;
   }
 };
-const faultOf = (text: string, page: HTMLElement): string | undefined => {
+/** Whether the same address stands behind a link that shows only words. */
+const sameBehind = (link: Element, next: Element | undefined): boolean =>
+  next !== undefined &&
+  next.getAttribute('href') === link.getAttribute('href') &&
+  next.textContent === next.getAttribute('href');
+const faultOf = (text: string, page: HTMLElement, beside = false): string | undefined => {
   if (page.querySelector('img') !== null) return 'a picture';
-  for (const link of page.querySelectorAll('a[href]')) {
+  const links = [...page.querySelectorAll('a[href]')];
+  for (const [index, link] of links.entries()) {
     const address = readable(link.getAttribute('href') ?? '');
     if (
       !address.startsWith('#') &&
+      !(beside && sameBehind(link, links[index + 1])) &&
       !['', 'http://', 'mailto:'].some(kind => address === kind + readable(link.textContent ?? ''))
     )
       return `a link to ${address}`;
   }
-  const drawn = strip(page.textContent ?? '');
+  const signs = (words: string): string => (beside ? strip(words).replaceAll(/[[\]]/gu, '') : strip(words));
+  // A ticked box is the "x" of its task: one that is missing, or not ticked, is a sign that does not stand there.
+  const read = page.cloneNode(true) as HTMLElement;
+  for (const box of read.querySelectorAll('input[type="checkbox"]'))
+    box.replaceWith(box.hasAttribute('checked') ? 'x' : '');
+  const drawn = signs(read.textContent ?? '');
   let from = 0;
-  for (const sign of strip(text)) {
+  for (const sign of signs(text)) {
     const at = drawn.indexOf(sign, from);
     if (at < 0) return `no ${sign}`;
     from = at + sign.length;
@@ -149,7 +166,15 @@ it('draws every sign of any text, in both readers', async () => {
     await settleUntil(() => shown === true, 'the text stands', interact);
     const own = view.container as HTMLElement;
     if (own.querySelector('[data-shown-whole="page"]') === null) bad.push(`${JSON.stringify(text)}: stands as code`);
-    const other = faultOf(text, own);
+    let other = faultOf(text, own, true);
+    // A formula is asked nothing where it stands: its signs are those of its source, one press away.
+    const sources = own.querySelectorAll<HTMLButtonElement>('.fy-page-source__sign');
+    if (other !== undefined && sources.length > 0) {
+      await interact(() => {
+        for (const source of sources) source.click();
+      });
+      other = faultOf(text, own, true);
+    }
     if (other !== undefined) bad.push(`${JSON.stringify(text)}: ${other}, in the shell's own reader`);
     await view.unmount();
     view = null;

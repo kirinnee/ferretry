@@ -1,10 +1,9 @@
-/* THE WAY TO THE TASK (open-task.tsx): at the right of the first line, 44 px high, as "Open topic" stands on a page of a topic. */
+/* THE WAY TO THE TASK (open-task.tsx): an icon beside "Full screen", a finger's height and width. */
 .fy-item__open.kt-btn {
-  align-self: flex-end;
+  flex: none;
+  width: 2.75rem;
   height: 2.75rem;
-  margin-block-end: calc((1.5rem - 2.75rem) / 2);
-  /* Its words end where the text ends; its field under the mouse has room at both sides. */
-  margin-inline-end: calc(-1 * var(--gap-sm));
-  padding: 0 var(--gap-sm);
-  font-size: max(14px, var(--text-sm));
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
 }

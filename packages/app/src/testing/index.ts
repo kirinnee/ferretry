@@ -34,6 +34,7 @@ export {
 // What a plugin's test needs to resolve a theme colour the way the browser would, without reaching into the app's files.
 export { PALETTE_IDS, STYLE_IDS } from '../theme/catalog.ts';
 export { type Rgba, resolveColour, type ThemeMode, tokenMap } from '../../tests/support/theme-tokens.ts';
+export { keepsAnswers } from './kept.ts';
 export { RouterProvider } from './router.tsx';
 export { WithAppHooks } from './app-hooks.tsx';
 export { type PlacedPanel, WithSlotPanels } from './slot-panels.tsx';

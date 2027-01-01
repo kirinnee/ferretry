@@ -574,7 +574,7 @@
                                 "type": "string"
                               }
                             },
-                            "required": ["type", "options", "recommended", "why"],
+                            "required": ["type", "options"],
                             "type": "object"
                           },
                           {

@@ -1,19 +1,19 @@
 /**
- * The browser entry for the large-media proof: the REAL `FyRenderBlock` and the REAL `readWorkspaceMedia` reading a
+ * The browser entry for the large-media proof: the REAL message reader and the REAL reader of a ferret's files (`heldFerretMedia`) over a
  * `media:` file over a client that sends each call to the test's server (`POST /wire`) and decodes the answer the way the
  * app's session transport does (`answerBody`, after the range header went through `allowedCallHeaders`). The server runs
  * the contract's own `mediaAnswer` and puts the answer on the session wire with the kernel's `answerRecords`, so the
  * bytes the browser plays crossed the same encoding a remote device's did.
  *
- * `?src=media:<file>&type=audio|video` picks the block; `?theme=studio-light` the look (as the other fy-render scenes).
+ * `?src=media:<file>&type=audio|video` picks the part; `?theme=studio-light` the look.
  */
-import { answerBody, DaemonCallError, swatchAttributes } from '@ferretry/app';
+import { answerBody, DaemonCallError, ReferenceSurfaceProvider, swatchAttributes } from '@ferretry/app';
 import { allowedCallHeaders, type PluginClient } from '@ferretry/kernel/manifest';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { FyRenderBlock } from '../../../../app/render/fy-render-block.tsx';
-import { isFyRenderEmbedBlock, parseFyRender } from '../../../../app/render/fy-render.ts';
-import { readWorkspaceMedia } from '../../../../app/render/fy-render-workspace-media.ts';
+import { heldFerretMedia } from '@ferretry/core-ferrets/contract';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { withDurianReader } from '../../../support/in-process-reader.tsx';
 
 const query = new URLSearchParams(location.search);
 const setLook = (name: string): void => {
@@ -62,29 +62,20 @@ const client = {
   },
 } as unknown as PluginClient;
 
-const parsed = parseFyRender(
-  [
-    'type: ' + (query.get('type') ?? 'audio'),
-    'alt: A recording',
-    `src: ${query.get('src') ?? 'media:song.wav'}`,
-    '---',
-  ].join('\n'),
-);
-if (!parsed.ok) throw new Error(`fixture did not parse: ${parsed.reason}`);
-if (isFyRenderEmbedBlock(parsed.block)) throw new Error('fixture is an embed block');
-const block = parsed.block;
+const FENCE = '`'.repeat(3);
+const text = `${FENCE}${query.get('type') ?? 'audio'} src="${query.get('src') ?? 'media:song.wav'}" title="A recording"\n${FENCE}`;
+const surface = { media: heldFerretMedia(client, 'ferret-1', '/repo') };
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene has no #root to mount into');
 createRoot(root).render(
   <StrictMode>
     <div className="scene-pad md">
-      <FyRenderBlock
-        block={block}
-        readWorkspaceMedia={(path, signal, folder) =>
-          readWorkspaceMedia(client, 'ferret-1', path, '/repo', signal, folder)
-        }
-      />
+      {withDurianReader(
+        <ReferenceSurfaceProvider surface={surface}>
+          <HypermediaProse text={text} />
+        </ReferenceSurfaceProvider>,
+      )}
     </div>
   </StrictMode>,
 );

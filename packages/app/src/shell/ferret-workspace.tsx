@@ -60,10 +60,13 @@ function useInstanceTabs(panels: readonly PanelRef[], paneless: boolean, phone: 
     (key: string): void => {
       const panel = panels.find(candidate => panelKey(candidate) === key);
       if (panel !== undefined && !INSTANCE_PANELS.includes(panel.id)) {
+        // A mark somebody put on the tab (`useWorkspaceTabMark`) stays: a press on the tab is no answer to it.
+        const status = store.list().find(tab => tab.key === key)?.status;
         store.open({
           key,
           panel: key,
           label: panel.id === 'files' ? 'Browse files' : (available.find(tab => tab.key === key)?.label ?? panel.id),
+          ...(status === undefined ? {} : { status }),
         });
       }
       const instance =

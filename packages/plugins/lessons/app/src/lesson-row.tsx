@@ -10,7 +10,6 @@ import type {
   LessonsApplyPreview,
   ProposalCategory,
   ProposalView,
-  LessonsFerret,
 } from '../../contract/index.ts';
 import { Check, ChevronRight, FileText, Pencil, RotateCcw, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -25,6 +24,7 @@ import {
   lessonSourceLabel,
   lessonTime,
   pickedSentence,
+  type FerretNames,
   STRONG_LESSON_COUNT,
   sessionName,
   strengthLabel,
@@ -44,7 +44,7 @@ export interface LessonRowProps extends LessonActions {
   readonly proposal: ProposalView;
   readonly open: boolean;
   readonly onToggle: () => void;
-  readonly ferrets: ReadonlyMap<string, LessonsFerret>;
+  readonly ferrets: FerretNames;
   /** The machine the lesson is on: a ferret is linked only under it. */
   readonly daemon?: string;
   readonly onNavigate?: (to: string) => void;
@@ -59,13 +59,7 @@ type ApplyStep =
   | { readonly step: 'writing'; readonly preview: LessonsApplyPreview }
   | { readonly step: 'conflict'; readonly path: string };
 
-function LessonChips({
-  proposal,
-  ferrets,
-}: {
-  readonly proposal: ProposalView;
-  readonly ferrets: ReadonlyMap<string, LessonsFerret>;
-}) {
+function LessonChips({ proposal, ferrets }: { readonly proposal: ProposalView; readonly ferrets: FerretNames }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <Badge
@@ -104,7 +98,9 @@ export function LessonRow({
   const bodyId = useId();
   const touchAffected = useTouchAffected();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(proposal.ruleText);
+  // What the person typed; until then the box says the rule as it is now, also when it was changed elsewhere since the press on Edit.
+  const [typed, setTyped] = useState<string>();
+  const draft = typed ?? proposal.ruleText;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applyStep, setApplyStep] = useState<ApplyStep>({ step: 'idle' });
@@ -202,7 +198,7 @@ export function LessonRow({
               value={editing ? draft : proposal.ruleText}
               readOnly={!editing}
               aria-readonly={!editing}
-              onChange={event => setDraft(event.target.value)}
+              onChange={event => setTyped(event.target.value)}
             />
           </label>
           {editable && (
@@ -341,7 +337,7 @@ export function LessonRow({
               onReject={() => void run({ action: 'reject' })}
               onReopen={() => void run({ action: 'reopen' })}
               onEdit={() => {
-                setDraft(proposal.ruleText);
+                setTyped(undefined);
                 setEditing(true);
               }}
               onSaveEdit={() => void saveEdit()}

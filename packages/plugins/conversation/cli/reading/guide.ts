@@ -14,8 +14,8 @@ const RENDER_GUIDE_HEADING = '## Guide for agents';
 
 /**
  * Every topic `fy render guide <topic>` answers, in the order the overview lists them: the parts the app draws, the
- * human/LLM text, the references and the parts in a file first, then the `fy-render` types (charts, pictures, media, maps, live tasks).
- * A part the app holds as code (Durian's `chart`, the `codewalk`) is not a topic: `chart` is the `fy-render` chart.
+ * human/LLM text, the references, the parts in a file, the files a text shows and the part that runs a script.
+ * The `codewalk`, which the app shows as code, is no topic.
  */
 export const RENDER_GUIDE_TOPICS = [
   'terminal',
@@ -25,29 +25,27 @@ export const RENDER_GUIDE_TOPICS = [
   'tierlist',
   'alignment',
   'tabs',
-  'mermaid',
-  'human',
+  'graph',
+  'sequence',
+  'state',
   'chart',
+  'human',
   'references',
   'files',
-  'svg',
-  'html',
-  'map',
   'image',
   'video',
   'audio',
   'pdf',
-  'lottie',
-  'task',
-  'board',
+  'map',
+  'interactive',
 ] as const;
 
 /** The topics `fy render guide` accepts. */
 type RenderGuideTopic = (typeof RENDER_GUIDE_TOPICS)[number];
 
 /**
- * Which `###` section answers a topic. `image`, `video`, `audio` and `pdf` share `media`: they name bytes the same
- * way, and the doc keeps one section for the four; `task` and `board` share `task`, which names tasks.
+ * Which `###` section answers a topic. `image`, `video`, `audio`, `pdf` and `map` share `media`: they name bytes the same
+ * way, and the doc keeps one section for the four.
  */
 const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   terminal: 'terminal',
@@ -57,27 +55,26 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   tierlist: 'tierlist',
   alignment: 'alignment',
   tabs: 'tabs',
-  mermaid: 'mermaid',
+  graph: 'graph',
+  sequence: 'sequence',
+  state: 'state',
   human: 'human',
   chart: 'chart',
   references: 'references',
   files: 'files',
-  svg: 'svg',
-  html: 'html',
-  map: 'map',
+  interactive: 'interactive',
+  map: 'media',
   image: 'media',
   video: 'media',
   audio: 'media',
   pdf: 'media',
-  lottie: 'lottie',
-  task: 'task',
-  board: 'task',
 };
 
-/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion`. */
+/** The other containers: `human` answers for `llm` (one section holds what the two are for), `tabs` for `accordion` and `columns`. */
 const CONTAINER_NAMES: ReadonlyMap<string, string> = new Map([
   ['llm', 'human'],
   ['accordion', 'tabs'],
+  ['columns', 'tabs'],
 ]);
 
 /** The section that answers `topic`, or `undefined` when `fy render guide` refuses it. */

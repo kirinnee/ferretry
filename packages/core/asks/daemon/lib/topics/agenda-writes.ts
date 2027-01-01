@@ -48,24 +48,26 @@ import {
   whichRequest,
 } from '../../../contract/v2/index.ts';
 import { planFerretsOfRequest, planWaitingRequests } from '../hung/statements.ts';
-import { nearItems } from '../near.ts';
-import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
 import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
-import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
+import {
+  type Made,
+  topicRowOf,
+  fitsOrRefuse,
+  requestOfStored,
+  objectOf,
+  createdOf,
+  replacedOf,
+} from './write-parts.ts';
 import { endOf, followedTopic } from './joining.ts';
-import { createTopic, itemRefusal, nearOpen, replaceTopic } from './topic-writes.ts';
+import { createTopic, replaceTopic } from './topic-writes.ts';
+import { ontoItsTwin, refusedAsAsked } from './twin.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
-import {
-  NAME_THE_AGENDAS_TOPIC,
-  NO_TOPIC,
-  type NewObjectWrite,
-  requireNoneAllowed,
-  requireSameTopic,
-} from './no-topic.ts';
+import { NO_TOPIC, type NewObjectWrite, requireSameTopic } from './no-topic.ts';
 
 /**
  * Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser.
@@ -87,16 +89,13 @@ export async function createAgenda(
     readonly offer?: CreateOptions['offer'];
     readonly about?: CreateOptions['about'];
   } = {},
-): Promise<{ readonly id: AskId; readonly etag: string }> {
+): Promise<Made & { readonly hint?: string }> {
   const parsed = AgendaCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'raise');
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
   const named = await followedTopic(ctx, parsed.agenda.topic);
-  // A repeat of a request that made one while topics were off is answered from its stamp (`createdOf`), not refused.
-  if (named === undefined && (await ctx.deps.store.seen(by, requestId)) === undefined)
-    requireNoneAllowed(topicsOff(ctx), who, NAME_THE_AGENDAS_TOPIC);
   const topic = named === undefined ? undefined : await topicRowOf(ctx, named);
   const mayWrite =
     topic === undefined ||
@@ -143,7 +142,12 @@ export async function createAgenda(
     waiter === undefined &&
     options.plugin !== true &&
     parsed.request === undefined;
-  return await createdOf(
+  const asked = {
+    title: agenda.title,
+    ask: agenda.premise,
+    tells: agenda.rounds.at(-1)?.action.type === 'got-it',
+  };
+  const made = await createdOf(
     ctx,
     by,
     requestId,
@@ -158,25 +162,17 @@ export async function createAgenda(
       ...(near
         ? {
             near: {
+              isNew: parsed.newItem !== undefined,
               reason: parsed.newItem?.reason,
-              ...(named === undefined ? {} : { scope: named }),
-              sentence: async () =>
-                itemRefusal(
-                  nearItems(
-                    {
-                      title: agenda.title,
-                      ask: agenda.premise,
-                      card: named,
-                      tells: agenda.rounds.at(-1)?.action.type === 'got-it',
-                    },
-                    await nearOpen(ctx, by, named),
-                  ),
-                ),
+              sentence: async () => await refusedAsAsked(ctx, by, asked, write),
             },
           }
         : {}),
     },
   );
+  if (!near || parsed.newItem !== undefined) return made;
+  // The item stands: a join that is not possible leaves it as it is.
+  return (await ontoItsTwin(ctx, by, made, asked).catch(() => undefined)) ?? made;
 }
 
 /** What `raiseAgenda` makes an agenda with: `createAgenda` without its context. */
@@ -377,39 +373,11 @@ export async function replaceAgenda(
       // The round is being answered (the raiser is applying the owner's reply): a whole write now could replace the round it answers.
       if (object.answering !== null)
         throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
-      requireSameTopic(object, await followedTopic(ctx, parsed.agenda.topic), topicsOff(ctx), {
-        moved: 'the topic of an agenda cannot change',
-        unnamed: NAME_THE_AGENDAS_TOPIC,
-      });
+      requireSameTopic(object, await followedTopic(ctx, parsed.agenda.topic), 'the topic of an agenda cannot change');
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
-      // An item with a page is refused for a changed old-shape write further down (naming the `fy agenda` verbs): its still-true sentence would send the ferret in a circle.
       if (options.ferret === true && stored.page === undefined) {
-        // A ferret's whole write names what it left as it was: an empty part is "left out" (never compared, never named).
-        // The round the ferret is rewriting in place carries options, a recommendation or form fields too: they are compared like the words.
         const sameRound = parsed.agenda.rounds.length === stored.rounds.length;
-        const shape = (action: unknown) => {
-          const found = action as
-            | { type?: string; options?: unknown[]; recommended?: string; fields?: unknown[] }
-            | undefined;
-          return {
-            options: found?.type === 'choice' ? found.options : undefined,
-            recommendation: found?.type === 'choice' ? found.recommended : undefined,
-            fields: found?.type === 'form' ? found.fields : undefined,
-          };
-        };
-        const was = {
-          premise: row.why,
-          context: row.context ?? '',
-          whereWeAre: stored.whereWeAre,
-          ...(sameRound ? shape((stored.rounds.at(-1) as { action?: unknown } | undefined)?.action) : {}),
-        };
-        const now = {
-          premise: parsed.agenda.premise,
-          context: parsed.agenda.context,
-          whereWeAre: parsed.agenda.whereWeAre,
-          ...(sameRound ? shape(parsed.agenda.rounds.at(-1)?.action) : {}),
-        };
         // The owner answered a choice or a form: the same question with the same options is not asked a second time.
         if (answered && !sameRound) {
           const before = (
@@ -433,16 +401,6 @@ export async function replaceAgenda(
               'invalid',
             );
         }
-        const unchanged = unchangedFields(was, now);
-        const changed =
-          changedAnything(was, now) ||
-          row.title !== parsed.agenda.title ||
-          JSON.stringify(stored.rounds) !== JSON.stringify(parsed.agenda.rounds) ||
-          JSON.stringify(stored.links) !== JSON.stringify(parsed.agenda.links);
-        const claimed = parsed.stillTrue ?? [];
-        const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref, { stored: was, written: now });
-        if (unsaid !== undefined)
-          throw new AskRefusedError(unsaid.replace(' agenda put ', ' agenda doc put '), 'invalid');
       }
       const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
@@ -519,15 +477,6 @@ export async function replaceAgenda(
 /** Whether this request id already made a topic (a `newTopic` item that stopped between its two writes): a repeat finishes it, never meets its own topic. */
 export async function madeItsTopic(ctx: TopicsContext, by: string, requestId: string): Promise<boolean> {
   return (await ctx.deps.store.seen(by, itemTopicRequestId(requestId))) !== undefined;
-}
-
-/** Whether the topic holds any agenda at all, open or closed: a topic with none is one a stopped `newTopic` left behind. */
-export async function hasAgendas(ctx: TopicsContext, topic: string): Promise<boolean> {
-  const rows = await ctx.deps.store.rows<{ ask_id: number }>({
-    sql: 'SELECT ask_id FROM ask_objects INDEXED BY ask_objects_topic WHERE topic_id = ? LIMIT 1',
-    params: [numberOf(topic)],
-  });
-  return rows.length > 0;
 }
 
 /** The titles of a topic's pages by id (a topic's tabs, or what an old item's tabs were written with): what a `from-topic` line names. */

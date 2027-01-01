@@ -24,7 +24,7 @@ const ONE: PairedDaemon = {
   lastSelectedAt: 1,
 };
 const SNAPSHOT = { daemons: [ONE], selected: 'd1' };
-const CHALLENGE = toBase64Url(Uint8Array.of(5, 6, 7, 8));
+const CHALLENGE = toBase64Url(new Uint8Array(32).fill(5));
 const refusal = (status: number, code: string) =>
   Object.assign(new Error(code), { status, code, body: { error: code, code } });
 
