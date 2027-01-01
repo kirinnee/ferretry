@@ -178,9 +178,8 @@ afterAll(async () => {
 
 describe('a ferret, a person and a worker computer', () => {
   test('before the yes nothing runs; the ferret is told how to ask', async () => {
-    const mine = await daemon.fy(LEAD, ['remote', 'mine']);
+    const [mine, refused] = await Promise.all([daemon.fy(LEAD, ['remote', 'mine']), remote(LEAD, 'touch', 'never')]);
     expect([mine.code, mine.out]).toEqual([0, expect.stringContaining('you: not asked')]);
-    const refused = await remote(LEAD, 'touch', 'never');
     expect(refused.code).toBe(125);
     expect(refused.err).toContain('Nothing ran on office-box');
     expect(refused.err).toContain('fy remote ask office-box');
@@ -215,8 +214,8 @@ describe('a ferret, a person and a worker computer', () => {
     expect(ran.out).toContain('office-box printed this');
     expect(ran.out).toContain('\n> one\n');
     expect(ran.err).toContain("> two\n[fy] office-box: exit 3, the command's own.");
-    expect((await remote(HELPER, 'true')).code).toBe(0);
-    expect((await remote(STRANGER, 'true')).code).toBe(125);
+    const [helper, stranger] = await Promise.all([remote(HELPER, 'true'), remote(STRANGER, 'true')]);
+    expect([helper.code, stranger.code]).toEqual([0, 125]);
     const json = await daemon.fy(LEAD, ['remote', 'run', 'office-box', '--json', '--', 'printf', '\\377\\000']);
     expect(json.json).toMatchObject({ stdout: { b64: '/wA=' }, code: 0, codeIs: 'the command' });
     // What a ferret may not read: the list of every command, which a person reads.

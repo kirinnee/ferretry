@@ -42,6 +42,8 @@ export const MAX_COUNT = 64;
 /** The most a hello's count may SAY before it is not a count at all: a number past `MAX_COUNT` but within this is clipped to it, with a note. */
 export const MAX_COUNT_SAID = 1_000_000;
 
+const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
+
 /**
  * The worker's first message. `name` is what the worker CALLS itself: display only, never an identity (the device
  * key the session proved is the identity). `capabilities` are checked against {@link REMOTE_CAPABILITIES} by
@@ -50,7 +52,7 @@ export const MAX_COUNT_SAID = 1_000_000;
 export const HelloShape = z.strictObject({
   t: z.literal('hello'),
   protocol: z.literal(REMOTES_PROTOCOL),
-  name: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(SEEN_SIGNS_ONLY),
+  name: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(NO_CONTROL_CHARACTERS),
   capabilities: z
     .array(z.string().max(64))
     .min(1)
