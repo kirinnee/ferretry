@@ -106,7 +106,9 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
   };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
-      <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
+      <WithViewPlace place={{ daemon, machine: 'Durian', authorityOf: () => ({ kind: 'open' }) } as never}>
+        {child}
+      </WithViewPlace>
     </ShellContext.Provider>
   );
 };
@@ -447,7 +449,7 @@ describe('whose words a task’s page draws', () => {
       { seq: 3, at, actor: ferret, type: 'note', text: 'a note' },
       { seq: 4, at, actor: program, type: 'note', text: 'a line of the program' },
     ];
-    const task = boardTask('F1', { history });
+    const task = { ...boardTask('F1'), history } as ReturnType<typeof boardTask>;
     view = await mount(shell(<HistorySection names={id => id} now={Date.parse(at)} task={task} />, 'garden', true));
     await flush();
     const root = view.container;
@@ -467,7 +469,11 @@ describe('whose words a task’s page draws', () => {
       [[], null],
     ] as const) {
       freshStorage();
-      const root = await detail(boardTask('F1', { dropped, history }), 'garden', true);
+      const root = await detail(
+        { ...boardTask('F1'), dropped, history } as unknown as ReturnType<typeof boardTask>,
+        'garden',
+        true,
+      );
       expect(by(must(root.querySelector('[data-state="dropped"]'), 'the line'), 'not this year')).toBe(whose);
       await view?.unmount();
       view = null;

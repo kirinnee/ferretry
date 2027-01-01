@@ -499,14 +499,14 @@ export function TaskPage({
         {written(task.premise) ? (
           <div data-section="premise">
             <SegmentCard label="Premise" short segment="based">
-              {draw(task.premise)}
+              {draw(task.premise, 'ferret')}
             </SegmentCard>
           </div>
         ) : null}
         {written(task.context) ? (
           <div data-section="context">
             <SegmentCard label="Context" short segment="around">
-              {draw(task.context)}
+              {draw(task.context, 'ferret')}
             </SegmentCard>
           </div>
         ) : null}

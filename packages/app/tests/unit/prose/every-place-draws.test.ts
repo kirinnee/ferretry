@@ -78,8 +78,13 @@ describe('every place that draws a text', () => {
   test('hands the one reader its text, and no word about what may be drawn', () => {
     const own = files.flatMap(file =>
       tagsOf(text.get(file) ?? '', 'WorkProse').flatMap(tag =>
-        // The names in front of an equals sign, and those that stand alone, outside every value.
-        [...tag.replace(/\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|"[^"]*"/gu, '""').matchAll(/\s([a-zA-Z][\w-]*)/gu)]
+        // The names in front of an equals sign, and those that stand alone, outside every value and every comment.
+        [
+          ...tag
+            .replace(/^\s*\/\/.*$/gmu, '')
+            .replace(/\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|"[^"]*"/gu, '""')
+            .matchAll(/\s([a-zA-Z][\w-]*)/gu),
+        ]
           .map(([, name = '']) => name)
           .filter(name => !SAID.has(name))
           .map(name => `${file}: ${name}`),
