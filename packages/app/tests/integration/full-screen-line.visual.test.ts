@@ -19,6 +19,14 @@ describe('the text in full screen over a real scroller', () => {
       await page.waitForSelector('.fy-ask-head');
       await settled(page, { within: 30_000 });
       await page.locator('.fy-item .kt-page-tabs__list').getByRole('tab', { name: 'Design', exact: true }).click();
+      // The text stands as plain letters until the worker that reads it has answered, and is then replaced: a line marked in the letters is gone.
+      await page.waitForFunction(
+        () =>
+          document.querySelector('.fy-item__panel .dh-doc') !== null &&
+          document.querySelector('.fy-item__panel [data-fy-hm-pending]') === null,
+        undefined,
+        { timeout: 30_000 },
+      );
       // The page without a scroll anchor, as Safari is; the sheet scrolled so that the text's own bar (the button) stands at its top.
       await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet');
