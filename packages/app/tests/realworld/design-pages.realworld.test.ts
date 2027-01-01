@@ -378,8 +378,23 @@ const itemAddress = async (title = 'Approve the design: Water the garden'): Prom
   return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 };
 
-/** Wide, the list of pages stands at the left of the text, and nothing lies over its search box. */
+/** With comments beside the text there is no room for the list of pages at 1280: it is behind its button, and opens from there. */
+const listBehindButton = async (page: Page, what: string): Promise<void> => {
+  await page.locator('.fy-work-doc[data-comments]').waitFor();
+  expect(await page.locator('nav.fy-work-doc__pages').isVisible(), `the text keeps its width, ${what}`).toBe(false);
+  // By its role: the list that has no room is no box to a reader.
+  const search = page.getByRole('textbox', { name: 'Search in these pages' });
+  expect(await search.count()).toBe(0);
+  await page.locator('.fy-work-doc__menu').click();
+  await search.waitFor();
+  await page.keyboard.press('Escape');
+  await search.waitFor({ state: 'detached' });
+};
+
+/** In a wider window an item has room for all three: the list stands at the left of the text, and nothing lies over its search box. */
 const listAtLeft = async (page: Page, what: string): Promise<void> => {
+  const was = page.viewportSize() ?? { width: 1280, height: 844 };
+  await page.setViewportSize({ width: 1700, height: was.height });
   const list = page.locator('nav.fy-work-doc__pages');
   await list.waitFor();
   const [names, text] = [await list.boundingBox(), await page.locator('.fy-work-doc__main').boundingBox()];
@@ -391,6 +406,7 @@ const listAtLeft = async (page: Page, what: string): Promise<void> => {
     return box.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   });
   expect(free, `its search box is free, ${what}`).toBe(true);
+  await page.setViewportSize(was);
 };
 
 test('in its item the answers stay in sight while the pages are read', async () => {
@@ -418,13 +434,18 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await shot(page, `item-tabs-${width}-${colorScheme}`);
     }
     // One row over the design: its version, and at the end the two icons, each free to press.
-    const middle = async (what: string): Promise<number> => {
-      const box = await page.locator(what).first().boundingBox();
-      return (box?.y ?? -999) + (box?.height ?? 0) / 2;
-    };
-    const row = await middle('.fy-work-doc__head .kt-badge');
-    for (const icon of ['[data-open-task]', '[data-item-full]']) {
-      expect(Math.abs((await middle(icon)) - row), `${icon} in the row of the version at ${width}`).toBeLessThan(8);
+    // Read at one moment: a page that is still scrolling stands elsewhere at the next question.
+    const middles = await page.evaluate(
+      wanted =>
+        wanted.map(what => {
+          const box = document.querySelector(what)?.getBoundingClientRect();
+          return box === undefined ? -999 : box.y + box.height / 2;
+        }),
+      ['.fy-work-doc__head .kt-badge', '[data-open-task]', '[data-item-full]'],
+    );
+    for (const [at, icon] of ['[data-open-task]', '[data-item-full]'].entries()) {
+      const apart = Math.abs((middles[at + 1] ?? 0) - (middles[0] ?? 0));
+      expect(apart, `${icon} in the row of the version at ${width}`).toBeLessThan(8);
       expect(await page.locator(icon).innerText(), `${icon} is an icon`).toBe('');
       const pressable = await page.locator(icon).evaluate(button => {
         const { x, y, width: wide, height } = button.getBoundingClientRect();
@@ -601,7 +622,8 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
-  await listAtLeft(desk, 'approved, on the task');
+  // A task's own page is never wider than a text is read well, so the list stays behind its button there.
+  await listBehindButton(desk, 'approved, on the task');
   const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
     'card' | 'task',
     { history?: { type: string; text?: string }[] } | undefined
@@ -759,6 +781,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       if (name === 'From discovery') await pictures('from-discovery');
       if (name === 'Design' && width > 1000) {
         // Approved, and read in the item of another task: also deep in the text the list stands where it always does.
+        await listBehindButton(page, 'approved, in an item');
         await listAtLeft(page, 'approved, in an item');
         await page
           .getByText('Line 18 of bed 1: it is watered')
