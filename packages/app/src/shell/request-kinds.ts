@@ -85,6 +85,11 @@ export interface RequestCard {
   readonly observe?: () => Promise<void>;
   /** Once done, the card leaves by itself after this many ms when nothing else waits. Absent: it stays until it is closed. */
   readonly leaveAfterMs?: number;
+  /**
+   * The daemon drops this card before it answers the press, and what came of it is said on the card: the window keeps it, the only one too,
+   * while that answer is on its way. Such a card calls `onRefresh` after EVERY press that did not go through. Absent: the window closes.
+   */
+  readonly staysForAnswer?: true;
   /** Draws the card (an `embedded` form; the host draws the dialog around it). */
   readonly render: (hooks: RequestCardHooks) => ReactNode;
 }

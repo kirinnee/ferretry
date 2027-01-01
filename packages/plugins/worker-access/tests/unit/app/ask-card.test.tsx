@@ -25,7 +25,7 @@ const ASK: OpenAsk = {
 
 async function card(
   over: Partial<OpenAsk> = {},
-  answers: { press?: PressAnswer; answer?: Answered } = {},
+  answers: { press?: PressAnswer; answer?: Answered | Error } = {},
   passkeys = fakePasskeys(),
 ) {
   const calls: { route: string; body?: Record<string, unknown> }[] = [];
@@ -37,6 +37,7 @@ async function card(
       if (route === 'GET /v1/worker-access') return { workers: [], asks: [ask], grants: [] };
       if (route.endsWith('/press'))
         return answers.press ?? { kind: 'number', number: 'number0000000001', worker: ask.worker };
+      if (answers.answer instanceof Error) throw answers.answer;
       return answers.answer ?? { kind: 'allowed', until: Date.now() + 3_600_000 };
     },
   };
@@ -74,6 +75,8 @@ describe('the card', () => {
       key: 'A1',
       from: WILLOW,
       anywhere: true,
+      // What came of the press is said on it, also when the list dropped it before.
+      staysForAnswer: true,
       title: 'willow wants to run commands on office-box',
     });
     expect(root.innerHTML).not.toContain('script');
@@ -122,7 +125,8 @@ describe('the card', () => {
     expect(bad.passkeys.kept()).toBeUndefined();
     // The likeliest mistake is the passkey that unlocks: it is said.
     expect(bad.text()).toContain(`${sentence} Press again and take the one named “Ferretry, worker computers”.`);
-    expect(bad.seen).toEqual([]);
+    // Nothing is on its way any more, and the window is told.
+    expect(bad.seen).toEqual(['refresh']);
   });
 
   test('a computer that refuses the remembered passkey: the next press offers every one again, and this device’s own line stays', async () => {
@@ -147,6 +151,20 @@ describe('the card', () => {
     expect(text()).toContain(sentence);
     expect(text()).not.toContain('take the one named');
     expect(passkeys.kept()).toEqual({ id: 'b25l' });
+  });
+
+  test('a No that did not get through is no answer either: a sentence, and the window is told', async () => {
+    const { press, root, seen } = await card({}, { answer: new Error('This machine did not answer.') });
+    await press('No');
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This machine did not answer.');
+    expect(seen).toEqual(['refresh']);
+  });
+
+  test('a No that was refused is no answer either: the window is told', async () => {
+    const { press, seen, text } = await card({}, { answer: { kind: 'refused', sentence: 'Not now.' } });
+    await press('No');
+    expect(text()).toContain('Not now.');
+    expect(seen).toEqual(['refresh']);
   });
 
   test('a computer that says something else of itself now gets no signature', async () => {
@@ -179,7 +197,7 @@ describe('the card', () => {
     const { press, text, calls, seen, root, passkeys } = await card({}, {}, fakePasskeys({ fails: 'NotAllowedError' }));
     await press('Allow with passkey');
     expect(calls.map(({ route }) => route)).not.toContain('POST /v1/worker-access/asks/:ask/answer');
-    expect(seen).toEqual([]);
+    expect(seen).toEqual(['refresh']);
     expect(text()).toContain('Allow with passkey');
     expect(root.querySelector('[role="alert"]')?.textContent).toBe(
       'The passkey was not used, so nothing is allowed. Try again, or answer on the device that has the passkey named “Ferretry, worker computers”.',
