@@ -98,13 +98,139 @@ describe('a code walk is drawn where its fence holds the files it walks through'
       const [code, ...more] = [...container.querySelectorAll('.dh-doc .code-block')];
       expect(more).toEqual([]);
       expect(code?.querySelector('.code-lang')?.textContent).toBe('codewalk');
-      expect(code?.querySelector('pre')?.textContent).toBe(walk.split('\n').slice(1, -1).join('\n'));
+      // What stands on the opening line is part of it: `repo=garden` is nowhere else.
+      expect(code?.querySelector('pre')?.textContent).toBe(
+        walk.includes('repo=') ? walk : walk.split('\n').slice(1, -1).join('\n'),
+      );
       expect(container.querySelectorAll('.dh-doc .cw')).toHaveLength(1);
       expect(container.querySelector('.dh-error, .cw-error')).toBeNull();
       expect(container.textContent).toContain('Before.');
       expect(container.textContent).toContain('After.');
       await unmount();
     }
+  });
+
+  /** Every word of the walk on the page, step after step, with each fold opened; and whether it is drawn. */
+  const readWhole = async (text: string) => {
+    const { container, unmount } = await draw(text);
+    const pressed = (each: HTMLButtonElement | undefined) => interact(() => each?.click());
+    const seen: string[] = [];
+    for (let step = 0; step < 9; step += 1) {
+      seen.push(container.textContent ?? '');
+      for (const fold of container.querySelectorAll<HTMLButtonElement>('.cw button.cw-fold')) await pressed(fold);
+      seen.push(container.textContent ?? '');
+      const next = container.querySelector<HTMLButtonElement>('.cw .btn-go:not(:disabled)');
+      if (next === null) break;
+      await pressed(next);
+    }
+    const drawn = container.querySelector('.dh-doc .cw') !== null;
+    expect(container.querySelector('.dh-error, .cw-error')).toBeNull();
+    await unmount();
+    return { drawn, seen: seen.join('\n') };
+  };
+
+  it('hides no word: a walk is drawn with each of them, or is the code it is', async () => {
+    // Each word is one of its own. Six lines of code: the steps touch, or stand apart, and lines 5 and 6 are in none.
+    const code = (from: number) => Array.from({ length: 6 }, (_, at) => `let code${String(from + at)}x = 1;`);
+    const walks = (['#L2-L4', '#L3-L4'] as const).map(second => [
+      `${'`'.repeat(3)}codewalk`,
+      '@file one.ts',
+      ...code(1),
+      '@file two.ts',
+      ...code(11),
+      `@step one.ts#L1-L2`,
+      'note1x',
+      `@step one.ts${second}`,
+      'note2x',
+      '@step two.ts#L1-L2',
+      'note3x',
+      `@step two.ts${second}`,
+      'note4x',
+      '`'.repeat(3),
+    ]);
+    const drawnAs: boolean[] = [];
+    for (const walk of walks) {
+      const texts = [
+        walk,
+        ...[' animate=on', ' animate=off', ' title="extra1x"', ' extra1x', ' repo=extra1x', ' static=1'].map(more =>
+          walk.map((line, at) => (at === 0 ? line + more : line)),
+        ),
+        // A word behind each line that is not code or a note, and a line of its own in each place.
+        ...walk.flatMap((line, at) =>
+          line.startsWith('@')
+            ? [' extra1x', ' focus=extra1x', ' title="extra1x"'].map(more => walk.with(at, line + more))
+            : [],
+        ),
+        ...walk.slice(1).map((_, at) => walk.toSpliced(at + 1, 0, 'extra1x')),
+        walk.toSpliced(1, 0, '@file three.ts', 'let extra1x = 1;'),
+        walk.toSpliced(1, 0, '@file one.ts', 'let extra1x = 1;'),
+      ];
+      for (const text of texts) {
+        const { drawn, seen } = await readWhole(text.join('\n'));
+        const words = text.join('\n').match(/[a-z]+\d+x/gu) ?? [];
+        expect({ text, lost: words.filter(word => !seen.includes(word)) }).toEqual({ text, lost: [] });
+        drawnAs.push(drawn);
+      }
+    }
+    // Both ways are in it: a rule that made everything code would hide nothing either.
+    expect(drawnAs.filter(drawn => drawn).length).toBeGreaterThan(20);
+    expect(drawnAs.filter(drawn => !drawn).length).toBeGreaterThan(20);
+  });
+
+  it('shows the opening line too where it is code for what stands there, and the :::llm text behind it', async () => {
+    const walk = WALK.replace('codewalk', 'codewalk title="The shed"');
+    const { container, unmount } = await draw([walk, '', llm('Counts, then locks.')].join('\n'));
+    expect(container.querySelector('.dh-doc .code-lang')?.textContent).toBe('codewalk');
+    expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toBe(walk);
+    expect(disclosures(container).map(each => each.querySelector('pre')?.textContent)).toEqual(['Counts, then locks.']);
+    expect(container.querySelector('.dh-doc .cw, .dh-error')).toBeNull();
+    await unmount();
+  });
+
+  it('moves from step to step where no line of code is left out, and stands still where one is', async () => {
+    const walk = (second: string) =>
+      fence(
+        'codewalk',
+        '@file a.ts',
+        'let a = 1;',
+        'let b = 2;',
+        'let c = 3;',
+        'let d = 4;',
+        'let e = 5;',
+        'let f = 6;',
+        '@step a.ts#L1-L2',
+        'One.',
+        `@step a.ts${second}`,
+        'Two.',
+      );
+    const folds = async (text: string) => {
+      const { container, unmount } = await draw(text);
+      const found = container.querySelectorAll('.dh-doc .cw .cw-fold').length;
+      await unmount();
+      return found;
+    };
+    expect(await folds(walk('#L2-L6'))).toBe(0);
+    expect(await folds(walk('#L2-L3'))).toBe(1);
+  });
+
+  it('is the code it is, that one alone, when it holds words nobody would see', async () => {
+    const [open = '', ...rest] = WALK.split('\n');
+    const walk = [':::human', open, 'Careful.', ...rest, ':::'].join('\n');
+    const { container, unmount } = await draw([walk, '', WALK].join('\n'));
+    expect([...container.querySelectorAll('.dh-doc .code-block pre')].map(each => each.textContent)).toEqual([
+      ['Careful.', ...rest.slice(0, -1)].join('\n'),
+    ]);
+    expect(container.querySelectorAll('.dh-doc .cw')).toHaveLength(1);
+    await unmount();
+  });
+
+  it('keeps the :::llm text behind one that is code for the words it holds', async () => {
+    const [open = '', ...rest] = WALK.split('\n');
+    const { container, unmount } = await draw([open, 'Careful.', ...rest, '', llm('Counts, then locks.')].join('\n'));
+    expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toStartWith('Careful.\n@file src/shed.ts');
+    expect(container.textContent).toContain('Counts, then locks.');
+    expect(container.querySelector('.dh-doc .cw, .dh-error')).toBeNull();
+    await unmount();
   });
 
   it('loses no word of the :::llm text behind one that is code', async () => {

@@ -33,7 +33,7 @@ the page for what is drawn. How much a chart or an animation may hold is Durian'
 `fy render check` alike. One that does not read as a chart, or is past them, is the code it is, that one alone. **What would hold the page waits for a press**
 (`contract/heavy-drawings.ts`): a chart of more than 600 values (scattered points: 450, candles: 300, a round one: 250; each step counts as a quarter more) and an animation of more than 2,000 things (boxes and lines) times steps (its first drawing counts as 15) stand
 as a line, "This chart has 300 points in 20 steps and may take a while.", with a button "Draw it". Each is asked alone: no count stands over a whole text, and `fy render check` warns who writes one. What is not drawn is named, each with its reason: an `svg` fence, which Durian refuses,
-and a `codewalk` with a step whose file is not written in the fence (it would be read from a repository, which a text here does not have), are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a
+and a `codewalk` with a step whose file is not written in the fence (it would be read from a repository, which a text here does not have) or with words it would not show (`contract/code-walk-words.ts`), are the code they are, and so are a `mermaid` and an `fy-render` fence, which older texts hold; a
 `[[type:name]]` is the words it is (but for [a live task](reference-standard.md)). A formula in dollar signs and a `:spark[…]` are drawn in a sentence. Durian's rule for
 dollar signs would read `$HOME/bin:$PATH` as one, so ours stands before it for every text (`app/hypermedia/durian-shims/dollars.ts`): nothing may touch a formula, `$$` stands on lines
 of its own, and what cannot be read stays as written. One in a sentence that is wider than its column scrolls in itself. A ferret that writes one of the two old fences is told what to
@@ -182,7 +182,7 @@ export function greet(name: string) {
 
 ### codewalk
 
-One piece of code, explained step by step: the reader goes from step to step, and the lines a step is about stand out. Write the code yourself with `@file <path>`, before the first step: a step that names a file which is not in the fence makes the whole walk plain code. `@step <path>#L<from>-L<to>` is a step, and the lines under it are its note; `focus=<line>` marks one line of it. Keep a step to about 25 lines, and give every step a note:
+One piece of code, explained step by step: the reader goes from step to step, and the lines a step is about stand out. Write the code yourself with `@file <path>`, before the first step: a step that names a file which is not in the fence makes the whole walk plain code, and so does a word the walk would not show: a title or anything else behind the word `codewalk`, a line before the first `@file`, words behind a path, a file no step shows. `@step <path>#L<from>-L<to>` is a step, and the lines under it are its note; `focus=<line>` marks one line of it. Steps whose lines touch move into one another, and a walk with code that stands in no step shows that code in a fold. Keep a step to about 25 lines, and give every step a note:
 
 ```codewalk
 @file src/greet.ts
@@ -193,7 +193,7 @@ export function greet(name: string) {
 }
 @step src/greet.ts#L1-L2
 The spaces around the name go first.
-@step src/greet.ts#L2-L4 focus=3
+@step src/greet.ts#L2-L5 focus=3
 Nobody is greeted by an empty name.
 ```
 

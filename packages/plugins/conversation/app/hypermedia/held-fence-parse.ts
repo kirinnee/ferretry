@@ -6,7 +6,7 @@ import { durianAsIs } from './durian-as-is.ts';
 import { linesOf } from './fence-boundaries.ts';
 
 /**
- * THE PARSER HALF OF WHAT IS HELD AS THE CODE IT IS, BEFORE DURIAN READS IT: a container Durian cannot read (the renderer half is
+ * THE PARSER HALF OF WHAT IS HELD AS THE CODE IT IS: a container Durian cannot read, and a code walk with words nobody would see (the renderer half is
  * `held-fences.tsx`). No React in this file: it runs inside the Durian worker (`durian-worker.ts`) as well as in a unit test.
  *
  * It becomes a fence of a host block of ours, which Durian carries as data. It stays a PART to Durian, so an author's `:::llm` after it still
@@ -22,8 +22,12 @@ import { linesOf } from './fence-boundaries.ts';
  */
 const CONTAINERS_HELD: Readonly<Record<string, string>> = { tabs: 'fy-tabs-held', accordion: 'fy-accordion-held' };
 
-/** The host block of each held container, for the renderer half to draw as code: it is shown as Markdown source. */
-export const HELD_BLOCKS: readonly string[] = Object.values(CONTAINERS_HELD);
+/** A code walk that is code and has more on its opening line than its word: a code block shows no such words, so the walk is held with that line. */
+const WALK = 'codewalk';
+const WALK_HELD = 'fy-codewalk-held';
+
+/** The host block of each held part, for the renderer half to draw as code: it is shown as it was written. */
+export const HELD_BLOCKS: readonly string[] = [...Object.values(CONTAINERS_HELD), WALK_HELD];
 
 /** The containers Durian knows. Any other `:::name` (`:::note`, a documentation site's own) is refused by Durian with an error block that hides its words. */
 const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion', 'columns']);
@@ -148,6 +152,24 @@ export function wordContainer(text: string, line: number): string | null {
 }
 
 /**
+ * `text` with each code walk of `opens` (the lines, counted from 0, of the parts that are code) that says more on its opening line held with that
+ * line, and the lines of the others. One that is not closed stays among them. Line numbers do not move.
+ */
+export function holdWalks(
+  text: string,
+  opens: readonly number[],
+): { readonly text: string; readonly others: ReadonlySet<number> } {
+  const lines = text.split('\n');
+  const others = opens.filter(open => {
+    const [, indent = '', ticks = '', word, rest = ''] = DURIAN_FENCE.exec(lines[open] ?? '') ?? [];
+    if (word !== WALK || rest.trim() === '' || durianCloser(lines, open, ticks) < 0) return true;
+    lines[open] = `${indent}${ticks}${WALK_HELD}${rest}`;
+    return false;
+  });
+  return { text: lines.join('\n'), others: new Set(others) };
+}
+
+/**
  * `text` with every container Durian cannot read held as a fence of its host block; `text` itself when it holds none. It reads
  * the lines the way Durian does (its own pattern and its own line scan). Line numbers do not move.
  *
@@ -167,8 +189,9 @@ export function holdFences(text: string, references = true): string {
   return held ? lines.join('\n') : text;
 }
 
-/** What the parser hands the component: the fence body as written, and Durian's own `as-is` text for it. */
+/** What the parser hands the component: the language to colour it in, the part as written, and Durian's own `as-is` text for it. */
 export interface HeldFenceData {
+  readonly lang: string;
   readonly body: string;
   readonly generated: string | null;
 }
@@ -187,11 +210,24 @@ export function heldFenceParseBlocks(heldText: string): readonly BlockDef<HeldFe
         const opener = lines[input.line - 1];
         const rest = DURIAN_FENCE.exec(opener ?? '')?.[4] ?? '';
         return {
+          lang: 'md',
           body: `:::${word}${rest}\n${input.body}\n:::`,
           generated: durianAsIs(opener, input.body, input.attrs),
         };
       },
     }),
   );
-  return containers;
+  const walk: BlockDef<HeldFenceData> = {
+    name: WALK_HELD,
+    parse: input => {
+      const opener = lines[input.line - 1];
+      const [, , ticks = '', , rest = ''] = DURIAN_FENCE.exec(opener ?? '') ?? [];
+      return {
+        lang: WALK,
+        body: `${ticks}${WALK}${rest}\n${input.body}\n${ticks}`,
+        generated: durianAsIs(opener, input.body, input.attrs),
+      };
+    },
+  };
+  return [...containers, walk];
 }

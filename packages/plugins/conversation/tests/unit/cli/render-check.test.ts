@@ -149,6 +149,23 @@ describe('fy render check: parts the app does not draw, and the parts it does', 
     expect(checkMessage(inTab)).toMatchObject([{ line: 6, level: 'error' }]);
   });
 
+  test('a codewalk with words nobody would see is one error, on the line of those words: the app shows it as code', () => {
+    const [file = '', ...rest] = WALK;
+    expect(checkMessage(walkOf(WALK).replace('codewalk', 'codewalk title="Careful"'))).toMatchObject([
+      { line: 1, level: 'error' },
+    ]);
+    for (const [body, line] of [
+      [['', 'Careful.', file, ...rest], 3],
+      [[`${file} careful`, ...rest], 2],
+      [WALK.with(2, '@step a.ts#L1 Careful.'), 4],
+      [['@file b.ts', 'drop();', ...WALK], 2],
+    ] as const) {
+      const found = checkMessage(walkOf(body));
+      expect(found).toMatchObject([{ line, level: 'error' }]);
+      expect(found[0]?.message).toContain('it is shown as plain code');
+    }
+  });
+
   test('a codewalk with no step, and one that is never closed, are errors: the CLI exits 1', async () => {
     for (const [text, says] of [
       [walkOf(['kind: bar']), 'codewalk has no @step'],

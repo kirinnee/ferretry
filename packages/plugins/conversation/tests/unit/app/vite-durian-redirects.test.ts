@@ -239,6 +239,7 @@ describe('drawnStyles', () => {
     'controls.css (scoped)',
     'parts.css (scoped)',
     'tiers.css (scoped)',
+    'codewalk.css (scoped)',
   ];
   const more = ['hold.css (scoped)', 'parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)'];
   const last = [

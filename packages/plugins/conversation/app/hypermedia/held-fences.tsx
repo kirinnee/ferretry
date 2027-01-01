@@ -5,17 +5,17 @@ import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HypermediaCode } from './slots.tsx';
 
 /**
- * WHAT IS HELD AS THE CODE IT IS, BEFORE DURIAN READS IT: a `:::tabs` or `:::accordion` Durian cannot read. This file is the
+ * WHAT IS HELD AS THE CODE IT IS: a `:::tabs` or `:::accordion` Durian cannot read, and a code walk that says more on its opening line. This file is the
  * renderer half; the parser half, which carries its source as data, is `held-fence-parse.ts` (it runs inside the Durian worker, so it has no
  * React in it).
  */
 
-/** The container as the code it is, then the author's `:::llm` text as the usual disclosure. */
+/** The part as the code it is, then the author's `:::llm` text as the usual disclosure. */
 const HeldPart: ComponentType<{ block: HostBlock; data: HeldFenceData }> = ({ block, data }) => {
   const text = authorTextBeside(block, data.generated);
   return (
     <>
-      <HypermediaCode lang="md" meta="" text={data.body} />
+      <HypermediaCode lang={data.lang} meta="" text={data.body} />
       {text === null ? null : <LlmOnlyText text={text} />}
     </>
   );

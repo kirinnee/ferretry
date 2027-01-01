@@ -68,7 +68,7 @@ export function greet(name: string) {
 
 ### codewalk
 
-One piece of code, explained step by step: the reader goes from step to step, and the lines a step is about stand out. Write the code yourself with \`@file <path>\`, before the first step: a step that names a file which is not in the fence makes the whole walk plain code. \`@step <path>#L<from>-L<to>\` is a step, and the lines under it are its note; \`focus=<line>\` marks one line of it. Keep a step to about 25 lines, and give every step a note:
+One piece of code, explained step by step: the reader goes from step to step, and the lines a step is about stand out. Write the code yourself with \`@file <path>\`, before the first step: a step that names a file which is not in the fence makes the whole walk plain code, and so does a word the walk would not show: a title or anything else behind the word \`codewalk\`, a line before the first \`@file\`, words behind a path, a file no step shows. \`@step <path>#L<from>-L<to>\` is a step, and the lines under it are its note; \`focus=<line>\` marks one line of it. Steps whose lines touch move into one another, and a walk with code that stands in no step shows that code in a fold. Keep a step to about 25 lines, and give every step a note:
 
 \`\`\`codewalk
 @file src/greet.ts
@@ -79,7 +79,7 @@ export function greet(name: string) {
 }
 @step src/greet.ts#L1-L2
 The spaces around the name go first.
-@step src/greet.ts#L2-L4 focus=3
+@step src/greet.ts#L2-L5 focus=3
 Nobody is greeted by an empty name.
 \`\`\`
 

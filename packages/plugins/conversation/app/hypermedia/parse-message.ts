@@ -1,8 +1,11 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
+import { unshownInWalk } from '../../contract/code-walk-words.ts';
 import {
   asCodeFences,
   DIAGRAM_WORDS,
   DRAWN_PART_WORDS,
+  DURIAN_FENCE,
+  durianCloser,
   holdsRenamed,
   writtenBack,
 } from '../../contract/durian-fences.ts';
@@ -10,7 +13,7 @@ import { MEDIA_PREFIXES } from '../../contract/media-addresses.ts';
 import { undrawnChart } from './chart-limits.ts';
 import { configureDurian } from './durian.ts';
 import { settleFences } from './fence-boundaries.ts';
-import { heldFenceParseBlocks, holdFences, wordContainer } from './held-fence-parse.ts';
+import { heldFenceParseBlocks, holdFences, holdWalks, wordContainer } from './held-fence-parse.ts';
 import { interactiveParseBlock } from './interactive-parse.ts';
 import { LITERAL_CODE_PARSE_INLINES, mayHoldLiteralCode } from './literal-code-match.ts';
 import {
@@ -130,6 +133,13 @@ const readWrong = ({ errors = [], plain = false, attrs = [], problem, issues = [
 const walksNowhere = (steps: NonNullable<Read['steps']>): boolean =>
   steps.length === 0 || steps.some(step => (step.error ?? null) !== null);
 
+/** Whether the code walk that opens on line `open` holds words it would not show: no word of a text goes without a trace. */
+function hidesWords(lines: readonly string[], open: number): boolean {
+  const [, , ticks = '', , opening = ''] = DURIAN_FENCE.exec(lines[open] ?? '') ?? [];
+  const close = durianCloser(lines, open, ticks);
+  return unshownInWalk(opening, lines.slice(open + 1, close < 0 ? undefined : close)) !== undefined;
+}
+
 /** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the diagrams, the chart, the animation and the code walk. */
 const mayBeMisread = (word: string): boolean =>
   word === 'chart' ||
@@ -139,16 +149,16 @@ const mayBeMisread = (word: string): boolean =>
   DRAWN_PART_WORDS.has(word);
 
 /** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
-function misreadParts(blocks: readonly Read[]): readonly number[] {
+function misreadParts(blocks: readonly Read[], lines: readonly string[]): readonly number[] {
   return blocks.flatMap(block => {
-    if (block.type === 'human') return misreadParts(block.body as readonly Read[]);
+    if (block.type === 'human') return misreadParts(block.body as readonly Read[], lines);
     if (block.type === 'tabs' || block.type === 'accordion' || block.type === 'columns')
-      return (block.items ?? []).flatMap(item => misreadParts(item.body));
+      return (block.items ?? []).flatMap(item => misreadParts(item.body, lines));
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const wrong =
       (DRAWN_PART_WORDS.has(block.type) && readWrong(block.data ?? {})) ||
       (DIAGRAM_WORDS.has(block.type) && (block.refused ?? []).length > 0) ||
-      (block.type === 'codewalk' && walksNowhere(block.steps ?? []));
+      (block.type === 'codewalk' && (walksNowhere(block.steps ?? []) || hidesWords(lines, block.line - 1)));
     return refused || wrong || undrawnChart(block as Block) ? [block.line - 1] : [];
   });
 }
@@ -160,9 +170,10 @@ function misreadParts(blocks: readonly Read[]): readonly number[] {
 function withoutMisread(text: string, doc: Document): string | null {
   const [first] = doc.blocks;
   if (first?.type === 'error' && first.part === null) return wordContainer(text, first.line);
-  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[]);
+  const misread = misreadParts(doc.blocks as readonly unknown[] as readonly Read[], text.split('\n'));
   if (misread.length === 0) return null;
-  const again = asCodeFences(text, new Set(misread));
+  const held = holdWalks(text, misread);
+  const again = asCodeFences(held.text, held.others);
   return again === text ? null : again;
 }
 

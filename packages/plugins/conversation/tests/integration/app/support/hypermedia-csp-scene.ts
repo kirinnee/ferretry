@@ -546,7 +546,7 @@ export function defineCspSuite(slice: CspSlice): void {
             `const bed${String(at + 1)} = 'a long name of a bed that grows herbs beside the shed ${String(at + 1)}';`,
         );
         const text = [
-          `${'`'.repeat(3)}codewalk title="The beds"`,
+          `${'`'.repeat(3)}codewalk`,
           '@file src/beds.ts',
           ...lines,
           '@step src/beds.ts#L1-L2',

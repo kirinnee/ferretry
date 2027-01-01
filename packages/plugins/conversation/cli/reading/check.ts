@@ -6,7 +6,7 @@
  *  - Durian's own `check` (the format's rules: an unclosed fence, a chart with no series, a part past its caps), read
  *    with the options a chat message is read with — no front matter, because a message that starts with `---` is
  *    Markdown the reader sees — so a message is checked as it will be drawn.
- *  - the fences only the app decides: an `interactive` part, read by the app's own rule, and the words that are never drawn
+ *  - the fences only the app decides: an `interactive` part, read by the app's own rule, a `codewalk` with words it would not show, and the words that are never drawn
  *    (`mermaid`, `fy-render`), each with what to write in its place.
  *
  * A path that ends in `.dh.md` (Durian Markdown's own ending) is a FILE, and one with no part should be a plain `.md`. Every other path is a message.
@@ -24,6 +24,7 @@ import {
   UNTRUSTED_LIMITS,
 } from 'durian-markdown';
 import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
+import { unshownInWalk } from '../../contract/code-walk-words.ts';
 import { plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { heavyOf, heavyWords } from '../../contract/heavy-drawings.ts';
 import { ownFences, readInteractive } from '../../contract/interactive.ts';
@@ -164,6 +165,14 @@ function scanFences(text: string): FenceScan {
       const read = readInteractive(lines.slice(index + 1, end).join('\n'));
       if (!read.ok)
         found.push({ line: index + 1, level: 'error', message: `${read.reason}; it is shown as plain code` });
+    } else if (first === 'codewalk' && end < lines.length) {
+      const unshown = unshownInWalk(info.slice(first.length), lines.slice(index + 1, end));
+      if (unshown !== undefined)
+        found.push({
+          line: index + 1 + unshown.at,
+          level: 'error',
+          message: `codewalk: ${unshown.why}; it is shown as plain code`,
+        });
     }
     index = end;
   }
@@ -173,9 +182,10 @@ function scanFences(text: string): FenceScan {
 /**
  * What Durian says about what the app reads itself: marks drawn as the words they are (`app/hypermedia/with-references.ts`: a formula, a
  * spark line, a `[[type:name]]`, and a citation of a text with no list; "$5 and $10" is not a problem of a chat message). And a references list is its own text for another agent, so the size
- * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it.
+ * Durian allows a part's text (400 tokens, some fifteen sources) is not asked of it. The words of a code walk nobody would see are named by our own rule (`contract/code-walk-words.ts`), which knows more of them.
  */
-const UNDRAWN_MARK = /^(?:math|spark): |^\[\[|^\[LLM text present\] references |^diff: this diff block has no "@@/u;
+const UNDRAWN_MARK =
+  /^(?:math|spark): |^\[\[|^\[LLM text present\] references |^diff: this diff block has no "@@|^\[part data\] codewalk: before the first @step /u;
 const CITATION = /^references: /u;
 
 /**
