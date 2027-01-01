@@ -629,7 +629,7 @@ export interface AutoMoveMemory {
 }
 
 /** How long a login a move landed on and failed on stays marked. */
-export const LOGIN_FAILED_MS = HOUR_MS;
+const LOGIN_FAILED_MS = HOUR_MS;
 
 /** Whether a move onto `login` landed and failed within the hour before `nowMs`. */
 export const loginFailedNow = (memory: AutoMoveMemory, login: string, nowMs: number): boolean => {
@@ -898,11 +898,23 @@ export function parseAutoMoveMemory(value: unknown): AutoMoveMemory | undefined 
 export const leftPercentOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): number | undefined =>
   quotaOfRuntime(runtime, facts).leftPercent;
 
+/** A number read less than this long ago says how much is left on a card, with its age (an older one is "no fresh number"). */
+const CARD_NUMBER_MS = 10 * 60_000;
+
 /** What is left of a login, in the words a card says it: "37% left", or "no fresh number, last read 25 h ago" for an old reading. */
 export function roomWords(runtime: FleetRuntimeView, facts: PackFleetFacts): string {
   const quota = quotaOfRuntime(runtime, facts);
   if (quota.state === 'unknown') {
     const read = /last read ([^)]+)/u.exec(quota.summary)?.[1];
+    // A number read a few minutes ago is no "no fresh number" on a card: what it says stands, with its age. Only an old one is no number.
+    const recent = quotaOf(
+      facts.credentials.find(credential => credential.id === runtime.credential.id),
+      facts.now,
+      facts.paneLimits?.get(runtime.credential.id),
+      CARD_NUMBER_MS,
+    );
+    if (read !== undefined && recent.state !== 'unknown' && recent.leftPercent !== undefined)
+      return `${String(recent.leftPercent)}% left (read ${read})`;
     return read === undefined ? 'no number yet' : `no fresh number, last read ${read}`;
   }
   return quota.leftPercent === undefined ? quota.summary : `${String(quota.leftPercent)}% left`;
