@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkYes } from '../../../agent/commands/check.ts';
+import { addYesKey, OwnersYes, reachesFile, removeYesKeys, yesKeys } from '../../../agent/commands/owner.ts';
+import type { SignedWords, YesKey } from '../../../contract/index.ts';
+import { ownerPasskey, type ProofChanges } from '../../support/owner-passkey.ts';
+
+let root = '';
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'fyw-owner-'));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const SELF = { worker: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA', name: 'office-box', user: 'deploy' };
+const ASK = { ferret: 'mabc1234-0011aabb', minutes: 240, why: 'Read why the database is slow.' };
+const PRESS = 'press00000000001';
+
+async function worker(self = SELF) {
+  const passkey = await ownerPasskey();
+  const now = { ms: 1_000 };
+  let keys: readonly YesKey[] = [passkey.key];
+  let drawn = 0;
+  const make = (who = self) =>
+    new OwnersYes({
+      self: who,
+      keys: () => keys,
+      check: checkYes,
+      random: () => {
+        drawn += 1;
+        return `number${String(drawn).padStart(12, '0')}`;
+      },
+      forward: () => now.ms,
+      ...reachesFile(root),
+    });
+  return { passkey, now, owner: make(), make, keep: (next: readonly YesKey[]) => (keys = next) };
+}
+type World = Awaited<ReturnType<typeof worker>>;
+
+/** A press, with what was signed changed, and the verdict of the worker. */
+async function pressed(
+  { owner, passkey }: World,
+  signed: Partial<Extract<SignedWords, { for: 'run' }>> = {},
+  changes: ProofChanges = {},
+  sent = ASK,
+) {
+  const own = await owner.number(PRESS);
+  const proof = await passkey.sign({ for: 'run', worker: SELF.worker, ...own, ...ASK, ...signed }, changes);
+  return await owner.run(PRESS, sent, proof);
+}
+
+describe('the owner’s yes at the worker', () => {
+  test('holds when every word is the worker’s own, and only once', async () => {
+    const world = await worker();
+    const own = await world.owner.number(PRESS);
+    const proof = await world.passkey.sign({ for: 'run', worker: SELF.worker, ...own, ...ASK });
+    expect(await world.owner.run(PRESS, ASK, proof)).toMatchObject({ ok: true, key: world.passkey.key });
+    expect(await world.owner.run(PRESS, ASK, proof)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ['another worker', { worker: 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB' }],
+    ['another name on the card', { name: 'test-box' }],
+    ['another user', { user: 'nobody' }],
+    ['another line of what it reaches', { reaches: 'nothing of weight' }],
+    ['another number', { number: 'number999999999999' }],
+    ['another ferret', { ferret: 'mabc1234-99999999' }],
+    ['more minutes', { minutes: 60 }],
+    ['another sentence of the ferret', { why: 'Only look at the clock.' }],
+  ] as const)('a signature over %s is refused', async (_name, change) => {
+    expect(await pressed(await worker(), change)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ['made as a new passkey and not as a yes', { type: 'webauthn.create' }],
+    ['given on another page', { origin: 'https://evil.example' }],
+    ['given inside another page', { crossOrigin: true }],
+    ['touched but not checked', { flags: 0x01 }],
+    ['not touched', { flags: 0x04 }],
+    ['for another address', { rpId: 'evil.example' }],
+  ] as const)('a yes that was %s is refused', async (_name, change) => {
+    expect(await pressed(await worker(), {}, change)).toMatchObject({ ok: false });
+  });
+
+  test('a signature by a key the worker does not know is refused, and so is every yes once the key is taken away', async () => {
+    const world = await worker();
+    const stranger = await ownerPasskey();
+    expect(await pressed({ ...world, passkey: stranger })).toMatchObject({ ok: false });
+    expect(world.owner.stillKnown(world.passkey.key)).toBe(true);
+    world.keep([]);
+    expect(world.owner.stillKnown(world.passkey.key)).toBe(false);
+    expect(await pressed(world)).toMatchObject({ ok: false });
+  });
+
+  test('what an unlock signs, 32 bytes of a daemon’s choosing, is no yes', async () => {
+    const world = await worker();
+    const own = await world.owner.number(PRESS);
+    const words: SignedWords = { for: 'run', worker: SELF.worker, ...own, ...ASK };
+    const { signedChallenge } = await import('../../../contract/index.ts');
+    const hashAlone = (await signedChallenge(words)).slice(-32);
+    expect(await world.owner.run(PRESS, ASK, await world.passkey.signChallenge(hashAlone))).toMatchObject({
+      ok: false,
+    });
+  });
+
+  test('five minutes after the press the number is gone, and more than a day is never allowed', async () => {
+    const world = await worker();
+    const own = await world.owner.number(PRESS);
+    const proof = await world.passkey.sign({ for: 'run', worker: SELF.worker, ...own, ...ASK });
+    world.now.ms += 5 * 60_000;
+    expect(await world.owner.run(PRESS, ASK, proof)).toMatchObject({ ok: false });
+    const long = { ...ASK, minutes: 24 * 60 + 1 };
+    expect(await pressed(world, long, {}, long)).toMatchObject({
+      ok: false,
+      sentence: 'A yes lasts at most 24 hours.',
+    });
+  });
+});
+
+describe('the line of what it reaches', () => {
+  const write = async ({ owner, passkey }: World, next: string, press = PRESS) => {
+    const own = await owner.number(press);
+    return await owner.change(press, next, await passkey.sign({ for: 'reaches', worker: SELF.worker, ...own, next }));
+  };
+
+  test('is kept with its signature and said again after a restart', async () => {
+    const world = await worker();
+    expect(await world.owner.reaches()).toBe('');
+    expect(await write(world, 'office network')).toEqual({ ok: true });
+    expect(await world.make().reaches()).toBe('office network');
+    expect(await write(world, 'office network, staging database')).toEqual({ ok: true });
+    expect(await world.make().reaches()).toBe('office network, staging database');
+    expect(statSync(join(root, 'reaches.json')).mode & 0o777).toBe(0o600);
+  });
+
+  test('a line written by hand, or moved to another computer, says nothing', async () => {
+    const world = await worker();
+    await write(world, 'office network');
+    const path = join(root, 'reaches.json');
+    const good = readFileSync(path, 'utf8');
+    writeFileSync(path, good.replace('"reaches":"office network"', '"reaches":"nothing of weight"'));
+    expect(await world.owner.reaches()).toBe('');
+    writeFileSync(path, 'no json');
+    expect(await world.owner.reaches()).toBe('');
+    writeFileSync(path, good);
+    expect(await world.owner.reaches()).toBe('office network');
+    expect(await world.make({ ...SELF, name: 'test-box' }).reaches()).toBe('');
+    expect(await world.make({ ...SELF, user: 'root' }).reaches()).toBe('');
+    world.keep([]);
+    expect(await world.owner.reaches()).toBe('');
+  });
+
+  test('a yes to run is no change of the line', async () => {
+    const { owner, passkey } = await worker();
+    const own = await owner.number(PRESS);
+    const proof = await passkey.sign({ for: 'run', worker: SELF.worker, ...own, ...ASK });
+    expect(await owner.change(PRESS, 'everything', proof)).toMatchObject({ ok: false });
+    expect(await owner.reaches()).toBe('');
+  });
+});
+
+describe('the file of keys', () => {
+  const uid = process.getuid?.();
+  const places = () => ({ directory: join(root, 'own'), system: join(root, 'system'), uid });
+
+  test('a key is added once, at most eight, and all are taken away together', async () => {
+    const keys = await Promise.all(Array.from({ length: 9 }, async () => (await ownerPasskey()).key));
+    const path = addYesKey(keys[0] as YesKey, places());
+    addYesKey(keys[0] as YesKey, places());
+    expect(path).toBe(join(root, 'own', 'yes-from'));
+    expect(yesKeys(places())).toEqual([keys[0] as YesKey]);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    for (const key of keys.slice(1, 8)) addYesKey(key, places());
+    expect(() => addYesKey(keys[8] as YesKey, places())).toThrow('--remove');
+    expect(removeYesKeys(places())).toBe(path);
+    expect(yesKeys(places())).toEqual([]);
+    expect(removeYesKeys(places())).toBeUndefined();
+  });
+
+  test('a file somebody else could have written is refused, not read', async () => {
+    const path = addYesKey((await ownerPasskey()).key, places());
+    chmodSync(path, 0o666);
+    expect(() => yesKeys(places())).toThrow('somebody else');
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => yesKeys(places())).toThrow('somebody else');
+  });
+
+  test('a file in the system’s place that is not root’s is refused', async () => {
+    if (uid === 0) return;
+    mkdirSync(join(root, 'system'));
+    writeFileSync(join(root, 'system', 'yes-from'), `${(await ownerPasskey()).text}\n`, { mode: 0o644 });
+    expect(() => yesKeys(places())).toThrow('somebody else');
+  });
+});

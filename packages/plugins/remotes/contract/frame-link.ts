@@ -44,6 +44,11 @@ export class FrameLink<In, Out> {
       : this.#queued + (this.pipe.bufferedBytes?.() ?? Number.POSITIVE_INFINITY);
   }
 
+  /** What this side still holds because the pipe would not take it yet: a writer that can wait looks here before it reads more. */
+  get waitingBytes(): number {
+    return this.#queued;
+  }
+
   /** No await between the final check and the write. A sensitive frame never joins an existing queue. */
   sendNow(frame: Out, valid: () => boolean): boolean {
     if (this.bufferedBytes !== 0 || !valid()) return false;

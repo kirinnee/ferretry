@@ -1,14 +1,21 @@
 #!/usr/bin/env bun
 import { startBrowserProgram } from './drivers/browser/child.ts';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
 import { secretMemoryRefusal } from '@ferretry/kernel/worker';
+import { COMMANDS_OFFER, type RemoteCapability, readYesKey, yesKeyMark } from '../contract/index.ts';
 import { advertise } from './advertise.ts';
+import { checkYes } from './commands/check.ts';
+import { endMarked, forgetEmpty, startCommand, whatIsLeft } from './commands/child.ts';
+import { KEEPER_COMMAND, keep, kept, startKeeper } from './commands/keeper.ts';
+import { addYesKey, OwnersYes, reachesFile, removeYesKeys, yesKeys } from './commands/owner.ts';
+import { CommandServer } from './commands/serve.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
 import { browserCommand } from './drivers/browser/program.ts';
@@ -26,7 +33,7 @@ import {
   saveIdentity,
   WORKER_BIN,
 } from './key-file.ts';
-import { linkDialer } from './dial.ts';
+import { type CommandsLane, linkDialer } from './dial.ts';
 import { phoneLane } from './phones/compose.ts';
 import { stayConnected } from './reconnect.ts';
 import { register, RegisterRefusal } from './register.ts';
@@ -35,7 +42,8 @@ import { register, RegisterRefusal } from './register.ts';
 
 const USAGE = [
   `Usage: ${WORKER_BIN} register <pairing link>       register this machine with a daemon, once`,
-  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, android, ios, ipados, watchos)`,
+  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, terminal, android, ios, ipados, watchos)`,
+  `       ${WORKER_BIN} yes-from <text from the app>    whose yes lets ferrets run commands here (--remove takes it back)`,
   `       ${WORKER_BIN} install --offer <…>            keep \`run\` going across logins and reboots, as you`,
   `       ${WORKER_BIN} uninstall                      undo install`,
 ].join('\n');
@@ -75,6 +83,104 @@ async function registerCommand(link: string, env: Env): Promise<number> {
   return 0;
 }
 
+/** How this program is started again as a helper of itself: a compiled worker is its own command, a checkout is the runtime and the script. */
+const ownCommand = (): readonly string[] =>
+  basename(process.execPath) === WORKER_BIN ? [process.execPath] : [process.execPath, resolve(process.argv[1] ?? '')];
+
+const NO_KEY = `This computer does not know whose yes to take, so no commands run here. In the app: Settings › Machines › this machine, and run the line it shows here (${WORKER_BIN} yes-from …).`;
+const LOOK_FOR_KEY_MS = 3_000;
+
+/**
+ * `yes-from`: keeps whose yes counts here. THE ONE LOOK BY EYE: the line came through a clipboard, so its short form must be the one the
+ * page shows, and a person says so. Nobody there to ask is a no.
+ */
+async function yesFromCommand(text: string, env: Env): Promise<number> {
+  const places = { directory: keyDirectory(env) };
+  if (text === '--remove') {
+    const gone = removeYesKeys(places);
+    console.log(
+      gone === undefined
+        ? 'Nobody could say yes here.'
+        : `Taken back: ${gone} is gone, and what ran on such a yes ends now.`,
+    );
+    return 0;
+  }
+  const key = readYesKey(text);
+  if (key === undefined) throw new InstallRefusal('That is not the text the app shows. Copy the whole line again.');
+  if (!process.stdin.isTTY)
+    throw new InstallRefusal(
+      'Nobody is here to compare the signs with the app, so nothing was kept. Run it in a terminal.',
+    );
+  console.log(`The app must show exactly these signs:  ${await yesKeyMark(key)}`);
+  console.log(`Ferrets that its owner says yes to can then run any command here as the user ${userInfo().username}.`);
+  const answer = (prompt('Does it show them? [y/N]') ?? '').trim().toLowerCase();
+  if (answer !== 'y' && answer !== 'yes') {
+    console.log('Nothing was kept.');
+    return 1;
+  }
+  console.log(`Kept in ${addYesKey(key, places)}.`);
+  return 0;
+}
+
+/** Everything that runs commands here, or nothing when this worker was not started for them. */
+function commandsHere(env: Env, directory: string, deviceId: string, name: string) {
+  const own = createHash('sha256').update(identityPath(directory)).digest('hex').slice(0, 16);
+  const say = (line: string): void => console.log(line);
+  const user = userInfo().username;
+  const keys = () => yesKeys({ directory });
+  const owner = new OwnersYes({
+    self: { worker: deviceId, name, user },
+    keys,
+    check: checkYes,
+    random: () => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
+    forward: () => performance.now(),
+    ...reachesFile(directory),
+  });
+  // What a worker that was killed hard left behind, when its keeper was killed with it.
+  const swept = endMarked(`${own}.`);
+  const keeper = startKeeper(ownCommand(), own, say);
+  const server = new CommandServer({
+    processes: kept(
+      {
+        start: async spec => await startCommand(spec, env, env.HOME ?? homedir()),
+        end: endMarked,
+        left: whatIsLeft,
+        forgetEmpty,
+      },
+      keeper,
+    ),
+    owner,
+    own,
+    forward: () => performance.now(),
+    wall: Date.now,
+    after: (delayMs, run) => {
+      const handle = setTimeout(run, delayMs);
+      return () => clearTimeout(handle);
+    },
+    say,
+  });
+  return {
+    lane: async (): Promise<CommandsLane | undefined> => {
+      await swept;
+      if (keys().length === 0) {
+        say(NO_KEY);
+        return undefined;
+      }
+      return {
+        offer: { user, reaches: await owner.reaches(), can: ['run'] },
+        serve: lane => server.serve(lane),
+      };
+    },
+    untilKey: (ready: () => void): (() => void) => {
+      const timer = setInterval(() => {
+        if (keys().length > 0) ready();
+      }, LOOK_FOR_KEY_MS);
+      return () => clearInterval(timer);
+    },
+    close: () => keeper.close(),
+  };
+}
+
 const browserProgram = (env: Env): ReturnType<typeof browserCommand> =>
   browserCommand({
     environment: env,
@@ -99,10 +205,14 @@ const sleep = (delayMs: number, signal: AbortSignal): Promise<void> =>
 /** `run`: dial, hold the link, dial again after a drop; stop for good on a removal, a replacement or an unusable key. */
 async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const directory = keyDirectory(env);
-  if (loadIdentity(directory) === undefined) {
+  const identity = loadIdentity(directory);
+  if (identity === undefined) {
     throw new KeyFileError(`This machine is not registered. Run \`${WORKER_BIN} register <pairing link>\` first.`);
   }
-  const offers = parseOffers(flag(args, '--offer') ?? env.FYW_OFFERS);
+  const asked = parseOffers(flag(args, '--offer') ?? env.FYW_OFFERS);
+  const offers = asked.filter((name): name is RemoteCapability => name !== COMMANDS_OFFER);
+  const name = env.FYW_NAME ?? hostname();
+  const commands = asked.includes(COMMANDS_OFFER) ? commandsHere(env, directory, identity.deviceId, name) : undefined;
   const android = createAndroidDriver(androidSystem(env));
   const apple = createAppleDriver(appleSystem());
   const browserIdentities = new Map<string, import('./drivers/browser/driver.ts').DriverChild>();
@@ -124,11 +234,13 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
       openSocket,
       after,
       timer,
-      name: env.FYW_NAME ?? hostname(),
+      name,
       offers,
+      say: line => console.log(line),
+      ...(commands === undefined ? {} : { commands: commands.lane, untilCommands: commands.untilKey }),
       advertise: () =>
         advertise({
-          requested: offers,
+          requested: asked,
           androidCount: () => android.count(),
           appleCounts: () => apple.count(),
           browserRefusal: () => {
@@ -159,6 +271,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
       },
     }),
   });
+  commands?.close();
   console.log(ended.sentence);
   return ended.kind === 'stopped' ? 0 : EXIT_FINAL;
 }
@@ -173,13 +286,11 @@ const readText = (path: string): string | undefined => {
 };
 
 function installPorts(env: Env): InstallPorts {
-  // A compiled worker is its own command; run from a source checkout, the command is the runtime and the script.
-  const compiled = basename(process.execPath) === WORKER_BIN;
   return {
     platform: process.platform,
     uid: process.getuid?.(),
     home: env.HOME ?? homedir(),
-    command: compiled ? [process.execPath] : [process.execPath, resolve(process.argv[1] ?? '')],
+    command: ownCommand(),
     env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     exec: (command, commandArgs) =>
       new Promise(done =>
@@ -198,7 +309,20 @@ function installPorts(env: Env): InstallPorts {
 
 async function run(argv: readonly string[], env: Env): Promise<number> {
   const [command, ...args] = argv;
-  if (command === 'register' && args.length === 1 && args[0] !== undefined) return await registerCommand(args[0], env);
+  if (
+    command === 'register' &&
+    args[0] !== undefined &&
+    (args.length === 1 || flag(args, '--yes-from') !== undefined)
+  ) {
+    const yesFrom = flag(args, '--yes-from');
+    const registered = await registerCommand(args[0], env);
+    return registered !== 0 || yesFrom === undefined ? registered : await yesFromCommand(yesFrom, env);
+  }
+  if (command === 'yes-from' && args[0] !== undefined) return await yesFromCommand(args[0], env);
+  if (command === KEEPER_COMMAND && args[0] !== undefined) {
+    await keep(args[0], process.stdin);
+    return 0;
+  }
   if (command === 'run') return await runCommand(args, env);
   if (command === 'install') {
     const directory = keyDirectory(env);

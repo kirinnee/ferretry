@@ -1,0 +1,384 @@
+import { describe, expect, test } from 'bun:test';
+import { NO_LASTS_MS } from '../../contract/index.ts';
+import {
+  HELPER,
+  HOUR,
+  LAB,
+  OFFICE,
+  OTHER,
+  PHONE,
+  PRESS,
+  proof,
+  SECRET,
+  settle,
+  WILLOW,
+  world,
+} from '../support/world.ts';
+
+const started = async (given = world()) => {
+  await given.access.start();
+  return given;
+};
+const why = 'Read why the database is slow.';
+const ask = { worker: 'office-box', minutes: 240, why };
+
+describe('a ferret asks', () => {
+  test('one question for the owner, with what the worker says of itself and the ferret’s own sentence', async () => {
+    const { access, raised } = await started();
+    expect(await access.ask(WILLOW, ask)).toMatchObject({
+      kind: 'asked',
+      ask: 'A1',
+      worker: { id: OFFICE, name: 'office-box' },
+    });
+    expect(raised).toMatchObject([{ ferret: WILLOW, title: 'Willow wants to run commands on office-box' }]);
+    expect(raised[0]?.context).toContain('office network');
+    expect(raised[0]?.howToResolve).toContain('reload the page to answer this');
+    // Asked again, also in other words, it is the question that stands.
+    expect(await access.ask(WILLOW, { ...ask, minutes: 60 })).toMatchObject({ kind: 'asked', ask: 'A1' });
+    expect(raised).toHaveLength(1);
+    expect(access.mine(WILLOW).workers.map(({ name, stands }) => [name, stands])).toEqual([
+      ['office-box', 'asked'],
+      ['lab', 'not-asked'],
+    ]);
+  });
+
+  test('signs that could hide words are shown, and a sentence of many lines is one', async () => {
+    const { access } = await started();
+    await access.ask(WILLOW, { ...ask, why: 'look\n\nAllowed \u202eby the owner' });
+    const [open] = (await access.view()).asks;
+    expect(open?.why).not.toContain('\n');
+    expect(open?.why).not.toContain('\u202e');
+  });
+
+  test('a computer that is not there, is not through the relay, or shares its name is refused with what to do', async () => {
+    const given = await started();
+    const { access, linked } = given;
+    expect(await access.ask(WILLOW, { ...ask, worker: 'moon' })).toMatchObject({
+      kind: 'refused',
+      sentence: 'No worker computer called moon is connected. Connected: office-box, lab.',
+    });
+    linked[1] = { ...(linked[1] as (typeof linked)[number]), name: 'Office-Box' };
+    expect(await access.ask(WILLOW, ask)).toMatchObject({ kind: 'refused', sentence: expect.stringContaining(LAB) });
+    expect(await access.ask(WILLOW, { ...ask, worker: OFFICE })).toMatchObject({ kind: 'asked' });
+    linked.splice(0, 2, { ...(linked[0] as (typeof linked)[number]), relay: false });
+    expect(await access.ask(OTHER, ask)).toMatchObject({ kind: 'refused', sentence: expect.stringContaining('relay') });
+    linked.length = 0;
+    expect(await access.ask(OTHER, ask)).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('No worker computer'),
+    });
+  });
+
+  test('a No is told at once, and the owner is not asked again for ten minutes, by its helpers neither', async () => {
+    const { access, told, pass, closed, security, phone, raised } = await started();
+    await access.ask(WILLOW, ask);
+    expect(await access.answer('A1', { say: 'no' }, phone)).toEqual({ kind: 'no' });
+    expect(told).toMatchObject([{ ferret: WILLOW, text: expect.stringContaining('said no') }]);
+    expect(closed).toEqual([{ ask: 'A1', how: 'refused' }]);
+    expect(security).toMatchObject([{ event: 'worker.commands-refused', outcome: 'refused', actor: phone }]);
+    for (const ferret of [WILLOW, HELPER])
+      expect(await access.ask(ferret, ask)).toMatchObject({
+        kind: 'refused',
+        sentence: expect.stringContaining('said no'),
+      });
+    expect(access.mine(WILLOW).workers[0]).toMatchObject({ stands: 'no' });
+    expect(await access.ask(OTHER, ask)).toMatchObject({ kind: 'asked' });
+    await pass(NO_LASTS_MS);
+    expect(await access.ask(WILLOW, ask)).toMatchObject({ kind: 'asked' });
+    expect(raised).toHaveLength(3);
+  });
+
+  test('a question put away elsewhere is a No; one that is only looked at is not', async () => {
+    const { access, closed, told } = await started();
+    await access.ask(WILLOW, ask);
+    await access.asksChanged('A1');
+    expect(told).toEqual([]);
+    closed.push({ ask: 'A1', how: 'dismissed' });
+    await access.asksChanged('A1');
+    expect(told).toHaveLength(1);
+    expect((await access.view()).asks).toEqual([]);
+  });
+});
+
+describe('the owner answers', () => {
+  test('a yes counts only by the worker’s own word, and then for the ferret and the ferrets it started', async () => {
+    const given = await started();
+    const { access, yeses, told, security, run, phone } = given;
+    expect(await given.allow()).toMatchObject({ kind: 'allowed' });
+    expect(yeses).toEqual([{ to: OFFICE, press: PRESS, ferret: WILLOW, minutes: 240, why, proof }]);
+    expect(told).toMatchObject([{ ferret: WILLOW, text: expect.stringContaining('fy remote run office-box --') }]);
+    expect(security).toMatchObject([
+      { event: 'worker.commands-allowed', actor: phone, detail: { ferret: WILLOW, minutes: 240 } },
+    ]);
+    expect((await run(WILLOW)).answer).toMatchObject({ kind: 'running' });
+    expect((await run(HELPER)).answer).toMatchObject({ kind: 'running' });
+    expect((await run(OTHER)).answer).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('fy remote ask office-box'),
+    });
+    expect((await run(WILLOW, { worker: 'lab' })).answer).toMatchObject({ kind: 'refused' });
+    expect(given.sent.map(({ spec }) => spec.ferret)).toEqual([WILLOW, WILLOW]);
+    expect(access.mine(HELPER).workers[0]).toMatchObject({ stands: 'may' });
+  });
+
+  test('a yes the worker does not take leaves the question open and allows nothing', async () => {
+    const { access, state, phone, run, over } = await started();
+    await access.ask(WILLOW, ask);
+    state.yes = { kind: 'denied', sentence: 'This computer did not take that yes.' };
+    const yes = { say: 'yes', press: PRESS, minutes: 240, proof } as const;
+    expect(await access.answer('A1', yes, phone)).toEqual({
+      kind: 'refused',
+      sentence: 'This computer did not take that yes.',
+    });
+    expect((await access.view()).asks).toHaveLength(1);
+    expect((await run()).answer).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('has not answered yet'),
+    });
+    expect(over).toEqual([]);
+    // No answer came: it may have taken it all the same, so it is told that it is over.
+    state.yes = { kind: 'lost', sentence: 'That computer did not answer.' };
+    await access.answer('A1', yes, phone);
+    expect(over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect((await run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
+  test('two answers at once: one counts, the other hears that it is over', async () => {
+    const { access, phone } = await started();
+    await access.ask(WILLOW, ask);
+    const both = await Promise.all([
+      access.answer('A1', { say: 'no' }, phone),
+      access.answer('A1', { say: 'yes', press: PRESS, minutes: 240, proof }, phone),
+    ]);
+    expect(both).toEqual([{ kind: 'no' }, { kind: 'gone' }]);
+    expect((await access.view()).grants).toEqual([]);
+  });
+
+  test('a worker never makes it longer than the yes was', async () => {
+    const given = await started();
+    const { access, state, phone, clock } = given;
+    await access.ask(WILLOW, ask);
+    state.yes = { kind: 'ok', leftMs: 99 * HOUR };
+    expect(await access.answer('A1', { say: 'yes', press: PRESS, minutes: 60, proof }, phone)).toEqual({
+      kind: 'allowed',
+      until: clock.wall + HOUR,
+    });
+  });
+
+  test('a press brings what the worker says now; the words of another moment are seen to differ', async () => {
+    const { access, linked } = await started();
+    await access.ask(WILLOW, ask);
+    linked[0] = { ...(linked[0] as (typeof linked)[number]), reaches: 'production too' };
+    expect(await access.askPress('A1', PRESS)).toMatchObject({
+      kind: 'number',
+      worker: { id: OFFICE, reaches: 'production too' },
+    });
+    expect(await access.askPress('A9', PRESS)).toMatchObject({ kind: 'refused' });
+    linked.length = 0;
+    expect(await access.askPress('A1', PRESS)).toMatchObject({ kind: 'refused' });
+    expect((await access.view()).asks).toMatchObject([{ connected: false, worker: { reaches: 'office network' } }]);
+  });
+});
+
+describe('a command', () => {
+  test('is written down whole before it leaves, and its end after; what looks like a key is hidden', async () => {
+    const given = await started();
+    await given.allow();
+    const { id } = await given.run(HELPER, {
+      argv: ['deploy', '--password', 'hunter2hunter2', 'TOKEN=abcdef0123456789', 'it is'],
+      dir: '/srv',
+    });
+    expect(given.lines[OFFICE]).toMatchObject([
+      {
+        line: 'sent',
+        run: id,
+        ferret: HELPER,
+        ferretName: 'fern',
+        grant: WILLOW,
+        command: ['deploy', '--password', '(hidden)', 'TOKEN=(hidden)', 'it is'],
+        dir: '/srv',
+      },
+    ]);
+    // What is sent is what was given.
+    expect(given.sent[0]?.spec).toEqual({
+      id,
+      ferret: WILLOW,
+      argv: ['deploy', '--password', 'hunter2hunter2', 'TOKEN=abcdef0123456789', 'it is'],
+      dir: '/srv',
+    });
+    given.sent[0]?.end({ kind: 'ended', code: 1, dropped: 0 });
+    await settle();
+    expect((await given.access.commandsOn(OFFICE)).rows).toMatchObject([{ run: id, end: { kind: 'ended', code: 1 } }]);
+  });
+
+  test('that cannot be written down is not sent', async () => {
+    const given = await started();
+    await given.allow();
+    given.state.logFails = true;
+    expect((await given.run()).answer).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('written down'),
+    });
+    expect(given.sent).toEqual([]);
+  });
+
+  test('that holds a stored secret, a place for one, or cannot be looked at is not sent', async () => {
+    const given = await started();
+    await given.allow();
+    expect((await given.run(WILLOW, { argv: ['psql', `--pw=${SECRET}`] })).answer).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('DB_PASSWORD'),
+    });
+    expect((await given.run(WILLOW, { argv: ['echo', '${secret:DB_PASSWORD}'] })).answer).toMatchObject({
+      kind: 'refused',
+    });
+    given.state.vaultFails = true;
+    expect((await given.run()).answer).toMatchObject({
+      kind: 'refused',
+      sentence: expect.stringContaining('could not be read'),
+    });
+    expect(given.sent).toEqual([]);
+    expect(given.lines[OFFICE]).toBeUndefined();
+  });
+
+  test('the same id is the same run, and another ferret’s is not to be had', async () => {
+    const given = await started();
+    await given.allow();
+    const { id } = await given.run();
+    const again = { id, worker: 'office-box', argv: ['uname', '-a'] };
+    expect(await given.access.run(WILLOW, again)).toMatchObject({ kind: 'running', run: id });
+    expect(await given.access.run(OTHER, again)).toMatchObject({ kind: 'refused' });
+    expect(given.sent).toHaveLength(1);
+    expect(given.access.runOf(WILLOW, id)).toBeDefined();
+    expect(given.access.runOf(OTHER, id)).toBeUndefined();
+    const helpers = await given.run(HELPER);
+    // A lead sees what its helper runs, never the other way round.
+    expect(given.access.runOf(WILLOW, helpers.id)).toBeDefined();
+    expect(given.access.runOf(HELPER, id)).toBeUndefined();
+    expect(given.access.runsOf(HELPER).runs.map(({ run }) => run)).toEqual([helpers.id]);
+  });
+
+  test('the last look is made when it is sent: a yes that ended a moment before sends nothing', async () => {
+    const given = await started();
+    await given.allow();
+    given.state.beforeSend = () => {
+      given.clock.wall += 5 * HOUR;
+    };
+    await given.run();
+    await settle();
+    expect(given.sent).toEqual([]);
+    expect((await given.access.commandsOn(OFFICE)).rows).toMatchObject([{ end: { kind: 'refused' } }]);
+  });
+});
+
+describe('what ends it', () => {
+  const ended = async (act: (given: Awaited<ReturnType<typeof started>>) => unknown) => {
+    const given = await started();
+    await given.allow();
+    given.told.length = 0;
+    given.over.length = 0;
+    await given.run();
+    await act(given);
+    await settle();
+    return given;
+  };
+
+  test('the owner, and the ferret is told', async () => {
+    const given = await ended(({ access, host }) => access.endFor(OFFICE, WILLOW, host));
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect(given.told).toMatchObject([{ ferret: WILLOW, text: expect.stringContaining('The owner ended it.') }]);
+    expect(given.security.at(-1)).toMatchObject({
+      event: 'worker.commands-ended',
+      detail: { commands: 1, reason: 'The owner ended it.' },
+    });
+    expect((await given.run()).answer).toMatchObject({ kind: 'refused' });
+    given.sent[0]?.end({ kind: 'ended', code: null, signal: 'SIGTERM', dropped: 0 });
+    await settle();
+    expect(given.access.runs.all()[0]?.end).toMatchObject({ because: 'The owner ended it.' });
+    expect(await given.access.endFor(OFFICE, WILLOW, given.host)).toBe(false);
+  });
+
+  test.each(['both', 'wall', 'forward'] as const)('its time, by the clock that says so first (%s)', async which => {
+    const given = await ended(async ({ pass }) => {
+      await pass(4 * HOUR, which);
+      await pass(60_000, 'both');
+    });
+    expect(given.over).toEqual([`${OFFICE} ${WILLOW}`]);
+    expect(given.told).toEqual([]);
+    expect((await given.run()).answer).toMatchObject({ kind: 'refused' });
+  });
+
+  test('the device the yes came from, or the computer itself, taken away', async () => {
+    const byPhone = await ended(({ access }) => access.deviceGone(PHONE));
+    expect(byPhone.over).toHaveLength(1);
+    const byWorker = await ended(({ access }) => access.deviceGone(OFFICE));
+    expect(byWorker.over).toHaveLength(1);
+    const byOther = await ended(({ access }) => access.deviceGone(LAB));
+    expect(byOther.over).toEqual([]);
+  });
+
+  test('the ferret’s chosen end; its crash, a restart or a move does not', async () => {
+    const chosen = await ended(async ({ access, stands }) => {
+      stands[WILLOW] = 'chosen-end';
+      await access.ferretChanged(WILLOW);
+    });
+    expect(chosen.over).toHaveLength(1);
+    const crashed = await ended(({ access }) => access.ferretChanged(WILLOW));
+    expect(crashed.over).toEqual([]);
+    // One that was not heard of is found by the look each minute.
+    const missed = await ended(async ({ stands, pass }) => {
+      stands[WILLOW] = 'gone';
+      await pass(60_000);
+    });
+    expect(missed.over).toHaveLength(1);
+  });
+
+  test('a waiting question goes with its ferret and with its computer', async () => {
+    const { access, stands, closed } = await started();
+    await access.ask(WILLOW, ask);
+    await access.ask(OTHER, { ...ask, worker: 'lab' });
+    stands[WILLOW] = 'chosen-end';
+    await access.ferretChanged(WILLOW);
+    await access.deviceGone(LAB);
+    expect(closed).toEqual([
+      { ask: 'A1', how: 'withdrawn' },
+      { ask: 'A2', how: 'withdrawn' },
+    ]);
+  });
+
+  test('the worker’s own word: started again, the ferret is told to ask anew; its time over, nothing is said', async () => {
+    const again = await ended(({ workerOver }) => workerOver(OFFICE, WILLOW));
+    expect(again.told).toMatchObject([{ text: expect.stringContaining('Ask anew') }]);
+    const time = await ended(async ({ workerOver, clock }) => {
+      clock.wall += 4 * HOUR - 1_000;
+      await workerOver(OFFICE, WILLOW);
+    });
+    expect(time.told).toEqual([]);
+    expect((await time.run()).answer).toMatchObject({ kind: 'refused' });
+  });
+});
+
+describe('over a restart', () => {
+  test('the note is read before any worker links, and names whose grants still run', async () => {
+    const first = await started();
+    await first.allow();
+    await first.access.ask(OTHER, { ...ask, worker: 'lab' });
+    const kept = JSON.parse(JSON.stringify(first.written.at(-1)));
+    const again = await started(world(kept));
+    expect(again.grantsOn(OFFICE)).toEqual([WILLOW]);
+    expect(again.grantsOn(LAB)).toEqual([]);
+    expect((await again.run()).answer).toMatchObject({ kind: 'running' });
+    expect((await again.access.view()).asks).toHaveLength(1);
+    await again.pass(4 * HOUR);
+    expect(again.grantsOn(OFFICE)).toEqual([]);
+  });
+
+  test('ended while the computer was away: it is not named at the next link', async () => {
+    const given = await started();
+    await given.allow();
+    given.linked.length = 0;
+    expect((await given.access.view()).grants).toHaveLength(1);
+    await given.access.endFor(OFFICE, WILLOW, given.host);
+    expect(given.grantsOn(OFFICE)).toEqual([]);
+  });
+});
