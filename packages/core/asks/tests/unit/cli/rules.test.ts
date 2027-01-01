@@ -23,7 +23,7 @@ const rig = (...answers: unknown[]) => {
     {
       call: async (route, request) => {
         calls.push({ route, ...(request === undefined ? {} : { request }) });
-        return queue.shift();
+        return { inForce: [], waiting: [], ...(queue.shift() as object) };
       },
     },
     { out: text => void out.push(text) },
@@ -40,10 +40,13 @@ describe('the time the owner reads is Pacific', () => {
 });
 
 describe('fy agenda rule add | replace | drop, and fy agenda rules', () => {
-  test('add: says it is written, lists the rules in force, and says a note is only a note', async () => {
+  test('add: says it is written and waits for the owner’s yes, and lists what holds apart from what waits', async () => {
     const { controller, calls, out } = rig({
       rule: rule(),
-      inForce: [rule(), rule({ id: 'R5', writtenBy: 'owner', source: 'owner-message', words: 'owner set this' })],
+      inForce: [
+        rule({ id: 'R5', writtenBy: 'owner', source: 'owner-message', words: 'owner set this', approvedAt: AT }),
+      ],
+      waiting: [rule(), rule({ id: 'R6', replaces: 'R5' })],
     });
     await controller.add('stop asking me before small fixes');
     expect(calls[0]?.route).toBe('POST /v1/ferrets/:ferretId/agenda-rules');
@@ -51,37 +54,41 @@ describe('fy agenda rule add | replace | drop, and fy agenda rules', () => {
     expect(calls[0]?.request?.body).toEqual({ action: 'add', words: 'stop asking me before small fixes' });
     const text = out.join('');
     expect(text).toContain('Rule R1 written down.');
-    expect(text).toContain('Rules in force now (2):');
+    expect(text).toContain('Rules in force now (1):');
+    expect(text).toContain("Waiting for the owner's yes (2), they allow nothing yet:");
+    expect(text).toContain('[takes the place of R5]');
     expect(text).toContain('(set by the owner)');
-    expect(text).toContain('Kept as your own note, NOT confirmed by the owner');
+    expect(text).toContain("It WAITS for the owner's yes");
     expect(text).toContain('Same subject as an older one?');
-    expect(text).toContain('It holds for this session');
+    expect(text).toContain('It is kept for this session');
   });
 
-  test('add of words the owner said, and add of words already in force: no "note" line, and "Already in force"', async () => {
+  test('add of words the owner said waits too; words already approved are only named', async () => {
     const said = rule({ source: 'owner-message' });
-    const first = rig({ rule: said, inForce: [said] });
+    const first = rig({ rule: said, waiting: [said] });
     await first.controller.add('stop asking me before small fixes');
-    expect(first.out.join('')).not.toContain('NOT confirmed');
-    const again = rig({ rule: said, same: true, inForce: [said] });
+    expect(first.out.join('')).toContain("It WAITS for the owner's yes");
+    const approved = { ...said, approvedAt: AT };
+    const again = rig({ rule: approved, same: true, inForce: [approved] });
     await again.controller.add('stop asking me before small fixes');
-    expect(again.out.join('')).toContain('Already in force as R1: nothing new was made.');
+    expect(again.out.join('')).toContain('Already kept as R1: nothing new was made.');
+    expect(again.out.join('')).not.toContain('WAITS');
   });
 
-  test('replace: names the new rule, and a note of the ferret’s own says so', async () => {
-    const fresh = rule({ id: 'R2', words: 'ask only before anything that costs money' });
-    const { controller, calls, out } = rig({ rule: fresh, inForce: [fresh] });
+  test('replace: a rule in force holds until the owner’s yes to the new one; one that waited is gone at once', async () => {
+    const fresh = rule({ id: 'R2', words: 'ask only before anything that costs money', replaces: 'R1' });
+    const { controller, calls, out } = rig({ rule: fresh, waiting: [fresh] });
     await controller.replace('R1', 'ask only before anything that costs money');
     expect(calls[0]?.request?.body).toEqual({
       action: 'replace',
       id: 'R1',
       words: 'ask only before anything that costs money',
     });
-    expect(out.join('')).toContain('R1 is replaced by R2; only the new one is in force.');
-    expect(out.join('')).toContain('NOT confirmed by the owner');
-    const said = rig({ rule: rule({ id: 'R2', source: 'owner-message' }), inForce: [] });
-    await said.controller.replace('R1', 'x y z');
-    expect(said.out.join('')).not.toContain('NOT confirmed');
+    expect(out.join('')).toContain("R2 is written down for R1, which holds until the owner's yes.");
+    expect(out.join('')).toContain("It WAITS for the owner's yes");
+    const waited = rig({ rule: rule({ id: 'R2' }) });
+    await waited.controller.replace('R1', 'x y z');
+    expect(waited.out.join('')).toContain('R1 is replaced by R2.');
   });
 
   test('drop: says the rule no longer holds, and lists what is left', async () => {
@@ -101,23 +108,23 @@ describe('fy agenda rule add | replace | drop, and fy agenda rules', () => {
     await all.controller.list(true);
     expect(all.calls[0]?.request?.query).toEqual({ all: '1' });
     const text = all.out.join('');
-    expect(text).toContain('Rules in force:');
+    expect(text).toContain('Rules in force now (1):');
     expect(text).toContain('Ended:');
     expect(text).toContain('by owner, replaced by R2]');
     expect(text).toContain('by ferret, dropped]');
     const none = rig({ inForce: [] });
     await none.controller.list(false);
     expect(none.calls[0]?.request?.query).toBeUndefined();
-    expect(none.out.join('')).toContain('No rules in force.');
+    expect(none.out.join('')).toContain('Rules in force now (0):');
     const noEnded = rig({ inForce: [rule()] });
     await noEnded.controller.list(true);
     expect(noEnded.out.join('')).not.toContain('Ended:');
   });
 
-  test('rules on a damaged file says the damage and never "No rules in force."', async () => {
+  test('rules on a damaged file says the damage and never a count of rules', async () => {
     const { controller, out } = rig({ inForce: [], damaged: 'the rules file could not be read' });
     await controller.list(false);
     expect(out.join('')).toContain('The rules file is damaged and was left as it is: the rules file could not be read');
-    expect(out.join('')).not.toContain('No rules in force');
+    expect(out.join('')).not.toContain('Rules in force');
   });
 });

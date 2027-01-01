@@ -4,6 +4,7 @@ import {
   type Rule,
   type RuleAction,
   RULE_MAX_CHARACTERS,
+  RULE_MOVED_CODE,
   RULE_TOO_LONG_CODE,
   RULES_ENDED_KEPT,
   RULES_IN_FORCE_MAX,
@@ -12,7 +13,13 @@ import {
   type RulesRead,
 } from '../../../contract/rules.ts';
 import { ownerSaidIt } from './source.ts';
-import { changedByOwnerText, ferretChangedNotice, removedByOwnerText, type RuleNotices } from './notices.ts';
+import {
+  approvedByOwnerText,
+  changedByOwnerText,
+  ferretChangedNotice,
+  removedByOwnerText,
+  type RuleNotices,
+} from './notices.ts';
 
 /** A refusal with its sentence and the HTTP status it answers with. */
 export class RuleRefusal extends Error {
@@ -26,7 +33,7 @@ export class RuleRefusal extends Error {
   }
 }
 
-/** Who acts: the ferret on its own rules, or the owner (who may read and drop, and change a rule's words). */
+/** Who acts: the ferret on its own rules, or the owner (who may read, approve and drop, and change a rule's words). */
 export type RuleActor = 'ferret' | 'owner';
 
 /** The same words again, spaces and capitals ignored. */
@@ -51,7 +58,44 @@ const UNREADABLE_FILE =
 
 const TOO_LONG = `a rule is one plain line, ${String(RULE_MAX_CHARACTERS)} characters at most: the owner's own words, only the part that is the rule`;
 
-const inForceOf = (file: RulesFile): Rule[] => file.rules.filter(rule => rule.endedAt === undefined);
+const full = (): RuleRefusal =>
+  new RuleRefusal(`${String(RULES_IN_FORCE_MAX)} rules are kept already: drop one first`, 409);
+
+/** Every rule that did not end: in force, or waiting for the owner's yes. */
+const standing = (file: RulesFile): Rule[] => file.rules.filter(rule => rule.endedAt === undefined);
+
+/** The two lists, never one: what the owner said yes to, and what waits for it. */
+const listsOf = (file: RulesFile): { readonly inForce: Rule[]; readonly waiting: Rule[] } => ({
+  inForce: standing(file).filter(rule => rule.approvedAt !== undefined),
+  waiting: standing(file).filter(rule => rule.approvedAt === undefined),
+});
+
+/** Ends the rules `gone` names, each by the rule that took over from it. */
+const ending = (rules: readonly Rule[], gone: ReadonlyMap<string, string>, at: string, by: RuleActor): Rule[] =>
+  rules.map(rule => {
+    const next = gone.get(rule.id);
+    return next === undefined || rule.endedAt !== undefined
+      ? rule
+      : { ...rule, endedAt: at, endedBy: by, replacedBy: next };
+  });
+
+/**
+ * The owner's yes: every named rule holds from now on, and the one it was written to take over from ends. All of them or none: a rule that ended
+ * since the owner saw the list is not what they said yes to, and neither is a list without it. One that holds already is left as it is.
+ */
+function approving(file: RulesFile, ids: readonly string[], at: string): { next: RulesFile; fresh: Rule[] } | string {
+  const wanted = standing(file).filter(rule => ids.includes(rule.id));
+  const missing = ids.find(id => !wanted.some(rule => rule.id === id));
+  if (missing !== undefined) return missing;
+  const waiting = wanted.filter(rule => rule.approvedAt === undefined);
+  const gone = new Map(
+    waiting.flatMap(rule => (rule.replaces === undefined ? [] : [[rule.replaces, rule.id] as const])),
+  );
+  const rules = ending(file.rules, gone, at, 'owner').map(rule =>
+    waiting.some(each => each.id === rule.id) ? { ...rule, approvedAt: at } : rule,
+  );
+  return { next: keep({ ...file, rules }), fresh: rules.filter(rule => waiting.some(each => each.id === rule.id)) };
+}
 
 /** One ferret's rules in `state/asks/rules/<ferret>.json`: pure rules over the kernel's atomic state port. */
 export class RulesService {
@@ -71,12 +115,13 @@ export class RulesService {
 
   async read(ferret: string, all: boolean): Promise<RulesRead> {
     const read = await this.deps.state.read(AsksRulesFile, ferret);
-    if (!read.ok) return { inForce: [], damaged: read.error.sentence };
+    if (!read.ok) return { inForce: [], waiting: [], damaged: read.error.sentence };
     // The real state port answers a damaged or newer file (`narrower`) with NO value and no error: a file that is there but gives nothing is said.
-    if (read.value === undefined && (await this.fileIsThere(ferret))) return { inForce: [], damaged: UNREADABLE_FILE };
+    if (read.value === undefined && (await this.fileIsThere(ferret)))
+      return { inForce: [], waiting: [], damaged: UNREADABLE_FILE };
     const file = read.value ?? { last: 0, rules: [] };
     return {
-      inForce: inForceOf(file),
+      ...listsOf(file),
       ...(all ? { ended: file.rules.filter(rule => rule.endedAt !== undefined) } : {}),
     };
   }
@@ -84,6 +129,7 @@ export class RulesService {
   async act(ferret: string, by: RuleActor, action: RuleAction): Promise<RulesDone> {
     if (action.action === 'add' && by === 'owner')
       throw new RuleRefusal('a rule is added by the ferret that was given it, not from here', 403);
+    if (action.action === 'approve') return await this.approve(ferret, by, action.ids);
     if (action.action !== 'drop') {
       if (HIDDEN.test(action.words))
         throw new RuleRefusal('a rule is one plain line: no line break, control or invisible character', 400);
@@ -101,27 +147,26 @@ export class RulesService {
       AsksRulesFile,
       current => {
         const file: RulesFile = current ?? { last: 0, rules: [] };
-        const inForce = inForceOf(file);
+        const now = standing(file);
         const at = this.deps.now();
+        // The owner's own words are their yes; what a ferret writes waits for it.
+        const yes = by === 'owner' ? { approvedAt: at } : {};
         if (action.action === 'add') {
           const words = cleaned(action.words);
-          const twin = inForce.find(rule => normal(rule.words) === normal(words));
+          const twin = now.find(rule => normal(rule.words) === normal(words));
           if (twin !== undefined) {
-            // The same words again, now in the owner's own message: the note is raised to the owner's word (same id, nothing new).
+            // The same words again, now in the owner's own message: the note says so from now on (same id, nothing new, and no yes).
             if (twin.source === 'ferret-note' && twin.writtenBy === 'ferret' && source === 'owner-message') {
               const raised: Rule = { ...twin, source: 'owner-message' };
               const next: RulesFile = { ...file, rules: file.rules.map(rule => (rule.id === twin.id ? raised : rule)) };
-              outcome.done = { rule: raised, same: true, inForce: inForceOf(next) };
+              outcome.done = { rule: raised, same: true, ...listsOf(next) };
               return next;
             }
-            outcome.done = { rule: twin, same: true, inForce };
+            outcome.done = { rule: twin, same: true, ...listsOf(file) };
             return current ?? file;
           }
-          if (inForce.length >= RULES_IN_FORCE_MAX) {
-            outcome.refusal = new RuleRefusal(
-              `${String(RULES_IN_FORCE_MAX)} rules are in force: replace or drop one first`,
-              409,
-            );
+          if (now.length >= RULES_IN_FORCE_MAX) {
+            outcome.refusal = full();
             return current ?? file;
           }
           const rule: Rule = {
@@ -130,32 +175,21 @@ export class RulesService {
             at,
             writtenBy: by,
             source: source ?? 'ferret-note',
+            ...yes,
           };
           const next = keep({ last: file.last + 1, rules: [...file.rules, rule] });
-          outcome.done = { rule, inForce: inForceOf(next) };
+          outcome.done = { rule, ...listsOf(next) };
           return next;
         }
-        const target = inForce.find(rule => rule.id === action.id);
+        const target = now.find(rule => rule.id === action.id);
         if (target === undefined) {
-          outcome.refusal = new RuleRefusal(`${action.id} is not in force`, 404);
+          outcome.refusal = new RuleRefusal(`there is no rule ${action.id} now`, 404);
           return current ?? file;
         }
-        if (by === 'ferret' && target.writtenBy === 'owner') {
+        if (by === 'ferret' && action.action === 'drop' && target.writtenBy === 'owner') {
           outcome.refusal = new RuleRefusal(
-            `${target.id} was set by the owner: a ferret does not change it; ask on the agenda`,
+            `${target.id} was set by the owner: a ferret does not drop it; ask on the agenda`,
             403,
-          );
-          return current ?? file;
-        }
-        if (
-          by === 'ferret' &&
-          action.action === 'replace' &&
-          target.source === 'owner-message' &&
-          source !== 'owner-message'
-        ) {
-          outcome.refusal = new RuleRefusal(
-            `${target.id} stands in the owner's own words: replace it only with their newer words, or add yours as your own note`,
-            409,
           );
           return current ?? file;
         }
@@ -168,25 +202,40 @@ export class RulesService {
               rule.id === target.id ? { ...rule, ...ended, dropped: true as const } : rule,
             ),
           });
-          outcome.done = { rule: next.rules.find(rule => rule.id === target.id) as Rule, inForce: inForceOf(next) };
+          outcome.done = { rule: next.rules.find(rule => rule.id === target.id) as Rule, ...listsOf(next) };
           return next;
         }
         const words = cleaned(action.words);
+        const id = `R${String(file.last + 1)}`;
+        // A ferret's new words for a rule in force wait, and that rule holds until the owner's yes; of two that wait for one rule the newer stays.
+        const waitsFor = by === 'owner' ? undefined : target.approvedAt === undefined ? target.replaces : target.id;
         const fresh: Rule = {
-          id: `R${String(file.last + 1)}`,
+          id,
           words,
           at,
           writtenBy: by,
           source: source ?? 'ferret-note',
+          ...yes,
+          ...(waitsFor === undefined ? {} : { replaces: waitsFor }),
         };
-        const next = keep({
-          last: file.last + 1,
-          rules: [
-            ...file.rules.map(rule => (rule.id === target.id ? { ...rule, ...ended, replacedBy: fresh.id } : rule)),
-            fresh,
-          ],
-        });
-        outcome.done = { rule: fresh, inForce: inForceOf(next) };
+        const gone = now.filter(
+          rule =>
+            (rule.id === target.id && waitsFor !== target.id) ||
+            (rule.approvedAt === undefined && rule.replaces !== undefined && rule.replaces === waitsFor) ||
+            (by === 'owner' && rule.id === target.replaces),
+        );
+        if (gone.length === 0 && now.length >= RULES_IN_FORCE_MAX) {
+          outcome.refusal = full();
+          return current ?? file;
+        }
+        const rules = ending(file.rules, new Map(gone.map(rule => [rule.id, id])), at, by).map(rule =>
+          // What a ferret would have put in the place of the rule the owner just changed now waits to take over from the changed one.
+          by === 'owner' && rule.endedAt === undefined && rule.replaces === target.id
+            ? { ...rule, replaces: id }
+            : rule,
+        );
+        const next = keep({ last: file.last + 1, rules: [...rules, fresh] });
+        outcome.done = { rule: fresh, ...listsOf(next) };
         return next;
       },
       ferret,
@@ -195,6 +244,40 @@ export class RulesService {
     if (outcome.refusal !== undefined) throw outcome.refusal;
     if (outcome.done === undefined) throw new RuleRefusal('the rule could not be written', 503);
     await this.told(ferret, by, action.action, outcome.done, outcome.before);
+    return outcome.done;
+  }
+
+  private async approve(ferret: string, by: RuleActor, ids: readonly string[]): Promise<RulesDone> {
+    if (by !== 'owner') throw new RuleRefusal('only the owner says yes to a rule', 403);
+    const outcome: { done?: RulesDone; fresh?: readonly Rule[]; refusal?: RuleRefusal } = {};
+    const at = this.deps.now();
+    const updated = await this.deps.state.update(
+      AsksRulesFile,
+      current => {
+        const file: RulesFile = current ?? { last: 0, rules: [] };
+        const approved = approving(file, ids, at);
+        if (typeof approved === 'string') {
+          outcome.refusal = new RuleRefusal(
+            `${approved} was changed or removed since you looked: nothing was approved`,
+            409,
+            RULE_MOVED_CODE,
+          );
+          return file;
+        }
+        outcome.fresh = approved.fresh;
+        outcome.done = { ...(approved.fresh.length === 0 ? { same: true as const } : {}), ...listsOf(approved.next) };
+        return approved.next;
+      },
+      ferret,
+    );
+    if (!updated.ok) throw new RuleRefusal(updated.error.sentence, 503);
+    if (outcome.refusal !== undefined) throw outcome.refusal;
+    if (outcome.done === undefined) throw new RuleRefusal('the yes could not be written', 503);
+    const { fresh = [] } = outcome;
+    if (fresh.length > 0)
+      await this.noticed(async notices =>
+        notices.toFerret(ferret, approvedByOwnerText(fresh), `rule:${ferret}:${fresh[0]?.id ?? ''}:approve:${at}`),
+      );
     return outcome.done;
   }
 
@@ -239,14 +322,13 @@ export class RulesService {
   private async told(
     ferret: string,
     by: RuleActor,
-    action: RuleAction['action'],
+    action: Exclude<RuleAction['action'], 'approve'>,
     done: RulesDone,
     before: Rule | undefined,
   ): Promise<void> {
-    const { notices } = this.deps;
-    if (notices === undefined || done.same === true || done.rule === undefined) return;
-    const rule = done.rule;
-    try {
+    const { rule } = done;
+    if (done.same === true || rule === undefined) return;
+    await this.noticed(async notices => {
       if (by === 'owner') {
         if (before === undefined) return;
         const text = action === 'drop' ? removedByOwnerText(before) : changedByOwnerText(before, rule);
@@ -257,6 +339,13 @@ export class RulesService {
       const words = ferretChangedNotice(ferret, change, rule, before);
       // One notice per change, never bundled: bundling would swallow the old and new words of a replaced rule behind a harmless one.
       await notices.toOwner({ ferret, ...words, key: `${ferret}:${action}:${rule.id}:${rule.endedAt ?? rule.at}` });
+    });
+  }
+
+  private async noticed(tell: (notices: RuleNotices) => Promise<void>): Promise<void> {
+    if (this.deps.notices === undefined) return;
+    try {
+      await tell(this.deps.notices);
     } catch (error) {
       this.deps.warn?.(`a rule notice could not be delivered (${String(error)}); the change stands`);
     }

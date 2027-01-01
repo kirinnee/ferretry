@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { AsksRulesFile, RULE_MAX_CHARACTERS, RULES_ENDED_KEPT, RULES_IN_FORCE_MAX } from '../../../contract/rules.ts';
+import {
+  AsksRulesFile,
+  RULE_MAX_CHARACTERS,
+  RULE_MOVED_CODE,
+  RULES_ENDED_KEPT,
+  RULES_IN_FORCE_MAX,
+} from '../../../contract/rules.ts';
 import type { RuleNotices } from '../../../daemon/lib/rules/notices.ts';
 import { RuleRefusal, RulesService } from '../../../daemon/lib/rules/service.ts';
 
@@ -30,6 +36,8 @@ const world = (
   return { service, clock, warned, folder };
 };
 const add = (words: string) => ({ action: 'add' as const, words });
+const approve = (...ids: string[]) => ({ action: 'approve' as const, ids });
+const replace = (id: string, words: string) => ({ action: 'replace' as const, id, words });
 const refused = async (run: Promise<unknown>): Promise<RuleRefusal> => {
   const error = await run.then(
     () => undefined,
@@ -42,12 +50,12 @@ const refused = async (run: Promise<unknown>): Promise<RuleRefusal> => {
 describe('a ferret’s own rules', () => {
   test('a rule is written, read back, and the same words again (spaces and capitals ignored) make nothing new', async () => {
     const { service } = world();
-    expect((await service.read(FERRET, false)).inForce).toEqual([]);
+    expect(await service.read(FERRET, false)).toEqual({ inForce: [], waiting: [] });
     const first = await service.act(FERRET, 'ferret', add('Stop asking me before small fixes'));
     expect(first.rule).toMatchObject({ id: 'R1', writtenBy: 'ferret', source: 'ferret-note' });
     const again = await service.act(FERRET, 'ferret', add('  stop   ASKING me before small fixes '));
     expect(again).toMatchObject({ same: true, rule: { id: 'R1' } });
-    expect((await service.read(FERRET, false)).inForce).toHaveLength(1);
+    expect((await service.read(FERRET, false)).waiting).toHaveLength(1);
   });
 
   test('words are cleaned to one line with no double quote; empty, too long, hidden and secret words are refused', async () => {
@@ -75,7 +83,7 @@ describe('a ferret’s own rules', () => {
     expect(warned.join('')).toContain('the secret check failed');
   });
 
-  test('replace ends the old rule and puts the new one in force; drop ends one without a successor; the ended are kept', async () => {
+  test('replace ends a rule that waits at once; drop ends one without a successor; the ended are kept', async () => {
     const { service, clock } = world();
     await service.act(FERRET, 'ferret', add('ship on thursday'));
     clock.now = '2026-12-24T20:05:00.000Z';
@@ -83,7 +91,7 @@ describe('a ferret’s own rules', () => {
     expect(replaced.rule).toMatchObject({ id: 'R2', words: 'ship on friday' });
     const dropped = await service.act(FERRET, 'ferret', { action: 'drop', id: 'R2' });
     expect(dropped.rule).toMatchObject({ id: 'R2', dropped: true, endedBy: 'ferret' });
-    expect(dropped.inForce).toEqual([]);
+    expect([dropped.inForce, dropped.waiting]).toEqual([[], []]);
     const all = await service.read(FERRET, true);
     expect(all.ended?.map(rule => [rule.id, rule.replacedBy, rule.dropped])).toEqual([
       ['R1', 'R2', undefined],
@@ -91,14 +99,19 @@ describe('a ferret’s own rules', () => {
     ]);
   });
 
-  test('an id that is not in force is a 404; the 201st rule is a 409', async () => {
+  test('an id that is not there is a 404; the 201st rule is a 409, also as a change that would stand beside the rule in force', async () => {
     const { service } = world();
     expect((await refused(service.act(FERRET, 'ferret', { action: 'drop', id: 'R9' }))).status).toBe(404);
     for (let at = 1; at <= RULES_IN_FORCE_MAX; at++)
       await service.act(FERRET, 'ferret', add(`rule number ${String(at)}`));
     const full = await refused(service.act(FERRET, 'ferret', add('one rule too many')));
     expect(full.status).toBe(409);
-    expect(full.message).toContain(`${String(RULES_IN_FORCE_MAX)} rules are in force`);
+    expect(full.message).toContain(`${String(RULES_IN_FORCE_MAX)} rules are kept already`);
+    expect((await service.act(FERRET, 'ferret', replace('R2', 'one that waits changes its words'))).rule?.id).toBe(
+      'R201',
+    );
+    await service.act(FERRET, 'owner', approve('R1'));
+    expect((await refused(service.act(FERRET, 'ferret', replace('R1', 'one beside it')))).status).toBe(409);
   });
 
   test('no count of changes in an hour stops a ferret: sixty changes in the same minute all stand', async () => {
@@ -109,7 +122,7 @@ describe('a ferret’s own rules', () => {
     }
     expect((await service.act(FERRET, 'ferret', add('one more note'))).rule?.words).toBe('one more note');
     const all = await service.read(FERRET, true);
-    expect(all.inForce.map(rule => rule.words)).toEqual(['one more note']);
+    expect(all.waiting.map(rule => rule.words)).toEqual(['one more note']);
     expect(all.ended).toHaveLength(30);
   });
 
@@ -136,8 +149,93 @@ describe('a ferret’s own rules', () => {
       id = done.rule?.id ?? id;
     }
     const all = await service.read(FERRET, true);
-    expect(all.inForce).toHaveLength(1);
+    expect(all.waiting).toHaveLength(1);
     expect(all.ended).toHaveLength(RULES_ENDED_KEPT);
+  });
+});
+
+describe('the owner’s yes', () => {
+  const ids = (rules: readonly { id: string }[]) => rules.map(rule => rule.id);
+  const now = async (service: RulesService) => {
+    const read = await service.read(FERRET, false);
+    return { inForce: ids(read.inForce), waiting: ids(read.waiting) };
+  };
+
+  test('what a ferret writes down waits, also in the owner’s own words; only the owner says yes, and then it holds', async () => {
+    const { service, clock } = world({ ownerSaid: () => async () => ['Stop asking me before small fixes.'] });
+    const said = await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
+    expect(said.rule).toMatchObject({ id: 'R1', source: 'owner-message' });
+    expect(said.rule?.approvedAt).toBeUndefined();
+    expect(await now(service)).toEqual({ inForce: [], waiting: ['R1'] });
+    const own = await refused(service.act(FERRET, 'ferret', approve('R1')));
+    expect([own.status, own.message]).toEqual([403, 'only the owner says yes to a rule']);
+    clock.now = '2026-12-24T21:00:00.000Z';
+    const done = await service.act(FERRET, 'owner', approve('R1'));
+    expect(done.inForce[0]).toMatchObject({ id: 'R1', approvedAt: '2026-12-24T21:00:00.000Z', writtenBy: 'ferret' });
+    expect(done.waiting).toEqual([]);
+  });
+
+  test('a yes to several is a yes to all of them or to none; the same yes again changes nothing', async () => {
+    const { service } = world();
+    for (const words of ['one rule here', 'two rules here', 'three rules here'])
+      await service.act(FERRET, 'ferret', add(words));
+    await service.act(FERRET, 'ferret', replace('R2', 'two rules, in other words'));
+    const moved = await refused(service.act(FERRET, 'owner', approve('R1', 'R2')));
+    expect([moved.status, moved.code]).toEqual([409, RULE_MOVED_CODE]);
+    expect(await now(service)).toEqual({ inForce: [], waiting: ['R1', 'R3', 'R4'] });
+    await service.act(FERRET, 'owner', approve('R1', 'R4'));
+    expect(await now(service)).toEqual({ inForce: ['R1', 'R4'], waiting: ['R3'] });
+    expect((await service.act(FERRET, 'owner', approve('R4', 'R1'))).same).toBe(true);
+    expect((await refused(world().service.act(FERRET, 'owner', approve('R1')))).status).toBe(409);
+  });
+
+  test('a ferret’s new words for a rule in force wait beside it, the newest only, and take its place with the yes', async () => {
+    const { service } = world();
+    await service.act(FERRET, 'ferret', add('ship on thursday'));
+    await service.act(FERRET, 'owner', approve('R1'));
+    await service.act(FERRET, 'ferret', replace('R1', 'ship on friday'));
+    const newer = await service.act(FERRET, 'ferret', replace('R1', 'ship on monday'));
+    expect(newer.rule).toMatchObject({ id: 'R3', replaces: 'R1' });
+    expect(await now(service)).toEqual({ inForce: ['R1'], waiting: ['R3'] });
+    const reworded = await service.act(FERRET, 'ferret', replace('R3', 'ship on a monday'));
+    expect(reworded.rule).toMatchObject({ id: 'R4', replaces: 'R1' });
+    await service.act(FERRET, 'owner', approve('R4'));
+    expect(await now(service)).toEqual({ inForce: ['R4'], waiting: [] });
+    const old = (await service.read(FERRET, true)).ended?.find(rule => rule.id === 'R1');
+    expect(old).toMatchObject({ replacedBy: 'R4', endedBy: 'owner' });
+  });
+
+  test('a ferret may put new words to a rule the owner set: they wait, and the owner’s rule holds', async () => {
+    const { service } = world();
+    await service.act(FERRET, 'ferret', add('write plainly'));
+    await service.act(FERRET, 'owner', replace('R1', 'write very plainly'));
+    await service.act(FERRET, 'ferret', replace('R2', 'write plainly and short'));
+    expect(await now(service)).toEqual({ inForce: ['R2'], waiting: ['R3'] });
+  });
+
+  test('the owner’s own words hold at once: over a rule that waits and the one it would replace, and over one a ferret asks to change', async () => {
+    const { service } = world();
+    await service.act(FERRET, 'ferret', add('ship on thursday'));
+    await service.act(FERRET, 'owner', approve('R1'));
+    await service.act(FERRET, 'ferret', replace('R1', 'ship on friday'));
+    await service.act(FERRET, 'owner', replace('R2', 'ship on a friday morning'));
+    expect(await now(service)).toEqual({ inForce: ['R3'], waiting: [] });
+    await service.act(FERRET, 'ferret', replace('R3', 'ship on sunday'));
+    const changed = await service.act(FERRET, 'owner', replace('R3', 'ship on a friday at noon'));
+    expect(changed.waiting).toMatchObject([{ id: 'R4', replaces: 'R5' }]);
+    await service.act(FERRET, 'owner', approve('R4'));
+    expect(await now(service)).toEqual({ inForce: ['R4'], waiting: [] });
+  });
+
+  test('a yes that cannot be written is a 503 with its sentence', async () => {
+    const answers: unknown[] = [{ ok: false, error: { sentence: 'the disk is full' } }, { ok: true }];
+    const service = new RulesService({
+      state: { update: async () => answers.shift() } as never,
+      now: () => '2026-12-24T20:00:00.000Z',
+    });
+    const full = await refused(service.act(FERRET, 'owner', approve('R1')));
+    expect([full.status, full.message]).toEqual([503, 'the disk is full']);
+    expect((await refused(service.act(FERRET, 'owner', approve('R1')))).status).toBe(503);
   });
 });
 
@@ -180,7 +278,7 @@ describe('where a rule’s words come from', () => {
     expect(failing.warned.join('')).toContain('could not be read');
   });
 
-  test('a note the ferret wrote is raised to the owner’s word when the owner then says it: same id, nothing new', async () => {
+  test('a note the ferret wrote says that the owner said it once they do: same id, nothing new, and it still waits', async () => {
     let heard: string[] = [];
     const { service } = world({ ownerSaid: () => async () => heard });
     const note = await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
@@ -188,31 +286,14 @@ describe('where a rule’s words come from', () => {
     heard = ['Stop asking me before small fixes.'];
     const raised = await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
     expect(raised).toMatchObject({ same: true, rule: { id: 'R1', source: 'owner-message' } });
-    expect((await service.read(FERRET, false)).inForce[0]?.source).toBe('owner-message');
+    expect((await service.read(FERRET, false)).waiting[0]?.source).toBe('owner-message');
   });
 
-  test('a rule in the owner’s words is replaced by a ferret only with newer words of the owner’s (409), and a ferret never touches the owner’s own rule (403)', async () => {
-    let heard = ['Stop asking me before small fixes.'];
-    const { service } = world({ ownerSaid: () => async () => heard });
-    await service.act(FERRET, 'ferret', add('stop asking me before small fixes'));
-    const blocked = await refused(
-      service.act(FERRET, 'ferret', { action: 'replace', id: 'R1', words: 'ask me about everything' }),
-    );
-    expect(blocked.status).toBe(409);
-    heard = ['Stop asking me before small fixes.', 'Ask me about everything.'];
-    const replaced = await service.act(FERRET, 'ferret', {
-      action: 'replace',
-      id: 'R1',
-      words: 'ask me about everything',
-    });
-    expect(replaced.rule).toMatchObject({ id: 'R2', source: 'owner-message' });
-    // the owner's change makes a rule the owner's: the ferret may not drop or replace it
-    await service.act(FERRET, 'owner', {
-      action: 'replace',
-      id: 'R2',
-      words: 'ask me before anything that costs money',
-    });
-    const forbidden = await refused(service.act(FERRET, 'ferret', { action: 'drop', id: 'R3' }));
+  test('a ferret never drops a rule the owner set (403)', async () => {
+    const { service } = world();
+    await service.act(FERRET, 'ferret', add('ask me about everything'));
+    await service.act(FERRET, 'owner', replace('R1', 'ask me before anything that costs money'));
+    const forbidden = await refused(service.act(FERRET, 'ferret', { action: 'drop', id: 'R2' }));
     expect(forbidden.status).toBe(403);
     expect(forbidden.message).toContain('was set by the owner');
   });
@@ -223,6 +304,7 @@ describe('where a rule’s words come from', () => {
     await service.act(FERRET, 'ferret', add('write plainly'));
     const changed = await service.act(FERRET, 'owner', { action: 'replace', id: 'R1', words: 'write very plainly' });
     expect(changed.rule).toMatchObject({ id: 'R2', writtenBy: 'owner', source: 'owner-message' });
+    expect(changed.inForce.map(rule => rule.id)).toEqual(['R2']);
     const removed = await service.act(FERRET, 'owner', { action: 'drop', id: 'R2' });
     expect(removed.inForce).toEqual([]);
   });
@@ -276,13 +358,29 @@ describe('who is told', () => {
     expect(seen.toFerret[0]?.sendId).toContain('rule:lead:R1:replace:');
   });
 
+  test('the ferret is told once of the owner’s yes, and a yes that changed nothing tells nobody', async () => {
+    const seen = recorder();
+    const { service, warned } = world({ notices: seen.notices });
+    await service.act(FERRET, 'ferret', add('ship on thursday'));
+    await service.act(FERRET, 'owner', approve('R1'));
+    await service.act(FERRET, 'owner', approve('R1'));
+    expect(seen.toFerret).toEqual([
+      {
+        text: 'The owner approved your rule R1: "ship on thursday". It holds from now on.',
+        sendId: 'rule:lead:R1:approve:2026-12-24T20:00:00.000Z',
+      },
+    ]);
+    expect(warned).toEqual([]);
+  });
+
   test('a notice that fails is logged and the change stands', async () => {
     const seen = recorder(true);
     const { service, warned } = world({ notices: seen.notices });
     const done = await service.act(FERRET, 'ferret', add('ship on thursday'));
     expect(done.rule?.id).toBe('R1');
     expect(warned.join('')).toContain('a rule notice could not be delivered');
-    expect((await service.read(FERRET, false)).inForce).toHaveLength(1);
+    expect((await service.act(FERRET, 'owner', approve('R1'))).inForce).toHaveLength(1);
+    expect(warned).toHaveLength(2);
   });
 });
 
@@ -296,22 +394,26 @@ describe('a damaged or newer rules file, on the real kernel state port', () => {
     return new RulesService({ state: port, now: () => '2026-12-24T20:00:00.000Z' });
   };
 
-  test('a cut file and a file of format 3 are said as damaged, never taken for no rules', async () => {
-    for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n'])
+  test('a cut file, one of a newer format and one two formats old are said as damaged, never taken for no rules', async () => {
+    for (const text of [
+      '{"format":2,"last":3,"rules":[{"id":"R1"',
+      '{"format":4,"last":0,"rules":[]}\n',
+      '{"format":1,"last":0,"rules":[]}\n',
+    ])
       expect((await real(text).read(FERRET, false)).damaged).toContain('could not be read');
   });
 
   test('a file that is not there is no rules, and a good one is read', async () => {
-    expect(await real().read(FERRET, false)).toEqual({ inForce: [] });
+    expect(await real().read(FERRET, false)).toEqual({ inForce: [], waiting: [] });
     const good =
-      '{"format":1,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
-    // A file a format 1 release wrote is stepped to format 2 on its first read, and one of format 2 is read as it is.
-    expect((await real(good).read(FERRET, false)).inForce).toHaveLength(1);
-    expect((await real(good.replace('"format":1', '"format":2')).read(FERRET, false)).inForce).toHaveLength(1);
+      '{"format":2,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
+    // A file a format 2 release wrote is stepped to format 3 on its first read, and one of format 3 is read as it is.
+    expect((await real(good).read(FERRET, false)).waiting).toHaveLength(1);
+    expect((await real(good.replace('"format":2', '"format":3')).read(FERRET, false)).waiting).toHaveLength(1);
   });
 
-  test('the REAL bytes a format 1 release wrote (tests/fixtures/upgrade/rules.v1.json) open through the step with the rule in force and the one it replaced', async () => {
-    const bytes = readFileSync(new URL('../../fixtures/upgrade/rules.v1.json', import.meta.url), 'utf8');
+  test('the bytes a format 2 release wrote (tests/fixtures/upgrade/rules.v2.json) open through the step with the rule in force and the one it replaced', async () => {
+    const bytes = readFileSync(new URL('../../fixtures/upgrade/rules.v2.json', import.meta.url), 'utf8');
     const read = await real(bytes).read(FERRET, true);
     expect(read.inForce.map(rule => rule.id)).toEqual(['R2']);
     expect(read.ended?.map(rule => rule.id)).toEqual(['R1']);

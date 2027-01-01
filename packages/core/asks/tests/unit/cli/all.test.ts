@@ -986,7 +986,8 @@ describe('what the daemon really gives, and what is left out', () => {
     };
     const late: AllClient = {
       call: route => {
-        if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return Promise.resolve({ inForce: [rule] });
+        if (route === 'GET /v1/ferrets/:ferretId/agenda-rules')
+          return Promise.resolve({ inForce: [{ ...rule, approvedAt: rule.at }], waiting: [] });
         // The deadline comes after the rules answered (a later turn of the event loop), never in the same tick as the asking.
         setTimeout(() => reads.abort(), 0);
         return new Promise(() => undefined);
@@ -997,10 +998,15 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('Your topics could not be read in time');
   });
 
-  /** The same world, with the rules the daemon gives for the ferret set to `inForce`. */
-  const withRules = (client: AllClient, inForce: readonly Record<string, unknown>[]): AllClient => ({
+  /** The same world, with the rules the daemon gives for the ferret: those with a yes in force, the others waiting. */
+  const withRules = (client: AllClient, rules: readonly Record<string, unknown>[]): AllClient => ({
     call: async (route, request) =>
-      route === 'GET /v1/ferrets/:ferretId/agenda-rules' ? { inForce } : await client.call(route, request),
+      route === 'GET /v1/ferrets/:ferretId/agenda-rules'
+        ? {
+            inForce: rules.filter(rule => rule.approvedAt !== undefined),
+            waiting: rules.filter(rule => rule.approvedAt === undefined),
+          }
+        : await client.call(route, request),
   });
   const AT = '2026-12-24T20:00:00.000Z';
   const topicsWith = (items: Item[]): Fake['topics'] => [
@@ -1015,23 +1021,30 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):');
     expect(page).toContain('"tidy the shelf"');
-    expect(page).not.toContain("Rules you wrote down from the owner's words");
+    expect(page).not.toContain('Rules the owner approved');
   });
 
   test('the owner’s rules come under their heading before the ferret’s own notes, each newest first, the owner’s own setting marked', async () => {
     const { client } = world(SIX);
     const page = await agendaAll(
       withRules(client, [
-        { id: 'R1', words: 'answer in plain words', at: AT, source: 'owner-message', writtenBy: 'ferret' },
-        { id: 'R2', words: 'no plastic cups', at: AT, source: 'owner-message', writtenBy: 'owner' },
+        {
+          id: 'R1',
+          words: 'answer in plain words',
+          at: AT,
+          source: 'ferret-note',
+          writtenBy: 'ferret',
+          approvedAt: AT,
+        },
+        { id: 'R2', words: 'no plastic cups', at: AT, source: 'owner-message', writtenBy: 'owner', approvedAt: AT },
         { id: 'R3', words: 'tidy the shelf', at: AT, source: 'ferret-note', writtenBy: 'ferret' },
-        { id: 'R4', words: 'water the plants', at: AT, source: 'ferret-note', writtenBy: 'ferret' },
+        { id: 'R4', words: 'water the plants', at: AT, source: 'owner-message', writtenBy: 'ferret' },
       ]),
       options(),
     );
     const at = (text: string): number => page.indexOf(text);
-    expect(at("Rules you wrote down from the owner's words")).toBeGreaterThan(-1);
-    expect(at("Rules you wrote down from the owner's words")).toBeLessThan(at('Your own notes, NOT confirmed'));
+    expect(at('Rules the owner approved')).toBeGreaterThan(-1);
+    expect(at('Rules the owner approved')).toBeLessThan(at("WAITING for the owner's yes"));
     // newest first inside each heading
     expect(at('  R2  ')).toBeLessThan(at('  R1  '));
     expect(at('  R4  ')).toBeLessThan(at('  R3  '));
@@ -1039,7 +1052,14 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('(set by the owner)  "answer in plain words"');
   });
 
-  const ruleOf = (id: string, words: string) => ({ id, words, at: AT, source: 'owner-message', writtenBy: 'owner' });
+  const ruleOf = (id: string, words: string) => ({
+    id,
+    words,
+    at: AT,
+    source: 'owner-message',
+    writtenBy: 'owner',
+    approvedAt: AT,
+  });
 
   test('a long rule stands by its beginning, and the ferret is told to read it whole; short ones say nothing more', async () => {
     const { client } = world(SIX);
@@ -1047,7 +1067,7 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(long).toContain(`"${'a'.repeat(200)}`);
     expect(long).not.toContain('a'.repeat(300));
     expect(long).toContain(
-      'NOT ALL OF YOUR RULES STAND HERE: 1 stands here only by the beginning. They hold too: run `fy agenda rules` and read them whole before you go on.',
+      'NOT ALL OF YOUR RULES STAND HERE: 1 stands here only by the beginning. They count too: run `fy agenda rules` and read them whole before you go on.',
     );
     const short = await agendaAll(withRules(client, [ruleOf('R1', 'no plastic cups')]), options());
     expect(short).not.toContain('NOT ALL OF YOUR RULES');

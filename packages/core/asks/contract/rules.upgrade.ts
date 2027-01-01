@@ -1,13 +1,30 @@
 /**
- * Format 1 to 2 of a ferret's rules file (`state/asks/rules/<ferret>.json`). Pure (imports only `zod`).
+ * Format 2 to 3 of a ferret's rules file (`state/asks/rules/<ferret>.json`). Pure (imports only `zod`).
  */
 import { z } from 'zod';
 
-const FormatOne = z.looseObject({ last: z.number().int().nonnegative(), rules: z.array(z.unknown()) });
+const FormatTwo = z.looseObject({
+  last: z.number().int().nonnegative(),
+  rules: z.array(
+    z.looseObject({
+      at: z.string(),
+      source: z.enum(['owner-message', 'ferret-note']),
+      writtenBy: z.enum(['ferret', 'owner']),
+    }),
+  ),
+});
 
 /**
- * Format 1 to 2: a ferret may keep up to 200 rules in force (it kept 20), each up to 2,000 characters (it was 240). Both only widen what is
- * allowed, so a format 1 body is already a valid format 2 body: the step checks what it reads and hands it on. An older program refuses a
- * format 2 file as a newer Ferretry's and leaves it as it was.
+ * Format 2 to 3: a rule holds as the owner's only after their yes (`approvedAt`). In format 2 the owner's words, written by them or found whole in
+ * a message of theirs, held from the moment they were written down: nothing that holds is lost, so that moment is their yes. A ferret's own
+ * notes get none and wait.
  */
-export const widenRuleLimits = (old: unknown): unknown => FormatOne.parse(old);
+export const ownersWordsAreApproved = (old: unknown): unknown => {
+  const body = FormatTwo.parse(old);
+  return {
+    ...body,
+    rules: body.rules.map(rule =>
+      rule.writtenBy === 'owner' || rule.source === 'owner-message' ? { ...rule, approvedAt: rule.at } : rule,
+    ),
+  };
+};

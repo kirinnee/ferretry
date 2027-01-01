@@ -22,34 +22,43 @@ const RuleRowSchema = z.looseObject({
   words: z.string(),
   at: z.string(),
   writtenBy: z.enum(['ferret', 'owner']),
-  /** Where the words come from (`owner-message` | `ferret-note`, set by the daemon). Unknown values read as "not confirmed". */
+  /** Where the words come from (`owner-message` | `ferret-note`, set by the daemon). */
   source: z.string().optional(),
+  /** On a rule that waits: the rule in force it takes over from with the owner's yes. */
+  replaces: z.string().optional(),
 });
 export type RuleRow = z.infer<typeof RuleRowSchema>;
 
-const InForceSchema = z.looseObject({ inForce: z.array(z.unknown()), damaged: z.string().optional() });
+const RulesSchema = z.looseObject({
+  inForce: z.array(z.unknown()),
+  waiting: z.array(z.unknown()),
+  damaged: z.string().optional(),
+});
 
-/** The rules in force, and how many rows this app could not read; or the daemon's sentence when the rules file is damaged. */
+/** The rules that wait for the owner's yes and those in force, and how many rows this app could not read; or the daemon's sentence when the rules file is damaged. */
 export interface RulesNow {
-  readonly rules: readonly RuleRow[];
+  readonly waiting: readonly RuleRow[];
+  readonly inForce: readonly RuleRow[];
   readonly unreadable: number;
   readonly damaged: string | undefined;
 }
 
 function nowOf(raw: unknown): RulesNow {
-  const body = InForceSchema.parse(raw);
-  const rules: RuleRow[] = [];
+  const body = RulesSchema.parse(raw);
   let unreadable = 0;
-  for (const row of body.inForce) {
-    const parsed = RuleRowSchema.safeParse(row);
-    if (parsed.success) rules.push(parsed.data);
-    else unreadable += 1;
-  }
-  return { rules, unreadable, damaged: body.damaged };
+  const rowsOf = (rows: readonly unknown[]): RuleRow[] =>
+    rows.flatMap(row => {
+      const parsed = RuleRowSchema.safeParse(row);
+      if (!parsed.success) unreadable += 1;
+      return parsed.success ? [parsed.data] : [];
+    });
+  const waiting = rowsOf(body.waiting);
+  const inForce = rowsOf(body.inForce);
+  return { waiting, inForce, unreadable, damaged: body.damaged };
 }
 
 /**
- * The rules in force now, read QUIET (a page that merely opens never raises a passkey prompt). `undefined` is "draw nothing":
+ * The rules now, read QUIET (a page that merely opens never raises a passkey prompt). `undefined` is "draw nothing":
  * a daemon without the route, a refusal of the read, an answer this app does not understand. The panel never says why a read
  * failed, because a ferret with no rules and an older daemon look the same to the owner and both want no empty box.
  */
@@ -61,8 +70,9 @@ export async function readRules(client: RulesClient, ferretId: string): Promise<
   }
 }
 
-/** What the owner can do to one rule: Change is `replace`, Remove is `drop`. */
+/** What the owner can do: Approve the rules that are on the screen, by number; Change is `replace`, Remove is `drop`. */
 export type RuleChange =
+  | { readonly action: 'approve'; readonly ids: readonly string[] }
   | { readonly action: 'replace'; readonly id: string; readonly words: string }
   | { readonly action: 'drop'; readonly id: string };
 

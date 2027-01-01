@@ -6,14 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
-import {
-  isOwners,
-  pacific,
-  refusalText,
-  RulesPanel,
-  shownWords,
-  whoWrote,
-} from '../../../app/features/asks/rules-panel.tsx';
+import { pacific, refusalText, RulesPanel, shownWords, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -57,6 +50,9 @@ interface Call {
   readonly quiet?: boolean;
 }
 
+/** What the daemon answers, with the list a row leaves out as an empty one. */
+const both = (answer: unknown): unknown => ({ inForce: [], waiting: [], ...(answer as object) });
+
 /** A client that answers the two routes from a script; `post` may throw (the daemon's refusal). */
 function scripted(read: () => unknown, post: (body: unknown) => unknown = () => ({ inForce: [] })) {
   const calls: Call[] = [];
@@ -68,8 +64,8 @@ function scripted(read: () => unknown, post: (body: unknown) => unknown = () => 
     }) as unknown as RulesClient['subscribe'],
     call: (async (route: string, options?: Omit<Call, 'route'>) => {
       calls.push({ route, ...options });
-      if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return read();
-      if (route === 'POST /v1/ferrets/:ferretId/agenda-rules') return post(options?.body);
+      if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return both(read());
+      if (route === 'POST /v1/ferrets/:ferretId/agenda-rules') return both(post(options?.body));
       throw new Error(`no route ${route}`);
     }) as RulesClient['call'],
   };
@@ -188,42 +184,86 @@ describe('Rules you gave', () => {
     expect(root.querySelector('[data-rule-refused]')?.textContent).toBe('not saved');
   });
 
-  it('draws two lists: the rules that are the owner’s, and apart the ferret’s own notes, which allow nothing', async () => {
-    const { client, calls } = scripted(() => ({ inForce: [RULE_1, RULE_2, RULE_3] }));
+  it('draws two lists: on top what waits for the owner’s yes, and under it what is in force', async () => {
+    const { client, calls } = scripted(() => ({ waiting: [RULE_3], inForce: [RULE_1, RULE_2] }));
     const root = await show(client);
-    const owners = must(root.querySelector('[data-rules-owners]'), 'the owner’s list');
-    const notes = must(root.querySelector('[data-rules-notes]'), 'the notes list');
-    expect([...owners.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R1', 'R2']);
-    expect([...notes.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R3']);
-    expect(owners.querySelector('h3')?.textContent).toBe('Rules you gave');
-    expect(notes.querySelector('h3')?.textContent).toBe('The ferret’s own notes');
-    expect(notes.textContent).toContain('Not confirmed by you. They allow nothing.');
-    expect(owners.textContent).not.toContain('Not confirmed');
-    const rows = [...root.querySelectorAll('[data-rule]')].map(row => row.textContent);
-    expect(rows[0]).toStartWith('Stop asking me before small fixes.');
-    expect(rows[0], 'the number stands small under the words, never before them').toContain('R1 · In your words');
-    expect(rows[0]).toContain('Dec 24, 2026');
+    const waiting = must(root.querySelector('[data-rules-waiting]'), 'what waits');
+    const inForce = must(root.querySelector('[data-rules-in-force]'), 'what is in force');
+    const numbers = (of: Element) => [...of.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'));
+    expect([numbers(waiting), numbers(inForce), numbers(root)]).toEqual([['R3'], ['R1', 'R2'], ['R3', 'R1', 'R2']]);
+    expect(waiting.querySelector('h3')?.textContent).toBe('New, waits for your yes');
+    expect(waiting.textContent).toContain('The ferret wrote these down itself. You have not confirmed them.');
+    expect(inForce.querySelector('h3')?.textContent).toBe('Already in force');
+    const said = (id: string) => root.querySelector(`[data-rule="${id}"]`)?.textContent ?? '';
+    expect(said('R1')).toStartWith('Stop asking me before small fixes.');
+    expect(said('R1'), 'the number stands small under the words, never before them').toContain('R1 · In your words');
+    expect(said('R1')).toContain('Dec 24, 2026');
     expect(root.querySelector('[data-rule="R1"] time')?.getAttribute('title')).toBe('Dec 24, 2026, 2:30 PM PST');
-    expect(rows[0]).toContain('In your words');
-    expect(rows[1]).toContain('Set by you');
-    expect(rows[2]).toContain('By the ferret');
+    expect(said('R2')).toContain('Set by you');
+    expect(said('R3'), 'the card says it itself: its heading may have scrolled away').toContain(
+      'R3 · Waits for your yes',
+    );
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId/agenda-rules', params: { ferretId: 'f1' } });
     expect(pacific('not a date')).toEqual({ day: 'not a date', time: 'not a date' });
-    expect(isOwners(RULE_1 as never)).toBe(true);
-    expect(isOwners(RULE_2 as never)).toBe(true);
-    expect(isOwners(RULE_3 as never)).toBe(false);
-    expect(isOwners({ ...RULE_3, source: 'something-new' } as never)).toBe(false);
-    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('By the ferret');
+    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('Approved by you');
   });
 
-  it('a rule the owner changed moves to the owner’s list, and with only notes no owner’s list is drawn', async () => {
-    const { client } = scripted(() => ({ inForce: [RULE_3, { ...RULE_3, id: 'R4', writtenBy: 'owner' }] }));
+  it('Approve sends that one rule, and the card moves down with Change and Remove and no Approve', async () => {
+    const { client, calls } = scripted(
+      () => ({ waiting: [RULE_3], inForce: [RULE_1] }),
+      () => ({ inForce: [RULE_1, RULE_3] }),
+    );
     const root = await show(client);
-    expect(root.querySelector('[data-rules-owners] [data-rule="R4"]')).not.toBeNull();
-    expect(root.querySelector('[data-rules-notes] [data-rule="R3"]')).not.toBeNull();
-    await mounted?.unmount();
-    const only = scripted(() => ({ inForce: [RULE_3] }));
-    expect((await show(only.client)).querySelector('[data-rules-owners]')).toBeNull();
+    const acts = (id: string) =>
+      [...root.querySelectorAll(`[data-rule="${id}"] [data-rule-acts] button`)].map(each => each.textContent?.trim());
+    expect([acts('R3'), acts('R1')]).toEqual([
+      ['Approve', 'Change', 'Remove'],
+      ['Change', 'Remove'],
+    ]);
+    expect(root.querySelector('[data-rules-approve-all]'), 'one rule needs no button for all').toBeNull();
+    await press(root, 'Approve');
+    const posts = calls.filter(call => call.route.startsWith('POST'));
+    expect(posts.map(post => post.body)).toEqual([{ action: 'approve', ids: ['R3'] }]);
+    expect(posts[0]?.headers?.['x-fy-request-id']).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(root.querySelector('[data-rules-in-force] [data-rule="R3"]')).not.toBeNull();
+    expect(root.querySelector('[data-rules-waiting]')).toBeNull();
+    expect(acts('R3')).toEqual(['Change', 'Remove']);
+    expect(document.activeElement, 'the keyboard goes along with the rule').toBe(must(actOf(root, 'R3', 'Change')));
+  });
+
+  it('Approve all takes only the rules that were on the screen; one that is gone approves none and shows the list as it is now', async () => {
+    const late = { ...RULE_3, id: 'R5', words: 'Written down a moment later.' };
+    let waiting: unknown[] = [RULE_3, { ...RULE_3, id: 'R4', words: 'Call the branch by its task.' }];
+    const { client, calls } = scripted(
+      () => ({ waiting }),
+      () => {
+        throw Object.assign(new Error('R4 was changed or removed since you looked'), { code: 'rule_moved' });
+      },
+    );
+    const root = await show(client);
+    waiting = [RULE_3, late];
+    await press(root, 'Approve all 2');
+    const posts = calls.filter(call => call.route.startsWith('POST'));
+    expect(posts.map(post => post.body)).toEqual([{ action: 'approve', ids: ['R3', 'R4'] }]);
+    expect(root.querySelector('[data-rules-refused]')?.textContent).toBe(
+      'Nothing was approved: a rule changed since you looked. This is the list now.',
+    );
+    expect([...root.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R3', 'R5']);
+  });
+
+  it('a rule that would take the place of one in force says of which, with its words', async () => {
+    const root = await show(
+      scripted(() => ({
+        waiting: [
+          { ...RULE_3, replaces: 'R1' },
+          { ...RULE_3, id: 'R4', replaces: 'R9' },
+        ],
+        inForce: [RULE_1],
+      })).client,
+    );
+    const instead = (id: string) => root.querySelector(`[data-rule="${id}"] [data-rule-instead]`)?.textContent;
+    expect(instead('R3')).toBe('Instead of R1: Stop asking me before small fixes.');
+    expect(instead('R4'), 'the old rule is gone already').toBeUndefined();
   });
 
   it('reads the rules again when the ferret’s asks change, and lets go of the feed when the panel goes away', async () => {

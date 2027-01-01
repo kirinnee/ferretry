@@ -104,7 +104,7 @@ const world = (
 const mine = ferretStanding(ME);
 
 describe('the rules over the real routes', () => {
-  test('a rule is stored; a later one replaces it; only the later is in force, also after a restart; `fy agenda all` prints it first', async () => {
+  test('a rule is stored; a later one replaces it; only the later is kept, also after a restart; `fy agenda all` prints it first', async () => {
     const folder = new MemoryStateFolder();
     let w = world(folder);
     const out: string[] = [];
@@ -124,10 +124,10 @@ describe('the rules over the real routes', () => {
     const afterRestart = (await w
       .call('GET', `/v1/ferrets/${ME}/agenda-rules`, mine, undefined, { all: '1' })
       .then(response => JSON.parse(response.body))) as {
-      inForce: { id: string; words: string; writtenBy: string }[];
+      waiting: { id: string; words: string; writtenBy: string }[];
       ended: { id: string; replacedBy?: string }[];
     };
-    expect(afterRestart.inForce.map(rule => [rule.id, rule.words, rule.writtenBy])).toEqual([
+    expect(afterRestart.waiting.map(rule => [rule.id, rule.words, rule.writtenBy])).toEqual([
       ['R2', 'ask me only before anything that costs money', 'ferret'],
     ]);
     expect(afterRestart.ended.map(rule => [rule.id, rule.replacedBy])).toEqual([['R1', 'R2']]);
@@ -138,11 +138,11 @@ describe('the rules over the real routes', () => {
       nowMs: Date.now(),
       signal: new AbortController().signal,
     });
-    expect(page).toContain('Your own notes, NOT confirmed by the owner');
+    expect(page).toContain("WAITING for the owner's yes");
     expect(page).toContain('A rule never replaces an approval');
     expect(page).toContain('R2');
     expect(page).not.toContain('small fixes');
-    expect(page.indexOf('Your own notes')).toBeLessThan(page.indexOf('Messages you still owe'));
+    expect(page.indexOf("WAITING for the owner's yes")).toBeLessThan(page.indexOf('Messages you still owe'));
   });
 
   test('the same words again make nothing new; a drop leaves the history; no rules, no heading', async () => {
@@ -156,15 +156,39 @@ describe('the rules over the real routes', () => {
         nowMs: Date.now(),
         signal: new AbortController().signal,
       });
-    expect(await page()).not.toContain('Your own notes');
+    expect(await page()).not.toContain("the owner's yes");
     await rules.add('always use metric');
     await rules.add('  ALWAYS   use metric ');
-    expect(out.at(-1)).toContain('Already in force as R1');
+    expect(out.at(-1)).toContain('Already kept as R1');
     await rules.drop('R1');
     await rules.list(true);
-    expect(out.at(-1)).toContain('No rules in force.');
+    expect(out.at(-1)).toContain('Rules in force now (0):');
     expect(out.at(-1)).toContain('dropped');
-    expect(await page()).not.toContain('Your own notes');
+    expect(await page()).not.toContain("the owner's yes");
+  });
+
+  test('a yes of the owner puts a rule in force, and a later one of the ferret’s waits beside it until the next yes; over a restart too', async () => {
+    const folder = new MemoryStateFolder();
+    const owners = ownerStanding('cli');
+    const post = async (standing: CallStanding, body: unknown) =>
+      await world(folder).call('POST', `/v1/ferrets/${ME}/agenda-rules`, standing, body);
+    const now = async () => {
+      const read = JSON.parse((await world(folder).call('GET', `/v1/ferrets/${ME}/agenda-rules`, owners)).body) as {
+        inForce: { id: string }[];
+        waiting: { id: string }[];
+      };
+      return [read.inForce.map(rule => rule.id), read.waiting.map(rule => rule.id)];
+    };
+    await post(mine, { action: 'add', words: 'ship on thursday' });
+    expect((await post(mine, { action: 'approve', ids: ['R1'] })).status).toBe(403);
+    expect((await post(owners, { action: 'approve', ids: ['R1'] })).status).toBe(200);
+    await post(mine, { action: 'replace', id: 'R1', words: 'ship on friday' });
+    expect(await now()).toEqual([['R1'], ['R2']]);
+    const gone = await post(owners, { action: 'approve', ids: ['R2', 'R7'] });
+    expect([gone.status, JSON.parse(gone.body).code]).toEqual([409, 'rule_moved']);
+    expect((await post(owners, { action: 'approve', ids: [] })).status).toBe(400);
+    await post(owners, { action: 'approve', ids: ['R2'] });
+    expect(await now()).toEqual([['R2'], []]);
   });
 
   test("another ferret is refused; the owner reads any ferret's and removes one; the owner adds nothing", async () => {
@@ -176,14 +200,14 @@ describe('the rules over the real routes', () => {
         .status,
     ).toBe(403);
     const owners = ownerStanding('cli');
-    expect(JSON.parse((await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, owners)).body).inForce).toHaveLength(1);
+    expect(JSON.parse((await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, owners)).body).waiting).toHaveLength(1);
     expect(
       (await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, owners, { action: 'add', words: 'not from here' }))
         .status,
     ).toBe(403);
     const removed = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, owners, { action: 'drop', id: 'R1' });
     expect(removed.status).toBe(200);
-    expect(JSON.parse(removed.body).inForce).toEqual([]);
+    expect(JSON.parse(removed.body)).toMatchObject({ inForce: [], waiting: [] });
   });
 
   test('words with a line break or a hidden character are refused', async () => {
@@ -240,7 +264,7 @@ describe('the rules over the real routes', () => {
     });
     expect(more.status).toBe(200);
     const read = JSON.parse((await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, ownerStanding('cli'))).body);
-    expect(read.inForce.map((rule: { words: string }) => rule.words)).toEqual(['one more note']);
+    expect(read.waiting.map((rule: { words: string }) => rule.words)).toEqual(['one more note']);
   });
 
   test('the 201st rule is refused, a rule over 2,000 characters is refused, and an unknown id is refused', async () => {
@@ -259,7 +283,7 @@ describe('the rules over the real routes', () => {
       words: 'one more',
     });
     expect(overTheLimit.status).toBe(409);
-    expect(overTheLimit.body).toContain('200 rules are in force: replace or drop one first');
+    expect(overTheLimit.body).toContain('200 rules are kept already: drop one first');
     expect(
       (await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'add', words: 'x'.repeat(2001) })).status,
     ).toBe(400);
@@ -370,7 +394,7 @@ describe('the rules over the real routes', () => {
       expect((await rule(ME, mine, w, { action: 'add', words: 'write plainly' })).status).toBe(200);
       expect((await rule(ME, ownerStanding('cli'), w, { action: 'drop', id: 'R1' })).status).toBe(200);
       const left = JSON.parse((await w.call('GET', `/v1/ferrets/${ME}/agenda-rules`, mine)).body);
-      expect(left.inForce).toEqual([]);
+      expect(left.waiting).toEqual([]);
     });
   });
 
@@ -420,28 +444,6 @@ describe('the rules over the real routes', () => {
         expect((await add(w, words)).rule.source).toBe('ferret-note');
     });
 
-    test('a ferret replaces a rule that stands in the owner words only with the owner words; a note may not take its place', async () => {
-      const w = withOwnerMessages(said);
-      await add(w, 'stop asking me before small fixes');
-      const note = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
-        action: 'replace',
-        id: 'R1',
-        words: 'ask before every small fix',
-      });
-      expect(note.status).toBe(409);
-      expect(note.body).toContain("stands in the owner's own words");
-      const whole = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, {
-        action: 'replace',
-        id: 'R1',
-        words: 'Never merge without asking me.',
-      });
-      expect(whole.status).toBe(200);
-      expect(JSON.parse(whole.body).rule).toMatchObject({ id: 'R2', source: 'owner-message' });
-      expect((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id: 'R2' })).status).toBe(
-        200,
-      );
-    });
-
     test('rules that could not be read are said on the page, never "no rules"', async () => {
       const w = withOwnerMessages(said);
       const base = w.client(mine, ME);
@@ -466,26 +468,30 @@ describe('the rules over the real routes', () => {
         const w = withOwnerMessages(messages);
         expect((await add(w, 'stop asking me before small fixes')).rule.source).toBe('ferret-note');
         const text = await page(w);
-        expect(text).toContain('Your own notes, NOT confirmed by the owner');
-        expect(text).not.toContain("Rules you wrote down from the owner's words");
+        expect(text).toContain("WAITING for the owner's yes");
+        expect(text).not.toContain('Rules the owner approved');
       }
     });
 
-    test('a confirmed rule stands under its own heading, above the notes, with the approval line once above both', async () => {
+    test('an approved rule stands under its own heading, above what waits, with the approval line once above both', async () => {
       const w = withOwnerMessages(said);
       await add(w, 'stop asking me before small fixes');
       await add(w, 'prefer short answers');
+      await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, ownerStanding('cli'), { action: 'approve', ids: ['R2'] });
       const text = await page(w);
       expect(text.match(/A rule never replaces an approval/gu)).toHaveLength(1);
-      expect(text.indexOf('A rule never replaces an approval')).toBeLessThan(
-        text.indexOf("Rules you wrote down from the owner's words"),
-      );
-      expect(text.indexOf("Rules you wrote down from the owner's words")).toBeLessThan(
-        text.indexOf('Your own notes, NOT confirmed'),
-      );
+      const order = [
+        'A rule never replaces an approval',
+        'Rules the owner approved',
+        '"prefer short answers"',
+        "WAITING for the owner's yes",
+        '"stop asking me before small fixes"',
+      ].map(each => text.indexOf(each));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual(order.toSorted((left, right) => left - right));
     });
 
-    test('a ferret may not replace or drop a rule the owner set; the owner may', async () => {
+    test('a ferret may not drop a rule the owner set, and its new words for it wait; the owner may', async () => {
       const w = withOwnerMessages(said);
       await add(w, 'prefer short answers');
       const owners = ownerStanding('cli');
@@ -495,14 +501,12 @@ describe('the rules over the real routes', () => {
         words: 'prefer long answers',
       });
       expect(JSON.parse(changed.body).rule).toMatchObject({ id: 'R2', writtenBy: 'owner', source: 'owner-message' });
-      for (const body of [
-        { action: 'drop', id: 'R2' },
-        { action: 'replace', id: 'R2', words: 'prefer no answers' },
-      ]) {
-        const refused = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, body);
-        expect(refused.status).toBe(403);
-        expect(refused.body).toContain('ask on the agenda');
-      }
+      const refused = await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id: 'R2' });
+      expect(refused.status).toBe(403);
+      expect(refused.body).toContain('ask on the agenda');
+      const wish = { action: 'replace', id: 'R2', words: 'prefer no answers' };
+      const waits = JSON.parse((await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, wish)).body);
+      expect(waits).toMatchObject({ inForce: [{ id: 'R2' }], waiting: [{ id: 'R3', replaces: 'R2' }] });
       expect(
         (await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, owners, { action: 'drop', id: 'R2' })).status,
       ).toBe(200);
@@ -523,10 +527,10 @@ describe('the rules over the real routes', () => {
       );
       expect(again.same).toBe(true);
       expect(again.rule).toMatchObject({ id: 'R1', source: 'owner-message' });
-      expect(again.inForce).toHaveLength(1);
+      expect(again.waiting).toHaveLength(1);
     });
 
-    test("dropping a rule that stood in the owner's words says so, with the whole words", async () => {
+    test('dropping a rule the owner had approved says so, with the whole words', async () => {
       const seen: { title: string; body: string }[] = [];
       const notices: RuleNotices = {
         toFerret: async () => undefined,
@@ -534,9 +538,10 @@ describe('the rules over the real routes', () => {
       };
       const w = world(new MemoryStateFolder(), notices, () => async () => said);
       await add(w, 'stop asking me before small fixes');
+      await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, ownerStanding('cli'), { action: 'approve', ids: ['R1'] });
       await w.call('POST', `/v1/ferrets/${ME}/agenda-rules`, mine, { action: 'drop', id: 'R1' });
       expect(seen.map(each => each.title)).toEqual(['A ferret wrote down a rule', 'A ferret dropped a rule']);
-      expect(seen[1]?.body).toContain('which stood in your own words: "stop asking me before small fixes"');
+      expect(seen[1]?.body).toContain('which you had approved: "stop asking me before small fixes"');
     });
 
     test('a helper reads its rules on the page too', async () => {
@@ -548,7 +553,7 @@ describe('the rules over the real routes', () => {
         nowMs: Date.now(),
         signal: new AbortController().signal,
       });
-      expect(text).toContain('Your own notes, NOT confirmed by the owner');
+      expect(text).toContain("WAITING for the owner's yes");
       expect(text).toContain('"prefer short answers"');
     });
   });
@@ -563,14 +568,14 @@ describe('the rules over the real routes', () => {
       return { service: new RulesService({ state: port, now: () => new Date().toISOString() }), disk };
     };
 
-    test('a cut file and a file of format 3 are said as damaged, never taken for no rules', async () => {
-      for (const text of ['{"format":1,"last":3,"rules":[{"id":"R1"', '{"format":3,"last":0,"rules":[]}\n']) {
+    test('a cut file and a file of format 4 are said as damaged, never taken for no rules', async () => {
+      for (const text of ['{"format":2,"last":3,"rules":[{"id":"R1"', '{"format":4,"last":0,"rules":[]}\n']) {
         const { service } = real(text);
         expect((await service.read(ME, false)).damaged).toContain('could not be read');
       }
     });
 
-    test('fy agenda rules on a damaged file says the damage and never also "No rules in force."', async () => {
+    test('fy agenda rules on a damaged file says the damage and never also a count of rules', async () => {
       const { service } = real('{"format":1,"last":3,"rules":[{"id":"R1"');
       const lines: string[] = [];
       const controller = new RulesController(
@@ -580,14 +585,14 @@ describe('the rules over the real routes', () => {
       );
       await controller.list(false);
       expect(lines.join('')).toContain('The rules file is damaged');
-      expect(lines.join('')).not.toContain('No rules in force');
+      expect(lines.join('')).not.toContain('Rules in force');
     });
 
     test('a file that is not there is no rules, a good one is read, and the page says what it could not read', async () => {
-      expect(await real().service.read(ME, false)).toEqual({ inForce: [] });
+      expect(await real().service.read(ME, false)).toEqual({ inForce: [], waiting: [] });
       const good =
-        '{"format":1,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
-      expect((await real(good).service.read(ME, false)).inForce).toHaveLength(1);
+        '{"format":2,"last":1,"rules":[{"id":"R1","words":"write plainly please","at":"2026-12-24T20:00:00.000Z","source":"ferret-note","writtenBy":"ferret"}]}\n';
+      expect((await real(good).service.read(ME, false)).waiting).toHaveLength(1);
     });
   });
 });

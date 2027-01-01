@@ -6,22 +6,22 @@ const ORDER = 50;
 const UNREADABLE = 'The rules the owner gave you could not be read just now: do not assume there are none.';
 
 type Rules = NonNullable<AsksApiV2['rulesOf']>;
-type Rule = Awaited<ReturnType<Rules>>['inForce'][number];
+type Read = Awaited<ReturnType<Rules>>;
+type Rule = Read['inForce'][number];
 
 const listed = (rules: readonly Rule[]): string => rules.map(rule => `\n   - ${rule.words}`).join('');
 
-/** The rules as one thing to read again: the owner's own words apart from what the ferret noted by itself. `undefined` while there are none. */
-const rulesExtra = (inForce: readonly Rule[]): CompactionExtras | undefined => {
-  const isOwners = (rule: Rule) => rule.writtenBy === 'owner' || rule.source === 'owner-message';
-  const owners = inForce.filter(isOwners);
-  const notes = inForce.filter(rule => !isOwners(rule));
+/** The rules as one thing to read again: what the owner approved apart from what still waits for their yes. `undefined` while there are none. */
+const rulesExtra = ({ inForce, waiting }: Read): CompactionExtras | undefined => {
   const texts = [
-    ...(owners.length === 0
+    ...(inForce.length === 0
       ? []
-      : [`Rules the owner gave you, still in force. They never replace an approval:${listed(owners)}`]),
-    ...(notes.length === 0
+      : [`Rules the owner gave you, still in force. They never replace an approval:${listed(inForce)}`]),
+    ...(waiting.length === 0
       ? []
-      : [`Notes you wrote down for yourself. The owner did not confirm them, and they allow nothing:${listed(notes)}`]),
+      : [
+          `Rules you wrote down that wait for the owner's yes. Until then they are your own notes and allow nothing:${listed(waiting)}`,
+        ]),
   ];
   if (texts.length === 0) return undefined;
   return {
@@ -43,9 +43,7 @@ export const standingRulesSource = (rulesOf: Rules | undefined): LaunchPartSourc
     if (rulesOf === undefined || answered.some(part => part.kind === 'compaction' && part.says === 'rules')) return [];
     const read = await rulesOf(ferret).catch(() => undefined);
     const extra =
-      read === undefined || read.damaged !== undefined
-        ? { order: ORDER, reabsorb: UNREADABLE }
-        : rulesExtra(read.inForce);
+      read === undefined || read.damaged !== undefined ? { order: ORDER, reabsorb: UNREADABLE } : rulesExtra(read);
     return extra === undefined ? [] : [{ kind: 'compaction', ...extra }];
   },
 });

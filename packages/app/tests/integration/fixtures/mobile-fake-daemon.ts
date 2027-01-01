@@ -1034,7 +1034,7 @@ const GH_WHILE = {
     { label: 'For today', description: 'The same, until midnight on its computer.' },
   ],
 };
-/** `?rules=1`: the ferret has one rule from the owner; `rules=20`: twenty, one of them as long as a rule may be, the last eight its own notes; `rules=damaged`: a file that cannot be read. */
+/** `?rules=1`: the ferret has one rule from the owner; `rules=20`: twenty, one of them as long as a rule may be, the last eight waiting for the owner's yes, the first of them in the place of R3; `rules=damaged`: a file that cannot be read. */
 const RULES = new URLSearchParams(globalThis.location?.search ?? '').get('rules') ?? '';
 const LONG_RULE =
   'When you change a page that somebody reads on a phone, look at it at the narrow width first, then at the wide one, and send me both pictures together with one line that says what is different now and what you have deliberately left as it was.';
@@ -1049,15 +1049,17 @@ const ruleRow = (index: number) => ({
   at: ago(300 - index),
   writtenBy: index === 0 ? 'owner' : 'ferret',
   source: index < 12 ? 'owner-message' : 'ferret-note',
+  ...(index < 12 ? { approvedAt: ago(300 - index) } : index === 12 ? { replaces: 'R3' } : {}),
 });
+const ruleRows = (count: number) => Array.from({ length: count }, (_, index) => ruleRow(index));
 const ruleRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
   RULES === ''
     ? {}
     : {
         'GET /v1/ferrets/zoe/agenda-rules': () =>
           RULES === 'damaged'
-            ? { inForce: [], damaged: 'the rules file could not be read' }
-            : { inForce: Array.from({ length: Number(RULES) }, (_, index) => ruleRow(index)) },
+            ? { inForce: [], waiting: [], damaged: 'the rules file could not be read' }
+            : { inForce: ruleRows(Number(RULES)).slice(0, 12), waiting: ruleRows(Number(RULES)).slice(12) },
       };
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return ruleRoutes();

@@ -2,8 +2,9 @@
  * RULES, a tab of a ferret's side panel (`ferret.side`) like Terminal and Browser: the standing words the ferret kept from the owner
  * (`fy agenda rule add`), one card each. The sentence is large; under it, small, its number with who wrote it, and the day in Pacific (the whole
  * time is its title): side by side where there is room, else two lines. At their end a Change (one text field, 2,000 characters) and a Remove that asks once, both quieter than the sentence.
- * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
- * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
+ * Two lists, never one: on top what the ferret wrote down and the owner has not confirmed, each with an Approve (and one for all of them when there
+ * are two or more: it takes what is on the screen); under it what is in force. Only Approve goes away with the yes: Change and Remove stay on every
+ * rule. A card that waits says so itself, for its heading may have scrolled away. After each act the list is what the daemon answered; a refusal is drawn as the
  * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
  * as the daemon wrote it. The lists are read again whenever the ferret’s asks change.
  *
@@ -14,7 +15,7 @@
  */
 import { Button, Loading, revealInScroller, Textarea } from '@ferretry/app/ui';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
+import { RULE_MOVED_CODE, RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
 import { changeRule, RULE_WORDS_MAX, type RuleChange, type RuleRow, type RulesClient } from './rules-api.ts';
 import { useRules } from './use-rules.ts';
 
@@ -42,16 +43,11 @@ export function pacific(at: string): { readonly day: string; readonly time: stri
 /** The one `source` the daemon sends for words it found whole in a message the owner really sent: the contract's own value. */
 const OWNER_SOURCE = 'owner-message' satisfies Rule['source'];
 
-/** True for a rule that is the owner's: written by them here, or their own words that the ferret kept. Everything else is a ferret's note. */
-export function isOwners(rule: RuleRow): boolean {
-  return rule.writtenBy === 'owner' || rule.source === OWNER_SOURCE;
-}
-
-/** Who the words are from, in the short line a row carries. A ferret's own note is never drawn as the owner's word. */
+/** Whose the words of a rule in force are, in the short line its card carries. */
 export function whoWrote(rule: RuleRow): string {
   if (rule.writtenBy === 'owner') return 'Set by you';
   if (rule.source === OWNER_SOURCE) return 'In your words';
-  return 'By the ferret';
+  return 'Approved by you';
 }
 
 /** Zero-width and direction-control characters: invisible, and a right-to-left override turns the rest of the card backwards. */
@@ -68,6 +64,7 @@ export function refusalText(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   if (code === RULE_TOO_LONG_CODE)
     return `Not saved. Write one plain line of at most ${String(RULE_WORDS_MAX)} characters.`;
+  if (code === RULE_MOVED_CODE) return 'Nothing was approved: a rule changed since you looked. This is the list now.';
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -93,6 +90,9 @@ const focusKeep = (box: HTMLElement | null): void => {
 const focusField = (box: HTMLTextAreaElement | null): void => {
   box?.focus();
 };
+
+/** What a refused Approve all is said under: no rule has this number. */
+const ALL = 'all';
 
 /** Where the focus goes back to once the row it was in closes, or stays shut: the row's own button, its box, or its Keep. */
 interface Back {
@@ -129,20 +129,24 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
 
   const act = useCallback(
     async (change: RuleChange): Promise<void> => {
+      const id = change.action !== 'approve' ? change.id : change.ids.length === 1 ? (change.ids[0] ?? ALL) : ALL;
       setBusy(true);
       setRefusal(undefined);
       try {
         take(await changeRule(client, ferret, change));
-        back.current = { id: change.id, to: 'row' };
+        back.current = { id, to: 'row' };
         setRow(undefined);
       } catch (error) {
-        back.current = { id: change.id, to: change.action === 'replace' ? 'field' : 'keep' };
-        setRefusal({ id: change.id, text: refusalText(error) });
+        back.current = { id, to: change.action === 'replace' ? 'field' : change.action === 'drop' ? 'keep' : 'row' };
+        // The list has moved on: the sentence stands over the one that is read now, for the rule itself may be gone.
+        const moved = change.action === 'approve';
+        setRefusal({ id: moved ? ALL : id, text: refusalText(error) });
+        if (moved) again();
       } finally {
         setBusy(false);
       }
     },
-    [client, ferret, take],
+    [client, ferret, take, again],
   );
 
   if (read === 'reading') return <Loading kind="panel" label="Reading the rules…" />;
@@ -157,8 +161,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         </Button>
       </div>
     );
-  const owners = read.rules.filter(isOwners);
-  const notes = read.rules.filter(rule => !isOwners(rule));
+  const { waiting, inForce } = read;
 
   const turnTo = (next: Row): void => {
     setRefusal(undefined);
@@ -170,11 +173,12 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     setRefusal(undefined);
   };
 
-  const card = (rule: RuleRow) => {
+  const card = (waits: boolean) => (rule: RuleRow) => {
     const editing = row?.id === rule.id && row.mode === 'edit';
     const asking = row?.id === rule.id && row.mode === 'confirm';
     const words = `${wordsId}-${rule.id}`;
     const written = pacific(rule.at);
+    const old = waits ? inForce.find(each => each.id === rule.replaces) : undefined;
     return (
       <li
         className="flex min-w-0 flex-col gap-3 rounded-panel border border-solid border-border-soft bg-surface p-4"
@@ -187,17 +191,34 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
               {shownWords(rule.words)}
             </p>
           )}
-          <div className="flex min-w-0 items-center justify-between gap-2">
+          {old === undefined || editing ? null : (
+            <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-rule-instead="">
+              Instead of {old.id}: {shownWords(old.words)}
+            </p>
+          )}
+          <div className={`flex min-w-0 justify-between gap-2 ${waits ? 'flex-col' : 'items-center'}`}>
             <p className="m-0 flex min-w-0 flex-wrap gap-x-4 text-cell leading-base text-muted" data-rule-about="">
               <span className="whitespace-nowrap">
-                {rule.id} · {whoWrote(rule)}
+                {rule.id} · {waits ? 'Waits for your yes' : whoWrote(rule)}
               </span>
               <time className="whitespace-nowrap" dateTime={rule.at} title={written.time}>
                 {written.day}
               </time>
             </p>
             {editing || asking ? null : (
-              <div className="flex shrink-0" data-rule-acts="">
+              <div className="flex shrink-0 gap-1" data-rule-acts="">
+                {waits ? (
+                  <Button
+                    aria-describedby={words}
+                    className="min-h-[44px]"
+                    disabled={busy}
+                    onClick={() => void act({ action: 'approve', ids: [rule.id] })}
+                    type="button"
+                    variant="primary"
+                  >
+                    Approve
+                  </Button>
+                ) : null}
                 <Button
                   aria-describedby={words}
                   className="min-h-[44px]"
@@ -319,24 +340,47 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
           {String(read.unreadable)} rules this app cannot read
         </p>
       )}
-      {read.rules.length > 0 || read.damaged !== undefined || read.unreadable > 0 ? null : (
+      {waiting.length + inForce.length > 0 || read.damaged !== undefined || read.unreadable > 0 ? null : (
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-rules-none="" role="status">
           No rules yet. Tell this ferret what holds from now on, and it writes it down here.
         </p>
       )}
-      {owners.length === 0 ? null : (
-        <section aria-label="Rules you gave" className="flex min-w-0 flex-col gap-3" data-rules-owners="">
-          <h3 className="m-0 text-title font-semibold leading-tight text-fg">Rules you gave</h3>
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{owners.map(card)}</ul>
+      {refusal?.id === ALL ? (
+        <p
+          className="m-0 min-w-0 break-words text-cell font-medium leading-base text-err"
+          data-rules-refused=""
+          role="alert"
+        >
+          {refusal.text}
+        </p>
+      ) : null}
+      {waiting.length === 0 ? null : (
+        <section aria-label="New, waits for your yes" className="flex min-w-0 flex-col gap-3" data-rules-waiting="">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h3 className="m-0 text-title font-semibold leading-tight text-fg">New, waits for your yes</h3>
+            <p className="m-0 text-cell leading-base text-muted">
+              The ferret wrote these down itself. You have not confirmed them.
+            </p>
+          </div>
+          {waiting.length === 1 ? null : (
+            <Button
+              className="min-h-[44px] self-start"
+              data-rules-approve-all=""
+              disabled={busy}
+              onClick={() => void act({ action: 'approve', ids: waiting.map(rule => rule.id) })}
+              type="button"
+              variant="outline"
+            >
+              Approve all {String(waiting.length)}
+            </Button>
+          )}
+          <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{waiting.map(card(true))}</ul>
         </section>
       )}
-      {notes.length === 0 ? null : (
-        <section aria-label="The ferret’s own notes" className="flex min-w-0 flex-col gap-3" data-rules-notes="">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h3 className="m-0 text-title font-semibold leading-tight text-fg">The ferret’s own notes</h3>
-            <p className="m-0 text-cell leading-base text-muted">Not confirmed by you. They allow nothing.</p>
-          </div>
-          <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{notes.map(card)}</ul>
+      {inForce.length === 0 ? null : (
+        <section aria-label="Already in force" className="flex min-w-0 flex-col gap-3" data-rules-in-force="">
+          <h3 className="m-0 text-title font-semibold leading-tight text-fg">Already in force</h3>
+          <ul className="m-0 flex min-w-0 list-none flex-col gap-3 p-0">{inForce.map(card(false))}</ul>
         </section>
       )}
     </div>

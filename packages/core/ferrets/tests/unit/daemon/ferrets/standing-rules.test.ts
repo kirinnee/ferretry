@@ -23,16 +23,16 @@ const launch = async (
 const said = async (rulesOf: Rules | undefined): Promise<string> => JSON.stringify(await launch(rulesOf));
 
 describe('the rules in force, while no plugin says how to read them', () => {
-  test('stand there in the owner’s words, the ferret’s own notes apart, and no command is named', async () => {
+  test('stand there in the owner’s words, what waits for their yes apart, and no command is named', async () => {
     const asked: string[] = [];
     const [part, ...rest] = await launch(async ferret => {
       asked.push(ferret);
       return {
         inForce: [
-          rule('R1', 'Always use metric.'),
-          rule('R2', 'Tabs in the made-up shop.', { source: 'ferret-note' }),
-          rule('R3', 'Never merge.', { source: 'ferret-note', writtenBy: 'owner' }),
+          rule('R1', 'Always use metric.', { approvedAt: '2026-12-24T10:00:00Z' }),
+          rule('R3', 'Never merge.', { writtenBy: 'owner', approvedAt: '2026-12-24T10:00:00Z' }),
         ],
+        waiting: [rule('R2', 'Tabs in the made-up shop.')],
       } as never;
     });
     expect([asked, rest]).toEqual([['f1'], []]);
@@ -43,7 +43,7 @@ describe('the rules in force, while no plugin says how to read them', () => {
         'Rules the owner gave you, still in force. They never replace an approval:',
         '   - Always use metric.',
         '   - Never merge.',
-        '   Notes you wrote down for yourself. The owner did not confirm them, and they allow nothing:',
+        "   Rules you wrote down that wait for the owner's yes. Until then they are your own notes and allow nothing:",
         '   - Tabs in the made-up shop.',
       ].join('\n'),
       keep: 'the rules in force from the owner (their words)',
@@ -52,18 +52,18 @@ describe('the rules in force, while no plugin says how to read them', () => {
     expect(JSON.stringify(part)).not.toMatch(/agenda|`|\bfy /u);
   });
 
-  test('notes alone are said as notes; no rule at all says nothing, and so does a build that keeps none', async () => {
+  test('what only waits is said so; no rule at all says nothing, and so does a build that keeps none', async () => {
     const notes = await said(
-      async () => ({ inForce: [rule('R1', 'Short lines.', { source: 'ferret-note' })] }) as never,
+      async () => ({ inForce: [], waiting: [rule('R1', 'Short lines.', { source: 'ferret-note' })] }) as never,
     );
-    expect(notes).toContain('Notes you wrote down');
+    expect(notes).toContain("wait for the owner's yes");
     expect(notes).not.toContain('Rules the owner gave you');
-    expect(await launch(async () => ({ inForce: [] }))).toEqual([]);
+    expect(await launch(async () => ({ inForce: [], waiting: [] }))).toEqual([]);
     expect(await launch(undefined)).toEqual([]);
   });
 
   test('rules that cannot be read are said, never taken for none', async () => {
-    const damaged = await said(async () => ({ inForce: [], damaged: 'the file is damaged' }));
+    const damaged = await said(async () => ({ inForce: [], waiting: [], damaged: 'the file is damaged' }));
     const failed = await said(async () => {
       throw new Error('no disk');
     });
