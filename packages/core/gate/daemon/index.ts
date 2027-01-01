@@ -78,7 +78,8 @@ export default implementDaemon(manifest, {
     const log = kernel.log.child('gate');
 
     // ─── tokens: loaded before anything is served; until then every bearer is refused (fail closed) ─────────────
-    // ONE load, shared: the eager load and the start job await the same promise, so two loads can never mint twice
+    // `beforeListen` (below) waits for this load, so the daemon does not listen while it would refuse its own key.
+    // ONE load, shared: the eager load, that wait and the start job await the same promise, so two loads can never mint twice
     // and leave the accepted token different from the persisted one (today awaits one credential load). A failed
     // load is forgotten, so the start job tries again.
     let tokens: GateTokens | undefined;
@@ -307,6 +308,7 @@ export default implementDaemon(manifest, {
       },
       provides: { gate, admission, hosts, hostLink },
       hooks: { 'session.modes:link': linkMode(hostRegistry) },
+      beforeListen: loadTokens,
     };
   },
 });
