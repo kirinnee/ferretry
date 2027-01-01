@@ -18,7 +18,7 @@ time again; where that is more than a second it has a button meanwhile, "Draw th
 on a page; one Durian cannot read (no heading in it, or words before its first heading) is shown as the text it is, that one alone, and the rest of the
 text is drawn (`held-fence-parse.ts`). **What Durian reads is drawn**: every part the installed release has, with nobody naming it, where its fence reads as the part with no
 mistake in it. The builds read the parts from the package itself (`partFolders` in `app/vite-durian.ts`); the Board and Voice, which must know a part before a text is read, have
-a list written from it (`packages/std/src/durian-parts.ts`). So a new release brings its new parts, and the one row it turns red (`tests/unit/app/hypermedia/new-parts.test.ts`) asks
+a list written from it (`packages/std/src/durian-parts.ts`). So a new release brings its new parts, and the one row it turns red (`packages/plugins/conversation/tests/unit/app/hypermedia/new-parts.test.ts`) asks
 one thing: does a part fetch, run or set HTML? Today they are `compare`, `diff`, `sequence`, `stats`, `timeline`, `gantt`, `graph`, `math`, `sankey`, `calendar`, `fishbone`, `flame`, `trace`, `http`,
 `log`, `stacktrace`, `venn`, `wardley`, `weather`, `explore`, `chart-kinds`, `glossary`, `map`, `gallery`, `compare-image`, `audio`, `video`, `pdf`, `lottie` and
 `downloads`. One that does not (an old message that means code by the word, a `diff` with no `@@` line, a part written wrong) is the code block it is, that one
