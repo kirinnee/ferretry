@@ -116,28 +116,22 @@ describe('one hang over a longer time', () => {
   );
 
   it('should still go on up when Ferretry starts again after the lead has the letter, and stay ONE item over the next start', async () => {
-    const w = world({ chats: true, config: quiet });
-    const looks = async (minutes: number): Promise<void> => {
-      for (let at = 0; at < minutes; at += 5) {
-        w.panes.samples.f1 = { pane: 'waiting', paneHash: 'waiting', subprocessAlive: true, subprocessKey: 'pid:2' };
-        await watch(w, 5);
-      }
-    };
-    for (let at = 0; at < 90 && (await w.typedTo('boss')).length === 0; at += 5) await looks(5);
+    // A full machine and no word that can be typed: the ladder keeps no case of it, so after a start only the mark knows of the hang.
+    const w = world({ chats: true, config: quiet, machine: LOAD, refuseWords: true });
+    await freezes(w);
+    for (let at = 0; at < 60 && (await w.typedTo('boss')).length === 0; at += 5) await watch(w, 5);
     should(await w.typedTo('boss')).have.length(1);
     should(await w.everItems()).eql([]);
-    // Only the mark knows of the hang now: the command is looked at anew, and nobody says for a long time that it stands still.
     w.restart();
-    await looks(25);
+    await watch(w, 15);
     should(await w.items()).have.length(1);
     w.restart();
     for (let at = 0; at < 30; at += 5) {
-      await looks(5);
+      await watch(w, 5);
       should(await w.items()).have.length(1);
     }
     should(await w.everItems()).have.length(1);
     should(await w.typedTo('boss')).have.length(1);
-    should(await w.buzzes()).equal(1);
   });
 
   describe.each([

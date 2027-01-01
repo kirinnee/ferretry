@@ -1,12 +1,12 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretHarness, FerretId, TranscriptEntry } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { ConversationPort, type ConversationApi } from '@ferretry/plugin-conversation/contract';
 import conversationDaemon from '@ferretry/plugin-conversation/daemon';
 import type { Instant } from '@ferretry/std';
 import { err } from '@ferretry/std';
+import mailboxDaemon from '../../../../core/mailbox/daemon/index.ts';
 import { wardenStandIn } from '../../../conversation/tests/support/warden-plugin.ts';
 
 /**
@@ -29,7 +29,9 @@ export async function realMailbox(start: string) {
           typed.push(text);
           return err({ unconfirmed: true as const, stranded: false });
         },
-        interrupt: async () => err({ unconfirmed: true as const, stranded: false }),
+        interrupt: () => {
+          throw new Error('unused');
+        },
         transcript: {
           read: async () => transcript,
           follow: () => {
