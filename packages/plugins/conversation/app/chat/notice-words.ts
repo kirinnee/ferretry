@@ -1,16 +1,16 @@
 /**
  * The notices of Ferretry that only tell a ferret what to do, each with the one sentence a person reads in their place. Every sentence is written by
  * hand, is true of every form of its notice and ends; it follows the name of its part ("Warden · Declined a command") and stands on one line of the
- * narrowest phone. The notice itself stands whole behind "Show". A notice that tells the person something
+ * narrowest phone, and does not say that name again. The notice itself stands whole behind "Show". A notice that tells the person something
  * (allowed, refused, moved, stopped, not delivered) does not belong here, and one that nobody listed stands whole: what is new is never hidden.
  * The rows take every notice from the code that writes it, so a notice that is worded anew is seen there.
  */
 const SPEAKS_TO_THE_FERRET: readonly (readonly [opens: RegExp, says: string])[] = [
-  [/^\[attention check\] Your last reply asked the owner to:/u, 'Reminder: ask it on the agenda.'],
-  [/^\[attention check\] Your answer to the owner /u, 'Reminder: answer on the agenda.'],
-  [/^\[attention check\] Your turn ended with no word /u, 'Reminder: tell it on the agenda.'],
-  [/^\[attention check\] (?:The owner|Owner) replied /u, 'Reminder: answer on the agenda.'],
-  [/^\[attention check\] /u, 'Reminder: look at the agenda.'],
+  [/^\[attention check\] Your last reply asked the owner to:/u, 'Reminder: ask it there.'],
+  [/^\[attention check\] Your answer to the owner /u, 'Reminder: answer there.'],
+  [/^\[attention check\] Your turn ended with no word /u, 'Reminder: tell it there.'],
+  [/^\[attention check\] (?:The owner|Owner) replied /u, 'Reminder: answer there.'],
+  [/^\[attention check\] /u, 'Reminder: look there.'],
   [/^Ferretry's Warden: your last turn ended on a question to the owner, /u, 'Reminder: ask it on the agenda.'],
   [/^Your turn is over and nothing of yours is running\. /u, 'Reminder: say if it is done.'],
   [/^(?:A task|Tasks) of yours stands? still:/u, 'Reminder: move its task on.'],
