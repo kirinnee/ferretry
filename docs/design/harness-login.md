@@ -886,7 +886,7 @@ out of the 15-minute "read and mark ended" job; there is no second loop. Code: `
   **The machine keeps a Claude login's own sign-in ready**: it starts the harness's own flow (`startForLaunch`), and when that flow's window
   closes it starts it again silently through normal resume (no forced restart, no new Request, no push). The owner opens Settings › Sign-ins,
   which picks the running flow up, and pastes the code there: **no code, provider URL or answer passes through the Request or Asks** (its words carry names and Pacific times
-  only; its title names nobody; the lock-screen push is Asks' generic Request line, owner ruling 17 Dec). Codex renews quietly, so it is
+  only; its title names the sign-in; the lock-screen push is Asks' generic Request line, owner ruling 17 Dec). Codex renews quietly, so it is
   never asked; only a flow the refresher itself started is cancelled when its login leaves the list. An owner-started flow it resumed is
   never cancelled by the refresher.
   Declared GAPs: a tool's sign-in is not started by the machine (the Registry names no command); what was buzzed is held in memory, so a
@@ -897,6 +897,7 @@ out of the 15-minute "read and mark ended" job; there is no second loop. Code: `
   (`contract/renewal-words.ts`): the next renewal, the last result, and for a Claude login with no renewal token "Needs you to sign in again". A resting login (access token run out, renewal token held:
   status `refresh_due`, reason `access_expired_refreshable`, Claude only) says "Resting. It renews itself when a ferret uses it." and is
   drawn without the warning tone on every surface that shows it (`contract/resting.ts` is the one predicate); Codex keeps "Refresh due".
+  Its last quota stays on the Logins page and in `login list` with its age, for nobody uses it; a window whose refill time has passed since the reading says "refilled since, as far as we know" and no number.
   `nextAt` is when the next renewal is due (after any back-off). The result is held in memory: a restart forgets the last result, not
   the schedule, which is derived from the file every pass.
 - **Declared GAPs**: the refresher adds no read of a credential; it reuses what the existing health pass already read (expiry instant and

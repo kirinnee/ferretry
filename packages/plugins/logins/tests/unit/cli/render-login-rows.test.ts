@@ -223,3 +223,33 @@ describe('renderLoginRow — a login that gives one of its tools no key', () => 
     should(rowOf({ store: 'environment', environment }).join('\n')).not.containEql(sentence);
   });
 });
+
+describe('renderLoginRow — the last quota of a resting login', () => {
+  const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+  const usageOf = (word: string): string | undefined =>
+    renderLoginRow(
+      login({
+        status: {
+          word,
+          label: 'x',
+          reason: 'access_expired_refreshable',
+          explanation: 'x',
+          lastCheckInconclusive: false,
+        },
+        usage: {
+          at: '2026-12-19T11:00:00.000Z',
+          fiveHour: { usedPercent: 18, resetsAt: '2026-12-19T14:00:00.000Z' },
+          weekly: { usedPercent: 99, resetsAt: '2026-12-22T14:00:00.000Z' },
+        },
+      }) as LoginView,
+      'fz',
+      NOW,
+    ).find(line => line.includes('Usage:'));
+
+  it('says its age, and no old number of a window that refilled since; any other login is as it was', () => {
+    should(usageOf('refresh_due')).equal(
+      '  Usage: 5-hour refilled since, as far as we know · weekly 99% used (read 9 hours ago)',
+    );
+    should(usageOf('ready')).equal('  Usage: 5-hour 18% used · weekly 99% used');
+  });
+});
