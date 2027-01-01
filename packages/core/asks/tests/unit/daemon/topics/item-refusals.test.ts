@@ -178,25 +178,30 @@ describe('raising an item', () => {
 });
 
 describe('rewriting an item', () => {
-  test('without the topic it is on is refused, and an item never moves to another topic', async () => {
+  test('without the topic it is on it stays there; one that names another topic is written and stays too', async () => {
     const lead = agentIn('f-ref-5');
     const topic = await topicOf(lead, 'First topic');
     const other = await topicOf(lead, 'Second topic');
     const id = await raise(lead, item(topic, 'Stays here'));
-    const etag = await etagOf(id);
     const bare = await send('PUT', `/v1/agendas/${id}`, lead, {
-      etag,
-      stillTrue: ['about', 'need'],
-      item: { ...item(topic, 'Stays here'), topic: undefined, newTopic: 'Another one' },
+      etag: await etagOf(id),
+      item: { ...item(topic, 'Stays here', { where: 'Written again.' }), topic: undefined, newTopic: 'Another one' },
     });
-    expect(bare.status).toBe(400);
-    expect(textOf(bare)).toContain('a rewrite names the topic it is on');
-    const moved = await send('PUT', `/v1/agendas/${id}`, lead, {
-      etag,
-      item: item(other, 'Stays here', { where: 'Moved.' }),
-    });
-    expect(moved.status).toBe(400);
-    expect(textOf(moved)).toContain('the topic of an item cannot change');
+    expect([bare.status, jsonBody(bare)]).toMatchObject([200, { changed: true }]);
+    const topicNow = async () => (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { topic: string }).topic;
+    expect(await topicNow()).toBe(topic);
+    const body = { etag: await etagOf(id), item: item(other, 'Stays here', { where: 'Moved.' }) };
+    const once = { ...lead, 'x-fy-request-id': 'stays-once' };
+    const moved = await send('PUT', `/v1/agendas/${id}`, once, body);
+    // The words are written, the item stays, and the ferret reads where.
+    expect([moved.status, jsonBody(moved)]).toMatchObject([
+      200,
+      { changed: true, hint: expect.stringContaining(`^${id} stays on #T${topic.slice(1)}, not #T${other.slice(1)}`) },
+    ]);
+    // The answer may be lost on its way: the same request again says it too.
+    expect(jsonBody(await send('PUT', `/v1/agendas/${id}`, once, body))).toEqual(jsonBody(moved));
+    expect(await topicNow()).toBe(topic);
+    expect(JSON.stringify(jsonBody(await send('GET', `/v1/agendas/${id}`, human)))).toContain('Moved.');
   });
 
   test('that is closed takes no further rounds', async () => {
@@ -278,7 +283,7 @@ const legacyAgenda = (topic: string, title: string, premise: string, where = 'Wa
 });
 
 describe('the old way of writing an agenda, as a ferret', () => {
-  test('a rewrite that names nothing unchanged is refused, naming the command of the old verb', async () => {
+  test('a rewrite that names nothing unchanged is written', async () => {
     const lead = agentIn('f-ref-9');
     const topic = await topicOf(lead, 'Old way topic');
     const made = await send('POST', '/v1/agendas', lead, {
@@ -291,8 +296,7 @@ describe('the old way of writing an agenda, as a ferret', () => {
       etag,
       agenda: legacyAgenda(topic, 'Old way question', 'Which wall?', 'Still waiting; the paint is bought.'),
     });
-    expect(put.status).toBe(400);
-    expect(textOf(put)).toContain('agenda doc put');
+    expect([put.status, jsonBody(put)]).toMatchObject([200, { changed: true }]);
   });
 
   test('the same question with the same options after he answered it is refused', async () => {
@@ -365,15 +369,15 @@ describe('finishing with a long result', () => {
 });
 
 describe('a near item', () => {
-  test('raised again on the same topic with the same words is refused with the sentence naming the open one', async () => {
+  test('a result raised again with the same words is made: only a question is compared', async () => {
     const lead = agentIn('f-ref-14');
     const topic = await topicOf(lead, 'Repeated words topic');
-    const first = await sendStrict('POST', '/v1/agendas', lead, { item: item(topic, 'Pick the fence colour') });
-    expect(first.status).toBe(200);
-    const again = await sendStrict('POST', '/v1/agendas', lead, { item: item(topic, 'Pick the fence colour') });
-    expect(again.status).toBe(400);
-    expect(textOf(again)).toContain('looks like');
-    expect(textOf(again)).toContain('--new --reason');
+    const add = async () => {
+      const made = await sendStrict('POST', '/v1/agendas', lead, { item: item(topic, 'The fence is painted') });
+      expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
+      return (jsonBody(made) as { id: string }).id;
+    };
+    expect(await add()).not.toBe(await add());
   });
 });
 

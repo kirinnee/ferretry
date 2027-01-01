@@ -8,7 +8,7 @@ describe('the first tab of an item is short', () => {
   test('about 80 words, and a few over are let through', () => {
     expect(firstTabProblem({ now: words(90) })).toBeUndefined();
     expect(firstTabProblem({ now: `${words(80)}\n\n${words(11)}` })).toBe(
-      'now has 91 words and holds about 80: keep what they need to answer now, and put the rest in a tab',
+      'now has 91 words: about 80 are read well. Keep what they need to answer now, and put the rest in a tab',
     );
   });
 

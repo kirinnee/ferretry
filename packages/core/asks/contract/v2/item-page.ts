@@ -1,9 +1,9 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { askReference, topicReference } from '../snapshot/ask-reference.ts';
-import { COMMIT_LABEL } from './commit-press.ts';
 import { AskIdSchema } from './ids.ts';
-import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
+import { GONE_PARTS, NOT_NEEDED, tidyItem } from './item-tidy.ts';
+import { MAX_CONTEXT, MAX_OPTION, MAX_OPTIONS, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   MAX_OVERVIEW_LABEL,
@@ -12,8 +12,6 @@ import {
   MAX_OVERVIEW_TEXT,
   OVERVIEW_TOO_LONG,
   itemWords,
-  needOf,
-  paragraphs,
 } from './item-words.ts';
 import {
   type AgendaAction,
@@ -36,19 +34,15 @@ import {
  * plain version carries a stand-in and `page.leftOut` names it, so the new app draws nothing and an older build still reads words.
  */
 
-/** The word a ferret writes for a part that is not useful this time. It is never stored as his text and no app prints it. */
-export const NOT_NEEDED = 'not-needed';
 /** The longest result the program writes into `now` by itself: past it the words stand whole in a tab. */
 export const MAX_PART = 320;
-/** The longest `now`: about 80 words (`daemon/lib/topics/first-tab-words.ts`), with room for the owner's words quoted in it. */
+/** The longest `now` the program makes by itself: past it the words stand whole in a tab. What a ferret writes may be as long as a document. */
 export const MAX_NOW = 2_400;
-export const MAX_ITEM_TABS = 8;
+export const MAX_ITEM_TABS = 40;
+/** How much of a longer text the program puts on one tab. */
 export const MAX_ITEM_TAB_BODY = 20_000;
 export const MAX_ITEM_STEPS = 12;
 export const MAX_ITEM_SECTIONS = 12;
-/** A choice offers two or three options, each a label short enough for one phone row. */
-export const MAX_ITEM_OPTION_LABEL = 12;
-export const MAX_ITEM_OPTIONS = 3;
 
 export const ITEM_TYPES = ['todo', 'choice', 'form', 'long-form', 'got-it'] as const;
 export const ItemTypeSchema = z.enum(ITEM_TYPES);
@@ -68,11 +62,6 @@ const oneLine = (max: number, tooLong?: string) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
-/** The parts an item had before `overview` and `now`: a file that still has one is told where its words go. */
-const GONE_PARTS = ['about', 'context', 'around', 'where', 'need', 'basis', 'idea'] as const;
-const WHERE_THEY_GO =
-  'an item has `overview` and `now` instead: overview is up to 3 boxes like {label: "Context", text: "The shop page is slow on phones."}, now is one text whose last paragraph says what they do (`fy agenda guide`)';
-
 const OverviewLineSchema = z.strictObject(
   {
     label: oneLine(MAX_OVERVIEW_LABEL, OVERVIEW_TOO_LONG),
@@ -91,7 +80,7 @@ export const ONE_TAB_EACH = 'a Request stands in one tab of an item';
 const OwnTabSchema = z.strictObject({
   id: TabIdSchema,
   title: oneLine(80),
-  body: z.string().max(MAX_ITEM_TAB_BODY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  body: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
 });
 /** A page of the topic shown here: the words stay in the topic and go stale nowhere. */
 const TopicTabRefSchema = z.strictObject({ id: TabIdSchema, 'from-topic': TabIdSchema });
@@ -116,7 +105,7 @@ export const ItemTabSchema = z.union([OwnTabSchema, TopicTabRefSchema, WorkTabRe
 export type ItemTab = z.infer<typeof ItemTabSchema>;
 
 export const ItemOptionSchema = z.strictObject({
-  label: oneLine(MAX_ITEM_OPTION_LABEL),
+  label: oneLine(MAX_OPTION),
   detail: oneLine(MAX_OPTION_DETAIL).optional(),
 });
 
@@ -180,7 +169,7 @@ const ItemShape = {
     .string({ error: 'now is missing: write what it is, how it stands, and in the last paragraph what they do' })
     .trim()
     .min(1, 'now is empty: write what it is, how it stands, and in the last paragraph what they do')
-    .max(MAX_NOW, `now is over ${MAX_NOW} characters: put the rest in a tab`)
+    .max(MAX_CONTEXT, `now is over ${MAX_CONTEXT} characters: put the rest in a tab`)
     .refine(storableText, UNSTORABLE_TEXT_MESSAGE),
   tabs: z.union(
     [
@@ -203,8 +192,8 @@ const ItemShape = {
       },
     },
   ),
-  options: z.array(ItemOptionSchema).min(2).max(MAX_ITEM_OPTIONS).optional(),
-  recommended: oneLine(MAX_ITEM_OPTION_LABEL).optional(),
+  options: z.array(ItemOptionSchema).min(2).max(MAX_OPTIONS).optional(),
+  recommended: oneLine(MAX_OPTION).optional(),
   why: prose(MAX_WHY).optional(),
   steps: z.array(ItemStepSchema).min(1).max(MAX_ITEM_STEPS).optional(),
   fields: z.array(ItemFieldSchema).min(1).max(12).optional(),
@@ -240,52 +229,24 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
   if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
-  const names = (item.overview ?? []).map(box => box.label.toLowerCase());
-  if (new Set(names).size !== names.length) problems.push(['overview', 'each box of overview has its own label']);
-  if (item.overview?.some(box => box.text.startsWith('>')) === true)
-    problems.push(['overview', 'a box says it in your words: the words of a person stand in its `more`']);
-  // An item that asks says first what it is about, and then, in words of its own, what they do.
-  if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
-    const parts = paragraphs(item.now);
-    if (parts.length < 2)
-      problems.push([
-        'now',
-        'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do',
-      ]);
-    else if (needOf(item.now, item.type) === undefined)
-      problems.push([
-        'now',
-        'now ends in a list, a quote or a drawing: end it with one plain sentence that says what they do',
-      ]);
-  }
   const owned = TYPE_OWNS[item.type];
   for (const key of ['options', 'steps', 'fields', 'sections'] as const) {
     const has = item[key] !== undefined;
     if (owned.includes(key) && !has)
-      problems.push([
-        key,
-        `a ${item.type} item names its ${key}${key === 'options' ? ' (2 or 3) and `recommended` and `why`' : ''}`,
-      ]);
+      problems.push([key, `a ${item.type} item names its ${key}${key === 'options' ? ' (2 or more)' : ''}`]);
     if (!owned.includes(key) && has)
       problems.push([key, `${key} belong to ${ownerOf(key)}, not to a ${item.type} item`]);
   }
   if (item.type === 'choice') {
-    if (item.recommended === undefined) problems.push(['recommended', 'a choice names the option you recommend']);
-    if (item.why === undefined) problems.push(['why', 'a choice says why you recommend it']);
     const labels = (item.options ?? []).map(option => option.label);
     if (new Set(labels).size !== labels.length) problems.push(['options', 'option labels must be unique']);
     if (item.recommended !== undefined && !labels.includes(item.recommended))
       problems.push(['recommended', 'the recommended option must be one of the option labels']);
-  } else {
-    for (const key of ['recommended', 'why'] as const)
-      if (item[key] !== undefined) problems.push([key, `${key} belongs to a choice item`]);
   }
   if (item.ack !== undefined && item.type !== 'got-it')
     problems.push(['ack', `ack belongs to a got-it: a ${item.type} always waits for the owner`]);
   const steps = item.steps ?? [];
   if (new Set(steps.map(step => step.id)).size !== steps.length) problems.push(['steps', 'step ids must be unique']);
-  if (new Set(steps.map(step => step.text)).size !== steps.length)
-    problems.push(['steps', 'step texts must be unique']);
   const sections = item.sections ?? [];
   if (new Set(sections.map(section => section.id)).size !== sections.length)
     problems.push(['sections', 'section ids must be unique']);
@@ -322,12 +283,12 @@ export const ItemDocumentSchema = z
   })
   .superRefine((value, context) => {
     if ('ticks' in value) context.addIssue({ code: 'custom', path: ['ticks'], message: TICKS_REFUSAL });
-    const gone = GONE_PARTS.filter(name => name in value);
-    if (gone.length > 0)
+    // One that is all text is in `now` already ({@link tidyItem}).
+    for (const name of GONE_PARTS.filter(part => part in value))
       context.addIssue({
         code: 'custom',
-        path: [gone[0] as string],
-        message: `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone: ${WHERE_THEY_GO}`,
+        path: [name],
+        message: `${name} is no part of an item any more, and it holds something that is no plain text, so it was not moved: write its words into \`now\`, or a box of \`overview\``,
       });
   })
   .pipe(ItemBaseSchema)
@@ -502,10 +463,7 @@ function actionOf(item: ItemDocument): AgendaAction {
     case 'choice': {
       const options = item.options ?? [];
       const ids = optionIds(options.map(option => option.label));
-      const pick = Math.max(
-        0,
-        options.findIndex(option => option.label === item.recommended),
-      );
+      const pick = options.findIndex(option => option.label === item.recommended);
       return {
         type: 'choice',
         options: options.map((option, index) => ({
@@ -513,8 +471,8 @@ function actionOf(item: ItemDocument): AgendaAction {
           label: option.label,
           ...(option.detail === undefined ? {} : { detail: option.detail }),
         })),
-        recommended: ids[pick] as string,
-        why: item.why ?? item.title,
+        ...(pick < 0 ? {} : { recommended: ids[pick] as string }),
+        ...(item.why === undefined ? {} : { why: item.why }),
       };
     }
     case 'form':
@@ -617,9 +575,10 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
             label: option.label,
             ...(option.detail === undefined ? {} : { detail: option.detail }),
           })),
-          recommended: (choice.options.find(option => option.id === choice.recommended) ?? choice.options[0])
-            ?.label as string,
-          why: choice.why,
+          ...(choice.recommended === undefined
+            ? {}
+            : { recommended: choice.options.find(option => option.id === choice.recommended)?.label }),
+          ...(choice.why === undefined ? {} : { why: choice.why }),
         }
       : {}),
     ...(page.steps === undefined ? {} : { steps: page.steps }),
@@ -637,7 +596,7 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
 /** `POST /v1/agendas` with an item. `newItem` is `--new --reason`: a different item from the near open one the daemon would refuse it for. */
 export const ItemCreateSchema = z.strictObject({
   item: ItemDocumentSchema,
-  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240).optional() }).optional(),
   /** `--same-as A17 --reason`: it asks what that open item of another ferret asks, and is made standing with it, or not at all. */
   sameAs: z.strictObject({ id: AskIdSchema, why: z.string().trim().min(1).max(240) }).optional(),
 });
@@ -674,28 +633,25 @@ export interface TickResult {
  * Tells today's body from an item: a body with `item` is an item and is checked as one; one with `agenda` is today's; one with both is
  * refused (a client cannot send two versions that disagree). Returns the parsed value tagged by which door it came through.
  */
-/** What a null `after` is stored as: words the app already reads as "nothing follows" and draws no card for. */
-export const NOTHING_FOLLOWS = 'Nothing follows.';
-
 /**
- * What may be null: `tabs` (the word `not-needed`) and `after` ("nothing follows", stored as words). `after: not-needed` says the same. The command and the
- * daemon both ask this first, so a file the guide teaches is never refused by one of them.
+ * The file put in shape ({@link tidyItem}) where the body holds an item. The command and the daemon both ask this first, so a file one of them takes is never
+ * refused by the other.
  */
-export function nullsAsWords(value: unknown): unknown {
-  if (typeof value !== 'object' || value === null || !('item' in value)) return value;
-  const item = (value as { readonly item: unknown }).item;
-  if (typeof item !== 'object' || item === null) return value;
-  const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-  if (next.tabs === null) next.tabs = NOT_NEEDED;
-  if (next.after === null || next.after === NOT_NEEDED) next.after = NOTHING_FOLLOWS;
-  return { ...(value as Record<string, unknown>), item: next };
+export function tidyBody(value: unknown): { readonly body: unknown; readonly said: readonly string[] } {
+  const item = isRecord(value) ? value.item : undefined;
+  if (!isRecord(value) || !isRecord(item)) return { body: value, said: [] };
+  const tidied = tidyItem(item);
+  return { body: { ...value, item: tidied.item }, said: tidied.said };
 }
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
   old: Old,
   item: Item,
 ): z.ZodType<
-  { readonly door: 'old'; readonly body: z.output<Old> } | { readonly door: 'item'; readonly body: z.output<Item> }
+  | { readonly door: 'old'; readonly body: z.output<Old> }
+  | { readonly door: 'item'; readonly body: z.output<Item>; readonly said: readonly string[] }
 > {
   return z.custom<unknown>().transform((value, context) => {
     const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
@@ -707,8 +663,9 @@ export function eitherBody<Old extends z.ZodType, Item extends z.ZodType>(
     if ('item' in record && 'request' in record)
       return fail("an item cannot carry request fields (expiry, yes, match): those stay on today's body");
     if ('item' in record) {
-      const parsed = item.safeParse(nullsAsWords(value));
-      if (parsed.success) return { door: 'item' as const, body: parsed.data };
+      const { body, said } = tidyBody(value);
+      const parsed = item.safeParse(body);
+      if (parsed.success) return { door: 'item' as const, body: parsed.data, said };
       for (const issue of parsed.error.issues)
         context.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
       return z.NEVER;

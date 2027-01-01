@@ -1,12 +1,11 @@
 import {
   clipText,
   type ItemType,
-  MAX_ITEM_OPTION_LABEL,
-  MAX_ITEM_OPTIONS,
   MAX_ITEM_STEPS,
   MAX_ITEM_TAB_BODY,
   MAX_OPTION,
   MAX_OPTION_DETAIL,
+  MAX_OPTIONS,
   MAX_OVERVIEW_TEXT,
   MAX_PART,
   MAX_TITLE,
@@ -127,7 +126,7 @@ const optionOf = (raw: string): { label: string; detail?: string } => {
 
 /** A label longer than a button stands in the detail, under `Option 1`: no word of it is lost. */
 const buttonOf = (option: { label: string; detail?: string }, index: number) =>
-  option.label.length <= MAX_ITEM_OPTION_LABEL
+  option.label.length <= MAX_OPTION
     ? option
     : { label: `Option ${index + 1}`, detail: [option.label, option.detail].filter(Boolean).join(': ') };
 
@@ -196,15 +195,8 @@ function shapeOf(typed: Typed, ask: string): Item & { readonly type: ItemType } 
     };
   if (kind === 'info') return { type: 'got-it' };
   const options = given.length > 0 ? given : (FIXED_OPTIONS[kind] ?? []).map(label => ({ label }));
-  if (options.length > MAX_ITEM_OPTIONS)
-    return {
-      type: 'form',
-      fields: [
-        { id: 'pick', type: 'one', label: clip(ask, MAX_AGENDA_QUESTION_LENGTH), options: options.map(choiceOf) },
-      ],
-    };
   if (kind === 'choice' || options.length > 0) {
-    const buttons = options.map(buttonOf);
+    const buttons = options.slice(0, MAX_OPTIONS).map(buttonOf);
     while (buttons.length < 2) buttons.push({ label: `Option ${buttons.length + 1}`, detail: fill('what it means') });
     const wanted = oneLine(valuesOf(typed, 'recommend').at(-1) ?? '');
     const at = options.findIndex(option => option.label === wanted);
@@ -370,7 +362,9 @@ function homelessOf(typed: Typed): readonly string[] {
 export function oldAddRefusal(raw: readonly string[], topics: readonly OpenTopic[] = []): string {
   const typed = typedOf(raw);
   const reason = typed.flags.get('reason')?.at(-1);
-  const distinct = typed.flags.has('new') ? ` --new --reason ${shellWord(reason ?? fill('why it is different'))}` : '';
+  const distinct = typed.flags.has('new')
+    ? ` --new${reason === undefined ? '' : ` --reason ${shellWord(reason)}`}`
+    : '';
   const item = itemOf(typed, topics);
   const lines = Object.entries(item).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
   const homeless = homelessOf(typed);

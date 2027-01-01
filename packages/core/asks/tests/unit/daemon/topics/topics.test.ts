@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { TopicActivitySource, WatchActivitySource } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { MAX_OPEN_PER_FERRET } from '../../../../daemon/lib/store/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, device, human, jsonBody, routeDispatcher } from '../routes/support.ts';
@@ -175,10 +176,6 @@ describe('a topic', () => {
     expect((await send('PUT', `/v1/topics/${agenda.id}`, human, { etag: agenda.etag, topic: TOPIC })).status).toBe(404);
   });
 
-  test('does not count against a ferret’s cap of open asks', async () => {
-    for (let i = 0; i < 21; i += 1) await makeTopic(agentIn('f-many'));
-  });
-
   test('written by a plugin as itself, it is a daemon topic with no lead', async () => {
     const made = await topics.createTopic('vault', { topic: { ...TOPIC, tabs: [] }, urgency: 1 }, { requestId: 'p1' });
     const read = await topics.readTopic(made.id, { existing: false });
@@ -229,22 +226,25 @@ describe('an agenda', () => {
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(other.id) })).status).toBe(400);
     expect((await send('POST', '/v1/agendas', agentIn(OTHER), { agenda: agendaBody(topic.id) })).status).toBe(403);
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(topic.id) })).status).toBe(200);
-    // a new agenda has one round, and a choice without advice is not an action
+    // a new agenda has one round, and a choice without options is not an action; one without advice is
     const two = [
       { action: { type: 'got-it' }, after: 'a' },
       { action: { type: 'got-it' }, after: 'b' },
     ];
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(topic.id, two) })).status).toBe(400);
-    const bad = [{ action: { type: 'choice', options: CHOICE.options }, after: 'a' }];
+    const bad = [{ action: { type: 'choice' }, after: 'a' }];
     expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(topic.id, bad) })).status).toBe(400);
+    const bare = [{ action: { type: 'choice', options: CHOICE.options }, after: 'a' }];
+    expect((await send('POST', '/v1/agendas', human, { agenda: agendaBody(topic.id, bare) })).status).toBe(200);
   });
 
-  test('is capped for its ferret like any open ask (20), unlike a topic', async () => {
+  test('is capped for its ferret like any open ask, unlike a topic', async () => {
     const topic = await makeTopic(agentIn('f-cap'));
-    for (let i = 0; i < 20; i += 1) await makeAgenda(topic.id, undefined, agentIn('f-cap'));
+    for (let i = 0; i < MAX_OPEN_PER_FERRET; i += 1) await makeAgenda(topic.id, undefined, agentIn('f-cap'));
     const over = await send('POST', '/v1/agendas', agentIn('f-cap'), { agenda: agendaBody(topic.id) });
     expect(over.status).toBe(409);
-  });
+    expect((await send('POST', '/v1/topics', agentIn('f-cap'), { topic: TOPIC })).status).toBe(200);
+  }, 60_000);
 
   test('is answered by the owner once, and only with a reply that fits its action', async () => {
     const topic = await makeTopic();

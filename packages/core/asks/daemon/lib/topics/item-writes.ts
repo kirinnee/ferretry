@@ -40,8 +40,8 @@ import {
   askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { answeredLike, likeSentence, nearItems } from '../near.ts';
-import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { answeredLike, likeOpen, likeSentence, type NearNew, sameTitled } from '../near.ts';
+import { askedAgain, unchangedFields, unchangedLine } from '../unchanged.ts';
 import {
   itemWithFact,
   comparedOfItem,
@@ -73,8 +73,9 @@ import { topicRowOf, fitsOrRefuse, objectOf, createdOf, type Made, replacedOf } 
 import { followedTopic } from './joining.ts';
 import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { ownOpen } from './own-open.ts';
-import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
-import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
+import { createTopic, likeTopic, nearTopics, nearOpen } from './topic-writes.ts';
+import { ontoItsTwin, refusedAsAsked } from './twin.ts';
+import { madeItsTopic, projectedOf } from './agenda-writes.ts';
 import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
 import {
@@ -88,13 +89,7 @@ import {
   waitsForThem,
 } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
-import {
-  NAME_THE_ITEMS_TOPIC,
-  NO_TOPIC,
-  type NewObjectWrite,
-  requireNoneAllowed,
-  requireSameTopic,
-} from './no-topic.ts';
+import { NO_TOPIC, type NewObjectWrite, topicOf } from './no-topic.ts';
 
 /** A new `got-it` nobody has to press is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
 const SAY_IT = 'if there is an answer or a result to read, leave `ack` out';
@@ -129,6 +124,8 @@ export async function createItem(
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
+  const compared = near && parsed.newItem === undefined;
+  const asked = askedOf(parsed.item);
   // Asked once: one write never sees topics both on and off.
   const off = topicsOff(ctx) || options.topicsOff === true;
   const newTopic = off ? undefined : parsed.item.newTopic;
@@ -139,16 +136,28 @@ export async function createItem(
     newTopic !== undefined && near
       ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
       : await make(false);
-  // A reason with --new was given already: this ferret has looked at its own. The item stands: a list that cannot be read is left out and refuses nothing.
-  const hint =
-    near && parsed.newItem === undefined
+  const { said, ...item } = made;
+  // With --new the ferret has looked at its own. The item stands: a join that is not possible, or a list that cannot be read, takes nothing back.
+  const twin = compared ? await ontoItsTwin(ctx, by, item, asked).catch(() => undefined) : undefined;
+  if (twin !== undefined) return twin;
+  const hint = [
+    said,
+    ...(compared
       ? [
           await likeAnswered(ctx, by, parsed.item, made.id).catch(() => undefined),
           await ownOpen(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined),
-        ].filter(each => each !== undefined)
-      : [];
-  return { ...made, ...(hint.length === 0 ? {} : { hint: hint.join('\n') }) };
+        ]
+      : []),
+  ].filter(each => each !== undefined);
+  return { ...item, ...(hint.length === 0 ? {} : { hint: hint.join('\n') }) };
 }
+
+/** What an item asks, as it is compared with its ferret's others. */
+const askedOf = (item: ItemCreate['item']): NearNew => ({
+  title: item.title,
+  ask: item.overview?.[0]?.text ?? item.title,
+  tells: item.type === 'got-it',
+});
 
 /** The sentence of a new question that looks like one of its own the owner answered. */
 async function likeAnswered(
@@ -157,10 +166,7 @@ async function likeAnswered(
   item: ItemCreate['item'],
   made: AskId,
 ): Promise<string | undefined> {
-  const like = answeredLike(
-    { title: item.title, ask: item.overview?.[0]?.text ?? item.title, card: undefined, tells: item.type === 'got-it' },
-    await nearOpen(ctx, by, undefined),
-  );
+  const like = answeredLike(askedOf(item), await nearOpen(ctx, by));
   return like === undefined ? undefined : likeSentence(made, like);
 }
 
@@ -168,7 +174,7 @@ async function itemCreatedOf(
   ctx: TopicsContext,
   caller: string,
   parsed: ItemCreate,
-  newTopic: string | undefined,
+  wantedTopic: string | undefined,
   off: boolean,
   requestId: string,
   by: string,
@@ -176,11 +182,10 @@ async function itemCreatedOf(
   meta: RequestMeta,
   near: boolean,
   queued: boolean,
-): Promise<Made & { readonly topic: AskId }> {
+): Promise<Made & { readonly topic: AskId; readonly said?: string }> {
   const { item } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
-  const ask = item.overview?.[0]?.text ?? item.title;
-  const tells = item.type === 'got-it';
+  const asked = askedOf(item);
   const digest = digestOf('item.create', parsed);
   // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
   // found again after they are on, and no topic is made for it.
@@ -199,7 +204,12 @@ async function itemCreatedOf(
       `${askReference(parsed.sameAs.id)}: an item belongs to its ferret. Ask your own, and look only for doubles of your own`,
       'invalid',
     );
-  if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
+  // A new topic whose name an open one of this ferret has is that topic.
+  const own =
+    wantedTopic !== undefined && near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))
+      ? await ownPlace(ctx, by, wantedTopic, asked)
+      : undefined;
+  const newTopic = own?.there === true ? undefined : wantedTopic;
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
     const counted = await ctx.deps.store.rows<{ n: number }>({
@@ -212,8 +222,8 @@ async function itemCreatedOf(
         'full',
       );
     const sketch = projectItem(item, { topic: 'A1', tabTitles: {} });
-    fitsOrRefuse(ctx, {
-      kind: 'agenda',
+    const drawn = {
+      kind: 'agenda' as const,
       title: item.title,
       premise: sketch.premise,
       context: sketch.context,
@@ -225,31 +235,14 @@ async function itemCreatedOf(
       },
       topicId: 0,
       urgency: item.urgency ?? 1,
-    });
-    // The new topic compared with the open topics (a repeat of this request finds its own topic and is never refused here).
-    if (near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))) {
-      const topics = nearItems({ title: newTopic, ask, card: undefined }, await nearTopics(ctx, by));
-      const repeated = topics.find(verdict => verdict.alike !== true);
-      if (repeated !== undefined && !(await hasAgendas(ctx, repeated.item.id))) {
-        const named = topicReference(repeated.item.id as AskId);
-        throw new AskRefusedError(
-          `${named} «${repeated.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`,
-          'invalid',
-        );
-      }
-      const refused =
-        topicRefusal(topics, 'item') ??
-        // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
-        itemRefusal(
-          nearItems({ title: item.title, ask, card: undefined, tells }, await nearOpen(ctx, by, undefined)),
-          'item',
-        );
-      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
-    }
+    };
+    fitsOrRefuse(ctx, drawn);
+    const refused = near && parsed.newItem === undefined ? await refusedAsAsked(ctx, by, asked, drawn) : undefined;
+    if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
   }
   const topic: AskId | undefined =
     newTopic === undefined
-      ? await followedTopic(ctx, item.topic)
+      ? await followedTopic(ctx, own?.there === true ? own.topic : item.topic)
       : (
           await createTopic(
             ctx,
@@ -258,7 +251,7 @@ async function itemCreatedOf(
               topic: {
                 title: newTopic,
                 // A topic's premise may not be empty: the item's own words, else the title.
-                premise: ask,
+                premise: asked.ask,
                 context: '',
                 tabs: [],
               },
@@ -293,27 +286,41 @@ async function itemCreatedOf(
     urgency: item.urgency ?? 1,
   };
   fitsOrRefuse(ctx, write);
-  // On a new topic there is nothing open on it to be near: the reason of --new is still written on the item.
-  const compared = near && !queued;
-  const reasoned = queued && near && parsed.newItem !== undefined;
   const made = await createdOf(ctx, by, requestId, digest, write, who, {
     wake: topicRow?.kind === 'topic' ? topicRow.id : undefined,
-    ...(compared || reasoned
+    ...(near
       ? {
           near: {
+            isNew: parsed.newItem !== undefined || newTopic !== undefined,
             reason: parsed.newItem?.reason,
-            ...(queued || topic === undefined ? {} : { scope: topic }),
-            sentence: async () =>
-              itemRefusal(
-                nearItems({ title: item.title, ask, card: topic, tells }, await nearOpen(ctx, by, topic)),
-                'item',
-              ),
+            sentence: async () => await refusedAsAsked(ctx, by, asked, write),
           },
         }
       : {}),
     ...(queued ? { queued: true } : {}),
   });
-  return { ...made, topic: topic ?? made.id };
+  return { ...made, topic: topic ?? made.id, ...(own?.said === undefined ? {} : { said: own.said }) };
+}
+
+/** Where an item with a new topic goes instead of a second topic of that name, or the line about a topic of its own that only looks like it. */
+async function ownPlace(
+  ctx: TopicsContext,
+  by: string,
+  title: string,
+  asked: NearNew,
+): Promise<{ readonly there: boolean; readonly topic?: AskId; readonly said?: string }> {
+  const topics = await nearTopics(ctx, by);
+  const same = sameTitled(title, topics);
+  if (same !== undefined) {
+    const named = topicReference(same.id as AskId);
+    return {
+      there: true,
+      topic: same.id as AskId,
+      said: `${named} has this very name and is open, so the item is on it and no second topic was made.`,
+    };
+  }
+  const like = likeOpen({ title, ask: asked.ask }, topics);
+  return { there: false, ...(like === undefined ? {} : { said: likeTopic(like) }) };
 }
 
 /**
@@ -327,7 +334,7 @@ export async function finishAgenda(
   result: string,
   meta: RequestMeta & { readonly by: string },
   ack?: boolean,
-): Promise<{ readonly finished: boolean }> {
+): Promise<{ readonly finished: boolean; readonly hint?: string }> {
   const text = result.trim();
   if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
   if (!storableText(text)) throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
@@ -344,7 +351,7 @@ export async function finishAgenda(
     throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
   const last = read.agenda.rounds.at(-1);
   const answered = last?.reply !== undefined;
-  // A to-do he answered while steps are still open is not finished by a ferret's word: it names them and changes nothing.
+  // A to-do they answered while steps are still open ends too, and says which were not done.
   const page = (
     read as {
       page?: {
@@ -354,16 +361,12 @@ export async function finishAgenda(
       };
     }
   ).page;
-  if (answered && page?.type === 'todo') {
-    // The one answer to "which steps are done": his ticks, the steps picked in his reply, and a one-step list answered with its Got it.
-    const finished = doneStepsOf(page.steps as never, page.ticks as never, last?.reply?.answer as never);
-    const open = (page.steps ?? []).filter(step => !finished.has(step.id));
-    if (open.length > 0)
-      throw new AskRefusedError(
-        `${ref} still has open steps: ${open.map(step => `“${step.text}”`).join(', ')}. Finish them (or rewrite the item without them) first`,
-        'invalid',
-      );
-  }
+  // The one answer to "which steps are done": their ticks, the steps picked in the reply, and a one-step list answered with its Got it.
+  const finished =
+    answered && page?.type === 'todo'
+      ? doneStepsOf(page.steps as never, page.ticks as never, last?.reply?.answer as never)
+      : undefined;
+  const open = finished === undefined ? [] : (page?.steps ?? []).filter(step => !finished.has(step.id));
   // An item this verb already finished keeps its lead whatever he did since (his Got it moves the answer, never the sentence): the same
   // result again is nothing, and a different one rewrites only the result.
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
@@ -373,7 +376,17 @@ export async function finishAgenda(
   const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
   const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
-  const words = `${lead}${text}`;
+  const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
+    tab => tab.id === 'result',
+  )?.body;
+  // The first time told which steps were not done; the item holds no steps since, so a second result keeps that line.
+  const undone =
+    open.length > 0
+      ? `\n\nNot done: ${open.map(step => `“${step.text}”`).join(', ')}.`
+      : kept === undefined
+        ? ''
+        : (/\n\nNot done: “[^\n]*”\.$/u.exec(storedWords ?? read.agenda.whereWeAre)?.[0] ?? '');
+  const words = `${lead}${text}${text.endsWith(undone) ? '' : undone}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
   // A result that does not fit in a line keeps every word in a page of the item.
   const item = {
@@ -389,12 +402,18 @@ export async function finishAgenda(
     links: read.agenda.links,
   };
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
-  const storedWords = (page as { tabs?: { id: string; body?: string }[] } | undefined)?.tabs?.find(
-    tab => tab.id === 'result',
-  )?.body;
   if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
   await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
-  return { finished: true };
+  // It may have done the rest since and said so: the line is the program's, so it is told that it stands, and how it goes.
+  const stands = open.length === 0 && undone !== '' && !text.endsWith(undone);
+  return {
+    finished: true,
+    ...(stands
+      ? {
+          hint: `${askReference(ref as AskId)} still says under your result: ${undone.trim()} If that is done by now, take the line out: fy agenda show ${ref} --yaml > f; change now${words.length > MAX_PART ? ' and the tab' : ''}; fy agenda put ${ref} --file f.`,
+        }
+      : {}),
+  };
 }
 
 const overviewKept = (read: AgendaRead) => {
@@ -448,12 +467,9 @@ async function askedBefore(
 const needOfStored = (stored: Pick<StoredAgenda, 'whereWeAre' | 'page'>): string | undefined =>
   stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre, stored.page.type);
 
-/** Whether `now` stands as it was and the ferret did not say that it still holds. */
-const saysTheSame = (unchanged: readonly string[], claimed: readonly string[]): boolean =>
-  unchanged.includes('whereWeAre') && !claimed.includes('whereWeAre');
-
-const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
-  `Not written: the owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
+/** The line for an item the owner answered whose `now` came back as they read it. */
+const SAME_AFTER_ANSWER =
+  'The owner answered this, and `now` says word for word what they read before: say in it what their answer changed.';
 
 /**
  * The file with the tabs of the questions that stand with this item (`standing-items.ts`), as the join wrote them: its ferret's file may not hold one, and
@@ -493,18 +509,18 @@ export async function replaceItem(
   readonly changed: boolean;
   readonly hadTicked?: readonly string[];
   readonly detailChanged?: readonly string[];
+  readonly hint?: string;
 }> {
   const parsed = ItemReplaceSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'patch');
   const { item } = parsed;
-  // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
-  const off = topicsOff(ctx);
-  const unnamed = 'a rewrite names the topic it is on (`topic: T12`); an item never moves to another';
+  // A `newTopic` left in the file is left out: the item has its place.
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
   const detailChanged: string[] = [];
+  const said: { line?: string | undefined } = {};
   const replaced = await replacedOf(
     ctx,
     by,
@@ -516,7 +532,6 @@ export async function replaceItem(
     async row => {
       requireOwnerOrRaiser(by, row.raiser);
       if (!isOwner(by)) refusePointer(item);
-      if (!off && item.newTopic !== undefined) throw new AskRefusedError(unnamed, 'invalid');
       if (row.state !== 'open' && row.state !== 'answered')
         throw new AskRefusedError(`${ref} is ${row.state}: it takes no further rounds`, 'closed');
       const object = await objectOf(ctx, row.id);
@@ -527,11 +542,8 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      requireSameTopic(object, await followedTopic(ctx, item.topic), off, {
-        moved: 'the topic of an item cannot change',
-        unnamed,
-      });
-      const topic = idText(object.topic_id as number);
+      if (object.topic_id === null) throw new AskRefusedError('the topic of an item cannot change', 'invalid');
+      const topic = idText(object.topic_id);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       const projection = await projectedOf(
@@ -645,22 +657,17 @@ export async function replaceItem(
           .map(toCompared)
           .filter(name => name !== 'premise' || (was.premise ?? now.premise) !== undefined);
         const unchanged = unchangedFields(was, now);
-        // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
-        const unsaid =
-          (answered && saysTheSame(unchanged, claimed)
-            ? sameAfterAnswer(
-                ref,
-                unchanged.filter(name => !claimed.includes(name)),
-              )
-            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref, { stored: was, written: now });
-        if (unsaid !== undefined)
-          throw new AskRefusedError(
-            inItemWords(
-              unsaid,
-              item.steps !== undefined ? 'steps' : item.sections !== undefined ? 'sections' : 'fields',
-            ),
-            'invalid',
-          );
+        const line =
+          answered && unchanged.includes('whereWeAre') && !claimed.includes('whereWeAre')
+            ? SAME_AFTER_ANSWER
+            : unchangedLine(unchanged, claimed, changed);
+        said.line =
+          line === undefined
+            ? undefined
+            : inItemWords(
+                line,
+                item.steps !== undefined ? 'steps' : item.sections !== undefined ? 'sections' : 'fields',
+              );
       }
       const parent = answered ? await ctx.deps.store.ask(object.topic_id as number) : undefined;
       return {
@@ -676,8 +683,33 @@ export async function replaceItem(
     ...replaced,
     ...(hadTicked.length === 0 ? {} : { hadTicked: [...hadTicked] }),
     ...(detailChanged.length === 0 ? {} : { detailChanged: [...detailChanged] }),
+    ...hintOf([
+      // Read after the write, so a repeat whose first answer was lost hears it too. The words are written: what cannot be read now takes nothing back.
+      await staysWhere(ctx, ref, item.topic).catch(() => undefined),
+      replaced.changed ? said.line : undefined,
+    ]),
   };
 }
+
+/**
+ * What the owner says on an item counts for the work of its topic, so a rewrite never moves it: the words are written, and a file that names another topic is told
+ * where the item stays.
+ */
+async function staysWhere(ctx: TopicsContext, ref: AskRef, wanted: AskId | undefined): Promise<string | undefined> {
+  const named = await followedTopic(ctx, wanted);
+  if (named === undefined) return undefined;
+  const object = await objectOf(ctx, numberOf(ref));
+  if (object.topic_id === null || named === idText(object.topic_id)) return undefined;
+  const stays = `${askReference(ref as AskId)} stays ${topicOf(object) === undefined ? 'on no topic' : `on ${topicReference(idText(object.topic_id))}`}`;
+  return (await ctx.deps.store.ask(numberOf(named)))?.kind === 'topic'
+    ? `${stays}, not ${topicReference(named)}: a rewrite does not move an item. What belongs there is an item of its own.`
+    : `${stays}: ${named} is no topic.`;
+}
+
+const hintOf = (lines: readonly (string | undefined)[]): { readonly hint?: string } => {
+  const said = lines.filter(line => line !== undefined);
+  return said.length === 0 ? {} : { hint: said.join('\n') };
+};
 
 /**
  * HIS tick: one step of the current round, done or not. Only the owner ticks (a ferret, its lead included, cannot), inside the item's own
