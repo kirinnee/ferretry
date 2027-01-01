@@ -192,6 +192,60 @@ describe('the context every plugin cli half is handed', () => {
     );
   });
 
+  describe('a text that draws in a language that is no longer drawn', () => {
+    const F = '`'.repeat(3);
+    const OLD = `${F}mermaid\nA-->B\n${F}`;
+    const LINE = 'Mermaid shows as code here. Write it as graph, sequence, state or chart.\n';
+    /** One verb that reads the file it is given, or stdin, and ends with the code it is told. */
+    const writes = async (words: readonly string[], text: string, inFerret = true, code = 0) => {
+      const half = entry(
+        probeManifest,
+        'h-probe',
+        implementCli(probeManifest, {
+          build: ctx => ({
+            verbs: {
+              probe: async (invocation: { args: readonly string[] }) => {
+                if (invocation.args[0] === '-') await ctx.readText?.('-');
+                ctx.io.out('{"saved":true}\n');
+                return code;
+              },
+            },
+          }),
+        } as never),
+      );
+      const made = fakeWorld({
+        registry: registryOf(half),
+        inventory: inventoryOf({ id: 'probe', contract: 'h-probe' }),
+        environment: inFerret ? { FY_SESSION_ID: 'f1' } : {},
+        host: createPluginHost({
+          home: '/h',
+          fs: state.createMemoryHostFs(),
+          readStdin: async () => text,
+          cwd: () => '/work',
+        }),
+      });
+      const ended = await runFy(['probe', ...words], made.world);
+      return { ended, out: made.io.stdout(), err: made.io.stderr() };
+    };
+
+    it('should be taken as it is, with one line that says what to write, beside the answer', async () => {
+      should(await writes(['-'], OLD)).eql({ ended: 0, out: '{"saved":true}\n', err: LINE });
+      should((await writes([OLD], '')).err).equal(LINE);
+      should((await writes(['-'], OLD.replace('mermaid', 'fy-render'))).err).equal(
+        'fy-render shows as code here. Write it as graph, sequence, state, chart or interactive.\n',
+      );
+      should((await writes(['-', OLD], OLD.replace('mermaid', 'fy-render'))).err).equal(
+        'fy-render and Mermaid show as code here. Write them as graph, sequence, state, chart or interactive.\n',
+      );
+    });
+
+    it('should say nothing of a text about it, to a person, or after a refusal', async () => {
+      should((await writes(['-'], 'Mermaid is gone: `mermaid` shows as code.')).err).equal('');
+      should((await writes(['-'], OLD, false)).err).equal('');
+      should((await writes(['-'], OLD, true, 1)).err).equal('');
+    });
+  });
+
   it('should hand a half’s byte bound to the reader of a file and of standard input alike', async () => {
     const { world, probe, limits } = worldWithProbe();
     await runFy(['probe'], world);

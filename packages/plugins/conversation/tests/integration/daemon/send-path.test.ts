@@ -37,6 +37,8 @@ import { toldBeside } from '../../../../../core/asks/daemon/lib/topics/standing-
 import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import {
   AGENDA_NOTES,
+  DRAWING_NOTES,
+  carriedNoteId,
   parseHandoffPointer,
   queuedPayloadInstruction,
   turnInstruction,
@@ -381,6 +383,31 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
         await w.api().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm4' }),
         'nobody else may leave one',
       ).toMatchObject({ ok: false });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('the line about old drawings goes once, beside a switch of another part, and never a second time', async () => {
+    const w = await conversation();
+    try {
+      const note = () =>
+        w
+          .agenda()
+          .send(
+            F1,
+            { kind: 'agenda', delivery: 'with-next' },
+            { message: DRAWING_NOTES.old, sendId: carriedNoteId('old-drawings', F1) },
+          );
+      await note();
+      await w.agenda().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm1' });
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
+      await w.api().send(F1, { kind: 'owner' }, { message: 'the next one', sendId: 'next' });
+      expect(typed()).toContain(DRAWING_NOTES.old);
+      expect(typed()).toContain(AGENDA_NOTES.off);
+      expect(await note(), 'left again').toMatchObject({ ok: true });
+      await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(typed().split(DRAWING_NOTES.old)).toHaveLength(2);
     } finally {
       await w.host.stop();
     }

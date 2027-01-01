@@ -7,6 +7,7 @@ import { declaredSwitches, flagNames, optionOn, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
 import { goneWord } from './gone-words.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
+import { WrittenTexts } from './old-drawings-line.ts';
 import { actsOnlyAsFerret, AS_OWNER_NOTE, FERRET_ONLY_REFUSAL, inPane, paneCredential } from './credential.ts';
 import { leadingFlags } from './entry/leading.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
@@ -456,6 +457,7 @@ async function runPluginVerb(
   const attended =
     io.isTty && world.stderrIsTty !== false && !optionOn(invocation, 'json') && !inPane(world.environment);
   const prompt = attended ? world.prompt : undefined;
+  const written = new WrittenTexts();
   const built = half.build({
     manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
@@ -465,7 +467,7 @@ async function runPluginVerb(
     pluginOff: async id => (await (await deps()).inventory.current()).plugins.some(each => each.id === id && !each.on),
     clock: world.host.clock,
     sleep: (delay, signal) => world.host.sleep(delay, signal),
-    readText: (path, limitBytes) => world.host.readText(path, limitBytes),
+    readText: async (path, limitBytes) => written.add(await world.host.readText(path, limitBytes)),
     readBytes: path => world.host.readBytes(path),
     exists: path => world.host.exists(path),
     stdin: () => world.host.stdin(),
@@ -482,5 +484,12 @@ async function runPluginVerb(
     throw new ShellError(
       `${plugin.facts.title} declares "${entry.line}" but its ${identity.binary} half implements none`,
     );
-  return await handler(invocation);
+  const code = await handler(invocation);
+  // Said to a ferret alone, and never by the command whose work is to say it.
+  const line =
+    code === EXIT.ok && inPane(world.environment) && entry.line !== 'render check'
+      ? written.line(invocation)
+      : undefined;
+  if (line !== undefined) io.err(`${line}\n`);
+  return code;
 }
