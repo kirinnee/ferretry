@@ -13,6 +13,7 @@ import {
   pruneAutoMoveMemory,
   recordMove,
   waitingFerrets,
+  parseAutoMoveMemory,
 } from '../../daemon/lib/auto-move.ts';
 import { sweepIntervalMs } from '../../daemon/lib/config.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
@@ -8394,6 +8395,89 @@ describe('WardenAutoMoveService: a move that LANDS and then fails', () => {
 
     should(r.recorded.proposed).have.length(2);
     should(r.recorded.proposed[1]?.from).equal('claude-b-wrapper');
+  });
+
+  /** A is full; B was read 25 hours ago (a big number, too old to count); C was read now. */
+  const oldAndFresh = () =>
+    facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        credential('claude-b-login', {
+          usage: { at: new Date(NOW - 25 * HOUR).toISOString(), fiveHour: { usedPercent: 2 }, weekly: {} },
+        }),
+        credential('claude-c-login', { usage: { fiveHour: { usedPercent: 60 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+
+  it('should recommend and mark as most room the login with a FRESH number, never the one whose bigger number was read a day ago, and say its age', async () => {
+    const r = subject({ withdraws: true, holdAfter: true, facts: async () => oldAndFresh() });
+
+    await r.sweep();
+
+    const card = r.recorded.logins[0] ?? [];
+    should(card.find(login => login.best === true)?.wrapper).equal('claude-c-wrapper');
+    should(card.find(login => login.mostRoom === true)?.wrapper).equal('claude-c-wrapper');
+    should(card.find(login => login.wrapper === 'claude-b-wrapper')?.room).containEql('last read');
+  });
+
+  it('should press a card that is older than what the Warden knows now: a refused sentence, no move, and the second press hears what became of the first', async () => {
+    // Arrange: two devices hold the same card; the first picks B, which lands and fails; the second picks C a moment later
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40, false),
+      landsThenFails: 'its new turn could not be typed into its pane',
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+
+    // Act
+    const one = await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+    const two = await r.service.approve(first, config(), NOW + 1_000, 'A1', 'claude-c-wrapper');
+
+    // Assert: the first did not take; the second is told in a sentence where the ferret stands now, and nothing moved it by the old list
+    should(one).have.property('refused');
+    should(two).have.property('refused');
+    should((two as { refused: string }).refused).containEql('no longer on');
+    should(r.recorded.agents.get('s1')).equal('claude-b-wrapper');
+  });
+
+  it('should treat a pick as an ordinary limit again once the login it failed on has worked for hours and runs out (after a restart too)', async () => {
+    // Arrange: the pick of B failed at NOW (B is struck for an hour); three hours later the ferret stands on B and B is at its limit
+    const r = subject({
+      withdraws: true,
+      holdAfter: true,
+      facts: async () => logins(60, 40, false),
+      landsThenFails: 'its new turn could not be typed into its pane',
+    });
+    await r.sweep();
+    const [first] = r.recorded.proposed;
+    if (first === undefined) throw new Error('nothing was asked');
+    r.recorded.afters.length = 0;
+    await r.service.approve(first, config(), NOW, 'A1', 'claude-b-wrapper');
+    await settle(r);
+
+    // Act: a new service over the ledger as the file keeps it (a restart), three hours on, with B cut at its limit
+    const file = parseAutoMoveMemory(JSON.parse(JSON.stringify(r.recorded.ledger)));
+    const later = subject({
+      withdraws: true,
+      facts: async () => logins(60, 40, false),
+      ...(file === undefined ? {} : { ledger: file }),
+      approvals: async () => ({ open: 0, rejected: false }),
+    });
+    later.recorded.agents.set('s1', 'claude-b-wrapper');
+    await later.sweep(NOW + 3 * HOUR, config(), [limited('s1', 'rate_limited', 'claude-b-wrapper', NOW + 8 * HOUR)]);
+
+    // Assert: an ordinary card about B's limit: no login is marked "just failed" any more
+    const card = later.recorded.logins[0] ?? [];
+    should(card.length).be.above(0);
+    should(card.some(login => login.mark === 'just failed')).equal(false);
   });
 
   it('should name the others still on the limit login on the new card, and leave them no card of their own', async () => {

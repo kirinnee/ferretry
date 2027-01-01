@@ -2211,7 +2211,9 @@ export class WardenAutoMoveService {
       seen.add(runtime.credential.id);
       return true;
     });
-    const leftOf = (runtime: FleetRuntimeView): number => leftPercentOf(runtime, facts) ?? -1;
+    // A number that is too old to say how much is left never wins the most room over a fresh one, however big it was.
+    const leftOf = (runtime: FleetRuntimeView): number =>
+      noFreshReading(runtime, facts) !== undefined ? -1 : (leftPercentOf(runtime, facts) ?? -1);
     const most = once.reduce((top, runtime) => (leftOf(runtime) > leftOf(top) ? runtime : top), once[0] ?? target);
     return once.map(runtime => ({
       wrapper: runtime.wrapper,
