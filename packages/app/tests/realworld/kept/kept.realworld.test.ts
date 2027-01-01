@@ -106,6 +106,8 @@ const sentenceOf = (step: number): string => `I look at bed ${String(step)} now,
 const CHART = '[class*="chart"] svg';
 /** How many new messages (or steps of work) lie in the chat at each of those openings; 0 opens it as it was left. */
 const NEWS = Number(process.env.FY_REALWORLD_KEPT_NEWS ?? 20);
+/** `<file>,<t or j>`: the openings begin when both versions stand ready on the same machine. */
+const GATE = process.env.FY_REALWORLD_KEPT_GATE ?? '';
 /** How often a chat with 20 new messages is opened again, for a comparison of two versions. */
 const TIMES = Number(process.env.FY_REALWORLD_KEPT_TIMES ?? 0);
 
@@ -368,6 +370,18 @@ for (const road of ROADS)
         await sleep(road === 'relay' ? 8000 : 4000);
         await measure('chat with news', width, { go: chat, region: words.region, want: fresh }, 300);
 
+        if (GATE !== '') {
+          // Two versions are compared side by side: the first one that is ready waits for the other.
+          const [gate = '', me = ''] = GATE.split(',');
+          await Bun.write(`${gate}.${me}-${width}`, 'ready');
+          const both = ['t', 'j'].map(each => `${gate}.${each}-${width}`);
+          for (let wait = 0; ; wait += 1) {
+            if ((await Promise.all(both.map(async each => await Bun.file(each).exists()))).every(Boolean)) break;
+            if (wait > 1500) throw new Error('the other version never came: nothing is compared');
+            await sleep(1000);
+          }
+          console.log(`KEPT-GATE both ready at ${new Date().toISOString()}`);
+        }
         const facts = TIMES === 0 ? undefined : await pageFacts(page);
         let last = fresh;
         for (let time = 1; time <= TIMES; time += 1) {
