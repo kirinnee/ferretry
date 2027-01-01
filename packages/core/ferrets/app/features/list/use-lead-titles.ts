@@ -45,7 +45,8 @@ export function useLeadTitles(
     for (const id of outside === '' ? [] : outside.split('\n')) {
       if (ids.has(id)) continue;
       ids.add(id);
-      client.call<unknown>('GET /v1/ferrets/:ferretId', { params: { ferretId: id } }).then(
+      // Nobody pressed for it: it opens no unlock window.
+      client.call<unknown>('GET /v1/ferrets/:ferretId', { params: { ferretId: id }, quiet: true }).then(
         answer => {
           const parsed = FerretSummarySchema.safeParse(answer);
           if (!parsed.success) return;
@@ -56,7 +57,8 @@ export function useLeadTitles(
           }));
         },
         (reason: unknown) => {
-          // A ferret that is gone for good is asked for once; any other failure may be the line, so the next change of the rows asks again.
+          // A ferret that is gone for good is asked for once. Any other failure may be the line: it is asked for again when the leads outside the
+          // list change, or the list is opened anew.
           if (callFailure(reason)?.status !== 404) ids.delete(id);
         },
       );

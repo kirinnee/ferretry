@@ -126,6 +126,8 @@ function FerretRowView({
   children,
 }: FerretRowProps): ReactNode {
   const { title, ferret: callsign } = ferretTitles(ferret);
+  const helper =
+    helperOf === undefined ? undefined : `${modeOf(ferret) === 'auto' ? 'auto helper' : 'helper'} of ${helperOf}`;
   const openMenu = useContext(RowMenuContext);
   const link = useRef<HTMLAnchorElement | null>(null);
   const [pressing, setPressing] = useState(false);
@@ -188,6 +190,14 @@ function FerretRowView({
               {/* The CORE (the title and the question) never splits. The count is NOT part of this head: it stands outside the title, a sibling of it
                   in the row's link, so the hover's fade of the title can never reach it. */}
               <span className="fy-sbar__core">
+                {/* The one-line list hides the line that says it, and a helper at the top would read as a ferret of its own: the arrow of the chat's
+                    own bar stands before its name there (`ferret-list.css`). */}
+                {helper === undefined ? null : (
+                  <span className="fy-sbar__helper-sign" data-sbar-helper-sign="" title={helper}>
+                    <span aria-hidden="true">↑</span>
+                    <span className="sr-only">{helper}, </span>
+                  </span>
+                )}
                 <span className="fy-sbar__name">{title}</span>
                 {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
                     tooltip), the open item itself is in the Inbox. */}
@@ -276,10 +286,10 @@ function FerretRowView({
               {needsYou.count}
             </span>
           )}
-          {helperOf === undefined ? null : (
+          {helper === undefined ? null : (
             <span className="fy-sbar__detail" data-sbar-detail="">
               <span className="fy-sbar__sub" data-sbar-helper-of="">
-                {modeOf(ferret) === 'auto' ? 'auto helper' : 'helper'} of {helperOf}
+                {helper}
               </span>
             </span>
           )}

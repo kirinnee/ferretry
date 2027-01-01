@@ -703,7 +703,21 @@
 [data-sbar-density='minimal'] .fy-sbar__session {
   padding-block: 2px;
 }
+/* One line has no room for "helper of <lead>": where no rail joins the row to its lead, an arrow before the name says it, with the words as its
+   title and for a reader that speaks. */
+.fy-sbar__helper-sign {
+  display: none;
+  flex: none;
+  margin-inline-end: 4px;
+  color: var(--muted);
+}
 [data-sbar-density='minimal'] .fy-sbar__detail {
+  display: none;
+}
+[data-sbar-density='minimal'] .fy-sbar__helper-sign {
+  display: inline;
+}
+[data-sbar-density='minimal'] .fy-sbar__children .fy-sbar__helper-sign {
   display: none;
 }
 /* THE NUMBER'S OWN LINK: a press target over the count badge (the badge is drawn inside the row's link, and a link must not stand inside a link).

@@ -88,7 +88,8 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   **Parent and child are drawn, not implied** (owner, 22 Dec): every line runs from the ferret that started a ferret to the one it
   started. In a ferret's own header a helper says "started by <name>" as a link (and "Auto ferret" first when nobody typed to it), and in the
   ferret list a helper says "helper of <name>" (or "auto helper of <name>"): beside the rail that joins it to its starter, and as well where it
-  stands at the top because its starter is pinned, waits on you, ended or works in another folder.
+  stands at the top because its starter is pinned, waits on you, ended or works in another folder. The list of one line (density minimal) has an arrow before
+  the name there, with the same words as its title.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
   numbers, never a ferret's own words. Every event is dated by ITS OWN source: a ferret's birth, end and prompt by the

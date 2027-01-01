@@ -47,9 +47,14 @@ const draw = async (
   window.history.pushState(null, '', '/d/alpha/ferrets');
   const { client } = listDaemon(ferrets);
   const asked: string[] = [];
-  const call = (async (route: string, init?: { readonly params?: { readonly ferretId?: string } }) => {
+  const call = (async (
+    route: string,
+    init?: { readonly params?: { readonly ferretId?: string }; readonly quiet?: boolean },
+  ) => {
     if (route !== 'GET /v1/ferrets/:ferretId') return await client.call(route as never, init as never);
     const id = init?.params?.ferretId ?? '';
+    // Nobody pressed for it: a read that is not quiet may open the unlock window of a locked machine.
+    expect(init?.quiet).toBe(true);
     asked.push(id);
     return await options.single?.(id);
   }) as LiveFerretsClient['call'];
@@ -78,6 +83,15 @@ describe('a helper whose lead does not stand over it', () => {
     expect(says(root)).toBe('auto helper of Lead task');
     expect(says(root, 'lead-1')).toBeUndefined();
     expect(asked).toEqual([]);
+  });
+
+  it('should say it beside the name as well, for the list of one line, and not for a ferret of its own', async () => {
+    const { root } = await draw([lead({ pinnedAt: '2026-11-01T11:00:00.000Z' }), kid()]);
+    const sign = root.querySelector('[data-sbar-session="kid-1"] .fy-sbar__core > :first-child');
+    expect(sign?.hasAttribute('data-sbar-helper-sign')).toBe(true);
+    expect(sign?.getAttribute('title')).toBe('auto helper of Lead task');
+    expect(sign?.querySelector('.sr-only')?.textContent).toBe('auto helper of Lead task, ');
+    expect(root.querySelectorAll('[data-sbar-helper-sign]')).toHaveLength(1);
   });
 
   it('should say it when the lead waits on the owner', async () => {
