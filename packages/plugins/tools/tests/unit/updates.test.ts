@@ -562,6 +562,7 @@ describe('the version before keeps running until the new one has built', () => {
             locate: (flake: ToolFlake) => located[flake.ref] ?? { ok: false, state: 'building' },
             forget: () => undefined,
           },
+          commandName: () => 'its',
           environment: async () => ({ ok: true, env: {} as never }),
           spawn: {
             run: async program => {

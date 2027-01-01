@@ -60,6 +60,8 @@ describe('a start that names the terminal it was typed in', () => {
     expect(refused).toMatchObject({ code: 'terminal_of_ferret', extra: { ferret: 'kai-1' } });
     expect(refused?.message).toStartWith("This command is kai's, a ferret:");
     expect(await answer(undefined, { name: commandNameOf('fy_daemon_b', 'kai-1') })).toBeUndefined();
+    // Also while nothing runs terminals: the name says whose it is.
+    expect(await answer(undefined, { name, off: true })).toMatchObject({ code: 'terminal_of_ferret' });
   });
 
   it('should start nothing and say to try again when it could not look', async () => {
