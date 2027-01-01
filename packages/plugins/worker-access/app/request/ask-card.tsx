@@ -8,7 +8,15 @@
 import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
-import { type Answered, calledOf, clockTime, OFFERED_MINUTES, type OpenAsk, spanWords } from '../../contract/index.ts';
+import {
+  type Answered,
+  calledOf,
+  clockTime,
+  itselfTold,
+  OFFERED_MINUTES,
+  type OpenAsk,
+  spanWords,
+} from '../../contract/index.ts';
 import type { Pressed } from '../lib/yes.ts';
 
 export interface AskCardProps {
@@ -32,6 +40,7 @@ function Fact({ name, children }: { readonly name: string; readonly children: Re
 
 export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
   const { worker, ferretName } = ask;
+  const itself = itselfTold(worker);
   const offered = [...new Set([...OFFERED_MINUTES, ask.minutes])].sort((a, b) => a - b);
   const [minutes, setMinutes] = useState(ask.minutes);
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
@@ -79,6 +88,11 @@ export function AskCard({ ask, onYes, onNo, hooks }: AskCardProps) {
       <dl className="m-0 flex min-w-0 flex-col gap-2">
         <Fact name="Commands run as">
           <span className="font-semibold">{worker.user}</span> on {calledOf(worker)}, with sudo if it may
+          {itself === undefined ? null : (
+            <span className="block font-semibold text-warn" data-worker-calls-itself="">
+              {itself}
+            </span>
+          )}
         </Fact>
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>

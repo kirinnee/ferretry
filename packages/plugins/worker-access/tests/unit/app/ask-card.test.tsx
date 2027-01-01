@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { footButtons, interact, mount, must } from '@ferretry/app/testing';
 import { REACHES_REFUSED, signedChallenge } from '@ferretry/plugin-remotes/contract';
 import { sayReaches } from '../../../app/lib/yes.ts';
@@ -16,12 +16,20 @@ const ASK: OpenAsk = {
   ask: 'A1',
   ferret: WILLOW,
   ferretName: 'willow',
-  worker: { id: OFFICE, name: 'office-box', user: 'deploy', reaches: 'office network' },
+  worker: { id: OFFICE, name: 'office-box', itself: 'office-box', user: 'deploy', reaches: 'office network' },
   connected: true,
   minutes: 240,
   why: 'Read why the database is slow.',
   askedAt: 1_000,
 } as OpenAsk;
+
+const drawnHere: { unmount(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const view of drawnHere.splice(0)) await view.unmount();
+});
+
+/** What the computer says of itself to a press. */
+const said = ({ id, itself, user, reaches }: OpenAsk['worker']) => ({ id, name: itself, user, reaches });
 
 async function card(
   over: Partial<OpenAsk> = {},
@@ -36,7 +44,7 @@ async function card(
       calls.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
       if (route === 'GET /v1/worker-access') return { workers: [], asks: [ask], grants: [] };
       if (route.endsWith('/press'))
-        return answers.press ?? { kind: 'number', number: 'number0000000001', worker: ask.worker };
+        return answers.press ?? { kind: 'number', number: 'number0000000001', worker: said(ask.worker) };
       if (answers.answer instanceof Error) throw answers.answer;
       return answers.answer ?? { kind: 'allowed', until: Date.now() + 3_600_000 };
     },
@@ -49,6 +57,7 @@ async function card(
       onTaken: () => seen.push('taken'),
     }) as never,
   );
+  drawnHere.push(view);
   const root = (view as unknown as { container: HTMLElement }).container ?? document.body;
   const press = async (name: string) => {
     const found = [...root.querySelectorAll('button')].find(each => each.textContent === name);
@@ -80,6 +89,43 @@ describe('the card', () => {
       title: 'willow wants to run commands on office-box',
     });
     expect(root.innerHTML).not.toContain('script');
+  });
+
+  test('a computer that calls itself otherwise today: both names stand on the card, and its own is the signed one', async () => {
+    const same = await card();
+    expect(same.root.querySelector('[data-worker-calls-itself]')).toBeNull();
+    const worker = { ...ASK.worker, name: 'lab-box' };
+    const { text, card: drawn, press, passkeys, seen } = await card({ worker });
+    expect(drawn.title).toBe('willow wants to run commands on lab-box');
+    expect(text()).toContain('deploy on lab-box, with sudo if it mayIt calls itself office-box today.');
+    // Another name on either side is another card: its buttons wait again.
+    expect(drawn.version).not.toBe(same.card.version);
+    await press('Allow with passkey');
+    const words = {
+      for: 'run',
+      worker: OFFICE,
+      number: 'number0000000001',
+      user: 'deploy',
+      reaches: 'office network',
+    } as const;
+    expect(passkeys.asked[0]?.challenge).toEqual(
+      new Uint8Array(
+        await signedChallenge({ ...words, name: 'office-box', ferret: WILLOW, minutes: 240, why: ASK.why }),
+      ),
+    );
+    expect(seen).toEqual(['taken', 'done']);
+  });
+
+  test('a computer that changed what it calls itself since the card was read: nothing is signed', async () => {
+    const press = {
+      kind: 'number',
+      number: 'number0000000001',
+      worker: { ...said(ASK.worker), name: 'lab-box' },
+    } as const;
+    const moved = await card({}, { press });
+    await moved.press('Allow with passkey');
+    expect(moved.passkeys.asked).toEqual([]);
+    expect(moved.text()).toContain('office-box says something else of itself now.');
   });
 
   test('Allow asks for the passkey once, over exactly what is shown, with the time he chose', async () => {
@@ -170,7 +216,13 @@ describe('the card', () => {
   test('a computer that says something else of itself now gets no signature', async () => {
     const { passkeys, press, seen, text, calls } = await card(
       {},
-      { press: { kind: 'number', number: 'number0000000001', worker: { ...ASK.worker, reaches: 'production too' } } },
+      {
+        press: {
+          kind: 'number',
+          number: 'number0000000001',
+          worker: { ...said(ASK.worker), reaches: 'production too' },
+        },
+      },
     );
     await press('Allow with passkey');
     expect(passkeys.asked).toEqual([]);

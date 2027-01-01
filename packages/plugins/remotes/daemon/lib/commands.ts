@@ -95,16 +95,13 @@ class LinkCommands {
   }
 
   run(spec: RemoteCommandSpec, events: RemoteCommandEvents, allowed: () => boolean): RemoteCommand {
-    const { name } = this.worker;
     const words = commandWordsRefusal(spec.argv, spec.dir);
     if (words !== undefined) return handle(Promise.resolve(refused(words)));
     if (this.#live.size >= MAX_COMMANDS)
-      return handle(
-        Promise.resolve(refused(`${MAX_COMMANDS} commands run on ${name} already. Wait until one has ended.`)),
-      );
-    if (this.#over) return handle(Promise.resolve(refused(`${name} is not connected.`)));
+      return handle(Promise.resolve(refused(`${MAX_COMMANDS} commands run there already. Wait until one has ended.`)));
+    if (this.#over) return handle(Promise.resolve(refused('That computer is not connected.')));
     // The last word, with no await between it and the write.
-    if (!allowed()) return handle(Promise.resolve(refused(`Nothing allows commands on ${name} any more.`)));
+    if (!allowed()) return handle(Promise.resolve(refused('Nothing allows commands there any more.')));
     const ch = this.#next++;
     const stop = (): void => void (this.#live.has(ch) && this.#frames.send({ t: 'stop', ch }));
     const ended = new Promise<RemoteCommandEnd>(done => {
@@ -116,7 +113,7 @@ class LinkCommands {
         done({
           kind: 'lost',
           started: false,
-          sentence: `${name} did not answer in time, so it is not known whether the command ran.`,
+          sentence: 'That computer did not answer in time, so it is not known whether the command ran.',
         });
       });
       this.#frames.send({
@@ -193,8 +190,8 @@ class LinkCommands {
         kind: 'lost',
         started: live.started,
         sentence: live.started
-          ? `The link to ${this.worker.name} was lost while the command ran. It is ended there; how far it got is not known.`
-          : `The link to ${this.worker.name} was lost, so it is not known whether the command ran.`,
+          ? 'The link to that computer was lost while the command ran. It is ended there; how far it got is not known.'
+          : 'The link to that computer was lost, so it is not known whether the command ran.',
       });
     }
     this.#live.clear();
@@ -336,11 +333,12 @@ export class RemoteCommands implements RemoteCommandsApi {
       : { kind: 'ok', ...read_ };
   }
 
+  /** No name in it: what a worker calls itself is not what it is known by here. */
   #away(worker: string): string {
     const live = this.registry.get(worker);
     if (live === undefined) return 'That computer is not connected.';
     if (live.commands === undefined)
-      return `${live.name} does not take commands. Its worker is started without "terminal".`;
-    return `${live.name} did not come through the relay, and commands are sent on no other link.`;
+      return 'That computer does not take commands. Its worker is started without "terminal".';
+    return 'That computer did not come through the relay, and commands are sent on no other link.';
   }
 }

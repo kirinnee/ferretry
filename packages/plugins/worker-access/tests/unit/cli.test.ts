@@ -216,7 +216,7 @@ describe('the other words', () => {
   });
 
   test('ask wants a reason, and says what came of it', async () => {
-    const worker = { id: OFFICE, name: 'office-box', user: 'deploy', reaches: '' };
+    const worker = { id: OFFICE, name: 'office-box', itself: 'office-box', user: 'deploy', reaches: '' };
     const { call, calls, out, err } = cli({ 'POST /v1/worker-access/asks': [{ kind: 'asked', worker, ask: 'A1' }] });
     expect(await call('remote ask', ['office-box'])).toBe(2);
     expect(err()).toContain('--why');

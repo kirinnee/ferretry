@@ -28,6 +28,8 @@ export interface SecurityLine {
 /** What the service asks of the rest of Ferretry. */
 export interface WorkerAccessPorts {
   readonly commands: RemoteCommandsApi;
+  /** The name a paired computer was added under. Answers at once; `undefined`: it was not added. */
+  readonly addedAs: (worker: string) => string | undefined;
   /** The clock on the wall, and one that only runs forward. */
   readonly nowMs: () => number;
   readonly forwardMs: () => number;
