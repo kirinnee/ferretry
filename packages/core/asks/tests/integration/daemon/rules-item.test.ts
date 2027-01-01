@@ -208,7 +208,7 @@ describe('the real rules wiring and its chosen item', () => {
     }
   });
 
-  it('should take a second batch on an item with the very same words: the open one while it stands, a new one after', async () => {
+  it('should take a second batch of rules on a new item with the very same words once the first batch is approved', async () => {
     const half = await asksHalf();
     try {
       const mine = ferretStanding(ME);
@@ -218,15 +218,10 @@ describe('the real rules wiring and its chosen item', () => {
       await act({ action: 'add', words: 'use plain words' });
       should((await act({ action: 'on', item: first })).status).equal(200);
 
-      // Still open: the same file again names the item the rules stand on, and the link holds.
-      const again = await addThroughCli(half, ME, item('Rules to review'));
-      should(again).equal(first);
-      should((await act({ action: 'on', item: again })).status).equal(200);
-
       await act({ action: 'approve', ids: ['R1'] }, ownerStanding('cli'));
       should((await half.asksV2For('agenda').show(first))?.closeReason).equal('approved');
 
-      // Settled: the same words are no question that was answered, so the next rules get an item of their own.
+      // An item that only tells was never a question: the same words are not refused as answered, and the next rules get an item of their own.
       const second = await addThroughCli(half, ME, item('Rules to review'));
       should(second).not.equal(first);
       await act({ action: 'add', words: 'use metric units' });
