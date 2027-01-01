@@ -75,20 +75,23 @@ export function useRouteScrollMemory(
         entry: () => keyRef.current,
         putting: () => putting.current,
       });
-    const queued = new Set<Element>();
+    // The offset is read when the scroll is heard: by the next frame the same box may hold the next page.
+    const queued = new Map<Element, { readonly key: string; readonly top: number }>();
     let frame: number | null = null;
     const flush = (): void => {
       frame = null;
-      for (const element of queued) {
+      for (const [element, { key, top }] of queued) {
         const path = elementPath(region, element);
-        if (path !== null) memory.rememberPage(keyRef.current, path, element.scrollTop);
+        if (path !== null) memory.rememberPage(key, path, top);
       }
       queued.clear();
     };
     const onScroll = (event: Event): void => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest(SCROLL_MEMORY_IGNORED) !== null) return;
-      queued.add(target);
+      // The next page already scrolls the box of the one before: that one's place is written first.
+      if (queued.has(target) && queued.get(target)?.key !== keyRef.current) flush();
+      queued.set(target, { key: keyRef.current, top: target.scrollTop });
       frame ??= requestAnimationFrame(flush);
     };
     region.addEventListener('scroll', onScroll, { capture: true, passive: true });
@@ -97,6 +100,7 @@ export function useRouteScrollMemory(
       place.current = null;
       region.removeEventListener('scroll', onScroll, { capture: true });
       if (frame !== null) cancelAnimationFrame(frame);
+      flush();
     };
   }, [memory, regionRef]);
 
