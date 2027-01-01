@@ -371,6 +371,7 @@ export {
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
 /** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { DoorSchema as UpdateDoorSchema, type PublicBuild } from './shell/update-door.ts';
 export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {

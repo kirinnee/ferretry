@@ -50,6 +50,16 @@ describe('the words', () => {
     expect(updatesFact(preview(false)).words).toBe('Ferretry 5.0.0, up to date');
     expect(updatesFact(preview(null)).words).toBe('Ferretry 5.0.0, not checked for updates yet');
   });
+  test('a preview says which one runs and which one waits, by number and time', () => {
+    const preview = (previewBehind: boolean) => view({ check: { state: 'never' }, available: false, previewBehind });
+    const builds = { runs: { number: '69.12' }, newest: { number: '69.13', at: '2027-01-01T00:00:00.000Z' } };
+    expect(updatesNeed(preview(true), builds)?.title).toBe('A newer version is there: 69.13');
+    expect(updatesNeed(preview(true), builds)?.why).toMatch(/^Made .+\. One press puts it in\./u);
+    expect(updatesFact(preview(true), builds).words).toBe('Ferretry 69.12, update ready');
+    expect(updatesFact(preview(false), builds).words).toBe('Ferretry 69.12, up to date');
+    // A release goes by its own number, whatever a door says.
+    expect(updatesFact(current(), builds).words).toBe('Ferretry 5.0.0, up to date');
+  });
   test('says what is happening while an update runs', () => {
     const need = updatesNeed(
       view({ job: { state: 'running', target: '5.0.1', startedAt: '2026-10-18T09:00:00.000Z' } }),
@@ -128,6 +138,47 @@ describe('the shared read', () => {
     client.emit();
     await settle();
     expect(client.calls).toHaveLength(2);
+  });
+  test('on the preview the numbers come from the door, a moment later, and a door that fails takes nothing away', async () => {
+    let doors = true;
+    const base = clientOf(() => undefined);
+    const client = {
+      ...base,
+      call: async (route: string) => {
+        if (route === 'GET /v1/daemon/update') return view({ available: false, previewBehind: false });
+        if (!doors) throw new Error('down');
+        return {
+          door: 1,
+          can: 'press',
+          way: 'installer',
+          behind: false,
+          running: false,
+          last: null,
+          runs: { number: '69.12', at: '2027-01-01T00:00:00.000Z' },
+          newest: 'unreadable',
+        };
+      },
+    } as unknown as PluginClient & typeof base;
+    const named = createUpdatesHomeStore(client);
+    named.subscribe(() => undefined);
+    await settle();
+    const held = named.snapshot();
+    expect(held.kind === 'ok' ? held.builds?.runs?.number : held.kind).toBe('69.12');
+    doors = false;
+    // Read again: the number stands until the door has failed, and then goes.
+    const seen: unknown[] = [];
+    named.subscribe(() => {
+      const now = named.snapshot();
+      seen.push(now.kind === 'ok' ? (now.builds?.runs?.number ?? 'no number') : now.kind);
+    });
+    client.emit();
+    await settle();
+    expect(seen).toEqual(['69.12', 'no number']);
+    const silent = createUpdatesHomeStore(client);
+    silent.subscribe(() => undefined);
+    await settle();
+    expect(silent.snapshot()).toMatchObject({ kind: 'ok' });
+    expect(silent.snapshot()).not.toHaveProperty('builds');
   });
   test('is failed when the first read fails, and keeps a good read when a later one fails', async () => {
     let fail = true;
