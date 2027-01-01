@@ -6,6 +6,7 @@
  *  - when no letter, digit, underscore or `$` touches it from outside, and no bracket follows it (`$(pwd)`, `${HOME}`): GitHub's rule;
  *  - when no other dollar sign stands inside (`$HOME is set, and $x$`: the second pair is the formula);
  *  - when it is no price: a digit first and a plain word inside;
+ *  - when it does not begin with what closes or parts words (`a "$" and a "$"`, `($) or ($)`): those are two signs that are spoken of;
  *  - with two signs, when it stands on lines of its own;
  *  - when it can be read: one that cannot stays as written, and the check says why.
  * What is refused here is words, its Markdown included.
@@ -27,6 +28,8 @@ const TOUCHES_BEFORE = /[\p{L}\p{N}_$]$/u;
 const TOUCHES_AFTER = /^[\p{L}\p{N}_$({]/u;
 const ANOTHER = /(?:^|[^\\])\$/u;
 const PRICE = /^\d[^\\]*\s\p{L}{2,}\s/u;
+/** What ends a word or a bracket, and so begins no formula. */
+const CLOSES = /^["'”’»)\]},;:]/u;
 /** What may stand before a formula on its first line: the marks of a list or a quote. */
 const LINE_BEGINS = /(?:^|\n)[\s>*+-]*(?:\d{1,9}[.)]\s+)?$/u;
 const LINE_ENDS = /^[.,;:]?[^\S\n]*(?:\n|$)/u;
@@ -38,7 +41,13 @@ function isFormula(src: string, pos: number, max: number, { end, data }: Mark): 
   const after = src.slice(end, Math.min(max, end + NEAR));
   if (data?.display === true) return LINE_BEGINS.test(before) && LINE_ENDS.test(after);
   const tex = data?.tex ?? '';
-  return !TOUCHES_BEFORE.test(before) && !TOUCHES_AFTER.test(after) && !ANOTHER.test(tex) && !PRICE.test(tex);
+  return (
+    !TOUCHES_BEFORE.test(before) &&
+    !TOUCHES_AFTER.test(after) &&
+    !ANOTHER.test(tex) &&
+    !PRICE.test(tex) &&
+    !CLOSES.test(tex)
+  );
 }
 
 /** Durian's reader of formulas, `part`, held to the rule above. */

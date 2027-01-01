@@ -66,6 +66,10 @@ describe('words stay words', () => {
     'kill $$ and echo $$ there',
     'A lone $ and a pair $$ of them.',
     'It is `$x$` in code and \\$y\\$ escaped.',
+    'a "$" in front and a "$" behind',
+    'a “$” in front and a “$” behind',
+    'the sign ($) here and the sign ($) there',
+    "between '$', and '$'",
   ])
     it(line, () => expect(read(ours, line)).toEqual({ formulas: [], problems: [] }));
 
@@ -74,6 +78,8 @@ describe('words stay words', () => {
       'export PATH=$HOME/bin:$PATH',
       'kill $$ and echo $$ there',
       'It went from $5 to 10$ in a week.',
+      'a "$" in front and a "$" behind',
+      'the sign ($) here and the sign ($) there',
     ])
       expect(read(theirs, line).formulas, line).toHaveLength(1);
   });
@@ -84,6 +90,7 @@ describe('a formula is read', () => {
     ['The area is $A = \\pi r^2$.', 'A = \\pi r^2'],
     ['so $x$, ($y$) and the $z$-axis', 'x', 'y', 'z'],
     ['"$n$": **$k$** or $5x$', 'n', 'k', '5x'],
+    ['at $(a, b)$ or in $[0, 1]$', '(a, b)', '[0, 1]'],
     ['$HOME is set, and $x$ is not a shell word', 'x'],
     ['$$\nE = mc^2\n$$', 'E = mc^2'],
     ['as follows:\n$$\nx^2\n$$\nand so on', 'x^2'],

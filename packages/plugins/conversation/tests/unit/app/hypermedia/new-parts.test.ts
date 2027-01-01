@@ -1,6 +1,6 @@
 /**
  * WHAT DURIAN READS IS DRAWN, a part that a release adds too: nobody has to name it. So this file is red when the lock names another release, and asks
- * ONE thing of it: does a part fetch, run or set HTML? The page's policy refuses a picture, a film, a frame and a script of the web, but a daemon may stand at any
+ * ONE thing of it: does a part fetch, run, set HTML or lead the page away? The page's policy refuses a picture, a film, a frame and a script of the web, but a daemon may stand at any
  * address, so a fetch is refused by nobody but the reader of this file.
  */
 import { describe, expect, it } from 'bun:test';
@@ -35,6 +35,12 @@ const DOORS: Readonly<Record<string, readonly string[]>> = {
   'parts/downloads/media-fetch.ts': ['fetch'],
   // It asks the page's OWN address for its policy, and the reader of a PDF comes from the app's own files.
   'parts/pdf/view.tsx': ['fetch', 'loads pdfjs-dist/build/pdf.min.mjs', 'loads pdfjs-dist/build/pdf.worker.min.mjs'],
+  // The page of an interactive part: words that its script may not say. Its one import here goes to `held-engines.ts`.
+  'core/interactive.ts': ['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'sendBeacon'],
+  // Pieces of the package itself, loaded when they are drawn.
+  'engine/render/three-host.tsx': ['loads ./three'],
+  'react/markdown.tsx': ['loads ../parts/gallery/open-image'],
+  'ui/anim.tsx': ['loads ./anim3d'],
   // Drawing libraries, from the app's own files.
   'parts/graph/view.tsx': ['loads cytoscape'],
   'parts/lottie/view.tsx': ['loads lottie-web/build/player/lottie_light'],
@@ -43,7 +49,7 @@ const DOORS: Readonly<Record<string, readonly string[]>> = {
   'parts/video/stream.ts': ['loads ./hls-light'],
 };
 const DOOR =
-  /\b(fetch)\(|\b(XMLHttpRequest|WebSocket|EventSource|sendBeacon|innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|srcDoc|importScripts)\b|\b(new (?:Shared)?Worker|new Function|eval)\(|(<(?:iframe|script|object|embed))(?=[\s/])|\bimport\("([^"]+)"\)(?!\.[A-Z])/gu;
+  /\b(fetch)\(|\b(XMLHttpRequest|WebSocket|EventSource|sendBeacon|innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|srcDoc|importScripts)\b|\b(new (?:Shared)?Worker|new Function|eval)\(|(<(?:iframe|script|object|embed))(?=[\s/])|\b(window\.open|location\.(?:assign|replace))\(|\b(location)(?:\.href)?\s*=(?!=)|\bimport\("([^"]+)"\)(?!\.[A-Z])/gu;
 /** What a file takes from another of the package: `import \u2026 from "./x"`, `export \u2026 from` and `import("./x")`. */
 const TAKES = /(?:\bfrom\s*|\bimport\s*\(?\s*)"(\.[^"]+)"/gu;
 
@@ -52,8 +58,8 @@ const withoutComments = (text: string): string =>
 const doorsOf = (text: string): readonly string[] =>
   [
     ...new Set(
-      [...withoutComments(text).matchAll(DOOR)].map(([, asks, word, runs, tag, loads]) =>
-        loads === undefined ? (asks ?? word ?? runs ?? tag ?? '') : `loads ${loads}`,
+      [...withoutComments(text).matchAll(DOOR)].map(([, asks, word, runs, tag, opens, leads, loads]) =>
+        loads === undefined ? (asks ?? word ?? runs ?? tag ?? opens ?? leads ?? '') : `loads ${loads}`,
       ),
     ),
   ].sort();
@@ -75,11 +81,13 @@ function filesOf(first: readonly string[], read: (path: string) => string | unde
 }
 const onDisk = (path: string): string | undefined =>
   /\.tsx?$/u.test(path) && existsSync(join(src, path)) ? readFileSync(join(src, path), 'utf8') : undefined;
+/** What the page and the worker take of the core: the reader, and what draws a document, a chart, an animation and a diagram. */
+const CORE = ['document.ts', 'react/strict.tsx', 'react/chart.tsx', 'react/animation.tsx', 'react/diagram.tsx'];
 /** What the page or the worker asks a part's folder for. */
 const ENTRIES = ['part.ts', 'view.tsx', 'inline.ts', 'inline-view.tsx'];
 const partFiles = (): ReadonlyMap<string, string> =>
   filesOf(
-    readdirSync(join(src, 'parts')).flatMap(name => ENTRIES.map(entry => `parts/${name}/${entry}`)),
+    [...CORE, ...readdirSync(join(src, 'parts')).flatMap(name => ENTRIES.map(entry => `parts/${name}/${entry}`))],
     onDisk,
   );
 
@@ -94,9 +102,13 @@ describe('a release of Durian', () => {
     );
   });
 
-  it('holds no part that fetches, runs or sets HTML but in the files written down here, each with its reason', () => {
+  it('holds no part that fetches, runs, sets HTML or leads away but in the files written down here, each with its reason', () => {
     const files = partFiles();
-    expect(files.size, 'files read').toBeGreaterThan(350);
+    expect(
+      CORE.filter(path => !files.has(path)),
+      'entries that are gone',
+    ).toEqual([]);
+    expect(files.size, 'files read').toBeGreaterThan(420);
     const found = [...files].flatMap(([path, text]) => {
       const doors = doorsOf(text);
       return doors.length === 0 ? [] : [[path, doors] as const];
@@ -122,6 +134,9 @@ describe('a release of Durian', () => {
       ['box.innerHTML = text', 'innerHTML'],
       ['return <iframe src={url} />', '<iframe'],
       ['new Function(body)', 'new Function'],
+      ['window.open(url)', 'window.open'],
+      ['window.location.href = url', 'location'],
+      ['location.assign(url)', 'location.assign'],
       ['await import("./other")', 'loads ./other'],
     ] as const)
       expect(doorsOf(text), text).toEqual([door]);
