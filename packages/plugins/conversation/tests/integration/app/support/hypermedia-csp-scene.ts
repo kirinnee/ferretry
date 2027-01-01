@@ -766,11 +766,12 @@ export function defineCspSuite(slice: CspSlice): void {
       const text = `${lines}\n\n${FENCE}interactive title="Litres"\n@html\n<button id="more">1</button>\n@script\nmore.onclick = () => { more.textContent = Number(more.textContent) + 1; };\n@fallback\nLitres.\n${FENCE}\n\n${lines}`;
       const PART = "document.querySelector('.dh-doc [data-fy-interactive]')";
 
-      it('keeps what they did when it is scrolled a little out of sight and back, in the chat', async () => {
+      it('keeps what they did when it is scrolled a little past and back, and is ended far away, also in a box that scrolls sideways', async () => {
         const visit = await open('text=');
         try {
           const { page } = visit;
           await page.setViewportSize({ width: 1280, height: 800 });
+          await page.addStyleTag({ content: '.fy-hm > * { overflow-x: auto; }' });
           await page.evaluate(said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said), text);
           expect(await until(page, `${PART} !== null && ${PART}.getBoundingClientRect().bottom < -1000`, 20_000)).toBe(
             true,
@@ -792,6 +793,11 @@ export function defineCspSuite(slice: CspSlice): void {
           expect(await page.evaluate(`${PART}.dataset.fyInteractive`)).toBe('runs');
           await bring(300);
           expect(await button.textContent()).toBe('3');
+          expect(
+            await page.evaluate("getComputedStyle(document.querySelector('.fy-hm').firstElementChild).overflowY"),
+          ).toBe('auto');
+          await bring(-3_000);
+          expect(await until(page, `${PART}.dataset.fyInteractive === 'waits'`, 5_000)).toBe(true);
         } finally {
           await visit.close();
         }
