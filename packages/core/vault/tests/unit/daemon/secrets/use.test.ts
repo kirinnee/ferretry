@@ -42,6 +42,27 @@ function request(overrides: Record<string, unknown> = {}) {
 }
 
 describe('use without read', () => {
+  it('should tell a ferret’s command whose it is, over what was asked, and a person’s and a bound one nothing', async () => {
+    const vault = await vaultHolding({ TOKEN });
+    const held: Record<string, string>[] = [];
+    const runner: SecretChildRunner = {
+      run: async spec => {
+        held.push({ ...ENVS.open(spec.env) });
+        return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false };
+      },
+    };
+    const uses = new SecretUseService(vault, runner, ENVS, NO_RECIPES, undefined, undefined, ferret => `its/${ferret}`);
+    const asked = request({ env: { FY_TERMINAL: 'another' } });
+    await uses.run(asked, { ferret: 'kai-1' });
+    await uses.run(request(), {});
+    await uses.run(request(), { ferret: 'kai-1' }, undefined, {
+      verify: async () => true,
+      holds: () => true,
+      secretVariables: [],
+    });
+    should(held.map(env => env.FY_TERMINAL)).deepEqual(['its/kai-1', undefined, undefined]);
+  });
+
   it('S10 I102 I126 masks an original cut prefix before a contained typed value rewrites it', async () => {
     const vault = await vaultHolding({ TOKEN: 'prefix-fixture-secret-suffix' });
     const typed = new EphemeralValues({ now: () => 1 });
