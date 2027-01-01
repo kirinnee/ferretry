@@ -4,6 +4,7 @@
  */
 import {
   ensureDom,
+  installManualClock,
   interact,
   mount,
   settleUntil,
@@ -78,6 +79,41 @@ afterEach(() => {
 });
 
 describe('PhonesPanel', () => {
+  test('reads its list every 5 seconds on show and every 15 behind another tab, and at once when it comes on show', async () => {
+    const clock = installManualClock();
+    try {
+      const fake = daemon([phoneView('emu-1')]);
+      const store = new WorkspaceInstances();
+      store.select(PANEL);
+      const page = await mount(
+        <WorkspaceInstancesProvider store={store}>
+          <PhonesPanel client={fake.client} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      const reads = (): number => fake.calls.filter(call => call.route === 'GET /v1/devices').length;
+      const during = async (ms: number): Promise<number> => {
+        const before = reads();
+        for (let gone = 0; gone < ms; gone += 1_000) {
+          await interact(() => clock.advance(1_000));
+          await settle();
+        }
+        return reads() - before;
+      };
+      expect(await during(60_000)).toBe(12);
+      await interact(() => store.select('chat'));
+      await settle();
+      expect(await during(60_000)).toBe(4);
+      const before = reads();
+      await interact(() => store.select(PANEL));
+      await settle();
+      expect(reads() - before).toBe(1);
+      await page.unmount();
+    } finally {
+      clock.restore();
+    }
+  });
+
   test('says there are no phones, in a sentence', async () => {
     const { page } = await mountPanel(daemon([]));
     expect(words()).toContain('No phones yet');
