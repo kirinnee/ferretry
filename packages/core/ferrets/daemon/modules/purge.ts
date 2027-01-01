@@ -23,6 +23,7 @@ import {
   FerretSummaryFiles,
   FerretWaitFiles,
   MoveInflightFiles,
+  FerretRulesReadFiles,
   type FerretId,
 } from '../../contract/index.ts';
 import { FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
@@ -40,6 +41,7 @@ const PER_FERRET_DOCUMENTS = [
   FerretLaunchEnvironmentFiles,
   FerretLaunchBasisFiles,
   FerretLaunchRecordFiles,
+  FerretRulesReadFiles,
   FerretLaunchSecretFiles,
   FerretOwnerStopFiles,
   FerretWaitFiles,
