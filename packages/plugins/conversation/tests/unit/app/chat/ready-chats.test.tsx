@@ -224,6 +224,7 @@ describe('where they are kept', () => {
     mounted = undefined;
     clock.restore();
     Reflect.deleteProperty(navigator, 'connection');
+    Reflect.deleteProperty(document, 'visibilityState');
     history.replaceState(null, '', '/');
   });
   let step: (to: string) => void;
@@ -264,6 +265,53 @@ describe('where they are kept', () => {
     await interact(answerAll);
     expect(chats().slice(0, OPENED_CHATS)).toEqual(['f5', 'f4', 'f3', 'f2']);
     expect(chats().slice(OPENED_CHATS)).toEqual(['f39', 'f38']);
+  });
+
+  const turned = (to: 'hidden' | 'visible') =>
+    interact(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: to });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+  it('none while nobody sees the page, and the same ones again at once when somebody does', async () => {
+    await open('/d/one/ferrets/f2/chat');
+    // The open chat is followed by its own page, whatever happens here.
+    const leave = sync.store.follow('conversation:f2');
+    await quiet();
+    await interact(() => list(many(40)));
+    await interact(answerAll);
+    const before = chats();
+    expect(before).toHaveLength(READY_CHATS + 1);
+    await turned('hidden');
+    expect(followed).toEqual(['conversation:f2']);
+    await turned('visible');
+    await interact(answerAll);
+    expect(chats()).toEqual(before);
+    leave();
+  });
+
+  it('a page that is hidden before its quiet moment begins nothing until it is seen', async () => {
+    await open('/d/one');
+    await turned('hidden');
+    await quiet();
+    expect(followed).toEqual([]);
+    await turned('visible');
+    expect(followed).toEqual(['fleet:rows']);
+  });
+
+  it('a row of the list that did not change is read once', async () => {
+    let reads = 0;
+    const counted = new Proxy(row('ada', 9), {
+      get: (target, key, self) => {
+        if (key === 'stateAt') reads += 1;
+        return Reflect.get(target, key, self);
+      },
+    });
+    keepChatsReady(sync);
+    list({ a: counted });
+    const first = reads;
+    for (let minute = 0; minute < 9; minute += 1) list({ a: counted, b: row('bea', minute) });
+    expect(reads).toBe(first);
   });
 
   it('not on another machine this device is paired with', async () => {

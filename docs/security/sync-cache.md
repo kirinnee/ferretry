@@ -37,7 +37,8 @@ changes that arrive meanwhile are one more, never a queue.
 
 **Six chats are followed before anybody opens them:** of the interactive ferrets on the machine on screen, first the ones
 opened last on this page, then the ones that moved last. They come by the same link, rest in the same rows under the same
-bounds and are wiped by the same wipe as an opened chat; nothing is kept of them that an opened one does not keep.
+bounds and are wiped by the same wipe as an opened chat; nothing is kept of them that an opened one does not keep. While
+the page is hidden none of them is followed.
 
 **An older view never replaces a newer one:** the version is compared inside the cache's own transaction, so a delayed
 write from another tab cannot leave an older state than the one held. On screen only a rollback the machine made explicit
