@@ -46,6 +46,26 @@ test('two answers in flight at once: the raiser applies ONE, the owner’s, and 
   expect((await plugin.answers({})).rows.map(row => `${row.by}:${row.answer.effect}`)).toEqual(['host:reject']);
 }, 30_000);
 
+test('what the raiser did with an answer reaches who gave it, the same again for the same request, and the ask is answered', async () => {
+  const rig = await asksRig();
+  rigs.push(rig);
+  const plugin = rig.service().view('plugin-a');
+  let applied = 0;
+  plugin.registerSource({
+    apply: async () => {
+      applied += 1;
+      return { did: 'Started: Wren' };
+    },
+  });
+  const ref = await plugin.raise({ kind: 'yesno', title: 't', why: 'w', raisedBy: 'daemon' }, { requestId: 'r1' });
+  const give = async () =>
+    await rig.service().answer('asks', ref, { effect: 'approve' }, { requestId: 'a1', by: 'device:one' });
+  expect(await give()).toEqual({ did: 'Started: Wren' });
+  expect(await give()).toEqual({ did: 'Started: Wren' });
+  expect(applied).toBe(1);
+  expect((await plugin.show(ref))?.state).toBe('answered');
+}, 30_000);
+
 test('two owner devices answering at once: one apply, one act', async () => {
   const rig = await asksRig();
   rigs.push(rig);

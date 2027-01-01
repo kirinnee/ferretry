@@ -57,6 +57,18 @@ describe('giving an answer', () => {
     expect(t.answers.outbox.snapshot()).toEqual([]);
   });
 
+  test('hands on the machine’s line on what came of it, and nothing where it has none', async () => {
+    const t = await setup();
+    const lines: string[] = [];
+    await t.answers.give(D, row(2), { action: 'dismiss', id: 'A2' }, false, line => lines.push(line));
+    expect(lines).toEqual([]);
+    t.world.daemon.answer = { status: 200, did: 'Started: Wren' };
+    expect(await t.answers.give(D, row(1), { action: 'dismiss', id: 'A1' }, false, line => lines.push(line))).toBe(
+      'sent',
+    );
+    expect(lines).toEqual(['Started: Wren']);
+  });
+
   test('sends an ask about the machine itself through the machine’s own route', async () => {
     const t = await setup();
     const machineAsk = { ...row(3), from: undefined, about: { kind: 'machine' } } as never;

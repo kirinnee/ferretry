@@ -93,7 +93,7 @@ export interface AskWorld {
     /** Child pages by `<ask>/<child>` (the first page; `<ask>/<child>/<cursor>` for later ones). */
     children: Record<string, unknown>;
     /** The answer route's answer, or a refusal status. */
-    answer: { status: number; code?: string; message?: string };
+    answer: { status: number; code?: string; message?: string; did?: string };
     /** Every request that reached the daemon. */
     readonly asked: Asked[];
     /** While set, the list never answers. */
@@ -197,7 +197,7 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
             status: daemon.answer.status,
             code: daemon.answer.code ?? 'refused',
           });
-        return { ok: true };
+        return { ok: true, ...(daemon.answer.did === undefined ? {} : { did: daemon.answer.did }) };
       }
       throw Object.assign(new Error(`not served here: ${route}`), { status: 404 });
     }) as AgendaCall['call'],

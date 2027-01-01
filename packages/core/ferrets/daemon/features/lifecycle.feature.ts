@@ -23,6 +23,7 @@ import {
   CARD_MOVED,
   cardHolds,
   signedBrief,
+  startedLine,
   TOP_LEVEL_ACT,
   TOP_LEVEL_CODE,
   topLevelCard,
@@ -197,6 +198,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           });
         return jsonResponse({
           told: `It is :${nameOf(gated.value.ferret)}, at the top level. It is not your helper: write to it with send, as to any other ferret.`,
+          did: startedLine(nameOf(gated.value.ferret)),
         });
       },
     });

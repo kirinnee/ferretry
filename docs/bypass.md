@@ -66,6 +66,9 @@ With the Agenda off, or in a place that draws the plain question, the parts of e
 - **After a restart** of Ferretry its Request is taken away and the ferret is told to run the same command again at once, which asks anew.
 - The newest 20 refused calls of a ferret are kept until they are asked for. A call over 256 KiB is not kept, and its refusal carries no line.
 - **Twice is once**: the same call asked for again finds its Request; two presses run it once. Another call, or other arguments, is another Request.
+- **What the person who pressed reads.** A door may answer with one line of its own for them (`did`, beside `told` for the ferret), such as
+  "Started: Otis". It stands where the button was; a door without one leaves "Sent: Allow" there. The line is kept with the answer, so the same
+  press sent twice reads the same.
 
 ## What the ferret is told
 
