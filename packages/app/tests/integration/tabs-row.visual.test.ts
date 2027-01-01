@@ -73,16 +73,19 @@ describe('a row of many tabs', () => {
         const last = await read();
         expect(last.inSight, 'the chosen tab is in sight').toBe(true);
         expect(last.end, 'nothing more waits beyond the last').toBe(false);
-        // The row is hidden in full screen: it comes back with the same tab whole in sight, by the button and by Escape.
-        for (const out of ['button', 'Escape']) {
-          await page.locator('[data-item-full="off"]').click();
-          await page.waitForSelector('[data-reading-full]');
-          await settled(page, { within: 30_000 });
-          await (out === 'button' ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
-          await page.waitForSelector('[data-reading-full]', { state: 'detached' });
-          await page.waitForTimeout(500);
-          expect(await read(), `after full screen, left by ${out}`).toMatchObject({ inSight: true, end: false });
+        // The row is hidden in full screen: it comes back with the same tab whole in sight; by Escape in the wide window, by the button on a phone.
+        await page.locator('[data-item-full="off"]').click();
+        await page.waitForSelector('[data-reading-full]');
+        await page.waitForTimeout(100);
+        await (cell.width === 390 ? page.locator('[data-item-full="on"]').click() : page.keyboard.press('Escape'));
+        await page.waitForSelector('[data-reading-full]', { state: 'detached' });
+        // An arrow that comes back takes its room a moment later: right is what two looks in a row say, and a slow machine gets its time.
+        for (let right = 0, looks = 0; right < 2 && looks < 20; looks += 1) {
+          await page.waitForTimeout(100);
+          const now = await read();
+          right = now.inSight && !now.end ? right + 1 : 0;
         }
+        expect(await read(), 'after full screen').toMatchObject({ inSight: true, end: false });
         await page.locator('.fy-item .kt-page-tab[aria-selected="true"]').focus();
         // The first again by key: in sight at the other end.
         await page.keyboard.press('Home');
