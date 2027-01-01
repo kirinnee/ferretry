@@ -234,6 +234,20 @@ const anyStruckNow = (memory: AutoMoveMemory, nowMs: number): boolean =>
 const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowMs: number): boolean =>
   subject.trigger === 'rate_limited' && subject.resetAt !== undefined && subject.resetAt <= nowMs;
 
+/** The reset a question about a limit was asked for: its key begins with `r<ms>`. */
+const resetOfKey = (raiseKey: string | undefined): number | undefined => {
+  const episode = raiseKey === undefined ? undefined : proposalOfKey(raiseKey)?.episode;
+  const match = episode === undefined ? null : /^r(\d{10,})/u.exec(episode);
+  return match === null ? undefined : Number(match[1]);
+};
+
+const omitWorked = (
+  proposed: NonNullable<AutoMoveSessionMemory['proposed']>,
+): NonNullable<AutoMoveSessionMemory['proposed']> => {
+  const { workedSince: _since, ...rest } = proposed;
+  return rest;
+};
+
 /** How long a ferret sent to a login counts against it, whatever its own number says yet. */
 const PLACED_KEPT_MS = 10 * 60_000;
 /** A login with less than this left (the default floor) has "nothing left": it takes no place on a card, and a ferret with no other is a notice. */
@@ -703,16 +717,44 @@ export class WardenAutoMoveService {
     let next = memory;
     for (const [id, session] of Object.entries(memory.sessions)) {
       const asked = session.proposed;
+      // Only a question asked AT a limit (its words say so; one for a ferret that is only NEAR its limit stays as it was, and so does one that says nothing).
       if (
         asked === undefined ||
         asked.rejected === true ||
         asked.trigger !== 'rate_limited' ||
-        asked.limitLogin !== undefined
+        asked.limitLogin !== undefined ||
+        asked.because === undefined ||
+        nearBecause(asked.because)
       )
         continue;
       const view = fleet.find(each => each.config.id === id);
-      if (view === undefined || view.state.status === 'rate_limited') continue;
+      if (view === undefined) continue;
+      // It reads "at its limit" again (a job ended and the limit answered): the proof of work starts over, and the question stays.
+      if (view.state.status === 'rate_limited') {
+        if (asked.workedSince !== undefined)
+          next = withSession(next, id, current =>
+            current.proposed === undefined
+              ? current
+              : { ...current, proposed: omitWorked(current.proposed) },
+          );
+        continue;
+      }
       if ((await this.ports.agentOf(id).catch(() => undefined)) !== asked.from) continue;
+      // The limit is over by its reset (read from the question's own key), or by five minutes of work: a ferret at its limit reads "running" for some
+      // seconds after a job ends, and a question the owner is reading must not go and come back as a new one.
+      const resetAt = resetOfKey(asked.raiseKey);
+      if (resetAt === undefined || resetAt > nowMs) {
+        const since = asked.workedSince === undefined ? undefined : instantMs(asked.workedSince);
+        if (since === undefined) {
+          next = withSession(next, id, current =>
+            current.proposed === undefined
+              ? current
+              : { ...current, proposed: { ...current.proposed, workedSince: isoFromMs(nowMs) } },
+          );
+          continue;
+        }
+        if (nowMs - since < WORKED_ON_PROOF_MS) continue;
+      }
       await this.ports.withdraw(id, asked.from, asked.askId).catch(() => undefined);
       const seen = await this.ports.approvals(id, asked.from, 0, asked.askId).catch(() => undefined);
       if (seen === undefined) continue;
