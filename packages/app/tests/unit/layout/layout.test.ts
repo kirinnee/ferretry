@@ -13,6 +13,7 @@ import {
   resolveLayout,
   setDeviceOverride,
 } from '../../../src/layout/layout.ts';
+import { newTabChoices } from '../../../src/shell/ferret-workspace-model.ts';
 import { FRAME_SLOTS, FRAME_SLOTS_COMPLETE, isSlotName } from '../../../src/layout/slots.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 
@@ -211,9 +212,30 @@ describe('choosing a layout', () => {
     };
     const choice = chooseLayout([saved], views.installed);
     expect(choice.kind).toBe('applied');
-    if (choice.kind === 'applied') expect(choice.layout.panels['ferret.side']).toEqual(['queue', 'pack', 'terminals']);
+    if (choice.kind === 'applied')
+      expect(choice.layout.panels['ferret.side']).toEqual(['rules', 'queue', 'pack', 'terminals']);
     expect(currentPanelId('helpers')).toBe('pack');
     expect(currentPanelId('queue')).toBe('queue');
+  });
+
+  test('with a device’s own list from before the Rules tab, Rules stands at "+"; only the switch of this device takes it away', () => {
+    const asks = viewsOf([
+      ...surfaces.filter(entry => entry.id !== 'asks'),
+      plugin('asks', { panels: [{ id: 'rules', slot: 'ferret.side', order: 12 }] }),
+    ]);
+    const atPlus = (overrides: Parameters<typeof layoutCandidates>[1]): readonly string[] => {
+      const choice = chooseLayout(layoutCandidates(undefined, overrides), asks.installed);
+      expect(choice.layout.panels['ferret.side']).not.toEqual(DEFAULT_LAYOUT.panels['ferret.side']);
+      return newTabChoices(planFrame(resolveLayout(choice.layout, 'wide'), asks).panels('ferret.side')).map(
+        each => each.label,
+      );
+    };
+    const nav = { items: ['agenda'], hidden: [] };
+    const before = { nav, panels: { 'ferret.side': ['ferret-warden'], 'composer.tools': [] } };
+    expect(atPlus(before)).toEqual(['Rules', 'Warden']);
+    const off = setDeviceOverride(DEFAULT_LAYOUT, before, 'panels.ferret.side-off', 'asks.rules');
+    if (!off.ok) throw new Error(off.error);
+    expect(atPlus(off.overrides)).toEqual(['Warden']);
   });
 
   test('a refused layout falls through and says why', () => {

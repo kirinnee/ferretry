@@ -7,10 +7,11 @@
  * What "hidden" means differs by key and is spelled once here:
  *   - NAV: the layout's `hidden` list. A layout that never names `hidden` lists exactly its `items`, so a place missing
  *     from `items` is hidden; one that names it makes `items` an order and every place not hidden shows.
- *   - TOP BAR and SIDE PANELS: no hidden list; a place the list does not name is hidden.
+ *   - TOP BAR and SIDE PANELS: no hidden list; a place the list does not name is hidden. Except a side panel younger than the list can be
+ *     (`LATER_SIDE_PANELS`): it shows until it is switched off here, which is saved beside the list (`SIDE_OFF`).
  */
 import { type NavCatalogItem, SHELL_ITEMS } from '@ferretry/app';
-import type { Layout } from '../../contract/index.ts';
+import { LATER_SIDE_PANELS, type Layout, SIDE_OFF, withLaterPanels } from '../../contract/index.ts';
 import { listOf } from './layout-model.ts';
 
 /** A place a list may hold. */
@@ -132,6 +133,31 @@ function undisplayed(
 
 const NONE: ReadonlySet<string> = new Set();
 
+const SIDE_PATH = 'panels.ferret.side';
+
+/** The names a list shows: the layout's own, and the side panels younger than it that nobody switched off, where they are offered. */
+function namesOf(layout: Layout, path: ListPath, sources: readonly PlaceSource[]): readonly string[] {
+  const own = listOf(layout, path);
+  if (path !== SIDE_PATH) return own;
+  return listOf(withLaterPanels(layout), path).filter(
+    name => own.includes(name) || sources.some(source => source.id === name),
+  );
+}
+
+const shownIn = ({ layout, sources }: Held, id: string): boolean => namesOf(layout, SIDE_PATH, sources).includes(id);
+
+/** What a save of the side panels says of the younger ones: those switched off, and nothing at all while none is or was. */
+function laterOff(rows: readonly Place[], held: Held | undefined): readonly Change[] {
+  const before = held?.layout.panels[SIDE_OFF];
+  const off = LATER_SIDE_PANELS.filter(({ plugin, id }) => {
+    const row = rows.find(each => each.id === id);
+    const was = before?.includes(`${plugin}.${id}`) === true;
+    // One with no row here (its plugin is off) stays as it was, and a list too full to show it is no word of a person about it.
+    return row === undefined ? was : row.hidden && (was || held === undefined || shownIn(held, id));
+  }).map(({ plugin, id }) => `${plugin}.${id}`);
+  return off.length === 0 && before === undefined ? [] : [{ path: `panels.${SIDE_OFF}`, value: off.join(',') }];
+}
+
 /** The rows of one list key, from the layout and the set of places that key may hold; `absent` names places not drawn here. */
 export function placesOf(
   layout: Layout,
@@ -140,7 +166,7 @@ export function placesOf(
   absent: ReadonlySet<string> = NONE,
 ): readonly Place[] {
   if (isNav(path)) return navPlaces(listOf(layout, path), hiddenOf(layout, path), sources);
-  return listedPlaces(listOf(layout, path), sources).filter(row => !absent.has(row.id));
+  return listedPlaces(namesOf(layout, path, sources), sources).filter(row => !absent.has(row.id));
 }
 
 export interface Change {
@@ -167,7 +193,7 @@ export function changesOf(path: ListPath, rows: readonly Place[], held?: Held): 
   const hidden = rows.filter(row => row.hidden).map(row => row.id);
   if (held !== undefined) {
     let anchor: string | undefined;
-    for (const name of listOf(held.layout, path)) {
+    for (const name of namesOf(held.layout, path, held.sources)) {
       if (!undisplayed(path, name, held.sources, absent)) {
         // A place switched off in this save (it left `items`) cannot be what the next one follows: keep the last one still there.
         const shown = isNav(path) ? (resolve(name, held.sources)?.id ?? name) : name;
@@ -182,7 +208,7 @@ export function changesOf(path: ListPath, rows: readonly Place[], held?: Held): 
       for (const name of hiddenOf(held.layout, path) ?? [])
         if (undisplayed(path, name, held.sources, absent) && !hidden.includes(name)) hidden.push(name);
   }
-  if (!isNav(path)) return [{ path, value: items.join(',') }];
+  if (!isNav(path)) return [{ path, value: items.join(',') }, ...(path === SIDE_PATH ? laterOff(rows, held) : [])];
   return [
     { path, value: items.join(',') },
     { path: hiddenPathOf(path), value: hidden.join(',') },

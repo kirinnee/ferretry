@@ -206,6 +206,9 @@ function seeded(seed: number): () => number {
   };
 }
 
+/** The most names one list of a layout file takes (`LayoutSchema`); the side pane has that many panels to name. */
+const LIST_MAX = 24;
+
 describe('200 random files', () => {
   // A time is fine as a seed: it is only printed and never compared.
   const seed = Number(process.env.FY_LAYOUT_SEED ?? Date.now() % 4294967296);
@@ -223,9 +226,10 @@ describe('200 random files', () => {
       for (let count = Math.floor(random() * 7); count > 0; count -= 1) {
         const slot = pick(slots);
         const ids = [...new Set(declared(slot).map(panel => panel.id))];
-        // A random part of the declared ids, in a random order, sometimes none, sometimes one twice.
+        // A random part of the declared ids, in a random order, sometimes none, sometimes one twice where the list has room for it.
         const some = shuffle(ids).slice(0, Math.floor(random() * (ids.length + 1)));
-        panels[slot] = random() < 0.1 && some[0] !== undefined ? [...some, some[0]] : some;
+        const again = random() < 0.1 && some.length < LIST_MAX ? some.slice(0, 1) : [];
+        panels[slot] = [...some, ...again];
       }
       const items = shuffle([...screens, 'settings', 'daemons']).slice(0, Math.floor(random() * 6));
       const nav = random() < 0.5 ? { items } : { items, hidden: shuffle(screens).slice(0, 3) };
