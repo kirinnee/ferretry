@@ -1,5 +1,4 @@
 import { expect, it } from 'bun:test';
-import { FY_RENDER_SANDBOX_LIMITS as LIMITS } from '@ferretry/app/fy-render';
 import { readFrameMessage } from '../../../../app/running/frame-messages.ts';
 
 it('reads the five things a frame may say', () => {
@@ -26,7 +25,7 @@ it('anything else is nothing: another shape, a key more, a value out of bounds',
     { kind: 'height', height: 16_385 },
     { kind: 'height', height: '20' },
     { kind: 'error', message: 'x' },
-    { kind: 'error', message: 'x'.repeat(LIMITS.messageCharacters + 1), class: 'render' },
+    { kind: 'error', message: 'x'.repeat(10_000), class: 'render' },
   ])
     expect(readFrameMessage(said)).toBeNull();
 });

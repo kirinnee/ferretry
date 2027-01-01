@@ -1,4 +1,4 @@
-import { MousePointerClick, RotateCcw } from 'lucide-react';
+import { MousePointerClick } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { heightKey, recallHeight, rememberHeight } from '../running/height-memory.ts';
@@ -102,7 +102,7 @@ export default function LateInteractive({
             }}
             type="button"
           >
-            <RotateCcw aria-hidden="true" size={12} /> Run again
+            Run again
           </button>
         </p>
       )}

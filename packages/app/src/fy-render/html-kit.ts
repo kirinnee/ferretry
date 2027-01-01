@@ -152,7 +152,7 @@ export const FY_RENDER_HTML_KIT_CLASSES = [
   'fy-range',
   'fy-toggle',
   'fy-field',
-  'fy-card',
+  'fy-plate',
   'fy-row',
   'fy-stack',
   'fy-grid',
@@ -227,7 +227,7 @@ const COMPONENT_CSS = `
 .fy-toggle>input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fy-field{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:4px 10px;font-size:var(--text-sm,13px);color:var(--fg-soft,inherit)}
 .fy-field>output{min-width:3ch;text-align:right;color:var(--fg,inherit);font-variant-numeric:tabular-nums}
-.fy-card{padding:12px;border:var(--border-width,1px) solid var(--border-soft,var(--border));border-radius:var(--radius-md,9px);background:transparent}
+.fy-plate{padding:12px;border:var(--border-width,1px) solid var(--border-soft,var(--border));border-radius:var(--radius-md,9px);background:transparent}
 .fy-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-sm,8px)}
 .fy-stack{display:flex;flex-direction:column;gap:var(--gap-sm,8px)}
 .fy-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:var(--gap-sm,8px)}
