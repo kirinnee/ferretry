@@ -897,6 +897,7 @@ out of the 15-minute "read and mark ended" job; there is no second loop. Code: `
   (`contract/renewal-words.ts`): the next renewal, the last result, and for a Claude login with no renewal token "Needs you to sign in again". A resting login (access token run out, renewal token held:
   status `refresh_due`, reason `access_expired_refreshable`, Claude only) says "Resting. It renews itself when a ferret uses it." and is
   drawn without the warning tone on every surface that shows it (`contract/resting.ts` is the one predicate); Codex keeps "Refresh due".
+  Its last quota stays on the Logins page and in `login list` with its age, for nobody uses it; a window whose refill time has passed since the reading says "refilled since, as far as we know" and no number.
   `nextAt` is when the next renewal is due (after any back-off). The result is held in memory: a restart forgets the last result, not
   the schedule, which is derived from the file every pass.
 - **Declared GAPs**: the refresher adds no read of a credential; it reuses what the existing health pass already read (expiry instant and

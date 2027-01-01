@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { LoginView } from '../../../contract/index.ts';
 import {
   finishSignInLabel,
   hasSharedEmails,
@@ -100,6 +101,36 @@ describe('how a login is worded', () => {
     );
     expect(bars?.map(usageBarText)).toEqual(['5h: 85% used · resets in 2h', 'Week: not measured yet']);
     expect(bars?.[0]?.high).toBe(true);
+  });
+
+  it('keeps the last number of a resting login until its window refills, and says no old number after that', () => {
+    const status = {
+      word: 'refresh_due' as const,
+      label: 'Resting',
+      reason: 'access_expired_refreshable' as const,
+      explanation: 'x',
+      lastCheckInconclusive: false,
+    };
+    const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
+    const words = (usage: LoginView['usage'], over: Partial<LoginView> = {}) =>
+      usageBars(login({ status, usage, ...over }), NOW)?.map(usageBarText);
+    const week = { usedPercent: 99, resetsAt: ago(-50) };
+
+    // Read nine hours ago: the five hours refilled four hours ago, the week did not.
+    expect(words({ at: ago(9), fiveHour: { usedPercent: 18, resetsAt: ago(4) }, weekly: week })).toEqual([
+      '5h: refilled since, as far as we know',
+      'Week: 99% used · resets in 2d',
+    ]);
+    // A reading that named no refill time is believed for as long as the window runs.
+    expect(words({ at: ago(4), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toBe('5h: 18% used');
+    expect(words({ at: ago(6), fiveHour: { usedPercent: 18 }, weekly: week })?.[0]).toContain('refilled since');
+    // Both refilled: the card says so, and is not empty.
+    const both = { at: ago(200), fiveHour: { usedPercent: 18 }, weekly: { usedPercent: 99, resetsAt: ago(1) } };
+    expect(words(both)).toEqual(['5h: refilled since, as far as we know', 'Week: refilled since, as far as we know']);
+    // Nothing was ever read: nothing is said to have refilled.
+    expect(words({ fiveHour: {}, weekly: {} })).toBeUndefined();
+    // A login that is not resting is as it was.
+    expect(words(both, { status: { ...status, word: 'ready' } })?.[1]).toBe('Week: 99% used · resets now');
   });
 
   it('puts the logins that need a sign-in first, once, and leaves a switched-off one in its own group', () => {
