@@ -109,6 +109,7 @@ describe('PacedTurnWatcher, the host sinks it tells a failure through', () => {
     const turn = (second: string) =>
       [
         { harness: 'claude', timestamp: `2026-11-08T${second}.000Z`, kind: 'message', role: 'user', text: '' },
+        { harness: 'claude', timestamp: `2026-11-08T${second}.400Z`, kind: 'message', role: 'assistant', text: '' },
         { harness: 'claude', timestamp: `2026-11-08T${second}.500Z`, kind: 'turn', role: 'system', state: 'completed' },
       ] as const;
     let now = T0;
