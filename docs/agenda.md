@@ -104,7 +104,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    steps of a to-do), the documents of the task, the ferret's own tabs, the topic's pages. **Now** (`item/now-part.tsx`) says, each under its bold name: **Latest update** (`now` without what a box says already), what is
    needed when no box holds it, **What each answer does** (its detail, my pick and why), and **After your answer**, left out when nothing follows. On another tab one short line over the message box says what is asked when no
    box does. **What is shown from elsewhere says so**: the tab
-   of a topic's page or of a task's document has that thing's mark, and "Open topic" or "Open task" on its first line opens the original beside the chat (a page of its own on a phone), and
+   of a topic's page or of a task's document has that thing's mark, and "Open topic", or the icon "Open task", on its first line opens the original beside the chat (a page of its own on a phone), and
    Back brings the item again.
    **An item stored before** opens the same way, and none of its words is lost (`itemWords` in `contract/v2/item-words.ts`, the one function every reader asks): what it is about is the box Context ("My idea" where nobody asked
    for it) and the first paragraph of where it stood the box Where we are; a part that is too long for a box, or no plain paragraph, stands whole in Now, with the context, what it was based on and what was needed, in that
@@ -190,7 +190,7 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **Tab names** are one or two words ("Costs", "Risk plan"): the guide a ferret reads (`core/asks/cli/lib/guide.ts`) says so with two examples. A row that holds more tabs than room scrolls
   sideways (`PageTabs` with `sideways`): by the wheel (only while the row overflows, so a row that fits never takes the page's scroll), by a drag of the mouse and by an arrow at an end that
   is drawn only while more tabs wait beyond it; the tab on show is always scrolled into sight and no name is cut with dots.
-- **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button. In it the item's head, its parts,
+- **Full screen for a document** (a design, a spec, a plan: a tab that is the document itself). The bar over the text has a "Full screen" button; over a document of a task it is an icon beside "Open task", both at the end of the row that names the version. In it the item's head, its parts,
   its row of tabs and, wide, the list of ferrets and the ferret's own side panel give way: one slim bar of 44 px (the page's name and "Back", 44 px high), the text (in the middle, no wider than is good to read; a design with several pages keeps its list of pages beside the text and gets the item's whole measure,
   and its own row of pages stays right under the bar), the answers in one row and the message box. Back is the bar's button, Escape and the phone's back. Going in pushes ONE history
   entry that is marked (`full-entry.ts`; the address does not change, the item's own `fyIndex` stays): every way out of the item (an answer, the arrow keys to the next item, the X)

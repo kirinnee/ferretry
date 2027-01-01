@@ -419,6 +419,21 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await page.emulateMedia({ colorScheme });
       await shot(page, `item-tabs-${width}-${colorScheme}`);
     }
+    // One row over the design: its version, and at the end the two icons, each free to press.
+    const middle = async (what: string): Promise<number> => {
+      const box = await page.locator(what).first().boundingBox();
+      return (box?.y ?? -999) + (box?.height ?? 0) / 2;
+    };
+    const row = await middle('.fy-work-doc__head .kt-badge');
+    for (const icon of ['[data-open-task]', '[data-item-full]']) {
+      expect(Math.abs((await middle(icon)) - row), `${icon} in the row of the version at ${width}`).toBeLessThan(8);
+      expect(await page.locator(icon).innerText(), `${icon} is an icon`).toBe('');
+      const pressable = await page.locator(icon).evaluate(button => {
+        const { x, y, width: wide, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+      });
+      expect(pressable, `${icon} takes a press at ${width}`).toBe(true);
+    }
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
