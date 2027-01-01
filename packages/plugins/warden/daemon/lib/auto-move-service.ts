@@ -2560,7 +2560,7 @@ export class WardenAutoMoveService {
       await this.tell(
         subject,
         `Moving ${sessionId} failed`,
-        `Tried to move it from ${subject.agent}, and the move did not take: ${landed.reason}. It stands on ${landed.on} now, and no card could be drawn.`,
+        `Tried to move it from ${subject.agent}, and the move did not take: ${landed.reason}. It stands on ${landed.on} now, and no question could be drawn.`,
         undefined,
         { kind: 'failed' },
       );
