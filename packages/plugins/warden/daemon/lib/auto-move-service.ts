@@ -823,6 +823,35 @@ export class WardenAutoMoveService {
     });
   }
 
+  /**
+   * A ferret that DIED on a login the Warden struck off (its program ended at its start after a move): it is moved ON, by itself and
+   * through the same checks as a limit move (the owner's hold, the allowed pairs, the hourly cap, a login struck off is no target),
+   * instead of being started again where its login does not start. `not_struck`: its login is not struck off, so the revive goes on
+   * as ever. Anything else that is not a move says why, and the ferret is then NOT started on that login.
+   */
+  async goOn(
+    view: WardenSessionView,
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }> {
+    const subject = subjectOf(view, 'rate_limited');
+    if (subject === undefined) return { kind: 'not_struck' };
+    return await this.exclusive(async () => {
+      const stored = await this.load();
+      const own = (await this.ports.facts()).runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
+      if (own === undefined || !loginFailedNow(stored, own.credential.id, nowMs)) return { kind: 'not_struck' as const };
+      if ((await this.ports.agentOf(subject.id)) !== subject.agent)
+        return { kind: 'held' as const, reason: 'it is no longer on that login' };
+      const memory = observeStay(stored, subject.id, subject.agent, nowMs);
+      const result = await this.guarded(subject, config, memory, nowMs);
+      if (!sameMemory(result.memory, stored))
+        await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
+      return result.moved
+        ? { kind: 'moved' as const }
+        : { kind: 'held' as const, reason: result.refused ?? result.action?.detail ?? 'it was not moved' };
+    });
+  }
+
   /** A round of moves of WORKING ferrets begins: one ferret for each target in it, and none where a ferret was sent a moment ago. */
   async beginWorkingRound(nowMs: number): Promise<void> {
     await this.exclusive(async () => {

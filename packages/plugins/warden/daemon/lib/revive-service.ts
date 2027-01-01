@@ -178,6 +178,16 @@ export interface WardenRevivePorts {
     nowMs: number,
     because: string,
   ): Promise<WardenMoveAttempt>;
+  /**
+   * A ferret that died on a login the Warden struck off (a moved ferret's program ended at its start there): moved on to another
+   * login by itself, never started again where it does not start. `not_struck` is the only answer that lets the revive go on as
+   * ever; `held` says why it was neither moved nor started, and the login's own item already tells the owner. Absent: no such step.
+   */
+  goOn?(
+    view: WardenSessionView,
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<{ readonly kind: 'moved' | 'not_struck' } | { readonly kind: 'held'; readonly reason: string }>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenReviveNotice): Promise<void>;
   /**
@@ -1065,6 +1075,32 @@ export class WardenReviveService {
         },
         revived: false,
       };
+    }
+    // Died on a login that was struck off: not started there again. It is moved on by itself (the login's own item already told the
+    // owner, so no line of its own), or left quietly while nothing can take it, and started as ever once the login is free again.
+    const view = this.ports.goOn === undefined ? undefined : input.fleet.find(entry => entry.config.id === planned.id);
+    if (view !== undefined && planned.login !== undefined) {
+      const went = await this.ports.goOn?.(view, input.config, nowMs);
+      if (went?.kind === 'moved')
+        return {
+          state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+          action: {
+            ...base,
+            outcome: 'done',
+            detail: `Not started again on ${planned.login}, which did not start: moved on to another login instead.`,
+          },
+          revived: false,
+        };
+      if (went?.kind === 'held')
+        return {
+          state,
+          action: {
+            ...base,
+            outcome: 'held',
+            detail: `Not started again on ${planned.login}, which did not start: ${went.reason}.`,
+          },
+          revived: false,
+        };
     }
     if (planned.move && planned.login !== undefined) {
       const moved = await this.proposeMove(planned, planned.login, input);
