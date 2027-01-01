@@ -29,9 +29,11 @@ const oneSpace = (words: string): string => words.trim().replaceAll(/\s+/gu, ' '
 
 /**
  * All of an item that a person reads or can press, as one text to compare: title, boxes, the first text, tabs, steps, sections, fields, the answers with their
- * details, what follows, its links and its topic. Left out: the ferret's pick and its reason (the question stays the same), and a tab an earlier join put there.
+ * details, what follows, its links and its topic. Left out: the ferret's pick and its reason (the question stays the same; {@link pickOf}), and a tab an earlier
+ * join put there. Nothing for a Request: it has an end, says what happens without an answer, and its yes carries something out, so each is its own question.
  */
-const shownOf = ({ row, stored, object }: Side): string => {
+const shownOf = ({ row, stored, object }: Side): string | undefined => {
+  if (object.request_json !== null) return undefined;
   const { page } = stored;
   const last = stored.rounds.at(-1);
   const action = last?.action;
@@ -49,6 +51,14 @@ const shownOf = ({ row, stored, object }: Side): string => {
   ]);
 };
 
+/** The pick a person reads over the answers, and its reason. */
+const pickOf = ({ stored }: Side): { readonly label?: string | undefined; readonly words: string } => {
+  const action = stored.rounds.at(-1)?.action;
+  if (action?.type !== 'choice') return { words: '' };
+  const label = action.options.find(option => option.id === action.recommended)?.label;
+  return { label, words: JSON.stringify([label, action.why]) };
+};
+
 export async function ontoItsTwin(
   ctx: TopicsContext,
   by: string,
@@ -56,27 +66,36 @@ export async function ontoItsTwin(
   asked: NearNew,
 ): Promise<OntoTwin | undefined> {
   const older = (await nearOpen(ctx, by)).filter(item => numberOf(item.id as AskId) < numberOf(made.id));
-  let twin: (typeof older)[number] | undefined;
-  let mine: string | undefined;
+  let twin: { readonly id: string; readonly side: Side } | undefined;
+  let mine: Side | undefined;
   for (const item of older) {
     if (openTwin(asked, [item]) === undefined) continue;
-    mine ??= shownOf(await sideOf(ctx, numberOf(made.id)));
-    if (shownOf(await sideOf(ctx, numberOf(item.id as AskId))) !== mine) continue;
-    twin = item;
+    mine ??= await sideOf(ctx, numberOf(made.id));
+    const shown = shownOf(mine);
+    if (shown === undefined) return undefined;
+    const side = await sideOf(ctx, numberOf(item.id as AskId));
+    if (shownOf(side) !== shown) continue;
+    twin = { id: item.id, side };
     break;
   }
-  if (twin === undefined) return undefined;
+  if (twin === undefined || mine === undefined) return undefined;
   const joined = await joinItems(ctx, by, twin.id as AskId, {
     from: [made.id],
     same: true,
     why: 'the same question, word for word',
   });
   const row = await ctx.deps.store.ask(numberOf(joined.into));
+  // The person reads the pick of the first: a ferret that gave it up is told so, and how to change it.
+  const [picked, then] = [pickOf(mine), pickOf(twin.side)];
+  const pick =
+    picked.words === then.words
+      ? ''
+      : ` There the owner still reads ${then.label === undefined ? 'no pick of yours' : `your pick «${then.label}» and its reason`}, not the new one: fy agenda show ${joined.into} --yaml > f; change recommended and why; fy agenda put ${joined.into} --file f.`;
   return {
     id: joined.into,
     existing: true,
     etag: etagOf(joined.into, row?.version ?? 1),
     topic: topicOf(await objectOf(ctx, numberOf(joined.into))) ?? joined.into,
-    hint: `${askReference(joined.into)} asks this already, word for word, so nothing new stands before the owner: this one is a tab there. Another question after all? fy agenda merge --undo ${made.id}`,
+    hint: `${askReference(joined.into)} asks this already, word for word, so nothing new stands before the owner: this one is a tab there.${pick} Another question after all? fy agenda merge --undo ${made.id}`,
   };
 }

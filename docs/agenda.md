@@ -1360,7 +1360,7 @@ ferret opens one.
 
 A ferret that asks what it has open already, **word for word**, asked it once: the new one is joined into the older one in the same call (`daemon/lib/topics/twin.ts`), it stands whole on a tab
 there, and the answer says which one it is and how to take it back. Word for word is **all a person reads and can press**: title, boxes, text, tabs, steps, sections, fields, the answers with their details, what
-follows, the links and the topic; only the ferret's pick and its reason may differ. One yes never stands for two things, so what differs in one word is another question. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
+follows, the links and the topic. Only the ferret's pick and its reason may differ, and then the answer says that the owner still reads the old pick, and how to change it. A Request (an end, a default, a yes that carries something out) is always its own. One yes never stands for two things, so what differs in one word is another question. A topic with the name of its own open topic is that topic. What only **looks alike** is made, and the answer names the ferret's own other
 one. `--new` (with `--reason "<why>"` when it wants to say why: the reason is the item's first message) says beforehand that it is another one: nothing is compared. A saved
 secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
 

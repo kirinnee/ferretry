@@ -177,8 +177,14 @@ describe('one yes never stands for two questions', () => {
     const again = await post(who, { item: question({ recommended: 'No', why: 'It is late.' }) });
     expect(again).toMatchObject({ id: first.id, existing: true });
     expect(again.hint).toContain('fy agenda merge --undo A');
+    // The owner still reads the first pick: never silently.
+    expect(again.hint).toContain(
+      `still reads your pick «Yes» and its reason, not the new one: fy agenda show ${first.id} --yaml`,
+    );
     // And once more, with the tab the join put there.
-    expect(await post(who, { item: question() })).toMatchObject({ id: first.id, existing: true });
+    const same = await post(who, { item: question() });
+    expect(same).toMatchObject({ id: first.id, existing: true });
+    expect(same.hint).not.toContain('still reads');
   });
 
   test('on another topic it is a second item; one answered already is refused under a new topic too, and no topic is made', async () => {
@@ -195,6 +201,25 @@ describe('one yes never stands for two questions', () => {
     const again = await send('POST', '/v1/agendas', asked, { item: question({ newTopic: 'Merges of today' }) });
     expect(again.status).toBe(400);
     expect(JSON.stringify(jsonBody(await send('GET', '/v1/topics', human)))).not.toContain('Merges of today');
+  });
+
+  test('a Request (an end, a default, a yes that carries something out) is always its own, before and after a plain one of the same words', async () => {
+    const who = asker();
+    const topic = await topicOf(who, 'Merges with an end');
+    const words = { agenda: agenda(topic, 'Merge the relay change', { rounds: [CHOICE] }) };
+    const ends = (minutes: number) => ({
+      ...words,
+      request: {
+        expiresAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+        default: 'deny',
+        problemKey: `merge-${String(minutes)}`,
+        yes: ['one'],
+      },
+    });
+    const made = [await post(who, ends(30)), await post(who, words), await post(who, ends(60))];
+    expect(new Set(made.map(each => each.id)).size).toBe(3);
+    expect(made.map(each => each.existing)).toEqual([undefined, undefined, undefined]);
+    expect(await post(who, words)).toMatchObject({ id: made[1]?.id, existing: true });
   });
 
   test('an agenda in the words of before: another text, context or answer is a second one', async () => {
