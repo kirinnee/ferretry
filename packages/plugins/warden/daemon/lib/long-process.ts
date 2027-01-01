@@ -16,7 +16,7 @@
  * Pure: facts and clock arrive through the arguments.
  */
 
-import { type LivenessSample, meaningfulPaneText } from './liveness.ts';
+import { type LivenessSample, type LongVerdict, meaningfulPaneText } from './liveness.ts';
 
 const MINUTE_MS = 60_000;
 /** The windows between looks, minutes: the first look comes after the first, the next after the second, and so on; the last repeats. */
@@ -67,16 +67,6 @@ export interface LongState {
   /** The ferret's turn state at the last tick (working, your-turn, ...): a change before the first look re-takes the baseline. */
   readonly phase?: string;
 }
-
-/**
- * What the judge says of the command a ferret waits for:
- *  - `working`: a look was taken NOW and read real work. That is movement;
- *  - `waiting`: its first look is still to come, or its newest one read real work and the next is not due. The old "nothing moves" flag
- *    waits for the look, but waiting is NO movement: the quiet clock runs on, so a command a look reads as dead is told as soon as it has
- *    been quiet long enough, and with the true number of minutes, not a whole quiet time later;
- *  - `quiet`: nothing holds the flag back.
- */
-export type LongVerdict = 'working' | 'waiting' | 'quiet';
 
 const verdictOf = (step: LongStep): LongVerdict => {
   if (step.kind === 'sure' || !step.hold) return 'quiet';
