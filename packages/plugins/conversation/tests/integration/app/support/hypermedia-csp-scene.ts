@@ -714,6 +714,43 @@ export function defineCspSuite(slice: CspSlice): void {
         "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
       const PLACE = '.fy-hm-drawing-far';
 
+      /** Counts how often the page itself sets a place, and not the browser. */
+      const COUNT = `(() => {
+        const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        window.__set = 0;
+        Object.defineProperty(Element.prototype, 'scrollTop', { ...own, set(to) { window.__set += 1; own.set.call(this, to); } });
+      })()`;
+
+      it('two in columns are left alone on a page that holds no line while it is put back to its place', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize(PHONE.viewport);
+          await page.evaluate("document.scrollingElement.style.overflowAnchor = 'none'");
+          await page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            `${lines(100)}\n\n${COLUMNS}\n\n${lines(200)}`,
+          );
+          expect(
+            await until(
+              page,
+              "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+              20_000,
+            ),
+          ).toBe(true);
+          await page.evaluate(COUNT);
+          const place = (await page.evaluate(
+            `(() => { window.scrollBy(0, ${LINE} - 100); return Math.round(window.scrollY); })()`,
+          )) as number;
+          expect(await until(page, `document.querySelector('${PLACE}') === null`, 20_000)).toBe(true);
+          await page.waitForTimeout(300);
+          const after = await page.evaluate('({ place: Math.round(window.scrollY), set: window.__set })');
+          expect(after).toEqual({ place, set: 0 });
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+
       for (const [name, size, to, above] of [
         ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
         ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
@@ -753,6 +790,7 @@ export function defineCspSuite(slice: CspSlice): void {
               };
               look();
             }, PLACE);
+            await page.evaluate(COUNT);
             const from = (await page.evaluate(LINE)) as number;
             expect(from).toBeLessThan(-1_000);
             const finger = await page.context().newCDPSession(page);
@@ -761,8 +799,12 @@ export function defineCspSuite(slice: CspSlice): void {
             expect(await until(page, `document.querySelector('${PLACE}') === null`, 10_000)).toBe(true);
             await page.waitForTimeout(500);
             const line = (await page.evaluate(LINE)) as number;
-            const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
+            const { empty, set } = await page.evaluate(() => {
+              const film = window as unknown as { __empty: number; __set: number };
+              return { empty: film.__empty, set: film.__set };
+            });
             expect({ off: Math.abs(line - to) <= 4 ? 0 : line - to, empty }).toEqual({ off: 0, empty: 0 });
+            if (above !== COLUMNS) expect(set).toBe(0);
           } finally {
             await visit.close();
           }
