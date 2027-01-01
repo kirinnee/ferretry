@@ -83,10 +83,10 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
           }),
         };
         const start = async (closedPushes: () => Promise<string | undefined>) =>
-          await accountLaunchParts({ ...deps, closedPushes }).parts({ folder: row.folder } as unknown as Omit<
-            LaunchSpec,
-            'parts' | 'credential'
-          >);
+          await accountLaunchParts({ ...deps, closedPushes }).parts({
+            folder: row.folder,
+            harness: 'claude-code',
+          } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>);
         const launch = start(async () => "/run/it's/closed");
         if (row.account.kind === 'conflict') {
           await expect(launch).rejects.toBeInstanceOf(LaunchRefusal);

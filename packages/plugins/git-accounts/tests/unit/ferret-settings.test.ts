@@ -419,6 +419,47 @@ describe('the renewal over every ferret that runs', () => {
     expect(none.told).toHaveLength(1);
     expect(none.timers).toEqual([]);
   });
+  test.each([
+    ['its own file', true],
+    ['no file that can be used', false],
+  ] as const)(
+    '%s: only a start of Claude has the numbered settings, in every folder, and a move to another harness leaves none',
+    async (_what, file) => {
+      const r = rig(file ? {} : { folder: { isPrivate: async () => false } });
+      const start = async (folder: string, harness: string, servable = true) => {
+        const parts = await accountLaunchParts({
+          settings: r.settings,
+          commonDirectory: fakeCheckouts([linked]),
+          projects: async () => [linked],
+          accounts: async () => [account(1, 'ann')],
+          kit: async () => {
+            if (!servable) throw new Error('no agent');
+            return { socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: true, signing: false };
+          },
+          sshHelper: async () => '/gh/shims/git-ssh',
+        }).parts({ ferret: 'f1', folder, harness } as never);
+        return parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0] ?? {};
+      };
+      const names = (env: Readonly<Record<string, string>>) =>
+        Object.keys(env).filter(name => /COUNT|KEY|VALUE/u.test(name));
+      for (const [folder, servable] of [
+        ['/elsewhere', true],
+        ['/work/app', true],
+        ['/work/app', false],
+      ] as const) {
+        const claude = await start(folder, 'claude-code', servable);
+        // Without an account and without a file a start says nothing to Git at all.
+        if (!file && folder === '/elsewhere') expect(claude).toEqual({});
+        else expect(claude['GIT_CONFIG_COUNT']).toBeDefined();
+        for (const harness of ['dsh', 'codex', 'claude-code', 'dsh']) {
+          const env = await start(folder, harness, servable);
+          // All the same words, and not half of them by one way and half by the other.
+          expect(env['GIT_CONFIG_PARAMETERS']).toBe(claude['GIT_CONFIG_PARAMETERS'] as string);
+          expect(names(env)).toEqual(harness === 'claude-code' ? names(claude) : []);
+        }
+      }
+    },
+  );
   test('a ferret that starts while Git gives no answer: it has the line, so the later look gives it its account without a restart', async () => {
     const r = rig();
     const checkouts = fakeCheckouts([linked], { '/trees/x': '/work/app' });
@@ -431,7 +472,11 @@ describe('the renewal over every ferret that runs', () => {
       kit: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/k', auth: false, signing: false }),
       sshHelper: async () => '/gh/shims/git-ssh',
     };
-    const parts = await accountLaunchParts(deps).parts({ ferret: 'f1', folder: '/trees/x' } as never);
+    const parts = await accountLaunchParts(deps).parts({
+      ferret: 'f1',
+      folder: '/trees/x',
+      harness: 'claude-code',
+    } as never);
     expect(parts).toEqual([{ kind: 'pane-env', plugin: 'git-accounts', env: words(LINE) }]);
     expect(r.files.size).toBe(0);
     const over = renewal({ ...deps, ferrets: async () => ['f1'], workFolder: async () => '/trees/x' });

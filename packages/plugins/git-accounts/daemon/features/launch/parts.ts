@@ -5,7 +5,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitAccountId } from '../../../contract/index.ts';
 import { CHECKOUT_UNREAD, type CheckoutLook, decideAccountForFolder } from '../../lib/account-for-folder.ts';
 import { GUARDED_TRANSPORTS } from '../../lib/closed-pushes.ts';
-import { type GitSetting, settingsBothWays } from '../../lib/git-settings-text.ts';
+import { type GitSetting, settingsBothWays, withoutNumbered } from '../../lib/git-settings-text.ts';
 import { repositoriesBelow } from '../../lib/repositories-below.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 import { type AccountKit, accountSettings, gitEnvironment, noIdentityEnvironment } from './environment.ts';
@@ -176,9 +176,14 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
       const { git, parts, agent, conflict, unread } = await folderGit(deps, spec.folder);
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (conflict !== undefined) throw new LaunchRefusal(claimedBy(conflict));
+      // The sandbox that needs the numbered settings is Claude's; they are poison for a shell that takes their names away.
+      const handed = (given: readonly LaunchPart[]): readonly LaunchPart[] =>
+        spec.harness === 'claude-code'
+          ? given
+          : given.map(part => (part.kind === 'pane-env' ? { ...part, env: withoutNumbered(part.env) } : part));
       const started = await deps.settings?.start(spec.ferret, git, unread);
-      if (started === undefined) return parts;
-      return [
+      if (started === undefined) return handed(parts);
+      return handed([
         ...parts.filter(part => part.kind !== 'pane-env'),
         ...(started.accountGone
           ? [{ kind: 'instruction', id: 'git-accounts-account-gone', text: ACCOUNT_GONE } as const]
@@ -188,7 +193,7 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
           plugin: GIT_ACCOUNTS_PLUGIN,
           env: { ...started.env, ...(agent === undefined ? {} : { SSH_AUTH_SOCK: agent }) },
         },
-      ];
+      ]);
     },
   };
 }

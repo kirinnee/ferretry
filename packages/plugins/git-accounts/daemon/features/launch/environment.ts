@@ -1,13 +1,13 @@
 /**
  * What a ferret in a project linked to a Git account is handed so `git push` and a signed commit work as that account
- * (r9 B4): a signing-only agent socket (the environment names no other) and git's own settings, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
- * `GIT_CONFIG_VALUE_n`. Plain words and paths only. The private key is not here and cannot be got from here: the socket
+ * (r9 B4): a signing-only agent socket (the environment names no other) and git's own settings, in `GIT_CONFIG_PARAMETERS` and
+ * numbered (`settingsBothWays`). Plain words and paths only. The private key is not here and cannot be got from here: the socket
  * can be asked to sign an SSH signature, never to authenticate and never to hand the key over.
  * The real agent is named only to the managed helper, which runs as the same user as the ferret. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
  */
 import type { GitAccount } from '../../../contract/index.ts';
 import { forgeFor } from '../../forges/index.ts';
-import { type GitSetting, gitParameter, numberedSettings } from '../../lib/git-settings-text.ts';
+import { type GitSetting, settingsBothWays } from '../../lib/git-settings-text.ts';
 import type { GpgKit } from '../gpg-keys/signer.ts';
 
 /** What an account's agent and files are called, from the key service. Paths only. */
@@ -95,11 +95,8 @@ export function noIdentityEnvironment(
     ...(account === undefined || gpg === undefined ? {} : { GNUPGHOME: gpg.home }),
     GIT_SSH_COMMAND: NO_IDENTITY_SSH,
   };
-  if (gpg === undefined) {
-    for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
-    env['GIT_CONFIG_PARAMETERS'] = SIGNING_SWITCHES.map(key => gitParameter(key, 'false')).join(' ');
-  }
-  return { ...env, ...numberedSettings(settings) };
+  if (gpg === undefined) for (const key of SIGNING_SWITCHES) settings.push([key, 'false']);
+  return { ...env, ...settingsBothWays(settings) };
 }
 /**
  * What git is told for the account. `kit` is the SSH side (an agent, for pushing or for SSH signing); `gpg` is the
@@ -170,7 +167,7 @@ export function gitEnvironment(
   agent?: { readonly socket: string | undefined },
 ): Readonly<Record<string, string>> {
   const settings = accountSettings(account, kit, gpg, sshHelper, aliases);
-  const env = numberedSettings(settings);
+  const env = settingsBothWays(settings);
   if (kit?.auth && sshHelper !== undefined) env['GIT_SSH_COMMAND'] = word(sshHelper);
   const agentSocket = agent === undefined ? kit?.socket : agent.socket;
   if (agentSocket !== undefined) env['SSH_AUTH_SOCK'] = agentSocket;

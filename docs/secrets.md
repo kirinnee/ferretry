@@ -3740,9 +3740,10 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
 
 - **A ferret that runs gets the account at once, without a restart.** Every ferret has ONE settings file of its own
   (`ferret-<id>.gitconfig` in the plugin's private folder, `0700`, the file `0600`), and its start hands Git one line,
-  `include.path`, at the end of `GIT_CONFIG_PARAMETERS` and, the same words again, as `GIT_CONFIG_COUNT` with its numbered pairs: a sandbox of a
-  harness may put its own `GIT_CONFIG_PARAMETERS` in the place of ours (Claude's does). Ferrets puts both behind a login's or a shell's own settings,
-  so all of theirs stay. Git reads the file at every command. Ferretry writes it at a start and again
+  `include.path`, at the end of `GIT_CONFIG_PARAMETERS`. A ferret of Claude is given the same words a second time, as `GIT_CONFIG_COUNT` with its
+  numbered pairs, for Claude's sandbox puts its own `GIT_CONFIG_PARAMETERS` in the place of ours. No other harness is: a shell that takes every variable with
+  `KEY` in its name away (dsh's always, Codex's when its person asked for it) leaves the count without its names, and Git then stops at every command. Ferrets
+  puts our words behind a login's or a shell's own settings, so all of theirs stay. Git reads the file at every command. Ferretry writes it at a start and again
   whenever a project, a link, an account or a key (a GPG key too) changes, once after the daemon started, and once when a ferret's start is
   through. What could not be told then is asked again after 1, 2, 5, 15 and 60 minutes, and every hour from then on, for
   that ferret alone and by a count of its own: one that stays open for hours holds no new one back. A new ferret in a work tree outside its project's folder that starts while Git gives no answer has the person's own Git
@@ -3778,8 +3779,8 @@ Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a 
   next start. A ferret started before this version has no such line: it needs one restart. A ferret that started without an account has no forbidding
   words, so its file removed by hand means the person's own Git. A ferret with full access can write the file, as it can the person's own Git settings.
 
-- **What the account is, for Git** (in the ferret's settings file; only where that file cannot be written, in the pane's environment as
-  `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, as it was before there were files, and then fixed for the ferret's life). The pane itself gets `SSH_AUTH_SOCK`,
+- **What the account is, for Git** (in the ferret's settings file; only where that file cannot be written, in the pane's environment,
+  the same way as the line, and then fixed for the ferret's life). The pane itself gets `SSH_AUTH_SOCK`,
   the line and `GIT_SSH_COMMAND` (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read from anywhere). The settings: `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
   registered: `gpg.format=ssh`, `user.signingkey=<public key file>`, `gpg.ssh.program=<a small program that names the signing-only socket itself>`, `commit.gpgsign`, `tag.gpgsign`, and

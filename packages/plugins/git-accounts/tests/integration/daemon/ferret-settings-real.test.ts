@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FerretGit, FerretSettings, ferretSettingsName } from '../../../daemon/features/launch/ferret-settings.ts';
+import { accountLaunchParts } from '../../../daemon/features/launch/parts.ts';
 import { REFUSE_TO_SIGN_TEXT, signingProgramText } from '../../../daemon/features/launch/signing-programs.ts';
 import { gitSettingsText } from '../../../daemon/lib/git-settings-text.ts';
 
@@ -204,6 +205,29 @@ describe('one environment for life, and only the file changes', () => {
     expect(f.commit()).toBe('ann <ann@example.com> N');
     await settings.renew(f.id, { kind: 'none' });
     expect(f.commit()).toBe('ann <ann@example.com> N');
+  });
+  test('a shell that takes every variable with KEY in its name away: Git answers for dsh and Codex, where the numbered settings would stop it', async () => {
+    const start = async (harness: string) => {
+      const parts = await accountLaunchParts({
+        settings,
+        commonDirectory: async () => undefined,
+        projects: async () => [],
+        accounts: async () => [],
+        kit: async () => Promise.reject(new Error('never asked')),
+      }).parts({ ferret: `k-${harness}`, folder: base, harness } as never);
+      const env = parts.flatMap(part => (part.kind === 'pane-env' ? [part.env] : []))[0] ?? {};
+      return Object.fromEntries(Object.entries(env).filter(([name]) => !name.includes('KEY')));
+    };
+    const plain = await ferret({ kind: 'none' });
+    for (const harness of ['dsh', 'codex']) {
+      const env = await start(harness);
+      expect(run('git', ['status', '--short'], env, join(base, plain.id)).code).toBe(0);
+      await settings.renew(`k-${harness}`, ann.git);
+      expect(run('git', ['config', 'user.name'], env, join(base, plain.id)).out).toBe('ann');
+    }
+    expect(run('git', ['status', '--short'], await start('claude-code'), join(base, plain.id)).err).toContain(
+      'missing config key GIT_CONFIG_KEY_0',
+    );
   });
   test('both ways at once answer as one of them does', async () => {
     const answers = (one: Awaited<ReturnType<typeof ferret>>) => {

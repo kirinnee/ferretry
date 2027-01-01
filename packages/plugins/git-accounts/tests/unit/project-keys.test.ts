@@ -539,7 +539,7 @@ describe('a project that goes', () => {
 
 describe('a launch gets the project’s key', () => {
   // Each folder has a ferret of its own: what one was given stays with it.
-  const spec = (folder: string) => ({ ferret: folder.replaceAll('/', '-'), folder }) as object;
+  const spec = (folder: string) => ({ ferret: folder.replaceAll('/', '-'), folder, harness: 'claude-code' }) as object;
   const envOf = (parts: readonly LaunchPart[]) =>
     (parts.find(part => part.kind === 'pane-env') as { env: Record<string, string> } | undefined)?.env;
 
@@ -592,7 +592,8 @@ describe('a launch gets the project’s key', () => {
       }
       return file('f1') ?? '';
     };
-    const start = async () => (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app' })) ?? [];
+    const start = async () =>
+      (await world.held.source?.parts({ ferret: 'f1', folder: '/work/app', harness: 'claude-code' })) ?? [];
     expect(Object.keys(envOf(await start()) ?? {})).toEqual(ONE_LINE);
     expect(file('f1')).toBeUndefined();
 
