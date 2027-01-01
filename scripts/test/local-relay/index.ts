@@ -62,6 +62,12 @@ interface Rendezvous {
   readonly object: RendezvousDurableObject;
 }
 
+export interface RelayCount {
+  readonly daemon: { readonly messages: number; readonly bytes: number };
+  readonly client: { readonly messages: number; readonly bytes: number };
+  readonly pings: number;
+}
+
 export interface LocalRelay {
   /** `http://127.0.0.1:<port>`: the directory origin the app is built with. */
   readonly origin: string;
@@ -69,6 +75,10 @@ export interface LocalRelay {
   readonly url: string;
   /** Sessions currently open on the rendezvous, by role. */
   open(): { readonly daemon: number; readonly client: number };
+  /** What came INTO the relay so far, by who sent it: messages (what an operator is billed for) and bytes, and the pings apart. */
+  came(): RelayCount;
+  /** From now on the directory names this address instead of the relay's own: a shaped link in front of it. */
+  advertise(url: string): void;
   /** Ends every client socket from the relay's side (a relay that dropped the phone). */
   stop(): void;
 }
@@ -81,6 +91,7 @@ const trace = (...parts: unknown[]): void => {
 export const startLocalRelay = (): LocalRelay => {
   const rendezvous = new Map<string, Rendezvous>();
   const roles = new Map<ServerWebSocket<Conn>, 'daemon' | 'client'>();
+  const came = { daemon: { messages: 0, bytes: 0 }, client: { messages: 0, bytes: 0 }, pings: 0 };
   let queue: Promise<void> = Promise.resolve();
   const later = (work: () => Promise<void>): void => {
     queue = queue.then(work).catch(() => undefined);
@@ -105,6 +116,7 @@ export const startLocalRelay = (): LocalRelay => {
     return held;
   };
   let server: Server<Conn> | undefined;
+  let advertised: string | undefined;
   for (let port = 7480; port <= 7499 && server === undefined; port += 1) {
     try {
       server = Bun.serve<Conn>({
@@ -114,7 +126,7 @@ export const startLocalRelay = (): LocalRelay => {
           const url = new URL(request.url);
           if (url.pathname === '/v1/default-relay')
             return Response.json(
-              { version: 1, relayUrl: `ws://127.0.0.1:${port}` },
+              { version: 1, relayUrl: advertised ?? `ws://127.0.0.1:${port}` },
               { headers: { 'cache-control': 'no-store', 'access-control-allow-origin': '*' } },
             );
           if (!url.pathname.startsWith('/v1/rendezvous/')) return new Response('not found', { status: 404 });
@@ -139,12 +151,16 @@ export const startLocalRelay = (): LocalRelay => {
           },
           message: (wire, message) => {
             if (message === 'fy-ping') {
+              came.pings += 1;
               const fake = wire.data.fake;
               if (fake !== undefined && wire.data.object !== undefined)
                 wire.data.object.state.lastSeen.set(fake as RelaySocket, new Date());
               wire.send('fy-pong');
               return;
             }
+            const sender = came[new URL(wire.data.url).pathname.endsWith('/daemon') ? 'daemon' : 'client'];
+            sender.messages += 1;
+            sender.bytes += typeof message === 'string' ? message.length : message.byteLength;
             trace(
               'in',
               typeof message === 'string' ? message : message.byteLength,
@@ -184,6 +200,10 @@ export const startLocalRelay = (): LocalRelay => {
       daemon: [...roles.values()].filter(role => role === 'daemon').length,
       client: [...roles.values()].filter(role => role === 'client').length,
     }),
+    came: () => structuredClone(came),
+    advertise: url => {
+      advertised = url;
+    },
     stop: () => void bound.stop(true),
   };
 };
