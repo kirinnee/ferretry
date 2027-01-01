@@ -6964,8 +6964,7 @@ describe('WardenAutoMoveService: a pick that did not take comes back as the same
     // Act: the owner picks; it fails
     const refused = await r.service.approve(first, config(), NOW, 'A1', 'claude-c-wrapper');
     for (const action of r.recorded.afters.splice(0)) action();
-    await new Promise<void>(done => setImmediate(done));
-    await r.sweep(NOW + MINUTE);
+    for (let turn = 0; turn < 30; turn += 1) await new Promise<void>(done => setImmediate(done));
 
     // Assert
     should(typeof refused === 'object' && 'refused' in refused).equal(true);

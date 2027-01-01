@@ -1665,6 +1665,12 @@ export class WardenAutoMoveService {
    * meanwhile, as it does when nowhere qualifies.
    */
   /** The pick that just failed, by ferret: that login is marked in the list when the card comes back, and the reason stands in a line. In memory only: a restart forgets it. */
+  /** The ferret a card was last drawn for, and what it was drawn from: a pick that fails draws the card again from it, for that ferret alone, at once. */
+  private readonly lastCard = new Map<
+    string,
+    { readonly subject: AutoMoveSubject; readonly target: string; readonly because: string; readonly reading?: string }
+  >();
+
   private readonly justFailed = new Map<
     string,
     { readonly login: string; readonly reason: string; readonly count: number; readonly atMs: number }
@@ -1692,6 +1698,12 @@ export class WardenAutoMoveService {
     // read), then the list of logins and the reason are made from what came back. A login the owner took out is never read for this.
     const seen = await this.freshForCard(subject, target, nowMs);
     const readingNow = subject.near === undefined && seen !== undefined ? noFreshReading(target, seen) : reading;
+    this.lastCard.set(subject.id, {
+      subject,
+      target: target.wrapper,
+      because,
+      ...(reading === undefined ? {} : { reading }),
+    });
     const failed = this.justFailed.get(subject.id);
     const failedNow = failed !== undefined && nowMs - failed.atMs < FAILED_SAID_MS ? failed : undefined;
     const logins = seen === undefined ? undefined : this.loginChoices(subject, seen, target, failedNow?.login);
@@ -2039,7 +2051,7 @@ export class WardenAutoMoveService {
     });
     // A pick that did not take: the same card comes back at once with the reason in one line and that login marked "just failed".
     if (result !== 'moved' && result !== 'waiting' && chosen !== undefined)
-      this.cardBack(proposal, askId, chosen, result.refused, nowMs);
+      this.cardBack(proposal, askId, chosen, result.refused, nowMs, config);
     // The owner reads the refusal where they approved it; the lead is told it too, so it knows the move did not happen.
     if (result !== 'moved' && result !== 'waiting')
       await this.toLead(
@@ -2060,7 +2072,14 @@ export class WardenAutoMoveService {
    * The card of a pick that failed is taken back and drawn again at the next look: the reason in one line, the login marked. A moment later, so the
    * answer being applied has ended (its own question stays open meanwhile and shows the refusal where it was pressed).
    */
-  private cardBack(proposal: MoveProposal, askId: string, login: string, reason: string, nowMs: number): void {
+  private cardBack(
+    proposal: MoveProposal,
+    askId: string,
+    login: string,
+    reason: string,
+    nowMs: number,
+    config: WardenConfig,
+  ): void {
     const before = this.justFailed.get(proposal.sessionId);
     this.justFailed.set(proposal.sessionId, {
       login,
@@ -2085,6 +2104,25 @@ export class WardenAutoMoveService {
           }),
           [],
         );
+        // The card comes back at once, drawn for this ferret alone (a sweep is minutes away): the person has just pressed and sits in front of it.
+        const last = this.lastCard.get(proposal.sessionId);
+        if (last === undefined) return;
+        const facts = await this.ports.facts();
+        const target = facts.runtimes.find(runtime => runtime.wrapper === last.target);
+        if (target === undefined) return;
+        const later = nowMs + FAILED_REDRAW_MS;
+        this.limiter.begin();
+        const drawn = await this.propose(
+          last.subject,
+          config,
+          target,
+          await this.load(),
+          later,
+          last.because,
+          last.reading,
+          offWhy(facts, last.subject.agent, target) ?? askedWhy(facts, last.subject.agent, target),
+        );
+        if (!sameMemory(drawn.memory, memory)) await this.ports.ledger.write(drawn.memory, drawn.action === undefined ? [] : [drawn.action]);
       }).catch(() => undefined);
     });
   }
