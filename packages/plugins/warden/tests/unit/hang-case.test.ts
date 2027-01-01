@@ -81,6 +81,13 @@ describe('whether what was told of a ferret still holds', () => {
   });
 });
 
+describe('a hang that only its mark knows of, as just after a restart', () => {
+  it('should still hold while the ferret runs, and never for one that does not', () => {
+    should([stillHangs({}, 'child', true, false, true), stillHangs({}, 'child', true, false)]).eql([true, false]);
+    should(stillHangs({}, 'child', false, false, true)).be.false();
+  });
+});
+
 describe('a sweep that sees a frozen ferret', () => {
   const under = (id: string, parent: string | undefined, more: object = {}) => {
     const base = session({ id });
@@ -131,6 +138,43 @@ describe('a sweep that sees a frozen ferret', () => {
     // Its lead ended: the teller still has the case and ends it with its own one notice, so there is none beside it.
     subject.setFleet([under('child', 'boss', frozen), { ...under('boss', undefined), state: { status: 'completed' } }]);
     await subject.service.run({ force: false });
+    should(subject.raises).eql([]);
+  });
+
+  it('should keep the owner’s item while nobody saw life, though it has no flag, and take it back after', async () => {
+    const key = 'child|warden:ask:agent_frozen';
+    for (const stands of [true, false, 'unread'] as const) {
+      const subject = world(undefined, { notified: { [key]: at(-5) } });
+      const seen: string[] = [];
+      Object.assign(subject.ports, {
+        hangs: {
+          seen: async (ferret: string) => void seen.push(ferret),
+          told: async () => false,
+          stands: async () => {
+            if (stands === 'unread') throw new Error('not read');
+            return stands;
+          },
+        },
+      });
+      subject.setFleet([under('child', undefined), under('boss', undefined)]);
+      subject.seedBoard('child', [escalated('agent_frozen')]);
+      await subject.service.run({ force: false });
+      should(subject.resolved).have.length(stands === false ? 1 : 0);
+      should(Object.keys(subject.state().notified ?? {})).eql(stands === false ? [] : [key]);
+      should(seen).eql([]);
+      subject.setFleet([under('child', undefined, frozen), under('boss', undefined)]);
+      await subject.service.run({ force: false });
+      should(seen).eql(['child']);
+    }
+  });
+
+  it('should leave a hang with the teller that told it, also after a restart and with its lead gone', async () => {
+    const subject = world(undefined);
+    Object.assign(subject.ports, {
+      hangs: { seen: async () => undefined, told: async () => true, stands: async () => true },
+    });
+    await subject.service.run({ force: false });
+    should(subject.asked).have.length(1);
     should(subject.raises).eql([]);
   });
 
