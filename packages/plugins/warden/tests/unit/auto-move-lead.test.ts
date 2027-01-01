@@ -962,6 +962,39 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(JSON.stringify(r.told[0]?.cause)).not.containEql('usage limit');
   });
 
+  for (const [name, extra] of [
+    ['no reset in its state', {}],
+    ['an old reset in its state', { quota: { resetAt: NOW + 5 * HOUR } }],
+  ] as const)
+    it('should tell the lead of a ferret that ENDED on a login that did not start ONCE over five looks, each a sweep and then the revive, ' + name, async () => {
+      // Arrange: the sweep takes the episode of a ferret that is no subject of the look away at every look; the strike of the login stays
+      const r = rig({ facts: async () => nowhere, stops: door().port, ledger: strikeOfA });
+      const dead = { ...named(), state: { status: 'failed', ...extra } } as unknown as WardenSessionView;
+
+      // Act: five looks as the program makes them
+      for (let look = 0; look < 5; look++) {
+        await r.run([dead], config(), NOW + look * MINUTE);
+        await r.service.goOn(dead, config(), NOW + look * MINUTE);
+      }
+
+      // Assert: one key (the login's strike), so the lead's teller sends one letter
+      should(new Set(r.told.map(request => request.causeKey)).size).equal(1);
+      should(r.told.length).be.above(0);
+    });
+
+  it('should tell the lead once also after a restart between two looks: a new service over the same ledger', async () => {
+    const first = rig({ facts: async () => nowhere, stops: door().port, ledger: strikeOfA });
+    const dead = { ...named(), state: { status: 'failed' } } as unknown as WardenSessionView;
+    await first.run([dead], config(), NOW);
+    await first.service.goOn(dead, config(), NOW);
+
+    const second = rig({ facts: async () => nowhere, stops: door().port, ledger: first.ledger() });
+    await second.run([dead], config(), NOW + 2 * MINUTE);
+    await second.service.goOn(dead, config(), NOW + 2 * MINUTE);
+
+    should(new Set([...first.told, ...second.told].map(request => request.causeKey)).size).equal(1);
+  });
+
   it('should raise no stop for a ferret that the Warden moved onto a login that did not start, though the sweep finds it with the limit of its OLD login', async () => {
     // Arrange: claude-a did not start for this ferret (its move there was the strike), and the ferret still reads as cut at a limit
     const door1 = door();

@@ -1610,7 +1610,7 @@ export class WardenAutoMoveService {
             { ...cause, because: says },
             config,
             triedAll,
-            true,
+            `not_started|${standsOn.credential.id}|${memory.loginFailed?.[standsOn.credential.id]?.at ?? ''}`,
           );
         }
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, triedAll);
@@ -3248,9 +3248,13 @@ export class WardenAutoMoveService {
     tried: readonly MoveTargetTried[] = [],
     /** The ladder already has this ferret as a stop (an ended login's own): no line to the lead besides. */
     stopReported = false,
-    /** The login's own item tells the owner: no stop and no notice of the ferret's own, the lead alone hears. */
-    ownerQuiet = false,
+    /**
+     * The login's own item tells the owner: no stop and no notice of the ferret's own, the lead alone hears, once for THIS key (the
+     * strike of the login, which the ledger keeps: an episode of the ferret is taken away at every sweep for a ferret that is no subject).
+     */
+    leadKey?: string,
   ): Promise<AutoMoveMemory> {
+    const ownerQuiet = leadKey !== undefined;
     let next = memory;
     // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
     // `learnReset` before any guard): `recordEpisode` leaves everything else as it was.
@@ -3304,7 +3308,7 @@ export class WardenAutoMoveService {
     if (stop === 'reported' || stopReported) return next;
     if (this.ports.lead === undefined) return next;
     await this.ports
-      .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
+      .lead({ sessionId: subject.id, causeKey: leadKey ?? `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
       .catch(() => undefined);
     return next;
   }
@@ -3318,8 +3322,8 @@ export class WardenAutoMoveService {
     cause: LeadCause,
     config: WardenConfig,
     tried: readonly MoveTargetTried[] = [],
-    /** The owner is told by the login's own item: only the lead hears of it. */
-    ownerQuiet = false,
+    /** The owner is told by the login's own item: only the lead hears of it, once for this key. */
+    leadKey?: string,
   ): Promise<Considered> {
     const held = this.hold(subject, memory, nowMs, 'no_target', detail);
     const next = await this.reportExhausted(
@@ -3332,7 +3336,7 @@ export class WardenAutoMoveService {
       cause,
       tried,
       false,
-      ownerQuiet,
+      leadKey,
     );
     return { ...held, memory: next };
   }
