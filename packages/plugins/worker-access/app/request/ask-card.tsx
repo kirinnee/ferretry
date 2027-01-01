@@ -4,6 +4,8 @@
  *
  * ONE PROMPT, AFTER THE PRESS. The worker draws a number, this page signs what it shows, and the worker itself says whether it holds. A worker
  * that is away can not, so there is no Allow then, and it is said.
+ *
+ * THE TIME STANDS ON THE BUTTON. The buttons are always in sight, and what stands above them may be longer than a phone.
  */
 import { RequestButtons, type RequestCardHooks } from '@ferretry/app';
 import { ActionRow, Button, SegmentedChoice } from '@ferretry/app/ui';
@@ -112,6 +114,11 @@ export function AskCard({ ask, ends = [], onYes, onNo, hooks }: AskCardProps) {
         <Fact name="What it reaches, in your words">{worker.reaches === '' ? NO_WORDS : worker.reaches}</Fact>
         <Fact name={`${ferretName} writes`}>“{ask.why}”</Fact>
       </dl>
+      {ends.length === 0 ? null : (
+        <p className="m-0 text-cell text-warn" data-worker-yes-ends="">
+          {ferretName} has {allowsNamed(ends)} there now. A yes to this ends them at once.
+        </p>
+      )}
       {taken === null ? (
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className="text-meta text-faint">For how long</span>
@@ -126,11 +133,6 @@ export function AskCard({ ask, ends = [], onYes, onNo, hooks }: AskCardProps) {
         </div>
       ) : null}
       <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5 text-cell text-muted">
-        {ends.length === 0 ? null : (
-          <li className="text-warn" data-worker-yes-ends="">
-            {ferretName} has {allowsNamed(ends)} there now. A yes to this ends them at once.
-          </li>
-        )}
         <li>What they change stays after the time ends.</li>
         <li>
           Only {ferretName} and the ferrets it starts. You can read every command later
@@ -176,7 +178,7 @@ export function AskCard({ ask, ends = [], onYes, onNo, hooks }: AskCardProps) {
                   type="button"
                   variant="primary"
                 >
-                  Allow with passkey
+                  Allow for {spanWords(minutes)} with passkey
                 </Button>
               ) : undefined
             }

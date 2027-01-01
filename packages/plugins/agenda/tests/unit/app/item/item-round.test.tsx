@@ -380,48 +380,28 @@ describe('an item on the ask page', () => {
     expect(root.querySelector('[data-item-full]'), 'Now is not a document').toBeNull();
   });
 
-  it('on another tab the card says what is asked and the answers stay; where no card says it, one short line at the foot does; what a Got it asks is nothing', async () => {
-    const { root } = await open(saying(choicePage(), {}));
-    await click(root, '[data-item-tab="notes"]');
-    expect(pane(root, 'now').hidden).toBe(true);
-    expect(root.querySelector('[data-item-card="What I need from you"]')?.textContent).toContain(
-      'Pick the gate colour.',
-    );
-    expect(root.querySelector('[data-dock-asked]')).toBeNull();
-    expect(root.querySelectorAll('.fy-ask-foot [data-answer]')).toHaveLength(2);
-    await mounted?.unmount();
+  it('on another tab the foot holds the answers alone: what is asked is read over the tabs and in "Now"', async () => {
     const three = ['Premise', 'Risk', 'Decided before'].map(label => ({ label, text: `About the ${label}.` }));
-    const full = await open(
-      saying(choicePage({ overview: three, need: undefined }), { whereWeAre: 'It is dry.\n\nPick the gate colour.' }),
-    );
-    const line = () => full.root.querySelector('[data-dock-asked]')?.textContent;
-    expect(line()).toBeUndefined();
-    await click(full.root, '[data-item-tab="notes"]');
-    expect(line()).toStartWith('Pick the gate colour.');
-    await click(full.root, '[data-item-tab="item:now"]');
-    expect(line()).toBeUndefined();
-    await mounted?.unmount();
-    const note = await open(agendaOf(choicePage({ type: 'got-it', need: 'Look at it.' }), { type: 'got-it' }));
-    await click(note.root, '[data-item-tab="notes"]');
-    expect(note.root.querySelector('[data-dock-asked]')).toBeNull();
+    for (const page of [choicePage(), choicePage({ overview: three, need: undefined })]) {
+      const { root } = await open(saying(page, { whereWeAre: 'It is dry.\n\nPick the gate colour.' }));
+      await click(root, '[data-item-tab="notes"]');
+      expect(pane(root, 'now').hidden).toBe(true);
+      const foot = root.querySelector('.fy-ask-foot');
+      expect(foot?.querySelectorAll('[data-answer]')).toHaveLength(2);
+      expect(foot?.textContent).not.toContain('Pick the gate colour.');
+      expect(foot?.textContent).not.toContain('→');
+      await click(root, '[data-item-tab="item:now"]');
+      expect(root.textContent).toContain('Pick the gate colour.');
+      await mounted?.unmount();
+    }
   });
 
-  it('answers that stand in "Now" are one press away from another tab', async () => {
+  it('answers that stand in a tab are no line at the foot of another', async () => {
     const { root } = await open(
       agendaOf(longPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] }), LONG_FORM),
     );
-    const way = (page: HTMLElement) => page.querySelector('[data-dock-asked-way]')?.textContent;
-    expect(way(root)).toBeUndefined();
     await click(root, '[data-item-tab="notes"]');
-    expect(way(root)).toBe('Answer →');
-    await click(root, '[data-dock-asked-way]');
-    expect(openTab(root)).toBe('Now');
-    await mounted?.unmount();
-    // Those of a to-do stand in its own tab.
-    const todo = await open(agendaOf(todoPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] })));
-    await click(todo.root, '[data-item-tab="notes"]');
-    await click(todo.root, '[data-dock-asked-way]');
-    expect(openTab(todo.root)).toBe('To do');
+    expect(root.querySelector('.fy-ask-foot')?.textContent).toBe('');
   });
 
   it('a to-do has its steps in the tab "To do"; "Now" says how many are done and leads there', async () => {

@@ -8044,6 +8044,7 @@ int	0.0	packages/plugins/warden/tests/integration/trusted-prompt-folder.test.ts
 int	0.2	packages/plugins/warden/tests/integration/wait-list.test.ts
 int	0.0	packages/plugins/warden/tests/integration/work-folders-adapter.test.ts
 int	10.3	packages/plugins/warden/tests/integration/worktree-trash-proof.test.ts
+int	5.0	packages/plugins/worker-access/tests/integration/app/ask-card.visual.test.ts
 int	11.0	packages/plugins/worker-access/tests/integration/app/yes-in-chrome.test.ts
 int	0.0	packages/plugins/writing/tests/integration/announce-on-disk.test.ts
 int	0.0	packages/plugins/writing/tests/integration/config-on-disk.test.ts

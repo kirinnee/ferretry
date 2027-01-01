@@ -38,12 +38,15 @@ export async function readConversationPage(
   query: ConversationQuery,
   press: ReadPress = {},
 ): Promise<ConversationPage> {
-  const { max = 50, ...place } = query;
+  const { max = 50, newest, ...place } = query;
   const raw = await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
     params: { ferretId },
-    query: { ...place, max: String(max) },
+    query: { ...place, max: String(max), ...(newest === true ? { newest: 'true' } : {}) },
     ...press,
   });
+  // A machine that does not know `newest` answers with what follows the row; only the newest page says what is below it.
+  const last = newest === true ? PageSchema.safeParse(raw) : undefined;
+  if (last?.success === true) return { ...last.data, newest: true };
   if (query.after !== undefined || query.afterId !== undefined) {
     const page = DownSchema.parse(raw);
     return { rows: page.rows, next: page.next, head: page.head, below: page.above === 'more' ? 'more' : 'start' };
