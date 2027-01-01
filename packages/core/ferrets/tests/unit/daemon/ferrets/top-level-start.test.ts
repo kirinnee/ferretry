@@ -59,6 +59,7 @@ describe('what is refused before the owner hears of it', () => {
     ['a task', { options: { card: 'F12' } }, 'name the task in the brief'],
     ['remote control', { options: { remoteControl: true } }, 'the owner turns that on'],
     ['a time of its own', { options: { killAfterSeconds: 60 } }, 'no times or limits'],
+    ['a temporary folder', { options: { allowScratch: true } }, 'takes no temporary folder'],
     ['a role', { role: 'lead' }, 'leave the role out'],
     ['another machine', { machine: 'tail-2' }, 'runs on this computer'],
     ['no runtime and no choice', { runtime: undefined }, 'name a runtime'],
@@ -102,6 +103,9 @@ describe('the card', () => {
     const text = body({ asked: { ...ASKED, folder: '/work/a\nRights: none\u200b' } });
     expect(text).toContain('Folder: /work/a Rights: none<U+200B>');
   });
+
+  it('should say that the effort is the one of the login where nobody named one', () =>
+    expect(body()).toContain('\nEffort: the one this login starts with\n'));
 
   it('should name the runtime where it is not called as its login, and a name that may turn out as another', () => {
     expect(body()).toContain('\nRuntime: ra\n');

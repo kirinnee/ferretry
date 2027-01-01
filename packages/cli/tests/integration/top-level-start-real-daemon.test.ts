@@ -180,6 +180,7 @@ describe('a ferret asks for a top-level ferret', () => {
     // The yes runs as the owner: a task would change hands with nobody having read it.
     expect(await bad('--runtime', 'ra', '--task', 'F12', ...WHY, 'x')).toContain('takes no task');
     expect(await bad('--runtime', 'ra', '--rc', ...WHY, 'x')).toContain('no remote control');
+    expect(await bad('--runtime', 'ra', '--allow-scratch', ...WHY, 'x')).toContain('no temporary folder');
     const other = { folder: daemon.home, prompt: 'x', runtime: 'ra', parent: OTHER.id };
     const mismatch = await daemon.call('POST', '/v1/ferrets', other, {
       authorization: `Bearer ${daemon.tokenOf(ASKER.id)}`,

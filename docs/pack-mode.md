@@ -462,7 +462,7 @@ start, and the command raises **one Request** for it, by the same way every refu
   model is held, and a press starts it on another login that serves it when the first one is full by then.
 - **Nothing of it is hidden.** Every option of a start has a line on the Request, stands in its fold with the call (label, purpose, where it compacts),
   or is refused before the owner is asked: a task (the yes is the owner's, so it would change hands as their own act), a role, files, flags of the
-  agent program, remote control, another machine and times of its own.
+  agent program, remote control, a temporary folder, another machine and times of its own.
 - **Fast mode** costs more, so it has a line of its own when the ferret asked for it (`--fast`). Where it did not, the new ferret starts without it,
   also on a login that has it saved as on.
 - **It runs as the person who pressed**, behind the same rights, passkey and folder rules as their own start; the security log names them, and the

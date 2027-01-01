@@ -72,7 +72,10 @@ const OPTION_FIELDS: Readonly<Record<keyof StartOptions, Place>> = {
   label: 'fold',
   purpose: 'fold',
   compactAt: 'fold',
-  allowScratch: 'fold',
+  // Off is what the command sends by itself.
+  allowScratch: {
+    no: 'a start that waits for a yes takes no temporary folder: what stands in one goes when it is cleaned',
+  },
   // The yes runs as the owner, so a task would change hands as the owner's own act, whoever holds it.
   card: { no: 'a start that waits for a yes takes no task: name the task in the brief' },
   harnessFlags: {
@@ -171,7 +174,7 @@ function startText({ asked, settled, asker, lead, project, secure }: TopLevelFac
     ['Login', settled.open ? `${login ?? 'the one with room'}, or another one with room when you press` : login],
     ['Runtime', settled.open || settled.runtime === login ? undefined : settled.runtime],
     ['Model', settled.model === undefined ? 'the one this login starts with' : settled.model],
-    ['Effort', settled.effort],
+    ['Effort', settled.effort ?? 'the one this login starts with'],
     ['Fast mode', options?.fast === true ? 'on, which can cost more' : undefined],
     ['Kind', 'interactive: it stays, and you talk with it'],
     [
