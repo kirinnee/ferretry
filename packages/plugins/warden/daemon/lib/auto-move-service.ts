@@ -40,7 +40,7 @@ import {
   wordsIfCut,
 } from './auto-move-near.ts';
 import { BreakPassedError, WORKING_ROUND_EVERY_MS, workingMoveNote } from './auto-move-working.ts';
-import type { AgentJob, FleetRuntimeView, PackFleetFacts } from './foreign.ts';
+import { type AgentJob, clipAtWord, type FleetRuntimeView, type PackFleetFacts } from './foreign.ts';
 import {
   type AutoMoveMemory,
   type AutoMoveSessionMemory,
@@ -75,6 +75,9 @@ import {
   withoutStoppedJobs,
   withSession,
   withStoppedJobs,
+  loginFailedNow,
+  withLoginFailed,
+  withoutLoginFailed,
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
 import { dayTimeOf, instantMs, isoFromMs, pacificOf, resetKey } from './time.ts';
@@ -1323,7 +1326,9 @@ export class WardenAutoMoveService {
           ? withoutTerminal(ranked.ready, facts)
           : nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, this.nearPlaced);
       const failed = failedTargets(memory, subject);
-      const untried = ready.filter(runtime => !hasFailed(failed, runtime));
+      // A login a move landed on and failed on stays out for every ferret for an hour: the Warden sends nobody there by itself.
+      const struckOff = (runtime: FleetRuntimeView): boolean => loginFailedNow(memory, runtime.credential.id, nowMs);
+      const untried = ready.filter(runtime => !hasFailed(failed, runtime) && !struckOff(runtime));
       // A marked target with a fresh number comes first (and the spread is among THEM): one login whose number stays old, because its
       // read fails, must neither hold the others back (the pause below) nor be picked for the room its old number shows (a question).
       // Near the limit the target was already judged by its OWN 90 s rule (`nearTargets`): usableNow's 30 s rule would put a marked login
@@ -1339,7 +1344,7 @@ export class WardenAutoMoveService {
       if (subject.near !== undefined && usable.length === 0) {
         const markedWaiting = markedPairs(
           nearTargets(withoutTerminal(ranked.ready, facts), facts, subject, config, new Set()).filter(
-            runtime => !hasFailed(failed, runtime),
+            runtime => !hasFailed(failed, runtime) && !struckOff(runtime),
           ),
           facts,
           subject.agent,
@@ -1369,7 +1374,10 @@ export class WardenAutoMoveService {
                 facts,
                 wave?.placed ?? this.lookPlaced,
               )
-            : untriedFirst(ready, failed)[0];
+            : untriedFirst(
+                ready.filter(runtime => !struckOff(runtime)),
+                failed,
+              )[0];
       if (first === undefined) {
         // (A marked login that took another ferret in this sweep, or whose number is only too old for the minute, is a wait for the
         // next look, not "no room": that is decided above, before any login is picked.)
@@ -2833,8 +2841,16 @@ export class WardenAutoMoveService {
     } catch (error) {
       // A DEFINITE refusal takes exactly this one count out of the ledger as it stands NOW (never a copy from before the move); a time-out
       // or any other end is not known to be clean, so the count stays (a move counted that was not made costs an hour; two moves cost more).
-      if (yes?.resume !== undefined && nothingMoved(error)) await this.markMaking(subject.id, undefined);
-      const own = nothingMoved(error) ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
+      // WHERE THE FERRET STANDS says whether the move landed, whatever the error is called: the port answers a refusal ("the ferret was relaunched, but
+      // its new turn could not be typed") also for a move that DID happen. Read before anything is taken back.
+      const standsOn = await this.ports.agentOf(subject.id).catch(() => undefined);
+      // Where it stands could not be read after the pane was let go: that is "not known", never "did not land", so the login is left alone as if it had.
+      const landedNow =
+        standsOn === undefined
+          ? error instanceof MovePreflightRefusal && error.paneLetGo
+          : standsOn === target.wrapper;
+      if (yes?.resume !== undefined && nothingMoved(error) && !landedNow) await this.markMaking(subject.id, undefined);
+      const own = nothingMoved(error) && !landedNow ? withoutMove(counting, subject.id, isoFromMs(nowMs)) : counting;
       const start = ownEntryOn(await this.load(), own, subject.id);
       // The callers write only an answer that differs from what they held before the move, so the ledger is written here, once.
       await this.ports.ledger.write(start);
@@ -2867,19 +2883,24 @@ export class WardenAutoMoveService {
         return { memory: notNow, moved: false };
       }
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
-      const rotate = !approved && anotherLoginMayTakeIt(error);
+      // A move that LANDED and failed is no "try the next login": the ferret stands dead on the new login, and it is told to the owner.
+      const rotate = !approved && !landedNow && anotherLoginMayTakeIt(error);
       let next = rotate
         ? failedOnto(start, subject, target, nowMs, config)
         : retryableMoveRefusal(error)
           ? retryLater(start, subject, nowMs, config, approved ? target.wrapper : undefined)
           : withSession(start, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+      // That login is no target of the Warden's own moves for an hour, for every ferret (a person may still pick it).
+      if (landedNow) next = withLoginFailed(next, target.credential.id, clipAtWord(failureMessage(error), 160), nowMs);
       // Unknown (the logins could not be read) is not "none left": it says nothing and the next sweep rotates on.
       const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject)) : false;
       // Refused for good (the conversation cannot be resumed on another login): the harness's own sentence, whole, is the reason.
       const never = moveNeverSucceeds(error);
-      const detail = never
-        ? failureMessage(error)
-        : `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
+      const detail = landedNow
+        ? `Moved it from ${subject.agent} to ${target.wrapper} because ${because}, but ${target.wrapper} did not start: ${failureMessage(error)}. It stands on ${standsOn ?? 'another login'} now and does not work. The Warden sends no ferret to ${target.wrapper} for an hour.`
+        : never
+          ? failureMessage(error)
+          : `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
       // The owner, and the lead, hear of it only when no other login is left to try: once an episode.
       const exhausted = another === false;
       const failure: LeadCause = {
@@ -2937,7 +2958,7 @@ export class WardenAutoMoveService {
       stay: sessionMemory(memory, subject.id).stay,
       ...(subject.near === undefined || owed.length === 0 ? {} : { stoppedJobs: owed }),
     }));
-    const moved = observeStay(counted, subject.id, target.wrapper, nowMs);
+    const moved = withoutLoginFailed(observeStay(counted, subject.id, target.wrapper, nowMs), target.credential.id);
     // Its lead may wait for what one of those jobs would have made. It alone hears it: the owner has the row under Recent actions.
     if (stopped.length > 0)
       await this.toLead(
@@ -3104,7 +3125,8 @@ export class WardenAutoMoveService {
       recorded?.phase === 'intent' ? choice.ready.find(runtime => runtime.wrapper === recorded.to) : undefined;
     const failed = failedTargets(memory, subject);
     const available = withoutTerminal(choice.ready, wave.facts);
-    const untried = available.filter(runtime => !hasFailed(failed, runtime));
+    const struckOff = (runtime: FleetRuntimeView): boolean => loginFailedNow(memory, runtime.credential.id, nowMs);
+    const untried = available.filter(runtime => !hasFailed(failed, runtime) && !struckOff(runtime));
     // As at a limit: a marked target with a fresh number first, so a login whose read fails never takes the ferret's place in the spread.
     const usable = usableNow(untried, wave.facts, subject.agent);
     const yesTo = memory.loginYes?.[loginYesKey(subject.agent, episodeOf(subject, nowMs))]?.to;
@@ -3116,7 +3138,10 @@ export class WardenAutoMoveService {
         ? pickSpread(usable, wave.facts, wave.placed)
         : untried.length > 0
           ? pickSpread(untried, wave.facts, wave.placed)
-          : untriedFirst(available, failed)[0]);
+          : untriedFirst(
+              available.filter(runtime => !struckOff(runtime)),
+              failed,
+            )[0]);
     if (target !== undefined) return { target };
     // Nowhere to go: left where it is, and found again when its login is signed in again (`restoreParked`).
     // Parked once: its first instant stands, so a standing wait never rewrites the ledger every sweep.
