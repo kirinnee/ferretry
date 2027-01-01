@@ -2,6 +2,7 @@
  * Read this daemon's quota rows once, again when Usage says a login was paused or resumed, and again every five minutes while
  * mounted (the daemon collects every five minutes), so a page left open does not let its reading go old by itself. A read that
  * fails AFTER one succeeded keeps the last rows and their time: the reading is then as old as it is, and the tiles say so.
+ * Rows this device kept from an earlier opening are no such read: they stay too, and the failure is said beside them.
  *
  * `settled` says the FIRST read has finished, however it ended (answered, failed, or Usage is off): until then the rows are
  * only the empty start, and a page that orders or fills from them would be ordering from nothing. Quota is optional, so a read
@@ -28,20 +29,32 @@ export const useUsageRows = (client: LiveRuntimesClient): UsageReading => {
   const [read, setRead] = useState<UsageReading>({ ...NO_USAGE, settled: false });
   useEffect(() => {
     let live = true;
+    /** Whether the machine itself has answered since this page was opened. */
+    let heard = false;
     // Quota is optional: past this the runtimes are drawn without it, and an answer that comes later is still taken.
     const giveUp = setTimeout(
       () => setRead(held => (held.settled ? held : { ...held, settled: true })),
       USAGE_FIRST_READ_MS,
     );
     const load = (): void => {
+      const showKept = (kept: UsageRows): void => {
+        if (!live) return;
+        clearTimeout(giveUp);
+        // Nothing kept is newer than what is shown already.
+        setRead(held => (held.at === null ? { ...kept, settled: true } : held));
+      };
       const show = (next: UsageRows): void => {
         if (!live) return;
         clearTimeout(giveUp);
+        if (next.error === null) heard = true;
+        const said = heard ? null : `${next.error} The numbers shown are the last ones this device read.`;
         setRead(held =>
-          next.error !== null && held.error === null && held.at !== null ? held : { ...next, settled: true },
+          next.error !== null && held.at !== null
+            ? { ...held, error: said, settled: true }
+            : { ...next, settled: true },
         );
       };
-      void keptFirst(client, readUsageRows, show).then(show);
+      void keptFirst(client, readUsageRows, showKept).then(show);
     };
     load();
     const stops = [client.subscribe?.(LoginPaused, load), client.subscribe?.(LoginResumed, load)];

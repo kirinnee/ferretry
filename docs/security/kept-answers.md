@@ -29,8 +29,9 @@ values: an old one would look like a change somebody forgot to save. So that vie
 **It goes** in the same step as the held reads: when the machine is unpaired, forgotten, removed or paired again, when it refuses this
 device or is not the machine paired, and when the standing of a plugin there changes. One answer goes alone when the machine says that this
 device may not read it or that the thing is gone, and when something at its address was changed from here: a read of that address that was
-under way beside the change is not kept either. A read that fails for another reason leaves the old answer on the screen, and the page says that it could
-not be read again.
+under way beside the change is not kept either. (An address asked with a question behind it, like `?names=1`, is another answer: the change
+does not take it along, and the page that made the change asks for it anew.) A read that fails for another reason leaves the old answer on
+the screen, and the page says that it could not be read again.
 
 **Bounded per machine** (`packages/app/src/kept/kept-answers.ts`): 256 answers and 8 million characters in the page, the longest unread go
 first; an answer over 512 thousand characters is not kept, and an older copy of it goes. On the device the bounds of the held reads hold.

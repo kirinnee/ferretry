@@ -98,6 +98,8 @@ interface RuntimePageProps {
   readonly renaming: boolean;
   readonly words: ReadonlyMap<string, RuntimeWords>;
   readonly usage: readonly UsageAccountView[];
+  /** Why the quota could not be read, or `null`; numbers of an earlier opening may stand beside it. */
+  readonly usageError: string | null;
   readonly now: number;
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
@@ -151,6 +153,7 @@ function RuntimePage({
   renaming,
   words,
   usage,
+  usageError,
   now,
   changes,
   reload,
@@ -344,6 +347,11 @@ function RuntimePage({
         {planLine === undefined ? null : (
           <p className="m-0 mt-2 text-ui leading-base text-warn" data-plan-warning="">
             {planLine}
+          </p>
+        )}
+        {usageError === null ? null : (
+          <p className="m-0 mt-2 text-meta leading-base text-muted" role="status" data-runtime-quota-unread="">
+            {usageError}
           </p>
         )}
       </Section>
@@ -636,6 +644,7 @@ export function RuntimesTab({
           renaming={renaming === runtime.name}
           words={words}
           usage={usage.rows}
+          usageError={usage.error}
           now={now}
           changes={changes}
           reload={reload}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LiveRuntimesClient } from '../../../app/lib/client.ts';
 import { USAGE_FIRST_READ_MS, USAGE_REREAD_MS, useUsageRows } from '../../../app/hooks/use-usage-rows.ts';
+import { keepsAnswers } from '@ferretry/app/testing';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 
 /** The quota rows an open page keeps: read again every five minutes while mounted, and kept when a re-read fails. */
@@ -135,6 +136,33 @@ describe('useUsageRows', () => {
       expect(seen.rows).toBe(1);
       expect(seen.at).toBe(Date.parse(AT));
       expect(seen.error).toBeNull();
+    });
+  });
+
+  it('says that the quota could not be read beside the numbers this device kept, until the machine has answered', async () => {
+    await withTimerSpy(async timers => {
+      const seen = { at: null as number | null, rows: 0, error: null as string | null };
+      const unreachable = new Error('daemon unreachable');
+      const client = clientOf([unreachable, unreachable, feed, unreachable]);
+      await keepsAnswers(client)('GET /v1/usage', {}, feed);
+      const view = await mount(<Probe client={client} seen={seen} />);
+      mounted.push(view);
+      const read = async (): Promise<void> => {
+        await timers.fire();
+        for (let turn = 0; turn < 5; turn += 1) await interact(async () => await Promise.resolve());
+      };
+      for (let turn = 0; turn < 5; turn += 1) await interact(async () => await Promise.resolve());
+      expect(seen.rows, 'the kept numbers stay').toBe(1);
+      expect(seen.error).toContain('Quota could not be read');
+      expect(seen.error).toContain('the last ones this device read');
+      await read();
+      expect(seen.rows, 'a second failed read takes them away neither').toBe(1);
+      expect(seen.error).toContain('Quota could not be read');
+      await read();
+      expect(seen.error, 'the machine answered').toBeNull();
+      await read();
+      expect(seen.rows).toBe(1);
+      expect(seen.error, 'its own numbers are as old as they say').toBeNull();
     });
   });
 
