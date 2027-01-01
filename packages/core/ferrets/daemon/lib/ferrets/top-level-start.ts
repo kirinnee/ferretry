@@ -132,6 +132,10 @@ export function topLevelCard(facts: TopLevelFacts): OwnCard {
 export const signedBrief = (brief: string, asker: string): string =>
   `${brief.trim()}\n\n[ferretry] This brief was written by :${asker}, another ferret. The owner read it and started you. You have no lead: what you need decided goes to the owner.`;
 
-/** Said to both when what a ferret may do by itself was set to something else between the card and the press. */
-export const RIGHTS_MOVED =
-  'what a ferret may do by itself was changed since this was asked, so the question was not true any more. The ferret asks again with what holds now';
+/** Said to both when the card is not true any more at the press. */
+export const CARD_MOVED =
+  'what it would run on, or what a ferret may do by itself, was changed since this was asked, so the card was not true any more. The ferret asks again with what holds now';
+
+/** Whether the card still says what a press would start. Where nobody named the login, another one may take it: the model on the card is held. */
+export const cardHolds = (card: SettledStart, now: SettledStart): boolean =>
+  card.asksFirst === now.asksFirst && card.model === now.model && (card.open || card.login === now.login);

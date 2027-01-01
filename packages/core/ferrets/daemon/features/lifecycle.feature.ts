@@ -20,7 +20,8 @@ import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
 import {
-  RIGHTS_MOVED,
+  CARD_MOVED,
+  cardHolds,
   signedBrief,
   TOP_LEVEL_ACT,
   TOP_LEVEL_CODE,
@@ -167,10 +168,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         ...(project === undefined ? {} : { project }),
       }),
       run: async yes => {
-        // The owner said yes to the rights that stood on the card: with others it is another question.
+        // The owner said yes to the login, the model and the rights that stood on the card: with others it is another question.
         const now = await service.settleStart(held);
         if (!now.ok) return jsonResponse({ refused: now.error.reason });
-        if (now.value.asksFirst !== settled.value.asksFirst) return jsonResponse({ refused: RIGHTS_MOVED, gone: true });
+        if (!cardHolds(settled.value, now.value)) return jsonResponse({ refused: CARD_MOVED, gone: true });
         // Who wrote it is still a ferret: the fence of the state home is asked as for one, now as it was then.
         await stateHomeLaunchRefusal(true, stateHomeReach, held.folder);
         await terminalLaunchRefusal(yes, held, knownLaunchRoots);

@@ -782,7 +782,6 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
 /** The closed list of places a launch can throw from: what the one log line of a failed launch names. */
 type LaunchStep = 'session' | 'runner' | 'prepare' | 'runner-start' | 'pane-open' | 'history' | 'first-turn' | 'revive';
 
-/** The harness and login a runtime launches with, as Runtimes resolved them. */
 /** A start as the owner is shown it before they say yes: what it would run on, and the request that runs it. */
 export interface SettledStart {
   readonly request: StartRequest;
@@ -796,6 +795,7 @@ export interface SettledStart {
   readonly open: boolean;
 }
 
+/** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>;
 
 /** The record signed in on `login` (none: a harness signed in on the machine itself): the one login a launch reads. */
