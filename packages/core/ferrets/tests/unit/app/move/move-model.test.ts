@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { moveCallFailure } from '../../../../app/features/move/call-failure.ts';
 import {
   contextWindowForModel,
+  moveCardOf,
   moveContextDecision,
   moveFailure,
   moveHasRuntimeChange,
@@ -9,7 +10,8 @@ import {
   moveTarget,
   modelFromDowngradeError,
   oneMillionVariant,
-  onlyAgentJobsBlock,
+  shortCommand,
+  spokenAge,
   withoutOneMillionVariant,
 } from '../../../../app/features/move/move-model.ts';
 
@@ -165,7 +167,7 @@ describe('a refused downgrade, in plain words', () => {
       'Moving would give this conversation a smaller window — 200,000 tokens instead of 1,000,000 — so part of it would be cut off.',
     );
     expect(failure.suggestedModel).toBe('claude-opus-5-5[1m]');
-    expect(failure.title).toBe('The daemon refused a smaller context window');
+    expect(failure.title).toBe('Ferretry refused a smaller context window');
   });
 
   it('says the window cannot be read, not that it is smaller, when the daemon sent no numbers', () => {
@@ -176,58 +178,93 @@ describe('a refused downgrade, in plain words', () => {
       ),
     );
     expect(failure.kind).toBe('context-downgrade');
-    expect(failure.title).toBe('The daemon couldn’t read the new context window');
+    expect(failure.title).toBe('Ferretry couldn’t read the new context window');
     expect(failure.message).toBe(
       "The new model's window can't be read, so it might be smaller; part of this conversation could be cut off.",
     );
   });
 });
 
-describe('a refusal the agent can clear by itself', () => {
-  const job = (pid: number) => ({
+describe('the card of a refused move', () => {
+  const plain = (label: string, age = '48s') => ({
     kind: 'process' as const,
     verdict: 'unknown' as const,
-    title: 'A program Ferretry doesn’t recognise is running',
-    detail: `bash /tmp/job-${pid}.sh`,
+    title: `${label} — a command the agent is running; it stops when the ferret moves.`,
+    age,
     blocks: true,
     backgroundJob: true as const,
-    pid,
+    pid: 5100,
   });
-  const stranger = { kind: 'process' as const, verdict: 'unknown' as const, title: 'A program', blocks: true };
-  const refusal = (items: readonly object[]) => ({
-    status: 'waiting',
+  const inventory = (items: readonly object[]) => ({
+    status: 'working',
     turn: 3,
-    blockedBy: 'unknown',
+    blockedBy: 'unknown' as const,
     items,
     restartsWithCli: 1,
   });
+  const card = (items: readonly object[]) => moveCardOf(inventory(items) as never);
 
-  it('reads the inventory off a typed refusal and says when only the agent’s own jobs block', () => {
-    const body = { error: 'refused', code: 'move_refused', inflight: refusal([job(5100), job(5101)]) };
+  it('reads the inventory off a typed refusal', () => {
+    const body = { error: 'refused', code: 'move_refused', inflight: inventory([plain('nix develop')]) };
     const failure = moveFailure(refused('refused', 'move_refused', body));
 
     expect(failure.kind).toBe('preflight-refused');
-    expect(failure.inflight?.items.map(item => item.pid)).toEqual([5100, 5101]);
-    expect(onlyAgentJobsBlock(failure.inflight)).toBe(true);
+    expect(moveCardOf(failure.inflight).commands.map(command => command.label)).toEqual(['nix develop']);
   });
 
-  it('keeps the offer away when anything else blocks, nothing does, or the client carried no inventory', () => {
-    const mixed = moveFailure(
-      refused('refused', 'move_refused', { error: 'x', code: 'move_refused', inflight: refusal([job(1), stranger]) }),
-    );
-    const nonBlocking = moveFailure(
-      refused('refused', 'move_refused', {
-        error: 'x',
-        code: 'move_refused',
-        inflight: refusal([{ ...job(2), blocks: false }, stranger]),
-      }),
-    );
-    const bare = moveFailure(refused('refused', 'move_refused'));
+  it('gives a command its short form, its spoken age and the whole command for Details', () => {
+    const [command] = card([plain('/usr/bin/git clone https://example.test/repo.git', '3m')]).commands;
 
-    expect(onlyAgentJobsBlock(mixed.inflight)).toBe(false);
-    expect(onlyAgentJobsBlock(nonBlocking.inflight)).toBe(false);
-    expect(bare.inflight).toBeUndefined();
-    expect(onlyAgentJobsBlock(bare.inflight)).toBe(false);
-    expect(onlyAgentJobsBlock(refusal([]) as never)).toBe(false);
+    expect(command).toEqual({
+      label: 'git clone',
+      age: '3 min',
+      fate: 'ends',
+      whole: '/usr/bin/git clone https://example.test/repo.git',
+    });
+  });
+
+  it('names a real fy job "job <name>" and says it goes on; nothing else is called a job', () => {
+    const kept = {
+      kind: 'process' as const,
+      verdict: 'safe_to_kill' as const,
+      title: 'attachment to job build (kept; re-attach after the move)',
+      detail: 'fy job attach j-7',
+      age: '12s',
+      blocks: false,
+    };
+    const cards = card([plain('git clone https://example.test/x.git'), kept]);
+
+    expect(cards.commands.map(command => [command.label, command.fate])).toEqual([
+      ['git clone', 'ends'],
+      ['job build', 'goes-on'],
+    ]);
+    expect(cards.ending).toBe(1);
+  });
+
+  it('shows three and counts the rest; leaves the turn and an unreadable note out of the lines', () => {
+    const turn = { kind: 'turn' as const, verdict: 're_armable' as const, title: 'mid-turn', blocks: false };
+    const blind = { kind: 'unreadable' as const, verdict: 'unknown' as const, title: 'ps failed', blocks: true };
+    const cards = card([blind, turn, ...['a', 'b', 'c', 'd'].map(name => plain(`${name} run`))]);
+
+    expect(cards.commands).toHaveLength(4);
+    expect(cards.shown.map(command => command.label)).toEqual(['a run', 'b run', 'c run']);
+    expect(cards.hidden).toBe(1);
+    expect(cards.unreadable).toBe(false);
+  });
+
+  it('is "unreadable" when the client carried no inventory or it names no command', () => {
+    expect(moveCardOf(undefined).unreadable).toBe(true);
+    expect(card([]).unreadable).toBe(true);
+  });
+
+  it('keeps a bare program name and drops a flag, a path or a URL as a second word', () => {
+    expect(shortCommand('bash /tmp/run.sh')).toBe('bash');
+    expect(shortCommand('rg -n thing src')).toBe('rg');
+    expect(shortCommand('bun test')).toBe('bun test');
+    expect(shortCommand('/nix/store/abc-bash/bin/bash')).toBe('bash');
+    expect(spokenAge('48s')).toBe('48 s');
+    expect(spokenAge('2h')).toBe('2 h');
+    expect(spokenAge('?')).toBe('?');
+    expect(spokenAge(undefined)).toBeUndefined();
   });
 });

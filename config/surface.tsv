@@ -533,6 +533,7 @@ flag	browser type --secret
 flag	browser type --session
 flag	browser type --stdin
 flag	browser type -s
+flag	bypass --why
 flag	compact-at --json
 flag	config check --json
 flag	config confirm --etag
@@ -586,6 +587,7 @@ flag	daemon simple --no-restart
 flag	daemon status --json
 flag	daemon which --json
 flag	ddd --json
+flag	ddd check --json
 flag	ddd set --cross
 flag	device grant --configure
 flag	device grant --no-configure
@@ -1581,7 +1583,9 @@ flag	task answer --next
 flag	task answer --session
 flag	task answer --text
 flag	task answer -f
+flag	task approve --design
 flag	task approve --json
+flag	task approve --note
 flag	task approve --session
 flag	task approve --version
 flag	task assign --json
@@ -1724,6 +1728,9 @@ flag	task show --session
 flag	task show --yaml
 flag	task skip --json
 flag	task skip --session
+flag	task snooze --json
+flag	task snooze --session
+flag	task snooze --until
 flag	task spec --file
 flag	task spec --json
 flag	task spec --open-work
@@ -1999,6 +2006,7 @@ flag	worktrees --json
 flag	writing --json
 flag	writing reset --json
 flag	writing set --json
+route	POST /v1/bypass
 route	account_hint
 route	account_propose
 route	avatar_video_status
@@ -3186,6 +3194,7 @@ verb	browser start
 verb	browser status
 verb	browser stop
 verb	browser type
+verb	bypass
 verb	card
 verb	compact-at
 verb	config check
@@ -3232,6 +3241,7 @@ verb	daemon uninstall
 verb	daemon update
 verb	daemon which
 verb	ddd
+verb	ddd check
 verb	ddd remove
 verb	ddd set
 verb	device grant
@@ -3574,6 +3584,7 @@ verb	task refile
 verb	task reparent
 verb	task show
 verb	task skip
+verb	task snooze
 verb	task spec
 verb	task stage
 verb	task supersede

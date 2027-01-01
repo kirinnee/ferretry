@@ -14,7 +14,7 @@
  *                                 Voice's auto-read chip (it sees the rows, the turn, what the ferret waits on and the send ledger).
  */
 
-import type { ReplyItem } from '@ferretry/core-asks/contract/v2';
+import type { WaitingItem } from '@ferretry/core-asks/contract/v2';
 
 export const CONVERSATION_ROW_SLOT = 'conversation.row' as const;
 export const CONVERSATION_ROW_ACTIONS_SLOT = 'conversation.row-actions' as const;
@@ -233,18 +233,23 @@ export interface ConversationSendAcceptance {
 }
 
 /**
- * AN ITEM IN SIGHT RIGHT ABOVE THE FERRET'S OWN MESSAGE BOX: what is typed is then a reply to it, by itself. A panel names it through
- * {@link ConversationAboveComposerProps.itemAtBox} for as long as it draws it, and takes it back when it no longer does.
+ * WHAT WAITS FOR THE PERSON WHILE THEY WRITE IN THE FERRET'S OWN MESSAGE BOX: what is typed is then a reply to it, by itself. A panel names it
+ * through {@link ConversationAboveComposerProps.itemAtBox} for as long as it waits, and takes it back when it no longer does.
  */
 export interface ConversationItemAtBox {
-  /** Its whole title: the box wears the item's sign, and a screen reader hears what the words answer. */
+  /** Its whole title (of several, all of them): the box wears the item's sign, and a screen reader hears what the words answer. */
   readonly title: string;
   /** What the empty box says in grey. */
   readonly says?: string;
-  /** The box's Send is this: the panel takes what stands in the box as the answer. It may throw the one sentence the box shows. */
-  readonly send: () => void;
-  /** The most letters it takes, and the item as it stands on the screen: longer words go as a message that carries it. */
-  readonly longer?: { readonly than: number; readonly item: ReplyItem };
+  /**
+   * The box's Send is this, for words that are the answer of the one item (`takes`, asked at the press): the panel takes what stands in the box. It may
+   * throw the one sentence the box shows. Absent where words cannot answer: several items wait, or only a press counts.
+   */
+  readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
+  /** The items as they stand on the screen, one or more: words that are no answer go as a message that carries them all. */
+  readonly about: readonly [WaitingItem, ...WaitingItem[]];
+  /** Told what stands in the box, at every change of it: what several items ask is read only once he writes. */
+  readonly onWords?: (words: string) => void;
 }
 
 /**

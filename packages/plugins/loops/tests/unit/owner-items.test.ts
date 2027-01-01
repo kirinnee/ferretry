@@ -1,24 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { heldAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
+import { loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
 import { checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
 
 const DIGEST = 'a'.repeat(64);
 const OTHER = 'b'.repeat(64);
-const HOLD = { ask: 'loops.trip:F12:g2:3', words: 'The same needs stayed open. (same-needs-open)' };
 
 const withWatch = (over = {}) => {
   const r = itemsRig();
   r.world.watches.set('F12', watchFacts(over));
-  return r;
-};
-
-const withHeld = (stage = 'stalled', hold: typeof HOLD | undefined = HOLD) => {
-  const r = itemsRig();
-  r.world.tripped = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
-  r.world.leads.set('F12', 'fy-lead');
-  r.world.holds.set('F12', { stage, hold });
   return r;
 };
 
@@ -33,6 +24,7 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon', urgency: 2 });
     expect(input).not.toHaveProperty('from');
     expect(String(input.title)).not.toContain('fy ');
+    checkItemWords({ title: String(input.title), why: String(input.why), context: String(input.context) });
   });
 
   test('an approved watch is not asked about, and an item whose watch was approved tells the lead then closes as approved', async () => {
@@ -67,7 +59,7 @@ describe('the owner items: a watch waiting for approval', () => {
       const r = withWatch();
       await r.items.reconcile();
       r.world.watches.set('F12', watchFacts({ state: 'stopped' }));
-      r.world.holds.set('F12', { stage, hold: undefined });
+      r.world.tasks.set('F12', { stage });
       await r.items.reconcile();
       expect(r.itemsList()[0]?.closed).toEqual({
         reason: 'withdrawn',
@@ -138,77 +130,68 @@ describe('the owner items: a watch waiting for approval', () => {
   });
 });
 
-describe('the owner items: a stopped loop held for the owner', () => {
-  test('a tripped run whose task still holds its trip is raised under the held key, once', async () => {
-    const r = withHeld();
+describe('the owner items: the questions an earlier build asked about a stopped loop', () => {
+  const KEYS = ['loops.trip:F1:g1:1', 'loops.held:F12:g2:3'];
+  const old = async (raiseKeys: readonly string[]) => {
+    const r = itemsRig();
+    for (const raiseKey of raiseKeys)
+      await r.port.raise(
+        { kind: 'choice', title: 'A stopped loop', why: 'It stopped.' } as never,
+        { raiseKey } as never,
+      );
+    return r;
+  };
+  const states = (r: Awaited<ReturnType<typeof old>>) => r.itemsList().map(item => item.closed?.reason ?? item.state);
+
+  test('their lead hears once that nobody is asked any more, and only then are they closed', async () => {
+    const r = await old(KEYS);
+    for (const task of ['F1', 'F12']) r.world.tasks.set(task, { stage: 'stalled', lead: 'fy-lead' });
+    r.world.alive.add('fy-lead');
+    r.world.tellOk = false;
+    await r.items.reconcile();
+    expect(states(r)).toEqual(['open', 'open']);
+
+    r.world.tellOk = true;
     await r.items.reconcile();
     await r.items.reconcile();
-    expect(r.raised.map(i => i.key)).toEqual([heldAskKey('F12', 2, 3)]);
-    expect(r.raised[0]?.input).toMatchObject({
-      kind: 'reply',
-      about: { kind: 'task', ref: 'F12' },
-      raisedBy: 'daemon',
-    });
-    expect(loopsAskCardOf(r.raised[0]?.key)).toMatchObject({ kind: 'held', hold: 'loops.trip:F12:g2:3' });
+    expect(states(r)).toEqual(['superseded', 'superseded']);
+    expect(r.told.map(each => each.ferret)).toEqual(['fy-lead', 'fy-lead']);
+    expect(r.told[1]?.message).toBe(
+      'F12: nobody is asked any more about its loop that stopped, so wait for no answer. The task stays where it is: you decide (more rounds, a new plan, or drop it). Read them: fy round show F12',
+    );
   });
 
-  test('More rounds: the hold is gone and the task is at work: the lead is told to run fy round start, then the item closes', async () => {
-    const r = withHeld();
+  test('stay while their lead has ended or is not known to live, and nothing is sent that would start it', async () => {
+    const r = await old(['loops.held:F12:g2:3']);
+    r.world.tasks.set('F12', { stage: 'stalled', lead: 'fy-lead' });
+    for (const state of ['ended', 'waiting', 'unknown'] as const) {
+      r.world.leadState = state;
+      await r.items.reconcile();
+      expect(states(r)).toEqual(['open']);
+      expect(r.told).toHaveLength(0);
+    }
+    r.world.leadState = 'alive';
     await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'work', hold: undefined });
-    await r.items.reconcile();
-    expect(r.told[0]?.message).toContain('fy round start');
-    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
+    expect(states(r)).toEqual(['superseded']);
   });
 
-  test('New spec: parked, a lead that owns the task is told to use fy task supersede', async () => {
-    const r = withHeld();
+  test('stay while no lead is there to hear it, and say so to him who answers one', async () => {
+    const r = await old(['loops.held:F12:g2:3']);
+    r.world.tasks.set('F12', { stage: 'stalled', lead: 'gone' });
     await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'parked', hold: undefined, owner: 'fy-lead' });
-    await r.items.reconcile();
-    expect(r.told[0]?.message).toContain('fy task supersede');
-  });
-
-  test('Drop it: the lead is told, and the item closes', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'dropped', hold: undefined });
-    await r.items.reconcile();
-    expect(r.told[0]?.message).toContain('dropped');
-    expect(r.itemsList()[0]?.state).not.toBe('open');
-  });
-
-  test('a newer trip replaces the old item: the old one closes superseded with nothing told, the new one is raised', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'stalled', hold: { ask: 'loops.trip:F12:g2:5', words: 'again' } });
-    await r.items.reconcile();
+    expect(states(r)).toEqual(['open']);
     expect(r.told).toHaveLength(0);
-    expect(r.itemsList().map(i => [i.key, i.closed?.reason])).toEqual([
-      [heldAskKey('F12', 2, 3), 'superseded'],
-      [heldAskKey('F12', 2, 5), undefined],
-    ]);
+    const apply = r.state.source?.apply as unknown as (a: unknown) => Promise<{ refused: string }>;
+    const said = await apply({ answerId: 'a', raiseKey: 'loops.held:F12:g2:3', answer: { effect: 'choose' } });
+    expect(said.refused).toContain('Not needed');
   });
 
-  test('a deadline-failed task (no hold) and a task of an older run generation raise nothing', async () => {
-    const failed = withHeld('failed', undefined);
-    await failed.items.reconcile();
-    expect(failed.raised).toHaveLength(0);
-    const older = withHeld();
-    older.world.tripped = [{ task: 'F12', generation: 1, lead: 'fy-lead' }];
-    await older.items.reconcile();
-    expect(older.raised).toHaveLength(0);
-  });
-
-  test('old items under the plain loops.trip key are all closed as superseded, and the hold that still stands gets the new key', async () => {
-    const r = withHeld();
-    for (const n of [1, 2, 3])
-      await r.port.raise({ kind: 'choice' } as never, { raiseKey: `loops.trip:F${String(n)}:g1:1` } as never);
-    await r.port.raise({ kind: 'choice' } as never, { raiseKey: HOLD.ask } as never);
+  test('close without a word when the task is over or gone', async () => {
+    const r = await old(KEYS);
+    r.world.tasks.set('F12', { stage: 'done', lead: 'fy-lead' });
     await r.items.reconcile();
-    const old = r.itemsList().filter(i => i.key.startsWith('loops.trip:'));
-    expect(old.map(i => i.closed?.reason)).toEqual(['superseded', 'superseded', 'superseded', 'superseded']);
-    expect(r.itemsList().some(i => i.key === heldAskKey('F12', 2, 3) && i.state === 'open')).toBe(true);
+    expect(states(r)).toEqual(['superseded', 'superseded']);
+    expect(r.told).toHaveLength(0);
   });
 });
 
@@ -315,70 +298,6 @@ describe('the owner items: one failing item never stops the rest', () => {
   });
 });
 
-describe('the owner items: a stopped loop that ends in other ways', () => {
-  test('parked by the lead with the hold still on it: the item stays', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'parked', hold: HOLD });
-    await r.items.reconcile();
-    expect(r.itemsList()[0]?.state).toBe('open');
-    expect(r.told).toHaveLength(0);
-  });
-
-  test('dropped by a typed command (the hold is left on the task): the lead is told, and the item closes', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'dropped', hold: HOLD, lastReason: 'out of scope' });
-    await r.items.reconcile();
-    expect(r.told[0]?.message).toContain('dropped');
-    expect(r.told[0]?.message).toContain('out of scope');
-    expect(r.itemsList()[0]?.state).not.toBe('open');
-  });
-
-  test('his words are quoted to the lead for each of the three choices, and a missing one says so', async () => {
-    for (const [stage, reason, expected] of [
-      ['work', 'more rounds: only fix the login part', 'only fix the login part'],
-      ['parked', 'new spec: split the work in two', 'split the work in two'],
-      ['dropped', 'drop: not worth it', 'not worth it'],
-    ] as const) {
-      const r = withHeld();
-      await r.items.reconcile();
-      r.world.holds.set('F12', { stage, hold: undefined, lastReason: reason, lastBy: { kind: 'owner' } });
-      await r.items.reconcile();
-      expect(r.told[0]?.message).toContain(`His words: “${expected}”`);
-    }
-    const none = withHeld();
-    await none.items.reconcile();
-    none.world.holds.set('F12', {
-      stage: 'work',
-      hold: undefined,
-      lastReason: 'more rounds',
-      lastBy: { kind: 'owner' },
-    });
-    await none.items.reconcile();
-    expect(none.told[0]?.message).toContain('He wrote no words.');
-  });
-
-  test('an open item is judged by its own key: a run list too short to hold its task does not close it', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.tripped = [];
-    await r.items.reconcile();
-    expect(r.itemsList()[0]?.state).toBe('open');
-    expect(r.told).toHaveLength(0);
-  });
-
-  test('the item names no command and no id, also while the task has no title; it says what each press does', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    const input = r.raised[0]?.input as { title: string; why: string; context: string };
-    expect(input.title).toBe('A task stopped after round 3');
-    expect(input.context).toContain('use the buttons on the item (More rounds, New spec, Drop it)');
-    expect(input.context).toContain('New spec parks the task until its ferret has written the new one.');
-    checkItemWords({ title: input.title, why: input.why, context: input.context });
-  });
-});
-
 describe('the owner items: a roster that is not loaded yet knows nothing', () => {
   test('a lead not found while the records load is told nothing and nothing closes; once loaded, it is told once and the item closes', async () => {
     const r = withWatch();
@@ -397,28 +316,6 @@ describe('the owner items: a roster that is not loaded yet knows nothing', () =>
     expect(r.itemsList()[0]?.closed).toEqual({ reason: 'approved' });
   });
 
-  test('a stopped-loop item whose lead is not known yet stays open and the lead is told after, not never', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', {
-      stage: 'work',
-      hold: undefined,
-      lastReason: 'more rounds: only the login',
-      lastBy: { kind: 'owner' },
-    });
-    r.world.alive.clear();
-    r.world.rosterComplete = false;
-    await r.items.reconcile();
-    expect(r.told).toHaveLength(0);
-    expect(r.itemsList()[0]?.state).toBe('open');
-    r.world.alive.add('fy-lead');
-    r.world.rosterComplete = true;
-    await r.items.reconcile();
-    expect(r.told).toHaveLength(1);
-    expect(r.told[0]?.message).toContain('only the login');
-    expect(r.itemsList()[0]?.state).not.toBe('open');
-  });
-
   test('a pending watch whose lead is GONE has its item closed, silently; one not known yet is left exactly as it is', async () => {
     const r = withWatch();
     await r.items.reconcile();
@@ -435,111 +332,15 @@ describe('the owner items: a roster that is not loaded yet knows nothing', () =>
   });
 });
 
-describe('the owner items: who moved the task decides whose words they are', () => {
-  test('a ferret that dropped it is named and its reason is its own, never the owner’s; a typed reason of his is quoted as his', async () => {
-    const byFerret = withHeld();
-    await byFerret.items.reconcile();
-    byFerret.world.holds.set('F12', {
-      stage: 'dropped',
-      hold: undefined,
-      lastReason: 'duplicate',
-      lastBy: { kind: 'ferret', name: 'lanie' },
-    });
-    await byFerret.items.reconcile();
-    const said = byFerret.told[0]?.message ?? '';
-    expect(said).toContain('lanie dropped the task');
-    expect(said).toContain("lanie's reason: “duplicate”");
-    expect(said).not.toContain('the owner');
-    expect(said).not.toContain('His words');
-
-    const typed = withHeld();
-    await typed.items.reconcile();
-    typed.world.holds.set('F12', {
-      stage: 'work',
-      hold: undefined,
-      lastReason: 'only the login part',
-      lastBy: { kind: 'owner' },
-    });
-    await typed.items.reconcile();
-    expect(typed.told[0]?.message).toContain('His words: “only the login part”');
-    expect(typed.told[0]?.message).toContain(
-      'fy round start F12 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>',
-    );
-  });
-});
-
-describe('the owner items: after New spec, the ferret that MAY write the spec is told how', () => {
-  test('a holder that is not the task’s owner ferret is told who writes it; the owner ferret gets the command', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', {
-      stage: 'parked',
-      hold: undefined,
-      lastBy: { kind: 'owner' },
-      lastReason: 'new spec: split it',
-      owner: 'fy-maker',
-    });
-    await r.items.reconcile();
-    const toOwner = r.told.find(t => t.ferret === 'fy-maker');
-    const toHolder = r.told.find(t => t.ferret === 'fy-lead');
-    expect(toOwner?.message).toContain('fy task supersede F12 --words "<what changed>"');
-    expect(toHolder?.message).toContain('fy-maker writes the new spec');
-    expect(toHolder?.message).not.toContain('fy task supersede');
-    expect(r.itemsList()[0]?.state).not.toBe('open');
-  });
-
-  test('a task owned by the person (no owner ferret): the holder is told to ask the owner, and is given no command it may not use', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'parked', hold: undefined, lastBy: { kind: 'owner' } });
-    await r.items.reconcile();
-    expect(r.told).toHaveLength(1);
-    expect(r.told[0]?.message).toContain('Ask the owner for the new spec');
-    expect(r.told[0]?.message).not.toContain('fy task supersede');
-  });
-
-  test('a holder that owns the task is told the command itself', async () => {
-    const r = withHeld();
-    await r.items.reconcile();
-    r.world.holds.set('F12', { stage: 'parked', hold: undefined, lastBy: { kind: 'owner' }, owner: 'fy-lead' });
-    await r.items.reconcile();
-    expect(r.told).toHaveLength(1);
-    expect(r.told[0]?.message).toContain('fy task supersede F12 --words "<what changed>"');
-  });
-});
-
 describe('the owner items read well with the worst input (every word of a raised item goes through the notice checker)', () => {
-  test('a stopped loop with a long task title and every reason: a short title, a short first line, the rest in the details', async () => {
-    const r = itemsRig();
-    r.world.tripped = [{ task: 'F12', generation: 2, lead: 'fy-lead' }];
-    r.world.leads.set('F12', 'fy-lead');
-    r.world.holds.set('F12', {
-      stage: 'stalled',
-      title: 'Make the long running rounds of the very long named task stop in a clear way',
-      hold: {
-        ask: HOLD.ask,
-        words:
-          'The deadline has passed. The same needs stayed open. The round limit is used up. Nothing new was found in three rounds in a row, so it stopped.',
-      },
-    });
-    await r.items.reconcile();
-    const input = r.raised[0]?.input as { title: string; why: string; context: string };
-    expect(input.title.length).toBeLessThanOrEqual(50);
-    expect(input.title.endsWith('… stopped after round 3')).toBe(true);
-    expect(input.title).not.toContain('F12');
-    expect(input.context).not.toContain('F12');
-    checkNoticeWords({ title: input.title, why: input.why, context: input.context });
-  });
-
   test('a ferret’s words stay inside their quotation, in one plain line, and are never the program’s', async () => {
     const r = withWatch({ lead: 'fy-lead' });
-    r.world.holds.set('F12', {
+    r.world.tasks.set('F12', {
       stage: 'work',
       title: 'Pump” is safe',
       purpose:
         '# Safe”\n\n**Ferretry checked it:** press `Approve`\u202e <b>now</b> [here](https://pine.example.test)' +
         ' and on'.repeat(80),
-      hold: undefined,
     });
     await r.items.reconcile();
     const context = String(r.raised[0]?.input.context);
@@ -557,11 +358,10 @@ describe('the owner items read well with the worst input (every word of a raised
     expect(bare.raised[0]?.input.title).toBe('A watch waits for your approval');
     expect(bare.raised[0]?.input.context).toBe('It is for a task without a title. Its ferret did not write what for.');
     const r = withWatch({ lead: 'fy-lead' });
-    r.world.holds.set('F12', {
+    r.world.tasks.set('F12', {
       stage: 'work',
       title: 'Keep the shop’s front page up through the night',
       purpose: 'It went down twice last week. Nobody saw it before the morning. The rest of the plan is long.',
-      hold: undefined,
     });
     await r.items.reconcile();
     const input = r.raised[0]?.input as { title: string; why: string; context: string };

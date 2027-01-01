@@ -33,6 +33,17 @@ const claudeDialog = (title: string, body: readonly string[], question = 'Do you
     '   2. No',
   ].join('\n');
 
+describe('a question with its choices, written by a person into the message box', () => {
+  const words = ['❯ ask her this:', '  do you want to go on?', '  1. Yes', '  2. No'];
+  it('should be nobody’s permission prompt, and the same rows without the box one as before', () => {
+    const screen = ['● Done.', '', RULE, ...words, RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+    should(parsePermissionPrompt(screen.join('\n'))).equal(undefined);
+    should(parsePermissionPrompt(['output', RULE, ' Bash command', ...words.slice(1)].join('\n'))?.question).equal(
+      'do you want to go on?',
+    );
+  });
+});
+
 /** The one hint 2.1.281 draws under the title, and the pane's own way of breaking a line (edges trimmed). */
 const TIP = 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below';
 const broken = (text: string, width: number, how: 'space' | 'word'): string[] => {

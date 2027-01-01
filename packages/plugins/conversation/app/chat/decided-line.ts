@@ -13,7 +13,7 @@ export const isToldLine = (record: LedgerSendRecord): boolean =>
 
 const THING = '(?:the (?<what>spec|design) of )?(?<task>&[A-Z][1-9][0-9]*)';
 const HEAD = new RegExp(
-  `^The owner (?<did>approved|parked|put|does not decide on|wants changes to|wrote (?:a comment|[0-9]+ comments) on) ${THING}(?: \\(version [0-9]+\\))?`,
+  `^The owner (?<did>approved|said not now to|parked|put|does not decide on|wants changes to|wrote (?:a comment|[0-9]+ comments) on) ${THING}(?: \\(version [0-9]+\\))?`,
   'u',
 );
 /** What the Board adds behind the words of a "change it": the next step of the ferret. */
@@ -85,7 +85,9 @@ const boardLine = (message: string): string | undefined => {
             ? `You approved ${thing}`
             : did === 'does not decide on'
               ? `You did not decide on ${thing}`
-              : `You put ${thing} aside for now`,
+              : did === 'said not now to'
+                ? `You said not now to ${thing}`
+                : `You put ${thing} aside for now`,
           noteOf(rest),
         );
   return paragraphs(said, listed, more);

@@ -28,6 +28,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { leadAliveOf } from '../watch/lead-state.ts';
 import type { RoundFamily } from './run-family.ts';
 import { standingAfterRestart } from './restart-wait.ts';
 import { ownerWordsOf } from './owner-words.ts';
@@ -118,31 +119,21 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       return await ownerWordsOf(view, async id => await api.card(id));
     },
     ownerSaidNoLoop: async task => await board()?.work?.ownerSaidNoLoop(task as never),
-    // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
-    // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
-    built: async (task, sha, spec) => {
-      const moved = await roundWork(board()).roundPassed(task as never, { sha, specVersion: specVersionOf(spec) });
-      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
+    // A Board that is off, or one without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
+    passed: async (task, sha, spec) => {
+      const kept = await roundWork(board()).roundPassed(task as never, { sha, specVersion: specVersionOf(spec) });
+      return kept.ok ? {} : { refused: kept.error.message };
     },
-    stage: async (task, trip) => {
-      const moved = await roundWork(board()).roundTripped(task as never, trip);
-      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
-    },
-    hold: async task => {
+    about: async task => {
       const view = await present('the Board', board()).card(task as never);
-      if (view === undefined) return undefined;
-      const held = view.work?.ownerHold;
-      // What the owner's answer wrote lives in the reason of the newest move or drop (`more rounds: <his words>`).
-      const moved = [...view.history].reverse().find(event => event.type === 'staged' || event.type === 'dropped');
-      return {
-        stage: view.work?.stage,
-        hold: held === undefined ? undefined : { ask: held.ask, words: held.words },
-        lastReason: moved !== undefined && 'reason' in moved ? (moved.reason ?? undefined) : undefined,
-        lastBy: moved?.actor,
-        title: view.title,
-        purpose: [view.premise, view.summary].find(words => words.trim() !== ''),
-        owner: view.owner === 'owner' ? undefined : (view.owner as string | undefined),
-      };
+      return view === undefined
+        ? undefined
+        : {
+            stage: view.work?.stage,
+            lead: view.owner,
+            title: view.title,
+            purpose: [view.premise, view.summary].find(words => words.trim() !== ''),
+          };
     },
     note: async (task, by, text) => {
       await board()?.act(by as FerretId, task as never, { action: 'note', text: clipLines(text, 2000) });
@@ -237,6 +228,7 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
     leadStanding: lead => leadStandingOf(ferrets, lead),
+    leadAlive: lead => leadAliveOf(ferrets)(lead as FerretId),
   };
 }
 

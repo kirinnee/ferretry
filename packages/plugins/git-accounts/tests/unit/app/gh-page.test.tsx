@@ -71,8 +71,8 @@ describe('the page', () => {
     expect(chosen(root, 'label')).toBe('On');
     // Merge has no choice: its word, and its own gate said in a line.
     expect(wordsOf(root, 'merge')).toEqual([]);
-    expect(rowOf(root, 'merge').textContent).toContain('Ask me');
-    expect(rowOf(root, 'merge').textContent).toContain('Its own gate decides');
+    expect(rowOf(root, 'merge').textContent).not.toContain('Ask me');
+    expect(rowOf(root, 'merge').textContent).toContain('Set per project: Merging.');
   });
 
   it('says what Ask me means now, and that it is for Ferretry’s own gh', async () => {

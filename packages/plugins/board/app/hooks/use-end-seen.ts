@@ -10,7 +10,7 @@ import { type RefObject, useEffect, useRef } from 'react';
 export const END_SEEN_MS = END_STAYS_MS;
 
 /** Whether this browser can say what is in sight at all: where it cannot, nothing may wait for the end of a text. */
-export const canTellSight = (): boolean => typeof IntersectionObserver !== 'undefined';
+const canTellSight = (): boolean => typeof IntersectionObserver !== 'undefined';
 
 export const useEndSeen = (
   /** Stands right after the text. */

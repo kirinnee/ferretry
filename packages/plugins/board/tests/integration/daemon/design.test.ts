@@ -8,6 +8,7 @@ import {
   type DesignView,
   PICTURE_ALONE,
   type TriageRecord,
+  UNREAD_KIND,
 } from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
@@ -45,6 +46,7 @@ const through = (view: AsksApiV2): AsksApiV2 =>
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
         const member = Reflect.get(target, property) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -231,14 +233,16 @@ describe('a design over the wire', () => {
     },
   );
 
-  test('"Not now" puts the task aside', async () => {
+  test('"Not now" moves nothing: the task stays where it stands, and nothing on it waits for the owner', async () => {
     const world = await boot({ through });
     const id = await inDiscovery(world);
     await hand(world, id, { start: START });
     const ask = item(world, id, 1);
     await world.ownerAnswer(ask.id, 'not-now');
     await deliver(world, ask.id);
-    expect((await world.store.get(id as never))?.work?.stage).toBe('parked');
+    const task = await world.store.get(id as never);
+    expect(task?.work?.stage).toBe('discovery');
+    expect(task?.worldBlocks?.every(block => block.freedAt !== undefined)).toBe(true);
   });
 
   test('a ferret does not approve, and does not move the task past a design that waits', async () => {
@@ -401,5 +405,58 @@ describe('a design over the wire', () => {
     });
     expect(moved.status).toBe(200);
     expect(world.openAsks()).toEqual([]);
+  });
+});
+
+describe('the line on the task that a design waits', () => {
+  const LINE = 'A design waits for your yes. Approve is on this page.';
+  /** A design that waits, and the line the road left on its task. */
+  const marked = async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    await world.store.write(id as never, async current => ({
+      task: {
+        ...(current as object),
+        worldBlocks: [
+          ...((current as { readonly worldBlocks?: readonly object[] }).worldBlocks ?? []),
+          { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: world.host.clock.now(), note: LINE },
+        ],
+      } as never,
+      result: undefined,
+    }));
+    const lines = async () =>
+      ((await world.store.get(id as never))?.worldBlocks ?? [])
+        .filter(block => block.kind === UNREAD_KIND && block.freedAt === undefined)
+        .map(block => block.note);
+    expect(await lines()).toEqual([LINE]);
+    return { world, id, lines };
+  };
+
+  test('ends with Approve on its page', async () => {
+    const { world, id, lines } = await marked();
+    const sent = await world.host.request('POST', at(id, '/approve'), { body: { version: 1 }, ...owner });
+    expect([sent.status, await lines()]).toEqual([200, []]);
+  });
+
+  test.each(['approve', 'change', 'not-now'])('ends with "%s" on the agenda', async choice => {
+    const { world, id, lines } = await marked();
+    const ask = item(world, id, 1);
+    await world.ownerAnswer(
+      ask.id,
+      choice,
+      choice === 'change' ? 'less water' : undefined,
+      'host',
+      undefined,
+      ask.version,
+    );
+    await deliver(world, ask.id);
+    expect(await lines()).toEqual([]);
+  });
+
+  test('ends with the next version of it', async () => {
+    const { world, id, lines } = await marked();
+    expect((await hand(world, id, { start: `${START}\nLess.\n` })).status).toBe(200);
+    expect(await lines()).toEqual([]);
   });
 });

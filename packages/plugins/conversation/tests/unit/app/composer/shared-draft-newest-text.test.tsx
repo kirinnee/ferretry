@@ -145,6 +145,8 @@ const openPage = async (
     down,
     endFirstWait: () => run(gap.endFirstWait),
     enter: (text: string) => run(() => setBox(text)),
+    /** Its page closes, and its words go on in another box. */
+    leaveEmpty: () => shared?.leaveEmpty(),
     /** The other ferret and its own words, in one render, as the composer switches. */
     show: async (ferret: string, text: string) => {
       run(() => {
@@ -451,6 +453,22 @@ test('a ferret left with nothing being sent closes its stream at once, with the 
   await page.show('sess-two', '');
   expect(page.closed()).toEqual([0]);
   expect(page.edits()).toHaveLength(1);
+});
+
+test('words that go on in another box leave this draft on every device, also while the last key is still on its way', async () => {
+  const page = await openPage();
+  page.enter('h');
+  page.enter('half');
+  page.leaveEmpty();
+  await page.show('sess-two', '');
+  await page.frames(ack('me-1', ['h'], 2));
+  const last = page.edits().at(-1);
+  expect(applyTextOp('h', last?.text as TextOp)).toBe('');
+  expect(page.closed(), 'the stream stays until the machine has it').toEqual([]);
+  await page.frames(ack(last?.id as string, last?.text as TextOp, 3));
+  expect(page.closed()).toEqual([0]);
+  await page.show('sess-one', '');
+  expect(page.box()).toBe('');
 });
 
 test('left while the box still holds the words being sent: they stay in the draft until the send has landed', async () => {

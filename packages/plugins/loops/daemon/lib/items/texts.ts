@@ -1,12 +1,11 @@
 /**
- * THE WORDS OF LOOPS' OWNER ITEMS (pure). An item is a PICTURE of a waiting watch or a stopped loop: the card the app draws reads the
+ * THE WORDS OF LOOPS' OWNER ITEMS (pure). An item is a PICTURE of a waiting watch: the card the app draws reads the
  * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked, and no command and no
  * id: the task is named by its title, and the card itself shows what to type where its buttons cannot be used.
  */
-import { WATCH_ITEM_HEAD } from '../../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
-import { tripTitle } from '../rounds/breaker.ts';
+import { WATCH_ITEM_HEAD } from '../../../contract/ask-keys.ts';
+import { clipAtWord, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 
 export interface WatchItemFacts {
   /** The task's own title, when the Board gave it. */
@@ -68,58 +67,7 @@ export const watchItemContext = ({ taskTitle, purpose }: WatchItemFacts): string
   return `${task} ${words === '' ? 'Its ferret did not write what for.' : `What for, in the ferret’s words: “${words}”`}`;
 };
 
-export interface HeldItemFacts {
-  readonly round: number;
-  /** The Board hold's own words (the trip's reasons). */
-  readonly words: string;
-  /** The task's own title, when the Board gave it. */
-  readonly taskTitle?: string | undefined;
-}
-
-/** "<task title> stopped after round 3", the title cut at a word; "A task" when there is none. */
-export const heldItemTitle = (facts: HeldItemFacts): string => tripTitle(facts.taskTitle, 'A task', facts.round);
-
-/** The first line: the first reason, then that nothing goes on until he chooses. */
-export const heldItemWhy = (facts: HeldItemFacts): string => {
-  const first = /^[\s\S]*?[.!?](?=\s|$)/u.exec(facts.words.trim())?.[0] ?? facts.words.trim();
-  return clipAtWord(`${first} Nothing goes on until you choose.`, NOTICE_LINE_LENGTH);
-};
-
-/** The details: every reason, and the buttons. */
-export const heldItemContext = (facts: HeldItemFacts): string =>
-  [
-    facts.words,
-    'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
-    'New spec parks the task until its ferret has written the new one.',
-  ].join('\n');
-
 /** What a lead is told when its watch's item closes, by how it ended. */
-/** The quiet line of a watch its ferret started for itself (point 176): what it looks at, how often, until when. Stop is the card's button. */
-export const aloneItemTitle = (taskTitle: string | undefined): string => {
-  const title = plainWords(taskTitle ?? '');
-  return title === ''
-    ? 'A ferret started a watch on its own'
-    : `A watch started: ${clipAtWord(title, NOTICE_TITLE_LENGTH - 17)}`;
-};
-export const aloneItemWhy = (): string =>
-  'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
-export const aloneItemContext = (facts: {
-  readonly everySec: number;
-  readonly until: string | undefined;
-  readonly github?: boolean;
-}): string =>
-  [
-    facts.github === true
-      ? 'Its check reads a pull request on GitHub through your account. What it reads is shown below.'
-      : 'Its check runs on this machine. What it runs is shown below.',
-    `How often: every ${String(facts.everySec)} seconds.`,
-    facts.until === undefined
-      ? 'Until: stopped.'
-      : `Until: ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(facts.until))} Pacific.`,
-  ].join('\n');
-/** Why the quiet line closes: the watch is over (stopped, ended, or no longer on its own). */
-export const aloneOverWords = (): string => 'The watch is over.';
-
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded', alone = false): string =>
   how === 'approved' && alone
     ? `${task}: your watch runs on its own (your own mode runs it unasked); nobody was asked, and the owner can stop it with one press.`
@@ -137,94 +85,17 @@ export const watchChangedWords = (): string =>
 export const watchEndedWithTaskWords = (stage: 'dropped' | 'done' | 'superseded'): string =>
   `The task was ${stage}, so the watch ended.`;
 
-/** Who wrote the newest stage move or drop of the task: a person, a ferret by name, or the daemon. */
-export type MovedBy =
-  | { readonly kind: 'owner' }
-  | { readonly kind: 'ferret'; readonly name: string }
-  | { readonly kind: 'daemon' };
-
-/** The words in a reason: after the label an owner's button wrote (`more rounds: <words>`), or the whole typed reason. */
-const wordsOf = (reason: string | undefined): string | undefined => {
-  if (reason === undefined || reason.trim() === '') return undefined;
-  const labelled = /^(?:more rounds|new spec|drop)(?:: ([\s\S]*))?$/u.exec(reason);
-  return labelled === null ? reason : labelled[1]?.trim() === '' ? undefined : labelled[1];
-};
-
-/** One message of the lead's ending of a stopped loop: to whom, and what. */
-export interface HeldClosedMessage {
-  readonly to: string;
-  readonly text: string;
-}
-
-/**
- * What is told when the item of a stopped loop closes, by where the task stands now and WHO moved it. The holder (the ferret that runs
- * the rounds) starts them again after More rounds; after New spec only the task's OWNER ferret may write the new spec (a holder is
- * refused `fy task supersede`), so it is told the command and the holder is told who writes it. Nothing is said for any other ending.
- */
-export const heldClosedMessages = (input: {
-  readonly task: string;
-  readonly stage: string | undefined;
-  readonly reason?: string | undefined;
-  readonly by?: MovedBy | undefined;
-  /** The ferret that runs the rounds. */
-  readonly holder: string;
-  /** The task's owner ferret, when it is a ferret. */
-  readonly ownerFerret?: string | undefined;
-}): readonly HeldClosedMessage[] => {
-  const { task, stage, holder, ownerFerret } = input;
-  const person = input.by?.kind === 'owner';
-  const by = input.by;
-  const who =
-    by === undefined ? 'someone' : by.kind === 'owner' ? 'the owner' : by.kind === 'ferret' ? by.name : 'the daemon';
-  const text = wordsOf(input.reason);
-  // His words only for a person's own act; a ferret's reason is given as that ferret's.
-  const tail = person
-    ? text === undefined
-      ? 'He wrote no words.'
-      : `His words: “${text}”.`
-    : text === undefined
-      ? 'No reason was given.'
-      : `${who}'s reason: “${text}”.`;
-  if (stage === 'work')
-    return [
-      {
-        to: holder,
-        text: `${task}: ${person ? 'the owner chose More rounds' : `${who} moved the task back to work`}; the task is back at work. ${tail} Start the rounds again with \`${SHOWN_COMMANDS.roundStart(task)}\`.`,
-      },
-    ];
-  if (stage === 'parked') {
-    const parked = `${task}: ${person ? 'the owner chose New spec' : `${who} parked the task`}; the task is parked.`;
-    // Three owners: the holder itself writes it; the person (or nobody left) is asked by the holder; another ferret is named.
-    if (ownerFerret === holder)
-      return [
-        { to: holder, text: `${parked} ${tail} Write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.` },
-      ];
-    if (ownerFerret === undefined)
-      return [
-        {
-          to: holder,
-          text: `${parked} ${tail} Ask the owner for the new spec: only he, or the task's owner ferret, may write it, and you only hold the task.`,
-        },
-      ];
-    return [
-      {
-        to: ownerFerret,
-        text: `${parked} ${tail} You own it: write the new spec with \`${SHOWN_COMMANDS.taskSupersede(task)}\`.`,
-      },
-      {
-        to: holder,
-        text: `${parked} ${tail} Its owner ferret ${ownerFerret} writes the new spec; a ferret that only holds the task may not.`,
-      },
-    ];
-  }
-  if (stage === 'dropped')
-    return [{ to: holder, text: `${task}: ${person ? 'the owner' : who} dropped the task. ${tail}` }];
-  return [];
-};
-
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons; nothing was approved or changed.`;
+
+/** Told to the lead of a loop an earlier build stopped and asked the owner about: that question is over, and the lead decides. */
+export const stopAskOverWords = (task: string): string =>
+  `${task}: nobody is asked any more about its loop that stopped, so wait for no answer. The task stays where it is: you decide (more rounds, a new plan, or drop it). Read them: ${SHOWN_COMMANDS.roundShow(task)}`;
+
+/** Said when he answers such a question while nobody leads the task: the item stays until he puts it away. */
+export const stopAskAnsweredWords = (): string =>
+  'Nobody leads this task now, so no ferret can take an answer. Press Not needed, or start a ferret on the task.';
 
 /** The fewest characters of the task's own title worth telling (an ellipsis and a word or two). */
 const MIN_TITLE_ROOM = 12;

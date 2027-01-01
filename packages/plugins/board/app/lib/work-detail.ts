@@ -54,10 +54,12 @@ const joined = (parts: readonly string[], none: string): string => (parts.length
 export const triageView = (work: WorkBlock | undefined): TriageView | null => {
   const record: TriageRecord | undefined = work?.triage;
   if (work === undefined || record === undefined) return null;
-  // A quick start (a ferret began on a task nobody triaged) has no triage to show: the six answers are the Board's own minimum.
-  if (record.quick === true)
+  // A part was triaged with the task above it: the six answers are the Board's own minimum, nobody gave them.
+  if (record.quick === true && work.origin?.kind === 'part')
     return {
-      facts: [{ label: 'Started', value: 'without triage: no spec step, and a merged pull request builds it' }],
+      facts: [
+        { label: 'Triaged', value: 'with the task it is a part of: no plan, and a merged pull request builds it' },
+      ],
       questions: [],
       assumptions: [],
     };
@@ -69,8 +71,13 @@ export const triageView = (work: WorkBlock | undefined): TriageView | null => {
       value:
         record.risk.tags.length === 0 ? record.risk.level : `${record.risk.level} (${record.risk.tags.join(', ')})`,
     },
-    { label: 'Spec depth', value: triageDepth(record) },
-    { label: 'Goes to', value: ROUTE_TEXT[routeAfterTriage(record)] },
+    // `quick`: what its triage called tiny, and a Discovery, have no plan to write.
+    ...(record.quick === true
+      ? [{ label: 'Goes to', value: 'straight to work, with no plan' }]
+      : [
+          { label: 'Spec depth', value: triageDepth(record) },
+          { label: 'Goes to', value: ROUTE_TEXT[routeAfterTriage(record)] },
+        ]),
     { label: 'Discovery', value: joined(record.discovery ?? [], 'nothing') },
   ];
   if (record.emergency) facts.push({ label: 'Emergency', value: 'yes: stop the harm first' });
@@ -197,7 +204,7 @@ const stateWords = (state: WorkSpecState | null, spec: NonNullable<WorkBlock['sp
     case 'waiting-owner':
       return 'waiting for your yes';
     case 'waiting-lead':
-      return 'waiting for the lead’s yes';
+      return 'waiting for a yes: its ferret decides, and you can say it too';
     case 'none':
       return spec.approved === undefined ? `no yes is awaited (the task is at ${stage})` : 'approved';
   }

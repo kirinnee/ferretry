@@ -2,7 +2,7 @@
  * A device the machine has removed, on the REAL shell and the REAL Board: the page opens on the tasks this device kept, the machine
  * then answers "this device is not accepted" (`4403`), and the tasks leave the page at once, not only the store.
  */
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount } from '../../../src/testing/dom.ts';
 import { settleUntil } from '../../../src/testing/settle.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
@@ -21,6 +21,14 @@ import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 import { MemoryHeldBacking } from '../../support/memory-held-backing.ts';
+import { staleMarkGrace } from '../../../src/ui/stale-mark.tsx';
+// The mark waits for a computer to be silent a while before it says so (staleMarkGrace); these rows are about what it says, so it does not wait.
+beforeAll(() => {
+  staleMarkGrace.ms = 0;
+});
+afterAll(() => {
+  staleMarkGrace.ms = 8_000;
+});
 
 const board = generated.surfaces.find(entry => entry.id === 'board');
 if (board === undefined) throw new Error('no Board in the registry');

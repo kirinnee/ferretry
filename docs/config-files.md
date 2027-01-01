@@ -1075,7 +1075,7 @@ autoMigrate:
   forceStopBackground: true # after the wait, stop the background jobs that Ferretry does not keep; false: the ferret stays
   waitMinutes: 5 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 3 # 1 to 6, per ferret
-  minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
+  minHeadroomPercent: 3 # 0 to 90: a target must have at least this share of its quota left; 3 by default, so a login is used up to its end
   nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
   nearLimitWorkingPercent: 98 # 50 to 100: the same for its WORKING ferrets, at a break between two steps; 100 = off. By hand only, for the same reason
 ```
@@ -1125,12 +1125,15 @@ autoMigrate:
   stepped back) can only **lose** room, never gain it, because a share used only goes up until its window resets: a
   window it had full whose reset is still ahead, or a provider that said "no more work" with no reset since, **stays
   out of quota** ("out of quota until 14:00Z (last read 4 min ago)"), and an old reading whose most-possible room is
-  under `autoMove.minHeadroomPercent` is still refused by that floor. Only an old claim of room is **unknown** —
+  under `autoMove.minHeadroomPercent` is still refused by that floor — but **it is read anew first**: before the Warden
+  looks for a login, every marked login whose number is old is asked for it (the one central reader, never a new asker, at
+  most once a minute), so a login that has room again is moved onto without a question. Only an old claim of room is **unknown** —
   never "100 % left" and never "0 %" — and every Warden text that would show a number says `unknown (last read 4 min
 ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** every login with a fresh reading, also
   on an owner's `targets` list (the owner's order holds within each group), and takes a ferret only when no login with
-  a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
-  approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
+  a fresh reading can. A marked login whose number the ask could not bring back counts as usable until it says it is full, and a ferret goes
+  onto it by itself; **a login that is not marked is still proposed**, and the approval says "no fresh reading: unknown (…)"
+  instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
   it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
   works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
@@ -1152,8 +1155,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   have "Allow automatic moves" on) **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the Warden **stops those jobs and moves the ferret**, and tells it each command with the line that starts it again
-  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that begins one hour after a quiet notice told you so ([auto-moves.md](auto-moves.md)); written `true`, at
-  once. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
+  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that is so from the start ([auto-moves.md](auto-moves.md)); written `true`, the same. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
   told once with the names of the jobs, and the Warden checks again at later sweeps. The wait is read again at every sweep. A move made BEFORE the limit
   stops nothing: it waits, without a word, until the jobs have ended or the login is full. **A move you
   approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the
@@ -1385,7 +1387,7 @@ no file holds and no route returns.
 ## Agents
 
 "What agents may control › **Ferretry settings**" decides whether an agent may use the `config.*` tools. It
-is **off by default**, and turning it on from another device needs a passkey like the other controls. It is a
+is **on by default**, and turning it on again from another device, after it was written off, needs a passkey like the other controls. It is a
 kill switch, not a boundary: an agent with plain file access can edit the files too. The real guard is rule
 2 — an agent's loosening waits for the owner either way, and so does a `${secret:NAME}` reference it adds: an
 agent's write is as untrusted as a plugin's own. Every call is recorded in the security log as **Agent settings

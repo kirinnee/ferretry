@@ -1,0 +1,54 @@
+/* The watches and checks Loops draws on a topic's page (`agenda.topic-watches`, `agenda.topic-checks`) and on a task's (`card.detail`): the rows are Loops', so Loops styles them. */
+.fy-watch__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-watch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm);
+  min-width: 0;
+}
+.fy-watch__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-watch__line {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-watch__more {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-watch__target {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.fy-watch__stop {
+  align-self: flex-start;
+  min-height: var(--control-h);
+}
+.fy-watch__refused {
+  color: var(--err);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+@media (max-width: 640px) {
+  /* The task id in a watch row is a link: a finger-sized one. */
+  .fy-watch__title a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-h);
+    min-width: var(--control-h);
+  }
+}

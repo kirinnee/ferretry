@@ -138,9 +138,8 @@ describe('an ask page that is a deck card', () => {
     const drawn = [...mounted.container.querySelectorAll<HTMLElement>('.fy-ask-choice')];
     // A plain secondary button carries no variant.
     expect(drawn.map(each => each.dataset.variant)).toEqual(['destructive', undefined]);
-    // Here too the yes waits for the end of its text, and the way there is said; the no does not wait.
-    expect(drawn.map(each => (each as HTMLButtonElement).disabled)).toEqual([true, false]);
-    expect(mounted.container.querySelector('[data-read-first]')?.textContent).toBe('Read to the end first');
+    expect(drawn.map(each => (each as HTMLButtonElement).disabled)).toEqual([false, false]);
+    expect(mounted.container.textContent).not.toContain('Read to the end');
   });
 
   it("has no Later menu of its own in a deck: the deck's one Later is the only way", async () => {

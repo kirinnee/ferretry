@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { RequestBody, type RequestCard, type RequestKind } from '@ferretry/app';
-import { unseenFoot } from '@ferretry/app/testing';
+import { footButtons } from '@ferretry/app/testing';
 import { useState } from 'react';
 import { passwordChangeKind } from '../../../app/features/sign-in-approval/password-change-kind.tsx';
 import { signInRequestKind } from '../../../app/features/sign-in-approval/request-kind.tsx';
@@ -106,7 +106,7 @@ describe('Accounts’ requests outside the window', () => {
     ['a password change', () => changes(change), 'data-password-change'],
     ['the use of an SSH key', () => sshes(ssh), 'data-ssh-grant'],
   ] as const)(
-    '%s stands whole, under the ferret that asked; where the page wants its answers only No stands until its end was seen',
+    '%s stands whole, under the ferret that asked; where the page wants its answers both buttons stand at once',
     async (_, read, name) => {
       const card = await read();
       expect([card.anywhere, card.from]).toEqual([true, FERRET]);
@@ -114,10 +114,8 @@ describe('Accounts’ requests outside the window', () => {
       await settle();
       const { container } = mounted;
       expect([...container.querySelectorAll('footer button')].map(each => each.textContent)).toHaveLength(2);
-      expect(container.querySelector('footer [data-request-look]')).not.toBeNull();
-      expect(container.querySelector(`[${name}-yes]`)).toBeNull();
-      const foot = await unseenFoot(card);
-      expect([foot.look, foot.atOnce.length, foot.other]).toEqual([true, 1, []]);
+      expect(container.querySelector(`[${name}-yes]`)).not.toBeNull();
+      expect(await footButtons(card)).toHaveLength(2);
       // No press, no field and no picture is left in the card itself.
       expect(container.querySelectorAll('main :is(button, input, textarea, select, img)')).toHaveLength(0);
     },

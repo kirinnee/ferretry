@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { PART_NAMES } from 'durian-markdown';
-import { PLAIN_FENCE_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
+import { DRAWN_PART_WORDS, PLAIN_FENCE_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
 
@@ -30,18 +30,20 @@ const DECIDED = new Set([
   ...['toc', 'terminal', 'filetree', 'editor', 'tierlist', 'alignment', 'human', 'llm'],
   ...['chart', 'codewalk', 'animation', 'tabs', 'accordion', 'columns'],
   'references',
+  ...DRAWN_PART_WORDS,
 ]);
 
 describe('every part of the installed release is decided about', () => {
   it('is drawn, held, or plain code: a new one fails here until somebody says which', () => {
     const undecided = PART_NAMES.filter(name => !DECIDED.has(name) && !PLAIN_FENCE_WORDS.has(name));
     expect(undecided).toEqual([]);
-    expect([...PLAIN_FENCE_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
+    expect([...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
+    expect([...DRAWN_PART_WORDS].filter(name => PLAIN_FENCE_WORDS.has(name))).toEqual([]);
   });
 });
 
 describe('a fence of a word Durian made a part since', () => {
-  for (const word of [...PLAIN_FENCE_WORDS, 'svg', 'SVG', 'interactive', 'references'])
+  for (const word of [...PLAIN_FENCE_WORDS, ...DRAWN_PART_WORDS, 'svg', 'SVG', 'interactive', 'references'])
     it(`${word} is the code it was, with its language and text`, () => {
       const body = ['first: [1, 2]', '- second', '+ third'];
       const blocks = blocksOf(`Before.\n\n${fence(word, ...body)}\n\nAfter.`);

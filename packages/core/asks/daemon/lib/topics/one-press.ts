@@ -58,8 +58,8 @@ interface OnePress {
 function onePressOf(read: AgendaRead, page: AgendaRead['page']): OnePress | undefined {
   const { action } = read;
   if (read.state !== 'open' || read.answering === true || read.request !== undefined) return undefined;
-  // The owner wrote something: it is the ferret's turn, and only its own next word brings a button back.
-  if (read.waiting !== 'owner' || read.hung?.some(act => act.state === 'resting') === true) return undefined;
+  // The owner wrote something: it is the ferret's turn.
+  if (read.waiting !== 'owner') return undefined;
   if (page?.type !== 'choice' || action.type !== 'choice') return undefined;
   const build = action.options.find(option => saysBuild(option.label));
   const waiting = (read.hung ?? []).filter(act => act.state !== 'ended');

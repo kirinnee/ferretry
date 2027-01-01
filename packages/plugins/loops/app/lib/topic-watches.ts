@@ -5,7 +5,7 @@
  */
 
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { TopicTreeResponseSchema } from '@ferretry/plugin-board/contract';
+import { readTask, TopicTreeResponseSchema } from '@ferretry/plugin-board/contract';
 import { type WatchCheckRow, WatchEndpoints, type WatchRow } from '../../contract/index.ts';
 
 const TOPIC_TREE = 'GET /v1/board/topics/:ask';
@@ -40,6 +40,20 @@ export const readTopicWatches = async (client: Client, ask: string): Promise<rea
     .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
   const api = endpointsClient(WatchEndpoints, client);
   return await Promise.all(watches.map(task => watchOf(api, { id: task.id, title: task.title })));
+};
+
+/**
+ * The watch of one task for its own page: `none` where it has none, and `unreadable` only for a task that is a watch: any other task has nothing to say here. The
+ * Board is asked what the task is only then.
+ */
+export const readTaskWatch = async (client: Client, task: string): Promise<WatchRow | 'none' | 'unreadable'> => {
+  try {
+    return await endpointsClient(WatchEndpoints, client).watch({ params: { task }, quiet: true });
+  } catch (failure) {
+    if (statusOf(failure) === 404) return 'none';
+    const read = await client.call('GET /v1/board/tasks/:taskId', { params: { taskId: task }, quiet: true });
+    return readTask(read).card.work.kind === 'watch' ? 'unreadable' : 'none';
+  }
 };
 
 const SINCE_LABEL = 'since';

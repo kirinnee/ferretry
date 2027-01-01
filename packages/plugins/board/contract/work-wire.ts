@@ -62,7 +62,7 @@ export const WorkSpecSchema = z
     approved: WorkApprovalSchema.optional(),
     /**
      * This version moved a bound the approved one had (a find-out's `Bound`), or follows a discovery that ended at its bound: a CROSSED
-     * bound, which is the owner's whatever the idea. Recorded with the version so the write, the yes and the ask all read one fact.
+     * bound, which the answer of the command names. Recorded with the version so the write, the yes and the ask all read one fact.
      */
     boundCrossed: z.literal(true).optional(),
   })

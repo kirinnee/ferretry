@@ -19,14 +19,15 @@ const codes = (overrides: Partial<ApprovalInput>): readonly string[] =>
   whoApproves(input(overrides)).reasons.map(reason => reason.code);
 
 describe('whoApproves: by whose idea', () => {
-  test('an owner idea goes to the owner', () => {
-    expect(whoApproves(input())).toMatchObject({ approver: 'owner' });
+  test('an owner idea is its lead’s to say yes to', () => {
+    expect(whoApproves(input())).toMatchObject({ approver: 'lead' });
     expect(codes({})).toEqual(['owner-idea']);
     // the topic's word changes nothing for his own idea
     expect(codes({ autonomy: 'own' })).toEqual(['owner-idea']);
   });
 
-  test('a mix idea comes to the owner first', () => {
+  test('a mix idea is its lead’s too', () => {
+    expect(whoApproves(input({ idea: 'mix' })).approver).toBe('lead');
     expect(codes({ idea: 'mix', autonomy: 'own' })).toEqual(['mix-idea']);
   });
 
@@ -35,18 +36,61 @@ describe('whoApproves: by whose idea', () => {
     expect(codes({ idea: 'agent', autonomy: 'own' })).toEqual(['agent-idea']);
   });
 
-  test('an agent idea comes to the owner when the topic asks every time (the default)', () => {
-    expect(whoApproves(input({ idea: 'agent', autonomy: 'ask' }))).toMatchObject({ approver: 'owner' });
+  test('an agent idea is its lead’s while nobody let the topic run on its own (the default)', () => {
+    expect(whoApproves(input({ idea: 'agent', autonomy: 'ask' }))).toMatchObject({ approver: 'lead' });
     expect(codes({ idea: 'agent', autonomy: 'ask' })).toEqual(['topic-asks']);
   });
 });
 
-describe('whoApproves: still the owner, whatever the idea', () => {
+describe('whoApproves: the owner’s, whatever the idea', () => {
+  const his = [{ code: 'the-four', text: 'it is about money' }] as const;
+  test.each(['owner', 'agent', 'mix'] as const)(
+    'what the caller found, before anything that needs no yes (%s)',
+    idea => {
+      for (const over of [
+        {},
+        { tinyWithLoop: true },
+        { mitigation: true },
+        { subject: 'design' },
+        { kind: 'find-out' },
+      ] as const) {
+        const result = whoApproves(input({ idea, autonomy: 'own', ...over }), his);
+        expect(result.approver).toBe('owner');
+        expect(result.reasons[0]?.code).toBe('the-four');
+      }
+    },
+  );
+  test('"Ask me first" brings the owner every yes there is to say, and nothing that needs none', () => {
+    const said = [{ code: 'topic-said-ask', text: 'the owner said it' }] as const;
+    for (const over of [{}, { idea: 'agent' }, { idea: 'mix' }, { subject: 'design' }] as const)
+      expect(whoApproves(input(over), said)).toEqual({ approver: 'owner', reasons: said });
+    expect(whoApproves(input({ decisions: ['new'] }), said).reasons.map(reason => reason.code)).toEqual([
+      'topic-said-ask',
+      'new-decision',
+    ]);
+    for (const over of [{ tinyWithLoop: true }, { mitigation: true }, { kind: 'find-out' }] as const)
+      expect(whoApproves(input(over), said).approver).toBe('none');
+  });
+  test.each(['money', 'prod'] as const)('the tag %s', tag => {
+    expect(whoApproves(input({ idea: 'agent', autonomy: 'own', riskTags: [tag] }))).toMatchObject({
+      approver: 'owner',
+      reasons: [{ code: 'money-or-live' }],
+    });
+  });
+  test('the reasons to look twice stand behind the owner’s', () => {
+    expect(whoApproves(input({ decisions: ['new'] }), his).reasons.map(reason => reason.code)).toEqual([
+      'the-four',
+      'new-decision',
+    ]);
+  });
+});
+
+describe('whoApproves: what is weighed before the yes needs one, and the lead decides who says it', () => {
   const ideas = ['owner', 'agent', 'mix'] as const;
   test.each(ideas)('a new decision (%s)', idea => {
     expect(codes({ idea, autonomy: 'own', decisions: ['rule', 'new'] })).toEqual(['new-decision']);
-    expect(whoApproves(input({ idea, autonomy: 'own', decisions: ['owner', 'lead', 'rule'] })).approver).not.toBe(
-      idea === 'agent' ? 'owner' : 'none',
+    expect(whoApproves(input({ idea, autonomy: 'own', decisions: ['owner', 'lead', 'rule'] })).approver).toBe(
+      idea === 'agent' ? 'none' : 'lead',
     );
   });
   test.each(ideas)('a crossed bound (%s)', idea => {
@@ -69,9 +113,10 @@ describe('whoApproves: still the owner, whatever the idea', () => {
         decisions: ['new'],
         crossedBound: true,
         steps: [{ undo: false }],
-        riskTags: ['money'],
+        riskTags: ['data'],
       }),
     ).toEqual(['new-decision', 'crossed-bound', 'step-without-undo', 'hard-to-undo-risk']);
+    expect(whoApproves(input({ idea: 'agent', autonomy: 'own', riskTags: ['data'] })).approver).toBe('lead');
   });
 });
 
@@ -89,7 +134,7 @@ describe('whoApproves: a find-out (Discovery)', () => {
       reasons: [{ code: 'discovery-no-bound' }],
     });
   });
-  test('a crossed bound is the owner even for a find-out', () => {
+  test('a crossed bound needs a yes even for a find-out', () => {
     expect(codes({ kind: 'find-out', crossedBound: true })).toEqual(['crossed-bound']);
   });
 });
@@ -101,8 +146,8 @@ describe('whoApproves: a plan follows its spec', () => {
         whoApproves(input({ subject: 'plan', idea, decisions: ['new'], riskTags: ['data'], steps: [{ undo: false }] })),
       ).toMatchObject({ approver: 'none', reasons: [{ code: 'plan-follows-spec' }] });
   });
-  test('a crossed bound is still the owner', () => {
-    expect(whoApproves(input({ subject: 'plan', crossedBound: true }))).toMatchObject({ approver: 'owner' });
+  test('a crossed bound needs one', () => {
+    expect(whoApproves(input({ subject: 'plan', crossedBound: true }))).toMatchObject({ approver: 'lead' });
   });
 });
 
@@ -115,13 +160,13 @@ describe('whoApproves: a tiny task with a loop', () => {
           reasons: [{ code: 'tiny-with-loop' }],
         });
   });
-  test('it is false by default and for any other kind: the owner is asked as before', () => {
-    expect(whoApproves(input({ tinyWithLoop: false }))).toMatchObject({ approver: 'owner' });
+  test('it is false by default and for any other kind: a yes is needed', () => {
+    expect(whoApproves(input({ tinyWithLoop: false }))).toMatchObject({ approver: 'lead' });
     expect(whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', tinyWithLoop: true }))).toMatchObject({
-      approver: 'owner',
+      approver: 'lead',
     });
   });
-  test('the owner triggers still win: a new decision, a crossed bound, a hard-to-undo tag', () => {
+  test('what is to be weighed still needs a yes: a new decision, a crossed bound, a hard-to-undo tag', () => {
     expect(codes({ tinyWithLoop: true, decisions: ['new'] })).toEqual(['new-decision']);
     expect(codes({ tinyWithLoop: true, crossedBound: true })).toEqual(['crossed-bound']);
     expect(codes({ tinyWithLoop: true, riskTags: ['data'] })).toEqual(['hard-to-undo-risk']);
@@ -142,17 +187,21 @@ describe('whoApproves: a mitigation of an emergency', () => {
           reasons: [{ code: 'emergency-mitigation' }],
         });
   });
-  test('only what is hard to undo comes to the owner: a step with no undo, a data, money or hard-to-undo tag', () => {
+  test('only what is hard to undo needs a yes: a step with no undo, a data or hard-to-undo tag; and money the owner’s', () => {
     expect(mitigation({ steps: [{ undo: true }, { undo: false }] }).reasons.map(reason => reason.code)).toEqual([
       'step-without-undo',
     ]);
-    for (const tag of ['data', 'money', 'hard-to-undo'] as const)
+    for (const tag of ['data', 'hard-to-undo'] as const)
       expect(mitigation({ riskTags: [tag] })).toMatchObject({
-        approver: 'owner',
+        approver: 'lead',
         reasons: [{ code: 'hard-to-undo-risk' }],
       });
+    expect(mitigation({ riskTags: ['money'] })).toMatchObject({
+      approver: 'owner',
+      reasons: [{ code: 'money-or-live' }],
+    });
   });
-  test('the mandatory triggers are kept: a new decision and a crossed bound', () => {
+  test('so does what is to be weighed: a new decision and a crossed bound', () => {
     expect(mitigation({ decisions: ['new'] }).reasons.map(reason => reason.code)).toEqual(['new-decision']);
     expect(mitigation({ crossedBound: true }).reasons.map(reason => reason.code)).toEqual(['crossed-bound']);
   });
@@ -178,16 +227,17 @@ describe('a design', () => {
     whoApproves(input({ subject: 'design', idea: 'agent', autonomy: 'own', boundStated: false, ...over }));
   test('follows the rules of a make spec, whatever its task is', () => {
     expect(design().approver).toBe('none');
-    expect(design({ autonomy: 'ask' }).approver).toBe('owner');
-    expect(design({ idea: 'owner' }).approver).toBe('owner');
+    expect(design({ autonomy: 'ask' }).approver).toBe('lead');
+    expect(design({ idea: 'owner' }).approver).toBe('lead');
     expect(design({ decisions: ['new'] }).reasons[0]?.code).toBe('new-decision');
-    expect(design({ riskTags: ['data'] }).approver).toBe('owner');
+    expect(design({ riskTags: ['data'] }).approver).toBe('lead');
+    expect(design({ riskTags: ['money'] }).approver).toBe('owner');
   });
   test('is not let through by a question’s bound, nor by a tiny plan’s loop, which let a spec run on', () => {
     const question = { kind: 'find-out', boundStated: true, idea: 'owner' } as const;
-    expect(design(question).approver).toBe('owner');
+    expect(design(question).approver).toBe('lead');
     expect(design({ ...question, subject: 'spec' }).approver).toBe('none');
-    expect(design({ tinyWithLoop: true, idea: 'owner' }).approver).toBe('owner');
+    expect(design({ tinyWithLoop: true, idea: 'owner' }).approver).toBe('lead');
     expect(design({ tinyWithLoop: true, idea: 'owner', subject: 'spec' }).approver).toBe('none');
   });
 });

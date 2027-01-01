@@ -26,7 +26,8 @@ const LIST_ROOM = MAX_ITEM_TAB_BODY - 1_000;
 /** Why the rules bring a design to the owner, for the reasons a person has to weigh. The others only say whose idea it was. */
 const REASON_WORDS: Readonly<Partial<Record<string, string>>> = {
   'crossed-bound': 'Its Discovery went past a limit you agreed to before.',
-  'hard-to-undo-risk': 'The work can touch data, money or something people use now, or is hard to undo.',
+  'money-or-live': 'The work can touch money or something people use now.',
+  'hard-to-undo-risk': 'The work changes stored data, or is hard to undo.',
   'design-unsettled': 'You were asked about an earlier version and did not say yes to it.',
 };
 

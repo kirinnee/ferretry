@@ -178,6 +178,27 @@ describe('Markdown in the Files tab', () => {
     await unmount();
   });
 
+  it('the viewer stands under the row of its file: no frame of ours round it, and no switch of ours over it when every file is one', async () => {
+    viewport(1280);
+    const only = await mount(view(fakeClient(TEXTS, [], [FILE_LIST[0] as PullFile])));
+    await ready(only.container);
+    const guide = card(only.container, 'docs/guide.md');
+    const ours = (root: Element) =>
+      [...root.querySelectorAll('[data-diff-bar] [data-segment]')].map(each => each.textContent);
+    expect(guide.classList.contains('border')).toBe(true);
+    expect(ours(only.container)).toEqual(['Code', 'Rendered', 'Split', 'Unified']);
+    await choose(only.container, 'drawn');
+    expect(guide.classList.contains('border')).toBe(false);
+    expect(must(guide.querySelector('header'), 'the row').classList.contains('border')).toBe(true);
+    expect(ours(only.container)).toEqual(['Code', 'Rendered']);
+    await only.unmount();
+    const beside = await mount(view(fakeClient(TEXTS)));
+    await ready(beside.container);
+    expect(card(beside.container, 'src/a.ts').classList.contains('border')).toBe(true);
+    expect(ours(beside.container), 'a file of code still needs them').toEqual(['Code', 'Rendered', 'Split', 'Unified']);
+    await beside.unmount();
+  });
+
   it('where there is no room for two the versions stack, Before first as beside each other, and the numbers of a file stand right under its name', async () => {
     viewport(390);
     const { container, unmount } = await mount(view(fakeClient(TEXTS)));
@@ -470,7 +491,7 @@ describe('a file of a pull request is drawn like its comments', () => {
 });
 
 describe('RenderedDiff, the seam', () => {
-  it('takes only the two texts and a width: split from 560 px, stacked below, Before first in both, one side alone when the other is absent', async () => {
+  it('takes only the two texts, a layout and a width: split from 560 px, stacked below, Before first in both, one side alone when the other is absent', async () => {
     const wide = await mount(<RenderedDiff newText="after" oldText="before" width={560} />);
     expect(wide.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('split');
     expect(sidesOf(wide.container)).toEqual(['old', 'new']);
@@ -479,6 +500,9 @@ describe('RenderedDiff, the seam', () => {
     expect(narrow.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('stacked');
     expect(sidesOf(narrow.container)).toEqual(['old', 'new']);
     await narrow.unmount();
+    const chosen = await mount(<RenderedDiff mode="unified" newText="after" oldText="before" width={560} />);
+    expect(chosen.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('stacked');
+    await chosen.unmount();
     const added = await mount(<RenderedDiff newText="after" oldText={undefined} width={1400} />);
     expect(sidesOf(added.container)).toEqual(['new']);
     expect(added.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('stacked');

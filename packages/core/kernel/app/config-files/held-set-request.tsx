@@ -59,7 +59,13 @@ type Doing =
   | { readonly status: 'idle' }
   | { readonly status: 'busy'; readonly act: 'allow' | 'refuse' }
   | { readonly status: 'done'; readonly act: 'allow' | 'refuse'; readonly decided: number }
-  | { readonly status: 'left'; readonly act: 'allow' | 'refuse'; readonly lines: readonly string[] }
+  | {
+      readonly status: 'left';
+      readonly act: 'allow' | 'refuse';
+      readonly lines: readonly string[];
+      /** How many of the files the machine did decide with this press; the rest are the lines. */
+      readonly decided: number;
+    }
   | { readonly status: 'failed'; readonly sentence: string };
 
 /** What a file shows beside its name: a mark the owner must look at first, or nothing. */
@@ -74,6 +80,7 @@ export function HeldSetCard({
   askSetPasskey,
   onLooked,
   onDone,
+  onTaken,
   onRefresh,
 }: {
   readonly client: KernelClient;
@@ -86,6 +93,8 @@ export function HeldSetCard({
   /** The owner looked at this file again: it may be ticked. */
   readonly onLooked?: (file: ConfigPending) => void;
   readonly onDone: () => void;
+  /** The machine took his press, all of it or a part of it: the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   readonly onRefresh: () => void;
 }) {
   const router = useOptionalRouter();
@@ -98,8 +107,6 @@ export function HeldSetCard({
     markOf(file) !== undefined && !looked.has(`${file.path}@${file.etag}`);
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
-  /** A file may hold more than the card names, and a refuse drops all of it: then it waits for the end of the card as the yes does. */
-  const refuseAtOnce = files.every(file => file.alone === true);
   const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
   const onTop = files.filter(file => !fileIsKnownHarmless(file.changes, file.removal));
   const rest = files.filter(file => fileIsKnownHarmless(file.changes, file.removal));
@@ -122,10 +129,12 @@ export function HeldSetCard({
       if (answer.kind === 'step-up') return { status: 'failed', sentence: SET_NOT_CONFIRMED };
       const lines = leftOverWords(answer.results);
       const decided = answer.results.length - lines.length;
-      return lines.length === 0 ? { status: 'done', act, decided } : { status: 'left', act, lines };
+      return lines.length === 0 ? { status: 'done', act, decided } : { status: 'left', act, lines, decided };
     };
     void send().then(next => {
       setDoing(next);
+      // A press that decided some of the files was taken, though others are left: his words follow it once, and the next press finds the box empty.
+      if (next.status === 'done' || (next.status === 'left' && next.decided > 0)) onTaken?.();
       if (next.status === 'done') onDone();
       else onRefresh();
     });
@@ -243,36 +252,29 @@ export function HeldSetCard({
           ) : null
         }
       >
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {look ?? (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-held-set-allow=""
-                disabled={busy || ticked.length === 0}
-                onClick={() => run('allow')}
-              >
-                {doing.status === 'busy' && doing.act === 'allow'
-                  ? 'Allowing…'
-                  : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
-              </Button>
-            )}
-            {look && !refuseAtOnce ? null : (
-              <Button
-                type="button"
-                className="min-h-[44px]"
-                data-held-set-refuse=""
-                data-request-at-once={refuseAtOnce ? '' : undefined}
-                disabled={busy || ticked.length === 0}
-                onClick={() => run('refuse')}
-              >
-                {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
-              </Button>
-            )}
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-held-set-allow=""
+            disabled={busy || ticked.length === 0}
+            onClick={() => run('allow')}
+          >
+            {doing.status === 'busy' && doing.act === 'allow'
+              ? 'Allowing…'
+              : `Approve ${String(ticked.length)} ${ticked.length === 1 ? 'change' : 'changes'}`}
+          </Button>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-held-set-refuse=""
+            disabled={busy || ticked.length === 0}
+            onClick={() => run('refuse')}
+          >
+            {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
+          </Button>
+        </span>
       </RequestButtons>
       <p className="m-0 break-words text-cell leading-snug text-fg-muted">
         One touch approves what is ticked. The rest keeps waiting.
@@ -337,7 +339,7 @@ export function heldSetCard(input: {
     raisedAt: input.raisedAt,
     title: `Allow ${String(changes)} ${changes === 1 ? 'change' : 'changes'} to ${area}?`,
     leaveAfterMs: DECIDED_STAYS_MS,
-    render: ({ onDone, onRefresh }) => (
+    render: ({ onDone, onRefresh, onTaken }) => (
       <HeldSetCard
         client={input.client}
         files={input.files}
@@ -350,6 +352,7 @@ export function heldSetCard(input: {
           input.onForgotten?.();
           onDone();
         }}
+        onTaken={onTaken}
         onRefresh={onRefresh}
       />
     ),

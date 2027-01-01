@@ -5,6 +5,7 @@ import type { ReactTestRenderer } from 'react-test-renderer';
 import { ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { testHref } from '../../../support/app/client.tsx';
 import type { ReactNode } from 'react';
+import { conversationEntries, readConversationRows } from '../../../../app/chat/conversation-rows.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { fleetAgentResolver } from '../../../support/app/agents.ts';
 import type { DaemonId } from '@ferretry/app';
@@ -67,7 +68,7 @@ describe('a message from another ferret', () => {
     expect(plain.root.findAllByProps({ className: 'fy-peer-label' })).toHaveLength(0);
   });
 
-  test('reads as FROM that ferret: a proved :reference, a Markdown body, and no delivery boilerplate', () => {
+  test('reads as FROM that ferret: a proved :reference, its words, and no delivery boilerplate', () => {
     const navigated: string[] = [];
     const view = render(
       <ReferenceSurfaceProvider surface={proved(navigated)}>
@@ -85,7 +86,8 @@ describe('a message from another ferret', () => {
     expect(link?.props.href).toBe('/d1/conversation/chat?ferret=mvb0sw7d-27f71326');
     run(() => link?.props.onClick({ preventDefault: () => undefined, button: 0 }));
     expect(navigated).toEqual(['/d1/conversation/chat?ferret=mvb0sw7d-27f71326']);
-    expect(view.root.findAllByType('strong').map(node => node.children)).toEqual([['day']]);
+    // How its words are drawn is `chat/letters.test.tsx`: here nothing has read them yet, and they stand as they are written.
+    expect(text).toContain('**day**');
     // Nothing addressed to the receiving agent reaches the reader.
     expect(text).not.toContain('fy send');
     expect(text).not.toContain('mvb0sw7d');
@@ -248,6 +250,28 @@ describe('a notice from Ferretry itself', () => {
     );
   });
 
+  /** The row of one record of the log, by the road the chat takes: record, entry, row. */
+  const drawn = (kind: 'user' | 'note', text: string) => {
+    const records = readConversationRows([{ id: 'r', kind, text, version: { epoch: 1, seq: 1 } }]) ?? [];
+    const [entry] = conversationEntries(records);
+    return render(<TranscriptRow entry={entry as TranscriptEntry} />);
+  };
+
+  test('typed into the ferret with an answer for it: the person reads the first paragraph, the answer stands behind Show', () => {
+    const view = drawn('user', '[ferretry] The owner allowed “read the hosts”. It is done.\n\nThe answer: {"id":"P7"}');
+    expect(textOf(view)).toContain('It is done.');
+    expect(textOf(view)).not.toContain('P7');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    expect(textOf(view)).toContain('The answer: {"id":"P7"}');
+  });
+
+  test('a note of the ferret’s own program stands there whole, with nothing behind Show', () => {
+    const view = drawn('note', 'The model is overloaded.\n\nWait a minute, then send the message again.');
+    expect(textOf(view)).toContain('The model is overloaded.');
+    expect(textOf(view)).toContain('Wait a minute, then send the message again.');
+    expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+  });
+
   test('leads to the ferret it names', () => {
     const navigated: string[] = [];
     const view = render(
@@ -335,6 +359,33 @@ describe('a Ferretry message from any part of Ferretry', () => {
     expect(detail.findByType('p').children.join('')).toBe(
       'You ended your turn without raising the item.\n\nRaise it, or say why not.',
     );
+  });
+
+  test.each([
+    'The owner allowed “read files content on the project with the longest name of all the projects of this computer”. It is done. Their words: “go on, and then plant the pear tree”',
+    'The owner said no to “delete the project with the longest name of all the projects that stand on this computer”. Their words: “it is still in use, ask me next year”',
+  ])('what the owner said to a request is never cut, and only the answer stands behind Show: %s', said => {
+    const drawn = (text: string) => render(<TranscriptRow entry={entryFor('Agenda', `[ferretry] ${text}`)} />);
+    const view = drawn(`${said}\n\nThe answer: {"id":"P7"}`);
+    expect(view.root.findByProps({ className: 'fy-system-line' }).children.join('')).toBe(said);
+    // The mark is what puts a note on one line that is cut with dots.
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBeUndefined();
+    expect(textOf(view)).not.toContain('P7');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
+    expect(detail.findByType('p').children.join('')).toBe('The answer: {"id":"P7"}');
+    expect(drawn(said).root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+  });
+
+  test('the Warden’s line about an allowed command stays one quiet line: the command and what is said to the ferret stand behind Show', () => {
+    const command = Array.from({ length: 40 }, (_, at) => `echo bed ${String(at)} \\`).join('\n');
+    const text = `The owner allowed this command once: ${command}\nRun exactly this again before 14:05.`;
+    const view = render(<TranscriptRow entry={entryFor('Warden', text)} />);
+    expect(view.root.findByProps({ className: 'fy-system-text' }).props['data-system-more']).toBe('');
+    expect(textOf(view)).not.toContain('echo bed 1 ');
+    expect(textOf(view)).not.toContain('Run exactly this again');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    expect(textOf(view)).toContain('Run exactly this again');
   });
 
   test('a note that is only its headline has no Show and nothing hidden', () => {

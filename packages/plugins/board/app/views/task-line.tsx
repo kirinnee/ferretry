@@ -1,4 +1,5 @@
 /** ONE TASK ON ONE LINE: its name, its type and its status, by the one rule (`taskSaid`). The whole line opens the task. The Table and an item draw it. */
+import { plainWords } from '@ferretry/std';
 import { RouteLink } from '@ferretry/app/ui';
 import type { ReactElement } from 'react';
 import { kindWord, type TaskView } from '../../contract/index.ts';
@@ -17,7 +18,7 @@ export function TaskLine({
   const { kind, status, words } = taskSaid(task);
   return (
     <RouteLink className="fy-table__line" onNavigate={onNavigate} title={task.title} to={to}>
-      <span className="fy-table__name">{task.title}</span>{' '}
+      <span className="fy-table__name">{plainWords(task.title)}</span>{' '}
       <span className="fy-table__facts">
         <span title={WORK_KIND_HINT[kind]}>{kindWord(kind)}</span>{' '}
         <span aria-hidden="true" className="fy-table__dot">

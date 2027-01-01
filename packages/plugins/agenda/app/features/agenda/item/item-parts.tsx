@@ -22,7 +22,19 @@ import {
   pageToOpen,
   saysHeavy,
 } from '@ferretry/core-asks/contract/v2';
-import { Fragment, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import {
+  Fragment,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { pushFullEntry, standsOnFullEntry } from './full-entry.ts';
 import {
   AGENDA_ITEM_WORK_SLOT,
   type AgendaItemWorkSlotProps,
@@ -43,6 +55,7 @@ import {
   type WorkShown,
 } from '../../../lib/item-page.ts';
 import {
+  Button,
   GroupArrow,
   PageGroupList,
   PageTabs,
@@ -97,8 +110,6 @@ export interface ItemAskProps {
   readonly onTick: (tick: Tick) => Promise<void>;
   /** The round is read again (after a refused tick, or when a step's words changed under one). */
   readonly onRefresh?: (() => void) | undefined;
-  /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
-  readonly wordsStay?: boolean | undefined;
   /** The arrow of the message box sends the fields and the ticks (`typed`: with what stands in the box); absent: they need a button here. */
   readonly byArrow?: { readonly typed: boolean } | undefined;
   /** Told what stands in the fields or the ticks, at first and on every change. */
@@ -108,7 +119,6 @@ export interface ItemAskProps {
 export interface PlanTabAt {
   readonly tab: string;
   readonly open: boolean;
-  readonly first: boolean;
 }
 
 export interface ItemPartsProps {
@@ -338,7 +348,6 @@ export function ItemAsk({
   onTick,
   onRefresh,
   onWorking,
-  wordsStay,
   byArrow,
   onReply,
 }: ItemAskProps) {
@@ -398,7 +407,6 @@ export function ItemAsk({
           pressed={pressed}
           read={read}
           ticks={ticks}
-          wordsStay={wordsStay === true}
           byArrow={byArrow}
           onReply={onReply}
         />
@@ -414,7 +422,6 @@ export function ItemAsk({
           page={page}
           pressed={pressed}
           read={read}
-          wordsStay={wordsStay === true}
           byArrow={byArrow !== undefined}
           onReply={onReply}
         />
@@ -422,6 +429,149 @@ export function ItemAsk({
       {warns ? null : follows}
     </div>
   );
+}
+
+/**
+ * Full screen for a document: on or off, with the three ways back (the bar's button, Esc, the phone's back). Going in pushes one MARKED history entry
+ * (`full-entry.ts`; the address does not change), so the phone's back goes out of full screen and not out of the item; the button and Esc go back by it,
+ * so Forward and the stack stay as they were. A tab that is no document ends it. The place in the text is kept both ways: the head, cards and tabs that
+ * go away above it must not move the line that was on top.
+ */
+function useFullScreen(
+  readable: boolean,
+  panel: RefObject<HTMLDivElement | null>,
+): { readonly on: boolean; readonly toggle: () => void } {
+  const [on, setOn] = useState(false);
+  const pushed = useRef(false);
+  // The LINE that stands on top of the text (the first block still in sight under the bar) and how far below the sheet's top it stands.
+  const kept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
+  // The same, kept for a moment longer: the router answers the popstate of a way back a little later and may move the sheet once more.
+  const lastKept = useRef<{ readonly scroller: HTMLElement; readonly line: Element; readonly at: number } | null>(null);
+  const holdLine = useCallback((): void => {
+    const was = lastKept.current;
+    if (was === null || !was.line.isConnected) return;
+    const now = was.line.getBoundingClientRect().top - was.scroller.getBoundingClientRect().top;
+    if (Math.abs(now - was.at) > 1) was.scroller.scrollTop += now - was.at;
+  }, []);
+  const flip = useCallback(
+    (next: boolean): void => {
+      const box = panel.current;
+      const scroller = box === null ? null : box.closest<HTMLElement>('.fy-ask-sheet');
+      kept.current = null;
+      if (box !== null && scroller !== null) {
+        const top = scroller.getBoundingClientRect().top;
+        const line = [...box.querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, table, img')].find(
+          each => each.getBoundingClientRect().bottom > top + 48,
+        );
+        if (line !== undefined) kept.current = { scroller, line, at: line.getBoundingClientRect().top - top };
+      }
+      lastKept.current = kept.current;
+      // What stood above the text may still arrive in size for a moment (the cards fill in after the switch): the line is held at every change of size
+      // until the person touches the sheet, or for 700 ms.
+      if (scroller !== null && typeof ResizeObserver !== 'undefined') {
+        const parts = scroller.querySelector('.fy-ask-parts') ?? scroller;
+        const watch = new ResizeObserver(holdLine);
+        watch.observe(parts);
+        const stop = (): void => {
+          watch.disconnect();
+          scroller.removeEventListener('wheel', stop);
+          scroller.removeEventListener('touchstart', stop);
+        };
+        scroller.addEventListener('wheel', stop, { once: true, passive: true });
+        scroller.addEventListener('touchstart', stop, { once: true, passive: true });
+        window.setTimeout(stop, 700);
+      }
+      setOn(next);
+    },
+    [panel, holdLine],
+  );
+  // The page marks itself while full screen is on (no :has() on a parent: that makes the browser style the whole page again for every row that comes or
+  // goes); this stands BEFORE the effect that measures the line, so the measure sees what the mark hides.
+  useLayoutEffect(() => {
+    const parts = panel.current?.closest('.fy-ask-parts');
+    parts?.toggleAttribute('data-full-inside', on);
+    return () => parts?.removeAttribute('data-full-inside');
+  }, [on, panel]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after every switch; `on` is the switch itself
+  useLayoutEffect(() => {
+    const was = kept.current;
+    kept.current = null;
+    if (was === null || !was.line.isConnected) return;
+    // What went away (or came back) above the text moved it: scroll by the difference, so the same line stands where it stood. (Chrome's own scroll
+    // anchoring may have done part of it already; the difference is measured after it.)
+    const now = was.line.getBoundingClientRect().top - was.scroller.getBoundingClientRect().top;
+    was.scroller.scrollTop += now - was.at;
+  }, [on]);
+  const leave = useCallback((): void => {
+    flip(false);
+    if (pushed.current) {
+      pushed.current = false;
+      // The line is held again once the router has answered the step back (idempotent: it moves the sheet only by what is still off).
+      window.addEventListener(
+        'popstate',
+        () => {
+          requestAnimationFrame(() => requestAnimationFrame(holdLine));
+          window.setTimeout(holdLine, 150);
+        },
+        { once: true },
+      );
+      window.history.back();
+    }
+  }, [flip, holdLine]);
+  useEffect(() => {
+    if (!on) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      // The keyboard's own: a word being composed, or a Escape that leaves a typing mode, is not ours.
+      if (event.key !== 'Escape' || event.isComposing) return;
+      // A menu, a window or a suggestion list that is open takes the Escape first, unless it is one that HOLDS the item (the sheet of an item over a page is a
+      // modal window itself).
+      const item = panel.current?.closest('.fy-item') ?? null;
+      const above = [...document.querySelectorAll('[role="menu"], [role="listbox"], [aria-modal="true"]')];
+      if (above.some(each => item === null || !each.contains(item))) return;
+      // First of all (capture): the one layer that is open is full screen, so the sheet under it and the message box stay as they are.
+      event.preventDefault();
+      event.stopPropagation();
+      leave();
+    };
+    const onPop = (): void => {
+      // Our step still stands: another layer's own step was taken (a list of pages that adds an entry where the browser has no close watcher).
+      if (standsOnFullEntry()) return;
+      // Our own way back (the button, Esc) took its step already and is done; only the phone's back ends it here.
+      if (!pushed.current) return;
+      pushed.current = false;
+      flip(false);
+      requestAnimationFrame(() => requestAnimationFrame(holdLine));
+      window.setTimeout(holdLine, 150);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('popstate', onPop);
+    };
+  }, [on, leave, flip, holdLine, panel]);
+  // The page ends with our step still standing (an answer in Answer quickly, a link): take it back, but only while it is the one the page stands on.
+  useEffect(
+    () => () => {
+      if (pushed.current && standsOnFullEntry()) window.history.back();
+    },
+    [],
+  );
+  // The tab changed to something that is no document: full screen has nothing to show.
+  useEffect(() => {
+    if (on && !readable) leave();
+  }, [on, readable, leave]);
+  const toggle = useCallback((): void => {
+    if (on) {
+      leave();
+      return;
+    }
+    // After a reload in full screen our marked step still stands: pressing the button again must not push a second one.
+    if (!standsOnFullEntry()) pushFullEntry();
+    pushed.current = true;
+    flip(true);
+  }, [on, leave, flip]);
+  return { on, toggle };
 }
 
 /**
@@ -645,23 +795,20 @@ export function ItemParts({
       setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
   };
-  // The yes is held for a text on another tab than the one that is open.
   const planTab = byPanel ?? copies[0];
-  const planFirst =
-    plan !== undefined &&
-    !plan.canApprove &&
-    plan.newer === undefined &&
-    read.state === 'open' &&
-    planTab !== undefined &&
-    selected !== '' &&
-    (tab === undefined || (tab !== byPanel && !copies.includes(tab)));
   const planAt = planTab?.id;
   const planOpen = tab !== undefined && (tab === byPanel || copies.includes(tab));
   useEffect(
-    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen, first: planFirst }),
-    [planAt, planOpen, planFirst, onPlanTab],
+    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen }),
+    [planAt, planOpen, onPlanTab],
   );
   const count = tabs.length + parts.length;
+  // FULL SCREEN for a document to read (a design, a spec, a plan): the item's head, cards and tabs give way, and what stays is one slim bar, the text,
+  // the answers and the message box. Back is the bar's button, Esc and the phone's back; nothing is unmounted, so what was typed and the place read stay.
+  const readable =
+    tab !== undefined &&
+    (tab.kind === 'own' || tab.kind === 'work' || (byPanel !== undefined && tab.id === byPanel.id));
+  const full = useFullScreen(readable, panel);
   const asksBoard =
     boardHere && task !== undefined ? (
       <DocumentsOf daemon={daemon} onDocuments={onDocuments} read={read} task={task} />
@@ -669,7 +816,11 @@ export function ItemParts({
   // One shape, with tabs or without: a tab that comes later moves nothing that stands above it.
   if (count === 0 && !topicComing) return asksBoard;
   return (
-    <div className="fy-item" data-item-looked-up={tabs.length === 0 && !topicComing ? undefined : ''}>
+    <div
+      className="fy-item"
+      data-item-looked-up={tabs.length === 0 && !topicComing ? undefined : ''}
+      data-reading-full={full.on ? '' : undefined}
+    >
       {asksBoard}
       {topicComing && count < 2 ? (
         <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
@@ -705,6 +856,25 @@ export function ItemParts({
         ref={panel}
         {...(count < 2 ? {} : { 'aria-labelledby': pageTabId(base, current), role: 'tabpanel' })}
       >
+        {readable ? (
+          <div className="fy-item__full-bar" data-item-full-bar="">
+            {full.on ? <span className="fy-item__full-name">{tab === undefined ? '' : nameOf(tab)}</span> : null}
+            <Button
+              aria-label={full.on ? 'Back to the item' : 'Full screen'}
+              aria-pressed={full.on}
+              className="fy-item__full-button"
+              data-item-full={full.on ? 'on' : 'off'}
+              onClick={full.toggle}
+              size="sm"
+              title={full.on ? 'Back to the item (Esc)' : 'Read full screen'}
+              type="button"
+              variant="quiet"
+            >
+              {full.on ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
+              <span>{full.on ? 'Back' : 'Full screen'}</span>
+            </Button>
+          </div>
+        ) : null}
         {parts.map(each => (
           <div className="fy-item__part" data-item-pane={each.id} hidden={each.id !== selected} key={each.id}>
             {each.node}
@@ -717,12 +887,11 @@ export function ItemParts({
             <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
-          // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
+          // Written for the page by the machine: what is asked about stands there by its letters.
           <>
             <ShownWhole
               key={pageKey(tab.id)}
               onShown={whole => {
-                plan.onCopy(whole);
                 if (whole)
                   setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
               }}

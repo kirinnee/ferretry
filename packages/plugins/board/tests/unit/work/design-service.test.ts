@@ -8,9 +8,9 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { designWorld, PNG, shaOf } from '../../support/design-world.ts';
-import { TOPIC } from '../../support/work.ts';
+import { HE_ASKS, TOPIC } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const OWNER: BoardCaller = { kind: 'owner' };
@@ -222,17 +222,11 @@ describe('the topic the question stands on', () => {
     const { topic: _topic, ...work } = inDiscovery().work;
     return { ...inDiscovery(), work };
   };
-  test('a task with none is put on the project’s own', async () => {
-    const world = designWorld([without()], { standingTopics: true });
-    await world.hand(F1, PAGES, LEAD);
-    expect(world.items[0]?.topic).toEqual({ ferret: 'board', id: 'A900' });
-  });
-  test('none can be made: the design waits all the same, and the answer says where the yes is', async () => {
+  test('a task with none is asked about on none', async () => {
     const world = designWorld([without()]);
-    const { design, next } = await world.hand(F1, PAGES, LEAD);
-    expect(design.state).toBe('waits');
-    expect(next).toContain('no topic could be made for the question');
-    expect(world.items).toEqual([]);
+    expect((await world.hand(F1, PAGES, LEAD)).design.state).toBe('waits');
+    expect(world.items.map(item => item.topic)).toEqual([undefined]);
+    expect(world.task(F1).work.topic).toBeUndefined();
   });
 });
 
@@ -257,22 +251,15 @@ describe('what its ferret is told to do next', () => {
 });
 
 describe('who is asked', () => {
-  test('a topic that has no word, and what always comes to the owner, each with its own reason', async () => {
+  test('a topic where the owner said "Ask me first", and one of the four, each with its own reason', async () => {
     const reasonOf = async (task: Task): Promise<string | undefined> => {
       const world = designWorld([task]);
       return (await world.hand(F1, PAGES, LEAD)).design.reasons[0]?.text;
     };
-    expect(await reasonOf(ofFerret())).toContain('nobody said that this topic may go on by itself');
+    expect(await reasonOf(ofFerret())).toContain('the owner said "Ask me first"');
     expect(await reasonOf({ ...ofFerret(), title: 'Delete the old records' })).toContain(
       'it is about deleting something',
     );
-  });
-  test('a topic the owner named that runs by itself: the missing first yes is the reason, not the topic', async () => {
-    const world = designWorld([{ ...ofFerret(), facts: { topicNamed: true } as Task['facts'] }], OWN);
-    const { design } = await world.hand(F1, PAGES, LEAD);
-    expect(design.reasons.map(reason => reason.text)).toEqual([
-      'the owner has not said yes to a plan of this task yet',
-    ]);
   });
   test('a ferret’s own design on a topic that runs by itself needs no yes: the task goes on to its spec', async () => {
     const world = designWorld([ofFerret()], OWN);
@@ -282,14 +269,14 @@ describe('who is asked', () => {
     expect(world.items).toEqual([]);
     expect(world.task(F1).work.stage).toBe('spec');
   });
-  test('a new decision on ANY page brings it to the owner', async () => {
+  test('a new decision on ANY page needs a yes, and the lead decides whose', async () => {
     const world = designWorld([ofFerret()], OWN);
     const { design } = await world.hand(
       F1,
       { ...PAGES, tank: '# Tank\n\n## Decisions\n\n- a second tank [new]\n' },
       LEAD,
     );
-    expect(design).toMatchObject({ state: 'waits', approver: 'owner' });
+    expect(design).toMatchObject({ state: 'waits', approver: null });
     expect(design.reasons.map(reason => reason.code)).toEqual(['new-decision']);
     expect(world.items[0]?.body.decisions).toEqual([{ page: 'tank', words: 'a second tank' }]);
   });
@@ -418,7 +405,7 @@ describe('the owner says "Change it"', () => {
     expect(world.closed).toEqual([{ version: 1, reason: 'changes-asked' }]);
     expect(world.task(F1).work.stage).toBe('discovery');
     const moved = await world.work.move(F1, { stage: 'spec', reason: 'on with it', discovery: CLEAR() }, LEAD);
-    expect(moved.next).toContain('Moved without the owner’s yes to its design');
+    expect(moved.next).toContain('Moved without a yes to its design');
     expect(await world.view(F1, OWNER)).toMatchObject({ state: 'changes', inForce: null });
   });
   test('the next version always comes back to the owner, also on a topic that runs by itself', async () => {
@@ -458,7 +445,7 @@ describe('a design that waits', () => {
       const jumps = designWorld([inDiscovery()]);
       await jumps.hand(F1, PAGES, LEAD);
       const { next } = await jumps.work.move(F1, { stage, reason: 'on with it' }, LEAD);
-      expect([stage, next]).toEqual([stage, expect.stringContaining('the owner’s yes to its design')]);
+      expect([stage, next]).toEqual([stage, expect.stringContaining('a yes to its design')]);
       expect(jumps.task(F1).work.stage).toBe(stage);
       expect(await jumps.view(F1, OWNER)).toMatchObject({ state: 'waits', inForce: null });
     }
@@ -474,14 +461,14 @@ describe('a design that waits', () => {
     await world.hand(F1, PAGES, LEAD);
     await world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD);
     expect(world.task(F1).work.stage).toBe('done');
-    expect(JSON.stringify(world.task(F1).history)).toContain('without the owner’s yes to its design');
+    expect(JSON.stringify(world.task(F1).history)).toContain('without a yes to its design');
   });
   test('designs that cannot be read let its lead pass too, and never count as a yes', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
     world.designs.broken = true;
     const { next } = await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD);
-    expect(next).toContain('the owner’s yes to its design');
+    expect(next).toContain('a yes to its design');
   });
 });
 
@@ -494,7 +481,8 @@ describe('a design that was taken back', () => {
     return world;
   };
   test.each([false, true])('its spec always asks the owner and says so (sent back before: %p)', async sentBack => {
-    const world = await taken(ofFerret(), sentBack, OWN);
+    // The owner's by "Ask me first" on the topic; or its lead's to decide, until the owner sent it back.
+    const world = await taken(ofFerret(), sentBack, sentBack ? OWN : {});
     expect(await world.view(F1, OWNER)).toMatchObject({ state: 'withdrawn', words: 'it is smaller than I thought' });
     await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD);
     // Not one new decision in the spec, on a topic that runs by itself: without the design it would run on.
@@ -514,13 +502,13 @@ describe('a design that was taken back', () => {
     });
     const world = await taken(ofFerret({ spec: old }), true, OWN);
     const { next } = await world.work.move(F1, { stage: 'work', reason: 'on with it', discovery: CLEAR() }, LEAD);
-    expect(next).toContain('the owner’s yes to its design');
+    expect(next).toContain('a yes to its design');
   });
   test('a find-out is done without the owner’s yes, and says so', async () => {
     const world = await taken(findOut(), true);
     await world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD);
     expect(world.task(F1).work.stage).toBe('done');
-    expect(JSON.stringify(world.task(F1).history)).toContain('without the owner’s yes to its design');
+    expect(JSON.stringify(world.task(F1).history)).toContain('without a yes to its design');
   });
   test('while the owner is answering it is not taken back, and twice is once', async () => {
     const world = designWorld([inDiscovery()]);
@@ -542,20 +530,32 @@ describe('a design that was taken back', () => {
     const world = designWorld([inDiscovery()]);
     expect((await refusal(world.service.withdraw(F1, { reason: 'x' }, LEAD))).code).toBe('invalid');
   });
-  test('designs that cannot be read: the spec asks the owner', async () => {
+  test('designs that cannot be read: the spec waits, and nobody is asked for that', async () => {
     const world = await taken(ofFerret(), false, OWN);
     await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD);
     world.designs.broken = true;
-    expect((await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD)).approval.approver).toBe('owner');
+    const { approval } = await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD);
+    expect(approval).toMatchObject({
+      state: 'waiting-lead',
+      reasons: [{ code: 'unread', text: 'its design cannot be read right now' }],
+    });
+    const refused = await world.spec.approve(F1, {}, LEAD).catch((error: unknown) => (error as Error).message);
+    expect(refused).toContain('its design cannot be read right now');
+  });
+  test('one that was its lead’s to say yes to leaves nothing behind when it is taken back', async () => {
+    const world = await taken(ofFerret(), false, OWN);
+    await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD);
+    expect((await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD)).approval.state).toBe('approved');
   });
 });
 
 describe('"Not now"', () => {
-  test('the task is put aside and the version waits on', async () => {
+  test('the task stays where it stands, nothing on it waits for the owner, and the version may still get its yes', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
     await world.service.park(F1, 1, OWNER, 'a1');
-    expect(world.task(F1).work.stage).toBe('parked');
+    expect(world.task(F1).work.stage).toBe('discovery');
+    expect(openNonCardBlocks(world.task(F1))).toEqual([]);
     expect((await world.view(F1, OWNER)).state).toBe('waits');
     expect(world.closed).toEqual([{ version: 1, reason: 'not-now' }]);
   });
@@ -779,4 +779,156 @@ test('the owner’s reading: the newest text of a page wins, a page that left is
   expect((await world.view(F1, LEAD)).reads).toEqual([]);
   expect((await refusal(world.service.read(F1, read, LEAD))).code).toBe('forbidden');
   expect((await refusal(world.service.read(F1, { ...read, page: 'rain' }, OWNER))).code).toBe('not-found');
+});
+
+describe('the lead decides who says yes to a design', () => {
+  const NOT_SAID = { topics: { A7: { autonomy: undefined, pinned: [] } } } as const;
+  const HELPER: BoardCaller = { kind: 'ferret', ferret: 'child' };
+  const lead = async (
+    options: Parameters<typeof designWorld>[1] = {},
+    task = inDiscovery(),
+    pages: Record<string, string> = PAGES,
+  ) => {
+    const world = designWorld([task], { helpers: DIRECTORY, ...NOT_SAID, ...options });
+    return { world, answer: await world.hand(F1, pages, LEAD) };
+  };
+  const notes = (world: ReturnType<typeof designWorld>): string[] =>
+    world.task(F1).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+
+  test('it waits with no approver, blocks nothing of the owner’s, and says how the yes is given', async () => {
+    const { world, answer } = await lead({ seen: 'nowhere' });
+    expect(answer.design).toMatchObject({ state: 'waits', approver: null, canApprove: false });
+    expect(answer.next).toStartWith(
+      'Version 1 waits for a yes. You decide who says yes: say yes yourself (fy task approve F1 --design)',
+    );
+    expect(world.task(F1).worldBlocks).toBeUndefined();
+    expect(world.items).toHaveLength(1);
+    expect((await world.view(F1, OWNER)).canApprove).toBe(true);
+    // Nothing stops the lead: it reads what it went on without.
+    expect((await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD)).next).toContain('its design');
+  });
+  test('its lead’s yes moves the task to its spec, takes the question back and stands in the story', async () => {
+    const { world } = await lead();
+    const { design, next } = await world.service.approve(F1, { version: 1 }, LEAD);
+    expect(design).toMatchObject({ state: 'approved', inForce: 1, approver: null });
+    expect(world.task(F1).work.stage).toBe('spec');
+    expect(next).toContain('fy task spec F1');
+    expect(notes(world)).toContain('its lead approved design version 1');
+    expect(world.told).toEqual([]);
+    expect((await world.view(F1, OWNER)).agenda).toBeUndefined();
+    // Once more is no second yes, and a helper has none at all.
+    expect((await world.service.approve(F1, { version: 1 }, LEAD)).design.state).toBe('approved');
+    expect((await refusal(world.service.approve(F1, { version: 1 }, HELPER))).code).toBe('forbidden');
+  });
+  test('a find-out ends with it', async () => {
+    const { world } = await lead({}, findOut());
+    expect((await world.service.approve(F1, { version: 1 }, LEAD)).next).toBe('It counts now, and it is the result.');
+    expect(world.task(F1).work.stage).toBe('done');
+  });
+  test('one of the four on any page, "Ask me first" and an answer other than yes stay the owner’s', async () => {
+    const four = await lead({}, inDiscovery(), { ...PAGES, old: '# Old rows\n\nThe old rows are wiped for good.\n' });
+    expect(four.answer.design).toMatchObject({ approver: 'owner', reasons: [{ code: 'the-four' }] });
+    const asked = await lead({ topics: { A7: HE_ASKS } });
+    const changed = await lead();
+    await changed.world.service.change(F1, 1, 'smaller', OWNER, 'a1');
+    await changed.world.hand(F1, { start: PAGES.start }, LEAD);
+    const parked = await lead();
+    await parked.world.service.park(F1, 1, OWNER, 'a1');
+    for (const [{ world }, version] of [
+      [four, 1],
+      [asked, 1],
+      [changed, 2],
+      [parked, 1],
+    ] as const) {
+      const refused = await refusal(world.service.approve(F1, { version }, LEAD));
+      expect(refused.message).toStartWith('only the owner approves the design of &F1 (');
+    }
+  });
+  test('a design that came to the owner by a rule of before is its lead’s: told once, and its block is freed', async () => {
+    const { world } = await lead();
+    const [made] = world.designs.versions.get(F1) ?? [];
+    const old = { ...made, approver: 'owner', body: { ...made?.body, reasons: [{ code: 'owner-idea', text: 'his' }] } };
+    world.designs.versions.set(F1, [old as never]);
+    const block = {
+      kind: 'decision',
+      on: null,
+      freedBy: 'design-approval',
+      since: NOW,
+      note: 'the owner’s yes to design version 1 (design:F1:v1)',
+    };
+    world.store.cards.set(F1, { ...world.task(F1), worldBlocks: [block] } as Task);
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'lead', changed: true });
+    expect(world.task(F1).worldBlocks?.every(each => each.freedAt !== undefined)).toBe(true);
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'lead' });
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    expect(world.task(F1).work.stage).toBe('spec');
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'owner' });
+    const four = await lead({}, { ...inDiscovery(), title: 'Delete the old records' });
+    expect(await four.world.service.whoseYes(four.world.task(F1))).toEqual({ yes: 'owner' });
+  });
+  test('the owner who is answering just now comes first', async () => {
+    const { world } = await lead();
+    world.fail.busy = true;
+    expect((await refusal(world.service.approve(F1, { version: 1 }, LEAD))).message).toContain(
+      'the owner is just answering the design of &F1',
+    );
+  });
+  test('the owner’s yes after the lead’s moves nothing: the work goes on, and what they wrote with it is told once', async () => {
+    const { world } = await lead();
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    const at = world.task(F1);
+    world.store.cards.set(F1, { ...at, work: { ...at.work, stage: 'work' } });
+    const late = async (words?: string) =>
+      await world.service.approvedLate(F1, { version: 1, ...(words === undefined ? {} : { words }) }, OWNER, 'a9');
+    expect(await late()).toBe('applied');
+    expect(world.told).toEqual([]);
+    expect([await late('make it blue'), await late('make it blue')]).toEqual(['applied', 'applied']);
+    expect(world.task(F1).work.stage).toBe('work');
+    expect(world.task(F1).clarifications.map(each => each.text)).toEqual(['make it blue']);
+    expect(world.told[0]).toMatchObject({ verb: 'approve', note: 'make it blue', late: true, requestId: 'a9' });
+    expect(await world.view(F1, OWNER)).toMatchObject({ state: 'approved' });
+    // One that waits again has its question up; one that is gone has none.
+    const ask = await world.service.pressedLate(F1, 1, OWNER);
+    expect(await late('make it blue')).toEqual({ ask: ask as string });
+    expect(await world.service.approvedLate(F1, { version: 7 }, OWNER, 'a9')).toBeUndefined();
+  });
+  test('its yes to a later version counts for the pages that changed, and moves nothing', async () => {
+    const { world } = await lead();
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    await world.hand(F1, { ...PAGES, rain: '# Rain\n\nMore.\n' }, LEAD);
+    const { design, next } = await world.service.approve(F1, { version: 2 }, LEAD);
+    expect(design).toMatchObject({ state: 'approved', inForce: 2 });
+    expect(next).toBe('It counts now: look at what the spec of &F1 says about the changed pages.');
+    expect(world.task(F1).work.stage).toBe('spec');
+  });
+  test('its yes that could not be written leaves the owner’s question up, whatever went wrong', async () => {
+    const full = await lead();
+    full.world.designs.change = async () => Promise.reject(new Error('the disk is full'));
+    await expect(full.world.service.approve(F1, { version: 1 }, LEAD)).rejects.toThrow('the disk is full');
+    const torn = await lead();
+    torn.world.designs.parts.delete(`${F1} ${shaOf(PAGES.rain)}`);
+    await refusal(torn.world.service.approve(F1, { version: 1 }, LEAD));
+    for (const { world } of [full, torn]) {
+      expect((await world.view(F1, OWNER)).agenda).toBe('A1');
+      expect(world.task(F1).work.stage).toBe('discovery');
+    }
+  });
+  test('asking for changes and "Not now" are the owner’s alone, its lead’s too', async () => {
+    const { world } = await lead();
+    for (const said of [world.service.change(F1, 1, 'smaller', LEAD, 'a1'), world.service.park(F1, 1, LEAD, 'a2')])
+      expect((await refusal(said)).message).toBe('only the owner approves the design of &F1');
+    expect((await world.view(F1, OWNER)).state).toBe('waits');
+  });
+  test('the owner’s Change a moment after the lead’s yes wins: the version waits for them again, and its question is up', async () => {
+    const { world } = await lead();
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    const ask = await world.service.pressedLate(F1, 1, OWNER);
+    expect(ask).toBe((await world.view(F1, OWNER)).agenda as string);
+    expect(await world.service.pressedLate(F1, 1, OWNER)).toBe(ask as string);
+    expect(await world.view(F1, OWNER)).toMatchObject({ state: 'waits', approver: 'owner' });
+    expect(world.task(F1).work.stage).toBe('discovery');
+    await world.service.change(F1, 1, 'smaller', OWNER, 'a1');
+    expect(world.told).toMatchObject([{ verb: 'change', words: 'smaller' }]);
+    expect(await world.service.pressedLate(F1, 1, OWNER)).toBeUndefined();
+  });
 });

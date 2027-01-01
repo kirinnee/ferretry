@@ -3,10 +3,10 @@
 import { Loading } from '@ferretry/app/ui';
 import { Gavel, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { Markdown, useAppHook } from '@ferretry/app';
+import { useAppHook } from '@ferretry/app';
 import { FERRETS_PLUGIN, FERRETS_TEXT_READER_HOOK, isFerretsTextReader } from '@ferretry/core-ferrets/contract';
 import type { DaemonConnection } from '../../lib/machine.ts';
-import { useDialogFocus } from '../../ui.ts';
+import { useDialogFocus, WorkProse } from '../../ui.ts';
 /** The verdict a report belongs to: when, on whom, what it came to, and where its text is. */
 interface WardenVerdictView {
   readonly at: string;
@@ -61,7 +61,7 @@ export function WardenReportDialog({
 
   if (request === null) return null;
   // The report is about one ferret, so its signs are proved as that ferret's: its files and terminals open beside its chat.
-  const words = body === null ? null : <Markdown text={body} />;
+  const words = body === null ? null : <WorkProse illustrations text={body} />;
   const readable = isFerretsTextReader(lent)
     ? (lent.render({ ferret: request.verdict.target, children: words }) as ReactNode)
     : words;

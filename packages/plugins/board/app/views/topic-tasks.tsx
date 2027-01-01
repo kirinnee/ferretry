@@ -9,6 +9,7 @@
  * and nothing here moves or asks.
  */
 
+import { plainWords } from '@ferretry/std';
 import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -48,7 +49,7 @@ function TaskRow({
         <RouteLink className="fy-board-topic__id" onNavigate={onNavigate} to={taskPagePath(task.id)}>
           {task.id}
         </RouteLink>
-        <span className="fy-board-topic__title">{task.title}</span>
+        <span className="fy-board-topic__title">{plainWords(task.title)}</span>
       </div>
       <div className="fy-board-topic__facts">
         {task.stage === null ? null : <span className="kt-badge">{task.stage}</span>}

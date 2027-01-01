@@ -6,6 +6,7 @@
  * leaves the list the moment it is answered and a refusal brings it back as a new row.
  */
 
+import { plainWords } from '@ferretry/std';
 import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
@@ -72,7 +73,7 @@ export function InboxRow({
       <div className="fy-inbox-row__main">
         <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
           <span className="fy-ask-row__head">
-            <span className="fy-ask-row__title">{row.title}</span>
+            <span className="fy-ask-row__title">{row.type === 'permission' ? row.title : plainWords(row.title)}</span>
             <ItemNumber facts={askNumberFacts(row, from)} kind="ask" text={askReference(row.id)} within />
           </span>
         </button>
@@ -96,7 +97,7 @@ export function InboxRow({
               onClick={() => onOpenTopic(topicWord)}
               type="button"
             >
-              {topicWord.title}
+              {plainWords(topicWord.title)}
             </button>
           )}
         </span>

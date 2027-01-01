@@ -1,25 +1,28 @@
 /**
- * THE ANSWERS OF THE ONE ITEM THAT WAITS, RIGHT ON THE CHAT'S MESSAGE BOX: one press answers, without opening the item. Over the buttons stands its
- * question in one line; a press on it opens the item.
+ * THE QUESTION OF THE ONE ITEM THAT WAITS, AT THE CHAT'S MESSAGE BOX, with its answers under it. It stands there only while it is the ONLY one
+ * (`alone`), only for what the ferret asks for itself (`answeredInChat`), and only with one to three plain answers (`plainAnswers`, the item page's rule).
  *
- * - Only while EXACTLY ONE item of this ferret needs the owner (`onlyWaiting`), only what the ferret asks for itself (`answeredInChat`), and only
- *   one to three plain answers (`plainAnswers`, the rule of the item's own page).
- * - A press goes out the item page's own way (`use-give-answer.ts`), under the version that was drawn. A question that changed meanwhile is refused by
- *   the machine and stands here anew; nothing is sent a second time by itself.
- * - WHAT STANDS IN THE BOX GOES WITH THE ANSWER (the owner, 2026-12-29: "pressing any options should include the composer text"), files too, and a
- *   line says so before the press. An answer that is not taken puts the words back. The buttons take neither the focus nor the caret from the box,
- *   and there is no key and no swipe that answers.
- * - THE ARROW OF THE BOX IS A REPLY TO THE ITEM, by itself, while its answers stand here (the owner, 2026-12-29: "if we have an agenda, it is
- *   automatically a reply to agenda"); the X puts them away, and the arrow writes to the chat again. Words that stood in the box when the answers came
- *   by themselves were written for something else: the arrow sends them to the chat, and the line says so.
- * - THE BOX COMES FIRST: where the box and the answers do not both fit (a low screen, long answers, a file in the box), the answers fold away until
- *   they do (`useFootFull`), and the question's line leads to them.
+ * WHILE IT STANDS THERE, WHAT IS TYPED IS THE REPLY TO IT, and it is told to the box (`itemAtBox`). The item is ANSWERED by it, and sleeps, only when it is
+ * surely that question he answered: a question of the ferret's own that is no heavy one, and it stood there unchanged when he began to write (`cameAt`).
+ * In every other case it stays open and the ferret reads what the words are for. With no question in sight, the box is a plain message box, however many
+ * items wait: it is what stands on the screen that decides, never what waits. An item he closed stays closed here (`closed-items.ts`).
+ *
+ * A press goes out the item page's own way (`use-give-answer.ts`), under the version that was drawn. A question that changed meanwhile is refused by
+ * the machine and stands here anew; nothing is sent a second time by itself.
+ *
+ * What stands in the box goes with a press too, files included ("pressing any options should include the composer text"); an answer that is not taken
+ * puts the words back. The buttons take neither the focus nor the caret from the box, and there is no key and no swipe that presses one. The X
+ * closes the item here: until it asks something else, what is typed is no reply to it.
+ *
+ * THE BOX COMES FIRST: where the box and the answers do not both fit (a low screen, long answers, a file in the box), the answers fold away until
+ * they do (`useFootFull`), and the question's line leads to them.
  */
 
+import { plainWords } from '@ferretry/std';
 import { ChevronRight, X } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { answeredInChat, type ReplyItem, saysHeavy } from '@ferretry/core-asks/contract/v2';
-import type { AskRow } from '../../../contract/index.ts';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { answeredInChat, saysHeavy, titleSaysHeavy, type WaitingItem } from '@ferretry/core-asks/contract/v2';
+import type { AskFull, AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useAskedAnew } from '../../hooks/use-asked-anew.ts';
@@ -28,20 +31,22 @@ import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import { onwardTo } from '../../hooks/use-next-item.ts';
-import { takesWords } from '../../lib/agenda-round.ts';
+import { type AgendaRound, takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
-import { askAnswers, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
+import { askAnswers, choicePressed, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
 import { answerWordsKey } from '../../lib/ask-answers.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
-import { boxHolds, boxWords, emptyBoxOf, isTooLong, tooLong, withWords } from '../../lib/box-words.ts';
-import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
+import { closedItems, questionOf } from '../../lib/closed-items.ts';
+import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
+import { itemActsOf } from '../../lib/item-acts.ts';
+import { itemRequestsOf, yesWaits } from '../../lib/item-requests.ts';
 import { toneOf } from '../../lib/item-cards.ts';
 import { ferretPass } from '../../lib/ferret-pass.ts';
 import { askedOf, itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { itemOnScreen } from '../../lib/reply-item.ts';
-import { composerQuoteTarget, daemonFerretScope, isCommandWords, usePageCovered } from '../../shell.ts';
+import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { DockAnswers } from './dock-answers.tsx';
@@ -51,8 +56,8 @@ export type ItemAtBox = (
   item:
     | {
         readonly title: string;
-        readonly send: () => void;
-        readonly longer: { readonly than: number; readonly item: ReplyItem };
+        readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
+        readonly about: readonly [WaitingItem];
       }
     | undefined,
 ) => void;
@@ -66,68 +71,6 @@ interface Refused {
   readonly message: string;
 }
 
-/** What stands in the chat's message box while the answers stand on it. */
-type InBox = 'words' | 'more' | undefined;
-
-interface Box {
-  readonly holds: InBox;
-  /** It stood there before the answers came, so it was written for something else; or it is a command to the agent's program. */
-  readonly forChat: boolean;
-  /** More than an answer holds: the arrow sends it as a message about the item. */
-  readonly long: boolean;
-}
-
-/** Whose words stand in a chat's box: the item under which they were begun. For this page load, so a chat that is left and opened again knows it still. */
-const begunUnder = new Map<string, string>();
-
-/** Looks into the chat's box when the answers come (`drawn`) and whenever its foot changes; the box itself is never touched. */
-function useInBox(
-  at: { readonly current: HTMLElement | null },
-  { daemon, ferret, item, drawn }: { daemon: string; ferret: string; item: string; drawn: boolean },
-): Box {
-  const [inBox, setInBox] = useState<Box>({ holds: undefined, forChat: true, long: false });
-  useLayoutEffect(() => {
-    if (!drawn) return undefined;
-    const key = `${daemon}/${ferret}`;
-    const look = (): void => {
-      const box = composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret));
-      const holds = (box?.draft().trim() ?? '') !== '' ? 'words' : box?.holdsMore?.() === true ? 'more' : undefined;
-      // An empty box belongs to what is in sight, and so does what is typed in it from then on.
-      if (box !== null && holds === undefined) begunUnder.set(key, item);
-      const forChat = begunUnder.get(key) !== item || isCommandWords(box?.draft() ?? '');
-      const long = isTooLong(box?.draft().trim() ?? '');
-      setInBox(last =>
-        last.holds === holds && last.forChat === forChat && last.long === long ? last : { holds, forChat, long },
-      );
-    };
-    look();
-    const foot = at.current?.closest('.fy-chat-input') ?? null;
-    if (foot === null) return undefined;
-    // The box has the letter only after its own redraw.
-    let soon: ReturnType<typeof setTimeout> | undefined;
-    const typed = (): void => {
-      clearTimeout(soon);
-      soon = setTimeout(look, 0);
-    };
-    foot.addEventListener('input', typed);
-    // Words that came without typing (a quote, a sent message, another device): the field's height is measured again, or its lines change.
-    const watch = new MutationObserver(look);
-    watch.observe(foot, {
-      attributes: true,
-      attributeFilter: ['style'],
-      characterData: true,
-      childList: true,
-      subtree: true,
-    });
-    return () => {
-      clearTimeout(soon);
-      foot.removeEventListener('input', typed);
-      watch.disconnect();
-    };
-  }, [at, daemon, ferret, item, drawn]);
-  return inBox;
-}
-
 /** Too new to touch for half a second, so a press that was meant for what stood here before answers nothing. */
 function Rested({ children }: { readonly children: ReactNode }) {
   const [fresh] = useFresh(() => true);
@@ -139,16 +82,27 @@ function Rested({ children }: { readonly children: ReactNode }) {
   );
 }
 
-const GOES: Readonly<Record<Exclude<InBox, undefined>, string>> = {
-  words: 'Your words go with your answer.',
-  more: 'What is in the box goes with your answer.',
-};
-/** They stood there before, they are a command, or the item takes a press alone. */
-const LONG = 'Too long: the arrow sends it as a message.';
-const TO_CHAT = 'Arrow: to the chat. An answer takes this along.';
+/** Since when an item stands here ALONE with what it asks now, on the page's own clock. Words begun before were written for something else. */
+const cameAt = new Map<string, { readonly asked: string; readonly at: number }>();
 
-/** Items whose answers were put away here, by the words they asked with: written anew, they stand here again. */
-const putAway = new Map<string, string>();
+/** What an item asks now, in one line that changes with it; `undefined` until it was read. */
+const askedNow = (title: string, shown: AskFull | undefined, ready: AgendaRound | undefined): string | undefined =>
+  ready === undefined ? shown && `${title} ${shown.version}` : askedOf(title, ready);
+
+/** The item as a message carries it. A round that takes no words counts by a press alone. */
+const aboutOf = (shown: AskFull, ready: AgendaRound | undefined): WaitingItem => ({
+  item: itemOnScreen(shown, ready),
+  ...(ready !== undefined && !takesWords(shown.raisedBy, ready) ? { needsPress: true } : {}),
+});
+/** A press alone counts where another part of the program asks (known from its row, read or not), where it gives a right, and while a yes waits on it. */
+const needsPress = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | undefined): boolean => {
+  const acts = itemActsOf(ready);
+  return (
+    !answeredInChat(row) ||
+    (shown !== undefined && !answeredInChat(shown)) ||
+    yesWaits(acts, itemRequestsOf(ready, acts))
+  );
+};
 
 function Answers({
   runtime,
@@ -159,10 +113,14 @@ function Answers({
   onRefused,
   onStand,
   itemAtBox,
+  alone,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
   readonly row: AskRow;
+  /** It is known to be the only one that waits. */
+  readonly alone: boolean;
+  /** Tells the box what a reply is a reply to, each time that changes, and that it is gone. */
   readonly itemAtBox: ItemAtBox | undefined;
   readonly onOpen: (row: AskRow) => void;
   /** A press is not on this device yet: the item has left its list, and the buttons stay until it is known how the press ended. */
@@ -218,14 +176,8 @@ function Answers({
   useEffect(() => {
     if (wrong !== undefined) onRefused({ title, message: wrong });
   }, [wrong]);
-  const at = useRef<HTMLElement | null>(null);
 
-  const asked =
-    shown === undefined || (agenda && ready === undefined)
-      ? undefined
-      : ready === undefined
-        ? `${title} ${shown.version}`
-        : askedOf(title, ready);
+  const asked = shown === undefined || (agenda && ready === undefined) ? undefined : askedNow(title, shown, ready);
   const anew = useAskedAnew({
     id: row.id,
     asked,
@@ -235,16 +187,25 @@ function Answers({
       (ready !== undefined && !roundIsOpen(ready)),
     sending: phase.kind === 'sending',
   });
-  const press = (send: (said: string) => Promise<void>): void => {
-    if (giving.current) return;
-    const said = boxWords(chatBox(), true);
-    const held = anew.holds() ?? boxHolds(chatBox(), true) ?? tooLong(said, true);
-    if (held !== undefined) {
-      onRefused({ title, message: held });
-      return;
-    }
+  const go = (said: string, send: (said: string) => Promise<void>): void => {
     onBusy(true);
     void send(said).finally(() => onBusy(false));
+  };
+  /** Words with no room in the answer follow it as his message about the item, once the machine has it. */
+  const press = (
+    send: (along: { said: string; counted?: (() => void) | undefined }) => Promise<void>,
+    choice: string,
+  ): void => {
+    if (giving.current) return;
+    const box = chatBox();
+    const said = boxWords(box, true);
+    const long = tooLong(said);
+    const held = anew.holds() ?? boxHolds(box) ?? (box?.messageWith === undefined ? long : undefined);
+    if (held !== undefined) onRefused({ title, message: held });
+    else if (long !== undefined) {
+      const counted = box?.messageWith?.({ choice });
+      go('', words => send({ said: words, counted }));
+    } else go(said, words => send({ said: words }));
   };
   const answers = shown === undefined || agenda ? [] : askAnswers(shown);
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
@@ -259,25 +220,40 @@ function Answers({
           label: answer.label,
           detail: details.get(answer.label),
           recommended: answer.label === recommended.label,
-          onPress: () => press(said => act(answer.key, answer.body(said), { said }, choiceSent(answer.label))),
+          onPress: () =>
+            press(
+              along => act(answer.key, answer.body(along.said), along, choiceSent(answer.label)),
+              choicePressed(answer),
+            ),
         }))
-      : roundChoices(ready, picked => press(said => reply(ready, withWords(picked, said), { said })));
+      : roundChoices(ready, picked =>
+          press(
+            along => reply(ready, withWords(picked, along.said), along),
+            picked.type === 'choice' ? picked.choice : '',
+          ),
+        );
   const mayAnswer = useMayAnswer();
   const awayKey = `${daemon}/${row.id}`;
-  const [, putAwayNow] = useState(0);
-  const hidden =
-    !mayAnswer ||
-    (asked !== undefined && putAway.get(awayKey) === asked) ||
-    shown === undefined ||
-    shown.state !== 'open' ||
+  const [, closeNow] = useState(0);
+  const question = questionOf(shown, ready);
+  /** Closed here, answered or over: what is typed is no reply to it any more. */
+  const out =
+    (shown !== undefined && question !== undefined && closedItems.asks(daemon, shown, question)) ||
+    (shown !== undefined && shown.state !== 'open') ||
     phase.kind === 'sent' ||
     (away && !sending) ||
-    (agenda && (ready === undefined || !roundIsOpen(ready))) ||
-    !answeredInChat(shown) ||
-    // A spec that waits on the item is read there before its yes: here is neither that yes nor a Got it that would put the item away.
-    actsWait(itemActsOf(ready)) ||
+    (ready !== undefined && !roundIsOpen(ready));
+  /** It gives a right, or another part of the program asks: read in its item first. A spec that waits on it is read there before its yes too. */
+  const pressOnly = needsPress(row, shown, ready);
+  /** The one question here that may be answered away from its item. */
+  const answersHere =
+    alone &&
+    !out &&
+    mayAnswer &&
+    asked !== undefined &&
+    !pressOnly &&
     // Everything written about an answer that is not said here: what it means, the question itself, and what happens after it.
-    saysHeavy([
+    !saysHeavy([
       ...choices.map(choice => choice.detail),
       ready === undefined ? undefined : itemPageOf(ready)?.need,
       // And what its coloured cards warn of (a risk, a price); what it is about and where it stands tells of the past.
@@ -285,7 +261,10 @@ function Answers({
         .filter(({ label }, at) => !['context', 'where'].includes(toneOf(label, at)))
         .map(card => card.text),
       ready?.agenda.rounds.at(-1)?.after,
-    ]) ||
+    ]);
+  const hidden =
+    !answersHere ||
+    shown === undefined ||
     !plainAnswers({
       subject: shown,
       type: shown.type,
@@ -300,28 +279,51 @@ function Answers({
   }, [hidden, onStand, row.id]);
   const content = useRef<HTMLDivElement | null>(null);
   const full = useFootFull(content, !hidden);
-  const inBox = useInBox(at, { daemon, ferret, item: row.id, drawn: !hidden });
-  // Words alone are an answer to what a ferret asks itself, in its own round; an older kind of question takes a press.
-  const takes = !hidden && !inBox.forChat && ready !== undefined && takesWords(shown?.raisedBy, ready);
+  // Words are an answer to what a ferret asks itself, in its own round; an older kind of question takes a press.
+  const inWords = ready !== undefined && takesWords(shown?.raisedBy, ready);
+  const takes =
+    !hidden &&
+    inWords &&
+    ![
+      title,
+      ...itemOnScreen(shown, ready).questions.flatMap(({ question: asks, choices: each }) => [
+        asks,
+        ...each.map(choice => choice.label),
+      ]),
+    ].some(titleSaysHeavy);
+  useEffect(() => {
+    if (!alone || asked === undefined) cameAt.delete(awayKey);
+    else if (cameAt.get(awayKey)?.asked !== asked) cameAt.set(awayKey, { asked, at: performance.now() });
+  }, [alone, asked, awayKey]);
+  /** Asked at the press: few enough for an answer, and begun under the question that stands there now. */
+  const isAnswer = useRef((_words: string): boolean => false);
+  isAnswer.current = words => {
+    const came = cameAt.get(awayKey);
+    const begun = chatBox()?.begunAt?.();
+    return came !== undefined && begun !== undefined && begun > came.at && words.length <= FORM_ANSWER_LIMIT;
+  };
   const sendWords = useRef((): void => undefined);
   sendWords.current = () => {
     if (ready === undefined || giving.current) throw new Error('Your answer is on its way.');
-    if (boxWords(chatBox(), true) === '' && boxHolds(chatBox(), true) === undefined)
-      throw new Error('Write your answer first.');
-    press(said => reply(ready, { type: 'words', text: said }, { said }));
+    const said = boxWords(chatBox(), true);
+    const held = boxHolds(chatBox()) ?? tooLong(said) ?? (said === '' ? 'Write your answer first.' : undefined);
+    if (held !== undefined) throw new Error(held);
+    go(said, words => reply(ready, { type: 'words', text: words }, { said: words }));
   };
+  // Told by its content, never by its identity: the list is a new one at every drawing of the chat.
+  const about = hidden ? undefined : JSON.stringify(aboutOf(shown, ready));
   useEffect(() => {
-    if (!takes || itemAtBox === undefined) return undefined;
+    if (about === undefined || itemAtBox === undefined) return undefined;
     itemAtBox({
       title,
-      send: () => sendWords.current(),
-      longer: { than: FORM_ANSWER_LIMIT, item: itemOnScreen(row, ready) },
+      about: [JSON.parse(about) as WaitingItem],
+      ...(takes ? { answer: { send: () => sendWords.current(), takes: words => isAnswer.current(words) } } : {}),
     });
     return () => itemAtBox(undefined);
-  }, [takes, title, itemAtBox, row, ready]);
+  }, [title, about, takes, itemAtBox]);
   if (hidden) return null;
   return (
-    <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id} ref={at}>
+    <section aria-label="A question for you" className="fy-chat-answers" data-chat-answers={row.id}>
       <div className="fy-chat-answers__head">
         <button
           className="fy-chat-answers__ask"
@@ -333,7 +335,7 @@ function Answers({
           }}
           type="button"
         >
-          <span className="fy-chat-answers__title">{title}</span>
+          <span className="fy-chat-answers__title">{plainWords(title)}</span>
           {/* What an answer means is written in the item only: whoever presses here knows that there is more to read. */}
           {full || choices.some(choice => (choice.detail ?? '').trim() !== '') ? (
             <>
@@ -351,8 +353,8 @@ function Answers({
           className="fy-chat-answers__away"
           data-chat-answers-away=""
           onClick={() => {
-            if (asked !== undefined) putAway.set(awayKey, asked);
-            putAwayNow(times => times + 1);
+            if (question !== undefined) closedItems.note(daemon, shown, question);
+            closeNow(times => times + 1);
           }}
           type="button"
         >
@@ -361,11 +363,6 @@ function Answers({
       </div>
       <div className="fy-chat-answers__part" data-folded={full ? '' : undefined}>
         <div className="fy-chat-answers__content" ref={content}>
-          {inBox.holds === undefined ? null : (
-            <p className="fy-chat-answers__goes" data-box-goes={inBox.holds} data-arrow-to={takes ? 'item' : 'chat'}>
-              {!takes ? TO_CHAT : inBox.long ? LONG : GOES[inBox.holds]}
-            </p>
-          )}
           {/* Back from being folded they are new again: the finger that made the room is still on the screen. */}
           <Rested key={`${shown.version}:${ready?.etag ?? ''}:${full}`}>
             <DockAnswers choices={choices} disabled={sending} pressed={sending ? pressed : null} />
@@ -379,31 +376,39 @@ function Answers({
 export function ChatAnswers({
   runtime,
   ferret,
-  row,
+  rows,
+  alone,
   onOpen,
   onStand,
   itemAtBox,
 }: {
-  /** Tells the chat's box that its arrow answers this item; absent on a computer whose chat knows no such thing. */
+  /** Tells the chat's box what its words are a reply to; absent where the chat knows no such thing. */
   readonly itemAtBox?: ItemAtBox | undefined;
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
-  /** The one item that waits; `undefined` while there is none, or while it is not known to be the only one. */
-  readonly row: AskRow | undefined;
+  /** The items that need the owner. */
+  readonly rows: readonly AskRow[];
+  /** One item waits, and it is known to be the only one. */
+  readonly alone: boolean;
   readonly onOpen: (row: AskRow) => void;
   readonly onStand: OnStand;
 }) {
   const [busy, setBusy] = useState<AskRow>();
   const [refused, setRefused] = useState<Refused>();
-  const item = busy ?? row;
-  const onBusy = useCallback(
-    (on: boolean): void => {
-      setBusy(on ? item : undefined);
-      // A new press: why the last one was not taken has been read.
-      if (on) setRefused(undefined);
-    },
-    [item],
-  );
+  const onBusy = useCallback((row: AskRow, on: boolean): void => {
+    setBusy(on ? row : undefined);
+    // A new press: why the last one was not taken has been read.
+    if (on) setRefused(undefined);
+  }, []);
+  // A press is not on this device yet and its item has left the list: it stands here until it is known how the press ended.
+  const shown = busy === undefined || rows.some(row => row.id === busy.id) ? rows : [busy, ...rows];
+  const daemon = runtime.connection.daemonId;
+  const several = rows.length > 1;
+  // Words written while several wait are for any of them, also for the one that is left.
+  const together = several ? rows.map(row => row.id).join(' ') : '';
+  useEffect(() => {
+    for (const id of together.split(' ')) cameAt.delete(`${daemon}/${id}`);
+  }, [together, daemon]);
   return (
     <>
       {/* It stands although the item is gone (closed or answered elsewhere meanwhile), until he has seen it. */}
@@ -415,19 +420,20 @@ export function ChatAnswers({
           </button>
         </p>
       )}
-      {item === undefined ? null : (
+      {(several ? shown.filter(row => row.id === busy?.id) : shown).map(row => (
         <Answers
+          alone={alone || row.id === busy?.id}
           ferret={ferret}
-          itemAtBox={itemAtBox}
-          key={item.id}
-          onBusy={onBusy}
+          key={row.id}
+          onBusy={on => onBusy(row, on)}
           onOpen={onOpen}
           onRefused={setRefused}
           onStand={onStand}
-          row={item}
+          itemAtBox={itemAtBox}
+          row={row}
           runtime={runtime}
         />
-      )}
+      ))}
     </>
   );
 }

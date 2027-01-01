@@ -291,5 +291,5 @@ export const readMergeFile = async (
     await client.call(READ, { query: { path: projectSettingsPath(projectId) } }),
   );
   const settings = view.exists ? parseSettingsText(view.text).settings : {};
-  return { merge: settings.consent?.merge ?? 'ask', pending: view.state === 'pending' };
+  return { merge: settings.consent?.merge ?? 'always', pending: view.state === 'pending' };
 };

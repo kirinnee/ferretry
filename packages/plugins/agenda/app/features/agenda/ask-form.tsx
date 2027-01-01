@@ -43,8 +43,6 @@ export interface AskFormProps {
   readonly disabled: boolean;
   /** An answer is on its way: Send shows it. */
   readonly sending: boolean;
-  /** Words wait in the message box. They do not travel with a form; the form says they stayed. */
-  readonly wordsStay: boolean;
   /** The machine has taken this form: what was kept for it is let go, so it can never come back under a reused place. */
   readonly taken?: boolean;
   readonly onSend: (reply: FormReply) => void;
@@ -223,7 +221,6 @@ export function AskForm({
   keptKey,
   disabled,
   sending,
-  wordsStay,
   taken = false,
   onSend,
   typed,
@@ -346,11 +343,6 @@ export function AskForm({
               : '. Answer at least one, or write something.'
             : ''}
         </p>
-        {wordsStay ? (
-          <p className="fy-ask-form__line" data-form-words="">
-            Your words in the message box are not sent with a form. They stay there.
-          </p>
-        ) : null}
         {byArrow ? null : (
           <Button
             busy={sending}

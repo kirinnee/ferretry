@@ -38,6 +38,8 @@ export interface SignInGrantCardProps {
   readonly onAnswer: (yes: boolean) => Promise<SignInGrantAnswer>;
   /** The card is finished with (answered, or gone). */
   readonly onDone: () => void;
+  /** The machine took his press (not an ask that had already ended): the words he left in the host's message box follow it. */
+  readonly onTaken?: (() => void) | undefined;
   /** The card moved: the list is read again and the card drawn anew. */
   readonly onRefresh: () => void;
 }
@@ -48,6 +50,7 @@ export function SignInGrantCardView({
   askPasskey,
   onAnswer,
   onDone,
+  onTaken,
   onRefresh,
 }: SignInGrantCardProps) {
   const [sending, setSending] = useState<'yes' | 'no' | null>(null);
@@ -67,9 +70,11 @@ export function SignInGrantCardView({
         setNotice(PASSKEY_DECLINED_WORDS);
         return;
       }
-      const outcome = answerOutcome(await onAnswer(yes));
+      const answered = await onAnswer(yes);
+      const outcome = answerOutcome(answered);
       if (outcome.done) {
         setTaken(outcome.words);
+        if (answered.kind !== 'no-card') onTaken?.();
         onDone();
       } else {
         setNotice(outcome.words);
@@ -136,38 +141,33 @@ export function SignInGrantCardView({
       ) : null}
       {taken === null ? (
         <RequestButtons says={notice === null ? null : <AnswerNotice words={notice} />}>
-          {look => (
-            <ActionRow
-              secondary={
-                <Button
-                  busy={sending === 'no'}
-                  busyLabel="Sending…"
-                  data-sign-in-grant-no=""
-                  data-request-at-once=""
-                  disabled={sending === 'yes'}
-                  onClick={() => void answer(false)}
-                  type="button"
-                >
-                  {GRANT_NO}
-                </Button>
-              }
-              primary={
-                look ?? (
-                  <Button
-                    busy={sending === 'yes'}
-                    busyLabel={passkey ? 'Confirming…' : 'Sending…'}
-                    data-sign-in-grant-yes=""
-                    disabled={cannotAsk || sending === 'no'}
-                    onClick={() => void answer(true)}
-                    type="button"
-                    variant="primary"
-                  >
-                    {GRANT_YES}
-                  </Button>
-                )
-              }
-            />
-          )}
+          <ActionRow
+            secondary={
+              <Button
+                busy={sending === 'no'}
+                busyLabel="Sending…"
+                data-sign-in-grant-no=""
+                disabled={sending === 'yes'}
+                onClick={() => void answer(false)}
+                type="button"
+              >
+                {GRANT_NO}
+              </Button>
+            }
+            primary={
+              <Button
+                busy={sending === 'yes'}
+                busyLabel={passkey ? 'Confirming…' : 'Sending…'}
+                data-sign-in-grant-yes=""
+                disabled={cannotAsk || sending === 'no'}
+                onClick={() => void answer(true)}
+                type="button"
+                variant="primary"
+              >
+                {GRANT_YES}
+              </Button>
+            }
+          />
         </RequestButtons>
       ) : (
         <AnswerTaken words={taken} />

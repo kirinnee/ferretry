@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { bootShop, SHOP, steps } from './support/ddd-steps.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
@@ -15,7 +15,7 @@ setDefaultTimeout(120_000);
 describe('ddd on', () => {
   let daemon: RealDaemon;
   beforeAll(async () => {
-    daemon = await bootShop('plugins:\n  ddd: on\n');
+    daemon = await bootShop('');
   });
   afterAll(async () => await daemon?.dispose());
 
@@ -26,6 +26,17 @@ describe('ddd on', () => {
     expect(none.out).toContain('contexts:\n  Orders:');
     writeFileSync(join(dirname(daemon.home), 'shop', 'CONTEXTS.yaml'), SHOP);
     expect((await ran('f1', 'ddd')).out).toContain('Orders: What a customer asked for, up to the delivery day.');
+
+    // Which imports cross, of the files a pipe names: told, and the exit stays 0.
+    const shop = join(dirname(daemon.home), 'shop');
+    mkdirSync(join(shop, 'services/orders'), { recursive: true });
+    writeFileSync(join(shop, 'services/orders/order.ts'), "import { rows } from '../stock/rows.ts';\n");
+    const crosses = await daemon.fy('f1', ['ddd', 'check', '-'], shop, 'README.md\nservices/orders/order.ts\n');
+    expect(crosses.err).toBe('');
+    expect(crosses.code).toBe(0);
+    expect(crosses.out).toContain(
+      'services/orders/order.ts:1 Orders takes from Stock (services/stock/rows.ts): Orders does not name Stock under "uses"',
+    );
 
     const id = await wish();
     expect((await triage(id)).out).toContain(
@@ -39,9 +50,14 @@ describe('ddd on', () => {
     const stands = (await ran('f1', 'ddd', id)).out;
     for (const word of ['Orders', 'Stock', 'needs the free amount']) expect(stands).toContain(word);
     await plan(id);
-    expect(await markdown(id)).toEndWith(
-      '## Also in this plan\n\n- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n',
+    const stored = await markdown(id);
+    expect(stored).toContain(
+      '## Where it stands\n\n- Stands in Orders: What a customer asked for, up to the delivery day.\n- Crosses into Stock: needs the free amount (new)\n- Door into Stock: no door named yet\n',
     );
+    // Right behind the goal, before the other sections.
+    expect(stored.indexOf('## Goal')).toBeLessThan(stored.indexOf('## Where it stands'));
+    expect(stored.indexOf('## Where it stands')).toBeLessThan(stored.indexOf('## Done when'));
+    expect(stored).not.toContain('Also in this plan');
 
     // What the page of the task, and of an item about it, reads; it is the owner's and the task's own ferrets'.
     const page = await daemon.call('GET', `/v1/ddd/marks/${id}`);
@@ -62,6 +78,8 @@ describe('ddd on', () => {
     // It stays inside after all: the next version of the plan takes the crossing back.
     await ran('f1', 'ddd', 'set', id, 'Orders');
     await plan(id);
-    expect(await markdown(id)).toEndWith('## Also in this plan\n\n- Stays in Orders.\n');
+    expect(await markdown(id)).toContain(
+      '## Where it stands\n\n- Stays in Orders: What a customer asked for, up to the delivery day.\n',
+    );
   });
 });

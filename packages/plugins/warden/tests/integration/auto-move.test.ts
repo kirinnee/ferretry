@@ -1185,3 +1185,76 @@ describe('a browser page and the owner’s Approve, on the composed Warden', () 
     should(await w.proposals()).have.length(1);
   });
 });
+
+describe('nobody presses: a login at its limit, and the other login has only an old number', () => {
+  const NOW = '2026-11-07T12:00:00.000Z';
+  const OLD = '2026-11-07T11:31:00.000Z';
+  /** Logins as the daemon hands it over: the other login's row, and the one read it does when the Warden asks for a number. */
+  const loginsWith = (other: { readonly allowAutoMove?: true; readonly usedPercent: number }, answer?: number) => {
+    let read = false;
+    const observed: string[][] = [];
+    return {
+      observed,
+      api: () => ({
+        list: async () => ({
+          logins: [
+            credential('claude-a-login', { allowAutoMove: true }),
+            credential('claude-b-login', {
+              ...(other.allowAutoMove === true ? { allowAutoMove: true as const } : {}),
+              usage: {
+                at: read && answer !== undefined ? NOW : OLD,
+                fiveHour: { usedPercent: read && answer !== undefined ? answer : other.usedPercent },
+                weekly: {},
+              },
+            }),
+          ],
+        }),
+        observeForMove: async (ids: readonly string[]) => {
+          observed.push([...ids]);
+          read = true;
+        },
+      }),
+    };
+  };
+
+  it('should read the old number anew and move the ferret by itself, with no question', async () => {
+    // Arrange: 96% used, read 29 minutes ago (at most 4% could be left); the new read says 10%.
+    const logins = loginsWith({ allowAutoMove: true, usedPercent: 96 }, 10);
+    const w = world({ logins: logins.api });
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    should(logins.observed.flat()).eql(['claude-b-login']);
+    should(w.ferrets.moves.map(move => [move.ferret, move.runtime])).eql([['f1', 'claude-b-wrapper']]);
+    should(await w.proposals()).eql([]);
+  });
+
+  it('should move the ferret by itself when the read brings no number at all: a login nobody took out counts as usable until it is full', async () => {
+    // Arrange: the read is made and answers nothing new
+    const logins = loginsWith({ allowAutoMove: true, usedPercent: 50 });
+    const w = world({ logins: logins.api });
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    should(logins.observed.length).be.above(0);
+    should(w.ferrets.moves.map(move => [move.ferret, move.runtime])).eql([['f1', 'claude-b-wrapper']]);
+    should(await w.proposals()).eql([]);
+  });
+
+  it('should still ask the person when the other login is not marked, and move nothing', async () => {
+    // Arrange
+    const logins = loginsWith({ usedPercent: 10 }, 10);
+    const w = world({ logins: logins.api });
+
+    // Act
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.moves).eql([]);
+    should(await w.proposals()).have.length(1);
+  });
+});

@@ -257,6 +257,10 @@ What a person sees and hears on their own device (the look, the voice) can be **
 `fy setting set voice.speed slower` sends nothing, the app reads the checked words off the transcript and draws a box with a button, and
 the write is the person's press. The contract is [docs/chat-settings.md](docs/chat-settings.md).
 
+**The way past a no** (`fy bypass <code> --why "<one sentence>"`): a `403` a ferret gets from the daemon carries that ready line. It raises one
+Request, and Allow runs exactly the refused call, once, as the person who pressed. The dispatcher does it for every door; what each person-only door is
+stands in one table (`packages/core/kernel/host/bypass/doors.ts`), and a new one is added there. The contract is [docs/bypass.md](docs/bypass.md).
+
 **Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
 built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
 `chat-set-closed` check): just a chat. Turning it off is a loosening, held for the owner. The exact lists, where the

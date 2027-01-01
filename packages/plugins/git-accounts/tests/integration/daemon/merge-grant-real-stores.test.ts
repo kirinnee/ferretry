@@ -25,7 +25,7 @@ import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
 import { RoundOutcomeService } from '../../../../board/daemon/lib/work/round-outcome-service.ts';
 import { specWiring } from '../../../../board/daemon/spec-wiring.ts';
 import { boardTask, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
-import { roundWork } from '../../../../board/tests/support/work.ts';
+import { doorTo, raiseOld, roundWork } from '../../../../board/tests/support/work.ts';
 import { type BoardDbRig, boardDbRig } from '../../../../board/tests/support/board-db-rig.ts';
 import { triage } from '../../../../board/tests/unit/work/fixtures.ts';
 import { boardAdapter } from '../../../../loops/daemon/lib/rounds/adapters.ts';
@@ -159,7 +159,7 @@ async function stack() {
       actorOf: (caller: never) => actorOf(caller, ports.names),
     } as never,
     host: service,
-    asks: boardAsks,
+    ...{ asks: boardAsks, door: doorTo(boardAsks) },
   });
   boardAsks.registerSource({
     apply: async (answer: ApplyingAnswer) => {
@@ -220,8 +220,7 @@ async function stack() {
     '- nothing fits: another place, with words of its own',
     '',
   ].join('\n');
-  // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
-  // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
+  // An earlier plan of the same topic, already approved by the owner.
   await seed(
     boardTask({
       id: 'F9' as TaskId,
@@ -242,6 +241,14 @@ async function stack() {
   );
   await wiring.service.write(TASK, { markdown: spec }, OWNER);
   await answer(`board.spec:${TASK}:v1`, 'approve');
+  // How the topic runs is no question of the Board's any more; one an older build asked stands open still, and the owner's answer to it counts.
+  await raiseOld(boardAsks, `autonomy:${topic.id}`, {
+    ...{ task: { id: TASK, title: 'Names', owner: LEAD }, topic: topic.id, title: 'How should this topic run?' },
+    presses: [
+      { id: 'ask', label: 'Ask me every time', detail: 'Every spec comes to you.' },
+      { id: 'own', label: 'Keep going on its own', detail: 'Specs a ferret thought of run on.' },
+    ],
+  });
 
   // The Board's own round outcome, as the daemon wires it: the judge's pass builds the task through the stage rules.
   const rounds = new RoundOutcomeService(
@@ -286,7 +293,7 @@ async function stack() {
 }
 
 describe('a ferret’s merge, decided over the real Board, Asks, Loops and state stores', () => {
-  test('the judge’s pass, then the topic’s word or the owner’s yes; a helper, an old grant and a moved head never', async () => {
+  test('the topic’s word or the owner’s yes, with or without the judge’s pass; a helper and an old grant never', async () => {
     const made = await stack();
     const loops = await roundsRig(CONFIG, fakes => {
       fakes.board = boardAdapter(() => made.api);
@@ -338,9 +345,12 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           .find({ state: ['open'], limit: 100, search: 'wants to merge' })
       ).rows;
 
-    // Before the rounds pass: refused for the lead, and the owner is not asked.
-    expect(await consent.decide(target())).toMatchObject({ allowed: false, reason: 'unreviewed' });
-    expect(await mergeQuestions()).toEqual([]);
+    // Before any round ran nothing refuses for lack of a judge: a topic with no word sends the lead to the owner's question.
+    expect(await consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('Still waiting'),
+    });
+    expect(await mergeQuestions()).toHaveLength(1);
 
     const reviewer = await toReviewing(loops, HEAD_A);
     await review(loops, reviewer, 1, HEAD_A, 'ready');
@@ -390,10 +400,10 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     // A helper never merges, grant or not.
     expect(await consent.decide(target({ ferret: HELPER }))).toMatchObject({ allowed: false, reason: 'helper' });
 
-    // A head the judge has not passed: the grant does not carry over.
+    // A head the judge has not passed is merged all the same: the pass is no condition.
     expect(await consent.decide(target({ headSha: HEAD_B }))).toMatchObject({
-      allowed: false,
-      reason: 'unreviewed',
+      allowed: true,
+      source: { kind: 'topic-grant' },
     });
 
     // A task riding this one that only links the pull request under a replaced spec is history, not a second gate.

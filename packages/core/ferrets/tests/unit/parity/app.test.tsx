@@ -350,11 +350,6 @@ describe('the move page, account side (Actions › Move…)', () => {
       ),
     );
     await settle();
-    const confirm = [...root.querySelectorAll('button')].find(button =>
-      (button.textContent ?? '').includes('Move and relaunch'),
-    );
-    await interact(() => must(confirm, 'the confirm button').click());
-    await settle();
     expect(calls.filter(call => call.route.startsWith('POST')).map(call => call.body)).toEqual([
       expect.objectContaining({ agent: 'claude-b' }),
     ]);

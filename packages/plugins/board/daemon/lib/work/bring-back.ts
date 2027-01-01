@@ -27,15 +27,15 @@ const lastMove = (task: Task): { readonly to: CardStage; readonly reason: string
 };
 
 /**
- * Where it stands again. A task that waited for a slot waits for one again. Any other stop comes back only with the question the owner has about it;
- * without one nobody would ever send it on, so it is parked. A story that names no move leaves what the task holds: a plan, or not even that.
+ * Where it stands again. A task that waited for a slot waits for one again. After any other stop nobody would
+ * ever send it on, so it is parked. A story that names no move leaves what the task holds: a plan, or not even that.
  */
 const stageAgain = (task: Task): CardStage => {
   const move = lastMove(task);
   if (move === undefined) return task.work.spec === undefined ? 'triage' : 'spec';
   if (isTerminalStage(move.to)) return 'spec';
   if (move.to !== 'stalled') return move.to;
-  return task.work.ownerHold !== undefined || move.reason?.startsWith(SLOT_WAIT_PREFIX) === true ? 'stalled' : 'parked';
+  return move.reason?.startsWith(SLOT_WAIT_PREFIX) === true ? 'stalled' : 'parked';
 };
 
 /** The loop its waits would close now: another task may have been made to wait on it while it was dropped. */

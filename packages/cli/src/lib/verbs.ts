@@ -145,6 +145,13 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
   },
   { verb: 'config guide', summary: 'print the built-in "Set up Ferretry" skill (a SKILL.md)', args: [] },
   {
+    verb: 'bypass',
+    summary:
+      'ask the owner for a call Ferretry refused this ferret: they get Allow and No, and Allow runs exactly that call',
+    args: [{ name: 'code', help: 'the code in the refusal; left out, the last call that was refused', optional: true }],
+    options: [{ flag: '--why <sentence>', help: 'one sentence for the owner: why you need it' }],
+  },
+  {
     verb: 'setting find',
     summary: 'the settings a person can ask a ferret for in the chat: “my voice is too fast”',
     args: [

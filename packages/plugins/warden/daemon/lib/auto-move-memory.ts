@@ -37,7 +37,7 @@ const sameReset = (one: number | undefined, other: number | undefined): boolean 
 
 /**
  * What is left of the wait for a ferret's jobs. A message is tried on the full login first, so a look can find the ferret at work and at no
- * limit: the wait outlives that for a short while, and goes on only under the SAME limit (its trigger and its known reset). Anything else
+ * limit, or (in the moment the message goes in) still at rest and only NEAR it: the wait outlives that for a short while, and goes on only under the SAME limit (its trigger and its known reset). Anything else
  * begins it anew: a job that was started since must have its whole time.
  */
 function jobsWaitAfter(
@@ -48,7 +48,7 @@ function jobsWaitAfter(
 ): AutoMoveSessionMemory['asked'] {
   if (asked === undefined || asked.from !== (subject?.agent ?? login)) return undefined;
   const { away, ...wait } = asked;
-  if (subject === undefined) {
+  if (subject === undefined || (subject.near !== undefined && asked.reset !== undefined)) {
     const since = away ?? nowMs;
     const goesOn = asked.reset !== undefined && nowMs < asked.reset && nowMs - since < WORKED_THROUGH_MS;
     return goesOn ? { ...wait, away: since } : undefined;

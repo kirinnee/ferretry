@@ -50,6 +50,8 @@ interface Along {
   readonly keys?: readonly string[] | undefined;
   /** Runs once the press counts, before anything of it is kept or sent. */
   readonly taken?: (() => void) | undefined;
+  /** Runs once the machine HAS the answer, wherever he is by then; never for one it refused or that nobody knows of. */
+  readonly counted?: (() => void) | undefined;
 }
 
 /** An item that was answered and that he came back to: what he types there follows the answer. */
@@ -156,7 +158,11 @@ export function useGiveAnswer({
    * ONE PRESS, ONE ANSWER, NO WAITING: as soon as the answer is on this device the page goes on (the deck's next card, the next item, or
    * back), and the machine hears it behind that. Only where this device can keep nothing the page waits for the machine and says so.
    */
-  const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
+  const deliver = async (
+    post: () => Promise<PostedAnswer>,
+    { said = '', counted }: Along,
+    sent: Sent | undefined,
+  ): Promise<void> => {
     // Asked for before the item leaves its list.
     const go = deck === undefined ? leaving() : undefined;
     // The way back is the address the item stands under now; a screen whose address names no item (a chat) has none.
@@ -187,6 +193,10 @@ export function useGiveAnswer({
     try {
       const posting = post();
       const posted = await posting;
+      posted.outcome.then(
+        outcome => outcome === 'sent' && counted?.(),
+        () => undefined,
+      );
       const landed = (outcome: AnswerOutcome): void => {
         setPhase(outcome === 'undone' ? { kind: 'idle' } : { kind: 'sent', maybe: outcome === 'maybe' });
         readAgain();
@@ -264,7 +274,7 @@ export function useGiveAnswer({
   const act = async (
     key: string,
     body: AnswerBody,
-    { said = '', keys = [], taken }: Along,
+    { said = '', keys = [], taken, counted }: Along,
     sent?: Sent,
   ): Promise<void> => {
     if (subject === undefined || giving.current) return;
@@ -277,7 +287,7 @@ export function useGiveAnswer({
         body.action === 'dismiss'
           ? postNotNeeded(runtime, subject, body, drafts)
           : answers.post(daemon, subject, { route: 'act', body }, drafts),
-      said,
+      { said, counted },
       sent,
     );
   };
@@ -285,7 +295,7 @@ export function useGiveAnswer({
   const reply = async (
     held: AgendaRound,
     picked: AgendaRoundReply,
-    { said = '', keys = [], taken }: Along,
+    { said = '', keys = [], taken, counted }: Along,
     lockHeld = false,
   ): Promise<void> => {
     if (subject === undefined || giving.current) return;
@@ -294,7 +304,7 @@ export function useGiveAnswer({
     taken?.();
     await deliver(
       () => answers.reply(daemon, subject, held, picked, alongWith(keys, said)),
-      said,
+      { said, counted },
       roundSent(held, picked, to),
     );
   };

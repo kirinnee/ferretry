@@ -1,0 +1,2 @@
+/* Stands in for `durian-markdown/late-styles.css` wherever there is no Vite build (a unit test): the real stylesheet is made at build time
+   (`../../vite-durian.ts`). Empty on purpose. */

@@ -26,6 +26,15 @@ export const agendaAnswerId = (agenda: string, round: number): AnswerId =>
 export const requestAnswerId = (by: string, requestId: string): AnswerId =>
   `an_${sha256Hex(`${by}\u0000${requestId}`).slice(0, 24)}` as AnswerId;
 
+/**
+ * The request each item is closed by when a person closes many at once: all of a ferret they stop, or all of the agent ferrets. Nobody judged the one
+ * question, and the act that is kept says so by its id (`requestAnswerId`).
+ */
+export const closedWithOthers = {
+  stopped: (id: string): string => `agenda.stopped:${id}`,
+  cleared: (id: string): string => `agenda.clear:${id}`,
+};
+
 /** A paired device as the giver of an answer (`by`). */
 export const deviceGiver = (deviceId: string): string => `device:${deviceId}`;
 

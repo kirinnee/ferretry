@@ -397,7 +397,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Who brings the lemonade');
   await page.locator('[data-deck] [data-answer="choice-1"]').click();
   await page.locator('[data-deck-sent]').waitFor({ timeout: 20_000 });
-  expect(await page.locator('[data-deck-sent]').innerText()).toBe('Answered: Ravi');
+  expect(await page.locator('[data-deck-sent]').innerText()).toMatch(/^Answered: Ravi\s+Back to it$/u);
   // The card does not wait for the machine: the answer arrives behind it.
   await sleep(1_500);
   expect((await stateOf('c')).applied).toBe(1);
@@ -733,7 +733,7 @@ test('A form answered on the item page: the ferret gets exactly the picks', asyn
 });
 
 test('A form answered in the deck: the ferret gets exactly the picks', async () => {
-  await raiseAgenda('fd', 'Settings form in the deck', formAction);
+  await raiseAgenda('fd', 'Lights along the garden path', formAction);
   await page.setViewportSize({ width: 390, height: 844 });
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -743,7 +743,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   await closeBanners();
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
-  for (let step = 0; step < 14 && (await title()) !== 'Settings form in the deck'; step += 1) {
+  for (let step = 0; step < 14 && (await title()) !== 'Lights along the garden path'; step += 1) {
     await sleep(900);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(400);
@@ -753,7 +753,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
       .click();
     await sleep(900);
   }
-  expect(await title()).toBe('Settings form in the deck');
+  expect(await title()).toBe('Lights along the garden path');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/form-deck-390.jpg', type: 'jpeg', quality: 80 });
@@ -980,9 +980,9 @@ const MORE_ALL = [
   'Not needed',
 ];
 const EXPECTED = {
-  Menu: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
-  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
-  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
+  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 0, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
+  Swipe: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
 } as const;
 
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
@@ -1011,7 +1011,9 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
     const menu = (await page.locator('[role=menu] [role=menuitem]').allInnerTexts()).map(text => text.trim());
-    expect(menu).toEqual([...want.menu]);
+    // On a phone the clock is not in the head: Later is the first entry under the Menu / steps entries, the rest is as it was.
+    expect(menu).toContain('Later');
+    expect(menu.filter(label => label !== 'Menu' && label !== 'Later')).toEqual([...want.menu]);
     if (shots !== undefined)
       await page.screenshot({ path: `${shots}/deck-${mode.toLowerCase()}-menu-390.jpg`, type: 'jpeg', quality: 80 });
     await page.keyboard.press('Escape');
@@ -1019,13 +1021,9 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
 
     // One Later, with Change and Undo, checked on the machine for THIS item.
     expect(await stateOf(item)).toEqual({ applied: 0, open: true, snoozed: false });
-    if (mode === 'Menu') {
-      await page.locator('[data-deck] [data-ask-more]').first().click();
-      await sleep(500);
-      await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
-    } else {
-      await page.locator('[data-deck] [data-ask-later]').click();
-    }
+    await page.locator('[data-deck] [data-ask-more]').first().click();
+    await sleep(500);
+    await page.getByRole('menuitem', { name: mode === 'Menu' ? /^Later: 1 hour$/u : /^Later$/u }).click();
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
     expect(await laterBar().innerText()).toMatch(/back at/iu);
@@ -1097,7 +1095,9 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   const first = await title();
   const key = KEY_OF[first];
   expect(key, 'the first card is a known item: ' + first).toBeDefined();
-  await page.locator('[data-deck] [data-ask-later]').click();
+  await page.locator('[data-deck] [data-ask-more]').first().click();
+  await sleep(500);
+  await page.getByRole('menuitem', { name: /^Later$/u }).click();
   await laterBar().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect((await stateOf(key as string)).snoozed).toBe(true);

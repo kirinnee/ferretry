@@ -29,12 +29,15 @@ export function jumpToAnchor(event: MouseEvent<HTMLElement>, anchor: Element, bl
   target.scrollIntoView({ block });
 }
 
-/** The click listener for a message's box (React hands it the clicks in a card drawn elsewhere, too). */
-export function usePartLinks(): (event: MouseEvent<HTMLElement>) => void {
+/**
+ * The click listener for a message's box (React hands it the clicks in a card drawn elsewhere, too). `own` names the anchors it answers for: the
+ * rendered diff (`md-diff.tsx`) has more kinds of them.
+ */
+export function usePartLinks(own: string = PART_LINK): (event: MouseEvent<HTMLElement>) => void {
   const links = useLinkBehaviour();
   return useCallback(
     event => {
-      const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(PART_LINK) : null;
+      const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(own) : null;
       if (anchor === null) return;
       const href = anchor.getAttribute('href') ?? '';
       if (href.startsWith('#')) {
@@ -46,6 +49,6 @@ export function usePartLinks(): (event: MouseEvent<HTMLElement>) => void {
       anchor.rel = 'noopener noreferrer';
       links.activate(event, { href, element: anchor });
     },
-    [links],
+    [links, own],
   );
 }

@@ -2,6 +2,7 @@
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
 packages/app/tests/unit/css/no-has-any-but.test.ts
+packages/app/tests/unit/css/status-float.test.ts
 packages/app/tests/unit/layout/required-parts.test.ts
 packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/shell/request-kinds-everywhere.test.ts
@@ -47,6 +48,8 @@ packages/core/gate/tests/unit/daemon/audit/audited-routes.test.ts
 packages/core/gate/tests/unit/daemon/board-needs-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/build.test.ts
 packages/core/gate/tests/unit/daemon/bus-viewers.test.ts
+packages/core/gate/tests/unit/daemon/bypass-doors.test.ts
+packages/core/gate/tests/unit/daemon/ferret-only-routes.test.ts
 packages/core/gate/tests/unit/daemon/ferret-pin-writes-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/ferret-reads-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/ferret-writes-fleet-limit.test.ts
@@ -112,6 +115,7 @@ packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts
 packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
 packages/plugins/runtimes/tests/unit/lib/fable-slot.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/harness-dialog.test.ts
+packages/plugins/terminals/tests/unit/daemon/tmux/message-begins-with-a-number.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/pane.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/permission-prompt.test.ts
 packages/plugins/topics/tests/unit/instructions.test.ts

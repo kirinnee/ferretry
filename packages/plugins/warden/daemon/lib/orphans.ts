@@ -307,11 +307,9 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
       if (sameEpisode) memory[view.id] = told;
       continue;
     }
-    // An INTERACTIVE owner is the owner's own chat: a notice typed into it lands in the middle of their
-    // conversation (or sits unsent in its composer, ahead of what they type). It goes on the list instead.
-    const ownerChat = ownerAlive && fleet.get(view.owner)?.config.mode === 'interactive';
-    // The owner ferret when it is alive; else its lead, or that lead's lead (`leadOf` skips the finished).
-    const lead = ownerAlive ? (ownerChat ? undefined : view.owner) : leadOf(view.owner, fleet);
+    // The owner ferret when it is alive; else its lead, or that lead's lead (`leadOf` skips the finished). One the owner chats with too:
+    // it is that ferret's work, so the ferret hears it, and the owner only when no ferret is left.
+    const lead = ownerAlive ? view.owner : leadOf(view.owner, fleet, true);
     if (lead !== undefined) {
       tell.push({
         taskId: view.id,

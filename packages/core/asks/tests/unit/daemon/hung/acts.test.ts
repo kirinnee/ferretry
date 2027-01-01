@@ -257,8 +257,10 @@ describe('one question for one plan: an item that is about the task has its yes,
     const choice = (await topics.readAgenda(second, { existing: false }))?.action as { options: { id: string }[] };
     await reply(second, { type: 'choice', choice: choice.options[0]?.id });
     expect((await topics.readAgenda(waits, { existing: false }))?.state).toBe('open');
-    // A choice on the item is an answer to it like words are: the yes beside it rests, so the clock of the Board counts it as not seen.
-    expect((await topics.readAgenda(waits, { existing: false }))?.rests).toBe(true);
+    // A choice on the item is an answer to it like words are: the item sleeps, so the clock of the Board counts the yes on it as not seen.
+    expect((await topics.readAgenda(waits, { existing: false }))?.on).toBe(second);
+    expect((await topics.readAgenda(second, { existing: false }))?.waiting).toBe('ferret');
+    await approve(waits);
   });
   test('a ferret above the leading one has it when the leading one shows it nowhere; its own item goes first; nobody else ever', async () => {
     const JAY = 'f-jay';
@@ -393,7 +395,8 @@ describe('one question for one plan: an item that is about the task has its yes,
     const hung = await ask('F2');
     await reply(later, { type: 'words', text: 'Not this way.' });
     expect((await topics.readAgenda(hung, { existing: false }))?.state).toBe('open');
-    expect((await states(later))[0]?.[2]).toBe('resting');
+    expect((await states(later))[0]?.[2], 'words take no button away').toBe('open');
+    await approve(hung);
   });
 });
 
@@ -473,7 +476,6 @@ describe('three specs on one item', () => {
     // What he answered stays as it was, and closing it again does nothing.
     expect((await row(host))?.state).toBe('answered');
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
-    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBeUndefined();
     await approve(question);
     expect(await inbox()).toEqual([]);
   });
@@ -501,7 +503,9 @@ describe('three specs on one item', () => {
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
     const [lost, ...more] = await rig.service().onNoItem(waited);
     expect([lost?.thing, more]).toEqual(['F1', []]);
-    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(shownNoMore(lost as HungAct)).toStartWith(
+      'the spec of &F1 has no yes yet, and no open item of yours shows it to the owner now.',
+    );
     expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
@@ -643,46 +647,31 @@ describe('the way back: the program before this one works on the same store', ()
 });
 
 describe('the person writes to the item instead of pressing', () => {
-  test('every act on it rests: no row jumps out, no yes is taken, until its ferret wrote again', async () => {
+  test('every Approve on it stays and is taken, and no row jumps out', async () => {
     const host = await write(['F1', 'F2', 'F3']);
     const asked = [await ask('F1'), await ask('F2'), await ask('F3')];
     await words(host, 'yes, do it all');
     expect(await inbox()).toEqual([]);
-    expect((await acts(host)).map(act => act.state)).toEqual(['resting', 'resting', 'resting']);
-    for (const id of asked) expect(await refusal(approve(id))).toMatchObject({ code: 'act_rests' });
-    // Its ferret hears with the words that they pressed nothing.
+    expect((await acts(host)).map(act => act.state)).toEqual(['open', 'open', 'open']);
+    // Its ferret hears his words, and nothing about a button.
     const told = await rig
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid DESC LIMIT 1");
-    expect(told.ok ? told.value[0]?.payload : told.error).toContain('3 yeses still wait on this item');
-    // Its ferret says no more of F2; the others are back.
+    expect(told.ok ? told.value[0]?.payload : told.error).toContain('yes, do it all');
+    expect(told.ok ? told.value[0]?.payload : told.error).not.toContain('pressed no button');
+    await approve(asked[2] as AskId);
+    expect((await states(host)).filter(([, , state]) => state === 'open')).toHaveLength(2);
+    // Its ferret says no more of F2: it stands alone, and can be pressed there too.
     await rewrite(host, ['F1', 'F3'], { now: 'Please press Approve above.' });
-    expect(await states(host)).toEqual([
-      ['F1', 1, 'open'],
-      ['F3', 1, 'open'],
-    ]);
+    expect((await states(host))[0]).toEqual(['F1', 1, 'open']);
     expect((await inbox()).sort()).toEqual([asked[1] as AskId, host].sort());
-    // What was taken off goes on resting where it stands now.
-    expect(await refusal(approve(asked[1] as AskId))).toMatchObject({ code: 'act_rests' });
-    // Its own page is told so, and the person has the button back there: approved to the end.
     const alone = async () => await topics.readAgenda(asked[1] as AskId, { existing: false });
-    expect([(await alone())?.on, (await alone())?.rests]).toEqual([undefined, true]);
-    await rig.service().showButton('asks', asked[1] as AskId, meta('device:phone'));
-    expect((await alone())?.rests).toBeUndefined();
+    expect((await alone())?.on).toBeUndefined();
     await approve(asked[1] as AskId);
     expect((await alone())?.state).toBe('answered');
     await approve(asked[0] as AskId);
   });
-  test('the person asks for the button: it is pressed at once; a ferret cannot ask for it', async () => {
-    const host = await write(['F1']);
-    const question = await ask('F1');
-    await words(host, 'a question first: how long does it take?');
-    expect(await refusal(rig.service().showButton('asks', question, meta(WREN)))).toBeDefined();
-    await rig.service().showButton('asks', question, meta('device:phone'));
-    expect(await states(host)).toEqual([['F1', 1, 'open']]);
-    await approve(question);
-  });
-  test('a No is taken while it rests', async () => {
+  test('a No is taken after his words too', async () => {
     const host = await write(['F1']);
     const question = await ask('F1');
     await words(host, 'not like this');
@@ -701,8 +690,6 @@ describe('the person writes to the item instead of pressing', () => {
     clock += 2_000;
     expect(await rig.service().sweepActs()).toBe(1);
     expect(await inbox()).toEqual([question]);
-    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBe(true);
-    await rig.service().showButton('asks', question, meta('device:phone'));
     await approve(question);
     expect(await inbox()).toEqual([]);
   });
@@ -744,7 +731,7 @@ describe('Later, a Got it, and who may', () => {
     await ask('F1');
     expect(await refusal(reply(host, { type: 'got-it' }))).toMatchObject({ code: 'acts_wait' });
     await reply(host, { type: 'got-it', text: 'later this week' });
-    expect((await acts(host))[0]?.state).toBe('resting');
+    expect((await acts(host))[0]?.state).toBe('open');
   });
   test('it is not answered in a chat outside the app', async () => {
     const host = await write(['F1']);

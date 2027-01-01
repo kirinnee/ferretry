@@ -100,8 +100,7 @@ describe('the passed message when nothing with the placement words fits', () => 
     const text = passWords({
       task,
       sha: SHA,
-      moved: false,
-      reason: 'the approved spec changed',
+      refused: 'the approved spec changed',
       pr: null,
       prLinks: 0,
       notes: 3,

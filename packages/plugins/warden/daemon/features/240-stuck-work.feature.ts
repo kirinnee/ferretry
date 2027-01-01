@@ -12,7 +12,7 @@ import type { TaskView } from '@ferretry/plugin-board/contract';
 const FIRST_LOOK_MS = 30_000;
 
 /**
- * THE WAY UP (`lib/stuck-work.ts`): a stale task or a resting agenda item whose ferret did not move after its reminders is told to
+ * THE WAY UP (`lib/stuck-work.ts`): a stale task or a resting agenda item whose ferret does not move is told to
  * the ferret's lead once, and a period later is a row of the ONE quiet machine item "Stuck work". Its own timer and its own small
  * state file: the sweep, the board and Agenda are not touched, and a look that fails changes nothing and is taken again.
  */
@@ -23,7 +23,7 @@ export default {
     /** The open cards as the look's one read saw them, by key. */
     let open: ReadonlyMap<string, TaskView> = new Map();
     const sweep = new StuckWorkSweep({
-      // ONE read of every open card per look: the stale ones are the first list, and the remembered and the reminded are asked of the
+      // ONE read of every open card per look: the stale ones are the first list, and the remembered ones are asked of the
       // same snapshot (`unmoved`), so no card is read one by one.
       staleTasks: async () => {
         const board = host.board();
@@ -44,10 +44,6 @@ export default {
         } while (cursor !== undefined);
         open = new Map(cards.map(card => [`task:${card.id}`, card]));
         return cards.filter(card => card.activity === 'stale');
-      },
-      reminded: async () => {
-        const board = host.board();
-        return board === undefined ? {} : await board.remindedAt();
       },
       unmoved: async remembered =>
         remembered.flatMap(task => {

@@ -3,6 +3,7 @@ import type { Clock } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { emptyStats } from '../../contract/index.ts';
 import { type Observation, StartableWatchSpecSchema, type WatchSpec } from '../../contract/index.ts';
+import type { LeadMode } from '../../daemon/lib/watch/look.ts';
 import { bindingDigest } from '../../daemon/lib/watch/approval.ts';
 import type { ProbeRun, ProbeRunner } from '../../daemon/lib/watch/probes.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
@@ -102,7 +103,9 @@ export async function timerRig(
   /** What the lead is now: `alive`, `ended` (somebody chose it), `waiting` (a crash) or `unknown`. */
   let alive: 'alive' | 'ended' | 'waiting' | 'unknown' = 'alive';
   /** What the lead's own mode runs unasked: `free` (any command) or `ask`. */
-  let mode: 'free' | 'ask' | 'unknown' = 'free';
+  let mode: LeadMode = 'free';
+  /** The walls of the lead's runtime: `open` (none) unless a test says otherwise. */
+  let walls: 'walls' | 'open' | 'unknown' = 'open';
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
@@ -125,6 +128,7 @@ export async function timerRig(
     leadStanding: async () => standing,
     leadAlive: async () => alive,
     leadMode: async () => mode,
+    walled: async () => walls,
     taskEnd: async task => {
       boardAsked.push(task);
       if (board === 'throws') throw new Error('the Board is not running');
@@ -168,10 +172,14 @@ export async function timerRig(
     setAlive: (next: 'alive' | 'ended' | 'waiting' | 'unknown') => {
       alive = next;
     },
-    setMode: (next: 'free' | 'ask' | 'unknown') => {
+    setMode: (next: LeadMode) => {
       mode = next;
     },
     leadMode: async () => mode,
+    setWalls: (next: 'walls' | 'open' | 'unknown') => {
+      walls = next;
+    },
+    walled: async () => walls,
     /** What the Board says of a task, as the service and the timer ask it. */
     taskEnd: deps.taskEnd,
     /** A daemon restart: a new timer on the same rows and the same ports. */

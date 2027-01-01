@@ -155,9 +155,7 @@ export async function updatePreview(
       deps.err('Nothing was changed. Pass --yes to confirm off a terminal.');
       return await end(false, 'Nothing was changed: nobody confirmed it.');
     }
-    const answer = await deps.ask(
-      `Update to the newest preview? Ferretry stops for about a minute. ${RESTART_AND_FERRETS} [y/N]`,
-    );
+    const answer = await deps.ask(`Update to the newest preview? ${RESTART_AND_FERRETS} [y/N]`);
     if (!isYes(answer)) {
       deps.out('Nothing was changed.');
       return await end(false, 'Nothing was changed.');

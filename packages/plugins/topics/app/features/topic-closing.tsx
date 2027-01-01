@@ -3,6 +3,7 @@
  * Closing is the owner's press and the daemon decides it; a close never decides the questions on the topic (they stay in the Inbox), and the
  * line says so only when there are some. Words are plain and short; a failure says what did not happen and what to do.
  */
+import { plainWords } from '@ferretry/std';
 import { AsksChangedV2, type TidyLineView, topicReference } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { closeTopic, openTopic, type TopicCall, type TopicWriteCall } from '../../contract/index.ts';
@@ -240,7 +241,7 @@ export function ClosedFoot({
           {deleted.map(line => (
             <li className="fy-topic-closed__item" data-topic-deleted="" key={line.ask}>
               <span>
-                {topicReference(line.ask)} {line.title}
+                {topicReference(line.ask)} {plainWords(line.title)}
               </span>
               <TidyWords line={line} />
               <Button onClick={() => onReopen(line.ask)} size="sm" type="button" variant="quiet">

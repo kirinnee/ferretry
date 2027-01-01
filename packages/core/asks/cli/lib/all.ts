@@ -353,26 +353,6 @@ interface OwnItem {
   said?: string;
 }
 
-/** The open topics of the other ferrets of its project, as the daemon gives them: how many, and the newest by title. */
-interface OthersTopics {
-  readonly count: number;
-  readonly more?: boolean;
-  readonly topics: readonly { readonly id: string; readonly title: string }[];
-}
-
-/**
- * ONE line near the top, short, for a ferret reads this page before every item. The titles are another ferret's words, so the line says that they
- * are titles, and each is cut and drawn without control signs.
- */
-function othersLine(others: OthersTopics | undefined): readonly string[] {
-  if (others === undefined || others.count === 0) return [];
-  const named = others.topics.map(topic => `${typed(plain(topic.id, 20))} «${plain(topic.title, 60)}»`).join(', ');
-  const count = `${String(others.count)}${others.more === true ? '+' : ''} open topic${others.count === 1 ? '' : 's'}`;
-  return [
-    `Other ferrets have ${count} here (titles only; your item may go on one that fits): ${named}${others.count > others.topics.length ? ', …' : ''} (all: fy topic ls)`,
-  ];
-}
-
 /** A question of the ferret that is asked on another ferret's item; an older daemon says nothing of it. */
 interface Standing {
   readonly id: string;
@@ -400,8 +380,6 @@ interface OwnRead {
   readonly topics?: readonly (TopicReadShape & { readonly id: string })[];
   readonly unread: readonly TopicRow[];
   readonly more: boolean;
-  /** What the other ferrets of its project have open, in one line for the page; none from an older daemon, or when there is nothing. */
-  readonly others: readonly string[];
   /** Its questions that are asked on another ferret's item, in lines for the page. */
   readonly standing: readonly string[];
   /** `off`: the daemon says topics are off; `absent`: an older daemon that gives no topics at all. */
@@ -422,7 +400,6 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     topicsOff?: boolean;
     topicsUnread?: readonly TopicRow[];
     topicsMore?: boolean;
-    othersTopics?: OthersTopics;
     standing?: readonly Standing[];
   };
   const items: OwnItem[] = [];
@@ -448,7 +425,6 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     ...(read.topics === undefined ? {} : { topics: read.topics }),
     unread: read.topicsUnread ?? [],
     more: read.topicsMore === true,
-    others: othersLine(read.othersTopics),
     standing: standingLines(read.standing ?? []),
     topicsState: read.topics !== undefined ? 'on' : read.topicsOff === true ? 'off' : 'absent',
   };
@@ -730,8 +706,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
     `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ` ${onNone}` : ''}`}` +
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
-  // The line of the others stands right under it, never cut: a page is often read by its first lines alone.
-  for (const line of [summary, ...ownList.others, ...ownList.standing]) {
+  // What it asks beside another question stands right under it, never cut: a page is often read by its first lines alone.
+  for (const line of [summary, ...ownList.standing]) {
     lines.push(line);
     used += Buffer.byteLength(`\n${line}`);
   }
@@ -1032,7 +1008,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     );
   // The last thing read before the answer is written: where that answer goes. (A helper never gets here: its page is one line.)
   notes.push(
-    'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.',
+    'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here. One that only names items that are open already needs none.',
   );
   lines.push('', ...notes);
   return lines.join('\n');

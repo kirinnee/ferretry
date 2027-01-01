@@ -228,7 +228,6 @@ describe('a page of a topic inside an item', () => {
           pressed={null}
           read={read}
           runtime={world.runtime}
-          wordsStay={false}
         />
         <ItemRound onRefresh={() => undefined} read={read} runtime={world.runtime} />
       </>,

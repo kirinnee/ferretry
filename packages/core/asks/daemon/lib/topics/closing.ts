@@ -196,13 +196,7 @@ const UNFILED = 'unfiled';
  * a stopped one can be started again. A living ferret above it is asked first; a living lead is written to, a stopped one never (a letter does
  * not start it). Throws the sentence that says whom to ask, returns when `by` may.
  */
-export async function mayTidyGone(
-  ctx: TopicsContext,
-  by: string,
-  lead: string,
-  ref: string,
-  deleting = false,
-): Promise<void> {
+async function mayTidyGone(ctx: TopicsContext, by: string, lead: string, ref: string, deleting = false): Promise<void> {
   const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
   const stands = await standing(ctx, lead);
   if (stands.state === 'living') throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);

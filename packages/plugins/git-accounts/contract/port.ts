@@ -143,7 +143,7 @@ export interface GitAccountsApi {
    */
   enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
   /**
-   * Whether the rounds passed this head of a pull request (the judge's pass every ferret's merge needs); `undefined`: nobody can say here.
+   * Whether the rounds passed this head of a pull request (the merge card shows it; no merge needs it); `undefined`: nobody can say here.
    * Never rejects.
    */
   mergeReviewed(pull: Omit<MergedByPerson, 'ferret'>): Promise<boolean | undefined>;

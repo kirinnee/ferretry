@@ -22,7 +22,6 @@ export type AgendaRound = Pick<
   | 'hung'
   | 'requests'
   | 'on'
-  | 'rests'
   | 'wordsWith'
   | 'joinedInto'
   | 'joinedHere'
@@ -71,7 +70,7 @@ export type AgendaRoundReply =
   /** The owner's own words instead of a press ({@link takesWords}). */
   | { readonly type: 'words'; readonly text: string }
   | { readonly type: 'later'; readonly until?: string }
-  /** `match`: the word the owner typed to confirm a risky yes ({@link roundMatch}); sent once, never kept as an answer. */
+  /** `match`: the word an older computer asks for with a risky yes ({@link withMatch}): the page sends it, nobody types it. */
   | { readonly type: 'choice'; readonly choice: string; readonly match?: string; readonly text?: string }
   /** `text`: the words beside the fields; `fromBefore`: the fields an earlier round filled in and he did not touch now. */
   | {
@@ -94,11 +93,15 @@ export const takesWords = (
 export const goesWithWords = (round: Pick<AgendaRound, 'wordsWith' | 'request'>, reply: AgendaRoundReply): boolean =>
   round.request === undefined && reply.type === 'choice' && round.wordsWith?.includes(reply.choice) === true;
 
-/** A RISKY YES: the option of the current choice that counts only with its word typed in full, or nothing. The machine refuses it without. */
-export const roundMatch = (
-  round: Pick<AgendaRound, 'action' | 'request'>,
-): { readonly yes: string; readonly text: string } | undefined => {
+/** A press is enough for a risky yes: where the item names a word for it, the word goes with the press, for an older computer refuses the yes without. */
+export const withMatch = (
+  round: {
+    readonly request?: { readonly match?: { readonly yes: string; readonly text: string } | undefined } | undefined;
+  },
+  reply: AgendaRoundReply,
+): AgendaRoundReply => {
   const match = round.request?.match;
-  if (match === undefined || round.action.type !== 'choice') return undefined;
-  return round.action.options.some(option => option.id === match.yes) ? match : undefined;
+  return match !== undefined && reply.type === 'choice' && reply.choice === match.yes
+    ? { ...reply, match: match.text }
+    : reply;
 };

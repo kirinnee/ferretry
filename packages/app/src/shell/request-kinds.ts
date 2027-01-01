@@ -22,6 +22,11 @@ export interface RequestCardHooks {
   readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
   /**
+   * The machine took HIS press on this device: the words he left in the host's message box now follow it as his message to the ferret. Said by a kind once, where the
+   * answer counted, and never where the card only goes away (another device decided, it ran out, it only opened a page) or the answer was refused.
+   */
+  readonly onTaken?: () => void;
+  /**
    * Puts the WHOLE batch off as the window's own "Later" does, so a card that sends the person to a page (Open) leaves that page in
    * sight: the window goes, the bar keeps the line of what still waits, and nothing is answered. Only the window gives it.
    */
