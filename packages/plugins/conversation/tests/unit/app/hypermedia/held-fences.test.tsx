@@ -1,11 +1,12 @@
 /**
- * WHAT IS HELD AS THE CODE IT IS (G1: a code walk keeps its source and notes beside the `:::llm` disclosure; an animation), and the tabs and rows
- * that are drawn: one Durian cannot read costs only itself.
+ * WHAT MAY TURN OUT NOT TO BE A PART: a code walk whose files are not in its fence, and tabs or rows Durian cannot read. Each costs only itself.
  */
 import { describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
+import type { CodeWalkBlock } from 'durian-markdown';
 import type { ReactNode } from 'react';
+import { CodeWalk } from '../../../../app/hypermedia/code-walk.tsx';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
 import { mustRead } from './must-read.ts';
@@ -27,31 +28,93 @@ const draw = async (text: string) => {
   return mounted;
 };
 
-describe('a code walk keeps its source and notes beside the :::llm disclosure (G1)', () => {
-  const walk = fence('codewalk', '- file: src/api.ts', '  note: the entry point');
+const WALK = fence(
+  'codewalk',
+  '@file src/shed.ts',
+  'const beans = 3;',
+  'const peas = beans + 1;',
+  'water(beans);',
+  'water(peas);',
+  'water(beans + peas);',
+  'lock();',
+  '@step src/shed.ts#L1-L2',
+  'The beans are counted **first**.',
+  '@step src/shed.ts#L4-L6 focus=6',
+  'The shed is locked last.',
+);
+const walkOf = (container: HTMLElement) =>
+  mustFind(container.querySelector<HTMLElement>('.dh-doc .cw'), 'the code walk');
+const mustFind = <E,>(found: E | null, what: string): E => {
+  if (found === null) throw new Error(`no ${what}`);
+  return found;
+};
+/** The code that is on the screen: a fold holds a button in its line, and no code. */
+const codeOf = (container: HTMLElement): string =>
+  mustFind(walkOf(container).querySelector('.cw-code'), 'its code').textContent ?? '';
 
-  it('draws the walk’s own text as code AND the author’s text as the disclosure', async () => {
-    const { container, unmount } = await draw([walk, '', llm('Walks the entry point.')].join('\n'));
-    const [block, ...rest] = [...container.querySelectorAll('.dh-doc .code-block')];
-    expect(rest).toEqual([]);
-    expect(block?.querySelector('.code-lang')?.textContent).toBe('codewalk');
-    expect(block?.querySelector('pre')?.textContent).toBe('- file: src/api.ts\n  note: the entry point');
-    // Every block of code has the one quiet Copy, beside its text and never inside it.
-    expect(container.querySelectorAll('.code-block > .fy-code-copy')).toHaveLength(1);
-    const [only, ...others] = disclosures(container);
-    expect(others).toEqual([]);
-    expect(only?.querySelector('pre')?.textContent).toBe('Walks the entry point.');
-    expect(container.querySelector('.cw, [data-dh-part="codewalk"]')).toBeNull();
-    expect(container.querySelector('.dh-error')).toBeNull();
+describe('a code walk is drawn where its fence holds the files it walks through', () => {
+  it('shows the code of a step, its note with its Markdown, and goes to the next step at a press', async () => {
+    const { container, unmount } = await draw(WALK);
+    expect(codeOf(container)).toContain('const beans = 3;');
+    expect(codeOf(container)).not.toContain('lock();');
+    expect(walkOf(container).querySelector('.cw-notes strong')?.textContent).toBe('first');
+    expect(walkOf(container).textContent).toContain('src/shed.ts');
+    const next = [...walkOf(container).querySelectorAll<HTMLButtonElement>('button')].filter(
+      each => !each.disabled && /next/iu.test(`${each.getAttribute('aria-label') ?? ''}${each.textContent ?? ''}`),
+    );
+    expect(next).toHaveLength(1);
+    await interact(() => next[0]?.click());
+    expect(codeOf(container)).toContain('lock();');
+    expect(container.querySelector('.dh-doc .code-block, .dh-error, [data-dh-missing]')).toBeNull();
     await unmount();
   });
 
-  it('draws the walk’s own text as code when the author wrote no :::llm text, and no disclosure', async () => {
-    const { container, unmount } = await draw(walk);
+  it('draws another walk in the same place as another: never the old code under the new notes', async () => {
+    const walk = (said: string) =>
+      inShell(<CodeWalk block={mustRead(said, 'p-').doc.blocks[0] as CodeWalkBlock} />) as never;
+    const code = (root: ParentNode) => root.querySelector('.cw .cw-code')?.textContent;
+    const { container, render, unmount } = await mount(walk(WALK));
+    expect(code(container)).toContain('const beans = 3;');
+    await render(walk(WALK.replace('const beans = 3;', 'const beans = 7;')));
+    expect(code(container)).toContain('const beans = 7;');
+    expect(code(container)).not.toContain('const beans = 3;');
+    await unmount();
+  });
+
+  it('keeps an author’s :::llm text as the disclosure beside it', async () => {
+    const { container, unmount } = await draw([WALK, '', llm('Counts, then locks.')].join('\n'));
+    expect(disclosures(container).map(each => each.querySelector('pre')?.textContent)).toEqual(['Counts, then locks.']);
+    expect(walkOf(container).textContent).not.toContain('Counts, then locks.');
+    await unmount();
+  });
+
+  it('is the code it is, that one alone, when a step names a file that is not in the fence, or there is no step', async () => {
+    for (const walk of [
+      WALK.replace('@step src/shed.ts#L4-L6', '@step src/garden.ts#L4-L6'),
+      fence('codewalk repo=garden', '@step src/shed.ts#L1-L2', 'The beans.'),
+      fence('codewalk', '- file: src/shed.ts', '  note: the beans'),
+    ]) {
+      const { container, unmount } = await draw(['Before.', walk, WALK, 'After.'].join('\n\n'));
+      const [code, ...more] = [...container.querySelectorAll('.dh-doc .code-block')];
+      expect(more).toEqual([]);
+      expect(code?.querySelector('.code-lang')?.textContent).toBe('codewalk');
+      expect(code?.querySelector('pre')?.textContent).toBe(walk.split('\n').slice(1, -1).join('\n'));
+      expect(container.querySelectorAll('.dh-doc .cw')).toHaveLength(1);
+      expect(container.querySelector('.dh-error, .cw-error')).toBeNull();
+      expect(container.textContent).toContain('Before.');
+      expect(container.textContent).toContain('After.');
+      await unmount();
+    }
+  });
+
+  it('loses no word of the :::llm text behind one that is code', async () => {
+    const walk = fence('codewalk', '- file: src/shed.ts', '  note: the beans');
+    const { container, unmount } = await draw([walk, '', llm('Counts, then locks.')].join('\n'));
     expect(container.querySelector('.dh-doc .code-block pre')?.textContent).toBe(
-      '- file: src/api.ts\n  note: the entry point',
+      '- file: src/shed.ts\n  note: the beans',
     );
-    expect(disclosures(container)).toEqual([]);
+    expect(container.textContent).toContain('Counts, then locks.');
+    expect(container.querySelector('.dh-error')).toBeNull();
     await unmount();
   });
 });

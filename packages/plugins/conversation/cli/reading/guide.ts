@@ -15,12 +15,12 @@ const RENDER_GUIDE_HEADING = '## Guide for agents';
 /**
  * Every topic `fy render guide <topic>` answers, in the order the overview lists them: the parts the app draws, the
  * human/LLM text, the references, the parts in a file, the files a text shows and the part that runs a script.
- * The `codewalk`, which the app shows as code, is no topic.
  */
 export const RENDER_GUIDE_TOPICS = [
   'terminal',
   'filetree',
   'editor',
+  'codewalk',
   'animation',
   'tierlist',
   'alignment',
@@ -51,6 +51,7 @@ const SECTION_FOR_TOPIC: Record<RenderGuideTopic, string> = {
   terminal: 'terminal',
   filetree: 'filetree',
   editor: 'editor',
+  codewalk: 'codewalk',
   animation: 'animation',
   tierlist: 'tierlist',
   alignment: 'alignment',

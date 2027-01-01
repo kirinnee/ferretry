@@ -1,8 +1,7 @@
 /**
  * THE TEACHING AND THE APP AGREE (r12 H4 follow-up). Every example the agent guide shows is a message an agent will copy,
  * so each one must (a) pass `fy render check` with no finding at all and (b) really draw in the app as the part it teaches,
- * with no error box and no source fallback. And the guide teaches exactly the parts the app draws: a part held as code
- * (the `codewalk`) is never taught.
+ * with no error box and no source fallback.
  *
  * The guide is read the way the binary ships it (`RENDER_GUIDE_SECTION`); `guide-drift.test.ts` pins that to the doc.
  * Drawn for real in happy-dom over the fake reference surface.
@@ -54,6 +53,7 @@ const DRAWN_FENCES: Readonly<Record<string, string>> = {
   terminal: 'terminal',
   filetree: 'filetree',
   editor: 'editor',
+  codewalk: 'codewalk',
   tierlist: 'tierlist',
   alignment: 'alignment',
   graph: 'graph',
@@ -62,9 +62,6 @@ const DRAWN_FENCES: Readonly<Record<string, string>> = {
   chart: 'chart',
   animation: 'animation',
 };
-
-/** The words of a fence Durian reads as a part but the app holds as code: never taught. */
-const HELD_FENCES = ['codewalk'] as const;
 
 /** The containers the guide teaches, by their opening line, and the block type each becomes. */
 const CONTAINERS: Readonly<Record<string, string>> = { ':::tabs': 'tabs', ':::accordion': 'accordion' };
@@ -110,12 +107,7 @@ describe('the guide teaches the parts the app draws', () => {
     expect(bodies).toContain('@step');
   });
 
-  it('never teaches a part the app holds as code: no fence, no section for a code walk, nothing named mermaid', () => {
-    for (const held of HELD_FENCES) {
-      expect(FENCES.map(each => firstWord(each.info))).not.toContain(held);
-      expect(RENDER_GUIDE_SECTION).not.toContain(`### ${held}\n\nA \`${held}\` fence`);
-    }
-    expect(RENDER_GUIDE_SECTION).not.toContain('### codewalk');
+  it('teaches nothing named mermaid', () => {
     expect(RENDER_GUIDE_SECTION).not.toMatch(/mermaid|type: chart/iu);
   });
 

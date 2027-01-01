@@ -50,16 +50,6 @@ describe('the parts a message draws', () => {
     expect(code().textContent).toBe('val answer = 42');
     await unmount();
   });
-
-  it('does not draw a code walk: it is the text an LLM reads, with no part and no error', async () => {
-    const { container, unmount } = await draw(
-      fence('codewalk', '- file: src/api.ts', '  note: the entry point'),
-      fixture().surface,
-    );
-    expect(container.querySelector('.dh-doc .cw, .dh-doc [data-dh-part="codewalk"] .cw')).toBeNull();
-    expect(container.querySelector('.dh-error')).toBeNull();
-    await unmount();
-  });
 });
 
 describe('an author’s :::llm text is the disclosure beside a part, never the part’s own text (C7)', () => {
@@ -68,7 +58,7 @@ describe('an author’s :::llm text is the disclosure beside a part, never the p
     ['tierlist', fence('tierlist', 'S: [a]')],
     ['tabs', [':::tabs', '#### A', 'one', '#### B', 'two', ':::'].join('\n')],
     ['chart', fence('chart', 'kind: bar', 'x: [a, b]', 'series:', '  - name: s', '    data: [1, 2]')],
-    ['codewalk', fence('codewalk', '- file: src/api.ts', '  note: entry')],
+    ['codewalk', fence('codewalk', '@file a.ts', 'let a = 1;', '@step a.ts#L1', 'It is one.', '@step a.ts', 'Again.')],
   ] as const)
     it(`${name}: shown collapsed as "LLM-only text", and not poured into a fallback box`, async () => {
       const { container, unmount } = await draw([part, '', llm(`About the ${name}.`)].join('\n'));

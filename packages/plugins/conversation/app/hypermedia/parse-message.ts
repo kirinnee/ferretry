@@ -99,6 +99,8 @@ interface Read {
   readonly data?: PartRead;
   /** What a state, class or ER diagram cannot be drawn for. */
   readonly refused?: readonly unknown[];
+  /** What a code walk shows, step by step. */
+  readonly steps?: readonly { readonly error?: string | null }[];
 }
 
 /** Where the parts say what is wrong in them: each has one or two of these. */
@@ -124,9 +126,17 @@ const readWrong = ({ errors = [], plain = false, attrs = [], problem, issues = [
   (queryError ?? null) !== null ||
   issues.some(each => each.level !== 'warn');
 
-/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the diagrams, the chart and the animation. */
+/** A code walk with no step, or with one whose code is not in the fence: it names a file of a repository, which a text here does not have. */
+const walksNowhere = (steps: NonNullable<Read['steps']>): boolean =>
+  steps.length === 0 || steps.some(step => (step.error ?? null) !== null);
+
+/** The words whose part may turn out not to be one: {@link DRAWN_PART_WORDS}, the diagrams, the chart, the animation and the code walk. */
 const mayBeMisread = (word: string): boolean =>
-  word === 'chart' || word === 'animation' || DIAGRAM_WORDS.has(word) || DRAWN_PART_WORDS.has(word);
+  word === 'chart' ||
+  word === 'animation' ||
+  word === 'codewalk' ||
+  DIAGRAM_WORDS.has(word) ||
+  DRAWN_PART_WORDS.has(word);
 
 /** The lines (counted from 0) of the drawn parts Durian refused, read with a mistake, or read as no such part (a `diff` with no hunk), and of the charts that are not drawn. */
 function misreadParts(blocks: readonly Read[]): readonly number[] {
@@ -137,7 +147,8 @@ function misreadParts(blocks: readonly Read[]): readonly number[] {
     const refused = block.type === 'error' && mayBeMisread(block.part ?? '');
     const wrong =
       (DRAWN_PART_WORDS.has(block.type) && readWrong(block.data ?? {})) ||
-      (DIAGRAM_WORDS.has(block.type) && (block.refused ?? []).length > 0);
+      (DIAGRAM_WORDS.has(block.type) && (block.refused ?? []).length > 0) ||
+      (block.type === 'codewalk' && walksNowhere(block.steps ?? []));
     return refused || wrong || undrawnChart(block as Block) ? [block.line - 1] : [];
   });
 }
@@ -156,8 +167,8 @@ function withoutMisread(text: string, doc: Document): string | null {
 }
 
 /**
- * The text `holdFences` made, read by Durian: a code walk and a container Durian cannot read
- * are held in it as the code they are (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget.
+ * The text `holdFences` made, read by Durian: a container Durian cannot read
+ * is held in it as the code it is (`held-fence-parse.ts`); one it refuses the whole text for is read as words, and a part with a mistake in it as code ({@link withoutMisread}). `null` when it is over the parser's budget.
  */
 function readDocument(
   text: string,

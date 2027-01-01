@@ -1,24 +1,17 @@
 import type { BlockDef } from 'durian-markdown';
 import { citedReferencesFence } from '../../contract/cited-references.ts';
-import { DURIAN_FENCE, durianCloser, durianFences, plainFences } from '../../contract/durian-fences.ts';
+import { DURIAN_FENCE, durianCloser, plainFences } from '../../contract/durian-fences.ts';
 import { ownFences } from '../../contract/interactive.ts';
 import { durianAsIs } from './durian-as-is.ts';
 import { linesOf } from './fence-boundaries.ts';
 
 /**
- * THE PARSER HALF OF THE PARTS HELD AS THE CODE THEY ARE, BEFORE DURIAN READS THEM (the renderer half, and the reasons, are
+ * THE PARSER HALF OF WHAT IS HELD AS THE CODE IT IS, BEFORE DURIAN READS IT: a container Durian cannot read (the renderer half is
  * `held-fences.tsx`). No React in this file: it runs inside the Durian worker (`durian-worker.ts`) as well as in a unit test.
  *
- * THE WHOLE DEFENCE IS THAT THE PART IS NEVER READ BY DURIAN. Every fence Durian's own line scan would read as one of
- * these parts (any depth: top level, `:::tabs`, `:::accordion`, `:::human`, `:::llm`) has its fence word renamed to a host
- * block of ours, which Durian carries as data. It stays a PART to Durian, so an author's `:::llm` after it still attaches
- * (after a plain code fence Durian would refuse the whole message).
+ * It becomes a fence of a host block of ours, which Durian carries as data. It stays a PART to Durian, so an author's `:::llm` after it still
+ * attaches (after a plain code fence Durian would refuse the whole message).
  */
-
-/** The fence words held, and the host block each is renamed to. */
-const HELD: Readonly<Record<string, string>> = {
-  codewalk: 'fy-codewalk-held',
-};
 
 /**
  * A `:::tabs` OR `:::accordion` IS DRAWN, and one Durian cannot read is held as code: only that one, never the message around it. Durian refuses
@@ -29,11 +22,8 @@ const HELD: Readonly<Record<string, string>> = {
  */
 const CONTAINERS_HELD: Readonly<Record<string, string>> = { tabs: 'fy-tabs-held', accordion: 'fy-accordion-held' };
 
-/** Every held fence word and the host block it is renamed to, for the renderer half to draw as code (a container is shown as Markdown source). */
-export const HELD_BLOCKS: readonly (readonly [string, string])[] = [
-  ...Object.entries(HELD),
-  ...Object.values(CONTAINERS_HELD).map(name => ['md', name] as const),
-];
+/** The host block of each held container, for the renderer half to draw as code: it is shown as Markdown source. */
+export const HELD_BLOCKS: readonly string[] = Object.values(CONTAINERS_HELD);
 
 /** The containers Durian knows. Any other `:::name` (`:::note`, a documentation site's own) is refused by Durian with an error block that hides its words. */
 const KNOWN_CONTAINERS: ReadonlySet<string> = new Set(['human', 'llm', 'tabs', 'accordion', 'columns']);
@@ -158,9 +148,8 @@ export function wordContainer(text: string, line: number): string | null {
 }
 
 /**
- * `text` with every fence Durian reads as a held part renamed to its host block; `text` itself when it holds none. It reads
- * the fences the way Durian does (its own pattern and its own line scan), so it holds exactly the ones Durian would
- * evaluate, whatever CommonMark makes of them. Line numbers do not move.
+ * `text` with every container Durian cannot read held as a fence of its host block; `text` itself when it holds none. It reads
+ * the lines the way Durian does (its own pattern and its own line scan). Line numbers do not move.
  *
  * A fence word Durian made a part of since 0.6.2 stays the plain code block it was (`contract/durian-fences.ts`), and so does a
  * `references` fence the text cites nothing from (`contract/cited-references.ts`), or every one of them when `references` is false.
@@ -175,15 +164,6 @@ export function holdFences(text: string, references = true): string {
   const cited = references ? citedReferencesFence(lines) : undefined;
   if (ownFences(lines)) held = true;
   if (plainFences(lines, (open, word) => word === 'references' && open !== cited)) held = true;
-  for (const { open } of durianFences(lines)) {
-    const parts = DURIAN_FENCE.exec(lines[open] ?? '');
-    const word = parts?.[3];
-    const name = word !== undefined && Object.hasOwn(HELD, word) ? HELD[word] : undefined;
-    if (parts === null || name === undefined) continue;
-    const before = parts[0].length - (parts[3]?.length ?? 0) - (parts[4]?.length ?? 0);
-    lines[open] = `${parts[0].slice(0, before)}${name}${parts[4] ?? ''}`;
-    held = true;
-  }
   return held ? lines.join('\n') : text;
 }
 
@@ -199,12 +179,6 @@ export interface HeldFenceData {
  */
 export function heldFenceParseBlocks(heldText: string): readonly BlockDef<HeldFenceData>[] {
   const lines = linesOf(heldText);
-  const asHeld = Object.values(HELD).map(
-    (name): BlockDef<HeldFenceData> => ({
-      name,
-      parse: input => ({ body: input.body, generated: durianAsIs(lines[input.line - 1], input.body, input.attrs) }),
-    }),
-  );
   // A held container shows its own lines: what followed its name is read back from the fence it became.
   const containers = Object.entries(CONTAINERS_HELD).map(
     ([word, name]): BlockDef<HeldFenceData> => ({
@@ -219,5 +193,5 @@ export function heldFenceParseBlocks(heldText: string): readonly BlockDef<HeldFe
       },
     }),
   );
-  return [...asHeld, ...containers];
+  return containers;
 }

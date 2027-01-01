@@ -132,11 +132,7 @@ const REDIRECTS: readonly (readonly [importers: readonly string[], targets: read
   // The room inside a bordered box, measured and written again for every message: it styled each one twice (header of the stand-in).
   [['react/table-more.ts'], ['ui/frame-box'], FRAME_BOX],
   // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.
-  [
-    ['react/strict.tsx'],
-    ['react/codewalk', 'react/chart', 'react/animation', 'react/diagram', 'react/reference'],
-    UNDRAWN_PARTS,
-  ],
+  [['react/strict.tsx'], ['react/chart', 'react/animation', 'react/diagram', 'react/reference'], UNDRAWN_PARTS],
   // The animation is drawn by the one engine; the two before it are named beside it and never chosen.
   [['react/animation.tsx'], ['ui/anim', 'ui/stage'], UNDRAWN_PARTS],
   // The first of those two draws the diagrams, which have no 3D view: its 3D stage is asked for by nothing.
@@ -280,8 +276,8 @@ const STYLESHEETS = {
   animation: ANIMATION_SHEETS,
   diagram: DIAGRAM_SHEETS,
 } as const;
-/** The sheets left out: of the code walk and of a reference to a part, which are not drawn, and of a library the parts do not use. */
-const LEFT_OUT = /^(?:(?:codewalk|refs)\.css|diff\/style\.css) /u;
+/** The sheets left out: of a reference to a part, which is not drawn, and of a library the parts do not use. */
+const LEFT_OUT = /^(?:refs\.css|diff\/style\.css) /u;
 
 /** Every sheet that has a place of its own. */
 export const DRAWN_SHEETS: readonly string[] = [

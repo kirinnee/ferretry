@@ -37,6 +37,7 @@ describe('the shipped guide equals the doc section', () => {
       'terminal',
       'filetree',
       'editor',
+      'codewalk',
       'chart',
       'graph',
       'sequence',
@@ -52,11 +53,9 @@ describe('the shipped guide equals the doc section', () => {
       'interactive',
     ])
       expect(section).toContain(`### ${topic}\n`);
-    // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example); the one it holds as code is not, and mermaid is no part.
+    // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example), and mermaid is no part.
     expect(section).toContain(':::tabs');
     expect(section).toContain(':::accordion');
-    expect(section).not.toContain('### codewalk');
-    expect(section).not.toMatch(/^```codewalk\b/mu);
     expect(section).not.toMatch(/mermaid/iu);
     // The legacy agenda sigil is never spelled out: no guide, prompt or doc teaches it (ask-reference-sigil guard).
     expect(section).not.toContain('!A3');
