@@ -37,7 +37,64 @@ afterEach(() => {
 const groupOf = async (pid: number): Promise<string> =>
   (await readFile(`/proc/${String(pid)}/cgroup`, 'utf8')).trim().split('/').at(-1) ?? '';
 
+/** The user manager's own call, as tmux makes it for each pane. */
+const manage = (...words: string[]): string =>
+  Bun.spawnSync(
+    [
+      'busctl',
+      '--user',
+      'call',
+      'org.freedesktop.systemd1',
+      '/org/freedesktop/systemd1',
+      'org.freedesktop.systemd1.Manager',
+      ...words,
+    ],
+    { stdout: 'ignore', stderr: 'pipe' },
+  ).stderr.toString();
+
+const realGuard = (): PanePlacementGuard => {
+  const clock = systemClock();
+  return new PanePlacementGuard({
+    placement: new ProcCgroupPlacements(),
+    processes: new ProcPaneProcesses(),
+    commands: new SpawnCgroupCommands(bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), (ms, fn) =>
+      clock.after(milliseconds(ms), fn),
+    ),
+    busAddress: () => busAddressOf(process.env),
+    nonce: () => id,
+    pause: async ms => await Bun.sleep(ms),
+  });
+};
+
 describe('putting a pane back into its ferret’s group', () => {
+  it('should put back a pane that tmux takes out only three seconds after it began, as on a full computer', async () => {
+    if (!manager) return console.warn('skipped: no systemd --user manager on this host');
+    // Arrange: the pane stands in its ferret's slice, as the launch wrapper leaves it.
+    const first = `fytest-wrapped-${id}.scope`;
+    const pane = Bun.spawn(
+      ['systemd-run', '--user', '--scope', '--quiet', '--collect', `--slice=${slice}`, `--unit=${first}`, '--', 'sleep', '90'],
+      { stdout: 'ignore', stderr: 'ignore' },
+    ).pid;
+    pids.push(pane);
+    for (let look = 0; look < 200 && (await groupOf(pane)) !== first; look += 1) await Bun.sleep(50);
+    should(await groupOf(pane)).equal(first);
+    const own = `fytest-late-${id}.scope`;
+
+    // Act: the manager comes to tmux's request when the second look is over.
+    const looked = realGuard().check({ ferret: 'made-up', pid: pane, scope: first, slice, scopeFor: () => own });
+    await Bun.sleep(3_000);
+    const late = `tmux-spawn-late${id}.scope`;
+    should(
+      manage('StartTransientUnit', 'ssa(sv)a(sa(sv))', late, 'fail', '1', 'PIDs', 'au', '1', String(pane), '0'),
+    ).equal('');
+    for (let look = 0; look < 100 && (await groupOf(pane)) !== late; look += 1) await Bun.sleep(50);
+    should(await groupOf(pane)).equal(late);
+
+    // Assert
+    should(await looked).deepEqual({ kind: 'moved', scope: own });
+    should(await groupOf(pane)).equal(own);
+  }, 60_000);
+
   it('should bring the programs it had already started along', async () => {
     if (!manager) return console.warn('skipped: no systemd --user manager on this host');
     // Arrange: a pane with two children in a group named as tmux names its own.
@@ -71,31 +128,12 @@ describe('putting a pane back into its ferret’s group', () => {
     const started = await children();
     pids.push(...started);
     should(started).have.length(2);
-    const clock = systemClock();
-    const guard = new PanePlacementGuard({
-      placement: new ProcCgroupPlacements(),
-      processes: new ProcPaneProcesses(),
-      commands: new SpawnCgroupCommands(bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), (ms, fn) =>
-        clock.after(milliseconds(ms), fn),
-      ),
-      busAddress: () => busAddressOf(process.env),
-      nonce: () => id,
-      pause: async ms => await Bun.sleep(ms),
-    });
+    const guard = realGuard();
     const own = `fytest-pane-${id}.scope`;
     // The ferret's slice with a limit, as the daemon sets it, gone again after the test.
-    const made = Bun.spawnSync(
-      [
-        'busctl',
-        '--user',
-        'call',
-        'org.freedesktop.systemd1',
-        '/org/freedesktop/systemd1',
-        'org.freedesktop.systemd1.Manager',
-      ].concat(['StartTransientUnit', 'ssa(sv)a(sa(sv))', slice, 'fail', '1', 'MemoryMax', 't', '314572800', '0']),
-      { stdout: 'ignore', stderr: 'pipe' },
-    );
-    should(made.stderr.toString()).equal('');
+    should(
+      manage('StartTransientUnit', 'ssa(sv)a(sa(sv))', slice, 'fail', '1', 'MemoryMax', 't', '314572800', '0'),
+    ).equal('');
 
     // Act
     const outcome = await guard.check({
