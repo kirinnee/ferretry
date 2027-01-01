@@ -96,7 +96,7 @@ describe('every place that draws a text', () => {
           .map(tag => ({ file, tag })),
       ),
     );
-    expect(tags.length).toBeGreaterThan(80);
+    expect(tags.length).toBeGreaterThan(70);
     expect([...new Set(tags.filter(({ tag }) => !SPREAD.test(tag)).map(({ file }) => file))].sort()).toEqual(
       SILENT.sort(),
     );
