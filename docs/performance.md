@@ -245,6 +245,12 @@ The place a chat is left at is kept as the rows that stood in view and how far u
 older pieces still had an estimated room would open again at another line. Of a chat too long to be drawn whole, the part around those rows is
 drawn first.
 
+Nor does it move when a message above it gets another height. On a page loaded anew every message first stands as plain text and is laid out
+again once it is read, and somebody who had gone up at once saw their line go down by more than a screen. The chat looks where the line stands after
+each scroll and each layout, and puts it back before the picture is drawn (`reading-line.ts`). It looks too when the mouse comes to rest on another message, for the time under a
+message goes with the mouse. It does not while the chat still moves or a finger
+is on it, and it finds nothing to do in a browser that holds the line by itself.
+
 ## A new message draws itself alone
 
 Every message on the screen of a chat draws itself again when its entry is a new object. A turn of a ferret at work is hundreds of rows long,
