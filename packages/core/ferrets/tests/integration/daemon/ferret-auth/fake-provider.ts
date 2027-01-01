@@ -12,7 +12,9 @@ interface SeenRequest {
 }
 
 export interface FakeProvider {
+  /** Its address, with a first part of the path that only those who were given the address know. */
   readonly url: string;
+  /** Every request that came to {@link url}. A call to the bare port is a stranger's and is not in here. */
   readonly seen: SeenRequest[];
   stop(): void;
 }
@@ -41,11 +43,15 @@ const openAiResponse = (text: string) => ({
  */
 export function startFakeProvider(expectedToken: string, options: { readonly strict?: boolean } = {}): FakeProvider {
   const seen: SeenRequest[] = [];
+  // Port 0 is any free port, and on a full computer somebody may still call the one who had it before: seen were a proxy's CONNECT and a GET.
+  const own = `/${crypto.randomUUID()}`;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
-      const path = new URL(request.url).pathname;
+      const asked = new URL(request.url).pathname;
+      if (!asked.startsWith(`${own}/`)) return new Response(null, { status: 404 });
+      const path = asked.slice(own.length);
       const bearer = request.headers.get('authorization');
       const apiKey = request.headers.get('x-api-key');
       const authHeaders = [bearer === null ? '' : 'authorization', apiKey === null ? '' : 'x-api-key'].filter(
@@ -61,5 +67,5 @@ export function startFakeProvider(expectedToken: string, options: { readonly str
       return Response.json({});
     },
   });
-  return { url: `http://127.0.0.1:${String(server.port)}`, seen, stop: () => void server.stop(true) };
+  return { url: `http://127.0.0.1:${String(server.port)}${own}`, seen, stop: () => void server.stop(true) };
 }

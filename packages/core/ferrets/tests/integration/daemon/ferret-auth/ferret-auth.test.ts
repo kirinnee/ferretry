@@ -655,6 +655,17 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
   };
 
   /** The fake OAuth login `oauth` (signed in) and the runtime `rt` over it: `login`, a real `profile`, launched as an agent. */
+  /** The sign-in file Claude keeps, with this token. */
+  const signIn = (accessToken: string): string =>
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken,
+        refreshToken: 'fake-refresh',
+        expiresAt: 4_102_444_800_000,
+        scopes: ['user:inference'],
+      },
+    });
+
   const oauthWorld = (home: string): Record<string, string> => ({
     [join(home, 'config/logins/oauth.yaml')]: claudeLogin('ferretry'),
     [join(home, 'config/profiles/plain.yaml')]: 'contents: []\n',
@@ -662,14 +673,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     // A runtime whose login has no credential: it exists but cannot serve a launch (needs sign-in).
     [join(home, 'config/logins/signedout.yaml')]: claudeLogin('ferretry'),
     [join(home, 'config/runtimes/rt-signedout.yaml')]: 'login: signedout\nprofile: plain\n',
-    [join(home, 'state/logins/credentials/oauth/.credentials.json')]: JSON.stringify({
-      claudeAiOauth: {
-        accessToken: FAKE_TOKEN,
-        refreshToken: 'fake-refresh',
-        expiresAt: 4_102_444_800_000,
-        scopes: ['user:inference'],
-      },
-    }),
+    [join(home, 'state/logins/credentials/oauth/.credentials.json')]: signIn(FAKE_TOKEN),
   });
 
   const bootStrict = async (ownerFiles: Readonly<Record<string, string>> = {}) => {
@@ -824,17 +828,13 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
   });
 
   /** The world above plus a second fake OAuth login `off` the owner switched off (valid sign-in material), and `rt-off` over it. */
-  const withSwitchedOffLogin = (home: string): Record<string, string> => {
-    const files = oauthWorld(home);
-    return {
-      ...files,
-      [join(home, 'config/logins/off.yaml')]: `${claudeLogin('ferretry')}disabled: {reason: owner-off}\n`,
-      [join(home, 'state/logins/credentials/off/.credentials.json')]: files[
-        join(home, 'state/logins/credentials/oauth/.credentials.json')
-      ] as string,
-      [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\n',
-    };
-  };
+  /** `off` has a token of its own: a request made with it says `tokenMatches: false`, one made with `oauth`'s says `true`. */
+  const withSwitchedOffLogin = (home: string): Record<string, string> => ({
+    ...oauthWorld(home),
+    [join(home, 'config/logins/off.yaml')]: `${claudeLogin('ferretry')}disabled: {reason: owner-off}\n`,
+    [join(home, 'state/logins/credentials/off/.credentials.json')]: signIn('fake-token-of-the-login-that-is-off'),
+    [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\n',
+  });
 
   /** A stopped ferret as the v4 -> v5 converter writes it: a runtime, a harness, and NO login. */
   const convertedRecord = (home: string): Record<string, string> => ({
