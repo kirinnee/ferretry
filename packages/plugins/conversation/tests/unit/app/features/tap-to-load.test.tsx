@@ -8,7 +8,7 @@ import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { heavyOnTap, sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
-import { INTERACTIVE_COMPONENT_BLOCK } from '../../../../app/hypermedia/interactive-part.tsx';
+import { INTERACTIVE_COMPONENT_BLOCK, MayRun } from '../../../../app/hypermedia/interactive-part.tsx';
 import { readInteractive } from '../../../../contract/interactive.ts';
 import { keepFrameAddress } from '../hypermedia/chat-draw.tsx';
 
@@ -297,11 +297,11 @@ describe('heavy content on tap', () => {
     const block = { type: 'host', name: 'fy-interactive', llm: null } as never;
     const data = (body: string) => ({ read: readInteractive(body), body, title: '', generated: null });
     const view = await mount(
-      <>
+      <MayRun value="at once">
         <Terminal />
         <Part block={block} data={data('@html\n<p>1</p>')} />
         <Part block={block} data={data('no part')} />
-      </>,
+      </MayRun>,
     );
     try {
       await settleUntil(
@@ -327,10 +327,12 @@ describe('heavy content on tap', () => {
     const Part = must(INTERACTIVE_COMPONENT_BLOCK.Component, 'the interactive part');
     const body = '@html\n<p>1</p>';
     const view = await mount(
-      <Part
-        block={{ type: 'host', name: 'fy-interactive', llm: null } as never}
-        data={{ read: readInteractive(body), body, title: '', generated: null }}
-      />,
+      <MayRun value="at once">
+        <Part
+          block={{ type: 'host', name: 'fy-interactive', llm: null } as never}
+          data={{ read: readInteractive(body), body, title: '', generated: null }}
+        />
+      </MayRun>,
     );
     try {
       expect(view.container.querySelector('iframe')).toBeNull();
