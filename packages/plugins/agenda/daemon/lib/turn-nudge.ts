@@ -66,6 +66,8 @@ export interface FinishedTurn {
   readonly worked: boolean;
   /** A tool call of the turn moved a task to built or done: the Board asks for that result itself when no item tells it. */
   readonly staged: boolean;
+  /** The turn did nothing but write the owner's rules down (`agenda rule add`): they stand in their own place. */
+  readonly ruled?: true;
 }
 
 /**
@@ -105,6 +107,26 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     `\\b(?:(?:attention|agenda)\\W+(?:answer|put|rest|edit|done|dismiss|surface)|topic\\W+agenda\\W+put|agenda\\W+doc\\W+put)\\b.{0,400}?\\b!?${id}\\b`,
     'u',
   ).test(JSON.stringify(event.call.input));
+
+/** A command that writes one of the owner's rules down, and the reads that go with it. Chained to another command it is more than that. */
+const RULE_COMMAND = /\bagenda["',\s]+rule["',\s]+(?:add|replace|drop)\b/u;
+const AGENDA_READ = /\bagenda["',\s]+(?:rules|all|guide|show)\b/u;
+/** Words handed to a command on its standard input (`<<EOF … EOF`), as they stand in the JSON of the call: whatever is in them is no command. */
+const HANDED_WORDS = /<<-?\s*(?:\\"|')?(\w+)(?:\\"|')?\\n.*?\\n\1/gsu;
+const isCommand = (event: TranscriptEvent, command: RegExp): boolean => {
+  if (event.kind !== 'tool-call') return false;
+  const input = JSON.stringify(event.call.input).replaceAll(HANDED_WORDS, '');
+  return command.test(input) && !/&&|[;|]|\\n/u.test(input);
+};
+
+/** Whether a turn did nothing but write the owner's rules down: one write at least went through, and every other call only read the agenda. */
+const onlyRules = (turn: readonly TranscriptEvent[], refused: ReadonlySet<string>): boolean => {
+  const calls = turn.filter(event => event.kind === 'tool-call');
+  return (
+    calls.some(event => isCommand(event, RULE_COMMAND) && !refused.has(event.call.id)) &&
+    calls.every(event => isCommand(event, RULE_COMMAND) || isCommand(event, AGENDA_READ))
+  );
+};
 
 /** A command that moves a task to built or done: the Board asks for that result itself when no item tells it, so the check leaves a silent turn of it alone. */
 const STAGING_COMMAND = /\btask\s+stage\s+\S+\s+(?:built|done)\b/u;
@@ -202,6 +224,7 @@ export function finishedTurn(
     worked,
     // A call the harness refused (no plan, no review yet) moved nothing: the Board has no result to tell, so the owner needs the reminder.
     staged: turn.some(event => stagesTask(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : '')),
+    ...(onlyRules(turn, refused) ? { ruled: true as const } : {}),
   };
 }
 
@@ -397,13 +420,14 @@ const ONE_WORD =
  * Whether the reply only takes what the owner said, so there is nothing of it to keep: it is the very word they told the ferret to say, or it is
  * nothing but words of receipt and their message can not have been a question. In doubt it is no, and the check asks as for every other reply.
  */
-const onlyReceives = (owners: string, turn: Pick<FinishedTurn, 'reply' | 'worked'>): boolean => {
+const onlyReceives = (owners: string, turn: Pick<FinishedTurn, 'reply' | 'worked' | 'ruled'>): boolean => {
   const said = turn.reply.trim();
   if (owners.includes('?') || said.length > 80) return false;
   const word = ONE_WORD.exec(owners.trim())?.[1];
   if (word !== undefined && !turn.worked && said.replaceAll(/[^\p{L}]/gu, '').toLowerCase() === word.toLowerCase())
     return true;
-  return !MAY_ASK.test(owners) && (RECEIPT.test(said) || (!turn.worked && READY.test(said)));
+  // A rule that was written down stands in its own place, which the owner can read: a short word that it does is no answer to keep.
+  return !MAY_ASK.test(owners) && (RECEIPT.test(said) || turn.ruled === true || (!turn.worked && READY.test(said)));
 };
 
 /**

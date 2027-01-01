@@ -38,7 +38,7 @@ import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
 import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insights.ts';
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
-import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
+import { lastSnapshot, prompt, turnObserved, turnPassed, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
 import { FAILED_ENDS, tellCarried } from './end-rules.ts';
 import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActorOf } from './causes.ts';
@@ -2649,6 +2649,11 @@ export class FerretsService
   /** The turn watch recorded a turn change (`turns.ts`). */
   async turnObserved(ferret: FerretId, turn: 'working' | 'your-turn' | 'needs-input'): Promise<void> {
     await turnObserved(this.core, ferret, turn);
+  }
+
+  /** The turn watch found a turn that began and ended between two looks (`turns.ts`). */
+  async turnPassed(ferret: FerretId, over: string): Promise<void> {
+    await turnPassed(this.core, ferret, over);
   }
 
   async move(
