@@ -3,7 +3,7 @@
  * manifest names for the app and for catalogs; a unit test holds the two together. The daemon half has no file to
  * read them from, so it serves these.
  */
-import { LayoutSchema, ThemeSchema } from './wire.ts';
+import { type Layout, LayoutSchema, ThemeSchema } from './wire.ts';
 
 /** The built-in default (design §5.3). With Layouts off, the app shell uses its own copy of the same layout. */
 export const DEFAULT_LAYOUT = LayoutSchema.parse({
@@ -66,6 +66,36 @@ export const COMPACT_LAYOUT = LayoutSchema.parse({
   panels: { 'ferret.side': ['queue', 'ferret-info', 'ferret-runtime'] },
   density: 'compact',
 });
+
+const SIDE = 'ferret.side';
+
+/** Where a layout says which of {@link LATER_SIDE_PANELS} a person switched off: a slot nobody draws, so a layout needs no field of its own for it. */
+export const SIDE_OFF = 'ferret.side-off';
+
+/**
+ * THE TABS OF A FERRET'S SIDE PANE THAT ARE YOUNGER THAN A PERSON'S OWN LIST CAN BE: a list written before them leaves them out without anyone having
+ * chosen so. They stand at "+" whether or not the list names them; only `ferret.side-off`, by their qualified name, takes one away. A new
+ * panel joins here with the release that brings it.
+ */
+export const LATER_SIDE_PANELS: readonly { readonly plugin: string; readonly id: string }[] = [
+  { plugin: 'asks', id: 'rules' },
+];
+
+/** `layout` with each later side panel its own list leaves out, where the default layout has it. A layout with no list shows every panel already. */
+export function withLaterPanels(layout: Layout): Layout {
+  const list = layout.panels[SIDE];
+  if (list === undefined) return layout;
+  const off = layout.panels[SIDE_OFF] ?? [];
+  const order = DEFAULT_LAYOUT.panels[SIDE] ?? [];
+  const names = LATER_SIDE_PANELS.filter(
+    ({ plugin, id }) => !off.includes(`${plugin}.${id}`) && !list.includes(id) && !list.includes(`${plugin}.${id}`),
+  ).reduce<readonly string[]>((held, { id }) => {
+    const after = order.slice(order.indexOf(id) + 1);
+    const at = held.findIndex(name => after.includes(name));
+    return at < 0 ? [...held, id] : held.toSpliced(at, 0, id);
+  }, list);
+  return names === list ? layout : { ...layout, panels: { ...layout.panels, [SIDE]: names } };
+}
 
 /** The stock theme names no style, palette or `base`: this device's own axes apply and no token is laid over them. */
 export const DEFAULT_THEME = ThemeSchema.parse({ id: 'default', label: 'Default' });

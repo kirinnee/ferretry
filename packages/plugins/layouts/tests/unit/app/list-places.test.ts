@@ -178,6 +178,39 @@ describe('the list rows', () => {
       expect(kept.at(-1)?.value.split(',')).toContain('board');
     });
 
+    test('an own list from before the Rules tab shows it switched on; only its own switch takes it away, and brings it back', () => {
+      const path = 'panels.ferret.side';
+      const side = ['queue', 'terminals'];
+      const offered = sourcesFromNames(['rules', ...side, 'console']);
+      const own = (panels: Record<string, string[]>) => LayoutSchema.parse({ ...DEFAULT_LAYOUT, panels });
+      const before = own({ 'ferret.side': side });
+      const rows = placesOf(before, path, offered);
+      expect(rows.map(row => [row.id, row.hidden])).toEqual([
+        ['rules', false],
+        ['queue', false],
+        ['terminals', false],
+        ['console', true],
+      ]);
+      const held = { layout: before, sources: offered };
+      // Another switch leaves it where it is.
+      expect(changesOf(path, withHidden(rows, 'console', false), held)).toEqual([
+        { path, value: 'rules,queue,terminals,console' },
+      ]);
+      expect(changesOf(path, withHidden(rows, 'rules', true), held)).toEqual([
+        { path, value: 'queue,terminals' },
+        { path: 'panels.ferret.side-off', value: 'asks.rules' },
+      ]);
+      const off = own({ 'ferret.side': side, 'ferret.side-off': ['asks.rules'] });
+      const offRows = placesOf(off, path, offered);
+      expect(offRows.find(row => row.id === 'rules')?.hidden).toBe(true);
+      const offHeld = { layout: off, sources: offered };
+      expect(changesOf(path, withHidden(offRows, 'queue', true), offHeld)[1]?.value).toBe('asks.rules');
+      expect(changesOf(path, withHidden(offRows, 'rules', false), offHeld)[1]?.value).toBe('');
+      // With no row of its own here it stays as it was.
+      const unseen = offRows.filter(row => row.id !== 'rules');
+      expect(changesOf(path, unseen, { ...offHeld, absent: new Set(['rules']) })[1]?.value).toBe('asks.rules');
+    });
+
     test('a side panel of a plugin that is off has no row, and a save keeps it in the list', () => {
       const side = ['ferret-agenda', 'queue', 'cards-of-ferret', 'terminals'];
       const layout = LayoutSchema.parse({ ...DEFAULT_LAYOUT, panels: { 'ferret.side': side } });
