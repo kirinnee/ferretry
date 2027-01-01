@@ -260,7 +260,10 @@ export function remoteVerbs(ports: RemoteVerbPorts): Record<RemoteVerb, VerbHand
     },
     'remote terminal-line': async invocation => {
       const [file] = invocation.args;
-      return file === undefined ? usage('Ferretry starts this one by itself') : await ports.terminalLine(file);
+      // It carries the terminal it stands in, and its last line waits for a key: without one there is nothing to carry and nobody to press.
+      return file === undefined || !io.isTty
+        ? usage('Ferretry starts this one by itself, in a terminal')
+        : await ports.terminalLine(file);
     },
     'remote stop': async invocation => {
       const [run] = invocation.args;

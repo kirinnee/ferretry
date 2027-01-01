@@ -9,7 +9,7 @@ import { clockTime, type ReadAnswer, type RunEnd } from '../../contract/index.ts
 import { OFFICE } from '../support/world.ts';
 
 type Answer = unknown | (() => unknown);
-function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promise<OutFile>) {
+function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promise<OutFile>, isTty = true) {
   const calls: { route: string; body?: unknown; params?: unknown; query?: unknown }[] = [];
   const [out, err, file] = [[] as string[], [] as string[], [] as Uint8Array[]];
   let hear = (): void => undefined;
@@ -23,7 +23,7 @@ function cli(answers: Record<string, Answer[]>, opens?: (path: string) => Promis
         return typeof next === 'function' ? next() : next;
       },
     } as never,
-    io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) } as never,
+    io: { isTty, out: (text: string) => out.push(text), err: (text: string) => err.push(text) } as never,
     once: () => 'run0000000000001',
     openOutFile:
       opens ??
@@ -89,6 +89,12 @@ describe('fy remote terminal', () => {
     expect(await it.call('remote terminal-line', ['/words/1'])).toBe(0);
     expect(await it.call('remote terminal-line', [])).not.toBe(0);
     expect(it.carried).toEqual(['/words/1']);
+  });
+
+  test('without a terminal there is nothing to carry: it is refused at once and waits for no key', async () => {
+    const it = cli({}, undefined, false);
+    expect(await it.call('remote terminal-line', ['/words/1'])).not.toBe(0);
+    expect(it.carried).toEqual([]);
   });
 });
 
