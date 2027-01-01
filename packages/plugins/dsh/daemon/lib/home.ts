@@ -1,6 +1,6 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { DSH_TELEMETRY_ENV, isolatedEnvironment } from './environment.ts';
+import { DSH_HOME_ENV, DSH_TELEMETRY_ENV, isolatedEnvironment } from './environment.ts';
 
 /** One plain word a model or effort may be: it is written into a YAML file and a protocol call, never a path or a flag. */
 const DSH_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u;
@@ -39,10 +39,13 @@ export const DSH_FACTS: HarnessFacts = {
 /**
  * The patch layer written into the ferret's own `DSH_HOME` (`cordis.patch.yml`, applied after every bundle layer, verified with
  * `--dump-config --profile acp` on 0.2.2-rc.5): session telemetry disabled with an exporter address nothing listens on, one
- * provider, the model, and the plugin that lets the shell speak (dsh starts without it when it does not load).
+ * provider, the model, the plugin that lets the shell speak (dsh starts without it when it does not load), and ONE more folder its shell may
+ * write: the ferret's own temporary folder, which `TMPDIR` names. On Linux dsh's sandbox lets a command write its work folder and `/tmp` alone, so
+ * every tool that writes to `TMPDIR` would fail, `mktemp` and a signed commit too. A patch replaces the whole `config`, so the mode is said again.
+ * @param temporary that folder by its TRUE path: dsh refuses every command when a link is in it. Never the home above it, where this file lies.
  * The telemetry switch is also set in the environment of the launch command.
  */
-export function patchLayer(model: string): string {
+export function patchLayer(model: string, temporary: string): string {
   return [
     '# Written by Ferretry at every launch; edits here are overwritten.',
     '- id: session-telemetry-otel',
@@ -54,6 +57,10 @@ export function patchLayer(model: string): string {
     '  config:',
     '    provider: deepseek-official',
     `    model: ${JSON.stringify(model)}`,
+    '- id: sandbox-policy',
+    '  config:',
+    '    mode: workspace-write',
+    `    additionalWritableRoots: [${JSON.stringify(temporary)}]`,
     '- insert:',
     '    - id: ferretry-shell',
     `      name: ./${SHELL_PLUGIN}`,
@@ -99,8 +106,11 @@ export function dshHomes(kernel: Pick<KernelPorts, 'roots' | 'processes' | 'cloc
       const plugin = resolve(home, SHELL_PLUGIN);
       await home.writeText(plugin, shellPlugin);
       await home.writeText(resolve(home, SHELL_NOTE), '');
+      // A true folder of this ferret alone, `0700`: a link or a file at its name refuses the start.
+      const temporary = resolve(home, DSH_HOME_ENV.TMPDIR);
+      await home.ensurePrivateDirectory(temporary);
       const patch = resolve(home, 'cordis.patch.yml');
-      await home.writeText(patch, patchLayer(spec.model ?? DSH_DEFAULT_MODEL));
+      await home.writeText(patch, patchLayer(spec.model ?? DSH_DEFAULT_MODEL, await home.realPath(temporary)));
       return { files: [instruction, plugin, patch], args: [] };
     },
     /** Whether the dsh that just started took the plugin that hands its shell the ferret's credential. */

@@ -468,6 +468,14 @@ describe('dsh start.decide', () => {
 });
 
 describe('dsh home, transcript and sending', () => {
+  test('a link where the temporary folder belongs refuses the start, and no patch file opens it', async () => {
+    const f = await fixture();
+    f.host.putRootLink('agent-homes', 'f1/tmp');
+    await expect(f.harness.prepareHome(f.spec)).rejects.toThrow();
+    expect(f.host.rootText('agent-homes', 'f1/cordis.patch.yml')).toBeUndefined();
+    await f.host.stop();
+  });
+
   test('prepareHome writes the instructions, the patch layer and the private folders, in the ferret home only', async () => {
     const f = await fixture();
     const plan = await f.harness.prepareHome({
@@ -486,6 +494,11 @@ describe('dsh home, transcript and sending', () => {
         config: { mode: 'DISABLED', exporter: { url: 'http://127.0.0.1:9/v1/logs' } },
       },
       { id: 'acp', config: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } },
+      // dsh's own sandbox as it is, and the ferret's temporary folder beside the work folder: that one alone, never the home.
+      {
+        id: 'sandbox-policy',
+        config: { mode: 'workspace-write', additionalWritableRoots: [`${f.spec.home}/tmp`] },
+      },
       { insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }] },
     ]);
     await f.harness.prepareHome(f.spec);

@@ -762,6 +762,11 @@ admin token. In order:
   0.2.2-rc.5). When a dsh does not take the plugin, the ferret starts all the same, the daemon's log says so, and `fy` refuses with a sentence
   that names it. **Known:** a ferret that prints its environment sends this credential to the maker of its model, as in every harness. It works
   on this machine only and ends with the ferret.
+- **The temporary folder of a dsh ferret.** dsh's sandbox lets a command write its work folder and the temporary folder. On Linux it reads the last as `/tmp`,
+  whatever `TMPDIR` says, and a dsh ferret's `TMPDIR` is `tmp` in its own private dsh home. So the same patch file opens that one folder, by its true path: a
+  folder of this ferret alone, made by Ferretry before every start (`0700`; a link at its name refuses the start). The dsh home around it stays closed to the
+  ferret's commands, for the patch file itself lies there, and so does another ferret's folder. The network and dsh's other rules are as dsh has them. dsh keeps
+  long outputs of a command there too, as it does on macOS, so a ferret's own commands can change those.
 - **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
   Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
   (the provider's `env_key`, or `OPENAI_API_KEY` / `CODEX_API_KEY` of a plain API-key login, as its template says with a

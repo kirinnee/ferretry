@@ -84,7 +84,10 @@ describe('the environment', () => {
   });
 
   test('the composed config agrees with the environment: the patch layer disables the same exporter', () => {
-    const layers = Bun.YAML.parse(patchLayer('deepseek-v4-flash')) as { id: string; config: Record<string, unknown> }[];
+    const layers = Bun.YAML.parse(patchLayer('deepseek-v4-flash', '/h/tmp')) as {
+      id: string;
+      config: Record<string, unknown>;
+    }[];
     const telemetry = layers.find(layer => layer.id === 'session-telemetry-otel');
     expect(telemetry?.config).toEqual({
       mode: DSH_TELEMETRY_ENV.DSH_TELEMETRY_MODE,
@@ -154,7 +157,7 @@ describe('the plugin that lets the shell speak', () => {
   test('holds names and no value, is named beside the patch layer, and its variable is never inherited', () => {
     expect(SHELL_PLUGIN_TEXT.match(/fys_/gu)).toHaveLength(1);
     expect(SHELL_PLUGIN_TEXT).toContain("startsWith('fys_')");
-    expect(Bun.YAML.parse(patchLayer('deepseek-v4-flash'))).toContainEqual({
+    expect(Bun.YAML.parse(patchLayer('deepseek-v4-flash', '/h/tmp'))).toContainEqual({
       insert: [{ id: 'ferretry-shell', name: './ferretry-shell.mjs' }],
     });
     expect(UNSET as readonly string[]).toContain(SHELL_CREDENTIAL);
