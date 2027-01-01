@@ -265,3 +265,5 @@ warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d
 warden:stop-chains.json	json	1	0	296f3a3abd890abb8afc6d8489887b723f29b04d9bd631e2ea0fc163dd131680	initial
 warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial
 warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial
+worker-access:commands/*.jsonl	jsonl	1	0	6a029a06f73ede63d7d9d2258a6b9ea7505574f29156776f4a401935d992984d	initial
+worker-access:ledger.json	json	1	0	80245b41e6e6910abf789fc8f6b87c02c796cf1c9d5523cb0a137bf818080950	initial

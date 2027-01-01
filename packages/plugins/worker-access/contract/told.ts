@@ -1,0 +1,28 @@
+import { everySignSeen } from '@ferretry/std';
+import type { AskAnswer } from './wire.ts';
+
+/** `12:40 AM`, by the clock and place of the computer that prints it. */
+export const clockTime = (ms: number): string =>
+  new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+/** What a ferret is told when it asked. */
+export function askTold(answer: AskAnswer): string {
+  if (answer.kind === 'refused') return answer.sentence;
+  const { name } = answer.worker;
+  return answer.kind === 'may'
+    ? `You may run commands on ${name} until ${clockTime(answer.until)}. fy remote run ${name} -- <command>`
+    : `The owner is asked whether you may run commands on ${name}. You are told when they have answered: go on with other work, or end your turn.`;
+}
+
+const PLAIN = /^[\w@%+=:,./-]+$/u;
+/** A command as one line a person can read. Never run. */
+export const commandLine = (argv: readonly string[]): string =>
+  argv.map(word => (PLAIN.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)).join(' ');
+
+export const spanWords = (minutes: number): string => {
+  if (minutes % 60 !== 0) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  return minutes === 60 ? '1 hour' : `${minutes / 60} hours`;
+};
+
+/** What a stranger wrote, on one line, every sign of it to be seen. */
+export const wordsSeen = (text: string): string => everySignSeen(text).replaceAll(/\s+/gu, ' ').trim();
