@@ -43,6 +43,8 @@ export function steadyUsageReadings(
       const native = await logins.get(id);
       natives.set(login, native);
       const succeeded = native?.store === 'environment' ? await provider.readLogin(id, everyMs) : true;
+      // Nobody is asked for a login that is off, so that was no attempt: switched on again, it is due by its last true read.
+      if (native?.store === 'environment' && native.disabled !== undefined) attempts.delete(login);
       return succeeded;
     },
   });

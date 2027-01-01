@@ -654,7 +654,6 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     return { code, out, err };
   };
 
-  /** The fake OAuth login `oauth` (signed in) and the runtime `rt` over it: `login`, a real `profile`, launched as an agent. */
   /** The sign-in file Claude keeps, with this token. */
   const signIn = (accessToken: string): string =>
     JSON.stringify({
@@ -666,6 +665,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
       },
     });
 
+  /** The fake OAuth login `oauth` (signed in) and the runtime `rt` over it: `login`, a real `profile`, launched as an agent. */
   const oauthWorld = (home: string): Record<string, string> => ({
     [join(home, 'config/logins/oauth.yaml')]: claudeLogin('ferretry'),
     [join(home, 'config/profiles/plain.yaml')]: 'contents: []\n',

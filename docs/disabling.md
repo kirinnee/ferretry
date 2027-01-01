@@ -55,6 +55,8 @@ the login.
 | `fy recommend`, Pack routing (`launch`, `assign`) | Skipped; a Pack that names it is refused with the code `disabled` ([pack-mode.md](pack-mode.md)).                                                   |
 | The Warden's failover order, auto-resume          | Skip it: the next runtime on the list is used.                                                                                                      |
 | A ferret **already running** on it                | **Keeps running.** Nothing is killed. Move one with `fy ferret move <id> -a <other runtime>`; the switch-off notice says so.                        |
+| The Warden's early move of such a ferret          | Its allowance is no longer read, so the Warden moves it **after** the limit is hit, no longer before it.                                            |
+| A Codex sign-in                                   | The daemon still renews it in the background, so that you need not sign in again when you switch it on. That call spends no allowance.              |
 | Its allowance                                     | No page and no round asks its provider; the last number stays. Only **Check now** and **Test** do ([provider-quotas.md](provider-quotas.md)).       |
 | `until` falls due                                 | The daemon republishes the fleet at that instant and the runtime launches again — no edit, no restart.                                              |
 
