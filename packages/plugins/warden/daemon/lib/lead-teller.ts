@@ -90,6 +90,8 @@ interface LeadPayload {
   readonly status?: string;
   /** A "login ended" report: the login (runtime) the ferret is parked on. Signing it in again, or the ferret stopping, settles the report. */
   readonly awaitsLogin?: string;
+  /** A move that landed and was not handed its turn: a ferret that STANDS STOPPED when it is to be told of it is not told (whoever stopped it knows). */
+  readonly awaitsTurn?: true;
   readonly diedAt?: string;
   readonly still?: LeadStill;
 }
@@ -132,6 +134,7 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
       (p.awaitsLogin === undefined || typeof p.awaitsLogin === 'string') &&
+      (p.awaitsTurn === undefined || p.awaitsTurn === true) &&
       (p.leadOnly === undefined || p.leadOnly === true) &&
       (p.still === undefined || isStill(p.still))
         ? (p as unknown as LeadPayload)
@@ -520,6 +523,11 @@ export class WardenLeadTeller {
         anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
+        ...(request.cause.kind === 'cannot_move' &&
+        request.cause.why.code === 'move_refused' &&
+        request.cause.why.landed === 'unfed'
+          ? { awaitsTurn: true as const }
+          : {}),
         ...(request.cause.kind === 'cannot_move' && request.cause.why.code === 'parked'
           ? { awaitsLogin: await this.ports.mask(request.cause.from) }
           : {}),
@@ -611,7 +619,11 @@ export class WardenLeadTeller {
                   (['rate_limited', 'budget_exceeded', 'login_ended'].includes(payload.status ?? '') &&
                     child.state.status !== payload.status));
           if ((await this.ports.offlineNow?.().catch(() => false)) === true) return undefined;
-          if (payload.unresolved && resolved) {
+          // A person stopped it after the move (or it ended): it is not told that it "was not handed its turn", and nobody is asked to set it
+          // going again: whoever stopped it knows.
+          const stoppedBeforeTurn =
+            payload.awaitsTurn === true && child !== undefined && isTerminalStatus(child.state.status);
+          if ((payload.unresolved && resolved) || stoppedBeforeTurn) {
             const { pending: _pending, ...settled } = record;
             memory = { ...memory, [key]: { ...settled, payload: { ...payload, unresolved: false } } };
             await this.ports.memory.write(memory);
