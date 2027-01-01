@@ -1,23 +1,27 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { defineEvent, defineState } from '@ferretry/kernel/contract';
 import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
+import { allowsKnown } from '@ferretry/plugin-remotes/contract';
 import { z } from 'zod';
+import { ledgerWithAllows } from './ledger.upgrade.ts';
 import { CommandLineSchema, WorkerCardSchema } from './wire.ts';
 
 const Ms = z.number().int().min(0);
+/** What a yes allows, as it is kept: one more thing a yes can allow is no other form of the file. */
+const KeptAllows = z.array(z.string()).transform(names => [...allowsKnown(names)]);
 
 /**
  * What this side remembers over a restart. IT OPENS NOTHING: a grant written in here by hand meets a worker that holds none. Taking a line
  * out ends the grant on the worker too, at the next link.
  */
 export const LedgerSchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
   /** One waiting question for each ferret and worker. */
   asks: z.array(
     z.strictObject({
       ask: z.string(),
       ferret: FerretIdSchema,
-      worker: WorkerCardSchema,
+      worker: WorkerCardSchema.extend({ can: KeptAllows }),
       minutes: z.number().int().min(1),
       why: z.string(),
       askedAt: Ms,
@@ -29,24 +33,29 @@ export const LedgerSchema = z.strictObject({
       worker: PairedDeviceIdSchema,
       workerName: z.string(),
       why: z.string(),
+      /** What the yes covers. */
+      allows: KeptAllows,
       since: Ms,
       until: Ms,
       /** The paired device the yes came from; absent from a browser that gave none. Revoked, it takes the grant along. */
       by: PairedDeviceIdSchema.optional(),
       /** How many commands were sent under it. */
       commands: z.number().int().min(0),
+      /** And how many of each other thing it covers, by its name. */
+      others: z.record(z.string(), z.number().int().min(0)),
     }),
   ),
   nos: z.array(z.strictObject({ ferret: FerretIdSchema, worker: PairedDeviceIdSchema, at: Ms })),
 });
 export type Ledger = z.infer<typeof LedgerSchema>;
-export const EMPTY_LEDGER: Ledger = { format: 1, asks: [], grants: [], nos: [] };
+export const EMPTY_LEDGER: Ledger = { format: 2, asks: [], grants: [], nos: [] };
 
 export const WorkerAccessLedger = defineState({
   name: 'worker-access-ledger',
   path: 'ledger.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { from: 1, run: ledgerWithAllows },
   schema: LedgerSchema,
   maxBytes: 4 * 1_048_576,
 });
