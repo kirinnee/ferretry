@@ -8,6 +8,9 @@
  * a data attribute on it when the thing is there, and the rule hangs on that, or the rule says what it means ("> *" first, then the one child by
  * its class). `:has()` on a named element (`label:has(:checked)`) is not this fault, and a `:has()` on the element that is itself painted
  * (`> :not(.a):has(~ .b)`) is the wider kind, looked at in the next round.
+ *
+ * Beside it: NO `:has()` INSIDE A `:has()`. CSS does not allow it, and a browser then drops the WHOLE rule without a word, while a row that reads the file
+ * stays green. The cure: a second `:has()` beside the first, `.a:has(+ .b):not(:has(+ .b button))`.
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -118,6 +121,21 @@ export const findHasThenAnyBut = (css: string): Array<{ readonly line: number; r
   return found;
 };
 
+/** The lines of a sheet on which a `:has(` stands within the brackets of another. */
+export const findHasInHas = (css: string): number[] => {
+  const text = plain(css);
+  return [...text.matchAll(/:has\(/gu)].flatMap(({ index = 0 }) => {
+    const from = index + ':has('.length;
+    let depth = 1;
+    let at = from;
+    for (; at < text.length && depth > 0; at += 1) {
+      if (text[at] === '(') depth += 1;
+      if (text[at] === ')') depth -= 1;
+    }
+    return text.slice(from, at).includes(':has(') ? [text.slice(0, index).split('\n').length] : [];
+  });
+};
+
 const sheets = (): string[] =>
   [...new Bun.Glob('packages/**/*.css').scanSync({ cwd: repoRoot })].filter(
     path => !/(?:^|\/)(?:node_modules|dist|\.direnv)\//u.test(path),
@@ -155,6 +173,29 @@ describe('a :has() on a parent, and a rule that ends in "any element but"', () =
         bad.push(
           `${file}:${line}  ${selector}\n    A rule that ends in "any element but" under a :has() makes the browser style the whole chat again for every row that comes or goes. Let the component set a class or a data attribute on the parent and hang the rule on that, or say "> *" first and the one child by its class.`,
         );
+    expect(bad.join('\n')).toBe('');
+  });
+});
+
+describe('a :has() inside a :has()', () => {
+  it('is seen over several lines and within a :not(), and two beside each other are none', () => {
+    const css = [
+      ".a:has(+ [data-b='c']:not(:has(button))) > p { top: 0; }",
+      '.a:has(+ .b):not(:has(+ .b button)) > p { top: 0; }',
+      '.d:has(',
+      '  > .e:has(.f)',
+      ') { top: 0; }',
+      '/* .a:has(.b:has(.c)) { } */',
+    ].join('\n');
+    expect(findHasInHas(css)).toEqual([1, 3]);
+  });
+
+  it('is found nowhere in our style sheets', () => {
+    const bad = sheets().flatMap(file =>
+      findHasInHas(readFileSync(resolve(repoRoot, file), 'utf8')).map(
+        line => `${file}:${line}  A browser drops this whole rule: write a second :has() beside the first.`,
+      ),
+    );
     expect(bad.join('\n')).toBe('');
   });
 });
