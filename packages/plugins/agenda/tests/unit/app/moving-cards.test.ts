@@ -1,0 +1,110 @@
+/** The words, the place and the end of a move the owner picked. Made-up names only. */
+import { describe, expect, it } from 'bun:test';
+import { resolve } from 'node:path';
+import type { AgendaOutboxStanding } from '../../../app/features/outbox/agenda-outbox.ts';
+import {
+  inPlace,
+  LEAVE_HERE,
+  MOVED_MS,
+  type MovingCard,
+  MovingCards,
+  movingWords,
+  pickedMove,
+} from '../../../app/lib/moving-cards.ts';
+import { row } from '../../support/app/ask-world.ts';
+
+const card = row(4, {
+  title: 'Where should Fern go?',
+  type: 'choice',
+  raisedBy: 'daemon',
+  raiser: 'warden',
+  urgency: 2,
+});
+const act = (choice: string) =>
+  ({
+    route: 'act',
+    body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
+  }) as const;
+const moving = (over: Partial<MovingCard> = {}): MovingCard => ({
+  daemonId: 'd',
+  row: card,
+  pick: 'spare-login',
+  done: false,
+  ...over,
+});
+
+describe('a move he picked', () => {
+  it('is only the pick of a login on the Warden’s own card', () => {
+    expect(pickedMove(card, act('spare-login'))).toBe('spare-login');
+    expect(pickedMove(card, act(LEAVE_HERE))).toBeUndefined();
+    expect(pickedMove({ ...card, raiser: 'f1', raisedBy: 'agent' }, act('spare-login'))).toBeUndefined();
+    expect(pickedMove({ ...card, type: 'notice' }, act('spare-login'))).toBeUndefined();
+  });
+
+  it('knows the pick that moves nothing by the Warden’s own word', async () => {
+    const source = await Bun.file(resolve(import.meta.dir, '../../../../warden/daemon/lib/move-proposal.ts')).text();
+    expect(/export const LEAVE_HERE = '([^']+)'/u.exec(source)?.[1]).toBe(LEAVE_HERE);
+    expect(/const OTHERS_TOO = '([^']+)'/u.exec(source)?.[1]).toBe(' and the other ');
+  });
+
+  it('says who goes where, what was done, and what has not been sent', () => {
+    expect(movingWords(moving(), 'Fern', true)).toBe('Moving Fern to spare-login…');
+    expect(movingWords(moving({ done: true }), 'Fern', true)).toBe('Moved Fern to spare-login.');
+    expect(movingWords(moving(), 'Fern', false)).toBe('Not sent yet: move Fern to spare-login.');
+    expect(movingWords(moving(), undefined, true)).toBe('Moving the ferret to spare-login…');
+    expect(movingWords(moving({ pick: 'spare-login and the other 3 ferrets' }), 'Fern', true)).toBe(
+      'Moving Fern and the other 3 ferrets to spare-login…',
+    );
+    const all = { ...card, title: 'Move old-login ferrets to spare-login?' };
+    expect(movingWords(moving({ row: all, pick: 'third-login' }), 'Fern', true)).toBe(
+      'Moving old-login ferrets to third-login…',
+    );
+  });
+
+  it('stands where the computer’s own order puts it', () => {
+    const ids = (rows: readonly { readonly id: string }[]) => rows.map(each => each.id);
+    const list = [row(9, { urgency: 3 }), row(6, { urgency: 2 }), row(2, { urgency: 2 }), row(8)];
+    expect(ids(inPlace(list, card))).toEqual(['A9', 'A6', 'A4', 'A2', 'A8']);
+    expect(ids(inPlace([row(9, { urgency: 3 })], card))).toEqual(['A9', 'A4']);
+    expect(ids(inPlace([row(9, { urgency: 3 }), card], card))).toEqual(['A9', 'A4']);
+  });
+
+  it('is told while it is on its way and ten seconds after a yes; a refusal leaves nothing', () => {
+    let out: readonly AgendaOutboxStanding[] = [];
+    let changed: () => void = () => undefined;
+    const timers: { run: () => void; ms: number }[] = [];
+    const cards = new MovingCards(
+      {
+        snapshot: () => out,
+        subscribe: listener => {
+          changed = listener;
+          return () => undefined;
+        },
+      },
+      (run, ms) => timers.push({ run, ms }),
+    );
+    const entry = {
+      id: 'one',
+      daemonId: 'd',
+      request: act('spare-login'),
+      stays: card,
+    } as unknown as AgendaOutboxStanding;
+    const now = () => cards.snapshot().map(each => each.done);
+    const goes = (next: readonly AgendaOutboxStanding[]) => {
+      out = next;
+      changed();
+    };
+    goes([entry]);
+    expect(now()).toEqual([false]);
+    cards.over(entry, true);
+    goes([]);
+    expect(now()).toEqual([true]);
+    expect(timers.map(each => each.ms)).toEqual([MOVED_MS]);
+    timers[0]?.run();
+    expect(now()).toEqual([]);
+    goes([entry]);
+    cards.over(entry, false);
+    goes([]);
+    expect(now()).toEqual([]);
+  });
+});

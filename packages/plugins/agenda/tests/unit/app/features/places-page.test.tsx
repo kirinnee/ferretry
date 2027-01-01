@@ -606,6 +606,100 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
   });
 
+  describe('a move he picked', () => {
+    const ACT = 'POST /v1/ferrets/:ferretId/agenda';
+    const card = (n: number, over: Partial<AskRow> = {}) =>
+      row(n, {
+        title: 'Where should Fern go?',
+        type: 'choice',
+        raisedBy: 'daemon',
+        raiser: 'warden',
+        from: undefined,
+        about: { kind: 'ferret', ref: 'f1' },
+        urgency: 2,
+        ...over,
+      });
+    const pick = (choice: string) =>
+      ({
+        route: 'act',
+        body: { action: 'resolve', id: 'A4', response: { kind: 'multiple-choice', choice } },
+      }) as const;
+    /** The card among two others, picked; the machine answers when the test says so. */
+    const picked = async (choice: string, lists: PlacesLists = { open: [row(6, { urgency: 2 }), card(4), row(3)] }) => {
+      let yes: (answer: unknown) => void = () => undefined;
+      let no: (failure: unknown) => void = () => undefined;
+      const drawn = await draw(lists, world => {
+        world.daemon.routes = {
+          ...world.daemon.routes,
+          [ACT]: () =>
+            new Promise((resolve, reject) => {
+              yes = resolve;
+              no = reject;
+            }),
+        };
+      });
+      drawn.table.ferrets = [{ id: 'f1', name: 'Fern' }] as never;
+      await drawn.table.answers.post(DAEMON as never, card(4), pick(choice));
+      await spin();
+      const ended = async (end: () => void) => {
+        await interact(end);
+        await spin();
+      };
+      return {
+        ...drawn,
+        lists,
+        yes: async () => await ended(() => yes({ ok: true })),
+        no: async (message: string) =>
+          await ended(() => no(Object.assign(new Error(message), { status: 409, code: 'source_refused' }))),
+      };
+    };
+    const moving = (root: ParentNode) => root.querySelector('[data-moving]');
+    const empty = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;
+
+    it('stays in the place of its card with nothing to press, in no count, until the computer has answered', async () => {
+      const { root, yes } = await picked('spare-login');
+      expect(titles(root, 'inbox')).toEqual(['Ask 6', expect.stringMatching(/^Moving .+ to spare-login…$/u), 'Ask 3']);
+      expect(moving(root)?.querySelector('button')).toBeNull();
+      expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
+      await yes();
+      expect(titles(root, 'inbox')[1]).toMatch(/^Moved .+ to spare-login\.$/u);
+    });
+
+    it('never stands under “All done”: not while it is made, and not when it was just made', async () => {
+      const lists: PlacesLists = { open: [card(4)] };
+      const { root, yes } = await picked('spare-login', lists);
+      expect(moving(root)).not.toBeNull();
+      expect(empty(root)).toBeUndefined();
+      lists.open = [];
+      await yes();
+      expect(moving(root)).not.toBeNull();
+      expect(empty(root)).toBeUndefined();
+    });
+
+    it('goes at once for the new card of the same ferret, and comes back as its card with the reason when it is refused', async () => {
+      const lists: PlacesLists = { open: [card(4)] };
+      const { root, yes, world } = await picked('spare-login', lists);
+      lists.open = [card(7, { title: 'Fern did not start there. Where now?' })];
+      await yes();
+      await interact(() => world.changed());
+      await interact(() => clock.advance(1_000));
+      await spin();
+      expect(titles(root, 'inbox')).toEqual(['Fern did not start there. Where now?']);
+      await mounted?.unmount();
+      const refused = await picked('spare-login');
+      await refused.no('That login is full.');
+      expect(moving(refused.root)).toBeNull();
+      expect(titles(refused.root, 'inbox')).toContain('Where should Fern go?');
+      expect(refused.root.textContent).toContain('That login is full.');
+    });
+
+    it('a pick that moves nothing leaves at the press, as every other answer does', async () => {
+      const { root } = await picked('Leave it here');
+      expect(moving(root)).toBeNull();
+      expect(titles(root, 'inbox')).toEqual(['Ask 6', 'Ask 3']);
+    });
+  });
+
   it('says under “All done” what is put off, with the press that shows it', async () => {
     const { root } = await draw({ open: [row(5, { waiting: 'snoozed', snoozedUntil: '2099-01-01T10:00:00.000Z' })] });
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');
