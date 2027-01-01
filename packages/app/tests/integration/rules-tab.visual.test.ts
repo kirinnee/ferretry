@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { settled, visualScene } from '../support/browser/index.ts';
+import { ruleRows } from '../support/browser/rule-rows.ts';
 
 setDefaultTimeout(120_000);
 
@@ -80,6 +81,10 @@ describe('the Rules tab', () => {
           approved: true,
           overlaps: [],
         });
+        expect(
+          await page.locator('[data-ferret-rules]').evaluate(ruleRows),
+          `${where}: one layout for every rule`,
+        ).toEqual({ above: [], misaligned: [] });
         await run.shot(page, `rules-tab-${where}`);
         const lines = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLElement>('[data-rule-about]')].map(about =>

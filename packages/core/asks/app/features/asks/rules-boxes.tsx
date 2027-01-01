@@ -199,7 +199,7 @@ export function RulesBoxes({ client, ferret, item }: RulesBoxesProps) {
               If you approve, this replaces {old.id}: {shownWords(old.words)}
             </p>
           )}
-          <div className={`flex min-w-0 justify-between gap-2 ${waits ? 'flex-col' : 'flex-wrap items-center'}`}>
+          <div className="flex min-w-0 flex-col gap-2">
             <p className="m-0 flex min-w-0 flex-wrap gap-x-4 text-cell leading-base text-muted" data-rule-about="">
               <span className="whitespace-nowrap">
                 {rule.id} · {waits ? 'Waits for your yes' : whoWrote(rule)}

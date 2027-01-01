@@ -2,6 +2,7 @@
 import { describe, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
 import { settled, visualScene } from '../support/browser/index.ts';
+import { ruleRows } from '../support/browser/rule-rows.ts';
 
 setDefaultTimeout(24_000);
 const scene = visualScene({
@@ -61,6 +62,7 @@ describe('rules on one item', () => {
           await rules.locator('summary').click();
           should(await rules.locator('[data-rules-in-force] h3').count()).equal(0);
           should(await overlaps()).deepEqual([]);
+          should({ width, ...(await rules.evaluate(ruleRows)) }).deepEqual({ width, above: [], misaligned: [] });
           await settled(page, { within: 15_000 });
           await run.shot(page, `rules-item-${String(width)}-old-open`);
           const row = rules.locator('[data-rule="R7"]');
@@ -71,6 +73,7 @@ describe('rules on one item', () => {
           should(await old.getByRole('button', { name: 'Change', exact: true }).count()).equal(1);
           should(await old.getByRole('button', { name: 'Remove', exact: true }).count()).equal(1);
           should(await overlaps()).deepEqual([]);
+          should({ width, ...(await rules.evaluate(ruleRows)) }).deepEqual({ width, above: [], misaligned: [] });
           await old.scrollIntoViewIfNeeded();
           await settled(page, { within: 15_000 });
           await run.shot(page, `rules-item-${String(width)}-approved`);
