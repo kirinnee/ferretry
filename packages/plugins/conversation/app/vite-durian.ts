@@ -228,6 +228,7 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
       'controls.css (scoped)',
       'parts.css (scoped)',
       'tiers.css (scoped)',
+      'codewalk.css (scoped)',
       'hold.css (scoped)',
     ],
     'parts/kit/kit.css (scoped)',
