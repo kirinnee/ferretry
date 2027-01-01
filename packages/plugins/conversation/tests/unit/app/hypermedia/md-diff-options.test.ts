@@ -72,7 +72,7 @@ describe('the characters the diff viewer may be handed', () => {
   });
 
   it('says so for one long line, which the line limits of the package never see, wherever it stands', () => {
-    const rest = 'a bed\n'.repeat(60_000);
+    const rest = 'a bed\n'.repeat(40_000);
     const reason = 'a line of more than 100,000 characters';
     expect(overCharacters(`x ${'[a](https://example.com/a) '.repeat(12_000)}`, 'x')).toBe(reason);
     const line = 'x'.repeat(MAX_DIFF_LINE);

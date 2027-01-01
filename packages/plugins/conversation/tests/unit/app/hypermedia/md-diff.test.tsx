@@ -175,7 +175,8 @@ describe('the length of the text', () => {
     const { container, unmount } = await draw(before, after, 'unified');
     expect(container.textContent).toBe('Comparing a long file. This can take some seconds.');
     await interact(async () => {
-      await new Promise(done => setTimeout(done, 60));
+      // The frame that draws the words, and the task behind it.
+      await new Promise(done => requestAnimationFrame(() => setTimeout(done, 1)));
     });
     expect(container.querySelector('[data-md-diff-comparing], [data-own-view]')).toBeNull();
     expect(container.querySelector('.dh-stats')?.textContent).toBe('1 changed');
