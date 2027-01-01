@@ -39,24 +39,24 @@ If it already shows `ferretry@4`, you are done.
 ```bash
 nix --extra-experimental-features "nix-command flakes" profile list
 nix --extra-experimental-features "nix-command flakes" profile remove <the ferretry element>
-nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4
+nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.298.1
 fy daemon restart
 ```
 
 These lines name the two features they need, so they also work on a Nix where they are switched off.
 
-**Nix flake (Home Manager, nix-darwin, NixOS):** set the input to `github:kirinnee/ferretry/v4.297.4`, then switch as you always do.
+**Nix flake (Home Manager, nix-darwin, NixOS):** set the input to `github:kirinnee/ferretry/v4.298.1`, then switch as you always do.
 
 **Script:**
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.297.4/install.sh | VERSION=v4.297.4 bash
+curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.298.1/install.sh | VERSION=v4.298.1 bash
 ```
 
 The script puts the programs in `~/.local/bin`. If you ran it on top of an apt or dnf package, two copies exist: `fy daemon which` shows which one runs.
 
 A version 4 daemon (4.291.10 or newer) refuses to update itself to 5.0 unless you pass `--major`.
-Older version 4 builds have no such guard: if you run one, update to 4.297.4 first.
+Older version 4 builds have no such guard: if you run one, update to 4.298.1 first.
 
 **About Nix and updates.** If version 4's own updater ever updated your Nix install, the profile entry is pinned to one commit, and plain `nix profile upgrade` does not move it. An entry you installed yourself from `github:kirinnee/ferretry` does move. Also, when the service restarts the daemon by itself, it may start the old program from its old store path; `fy daemon restart` (run by you) picks up the new one.
 
@@ -107,9 +107,9 @@ The same steps in the same order:
 4. **Put the same saved folder back:** the name you wrote down in step 5 above, for example `mv ~/.ferretry-v4-saved ~/.ferretry`. The path `~/.ferretry` must not exist now (step 3 moved it), else `mv` nests the folder.
 5. **Change the program.**
    - Homebrew: `brew uninstall --cask ferretry@5`, then `brew install --cask kirinnee/ferretry/ferretry@4`.
-   - Nix profile: `nix profile remove <the ferretry element>`, then `nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4`.
-   - Install line: `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.297.4/install.sh | VERSION=v4.297.4 bash`.
-   - Package (deb, rpm): remove the 5 package, then install the 4.297.4 package from its [release page](https://github.com/kirinnee/ferretry/releases/tag/v4.297.4).
+   - Nix profile: `nix profile remove <the ferretry element>`, then `nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.298.1`.
+   - Install line: `curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v4.298.1/install.sh | VERSION=v4.298.1 bash`.
+   - Package (deb, rpm): remove the 5 package, then install the 4.298.1 package from its [release page](https://github.com/kirinnee/ferretry/releases/tag/v4.298.1).
 
    `nix profile rollback` is right for exactly one case: one plain `nix profile upgrade` brought 5.0 and you moved no folder. After a remove and an install, one rollback lands on a profile with no Ferretry at all.
 
@@ -129,4 +129,4 @@ Read from the version 4 and 5 code and docs, never run:
 - `nix profile list`, `nix profile remove`, `nix profile install` and `nix profile rollback` on a real profile.
 - `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step for Homebrew and a Nix profile: the whole replace and the way back. (Read in both versions: `uninstall` takes the service away and may leave a daemon running that was started by hand, which is why the restart is needed; `install` installs the service and starts the daemon under it.)
 
-Seen: the tag `v4.297.4` exists, and its `install.sh` answers HTTP 200.
+Seen: the tag `v4.298.1` exists, and its `install.sh` answers HTTP 200.

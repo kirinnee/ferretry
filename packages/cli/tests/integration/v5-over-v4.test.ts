@@ -105,7 +105,7 @@ const SAYS = [
   'then move this folder aside',
   'then `fy daemon install`',
   'To go back to Ferretry 4',
-  'v4.297.4',
+  'v4.298.1',
   'fy daemon restart',
   'To move to Ferretry 5 on purpose',
 ];
@@ -183,7 +183,7 @@ describe('fy beside a Ferretry 4 home', () => {
       const said = (await f.world.foreignHome?.()) ?? '';
       should(said).containEql('Ferretry 5 does not read an older Ferretry');
       should(said).not.containEql('To go back to Ferretry 4');
-      should(said).not.containEql('v4.297.4');
+      should(said).not.containEql('v4.298.1');
       should(said).containEql('To move to Ferretry 5 on purpose');
     });
   }
@@ -221,11 +221,25 @@ describe('fy beside a Ferretry 4 home', () => {
     should(f.io.stderr()).not.containEql('Ferretry 5 does not read an older Ferretry');
   });
 
-  it('should name the way back for how THIS fy was installed (a plain binary: the 4.297.4 script)', async () => {
+  it('should send a person to one and the same version 4, in the command line and on both pages', async () => {
+    const root = join(import.meta.dir, '..', '..', '..', '..');
+    const named = async (path: string) => [
+      ...new Set(
+        (await Bun.file(join(root, path)).text()).match(/(?<=ferretry\/|download\/|tag\/|VERSION=)v4\.\d+\.\d+/gu) ??
+          [],
+      ),
+    ];
+    const [release] = wayBackLine({ kind: 'unknown', reason: 'x' }).match(/v4\.\d+\.\d+/u) ?? [];
+    should(release).be.a.String();
+    should(await named('docs/migration/v4-to-v5-prompt.md')).eql([release]);
+    should(await named('docs/release-notes/5.0.0.md')).eql([release]);
+  });
+
+  it('should name the way back for how THIS fy was installed (a plain binary: the 4.298.1 script)', async () => {
     const f = await fixture('v4');
     const said = (await f.world.foreignHome?.()) ?? '';
-    should(said).containEql('releases/download/v4.297.4/install.sh');
-    should(said).containEql('VERSION=v4.297.4');
+    should(said).containEql('releases/download/v4.298.1/install.sh');
+    should(said).containEql('VERSION=v4.298.1');
   });
 });
 
@@ -243,19 +257,19 @@ describe('the way back, per way of installing', () => {
     );
     should(said).containEql('nix --extra-experimental-features "nix-command flakes" profile remove ferretry');
     should(said).containEql(
-      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4',
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.298.1',
     );
   });
-  it('should say, for apt, to downgrade to the 4.297.4 deb (the way back seen to work), for dnf to downgrade to the rpm', () => {
+  it('should say, for apt, to downgrade to the 4.298.1 deb (the way back seen to work), for dnf to downgrade to the rpm', () => {
     should(lines({ kind: 'system-package', manager: 'apt' })).containEql(
-      'sudo apt install -y --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
+      'sudo apt install -y --allow-downgrades ./fy_4.298.1_linux_$(dpkg --print-architecture).deb',
     );
     should(lines({ kind: 'system-package', manager: 'dnf' })).containEql('sudo rpm -Uvh --oldpackage');
   });
   it('should put the nix shell restart INSIDE the one command (a pasted second line would run outside that shell)', () => {
     const said = foreignHomeAnswer('S', { kind: 'nix-shell' } as Parameters<typeof wayBackLines>[0], 'fy');
     should(said).containEql(
-      '  nix --extra-experimental-features "nix-command flakes" shell github:kirinnee/ferretry/v4.297.4 --command fy daemon restart',
+      '  nix --extra-experimental-features "nix-command flakes" shell github:kirinnee/ferretry/v4.298.1 --command fy daemon restart',
     );
     should(said.split('\n')).not.containEql('  fy daemon restart');
     should(said).containEql('end that line with `fy daemon install` instead of `fy daemon restart`');
@@ -405,7 +419,7 @@ describe('from a real path, through the classifier, to the printed lines', () =>
     );
     should(method).deepEqual({ kind: 'system-package', manager: 'apt' });
     should(said).containEql(
-      'sudo apt install -y --allow-downgrades ./fy_4.297.4_linux_$(dpkg --print-architecture).deb',
+      'sudo apt install -y --allow-downgrades ./fy_4.298.1_linux_$(dpkg --print-architecture).deb',
     );
   });
   it('should carry BIN_DIR for a plain binary that lives in another folder, and not for ~/.local/bin', async () => {
