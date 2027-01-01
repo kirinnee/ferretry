@@ -714,6 +714,48 @@ export function defineCspSuite(slice: CspSlice): void {
         "Math.round([...document.querySelectorAll('.dh-doc p')].find(p => p.textContent.startsWith('Line 200 ')).getBoundingClientRect().top)";
       const PLACE = '.fy-hm-drawing-far';
 
+      /** Nothing waits to be drawn any more; what stands in a closed tab does not count. */
+      const DRAWN = `[...document.querySelectorAll('${PLACE}')].every(place => place.getClientRects().length === 0)`;
+      /** The box the text is scrolled in. */
+      const BOX = `(() => {
+        let box = document.querySelector('.dh-doc');
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        return box;
+      })()`;
+
+      it('two in columns are left alone on a page that holds no line while it is put back to its place', async () => {
+        const visit = await open('text=');
+        try {
+          const { page } = visit;
+          await page.setViewportSize(PHONE.viewport);
+          await page.evaluate(
+            said => (window as unknown as { fyStream: (text: string) => void }).fyStream(said),
+            `${lines(100)}\n\n${COLUMNS}\n\n${lines(200)}`,
+          );
+          expect(
+            await until(
+              page,
+              "[...document.querySelectorAll('.dh-doc p')].some(p => p.textContent.startsWith('Line 289 '))",
+              20_000,
+            ),
+          ).toBe(true);
+          expect(await until(page, `document.querySelectorAll('${PLACE}').length === 2`, 20_000)).toBe(true);
+          const before = (await page.evaluate(
+            `(() => { const box = ${BOX}; box.style.overflowAnchor = 'none'; return Math.round(box.scrollTop); })()`,
+          )) as number;
+          const way = ((await page.evaluate(LINE)) as number) + 50;
+          await page.mouse.move(195, 400);
+          await page.mouse.wheel(0, way);
+          expect(
+            await until(page, `${DRAWN} && document.querySelectorAll('.dh-doc .chart svg').length >= 2`, 20_000),
+          ).toBe(true);
+          await page.waitForTimeout(300);
+          expect(await page.evaluate(`Math.round(${BOX}.scrollTop)`)).toBeWithin(before + way - 1, before + way + 2);
+        } finally {
+          await visit.close();
+        }
+      }, 60_000);
+
       for (const [name, size, to, above] of [
         ['a phone, the chart just out of sight', PHONE.viewport, -40, CHART],
         ['a phone, its foot in sight', PHONE.viewport, 160, CHART],
@@ -758,7 +800,7 @@ export function defineCspSuite(slice: CspSlice): void {
             const finger = await page.context().newCDPSession(page);
             await finger.send('Input.synthesizeScrollGesture', { x: 195, y: 400, yDistance: to - from, speed: 6_000 });
             expect(await until(page, "document.querySelector('.dh-doc .chart svg') !== null", 10_000)).toBe(true);
-            expect(await until(page, `document.querySelector('${PLACE}') === null`, 10_000)).toBe(true);
+            expect(await until(page, DRAWN, 10_000)).toBe(true);
             await page.waitForTimeout(500);
             const line = (await page.evaluate(LINE)) as number;
             const empty = await page.evaluate(() => (window as unknown as { __empty: number }).__empty);
