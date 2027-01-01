@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -13,11 +14,16 @@ import { TranscriptPiece } from './transcript-piece.tsx';
 import { TranscriptPieces, type TranscriptSettledPiece } from './transcript-pieces.ts';
 import { screenIdOf, type AgentRunMark, type TranscriptItem } from './transcript-entries.ts';
 import { CompactionStrip } from './compaction-card.tsx';
+import { HoldLine } from './hold-line.tsx';
 import { STAGED_MARKER_CLASS } from './transcript-staging.ts';
 
 type SharedProps = Omit<ComponentProps<typeof TranscriptPiece>, 'item' | 'run' | 'isLast' | 'lastAssistant'>;
 interface WindowProps extends SharedProps {
   readonly onLayout: () => void;
+  /** The chat opens further up, at a place kept in pixels: every piece is drawn at once, or that place would be another line. */
+  readonly whole: boolean;
+  readonly readsFurtherUp: () => boolean;
+  readonly scrollTo: (top: number) => void;
   readonly items: readonly TranscriptItem[];
   readonly runs: readonly (AgentRunMark | undefined)[];
   readonly lastAssistantIndex: number;
@@ -86,7 +92,36 @@ const estimate = (piece: TranscriptSettledPiece): number =>
     0,
   );
 
-/** Near pieces and the open tail stay mounted; distant settled pieces keep their measured height. */
+/** The newest pieces are always drawn. */
+const NEWEST_PIECES = 2;
+/** The least a row takes: a message its head and a line; a step may be folded away with its neighbours and take nothing. */
+const LEAST_MESSAGE_PX = 40;
+
+/** Where an opening begins: with the newest pieces, and as many before them as surely fill the window, so no frame shows an empty stretch. */
+const openingFrom = (pieces: readonly TranscriptSettledPiece[], room: number): string | null => {
+  let filled = 0;
+  for (let index = pieces.length - 1; index > 0; index -= 1) {
+    for (const { entry } of pieces[index]!.items)
+      if (entry.kind !== 'tool' && entry.kind !== 'system') filled += LEAST_MESSAGE_PX;
+    if (index <= pieces.length - NEWEST_PIECES && filled >= room) return pieces[index]!.id;
+  }
+  return pieces.at(-WHOLE_PIECES)?.id ?? null;
+};
+/** A chat of at most this many pieces is drawn whole in the end; of a longer one only what is near the reader. */
+const WHOLE_PIECES = 16;
+/** The older pieces wait this long after an opening, so the newest words and the news behind them come first. */
+const OLDER_AFTER_MS = 1_000;
+/** One older piece at a time, with room between two for a press. */
+const OLDER_EACH_MS = 80;
+/** No older piece is put in while the chat is being scrolled: on a phone, moving the page under a finger ends its run. */
+const SCROLL_REST_MS = 300;
+
+/**
+ * Near pieces and the open tail stay mounted; distant settled pieces keep their measured height.
+ *
+ * AN OPENING DRAWS THE NEWEST PIECES, AND THE OLDER ONES BEHIND THEM. A page that stands open all day holds ever more rows of a chat, and
+ * drawing them all held back the first word, longer at each opening. An older piece a person scrolls to is drawn at once.
+ */
 export function TranscriptWindow({
   items,
   runs,
@@ -95,6 +130,9 @@ export function TranscriptWindow({
   stripAt,
   compaction,
   onLayout,
+  whole,
+  readsFurtherUp,
+  scrollTo,
   ...shared
 }: WindowProps) {
   const [model] = useState(() => new TranscriptPieces());
@@ -105,9 +143,32 @@ export function TranscriptWindow({
   const latest = useRef(pieces);
   latest.current = pieces;
   const [range, setRange] = useState({ first: -1, last: -1 });
+  /** The oldest piece drawn so far; `undefined` before there are rows, `null` once nothing is waiting. */
+  const [oldest, setOldest] = useState<string | null | undefined>(undefined);
+  if (oldest === undefined && pieces.length > 0) setOldest(whole ? null : openingFrom(pieces, globalThis.innerHeight));
+  const scrolledAt = useRef(Number.NEGATIVE_INFINITY);
+  const olderBegan = useRef(false);
+  useEffect(() => {
+    if (oldest === undefined || oldest === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const step = () => {
+      if (performance.now() - scrolledAt.current < SCROLL_REST_MS) {
+        timer = setTimeout(step, SCROLL_REST_MS);
+        return;
+      }
+      olderBegan.current = true;
+      const all = latest.current;
+      const index = all.findIndex(piece => piece.id === oldest);
+      const next = index <= 0 || all.length > WHOLE_PIECES ? null : all[index - 1]!.id;
+      // Interruptible: a press or a letter typed meanwhile goes first.
+      startTransition(() => setOldest(next));
+    };
+    timer = setTimeout(step, olderBegan.current ? OLDER_EACH_MS : OLDER_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [oldest]);
   const [layoutVersion, resize] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each measured or mounted layout is a trigger, including changes with the same rows
-  useLayoutEffect(onLayout, [onLayout, pieces, range, layoutVersion]);
+  useLayoutEffect(onLayout, [onLayout, pieces, range, oldest, layoutVersion]);
   const sizes = pieces.map(piece => heights.current.get(piece.id) ?? estimate(piece));
   const currentSizes = useRef(sizes);
   currentSizes.current = sizes;
@@ -167,6 +228,11 @@ export function TranscriptWindow({
     const scroll = () => {
       if (frame === undefined) frame = requestAnimationFrame(update);
     };
+    const scrolled = () => {
+      // At the end the chat scrolls itself, at every word of a ferret at work: that is nobody's hand, and the older pieces do not wait for it.
+      if (readsFurtherUp()) scrolledAt.current = performance.now();
+      scroll();
+    };
     const startGesture = (event: PointerEvent) => {
       const piece =
         event.target instanceof Element ? event.target.closest<HTMLElement>('[data-transcript-piece]') : null;
@@ -192,7 +258,7 @@ export function TranscriptWindow({
       const next = { first: Math.max(0, index - 1), last: index + 1 };
       setRange(old => (old.first === next.first && old.last === next.last ? old : next));
     };
-    viewport.addEventListener('scroll', scroll, { passive: true });
+    viewport.addEventListener('scroll', scrolled, { passive: true });
     viewport.addEventListener('conversation-reveal', reveal);
     viewport.addEventListener('pointerdown', startGesture, true);
     document.addEventListener('pointerup', endGesture, true);
@@ -216,7 +282,7 @@ export function TranscriptWindow({
       attributeFilter: ['open', 'aria-expanded', 'data-state'],
     });
     return () => {
-      viewport.removeEventListener('scroll', scroll);
+      viewport.removeEventListener('scroll', scrolled);
       viewport.removeEventListener('conversation-reveal', reveal);
       viewport.removeEventListener('pointerdown', startGesture, true);
       document.removeEventListener('pointerup', endGesture, true);
@@ -229,8 +295,12 @@ export function TranscriptWindow({
       mutations.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [onLayout]);
+  }, [onLayout, readsFurtherUp]);
   const output = [];
+  const drawn: string[] = [];
+  const opened = typeof oldest === 'string' ? pieces.findIndex(piece => piece.id === oldest) : -1;
+  /** Without a name, or with one that is gone, a chat of this length is drawn whole: nothing may stay out for want of a name. */
+  const firstDrawn = opened < 0 && pieces.length > WHOLE_PIECES ? pieces.length : opened;
   let space = 0,
     spaceKey = '',
     rowIndex = 0;
@@ -261,12 +331,13 @@ export function TranscriptWindow({
       beforeMarker = false;
     }
     const mounted =
-      pieces.length <= 16 ||
-      index >= pieces.length - 2 ||
+      index >= firstDrawn ||
+      index >= pieces.length - NEWEST_PIECES ||
       (index >= range.first && index <= range.last) ||
       held.current.has(piece.id);
     if (mounted) {
       flush();
+      drawn.push(piece.id);
       output.push(
         <Chunk
           key={piece.id}
@@ -302,6 +373,7 @@ export function TranscriptWindow({
         ref={anchor}
       />
       {output}
+      <HoldLine drawn={drawn.join('\n')} readsFurtherUp={readsFurtherUp} scrollTo={scrollTo} />
     </>
   );
 }
